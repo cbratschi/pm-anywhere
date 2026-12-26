@@ -14,7 +14,7 @@
 
 **[PM Anywhere 1.0 on GitHub Releases](https://github.com/cbratschi/pm-anywhere/releases/tag/v1.0)** · [Release notes](docs/releases/1.0.md) · [See what works](docs/compatibility.md)
 
-**Download** — [Windows x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-windows-amd64.zip) · [Mac (Apple silicon)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-arm64.tar.gz) · [Mac (Intel)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-amd64.tar.gz) · [Linux x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-amd64.tar.gz) · [Linux ARM64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-arm64.tar.gz) · [Offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-offline.zip)
+**Download** — [Windows x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-windows-amd64.zip) · [macOS 26+ (Apple silicon)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-arm64.tar.gz) · [macOS 26+ (Intel)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-amd64.tar.gz) · [Linux x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-amd64.tar.gz) · [Linux ARM64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-arm64.tar.gz) · [Offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-offline.zip)
 
 ## Back to the ’90s
 
@@ -155,10 +155,12 @@ To try the original text-mode IDE, choose **VP IDE**. Press **F2** to save, **F9
 | Browser, offline | [pm-anywhere-offline.zip](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-offline.zip) | Open `index.html` and drop an EXE or ZIP | Edge, Firefox and WebKit on Windows |
 | Windows x64 | [pm-anywhere-windows-amd64.zip](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-windows-amd64.zip) | Drag an EXE onto `PMAnywhere.exe` | Windows x64 |
 | Linux x64 or ARM64 | [x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-amd64.tar.gz) · [ARM64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-arm64.tar.gz) | Run `./pm ./APP.EXE` | Debian x64 with Xvfb and ARM64 under QEMU |
-| macOS Intel or Apple silicon | [Intel](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-amd64.tar.gz) · [Apple silicon](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-arm64.tar.gz) | Run `./pm ./APP.EXE` | Native Mac verification pending. |
+| macOS 26 or later | [Intel](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-amd64.tar.gz) · [Apple silicon](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-arm64.tar.gz) | Run `./pm ./APP.EXE` | Native Mac verification pending. |
 | Browser, hosted | [pm-anywhere-web.zip](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-web.zip) | Serve the extracted folder over HTTP or HTTPS | Edge and Node.js |
 
-The Mac builds have no Apple Developer ID signature or notarization. Linux requires a glibc desktop with X11 or XWayland and font libraries. Browser builds need WebAssembly, BigInt and Canvas 2D. See [package verification](docs/verification.md#distribution) and [offline tests](docs/verification.md#offline-application-checks) for the exact coverage.
+The native Mac packages target macOS 26.0 or later. They have no Apple Developer ID signature or notarization. On an older Mac, try the [browser desktop](https://cbratschi.github.io/pm-anywhere/).
+
+Linux requires a glibc desktop with X11 or XWayland and font libraries. Browser builds need WebAssembly, BigInt and Canvas 2D. See [package verification](docs/verification.md#distribution) and [offline tests](docs/verification.md#offline-application-checks) for the exact coverage.
 
 **Which `index.html`?** Double-click the one in `demo/` or the offline ZIP. The one in `web/` or the hosted ZIP fetches its files over HTTP. For a local server, start `PMAnywhereWeb.exe` or `./pmweb` in the native package and leave it running. If you see a fetch error after double-clicking a hosted file, switch to the offline copy.
 

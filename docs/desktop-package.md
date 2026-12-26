@@ -14,7 +14,7 @@ Extract the entire package and keep its folders together. You can start with the
 | Linux x64 or Arm64 | Run `./pmweb`. | Run `sh examples/run.sh files`. |
 | Intel Mac or Apple silicon | Run `./pmweb`. | Run `sh examples/run.sh files`. |
 
-Run commands from the extracted folder. Linux requires a glibc desktop with X11 or XWayland and font libraries. The Mac builds are unsigned and still need testing on a Mac.
+Run commands from the extracted folder. Linux requires a glibc desktop with X11 or XWayland and font libraries. The 1.0 Mac releases target macOS 26.0 or later. They have no Apple Developer ID signature or notarization and still need testing on a Mac.
 
 Leave the local server running while you use the browser desktop. **Bitmap Viewer** opens with a spiral. Click the right arrow for the Julia set. Choose **Start → File Browser** and expand `C:\`. The little **+** still calls my original OS/2 code.
 
