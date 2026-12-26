@@ -10,6 +10,8 @@
 
 **Pascal Playground** — Drag the sun in Afterglow, edit the source and click **Run**. The original Virtual Pascal compiler builds its libraries in your browser on first use. This can take a few minutes.
 
+**Seamless mode** — [Open File Browser in its own window](#seamless-mode) alongside your everyday apps. You can keep the Warp 4 title bar or use the one from your operating system.
+
 **[PM Anywhere 1.0 on GitHub Releases](https://github.com/cbratschi/pm-anywhere/releases/tag/v1.0)** · [Release notes](docs/releases/1.0.md) · [See what works](docs/compatibility.md)
 
 **Download** — [Windows x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-windows-amd64.zip) · [Mac (Apple silicon)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-arm64.tar.gz) · [Mac (Intel)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-amd64.tar.gz) · [Linux x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-amd64.tar.gz) · [Linux ARM64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-arm64.tar.gz) · [Offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-offline.zip)
@@ -45,13 +47,32 @@ I’ve set up four of my own programs so you can try them right away. Choose a p
 
 **More on the desktop** — Choose **Start → [SysBench](docs/guide.md#try-sysbench)** to download and run the benchmark. On a touchscreen, tap Editor+ or VP IDE for the [on-screen keyboard](docs/guide.md#using-a-touchscreen).
 
+## Seamless mode
+
+Sometimes I just want to open File Browser next to my editor. That’s what seamless mode is for. Each program opens in a window on your Windows, macOS or Linux desktop. You can leave the browser closed.
+
+[Download and extract the native package](#choose-a-package) for your computer. Try opening these two programs side by side. On Linux and macOS, run the commands from the extracted folder in separate terminals.
+
+| Platform | Open File Browser | Open Bitmap Viewer |
+| --- | --- | --- |
+| Windows | Double-click `examples\FileBrowser.cmd` | Double-click `examples\BitmapViewer.cmd` |
+| macOS and Linux | `sh examples/run.sh files` | `sh examples/run.sh bitmap` |
+
+In File Browser, expand `C:\` and open `NOTES.TXT`. Switch to Bitmap Viewer and choose **Bitmap → Next**. On Windows, both programs appear in the taskbar and **Alt+Tab**. A dialog such as **About** stays with its application and has no separate taskbar entry.
+
+**Try a different title bar.** Open the system menu at the top left and select **Host window**. The original OS/2 program still handles its menus, toolbar and document. Press **Ctrl+Shift+T** to return to Warp 4. You can also start File Browser with the host title bar using `.\examples\FileBrowser.cmd -native` or `sh examples/run.sh files -native`.
+
+**Browse a folder from your computer.** Each launch starts with a private virtual `C:`. Try `.\examples\FileBrowser.cmd -mount "D=examples"` on Windows or `sh examples/run.sh files -mount "D=examples"` on macOS and Linux. File Browser opens a read-only copy of the package’s examples folder as `D:`. Changes on your computer appear the next time you launch it.
+
+**Multiple windows.** PMView’s **New PMView Window** starts another independent session. File Browser’s **New window…** opens a second view in the same session. In seamless mode, use the system menu to switch between those views. The [browser desktop](https://cbratschi.github.io/pm-anywhere/) can show both views side by side.
+
 ### Already have a program?
 
 - **Browser** — Drop a trusted OS/2 EXE or ZIP onto the [desktop](https://cbratschi.github.io/pm-anywhere/).
 - **Windows** — Drag the EXE onto `PMAnywhere.exe` in the [native package](#choose-a-package).
 - **Linux or macOS** — Run `./pm ./APP.EXE` in the extracted package.
 
-[The story](#why-pm-anywhere-exists) · [Architecture](#how-it-works) · [Packages](#choose-a-package) · [Examples](#launch-the-examples) · [User guide](docs/guide.md) · [Build](#build-from-source) · [Contribute](#development) · [Licenses](#distribution-and-licenses)
+[Seamless mode](#seamless-mode) · [The story](#why-pm-anywhere-exists) · [Architecture](#how-it-works) · [Packages](#choose-a-package) · [Examples](#launch-the-examples) · [User guide](docs/guide.md) · [Build](#build-from-source) · [Contribute](#development) · [Licenses](#distribution-and-licenses)
 
 ## Why PM Anywhere exists
 
@@ -141,7 +162,9 @@ The Mac builds have no Apple Developer ID signature or notarization. Linux requi
 
 **Which `index.html`?** Double-click the one in `demo/` or the offline ZIP. The one in `web/` or the hosted ZIP fetches its files over HTTP. For a local server, start `PMAnywhereWeb.exe` or `./pmweb` in the native package and leave it running. If you see a fetch error after double-clicking a hosted file, switch to the offline copy.
 
-**Seamless launch.** Use these commands from the extracted Windows package, with options before the program path. Substitute your own files. On Unix use `./pm` with the same options.
+### Launch your own program in seamless mode
+
+Use these commands from the extracted Windows package, with options before the program path. Substitute your own files. On macOS and Linux use `./pm` with the same options.
 
 ```powershell
 .\PMAnywhere.exe -theme warp4 -lang en .\APP.EXE .\HELPER.DLL
