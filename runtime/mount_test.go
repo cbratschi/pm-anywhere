@@ -16,6 +16,7 @@ func TestFileBrowserMount(t *testing.T) {
     check(m.Run())
     check(m.Mount("d:", map[string][]byte{
         "A long directory name for the tree/Note.txt": []byte("test"),
+
         "Manuals/Note.txt": []byte("Nested document\r\n"),
         "Root.txt":         []byte("Hello"),
         "Empty/":           nil,
