@@ -1,0 +1,25 @@
+{
+    "overrides": [
+        {
+            "files": [
+                "*.html",
+                "*.js",
+                "*.cjs",
+                "*.mjs",
+                "*.jsx",
+                "*.ts",
+                "*.tsx",
+                "*.cts",
+                "*.mts"
+            ],
+            "options": {
+                "useTabs": false,
+                "singleQuote": true,
+                "tabWidth": 4,
+                "printWidth": 100,
+                "endOfLine": "lf",
+                "htmlWhitespaceSensitivity": "ignore"
+            }
+        }
+    ]
+}

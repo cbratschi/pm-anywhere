@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1000" height="414" viewBox="0 0 1000 414" role="img" aria-labelledby="title description">
+    <title id="title">One OS/2 program, two ways to see it</title>
+    <desc id="description">The LX loader prepares an EXE and its application DLLs. Unicorn runs x86 instructions.
+        PM Anywhere implements OS/2 services in Go and keeps files on a private virtual drive.
+        A native desktop or browser displays the result and sends mouse and keyboard input back.</desc>
+    <defs>
+        <linearGradient id="caption" x2="0" y2="1">
+            <stop stop-color="#155db1"/>
+            <stop offset="1" stop-color="#0a1b67"/>
+        </linearGradient>
+        <linearGradient id="dusk" x2="0" y2="1">
+            <stop stop-color="#352369"/>
+            <stop offset=".62" stop-color="#d35f76"/>
+            <stop offset="1" stop-color="#ffae61"/>
+        </linearGradient>
+        <g id="landscape">
+            <path fill="url(#dusk)" d="M0 0h114v44H0z"/>
+            <circle cx="75" cy="37" r="12" fill="#ffed99"/>
+            <path fill="#174889" d="M0 44h114v22H0z"/>
+            <path fill="#ffb776" d="M62 45h25v2H62zm4 5h17v2H66zm-3 5h23v2H63zm6 6h10v2H69z"/>
+            <path fill="#171b45" d="M0 42h12v4h12v3h13v4h16v4h5v9H0zM96 44l8-5h10v7H96z"/>
+            <path fill="#ffdec2" d="M21 27h7v23h-7z"/>
+            <path fill="#b73653" d="M20 34h9v5h-9zm0-10h9v5h-9z"/>
+            <path fill="#151938" d="M17 24l8-6 7 6zM19 29h11v2H19z"/>
+            <path fill="#fffdae" d="M22 25h5v3h-5z"/>
+        </g>
+        <g id="window">
+            <path fill="#bfc9d3" stroke="#162957" stroke-width="2" d="M0 0h124v92H0z"/>
+            <path stroke="#fff" fill="none" stroke-width="2" d="M2 90V2h120"/>
+            <path fill="url(#caption)" d="M5 5h114v14H5z"/>
+            <path fill="#edf2fa" d="M7 7h10v10H7zm87 0h10v10H94zm12 0h11v10h-11z"/>
+            <path fill="#192f59" d="M9 11h6v2H9zm87 3h6v1h-6zm12-5h7v2h-7z"/>
+            <use xlink:href="#landscape" x="5" y="21"/>
+        </g>
+        <g id="arrow">
+            <path stroke="#155db1" stroke-width="3" fill="none" d="M0 0h50"/>
+            <path fill="#155db1" d="M49-7l12 7-12 7z"/>
+        </g>
+    </defs>
+
+    <path fill="#f5f8fc" d="M0 0h1000v414H0z"/>
+    <g font-family="Segoe UI, Arial, sans-serif" fill="#112d56">
+        <g font-size="20" font-weight="bold" text-anchor="middle">
+            <text x="120" y="46">Your program</text>
+            <text x="480" y="46">One private session</text>
+            <text x="852" y="46">Choose a host</text>
+        </g>
+
+        <!-- The guest program stays unchanged. -->
+        <g transform="translate(65 91)">
+            <path fill="#cdd8e6" d="M9 7h76l34 34v102H9z"/>
+            <path fill="#fff" stroke="#19396b" stroke-width="3" d="M0 0h76l34 34v102H0z"/>
+            <path fill="#dcecff" stroke="#19396b" stroke-width="3" d="M76 0v34h34"/>
+            <path fill="#7da0ca" d="M18 23h38v5H18zm0 18h56v5H18zm0 18h76v5H18z"/>
+            <path fill="url(#caption)" d="M-8 77h126v46H-8z"/>
+            <text x="55" y="110" font-size="31" fill="white" font-weight="bold" text-anchor="middle">EXE</text>
+        </g>
+        <g text-anchor="middle">
+            <text x="120" y="272" font-size="21" font-weight="bold">OS/2 LX</text>
+            <text x="120" y="299" font-size="17">+ application DLLs</text>
+        </g>
+        <use xlink:href="#arrow" x="205" y="167"/>
+        <text x="235" y="145" font-size="17" text-anchor="middle">Load</text>
+
+        <!-- The three services share guest state. -->
+        <g transform="translate(282 72)">
+            <path fill="#cdd8e6" d="M6 7h396v248H6z"/>
+            <path fill="#fff" stroke="#19396b" stroke-width="2" d="M0 0h396v248H0z"/>
+            <path fill="url(#caption)" d="M0 0h396v46H0z"/>
+            <g fill="#e1ebf5">
+                <path d="M10 10h26v26H10zm318 0h26v26h-26zm31 0h26v26h-26z"/>
+                <path fill="#102952" d="M15 21h16v4H15zm318 7h15v3h-15zm31-12h16v4h-16z"/>
+            </g>
+            <text x="49" y="31" font-size="23" font-weight="bold" fill="#fff">PM Anywhere</text>
+            <path stroke="#d1ddec" stroke-width="1.5" d="M16 113h364M16 180h364"/>
+            <g stroke="#165d9f" stroke-width="3" fill="#dcefff" stroke-linejoin="round">
+                <path d="M24 64h32v32H24z"/>
+                <path fill="#165d9f" d="M34 74h12v12H34z"/>
+                <path d="M31 57v7m9-7v7m9-7v7M31 96v7m9-7v7m9-7v7M17 71h7m-7 9h7m-7 9h7m32-18h7m-7 9h7m-7 9h7"/>
+                <path d="M20 130h40v33H20zm0 9h40m-31 7h13m-13 8h22"/>
+                <path d="M18 199h18l5 6h20v24H18z"/>
+                <path fill="#9fdeda" d="M18 229l6-19h41l-5 19z"/>
+            </g>
+            <g font-size="20" font-weight="bold">
+                <text x="81" y="76">x86 CPU</text>
+                <text x="81" y="143">OS/2 services in Go</text>
+                <text x="81" y="210">Virtual drive</text>
+            </g>
+            <g font-size="17" fill="#344f71">
+                <text x="81" y="99">Unicorn runs the instructions</text>
+                <text x="81" y="166">Messages, controls and graphics</text>
+                <text x="81" y="233">File copies and read-only mounts</text>
+            </g>
+        </g>
+
+        <!-- Hosts present the same application and return input. -->
+        <path d="M683 193h33V119h36m-36 74v72h36" fill="none" stroke="#155db1" stroke-width="3"/>
+        <path fill="#155db1" d="M748 112l12 7-12 7zm0 146 12 7-12 7z"/>
+        <use xlink:href="#window" x="773" y="73"/>
+        <g transform="translate(773 217)">
+            <rect width="124" height="92" rx="7" fill="#fff" stroke="#163e70" stroke-width="2"/>
+            <path fill="#dceafb" d="M6 1h112q5 0 5 6v13H1V7q0-6 5-6"/>
+            <path fill="#5c7194" d="M9 8h6v6H9zm11 0h6v6h-6zm11 0h6v6h-6z"/>
+            <path fill="#fff" d="M44 7h69v8H44z"/>
+            <use xlink:href="#landscape" x="5" y="21"/>
+        </g>
+        <g font-size="17" fill="#344f71">
+            <text x="910" y="123">Tk</text>
+            <text x="910" y="270">Wasm</text>
+        </g>
+        <g font-size="19" text-anchor="middle" font-weight="bold">
+            <text x="835" y="193">Native window</text>
+            <text x="835" y="338">Browser</text>
+        </g>
+        <path fill="none" stroke="#007c77" stroke-width="3" d="M835 350v28H480v-33"/>
+        <path fill="#007c77" d="M473 346l7-12 7 12z"/>
+        <text x="655" y="368" text-anchor="middle" font-size="17" fill="#00655e">Mouse and keyboard</text>
+    </g>
+</svg>

@@ -1,0 +1,319 @@
+package pm
+
+import "slices"
+
+// logicalColors records a PS color table. A negative entry denotes an
+// unpopulated index. A nil slice selects the standard PM color table.
+type logicalColors struct {
+    format  int
+    options int
+    entries []int
+}
+
+// maxLogicalColors caps sparse guest color tables on the virtual display.
+const maxLogicalColors = 65536
+
+// colorEntries resolves a selected palette by handle so updates affect all
+// presentation spaces that refer to the same guest palette.
+func (p *Presentation) colorEntries(h int) ([]int, int, int) {
+    if s := p.spaces[h]; s != nil {
+        if pal := p.palettes[s.palette]; pal != nil {
+            return pal, 4, 0
+        }
+
+        if s.colors.entries != nil || s.colors.format == 3 {
+            return s.colors.entries, s.colors.format, s.colors.options
+        }
+    }
+
+    return pmPalette[:], p.values[pair{h, psColorFormat}], 0
+}
+
+// resolveColor converts a PM index to RGB, preserving literal colors in RGB mode.
+func (p *Presentation) resolveColor(h, index int) int {
+    if index < 0 {
+        return p.systemColor(index)
+    }
+
+    entries, format, _ := p.colorEntries(h)
+
+    if format == 3 {
+        return index & rgbMask
+    }
+
+    if index < len(entries) && entries[index] >= 0 {
+        return entries[index] & rgbMask
+    }
+
+    return p.systemColor(index)
+}
+
+// closestIndex finds the nearest defined RGB color. Exact matches keep the
+// first matching index, including duplicate entries in a logical palette.
+func closestIndex(entries []int, rgb int) int {
+    best, distance := -254, 3*256*256
+
+    for i, value := range entries {
+        if value < 0 {
+            continue
+        }
+
+        r := (value >> 16 & 255) - (rgb >> 16 & 255)
+        g := (value >> 8 & 255) - (rgb >> 8 & 255)
+        b := (value & 255) - (rgb & 255)
+        delta := r*r + g*g + b*b
+
+        if delta < distance {
+            best, distance = i, delta
+
+            if delta == 0 {
+                break
+            }
+        }
+    }
+
+    return best
+}
+
+// loadColors installs an indexed or consecutive OS/2 logical color table.
+// Validate all index/value pairs before replacing the guest's previous table.
+func (m *Machine) loadColors(p params) int {
+    h, flags, format, start, count, addr := p[0], p[1], p[2], p[3], p[4], p[5]
+
+    if format < 0 || format > 3 || flags&^31 != 0 ||
+        count < 0 || count > 2*maxLogicalColors || count > 0 && addr == 0 {
+        return 0
+    }
+
+    table := logicalColors{format: format, options: flags &^ 1}
+
+    if format == 1 || format == 2 {
+        if format == 1 && count%2 != 0 ||
+            format == 2 && (start < 0 || start > maxLogicalColors-count) {
+            return 0
+        }
+
+        data := m.read(addr, count*4)
+        end := start + count
+
+        if format == 1 {
+            end = 0
+
+            for i := 0; i < len(data); i += 8 {
+                id := int(le.Uint32(data[i:]))
+
+                if id >= maxLogicalColors {
+                    return 0
+                }
+
+                end = max(end, id+1)
+            }
+        }
+
+        old, prior, _ := m.colorEntries(h)
+
+        if flags&1 != 0 || prior == 3 || prior == 4 {
+            old = pmPalette[:]
+        }
+
+        table.entries = slices.Clone(old)
+
+        for len(table.entries) < end {
+            table.entries = append(table.entries, -1)
+        }
+
+        for i := 0; i < count; i++ {
+            id := start + i
+
+            if format == 1 {
+                id = int(le.Uint32(data[i*4:]))
+                i++
+            }
+
+            table.entries[id] = int(le.Uint32(data[i*4:])) & rgbMask
+        }
+    }
+
+    s := m.space(h)
+    s.colors = table
+    s.palette = 0
+    m.values[pair{h, psColorFormat}] = format
+
+    return 1
+}
+
+// colorData returns the table format, lowest and highest defined indexes and
+// creation flags in QCD order. The count is in LONGs, not bytes.
+func (m *Machine) colorData(p params) int {
+    if p[1] < 1 || p[1] > 4 || p[2] == 0 {
+        return 0
+    }
+
+    entries, format, flags := m.colorEntries(p[0])
+    low, high := 0, len(entries)-1
+
+    for low <= high && entries[low] < 0 {
+        low++
+    }
+
+    if format == 3 {
+        low, high = 0, 0xffffff
+    }
+
+    data := [...]int{format, low, high, flags}
+
+    m.words(p[2], data[:p[1]]...)
+
+    return 1
+}
+
+// queryColors enumerates logical entries or a bounded slice of the virtual
+// 24-bit display. LCOLOPT_INDEX returns complete index/color pairs only.
+func (m *Machine) queryColors(real bool, p params) int {
+    flags, start, count := p[1], p[2], p[3]
+
+    if flags&^3 != 0 || start < 0 || start > 0x7fffffff ||
+        count < 0 || count > 2*maxLogicalColors || count > 0 && p[4] == 0 {
+        return -1
+    }
+
+    table, format, _ := m.colorEntries(p[0])
+    limit := len(table)
+
+    if real {
+        limit = deviceCaps[14]
+    } else if format == 3 {
+        return -2
+    }
+
+    indexed := flags&2 != 0
+
+    if indexed {
+        count &^= 1
+    }
+
+    result := make([]int, 0, count)
+
+    for id := start; id < limit && len(result) < count; id++ {
+        rgb := id
+
+        if !real {
+            rgb = table[id]
+
+            if rgb >= 0 {
+                rgb &= rgbMask
+            }
+        }
+
+        if indexed {
+            if rgb < 0 {
+                continue
+            }
+
+            result = append(result, id)
+        }
+
+        result = append(result, rgb)
+    }
+
+    m.words(p[4], result...)
+
+    return len(result)
+}
+
+// paletteAPI manages guest palette handles and their selection lifetimes.
+// GpiAnimatePalette changes reserved entries only and returns the remap count.
+func (m *Machine) paletteAPI(api string, p params) int {
+    handle := p[0]
+
+    switch api {
+        case "GpiCreatePalette":
+            if p[2] != 2 || p[3] < 1 || p[3] > 256 || p[4] == 0 || len(m.palettes) >= 256 {
+                return 0
+            }
+
+            entries := make([]int, p[3])
+            data := m.read(p[4], len(entries)*4)
+
+            for i := range entries {
+                entries[i] = int(le.Uint32(data[i*4:]))
+            }
+
+            id := m.next()
+            m.palettes[id] = entries
+
+            return id
+
+        case "GpiSelectPalette":
+            if p[1] != 0 && m.palettes[p[1]] == nil {
+                return -1
+            }
+
+            s := m.space(handle)
+            old := s.palette
+            s.palette = p[1]
+
+            return old
+
+        case "GpiQueryPalette":
+            return m.space(handle).palette
+
+        case "GpiDeletePalette":
+            if m.palettes[handle] == nil {
+                return 0
+            }
+
+            for _, s := range m.spaces {
+                if s.palette == handle {
+                    return 0
+                }
+
+                for i := range s.saved {
+                    if s.saved[i].palette == handle {
+                        return 0
+                    }
+                }
+            }
+
+            delete(m.palettes, handle)
+
+            return 1
+    }
+
+    entries := m.palettes[handle]
+    animate := api == "GpiAnimatePalette"
+
+    if entries == nil || p[1] != 2 || p[2] < 0 || p[3] < 0 ||
+        p[3] > len(entries)-p[2] || p[3] != 0 && p[4] == 0 {
+        if animate {
+            return -1
+        }
+
+        return 0
+    }
+
+    data := m.read(p[4], p[3]*4)
+    changed := 0
+
+    for i := range p[3] {
+        id := p[2] + i
+        value := int(le.Uint32(data[i*4:]))
+
+        if animate {
+            if entries[id]&(1<<24) == 0 {
+                continue
+            }
+
+            value = entries[id]&0xff000000 | value&rgbMask
+        }
+
+        entries[id] = value
+        changed++
+    }
+
+    if animate {
+        return changed
+    }
+
+    return 1
+}

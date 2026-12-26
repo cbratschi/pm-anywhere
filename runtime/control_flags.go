@@ -1,0 +1,196 @@
+package pm
+
+// bsDefault marks the button activated by Enter in a PM dialog.
+const (
+    bsDefault = 0x400 // BS_DEFAULT
+)
+
+// bsPushButton and its siblings select how a button draws and reacts to a click.
+// bsHelp sends WM_HELP when the button is activated.
+const (
+    bsPushButton      = 0     // BS_PUSHBUTTON
+    bsAutoCheckbox    = 2     // BS_AUTOCHECKBOX
+    bsRadioButton     = 3     // BS_RADIOBUTTON
+    bsAutoRadioButton = 4     // BS_AUTORADIOBUTTON
+    bsHelp            = 0x100 // BS_HELP
+)
+
+// buttonKindMask excludes the notebook button bit when comparing button types.
+// staticKindMask separates static control kinds from their text format flags.
+const (
+    buttonKindMask = 0x07 // Low three bits of a WC_BUTTON style.
+    staticKindMask = 0x3f // Low six bits of a WC_STATIC style.
+)
+
+// bnClicked reports a button activation to the owner through WM_CONTROL.
+const (
+    bnClicked = 1 // BN_CLICKED
+)
+
+// lnSelect reports a list box selection change to its owner.
+const (
+    lnSelect = 1 // LN_SELECT
+)
+
+// ssText and related styles select the content or frame of a static control.
+const (
+    ssText         = 1  // SS_TEXT
+    ssGroupBox     = 2  // SS_GROUPBOX
+    ssIcon         = 3  // SS_ICON
+    ssFgndRect     = 5  // SS_FGNDRECT
+    ssHalftoneRect = 6  // SS_HALFTONERECT
+    ssBkgndRect    = 7  // SS_BKGNDRECT
+    ssFgndFrame    = 8  // SS_FGNDFRAME
+    ssBkgndFrame   = 10 // SS_BKGNDFRAME
+)
+
+// cbsSimple and related styles select editable and list-only combo boxes.
+// cbsCompatible requests the legacy selection behavior.
+const (
+    cbsSimple       = 1 // CBS_SIMPLE
+    cbsDropdown     = 2 // CBS_DROPDOWN
+    cbsDropdownList = 4 // CBS_DROPDOWNLIST
+    cbsCompatible   = 8 // CBS_COMPATIBLE
+)
+
+// mlsWordWrap fits an MLE to its visible text width.
+const (
+    mlsWordWrap = 1 // MLS_WORDWRAP
+)
+
+// slsVertical and related flags describe the slider axis, scale and interaction.
+// The bottom and top flags correspond to left and right on horizontal sliders.
+const (
+    slsVertical      = 1     // SLS_VERTICAL
+    slsButtonsBottom = 0x10  // SLS_BUTTONSBOTTOM
+    slsButtonsTop    = 0x20  // SLS_BUTTONSTOP
+    slsOwnerDraw     = 0x40  // SLS_OWNERDRAW
+    slsReadOnly      = 0x80  // SLS_READONLY
+    slsHomeTop       = 0x200 // SLS_HOMETOP
+    slsPrimaryScale2 = 0x400 // SLS_PRIMARYSCALE2
+)
+
+// bksMajorTabBottom and bksTabbedDialog affect notebook layout.
+const (
+    bksMajorTabBottom = 0x80  // BKS_MAJORTABBOTTOM
+    bksTabbedDialog   = 0x800 // BKS_TABBEDDIALOG
+)
+
+// bkaLast and related selectors locate a page for BKM_QUERYPAGEID.
+const (
+    bkaLast  = 2  // BKA_LAST
+    bkaFirst = 4  // BKA_FIRST
+    bkaNext  = 8  // BKA_NEXT
+    bkaPrev  = 16 // BKA_PREV
+    bkaTop   = 32 // BKA_TOP
+)
+
+// bkaMajorTab and bkaMinorTab select which tab dimensions to set.
+// bkaMajor marks a page that starts a new group.
+const (
+    bkaMajorTab = 1    // BKA_MAJORTAB
+    bkaMinorTab = 2    // BKA_MINORTAB
+    bkaMajor    = 0x40 // BKA_MAJOR
+)
+
+// bknPageSelectedPending lets the owner veto a page change before bknPageSelected.
+const (
+    bknPageSelectedPending = 134 // BKN_PAGESELECTEDPENDING
+    bknPageSelected        = 130 // BKN_PAGESELECTED
+)
+
+// dtQueryExtent and related WinDrawText flags also apply to static labels.
+const (
+    dtQueryExtent = 2      // DT_QUERYEXTENT
+    dtUnderscore  = 0x10   // DT_UNDERSCORE
+    dtTextAttrs   = 0x40   // DT_TEXTATTRS
+    dtCenter      = 0x100  // DT_CENTER
+    dtRight       = 0x200  // DT_RIGHT
+    dtVCenter     = 0x400  // DT_VCENTER
+    dtBottom      = 0x800  // DT_BOTTOM
+    dtMnemonic    = 0x2000 // DT_MNEMONIC
+    dtWordBreak   = 0x4000 // DT_WORDBREAK
+    dtEraseRect   = 0x8000 // DT_ERASERECT
+)
+
+// fattrSelItalic and related flags select the requested font variations.
+const (
+    fattrSelItalic     = 1  // FATTR_SEL_ITALIC
+    fattrSelUnderscore = 2  // FATTR_SEL_UNDERSCORE
+    fattrSelBold       = 32 // FATTR_SEL_BOLD
+)
+
+// ccsMiniRecordCore selects the smaller container record layout.
+const (
+    ccsMiniRecordCore = 0x40 // CCS_MINIRECORDCORE
+)
+
+// cvTree enables hierarchical container records.
+const (
+    cvTree = 0x40 // CV_TREE
+)
+
+// caOwnerDraw delegates record painting to the owner. caTreeLine connects nodes.
+const (
+    caOwnerDraw = 0x4000   // CA_OWNERDRAW
+    caTreeLine  = 0x400000 // CA_TREELINE
+)
+
+// cmaParent and the other CM_QUERYRECORD selectors traverse the record hierarchy.
+const (
+    cmaParent     = 1     // CMA_PARENT
+    cmaFirstChild = 2     // CMA_FIRSTCHILD
+    cmaLastChild  = 4     // CMA_LASTCHILD
+    cmaFirst      = 0x10  // CMA_FIRST
+    cmaLast       = 0x20  // CMA_LAST
+    cmaPrev       = 0x80  // CMA_PREV
+    cmaNext       = 0x100 // CMA_NEXT
+)
+
+// cmaFlWindowAttr and the remaining flags select fields to update in CM_SETCNRINFO.
+const (
+    cmaFlWindowAttr       = 4      // CMA_FLWINDOWATTR
+    cmaLineSpacing        = 8      // CMA_LINESPACING
+    cmaSlBitmapOrIcon     = 0x80   // CMA_SLBITMAPORICON
+    cmaXVertSplitBar      = 0x100  // CMA_XVERTSPLITBAR
+    cmaCxTreeIndent       = 0x1000 // CMA_CXTREEINDENT
+    cmaSlTreeBitmapOrIcon = 0x4000 // CMA_SLTREEBITMAPORICON
+)
+
+// cmaFree releases the storage of removed container records or fields.
+const (
+    cmaFree = 1 // CMA_FREE
+)
+
+// craSelected and related record attributes govern tree visibility and emphasis.
+const (
+    craSelected = 1      // CRA_SELECTED
+    craCursored = 4      // CRA_CURSORED
+    craFiltered = 0x10   // CRA_FILTERED
+    craExpanded = 0x80   // CRA_EXPANDED
+    craIgnore   = 0x8000 // CRA_IGNORE
+)
+
+// bsUserButton delegates toolbar painting to the owner window.
+const (
+    bsUserButton = 7 // BS_USERBUTTON
+)
+
+// enChange identifies an updated entry field in WM_CONTROL.
+const (
+    enChange = 4 // EN_CHANGE
+)
+
+// cbnEFChange and related notifications distinguish typing from a list selection.
+const (
+    cbnEFChange = 1 // CBN_EFCHANGE
+    cbnLBSelect = 4 // CBN_LBSELECT
+    cbnEnter    = 7 // CBN_ENTER
+)
+
+// recordCoreSize and miniRecordCoreSize are the fixed OS/2 record headers in bytes.
+// A guest may append its own fields after either header.
+const (
+    recordCoreSize     = 56 // RECORDCORE
+    miniRecordCoreSize = 28 // MINIRECORDCORE
+)

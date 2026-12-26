@@ -1,0 +1,15 @@
+[*.{go,html,js,cjs,mjs,jsx,ts,tsx,cts,mts,ps1}]
+indent_style = space
+indent_size = 4
+tab_width = 4
+end_of_line = lf
+charset = utf-8
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.cmd]
+indent_style = space
+indent_size = 4
+end_of_line = crlf
+insert_final_newline = true
+trim_trailing_whitespace = true

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'"
+        />
+        <title>PM Anywhere</title>
+        <link rel="icon" href="logo.svg" />
+        <link rel="stylesheet" href="style.css" />
+        <link rel="stylesheet" href="keyboard.css" />
+    </head>
+    <body>
+        <header>
+            <strong>
+                <i></i>
+                PM Anywhere
+            </strong>
+            <button id="launch" data-de="Programm öffnen…">Open program…</button>
+            <button hidden id="demo">Bitmap Viewer</button>
+            <button hidden id="fileDemo">File Browser</button>
+            <select id="stylePicker" aria-label="Frame style">
+                <option value="warp4">OS/2 Warp 4</option>
+                <option value="warp3">OS/2 Warp 3</option>
+                <option value="candybarz">CandyBarZ</option>
+                <option value="ecs">eComStation</option>
+                <option value="native" data-de="Browser">Browser</option>
+            </select>
+            <select id="language" aria-label="Language">
+                <option value="en">English</option>
+                <option value="de">Deutsch</option>
+            </select>
+        </header>
+        <main id="workspace">
+            <div id="empty" role="status">Starting WebAssembly…</div>
+            <section id="frame" class="warp4" hidden>
+                <div id="caption">
+                    <button
+                        id="system"
+                        aria-label="System menu"
+                        aria-haspopup="menu"
+                        aria-expanded="false"
+                    >
+                        <canvas id="appIcon" width="16" height="16" hidden></canvas>
+                    </button>
+                    <div id="title"></div>
+                    <button id="closeApp" aria-label="Close">
+                        <canvas aria-hidden="true"></canvas>
+                    </button>
+                    <button id="minimize" aria-label="Minimize">
+                        <canvas aria-hidden="true"></canvas>
+                    </button>
+                    <button id="maximize" aria-label="Maximize or restore">
+                        <canvas aria-hidden="true"></canvas>
+                    </button>
+                </div>
+                <nav id="menus" role="menubar" aria-label="Application"></nav>
+                <div id="toolbar"></div>
+                <div id="client">
+                    <div id="filePane" hidden></div>
+                    <canvas id="bitmap" hidden></canvas>
+                    <pre id="console" hidden></pre>
+                    <pre id="vio" tabindex="0" aria-label="OS/2 VIO 80 × 25" hidden></pre>
+                </div>
+                <div id="fileStatus" hidden></div>
+                <div id="notice" role="status" hidden></div>
+            </section>
+            <button id="restore" hidden></button>
+        </main>
+        <footer>
+            <span id="hint" data-de="OS/2-EXE oder ZIP hier ablegen">
+                Drop an OS/2 EXE or ZIP here
+            </span>
+            <span id="state">WebAssembly</span>
+        </footer>
+        <input hidden id="file" type="file" accept=".zip,.exe,.ttf,.otf,.ttc,.otc,.fnt" />
+        <input hidden id="addDocument" type="file" />
+        <input hidden id="folder" type="file" webkitdirectory multiple />
+        <dialog id="drives">
+            <form method="dialog">
+                <b data-de="Laufwerk öffnen">Open drive</b>
+                <div id="roots"></div>
+                <div id="mountControls">
+                    <p data-de="Schreibgeschützte Kopie für diese Sitzung">
+                        Read-only copy for this session
+                    </p>
+                    <select id="letter" aria-label="Drive letter"></select>
+                    <button id="mountFolder" type="button" data-de="Ordner einbinden…">
+                        Mount folder…
+                    </button>
+                </div>
+                <button value="cancel" data-de="Abbrechen">Cancel</button>
+            </form>
+        </dialog>
+        <input hidden id="import" type="file" accept=".bmp,.bma,.ico" />
+        <dialog id="picker">
+            <form method="dialog">
+                <b data-de="Virtuelles Laufwerk C:">Virtual drive C:</b>
+                <select size="7" id="files" aria-label="Virtual drive"></select>
+                <button value="import" data-de="Importieren…">Import…</button>
+                <button value="cancel" data-de="Abbrechen">Cancel</button>
+                <button value="open" data-de="Öffnen">Open</button>
+                <button hidden value="export" data-de="Kopie exportieren">Export copy</button>
+            </form>
+        </dialog>
+        <dialog id="saveName">
+            <form method="dialog">
+                <label>
+                    C:\
+                    <input id="newName" maxlength="160" required pattern="[^\\\/:]+" />
+                </label>
+                <button value="save" data-de="Speichern">Save</button>
+                <button value="cancel" formnovalidate data-de="Abbrechen">Cancel</button>
+            </form>
+        </dialog>
+        <dialog id="programs">
+            <form method="dialog">
+                <b data-de="OS/2-Programm auswählen">Choose an OS/2 program</b>
+                <select size="7" id="members" aria-label="Executable"></select>
+                <button value="cancel" data-de="Abbrechen">Cancel</button>
+                <button value="open" data-de="Öffnen">Open</button>
+            </form>
+        </dialog>
+        <dialog id="message">
+            <form method="dialog">
+                <b id="subject"></b>
+                <pre id="body"></pre>
+                <button>OK</button>
+            </form>
+        </dialog>
+        <script src="transport.js"></script>
+        <script src="vendor/wasm_exec.js"></script>
+        <script src="vendor/cpu.js"></script>
+        <script src="menus.js"></script>
+        <script src="chrome.js"></script>
+        <script src="file-browser.js"></script>
+        <script src="client.js"></script>
+        <script src="vio.js"></script>
+        <script src="keyboard.js"></script>
+        <script src="touch.js"></script>
+        <script src="vp-window.js"></script>
+        <script src="app.js"></script>
+    </body>
+</html>

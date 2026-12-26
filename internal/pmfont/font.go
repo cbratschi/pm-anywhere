@@ -1,0 +1,538 @@
+// Package pmfont measures and paints CP850 text on a 96 dpi PM display.
+// The same logical advances are used for GPI queries, layout and rasterization.
+package pmfont
+
+import (
+    "image"
+    "image/color"
+    "image/draw"
+    "strings"
+    "sync"
+
+    "golang.org/x/image/font"
+    "golang.org/x/image/font/gofont/gomono"
+    "golang.org/x/image/font/gofont/goregular"
+    "golang.org/x/image/font/sfnt"
+    "golang.org/x/image/math/fixed"
+    "golang.org/x/image/vector"
+    "golang.org/x/text/encoding/charmap"
+)
+
+// Face describes one logical character box. The zero value selects the
+// default 9 point PM face. Names are guest-visible even for substituted fonts.
+type Face struct {
+    Name       string
+    Em         int
+    Mono       bool
+    Vertical   bool // Upright PM baseline rotated a quarter turn counterclockwise.
+    Italic     bool // FATTR_SEL_ITALIC in the selected font.
+    Bold       bool // FATTR_SEL_BOLD or a bold face name.
+    BoxWidth   int  // GpiSetCharBox width. Zero requests a square em.
+    Shear      int  // Horizontal displacement per 1024 vertical pixels, relative to the baseline.
+    Underscore bool // FATTR_SEL_UNDERSCORE in the selected logical font.
+}
+
+// Default requests 9 point WarpSans on the logical 96 dpi display.
+var Default = Face{Name: "WarpSans", Em: 12}
+
+// Caption is the bold counterpart used by the Warp 4 frame.
+var Caption = Face{Name: "WarpSans", Em: 12, Bold: true}
+
+// Metrics describes one CP850 size. Pixel advances include trailing spaces.
+type Metrics struct {
+    Source                             string // Physical family, independent of the name requested by the guest.
+    bitmap                             *strike
+    outline                            *sfnt.Font
+    horizontal                         int
+    fitAdvance                         bool // High-DPI substitution for a measured bitmap strike.
+    underline, thickness               int
+    Fixed, Bold, Italic                bool
+    XHeight, CapHeight                 int
+    Ascent, Descent, MaxWidth, Average int
+    widths                             [256]int
+    glyphs                             [256]sfnt.GlyphIndex
+}
+
+// regular parses the bundled proportional fallback once.
+var regular = sync.OnceValue(func() *sfnt.Font { return parse(goregular.TTF) })
+
+// mono parses the bundled fixed-width fallback once.
+var mono = sync.OnceValue(func() *sfnt.Font { return parse(gomono.TTF) })
+
+// The two Workplace entries match the order of the embedded fonts.
+const (
+    proportionalFace = iota
+    monoFace
+    workplaceRegular
+    workplaceBold
+)
+
+// tables caches metrics by face, vertical size and horizontal size in logical pixels.
+var tables [4][49][49]struct {
+    once    sync.Once
+    metrics *Metrics
+}
+
+// parse accepts only the compiled-in fonts, never guest data.
+func parse(data []byte) *sfnt.Font {
+    f, err := sfnt.Parse(data)
+
+    if err != nil {
+        panic(err)
+    }
+
+    return f
+}
+
+// resolve selects an outline family and tells the caller if this request
+// can use a private WarpSans strike. An explicit Workplace Sans request
+// always selects the bundled family.
+func (f Face) resolve() (index int, warp bool) {
+    if f.Mono {
+        return monoFace, false
+    }
+
+    bold := f.Bold
+
+    switch {
+        case strings.EqualFold(f.Name, "WarpSans Bold"):
+            bold, warp = true, true
+
+        case f.Name == "", strings.EqualFold(f.Name, "WarpSans"):
+            warp = true
+
+        case strings.EqualFold(f.Name, "Workplace Sans Bold"):
+            bold = true
+
+        case strings.EqualFold(f.Name, "Workplace Sans"):
+
+        default:
+            return proportionalFace, false
+    }
+
+    if bold {
+        return workplaceBold, warp
+    }
+
+    return workplaceRegular, warp
+}
+
+// font returns the compiled outline font for a logical family.
+func (f Face) font() *sfnt.Font {
+    switch i, _ := f.resolve(); i {
+        case monoFace:
+            return mono()
+
+        case proportionalFace:
+            return regular()
+
+        default:
+            return workplace[i-workplaceRegular].font()
+    }
+}
+
+// Size bounds guest-supplied dimensions before allocating a glyph cache.
+func (f Face) Size() int {
+    if f.Em == 0 {
+        return Default.Em
+    }
+
+    return min(48, max(6, f.Em))
+}
+
+// Width returns the horizontal dimension of the PM character box.
+func (f Face) Width() int {
+    if f.BoxWidth == 0 {
+        return f.Size()
+    }
+
+    return min(48, max(6, f.BoxWidth))
+}
+
+// HorizontalEm retains the historical width adjustment for Go Regular only.
+func (f Face) HorizontalEm() int {
+    if i, _ := f.resolve(); i != proportionalFace {
+        return f.Width()
+    }
+
+    return (5*f.Width() + 3) / 6
+}
+
+// Metrics returns an immutable, lazily built table shared by both hosts.
+func (f Face) Metrics() *Metrics {
+    i, warp := f.resolve()
+    em := f.Size()
+    useStrikes := i >= workplaceRegular && f.Width() == em && (em == 12 || em == 15)
+
+    if set := active.Load(); set != nil {
+        if custom := set.match(f, warp); custom != nil {
+            return custom.metrics(f)
+        }
+
+        if useStrikes && warp && set.warp[0] != nil {
+            return set.warp[(i-workplaceRegular)*2+(em-12)/3]
+        }
+    }
+
+    slot := &tables[i][f.Size()][f.HorizontalEm()]
+
+    slot.once.Do(func() {
+        m := &Metrics{
+            Source: [...]string{"Go Regular", "Go Mono", "Workplace Sans", "Workplace Sans"}[i],
+        }
+
+        slot.metrics = m
+        m.Descent = (f.Size() + 2) / 4
+        m.Ascent = f.Size() + 2 - m.Descent
+
+        if useStrikes {
+            m.Ascent, m.Descent = 12+(em-12)/3, 2+(em-12)/3
+            m.bitmap = workplace[i-workplaceRegular].screen(em, m.Ascent)
+        }
+
+        m.Bold = i == workplaceBold
+        m.Fixed = f.Mono
+
+        m.measureFace(f.font(), f.HorizontalEm())
+    })
+
+    return slot.metrics
+}
+
+// measureFace builds the CP850 advance and glyph tables from the same
+// face used by Painter. Caller owns the new table until publication.
+func (m *Metrics) measureFace(face *sfnt.Font, width int) {
+    m.outline, m.horizontal = face, width
+
+    var buf sfnt.Buffer
+
+    horizontal := fixed.I(width)
+
+    for j := range m.widths {
+        if m.bitmap != nil {
+            m.widths[j] = int(m.bitmap.Advances[j])
+        } else {
+            id, _ := face.GlyphIndex(&buf, charmap.CodePage850.DecodeByte(byte(j)))
+            inc, _ := face.GlyphAdvance(&buf, id, horizontal, font.HintingFull)
+            m.glyphs[j], m.widths[j] = id, min(128, max(1, inc.Round()))
+        }
+
+        m.MaxWidth = max(m.MaxWidth, m.widths[j])
+
+        if j >= 32 && j <= 126 {
+            m.Average += m.widths[j]
+        }
+    }
+
+    m.Average = (m.Average + 47) / 95
+}
+
+// Height is the baseline spacing and the extent of a bottom-aligned cell.
+func (m *Metrics) Height() int {
+    return m.Ascent + m.Descent
+}
+
+// Underline is the distance below the baseline, in PM pixels.
+func (m *Metrics) Underline() int {
+    if m.underline > 0 {
+        return m.underline
+    }
+
+    if m.bitmap != nil && m.bitmap.Fields[41] > 0 {
+        return int(m.bitmap.Fields[41])
+    }
+
+    if m.bitmap != nil {
+        return 2
+    }
+
+    return max(1, m.Descent-1)
+}
+
+// UnderlineSize is the stroke thickness in logical pixels.
+func (m *Metrics) UnderlineSize() int {
+    return max(1, m.thickness)
+}
+
+// Measure takes a counted byte string, including any embedded zeroes.
+func (m *Metrics) Measure(data []byte) int {
+    n := 0
+
+    for _, b := range data {
+        n += m.widths[b]
+    }
+
+    return n
+}
+
+// Width measures the UTF-8 representation exposed to host applications.
+func (m *Metrics) Width(text string) int {
+    n := 0
+
+    for _, r := range text {
+        b, _ := charmap.CodePage850.EncodeRune(r)
+        n += m.widths[b]
+    }
+
+    return n
+}
+
+// Painter caches device-resolution coverage masks for a single host.
+// Host DPI changes rasterization only. Positions stay in logical pixels.
+type Painter struct {
+    dpi      int
+    masks    map[glyph]*image.Alpha
+    outlines map[*Metrics]*Metrics
+}
+
+// glyph identifies a cached coverage mask by font metrics, pixel phase and CP850 code.
+type glyph struct {
+    face  *Metrics
+    phase int
+    code  byte
+}
+
+// px rounds a logical pixel distance to the nearest device pixel at the current DPI.
+func (p *Painter) px(n int) int {
+    return (n*p.dpi + 48) / 96
+}
+
+// mask rasterizes a single cell at the final device density. Rounding the
+// baseline once keeps adjacent characters level even at fractional scaling.
+func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
+    k := glyph{face: m, code: b}
+
+    if m.bitmap != nil {
+        k.phase = x * p.dpi % 96
+    }
+
+    if a := p.masks[k]; a != nil {
+        return a
+    }
+
+    if len(p.masks) >= 1024 {
+        clear(p.masks)
+    }
+
+    if m.bitmap != nil {
+        // Round at absolute cell boundaries, including fractional DPI.
+        x0 := p.px(x)
+        a := image.NewAlpha(image.Rect(0, 0, p.px(x+m.widths[b])-x0, p.px(m.Height())))
+
+        for y := range m.Height() {
+            row := m.bitmap.Rows[b][y]
+
+            for col := 0; row != 0; col, row = col+1, row<<1 {
+                if row&0x8000 != 0 {
+                    rect := image.Rect(p.px(x+col)-x0, p.px(y), p.px(x+col+1)-x0, p.px(y+1))
+
+                    draw.Draw(a, rect, image.Opaque, image.Point{}, draw.Src)
+                }
+            }
+        }
+
+        p.masks[k] = a
+
+        return a
+    }
+
+    a := image.NewAlpha(image.Rect(0, 0, p.px(m.widths[b])+1, p.px(m.Height())))
+
+    var buf sfnt.Buffer
+
+    path, err := m.outline.LoadGlyph(&buf, m.glyphs[b], fixed.I(f.Size())*fixed.Int26_6(p.dpi)/96, nil)
+
+    if err != nil {
+        return a
+    }
+
+    xscale := float32(m.horizontal) / float32(f.Size()*64)
+
+    //fit each outline to the guest cell so the next glyph is neither clipped nor displaced
+    if m.fitAdvance {
+        em := fixed.I(f.Size()) * fixed.Int26_6(p.dpi) / 96
+        advance, err := m.outline.GlyphAdvance(&buf, m.glyphs[b], em, font.HintingNone)
+
+        if err == nil && advance > 0 {
+            xscale = float32(m.widths[b]*p.dpi) / float32(96*advance)
+        }
+    }
+
+    baseline := float32(p.px(m.Ascent))
+    z := vector.NewRasterizer(a.Rect.Dx(), a.Rect.Dy())
+
+    for _, part := range path {
+        x, y := float32(part.Args[0].X)*xscale, baseline+float32(part.Args[0].Y)/64
+
+        switch part.Op {
+            case sfnt.SegmentOpMoveTo:
+                z.MoveTo(x, y)
+
+            case sfnt.SegmentOpLineTo:
+                z.LineTo(x, y)
+
+            case sfnt.SegmentOpQuadTo:
+                z.QuadTo(x, y, float32(part.Args[1].X)*xscale, baseline+float32(part.Args[1].Y)/64)
+
+            case sfnt.SegmentOpCubeTo:
+                z.CubeTo(
+                    x,
+                    y,
+                    float32(part.Args[1].X)*xscale,
+                    baseline+float32(part.Args[1].Y)/64,
+                    float32(part.Args[2].X)*xscale,
+                    baseline+float32(part.Args[2].Y)/64,
+                )
+        }
+    }
+
+    z.Draw(a, a.Rect, image.Opaque, image.Point{})
+
+    //preserve partial coverage on the edges of scaled screen glyphs
+    if m.fitAdvance && p.dpi == 96 {
+        for i, alpha := range a.Pix {
+            a.Pix[i] = byte(min(255, max(0, (int(alpha)-40)*255/164)))
+        }
+    }
+
+    p.masks[k] = a
+
+    return a
+}
+
+// scalableFace bypasses both WarpSans and Workplace Sans embedded bitmap
+// strikes at every DPI. Preserve the guest's measured advances and baseline.
+// Explicit host outlines never take this path.
+func (p *Painter) scalableFace(f Face, source *Metrics) *Metrics {
+    if raster := p.outlines[source]; raster != nil {
+        return raster
+    }
+
+    if p.outlines == nil {
+        p.outlines = make(map[*Metrics]*Metrics)
+    }
+
+    if len(p.outlines) >= 16 {
+        clear(p.outlines)
+    }
+
+    index, _ := f.resolve()
+
+    if index != workplaceBold {
+        index = workplaceRegular
+    }
+
+    raster := &Metrics{Ascent: source.Ascent, Descent: source.Descent}
+
+    raster.measureFace(workplace[index-workplaceRegular].font(), f.Width())
+
+    raster.widths = source.widths
+    raster.fitAdvance = true
+    p.outlines[source] = raster
+
+    return raster
+}
+
+// Slant converts a signed distance above the baseline into the horizontal
+// offset requested by GpiSetCharShear. It preserves the baseline advance.
+func (f Face) Slant(height int) int {
+    delta := height * f.Shear
+
+    if delta < 0 {
+        return (delta - 512) / 1024
+    }
+
+    return (delta + 512) / 1024
+}
+
+// Overhang reports extra pixels to the left and right of a sheared strip.
+// These margins affect the ink bounds but do not move the next character.
+func (f Face) Overhang() (int, int) {
+    if f.Shear == 0 {
+        return 0, 0
+    }
+
+    metrics := f.Metrics()
+    top, bottom := f.Slant(metrics.Ascent), f.Slant(-metrics.Descent)
+
+    return -min(top, bottom), max(top, bottom)
+}
+
+// shearStrip shifts each row of a transparent strip in place. The left
+// margin accommodates negative slopes and the descenders of italic text.
+func (p *Painter) shearStrip(strip *image.RGBA, f Face, left, baseline int) {
+    start := p.px(left)
+    base := p.px(baseline)
+
+    for y := range strip.Rect.Dy() {
+        shift := min(strip.Rect.Dx(), max(0, start+f.Slant(base-y)))
+        row := strip.Pix[y*strip.Stride : (y+1)*strip.Stride]
+
+        copy(row[4*shift:], row)
+        clear(row[:4*shift])
+    }
+}
+
+// Draw paints a transparent text strip. Clip at the visible logical width
+// so an oversized line cannot force an unbounded host allocation.
+func (p *Painter) Draw(f Face, text string, ink, dpi, limit int) *image.RGBA {
+    dpi = min(384, max(96, dpi))
+
+    if p.dpi != dpi {
+        p.dpi = dpi
+        p.masks = make(map[glyph]*image.Alpha)
+    }
+
+    m := f.Metrics()
+    left, right := f.Overhang()
+    w := max(1, min(8192, limit, left+m.Width(text)+right))
+    out := image.NewRGBA(image.Rect(0, 0, p.px(w), p.px(m.Height())))
+    brush := image.NewUniform(color.RGBA{byte(ink >> 16), byte(ink >> 8), byte(ink), 255})
+    raster := m
+
+    if m.bitmap != nil {
+        raster = p.scalableFace(f, m)
+    }
+
+    x := 0
+
+    for _, r := range text {
+        if x >= w {
+            break
+        }
+
+        b, _ := charmap.CodePage850.EncodeRune(r)
+        mask := p.mask(f, raster, b, x)
+
+        draw.DrawMask(
+            out,
+            mask.Rect.Add(image.Pt(p.px(x), 0)),
+            brush,
+            image.Point{},
+            mask,
+            image.Point{},
+            draw.Over,
+        )
+
+        x += m.widths[b]
+    }
+
+    if f.Shear != 0 {
+        p.shearStrip(out, f, left, m.Ascent)
+    }
+
+    if f.Vertical {
+        size := out.Bounds().Size()
+        rotated := image.NewRGBA(image.Rect(0, 0, size.Y, size.X))
+
+        for y := range size.Y {
+            for x := range size.X {
+                rotated.SetRGBA(y, size.X-1-x, out.RGBAAt(x, y))
+            }
+        }
+
+        return rotated
+    }
+
+    return out
+}

@@ -1,0 +1,136 @@
+# Release preparation
+
+The first release is [PM Anywhere 1.0](releases/1.0.md). Its Git tag is `v1.0`.
+
+Local builds and GitHub publication are separate steps. Neither building nor
+packaging updates a remote. The public site and all desktop packages include
+the same WebAssembly runtime and empty demo manifest.
+
+## Local packages
+
+Use a reviewed, clean Git checkout with Go 1.26, PowerShell, Python 3.14 or
+later, and the tools in the [build instructions](../README.md#build-from-source).
+The packager reads project sources from the current commit and adds the
+selected Go dependencies from `go mod vendor`. Rebuild after source changes.
+
+1. On Windows run `scripts/build-unicorn.ps1`, `scripts/build.ps1` and
+   `scripts/build-web.ps1`. The Windows executables, Unicorn and Tk live in
+   `release/`. Public builds do not need the optional demos.
+2. For each Linux and macOS combination of amd64 and arm64, compile
+   `./cmd/pm`, `./cmd/pmweb` and `./cmd/vpc` with cgo enabled for the
+   target. Use `-trimpath` and `-ldflags "-s -w"`. On Linux, pass
+   `-ldflags "-s -w -extldflags=-s"` to strip debug paths from the external
+   C linker as well. Place the resulting `pm`, `pmweb` and `vpc` under
+   `release/hosts/<goos>-<goarch>/`. The [workflow](../.github/workflows/release.yml)
+   includes build commands for each combination.
+3. Run `python scripts/package.py` from the project root. To prepare only
+   the static site and both web archives after the web build, use `--web-only`
+   in a separate clean build directory. The packager downloads and verifies
+   two pinned source ZIPs once. They may also be supplied offline under
+   `release/sources/` as `unicorn-2.1.4.zip` and `unicorn-js-2.1.4.zip`.
+   Native packaging also verifies the wheel and Conda archive hashes in
+   [unix-runtime.json](../scripts/unix-runtime.json). For an offline rebuild,
+   place those files under `release/sources/unix/` using their URL basenames.
+   [The packager](../scripts/unix_runtime.py) reads zstd archives with Python
+   3.14 and copies the selected libraries, scripts, notices and source list
+   into `lib/pm-anywhere/`. No package manager runs on the target machine.
+4. Check `release/packages/SHA256SUMS`. Extract each archive into an empty
+   folder. Test the launchers with a personal copy of an LX application.
+   Check that the web desktop starts without private fonts or programs.
+   Record the host architecture, OS version, runtime libraries and results.
+   A successful cross-build alone does not establish interactive support.
+
+Each native archive uses the [package quick start](desktop-package.md) as
+its root README. Check the launchers against the extracted directory.
+The package includes both architecture diagrams and the two tracked sample
+bitmaps. Only `SPIRAL.BMP` and `JULIA.BMP` come from `apps/`. The complete
+repository README and offline demo are in `web/source/pm-anywhere-source.zip`.
+
+The public directory is `release/site/`. Serve it over HTTP with the Wasm
+MIME type `application/wasm`. Keep `source/` and the license notices under
+`vendor/` together with the site. Each native archive has the same sources
+in `web/source/`. See [licenses](../README.md#distribution-and-licenses).
+The unmodified engine sources and the project's build scripts describe
+the local loader and CPU changes. Review notices and source completeness
+before distribution.
+
+Only the explicitly listed site assets are copied. The script rejects
+unexpected files in the public directory. Never publish the working
+`web/` folder, a developer's entire `release/` folder, or a local compiler
+pack. Besides the pinned original VP distribution, exclude guest installers, trial software, disk images and
+extracted WarpSans data.
+
+The two web archives serve different launch methods. Use
+`pm-anywhere-web.zip` on a web server. To test `pm-anywhere-offline.zip`,
+extract it, disable networking, open `index.html` directly and select an
+LX program. Check that VP IDE is available and no private programs are listed. Reload
+the page and open `playground/index.html`. Run Afterglow,
+edit the source, compile and open VP2. The original VP ZIP stays
+unchanged. Include the VP and PMApp notices in `pascal/`.
+
+### Repository demo
+
+After a clean web build run `python -B scripts/demo.py`. This generates
+[the standalone demo](../demo/playground/index.html) from an explicit
+asset list and an empty private guest manifest. It ignores installed
+application archives, compiler caches and personal fonts. Check the
+generated files with `node scripts/test-offline.cjs demo --pascal` in
+a development environment with Playwright and Edge. Keep the generated
+folder together. Do not hand-edit its copies of the web sources.
+
+## Private offline desktop
+
+After preparing any optional local application archives,
+run these commands from the checkout.
+
+```powershell
+.\scripts\build-web.ps1 -Demo
+python -B scripts/offline.py
+```
+
+Extract `release/private/PM-Anywhere-Offline-Private.zip` and open
+`index.html`. The installed demos and compiler are embedded in the data
+file. Rebuild after changing any inputs. Keep the entire private directory
+out of release uploads, including the extracted HTML and data files.
+
+## Preparing the first public commit
+
+Use a separate repository with a single root commit for the first public
+snapshot. Keep the original development history private. Verify that the
+snapshot and the reviewed source have the same Git tree, that the new
+repository starts with only `main` and that the commit uses a GitHub noreply
+address. Create the annotated `v1.0` tag on that commit with the same noreply
+address. Check both the commit and tag metadata before publishing either ref.
+Build from the tagged commit so the packaged source and the revision in each
+native executable agree. Continue with ordinary commits on the public branch
+after the first release.
+
+Review `git ls-files`, the commit metadata, original source headers,
+screenshots, nested archives and the decoded offline payload. Run a local
+secret scan on the public history and the unpacked files. The packaging
+checks catch common build paths and private guest inputs. They cannot
+identify every kind of personal information or replace a visual review.
+Preserve the author credits and the original third-party notices.
+
+Upload only the seven archives in `SHA256SUMS` and the checksum file.
+The repository demo and GitHub Pages both use the public desktop. The
+screenshot showing extra applications illustrates a private installation.
+
+## Manual GitHub operations
+
+Publish the reviewed source and the `v1.0` tag from the separate repository.
+The [release workflow](../.github/workflows/release.yml) runs only on manual
+dispatch. A branch run produces package artifacts for testing. A run on
+`v1.0` prepares **PM Anywhere 1.0** as a standard GitHub release with the
+[1.0 release notes](releases/1.0.md). The [GitHub CLI draft option](https://cli.github.com/manual/gh_release_create)
+keeps the release unpublished until the maintainer reviews and publishes it.
+Check the seven archives against the checksum file from that same build.
+For later versions the workflow uses `docs/releases/<version>.md` when present
+and falls back to generated notes.
+
+Select GitHub Actions as the Pages source before manually running the
+[Pages workflow](../.github/workflows/pages.yml). It builds a clean
+`release/site/` and deploys only that directory. Use the URL reported by
+the deployment job and check both the desktop and the relative
+`playground/` URL. The public build accepts user-supplied programs.
+The private loopback endpoints are unavailable on a static host.

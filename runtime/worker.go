@@ -1,0 +1,506 @@
+package pm
+
+import (
+    "fmt"
+    "time"
+)
+
+// eventTimer posts an event once or at a fixed interval during guest execution.
+type eventTimer struct {
+    event    int
+    next     time.Time
+    interval time.Duration // Zero for DosAsyncTimer.
+}
+
+// pollTimers posts due events and resumes their waiters without a host thread.
+func (m *Machine) pollTimers(now time.Time) {
+    pending := m.blocked[:0]
+
+    for _, w := range m.blocked {
+        if w.event != 0 && !w.until.IsZero() && !now.Before(w.until) {
+            w.event = 0
+
+            if !w.suspended {
+                m.workers = append(m.workers, w)
+
+                continue
+            }
+        }
+
+        pending = append(pending, w)
+    }
+
+    m.blocked = pending
+
+    for id, timer := range m.eventTimers {
+        if now.Before(timer.next) {
+            continue
+        }
+
+        if _, ok := m.events[timer.event]; !ok {
+            delete(m.eventTimers, id)
+
+            continue
+        }
+
+        m.events[timer.event]++
+
+        m.signalWorkers(timer.event)
+
+        if timer.interval == 0 {
+            delete(m.eventTimers, id)
+
+            continue
+        }
+
+        timer.next = now.Add(timer.interval - now.Sub(timer.next)%timer.interval)
+        m.eventTimers[id] = timer
+    }
+}
+
+// worker owns a private stack and TIB while sharing the process address space.
+// A blocked thread keeps its CPU context until the semaphore is posted.
+type worker struct {
+    id, entry, arg, stack int
+    base                  int // Zero before the first dispatch.
+    ctx                   uintptr
+    queue                 *Presentation // PM queue whose next message resumes this thread.
+    suspended             bool
+    event                 int       // Nonzero while waiting for an event semaphore.
+    until                 time.Time // Event timeout, cleared on successful post.
+    wake                  time.Time // DosSleep deadline. Resumption returns NO_ERROR.
+}
+
+// WakeDelay returns the next sleeping worker's delay in milliseconds or
+// zero if no host timer is needed. A pending wake never blocks user input.
+func (m *Machine) WakeDelay() int {
+    if m.stopped || m.Busy() || m.Modal() {
+        return 0
+    }
+
+    var next time.Time
+
+    for _, w := range m.blocked {
+        if !w.suspended && !w.wake.IsZero() && (next.IsZero() || w.wake.Before(next)) {
+            next = w.wake
+        }
+    }
+
+    if next.IsZero() {
+        return 0
+    }
+
+    remaining := (time.Until(next) + time.Millisecond - 1) / time.Millisecond
+
+    return min(0x7fffffff, max(1, int(remaining)))
+}
+
+// resumeSleepers makes expired DosSleep calls runnable. A synchronous
+// guest wait advances the workers' clocks without blocking the UI thread.
+// It reports whether a previously sleeping worker is ready for dispatch.
+func (m *Machine) resumeSleepers(now time.Time, elapsed time.Duration) bool {
+    pending := m.blocked[:0]
+    ready := false
+
+    for _, w := range m.blocked {
+        if !w.wake.IsZero() {
+            w.wake = w.wake.Add(-elapsed)
+
+            if !w.wake.After(now) {
+                w.wake = time.Time{}
+
+                if !w.suspended {
+                    m.workers = append(m.workers, w)
+                    ready = true
+
+                    continue
+                }
+            }
+        }
+
+        pending = append(pending, w)
+    }
+
+    m.blocked = pending
+
+    return ready
+}
+
+// workerExit unwinds only the current thread for DosExit(EXIT_THREAD).
+type workerExit struct{}
+
+// workerBase leaves room for the heap and the virtual terminal. Each of the
+// sixteen slots can hold a 1 MiB stack, a TIB and an unmapped gap.
+const workerBase = 0x7000000
+
+// enqueueWorker returns to the creator before allowing a new thread to run.
+// PMApp assigns ThreadID and releases startup mutexes after DosCreateThread.
+func (m *Machine) enqueueWorker(p params) int {
+    count := len(m.workers) + len(m.blocked)
+
+    if m.workerTIB != 0 {
+        count++
+    }
+
+    if p[3]&^3 != 0 ||
+        p[4] > 1<<20 ||
+        count >= 16 {
+        m.DeniedThreads++
+
+        return rcMaxThreads
+    }
+
+    m.nextTID++
+    w := worker{
+        id:        m.nextTID + 1,
+        entry:     p[1],
+        arg:       p[2],
+        stack:     (max(minWorkerStack, p[4]) + page - 1) & -page,
+        suspended: p[3]&1 != 0,
+    }
+
+    m.words(p[0], w.id)
+
+    if w.suspended {
+        m.blocked = append(m.blocked, w)
+    } else {
+        m.workers = append(m.workers, w)
+    }
+
+    return 0
+}
+
+// resumeWorker removes an explicit suspension while preserving any pending
+// message or semaphore wait. A signaled worker can run on the next turn.
+func (m *Machine) resumeWorker(id int) int {
+    if id == 1 && m.process.mainSuspended {
+        m.process.mainSuspended = false
+
+        return 0
+    }
+
+    for i, w := range m.blocked {
+        if w.id == id && w.suspended {
+            if w.queue != nil || w.event != 0 || !w.wake.IsZero() {
+                m.blocked[i].suspended = false
+
+                return 0
+            }
+
+            w.suspended = false
+            m.workers = append(m.workers, w)
+            m.blocked = append(m.blocked[:i], m.blocked[i+1:]...)
+
+            return 0
+        }
+    }
+
+    return rcInvalidTID
+}
+
+// signalWorkers wakes every thread waiting on event, even if another
+// thread resets it before the next dispatch.
+func (m *Machine) signalWorkers(event int) {
+    pending := m.blocked[:0]
+
+    for _, w := range m.blocked {
+        if w.event != event {
+            pending = append(pending, w)
+
+            continue
+        }
+
+        w.event = 0
+        w.until = time.Time{}
+
+        if w.suspended {
+            pending = append(pending, w)
+        } else {
+            m.workers = append(m.workers, w)
+        }
+    }
+
+    m.blocked = pending
+}
+
+// killWorker cancels a queued OS/2 task or unwinds the calling worker.
+// The main thread and host threads are outside the worker table.
+func (m *Machine) killWorker(id int) int {
+    if id != 0 && id == m.workerID {
+        panic(workerExit{})
+    }
+
+    for _, list := range []*[]worker{&m.workers, &m.blocked} {
+        for i, w := range *list {
+            if w.id == id {
+                *list = append((*list)[:i], (*list)[i+1:]...)
+
+                m.releaseWorker(w)
+
+                return 0
+            }
+        }
+    }
+
+    return rcInvalidTID // ERROR_INVALID_THREADID
+}
+
+// waitThread joins a specific guest thread. A cooperative caller retries
+// while its target runs. Polling callers receive ERROR_THREAD_NOT_TERMINATED.
+func (m *Machine) waitThread(addr, option int) int {
+    if addr == 0 || option > 1 {
+        return rcInvalidParameter
+    }
+
+    id := m.word(addr)
+
+    if id < 2 || id > m.nextTID+1 || id == m.workerID {
+        return rcInvalidTID
+    }
+
+    for _, list := range [][]worker{m.workers, m.blocked} {
+        for _, target := range list {
+            if target.id != id {
+                continue
+            }
+
+            if option != 0 || m.workerID == 0 || !m.atThreadRoot() || len(m.workers) == 0 {
+                return rcThreadNotTerminated
+            }
+
+            m.preempted = true
+
+            return wait
+        }
+    }
+
+    return 0
+}
+
+// releaseWorker cancels pending reads and frees a thread's saved registers
+// and stack mapping.
+func (m *Machine) releaseWorker(w worker) {
+    delete(m.storage.saved, w.id)
+    delete(m.pmErrors.pending, w.id)
+
+    if m.media != nil {
+        delete(m.media.ready, w.id)
+    }
+
+    if w.ctx != 0 {
+        freeContext(w.ctx)
+    }
+
+    if w.base != 0 {
+        m.threadSlots &^= 1 << ((w.base - workerBase) / 0x110000)
+
+        uc(memUnmap(m.handle, uint64(w.base), uintptr(w.stack+workerOverhead)))
+    }
+}
+
+// startWorker initializes a fresh thread without inheriting the creator's
+// registers. Virtual Pascal indexes the FS exception chain with ECX at entry.
+func (m *Machine) startWorker(w *worker) {
+    for i := range 16 {
+        if m.threadSlots&(1<<i) == 0 {
+            w.base = workerBase + i*0x110000
+            m.threadSlots |= 1 << i
+
+            break
+        }
+    }
+
+    check(w.base != 0, "thread stack limit")
+    uc(memMap(m.handle, uint64(w.base), uintptr(w.stack+workerOverhead), 3))
+
+    for _, reg := range [...]int32{ax, bp, bx, cx, di, dx, si} {
+        m.set(reg, 0)
+    }
+
+    m.set(eflags, 2) // EFLAGS, direction flag clear
+
+    bottom := w.base + page
+    top := bottom + w.stack
+
+    m.words(w.base, -1, bottom, top, w.base+64, 0, 1)
+    m.words(w.base+64, w.id, 0x200, 1, 0)
+    m.words(top-8, traps, w.arg)
+    m.set(sp, top-8)
+    m.set(ip, w.entry)
+}
+
+// atThreadRoot reports whether the active thread can block between guest
+// instructions. A worker dispatched inside an owner's callback still starts
+// at its own root. A synchronous callback on that worker cannot be suspended.
+func (m *Machine) atThreadRoot() bool {
+    return m.depth == m.workerDepth
+}
+
+// runWorker saves the main thread and runs one bounded task until exit or
+// an indefinite event wait. No host thread is started.
+func (m *Machine) runWorker() {
+    w := m.workers[0]
+    m.workers = m.workers[1:]
+
+    if m.Trace != nil {
+        fmt.Fprintf(m.Trace, "Worker %d entry %#x arg %#x\n", w.id, w.entry, w.arg)
+    }
+
+    if m.workerCtx == 0 {
+        uc(ctxAlloc(m.handle, &m.workerCtx))
+    }
+
+    m.mainSP = m.reg(sp)
+
+    uc(ctxSave(m.handle, m.workerCtx))
+
+    defer func() { uc(ctxRestore(m.handle, m.workerCtx)) }()
+
+    if w.ctx != 0 {
+        uc(ctxRestore(m.handle, w.ctx))
+
+        if !w.until.IsZero() {
+            m.set(ax, 640)
+
+            w.until = time.Time{}
+        }
+    } else {
+        m.startWorker(&w)
+    }
+
+    yielded := false
+
+    m.switchStorage(0, w.id)
+
+    m.workerID = w.id
+    m.workerDepth = m.depth
+    m.workerTIB = w.base
+    m.process.activeStack = w.stack + workerOverhead
+
+    m.descriptor(24, w.base, 0x93, 0xcf)
+    m.set(fs, 24)
+
+    defer func() {
+        m.switchStorage(w.id, 0)
+
+        m.workerID = 0
+        m.workerDepth = 0
+        m.workerTIB = 0
+        m.process.activeStack = 0
+
+        m.descriptor(24, tib, 0x93, 0xcf)
+
+        if !yielded && w.event == 0 && w.queue == nil {
+            m.releaseWorker(w)
+        }
+
+        if x := recover(); x != nil {
+            if _, ok := x.(workerExit); !ok {
+                panic(x)
+            }
+        }
+    }()
+
+    if m.execute() {
+        return
+    }
+
+    if w.ctx == 0 {
+        uc(ctxAlloc(m.handle, &w.ctx))
+    }
+
+    if m.preempted {
+        m.preempted = false
+
+        uc(ctxSave(m.handle, w.ctx))
+
+        m.workers = append(m.workers, w)
+        yielded = true
+
+        return
+    }
+
+    if m.LastAPI == "DosSleep" {
+        //give other runnable workers a turn before resuming the caller
+        m.set(ip, m.reg(ip)+1)
+        m.set(ax, 0)
+        uc(ctxSave(m.handle, w.ctx))
+
+        if !m.waitUntil.IsZero() {
+            w.wake, m.waitUntil = m.waitUntil, time.Time{}
+            m.blocked = append(m.blocked, w)
+        } else {
+            m.workers = append(m.workers, w)
+        }
+
+        yielded = true
+
+        return
+    }
+
+    if m.waitEvent != 0 {
+        //the semaphore wakeup completes this import with NO_ERROR
+        m.set(ip, m.reg(ip)+1)
+        m.set(ax, 0)
+
+        w.event, w.until = m.waitEvent, m.waitUntil
+        m.waitEvent, m.waitUntil = 0, time.Time{}
+    } else {
+        //retry WinGetMsg with its original QMSG destination after a post
+        check(m.LastAPI == "WinGetMsg", "unsupported worker wait")
+
+        w.queue = m.Presentation
+    }
+
+    uc(ctxSave(m.handle, w.ctx))
+
+    m.blocked = append(m.blocked, w)
+}
+
+// waitingForMessage gives the owning worker first access to its frame queue.
+// The main thread stays suspended while another thread owns the active frame.
+func (m *Machine) waitingForMessage() bool {
+    for i, w := range m.blocked {
+        if w.queue != m.Presentation || w.suspended {
+            continue
+        }
+
+        if len(w.queue.queue) > 0 {
+            w.queue = nil
+            m.blocked = append(m.blocked[:i], m.blocked[i+1:]...)
+            m.workers = append(m.workers, w)
+        }
+
+        return true
+    }
+
+    return false
+}
+
+// sendToOwner dispatches a synchronous worker message using the receiving
+// PM thread's exception chain and thread-local state.
+func (m *Machine) sendToOwner(p params) int {
+    if m.workerID == 0 || m.procs[p[0]] == 0 {
+        return m.send(p[0], p[1], p[2], p[3])
+    }
+
+    id, stack := m.workerID, m.reg(sp)
+    m.workerID = 0
+
+    m.switchStorage(id, 0)
+    m.set(sp, m.mainSP)
+
+    m.descriptor(24, tib, 0x93, 0xcf)
+    m.set(fs, 24)
+
+    defer func() {
+        m.workerID = id
+
+        m.switchStorage(0, id)
+        m.set(sp, stack)
+        m.descriptor(24, m.workerTIB, 0x93, 0xcf)
+        m.set(fs, 24)
+    }()
+
+    return m.send(p[0], p[1], p[2], p[3])
+}

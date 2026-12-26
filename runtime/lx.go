@@ -1,0 +1,462 @@
+package pm
+
+import (
+    "bytes"
+    "encoding/binary"
+    "fmt"
+    "strings"
+)
+
+// page is the supported LX logical page size, in bytes.
+const page = 4096
+
+// maxFile bounds one virtual file and a single guest-to-host transfer.
+const maxFile = 16 << 20
+
+// le is the byte order used by the x86 LX header and guest structures.
+var le = binary.LittleEndian
+
+// check aborts a malformed record or unsupported guest operation. The public
+// entry points recover these faults and return an error to the host.
+func check(ok bool, format string, args ...any) {
+    if !ok {
+        panic(fmt.Errorf(format, args...))
+    }
+}
+
+// must propagates a host error through the same boundary as a guest fault.
+func must(err error) {
+    if err != nil {
+        panic(err)
+    }
+}
+
+// Load and Run delimit guest faults. The host never continues a faulted process.
+func fault(err *error) {
+    if r := recover(); r != nil {
+        *err = fmt.Errorf("%v", r)
+    }
+}
+
+// reader holds a cursor into a bounded LX table, resource or packed page.
+type reader struct {
+    data []byte
+    p    int
+}
+
+// take advances the cursor and returns a borrowed slice of the next n bytes.
+func (r *reader) take(n int) []byte {
+    check(n >= 0 && n <= len(r.data)-r.p, "short LX record at %#x", r.p)
+
+    r.p += n
+
+    return r.data[r.p-n : r.p]
+}
+
+// u8 consumes an unsigned byte, such as an LX name length.
+func (r *reader) u8() int {
+    return int(r.take(1)[0])
+}
+
+// u16 consumes an unsigned little-endian word.
+func (r *reader) u16() int {
+    return int(le.Uint16(r.take(2)))
+}
+
+// u32 consumes an unsigned little-endian double word.
+func (r *reader) u32() int {
+    return int(le.Uint32(r.take(4)))
+}
+
+// index decodes an 8- or 16-bit object or import module index.
+func (r *reader) index(wide bool) int {
+    if wide {
+        return r.u16()
+    }
+
+    return r.u8()
+}
+
+// offset decodes a 16- or 32-bit relocation displacement or ordinal.
+func (r *reader) offset(wide bool) int {
+    if wide {
+        return r.u32()
+    }
+
+    return r.u16()
+}
+
+// object holds a page-aligned LX segment before it is copied to the CPU.
+// Its low three flag bits describe read, write and execute permissions.
+type object struct {
+    addr  int
+    data  []byte
+    flags int
+}
+
+// resourceID identifies an OS/2 resource by type and numeric ID.
+type resourceID struct{ kind, id int }
+
+// Image describes a decoded LX program. The loader owns the expanded pages.
+// Treat its tables and the slices returned by Resource as read-only.
+type Image struct {
+    entries            []entryPoint
+    names              map[string]int
+    objects            []object
+    resources          map[resourceID][]byte
+    resourceAddr       map[resourceID]int // Mapped pointer returned by DosGetResource.
+    aliases            map[int]int
+    portIO             bool // Image has 16-bit IOPL call gates.
+    entry, stack, kind int
+    libraries          []library // Dependency order for DLL initialization.
+    Pages              int       // Logical pages described by the LX page table.
+    Modules            []string  // Imported module names in LX ordinal order.
+    Imports            []string  // Distinct MODULE.ordinal or MODULE.name identifiers used by fixups.
+}
+
+// Resource returns the bytes for a given type and ID, or nil if absent.
+// Common types include icons (1), bitmaps (2), menus (3) and string tables (5).
+func (im *Image) Resource(kind, id int) []byte {
+    return im.resources[resourceID{kind, id}]
+}
+
+// ResourceCount reports the number of distinct type and ID pairs.
+func (im *Image) ResourceCount() int {
+    return len(im.resources)
+}
+
+// obj checks a one-based LX object reference and an offset within the mapping.
+func (im *Image) obj(index, offset int) object {
+    check(index >= 1 && index <= len(im.objects), "invalid object %d", index)
+
+    o := im.objects[index-1]
+
+    check(offset >= 0 && offset <= len(o.data), "invalid object offset")
+
+    return o
+}
+
+// mapping translates a page-table index into an object and byte offset.
+type mapping struct {
+    obj    object
+    offset int
+}
+
+// Load decodes an LX image, its resources and its imports.
+func Load(data []byte) (im *Image, err error) {
+    return link(data, nil)
+}
+
+// decode maps one LX into the guest address space. The EXE keeps its
+// preferred base. Each DLL receives a distinct 64 KiB aligned bias.
+func (l *linker) decode(data []byte, dll bool) *Image {
+    start := 0
+
+    if bytes.HasPrefix(data, []byte("MZ")) {
+        check(len(data) >= 64, "short MZ header")
+
+        start = int(le.Uint32(data[60:]))
+    }
+
+    check(start <= len(data)-132, "short LX header")
+
+    hdr := data[start:]
+    u := func(n int) int { return int(le.Uint32(hdr[n:])) }
+
+    check(
+        u(lxSignature) == lxLittleEndian &&
+            u(lxPageSize) == page &&
+            u(lxPageShift) <= 16,
+        "expected a little-endian OS/2 LX with 4K pages",
+    )
+    check(
+        u(lxPageCount) <= maxLXPages &&
+            u(lxObjectCount) <= maxLXObjects &&
+            u(lxResourceCount) <= maxLXResources &&
+            u(lxImportCount) <= maxLXImports,
+        "invalid LX dimensions",
+    )
+    check(dll == (u(lxModuleFlags)&lxDLLFlag != 0), "expected LX executable or matching DLL type")
+
+    bias := l.nextBase
+    im := &Image{
+        resources:    make(map[resourceID][]byte, u(lxResourceCount)),
+        resourceAddr: make(map[resourceID]int, u(lxResourceCount)),
+        aliases:      l.aliases,
+        Pages:        u(lxPageCount),
+        kind:         u(lxModuleFlags) >> 8 & 3,
+    }
+
+    pages := make([]mapping, im.Pages)
+    objects := reader{hdr, u(lxObjectTable)}
+
+    for range u(lxObjectCount) {
+        length, base, flags := objects.u32(), objects.u32(), objects.u32()
+        first, count := objects.u32(), objects.u32()
+
+        objects.u32()
+
+        //resource-only objects may leave their load address to the loader
+        if base == 0 && flags&8 != 0 && flags&4 == 0 {
+            base = max(65536, l.nextBase)
+        } else {
+            base += bias
+        }
+
+        size := (length + page - 1) & -page
+        l.nextBase = max(l.nextBase, (base+size+65535)&-65536)
+
+        check(size > 0 && count*page <= size, "invalid LX object size")
+        check(base >= 65536 && base%page == 0 && base+size <= 32<<20, "invalid LX object base")
+
+        for _, o := range im.objects {
+            check(base+size <= o.addr || base >= o.addr+len(o.data), "overlapping objects")
+        }
+
+        o := object{base, make([]byte, size), flags}
+        im.objects = append(im.objects, o)
+
+        for j := range count {
+            index := first - 1 + j
+
+            check(pages[index].obj.data == nil, "duplicate LX page")
+
+            pages[index] = mapping{o, j * page}
+            rec := reader{hdr, u(lxPageTable) + index*lxPageEntryBytes}
+            p, n, k := u(lxDataPages)+(rec.u32()<<u(lxPageShift)), rec.u16(), rec.u16()
+
+            if k == lxZeroPage {
+                continue
+            }
+
+            expand(o.data[j*page:(j+1)*page], data[p:p+n], k)
+        }
+    }
+
+    if !dll || u(lxEntryObject) != 0 {
+        im.entry = im.obj(u(lxEntryObject), u(lxEntryOffset)).addr + u(lxEntryOffset)
+    }
+
+    if !dll {
+        im.stack = im.obj(u(lxStackObject), u(lxStackOffset)).addr + u(lxStackOffset)
+
+        check(u(lxStackOffset) >= 20, "missing stack")
+    }
+
+    res := reader{hdr, u(lxResourceTable)}
+
+    for range u(lxResourceCount) {
+        k, id, n, idx, off := res.u16(), res.u16(), res.u32(), res.u16(), res.u32()
+        obj := im.obj(idx, off+n)
+        im.resources[resourceID{k, id}] = obj.data[off : off+n]
+        im.resourceAddr[resourceID{k, id}] = obj.addr + off
+    }
+
+    mods := reader{hdr, u(lxImportModules)}
+
+    for range u(lxImportCount) {
+        im.Modules = append(im.Modules, strings.ToUpper(string(mods.take(mods.u8()))))
+    }
+
+    if dll {
+        check(u(lxEntryTable) > 0, "missing DLL entry table")
+
+        im.entries = readEntries(reader{hdr, u(lxEntryTable)})
+        im.names = map[string]int{}
+
+        if u(lxResidentNames) != 0 {
+            im.readNames(reader{hdr, u(lxResidentNames)})
+        }
+
+        if u(lxNonresidentNames) != 0 && u(lxNonresidentSize) != 0 {
+            start := u(lxNonresidentNames)
+            end := start + u(lxNonresidentSize)
+
+            im.readNames(reader{data: data[start:end]})
+        }
+    }
+
+    im.relocate(hdr, pages, l)
+
+    return im
+}
+
+// entryPoint identifies a local target of an entry-table fixup. A 286
+// gate targets 16-bit code in the emulated address space.
+type entryPoint struct {
+    object, offset int
+    gate           bool
+}
+
+// readEntries expands one-based LX bundles. Unused or forwarded entries
+// have no local object and cannot serve as an internal call target.
+func readEntries(r reader) []entryPoint {
+    var entries []entryPoint
+
+    for n := r.u8(); n != 0; n = r.u8() {
+        check(len(entries)+n <= 65535, "oversized LX entry table")
+
+        kind := r.u8()
+        obj := 0
+
+        if kind != 0 {
+            obj = r.u16()
+        }
+
+        for range n {
+            var e entryPoint
+
+            switch kind {
+                case 0:
+
+                case 1, 2, 3:
+                    r.u8() // flags
+
+                    e = entryPoint{obj, r.offset(kind == 3), kind == 2}
+
+                    if e.gate {
+                        r.u16()
+                    } // loader-reserved call gate selector
+
+                case 4:
+                    r.take(7)
+
+                default:
+                    panic(fmt.Sprintf("unsupported LX entry bundle %#x", kind))
+            }
+
+            entries = append(entries, e)
+        }
+    }
+
+    return entries
+}
+
+// Internal fixups point into guest objects. Imported calls target two-byte
+// stubs that pass control back to Machine.execute.
+func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
+    u := func(n int) int { return int(le.Uint32(hdr[n:])) }
+
+    var entries []entryPoint
+
+    for pg, m := range pages {
+        if m.obj.data == nil {
+            continue
+        }
+
+        cursor := u(lxFixupPages) + pg*4
+        r := reader{hdr[u(lxFixupRecords)+u(cursor) : u(lxFixupRecords)+u(cursor+4)], 0}
+
+        for r.p < len(r.data) {
+            src, flags := r.u8(), r.u8()
+            mode := src & 15
+            validMode := mode == 3 || mode == 6 || mode == 7 || mode == 8
+
+            check(validMode && flags&8 == 0, "unsupported LX relocation %#x/%#x", src, flags)
+
+            repeats, pos := 1, 0
+
+            if src&32 != 0 {
+                repeats = r.u8()
+            } else {
+                pos = int(int16(r.u16()))
+            }
+
+            index := r.index(flags&64 != 0)
+
+            var target int
+
+            switch flags & 3 {
+                case 0, 3:
+                    var disp int
+
+                    if flags&3 == 3 {
+                        if entries == nil {
+                            entries = readEntries(reader{hdr, u(lxEntryTable)})
+                        }
+
+                        check(index > 0 && index <= len(entries), "invalid LX entry ordinal %d", index)
+
+                        entry := entries[index-1]
+                        index, disp = entry.object, entry.offset
+
+                        if entry.gate {
+                            im.portIO = true
+                        }
+                    } else {
+                        disp = r.offset(flags&16 != 0)
+                    }
+
+                    base := im.obj(index, disp).addr
+                    target = base + disp
+
+                    if mode == 3 {
+                        if im.aliases[base] == 0 {
+                            im.aliases[base] = 32 + len(im.aliases)*8
+                        }
+
+                        check(disp <= 65535, "far offset too large")
+
+                        target = im.aliases[base]<<16 | disp
+                    }
+
+                case 1, 2:
+                    module := im.Modules[index-1]
+
+                    var key string
+                    var ord int
+
+                    if flags&3 == 2 {
+                        // Import names are length-prefixed and offsets are relative to
+                        // the import procedure name table, independent of the module table.
+                        names := reader{hdr, u(lxImportProcedures) + r.offset(flags&16 != 0)}
+                        name := names.take(names.u8())
+
+                        check(len(name) > 0, "empty import name")
+
+                        key = module + "." + string(name)
+                    } else {
+                        if flags&128 != 0 {
+                            ord = r.u8()
+                        } else {
+                            ord = r.offset(flags&16 != 0)
+                        }
+
+                        key = fmt.Sprintf("%s.%d", module, ord)
+                    }
+
+                    target = l.resolve(module, key, ord)
+
+                default:
+                    panic("unsupported LX target")
+            }
+
+            if flags&4 != 0 {
+                target += r.offset(flags&32 != 0)
+            }
+
+            l.budget -= repeats + 1
+
+            check(l.budget >= 0, "too many LX fixups")
+
+            for range repeats {
+                if src&32 != 0 {
+                    pos = int(int16(r.u16()))
+                }
+
+                off := m.offset + pos
+                value := target
+
+                if mode == 8 {
+                    value -= m.obj.addr + off + 4
+                }
+
+                le.PutUint32(m.obj.data[off:], uint32(value))
+
+                if mode == 6 {
+                    le.PutUint16(m.obj.data[off+4:], 8)
+                }
+            }
+        }
+    }
+}

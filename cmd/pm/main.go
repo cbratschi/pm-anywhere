@@ -1,0 +1,543 @@
+// Command pm starts one OS/2 LX executable in a private PM Anywhere session.
+package main
+
+import (
+    "flag"
+    "fmt"
+    "os"
+    "path/filepath"
+    "runtime"
+    "strings"
+
+    "pmanywhere/internal/desktop"
+    "pmanywhere/internal/diagnostic"
+    "pmanywhere/internal/pmfont"
+    "pmanywhere/program"
+    pm "pmanywhere/runtime"
+)
+
+// The Windows GUI build reports launch errors in a dialog.
+var windowed string
+
+// options separates host file selections from the command line seen by OS/2.
+type options struct {
+    desktop.Options
+    path, member, guestArgs, export string
+    imports, mounts                 []string
+    headless, inspect, apis, trace  bool
+    fileBrowser, stdin              bool
+    audit                           *assessment
+    commands                        string
+}
+
+// main pins Tk to the startup thread, handles a Windows launch request
+// and selects console or graphical errors.
+func main() {
+    runtime.LockOSThread()
+
+    if windowed == "yes" && desktop.LaunchWindow() {
+        return
+    }
+
+    var o options
+
+    flag.StringVar(&o.member, "member", "", "EXE member in a ZIP with multiple programs")
+    flag.StringVar(&o.guestArgs, "args", "", "command line passed to the OS/2 program")
+    flag.StringVar(
+        &o.export,
+        "export",
+        "",
+        "copy C:\\guest-file=host-file after a successful exit (new host file only)",
+    )
+    flag.StringVar(&o.Language, "lang", "en", "host interface language (en or de)")
+    flag.StringVar(&o.Theme, "theme", "warp4", "warp4, warp3, candybarz, ecs or native")
+
+    native := flag.Bool("native", false, "shortcut for -theme native")
+
+    flag.BoolVar(
+        &o.fileBrowser,
+        "file-browser",
+        false,
+        "start File Browser with sample files and the SDK tree",
+    )
+    flag.BoolVar(&o.headless, "headless", false, "stop a PM application at its first idle state")
+    flag.BoolVar(&o.inspect, "inspect", false, "print LX metadata without starting the CPU")
+
+    audit := flag.Bool(
+        "audit",
+        false,
+        "report imports as JSON, add -headless to observe execution",
+    )
+
+    flag.StringVar(
+        &o.commands,
+        "commands",
+        "",
+        "PM command IDs for -audit -headless, separated by commas",
+    )
+    flag.BoolVar(
+        &o.apis,
+        "apis",
+        false,
+        "list static host imports of the EXE and supplied guest DLLs",
+    )
+    flag.BoolVar(&o.trace, "trace", false, "write OS/2 calls to stderr")
+    flag.BoolVar(&o.stdin, "stdin", false, "answer blocking console prompts from UTF-8 standard input")
+    flag.Func("mount", "mount a read-only folder snapshot, e.g. D=folder (repeatable, D-Z)", func(value string) error {
+        letter, folder, ok := strings.Cut(value, "=")
+        letter = strings.ToUpper(strings.TrimSuffix(letter, ":"))
+
+        if !ok || len(letter) != 1 || letter[0] < 'D' || letter[0] > 'Z' || folder == "" {
+            return fmt.Errorf("expected D=folder with an available letter D through Z")
+        }
+
+        o.mounts = append(o.mounts, letter+"="+folder)
+
+        return nil
+    })
+    flag.Func("import", "copy one file into the virtual C: drive (repeatable)", func(path string) error {
+        o.imports = append(o.imports, path)
+
+        return nil
+    })
+
+    flag.Usage = func() {
+        fmt.Fprintln(flag.CommandLine.Output(), "Usage: pm [options] [program.exe | archive.zip] [file ...]")
+        flag.PrintDefaults()
+    }
+
+    var fonts pmfont.Options
+
+    fonts.Flags(flag.CommandLine)
+
+    fontInfo := flag.Bool("font-info", false, "report the active PM screen font and exit")
+    license := flag.Bool("font-license", false, "print the bundled Workplace Sans notice and exit")
+
+    flag.Parse()
+
+    if *license {
+        fmt.Print(pmfont.License)
+
+        return
+    }
+
+    if _, err := fonts.Load(); err != nil {
+        if fonts.Explicit() {
+            fmt.Fprintln(os.Stderr, "Font selection:", err)
+
+            if windowed == "yes" && !o.headless {
+                desktop.Alert(err.Error())
+            }
+
+            os.Exit(1)
+        }
+
+        fmt.Fprintln(os.Stderr, "Cannot load WarpSans, using Workplace Sans:", err)
+    }
+
+    if *fontInfo {
+        m := pmfont.Default.Metrics()
+
+        fmt.Printf(
+            "%s (9 pt, CP850, %d px cell, ascent %d, descent %d)\n",
+            m.Source,
+            m.Height(),
+            m.Ascent,
+            m.Descent,
+        )
+
+        return
+    }
+
+    if *native {
+        o.Theme = "native"
+    }
+
+    o.Theme = strings.ToLower(o.Theme)
+    o.path = flag.Arg(0)
+
+    if flag.NArg() > 1 {
+        o.imports = append(o.imports, flag.Args()[1:]...)
+    }
+
+    if *audit {
+        o.audit = &assessment{
+            Program:      filepath.Base(o.path),
+            Stage:        "load",
+            Observations: &pm.Observations{Imports: []pm.Import{}},
+        }
+    }
+
+    code, err := start(o)
+
+    if o.audit != nil {
+        if writeErr := o.audit.write(os.Stdout, err); writeErr != nil {
+            fmt.Fprintln(os.Stderr, writeErr)
+
+            os.Exit(1)
+        }
+
+        os.Exit(code)
+    }
+
+    if err != nil {
+        name := filepath.Base(o.path)
+
+        if o.member != "" {
+            name = o.member
+        } else if o.fileBrowser {
+            name = "FBROWSER.EXE"
+        } else if o.path == "" {
+            name = "PM Anywhere"
+        }
+
+        report := diagnostic.Failure(name, err, o.Language)
+
+        fmt.Fprintln(os.Stderr, report)
+
+        if windowed == "yes" && !o.headless {
+            desktop.Alert(report)
+        }
+
+        os.Exit(1)
+    }
+
+    os.Exit(code)
+}
+
+// start prepares the private drive and any companion files before running the guest.
+// Console programs and inspection runs never enter the desktop event loop.
+func start(o options) (int, error) {
+    if err := o.Validate(); err != nil {
+        return 1, err
+    }
+
+    if o.stdin && (o.audit != nil || o.apis || o.inspect || windowed == "yes") {
+        return 1, fmt.Errorf("-stdin requires a console run without inspection or audit options")
+    }
+
+    if o.commands != "" && (o.audit == nil || !o.headless) {
+        return 1, fmt.Errorf("-commands requires -audit -headless")
+    }
+
+    if o.audit != nil && (o.apis || o.inspect || o.export != "") {
+        return 1, fmt.Errorf("-audit cannot be combined with -apis, -inspect or -export")
+    }
+
+    var gallery []byte
+
+    if o.fileBrowser {
+        exe, err := os.Executable()
+
+        if err != nil {
+            return 1, err
+        }
+
+        if o.path != "" {
+            return 1, fmt.Errorf("use -import before -file-browser to add files")
+        }
+
+        base := program.DataRoot(exe)
+        o.path = filepath.Join(base, "apps", "fbrowser.zip")
+        o.member = "FBROWSER.EXE"
+        o.imports = append([]string{
+            filepath.Join(base, "examples", "NOTES.TXT"),
+            filepath.Join(base, "examples", "hello.xml"),
+        }, o.imports...)
+    }
+
+    if o.path == "" {
+        exe, err := os.Executable()
+
+        if err != nil {
+            return 1, err
+        }
+
+        apps := filepath.Join(program.DataRoot(exe), "apps")
+        o.path = filepath.Join(apps, "bitmap.zip")
+        demo := filepath.Join(apps, "SPIRAL.BMP")
+
+        if _, err := os.Stat(demo); err == nil && len(o.imports) == 0 && o.guestArgs == "" {
+            gallery, err = program.DemoGallery(demo, filepath.Join(apps, "JULIA.BMP"))
+
+            if os.IsNotExist(err) {
+                o.imports = append(o.imports, demo)
+            } else if err != nil {
+                return 1, err
+            } else {
+                o.guestArgs = "C:\\GALLERY.BMP"
+                o.imports = append(o.imports, demo, filepath.Join(apps, "JULIA.BMP"))
+            }
+        }
+    }
+
+    archive, err := program.ReadFile(o.path)
+
+    if err != nil {
+        return 1, err
+    }
+
+    name, data, err := program.Decode(filepath.Base(o.path), archive, o.member)
+
+    if err != nil {
+        return 1, err
+    }
+
+    if o.inspect && !o.apis {
+        im, err := pm.Load(data)
+
+        if err != nil {
+            return 1, err
+        }
+
+        fmt.Printf(
+            "%s   LX   %d pages   %d resources   %d imports\n%s\n",
+            name,
+            im.Pages,
+            im.ResourceCount(),
+            len(im.Imports),
+            strings.Join(im.Modules, " "),
+        )
+
+        return 0, nil
+    }
+
+    libraries, err := program.ArchiveLibraries(archive, o.member)
+
+    if err != nil {
+        return 1, err
+    }
+
+    documents := o.imports[:0]
+
+    for _, file := range o.imports {
+        if !strings.EqualFold(filepath.Ext(file), ".dll") {
+            documents = append(documents, file)
+
+            continue
+        }
+
+        content, err := program.ReadFile(file)
+
+        if err != nil {
+            return 1, err
+        }
+
+        if err := libraries.Add(filepath.Base(file), content); err != nil {
+            return 1, err
+        }
+    }
+
+    o.imports = documents
+
+    if o.audit != nil {
+        o.audit.Program = name
+    }
+
+    if o.apis || o.audit != nil && !o.headless {
+        imports, err := pm.StaticImports(data, libraries)
+
+        if err != nil {
+            return 1, err
+        }
+
+        if o.apis {
+            listImports(name, imports)
+        } else {
+            o.audit.Imports = imports
+            o.audit.Stage = "static"
+        }
+
+        return 0, nil
+    }
+
+    if name == "FBROWSER.EXE" && o.guestArgs == "" {
+        o.guestArgs = "C:\\"
+
+        if len(o.mounts) > 0 {
+            o.guestArgs = o.mounts[0][:1] + ":\\"
+        }
+    }
+
+    if o.guestArgs == "" && !o.stdin && len(o.imports) > 0 {
+        // Bitmap Viewer uses the last backslash when it builds the next file mask.
+        o.guestArgs = "C:\\" + filepath.Base(o.imports[0])
+    }
+
+    m, err := pm.NewWithLibraries(name, data, o.guestArgs, libraries)
+
+    if err != nil {
+        return 1, err
+    }
+
+    defer m.Close()
+
+    if strings.EqualFold(filepath.Base(o.path), program.PMViewInstaller) {
+        tips, err := program.PMViewTips(archive)
+
+        if err != nil {
+            return 1, err
+        }
+
+        if _, err := m.Drive.Put("PMVIEW.TIP", tips); err != nil {
+            return 1, err
+        }
+
+        help, err := program.PMViewHelp(archive)
+
+        if err != nil {
+            return 1, err
+        }
+
+        if _, err := m.Drive.Put("PMVIEW.HLP", help); err != nil {
+            return 1, err
+        }
+    }
+
+    if gallery != nil {
+        if _, err := m.Drive.Put("GALLERY.BMP", gallery); err != nil {
+            return 1, err
+        }
+    }
+
+    if o.trace {
+        m.Trace = os.Stderr
+    }
+
+    for _, path := range o.imports {
+        if _, err := program.Import(m.Drive, path); err != nil {
+            return 1, err
+        }
+    }
+
+    if name == "SYSBENCH.EXE" {
+        m.Tools, err = program.SysbenchFiles(m.Drive, archive)
+
+        if err != nil {
+            return 1, err
+        }
+    }
+
+    if o.fileBrowser {
+        if err := program.FileBrowserExamples(m.Drive, archive); err != nil {
+            return 1, err
+        }
+    }
+
+    for _, spec := range o.mounts {
+        letter, folder, _ := strings.Cut(spec, "=")
+        entries, err := program.Snapshot(folder)
+
+        if err != nil {
+            return 1, err
+        }
+
+        if err := m.Drive.Mount(letter, entries); err != nil {
+            return 1, err
+        }
+    }
+
+    if o.audit != nil {
+        return o.audit.exercise(m, o.commands)
+    }
+
+    if err := m.Run(); err != nil {
+        return 1, err
+    }
+
+    printed := 0
+
+    if m.ConsoleWaiting() {
+        if !o.stdin {
+            return 1, fmt.Errorf("guest is waiting for keyboard input. Pass -args or enable -stdin")
+        }
+
+        printed, err = answerPrompts(m, os.Stdin, os.Stdout)
+
+        if err != nil {
+            return 1, err
+        }
+    }
+
+    interactive := m.ExitCode < 0
+
+    if interactive {
+        if o.headless {
+            if note := diagnostic.Notice(m, o.Language); note != "" {
+                fmt.Fprintln(os.Stderr, note)
+            }
+
+            fmt.Printf("%s   %d menus   %d toolbar buttons\n", m.Title(), len(m.Menu), len(m.Buttons))
+
+            if d := m.Drawing; d != nil {
+                fmt.Printf("Bitmap %d x %d\n", d.W, d.H)
+            }
+
+            if view := m.Browser(); view != nil {
+                fmt.Println(view.Address)
+
+                for _, line := range view.Runs {
+                    if line.X >= view.TreeWidth+view.Split {
+                        fmt.Println(line.Text)
+                    }
+                }
+
+                fmt.Println(strings.Join(view.Status, "  "))
+            }
+
+            return 0, nil
+        }
+
+        if err := desktop.Run(m, o.Options); err != nil {
+            return 1, err
+        }
+    }
+
+    if output := m.Console()[printed:]; output != "" {
+        fmt.Println(output)
+
+        //a PM session can write diagnostics to stdout and still close successfully
+        if windowed == "yes" && !o.headless && (!interactive || m.ExitCode > 0) {
+            desktop.Alert(output)
+        }
+    }
+
+    if m.ExitCode == 0 && o.export != "" {
+        if err := exportCopy(m.Drive, o.export); err != nil {
+            return 1, err
+        }
+    }
+
+    return max(m.ExitCode, 0), nil
+}
+
+// exportCopy uses only the host-supplied destination. O_EXCL protects
+// existing files, including input documents and symbolic links.
+func exportCopy(d *pm.Drive, spec string) error {
+    name, path, ok := strings.Cut(spec, "=")
+
+    if !ok || name == "" || path == "" {
+        return fmt.Errorf("expected -export C:\\guest-file=host-file")
+    }
+
+    data, err := d.CopyFile(name)
+
+    if err != nil {
+        return err
+    }
+
+    f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+
+    if err != nil {
+        return err
+    }
+
+    _, writeErr := f.Write(data)
+    closeErr := f.Close()
+
+    if writeErr != nil {
+        return writeErr
+    }
+
+    return closeErr
+}

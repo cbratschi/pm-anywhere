@@ -1,0 +1,267 @@
+"""Build local PM Anywhere archives from a reviewed Git tree and explicit inputs."""
+
+import argparse
+import hashlib
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.request
+import zipfile
+from pathlib import Path
+
+from offline import offline_files
+from release_checks import VP_SHA256, check_binary, check_offline, check_source_name
+from unix_runtime import runtime_files
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / 'release'
+SITE = BUILD / 'site'
+PACKAGES = BUILD / 'packages'
+TARGETS = ('linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64')
+STATIC = (
+    'app.js', 'chrome.js', 'client.js', 'desktop.css', 'desktop.js', 'file-browser.js',
+    'index.html', 'keyboard.css', 'keyboard.js', 'logo.svg', 'transport.js', 'menus.js', 'session.html', 'style.css',
+    'touch.js', 'vio.js',
+    'vp-launcher.js', 'vp-window.js', 'vp.svg', 'playground/index.html',
+    'playground/editor.js', 'playground/editor.css', 'playground/compiler.js',
+    'pascal/vp21b279.zip', 'pascal/PMAPP-LICENSE.txt', 'pascal/VP-LICENCE.txt',
+    'demos/pascal/COAST.EXE', 'demos/pascal/COAST.PAS', 'demos/pascal/CONSOLE.PAS', 'demos/pascal/HELLO.PAS',
+    'demos/pascal/LIFE.PAS', 'vendor/pm.wasm', 'vendor/cpu.js', 'vendor/cpu.wasm',
+    'vendor/wasm_exec.js', 'vendor/pm-anywhere.txt', 'vendor/unicorn-gpl.txt',
+    'vendor/go-fonts.txt', 'vendor/go-license.txt', 'vendor/workplace-sans.txt',
+)
+WINDOWS = (
+    'PMAnywhere.exe', 'PMAnywhereWeb.exe', 'pm.exe', 'vpc.exe', 'VPIDE.exe', 'unicorn.dll',
+    'tk/libtk9.0.3.zip', 'tk/tcl_library.zip', 'tk/tcl90.dll', 'tk/tcl9tk90.dll',
+    'tk/libtommath.dll', 'tk/zlib1.dll', 'tk/distribution-license.txt',
+)
+LAUNCHERS = (
+    'Afterglow', 'BitmapViewer', 'EditorPlus', 'FileBrowser', 'Mixomat', 'PascalPlayground',
+    'PMView', 'SoundBlasterCheck', 'Sysbench', 'VirtualPascal', 'VPAfterglow', 'WebDesktop',
+)
+ENGINES = {
+    'unicorn-2.1.4.zip': (
+        'https://codeload.github.com/unicorn-engine/unicorn/zip/refs/tags/2.1.4',
+        '787a4b46ad5df58f1eec11343c55b163779df32dbe9e7d9d0f99967f34a1ff79',
+    ),
+    'unicorn-js-2.1.4.zip': (
+        'https://codeload.github.com/AlexAltea/unicorn.js/zip/560284c59c11c8d6c94d537f4354339f069ddcdf',
+        '413e92a6a5d74cf6c7e869ba5fef2a3c631af40ee76ad2979868abe8b4f817fb',
+    ),
+}
+
+
+def digest(path):
+    """Return a lowercase SHA-256 checksum without buffering the entire archive."""
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def engine_source(name):
+    """Download a missing engine source archive and verify cached copies too."""
+    url, expected = ENGINES[name]
+    path = BUILD / 'sources' / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    if not path.exists():
+        with urllib.request.urlopen(url, timeout=120) as response:
+            data = response.read()
+
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f'Unexpected download for {name}')
+
+        path.write_bytes(data)
+
+    if digest(path) != expected:
+        raise ValueError(f'Unexpected source archive {path}')
+
+    return path
+
+
+def public_files():
+    """Verify the distribution and both notices before generating a runnable demo."""
+    files = {name: ROOT / 'web' / name for name in STATIC}
+    original = files['pascal/vp21b279.zip']
+
+    if hashlib.sha256(original.read_bytes()).hexdigest() != VP_SHA256:
+        raise ValueError('Expected the complete, unmodified VP 2.1 build 279 archive')
+
+    with zipfile.ZipFile(original) as archive:
+        if files['pascal/VP-LICENCE.txt'].read_bytes() != archive.read('licence.txt'):
+            raise ValueError('VP licence does not match the original archive')
+
+    licence = ROOT / 'internal/vp/pmapp/LICENSE'
+
+    if files['pascal/PMAPP-LICENSE.txt'].read_bytes() != licence.read_bytes():
+        raise ValueError('Missing or stale PMApp MIT notice')
+
+    for name in ('vendor/cpu.wasm', 'vendor/pm.wasm'):
+        check_binary(name, files[name].read_bytes())
+
+    return files
+
+
+def project_source(path):
+    """Archive only the reviewed commit and the Go packages used by that tree."""
+    with tempfile.TemporaryDirectory() as temp:
+        vendor = Path(temp) / 'vendor'
+        source = Path(temp) / path.name
+
+        subprocess.run(['git', 'archive', '--format=zip', '-o', str(source), 'HEAD'], cwd=ROOT, check=True)
+        subprocess.run(['go', 'mod', 'vendor', '-o', str(vendor)], cwd=ROOT, check=True)
+
+        with zipfile.ZipFile(source, 'a', zipfile.ZIP_DEFLATED) as archive:
+            for item in archive.infolist():
+                if not item.is_dir():
+                    check_source_name(item.filename)
+
+            expected = {
+                name for name in STATIC
+                if name.endswith('.wasm') or name.startswith('demos/') or name == 'pascal/vp21b279.zip'
+            }
+            expected.add('demos/index.json')
+            check_offline(archive.read('demo/offline-data.js'), expected)
+
+            for file in sorted(vendor.rglob('*')):
+                if file.is_file():
+                    archive.write(file, file.relative_to(temp))
+
+        shutil.copyfile(source, path)
+
+
+def stage_site():
+    """Stage an explicit public file set even when private demos are installed."""
+    sources = {'source/' + key: engine_source(key) for key in ENGINES}
+    files = public_files()
+    files.update(sources)
+
+    manifest = 'demos/index.json'
+    project = 'source/pm-anywhere-source.zip'
+    allowed = set(files) | {manifest, project}
+
+    for file in SITE.rglob('*'):
+        if file.is_symlink() or (file.is_file() and file.relative_to(SITE).as_posix() not in allowed):
+            raise ValueError(f'Unexpected public file {file}')
+
+    for name, src in files.items():
+        dest = SITE / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dest)
+
+    (SITE / manifest).write_bytes(b'{}\n')
+    project_source(SITE / project)
+
+    return {key: SITE / key for key in sorted(allowed)}
+
+
+def make_zip(name, files):
+    """Package a named set of files without scanning the build directory."""
+    path = PACKAGES / f'pm-anywhere-{name}.zip'
+
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=5) as archive:
+        for key, file in files.items():
+            archive.write(file, key)
+
+    return path
+
+
+def make_unix(target, files):
+    """Preserve executable permissions when packaging Unix programs on Windows."""
+    path = PACKAGES / f'pm-anywhere-{target}.tar.gz'
+    tools = {name: BUILD / 'hosts' / target / name for name in ('pm', 'pmweb', 'vpc')}
+
+    for name, binary in tools.items():
+        check_binary(f'{target}/{name}', binary.read_bytes())
+
+    with tempfile.TemporaryDirectory() as temp, tarfile.open(path, 'w:gz', compresslevel=5) as archive:
+        libraries = runtime_files(target, BUILD / 'sources' / 'unix', Path(temp))
+
+        for key, file in (files | tools | libraries).items():
+            info = archive.gettarinfo(str(file), arcname=key)
+            info.mode = 0o755 if key in tools or key == 'examples/run.sh' else 0o644
+            info.uid = info.gid = 0
+            info.uname = info.gname = ''
+
+            with file.open('rb') as source:
+                archive.addfile(info, source)
+
+    return path
+
+
+def check_package_directory(web_only):
+    """Reject extra files or links before writing to the upload directory."""
+    allowed = {'SHA256SUMS', 'pm-anywhere-web.zip', 'pm-anywhere-offline.zip'}
+
+    if not web_only:
+        allowed.add('pm-anywhere-windows-amd64.zip')
+        allowed.update(f'pm-anywhere-{target}.tar.gz' for target in TARGETS)
+
+    if PACKAGES.is_symlink():
+        raise ValueError('Release packages must use a local directory')
+
+    for entry in PACKAGES.iterdir():
+        if entry.is_symlink() or not entry.is_file() or entry.name not in allowed:
+            raise ValueError(f'Unexpected file in release packages {entry.name}')
+
+
+def main():
+    """Write the static site, selected packages and a checksum manifest locally."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--web-only', action='store_true')
+    args = parser.parse_args()
+
+    subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'], cwd=ROOT, check=True)
+
+    PACKAGES.mkdir(parents=True, exist_ok=True)
+    check_package_directory(args.web_only)
+
+    public = stage_site()
+    archives = [make_zip('web', public)]
+
+    with tempfile.TemporaryDirectory() as temp:
+        archives.append(make_zip('offline', offline_files(public, Path(temp))))
+
+    if not args.web_only:
+        common = {'web/' + name: file for name, file in public.items()}
+        common['LICENSE'] = ROOT / 'LICENSE'
+        common['README.md'] = ROOT / 'docs/desktop-package.md'
+        common['scripts/assess.py'] = ROOT / 'scripts/assess.py'
+
+        for name in ('architecture.svg', 'paint-path.svg', 'assessment.md'):
+            common['docs/' + name] = ROOT / 'docs' / name
+
+        # Both images are tracked examples. Never scan apps for private guest files.
+        for name in ('SPIRAL.BMP', 'JULIA.BMP'):
+            common['apps/' + name] = ROOT / 'apps' / name
+
+        for name in ('NOTES.TXT', 'hello.xml'):
+            common['examples/' + name] = ROOT / 'examples' / name
+
+        windows = {name: BUILD / name for name in WINDOWS}
+
+        for name, binary in windows.items():
+            if name.endswith('.exe') or name == 'unicorn.dll':
+                check_binary(name, binary.read_bytes())
+
+        for name in LAUNCHERS:
+            key = f'examples/{name}.cmd'
+            windows[key] = ROOT / key
+
+        archives.append(make_zip('windows-amd64', common | windows))
+
+        unix = common | {'examples/run.sh': ROOT / 'examples/run.sh'}
+
+        for target in TARGETS:
+            archives.append(make_unix(target, unix))
+
+    checksums = ''.join(f'{digest(file)}  {file.name}\n' for file in archives)
+    (PACKAGES / 'SHA256SUMS').write_bytes(checksums.encode('ascii'))
+
+    check_package_directory(args.web_only)
+    print(checksums, end='')
+
+
+if __name__ == '__main__':
+    main()

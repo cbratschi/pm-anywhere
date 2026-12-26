@@ -1,0 +1,450 @@
+package pm
+
+import (
+    "image"
+    "maps"
+    "math"
+    "slices"
+
+    "pmanywhere/internal/pmfont"
+)
+
+// drawingState contains the current attributes and mappings saved by GpiSavePS.
+// Region and palette handles remain references to the original resources.
+type drawingState struct {
+    model     affine
+    view      image.Rectangle // Presentation page in device pixels.
+    arc       [4]int          // P, Q, R and S of the current ellipse.
+    pick      pair            // Pick aperture center in page coordinates.
+    aperture  pair            // Zero selects the default character cell height.
+    attrs     [5]attributeBundle
+    palette   int
+    colors    logicalColors
+    bitmapIDs map[int]int
+}
+
+// savedSpace stores legacy individual attributes alongside the structured state.
+// Saving the selected bitmap or changing the draw controls is outside GpiSavePS.
+type savedSpace struct {
+    drawingState
+    position pair
+    ink      int
+    hasInk   bool
+    values   map[int]int
+    fonts    map[int]pmfont.Face
+}
+
+// graphicsSpace owns an OS/2 presentation space. The save stack, path bracket,
+// draw controls and inclusive model-space boundary have independent lifetimes.
+type graphicsSpace struct {
+    drawingState
+    device   int
+    options  int
+    size     pair
+    controls [6]int
+    boundary image.Rectangle
+    saved    []savedSpace
+    path     graphicsPath
+}
+
+// defaultSpace uses the associated device's pel dimensions for an implicit PS.
+func defaultSpace(device int, size pair) *graphicsSpace {
+    if size[0] <= 0 || size[1] <= 0 {
+        size = pair{deviceCaps[4], deviceCaps[5]}
+    }
+
+    return &graphicsSpace{
+        drawingState: drawingState{
+            model: identityTransform,
+            view:  image.Rect(0, 0, size[0], size[1]),
+            arc:   [4]int{1, 1, 0, 0},
+        },
+        device:   device,
+        options:  0x208,
+        size:     size,
+        controls: [6]int{2: 1},
+    }
+}
+
+// space gives window presentation spaces the same defaults as explicit PSs.
+func (p *Presentation) space(h int) *graphicsSpace {
+    if s := p.spaces[h]; s != nil {
+        return s
+    }
+
+    s := defaultSpace(h, p.sizes[h])
+
+    if len(p.spaces) < 2048 {
+        p.spaces[h] = s
+    }
+
+    return s
+}
+
+// unitPixels returns display pixels per OS/2 presentation page unit.
+func unitPixels(units int) float64 {
+    switch units {
+        case 0, 4, 8:
+            return 1
+
+        case 12:
+            return float64(deviceCaps[8]) / 10000
+
+        case 16:
+            return float64(deviceCaps[8]) / 100000
+
+        case 20:
+            return float64(deviceCaps[37]) / 100
+
+        case 24:
+            return float64(deviceCaps[37]) / 1000
+
+        case 28:
+            return float64(deviceCaps[37]) / 1440
+    }
+
+    return 0
+}
+
+// configureSpace sets the page dimensions and initializes the default viewport.
+// PS_NORESET keeps the current attributes when changing an existing page.
+func (m *Machine) configureSpace(h, at, flags int, create bool) int {
+    units, format := flags&0xfc, flags&0xf00
+    scale := unitPixels(units)
+
+    if scale == 0 || format > 0x200 || flags&3 != 0 {
+        return 0
+    }
+
+    var size pair
+
+    if at != 0 {
+        size = m.gpiPoint(at)
+    }
+
+    if size[0] < 0 || size[1] < 0 {
+        return 0
+    }
+
+    if units == 0 {
+        units = 8
+    }
+
+    if format == 0 {
+        format = 0x200
+    }
+
+    deviceSize := m.sizes[h]
+
+    if deviceSize[0] <= 0 || deviceSize[1] <= 0 {
+        deviceSize = pair{deviceCaps[4], deviceCaps[5]}
+    }
+
+    for i := range size {
+        if size[i] == 0 {
+            size[i] = int(math.Round(float64(deviceSize[i]) / scale))
+        }
+    }
+
+    s := m.space(h)
+
+    if !create && flags&0x8000 == 0 {
+        m.clearDrawingAttributes(h)
+
+        *s = *defaultSpace(s.device, deviceSize)
+    }
+
+    s.options = s.options&0x7000 | units | format
+    s.size = size
+    s.view = image.Rect(
+        0,
+        0,
+        max(1, int(math.Round(float64(size[0])*scale))),
+        max(1, int(math.Round(float64(size[1])*scale))),
+    )
+
+    if units == 4 {
+        s.view = image.Rect(0, 0, deviceSize[0], deviceSize[1])
+    }
+
+    return 1
+}
+
+// clearDrawingAttributes releases per-PS drawing values without disturbing
+// window words, the associated device or the selected bitmap.
+func (p *Presentation) clearDrawingAttributes(h int) {
+    delete(p.positions, h)
+    delete(p.inks, h)
+
+    for key := psPatternY; key <= psClipRegion; key++ {
+        if key != psAttrMode {
+            delete(p.values, pair{h, key})
+        }
+    }
+
+    for key := range p.fonts {
+        if key[0] == h {
+            delete(p.fonts, key)
+        }
+    }
+}
+
+// saveGraphics pushes a bounded snapshot and returns its one-based depth.
+func (p *Presentation) saveGraphics(h int) int {
+    s := p.space(h)
+
+    if len(s.saved) >= 64 {
+        return 0
+    }
+
+    state := savedSpace{
+        drawingState: s.drawingState,
+        position:     p.positions[h],
+        values:       make(map[int]int),
+        fonts:        make(map[int]pmfont.Face),
+    }
+    state.ink, state.hasInk = p.inks[h]
+    state.bitmapIDs = maps.Clone(s.bitmapIDs)
+    state.colors.entries = slices.Clone(s.colors.entries)
+
+    for key := psPatternY; key <= psClipRegion; key++ {
+        if value, ok := p.values[pair{h, key}]; ok && key != psAttrMode {
+            state.values[key] = value
+        }
+    }
+
+    for key, font := range p.fonts {
+        if key[0] == h {
+            state.fonts[key[1]] = font
+        }
+    }
+
+    s.saved = append(s.saved, state)
+
+    return len(s.saved)
+}
+
+// restoreGraphics restores a positive depth or negative relative depth and
+// removes that snapshot and all newer ones. An invalid ID leaves the PS intact.
+func (p *Presentation) restoreGraphics(h, id int) int {
+    s := p.space(h)
+
+    if id < 0 {
+        id += len(s.saved) + 1
+    }
+
+    if id < 1 || id > len(s.saved) {
+        return 0
+    }
+
+    state := s.saved[id-1]
+    s.drawingState = state.drawingState
+    s.saved = slices.Delete(s.saved, id-1, len(s.saved))
+
+    p.clearDrawingAttributes(h)
+
+    p.positions[h] = state.position
+
+    if state.hasInk {
+        p.inks[h] = state.ink
+    }
+
+    for key, value := range state.values {
+        p.values[pair{h, key}] = value
+    }
+
+    for id, font := range state.fonts {
+        p.fonts[pair{h, id}] = font
+    }
+
+    return 1
+}
+
+// spaceAPI handles PS lifetime, draw controls, page coordinates and picking.
+func (m *Machine) spaceAPI(api string, p params) int {
+    h := p[0]
+
+    switch api {
+        case "GpiCreatePS":
+            if len(m.spaces) >= 2048 {
+                return 0
+            }
+
+            h = m.next()
+            s := defaultSpace(0, pair{})
+            s.options |= p[3] & 0x7000
+            m.spaces[h] = s
+
+            if p[3]&0x4000 != 0 {
+                s.device = p[1]
+            }
+
+            if m.configureSpace(h, p[2], p[3], true) == 0 {
+                delete(m.spaces, h)
+
+                return 0
+            }
+
+            return h
+
+        case "GpiDestroyPS":
+            if m.spaces[h] == nil {
+                return 0
+            }
+
+            m.clearDrawingAttributes(h)
+            delete(m.values, pair{h, psBitmap})
+            delete(m.values, pair{h, psAttrMode})
+            delete(m.spaces, h)
+
+            return 1
+
+        case "GpiSetPS":
+            return m.configureSpace(h, p[1], p[2], false)
+
+        case "GpiSavePS":
+            return m.saveGraphics(h)
+
+        case "GpiRestorePS":
+            return m.restoreGraphics(h, int(int32(p[1])))
+    }
+
+    s := m.space(h)
+
+    switch api {
+        case "GpiQueryDevice":
+            return s.device
+
+        case "GpiAssociate":
+            s.device = p[1]
+
+        case "GpiQueryPS":
+            if p[1] != 0 {
+                m.words(p[1], s.size[:]...)
+            }
+
+            return s.options
+
+        case "GpiSetPageViewport":
+            if p[1] == 0 {
+                return 0
+            }
+
+            r := m.gpiRect(p[1])
+
+            if r.Empty() {
+                return 0
+            }
+
+            s.view = r
+
+        case "GpiQueryPageViewport":
+            if p[1] == 0 {
+                return 0
+            }
+
+            m.putGPIRect(p[1], s.view)
+
+        case "GpiSetPickAperturePosition", "GpiQueryPickAperturePosition", "GpiQueryPickApertureSize":
+            if p[1] == 0 {
+                return 0
+            }
+
+            if api == "GpiSetPickAperturePosition" {
+                s.pick = m.gpiPoint(p[1])
+
+                return 1
+            }
+
+            value := s.pick
+
+            if api == "GpiQueryPickApertureSize" {
+                value = s.aperture
+
+                if value == (pair{}) {
+                    height := float64(deviceCaps[11])
+                    view := s.deviceTransform()
+                    value = pair{int(math.Round(height / view.xx)), int(math.Round(height / view.yy))}
+                }
+            }
+
+            m.words(p[1], value[:]...)
+
+        case "GpiSetPickApertureSize":
+            if p[1] == 0 {
+                s.aperture = pair{}
+
+                return 1
+            }
+
+            if p[1] != 2 || p[2] == 0 {
+                return 0
+            }
+
+            size := m.gpiPoint(p[2])
+
+            if size[0] <= 0 || size[1] <= 0 {
+                return 0
+            }
+
+            s.aperture = size
+
+        case "GpiQueryDrawControl":
+            if p[1] < 1 || p[1] >= len(s.controls) {
+                return -1
+            }
+
+            return s.controls[p[1]]
+
+        case "GpiSetDrawControl":
+            if p[1] < 1 || p[1] >= len(s.controls) || p[2] < 0 || p[2] > 1 {
+                return 0
+            }
+
+            s.controls[p[1]] = p[2]
+
+        case "GpiResetBoundaryData":
+            s.boundary = image.Rectangle{}
+
+        case "GpiQueryBoundaryData":
+            if p[1] == 0 {
+                return 0
+            }
+
+            r := s.boundary
+            r.Max = r.Max.Sub(image.Pt(1, 1))
+
+            m.putGPIRect(p[1], r)
+
+        default:
+            return 0
+    }
+
+    return 1
+}
+
+// outputPoint collects inclusive model bounds before applying the viewport.
+// DCTL_DISPLAY can suppress output while boundary accumulation remains enabled.
+func (p *Presentation) outputPoint(h int, point pair) (pair, bool) {
+    s := p.spaces[h]
+
+    if s == nil {
+        return point, true
+    }
+
+    model, valid := s.model.apply(point)
+
+    if !valid {
+        return pair{}, false
+    }
+
+    if s.controls[3] != 0 {
+        s.boundary = s.boundary.Union(image.Rect(model[0], model[1], model[0]+1, model[1]+1))
+    }
+
+    if s.controls[2] == 0 {
+        return pair{}, false
+    }
+
+    return s.model.then(s.deviceTransform()).apply(point)
+}

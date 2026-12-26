@@ -1,0 +1,367 @@
+package pm
+
+import (
+    "testing"
+    "time"
+)
+
+// TestSleepingWorkers checks timer order, explicit suspension and simulated
+// elapsed time without sleeping the Go test thread or posting UI messages.
+func TestSleepingWorkers(t *testing.T) {
+    now := time.Now()
+    m := &Machine{
+        Presentation: newPresentation(),
+        blocked: []worker{{
+            id:   2,
+            wake: now.Add(time.Minute),
+        }, {
+            id:   3,
+            wake: now.Add(2 * time.Minute),
+        }, {
+            id:    4,
+            event: 8,
+            until: now.Add(time.Second),
+        }},
+    }
+
+    if delay := m.WakeDelay(); delay <= 0 || delay > 60000 {
+        t.Fatal("unexpected first wake delay", delay)
+    }
+
+    if m.suspendWorker(2) != 0 || m.resumeSleepers(now, time.Minute) || len(m.workers) != 0 {
+        t.Fatal("sleep expiry overrode an explicit suspension")
+    }
+
+    if m.resumeWorker(2) != 0 || len(m.workers) != 1 || m.workers[0].id != 2 {
+        t.Fatal("suspended worker did not resume after its delay")
+    }
+
+    if !m.resumeSleepers(now.Add(time.Minute), 0) || len(m.workers) != 2 ||
+        len(m.blocked) != 1 || m.blocked[0].event != 8 || m.WakeDelay() != 0 {
+        t.Fatal("worker delay incorrectly woke a semaphore waiter")
+    }
+}
+
+// TestShortWorkerDelay executes two real guest DosSleep traps. One thread
+// needs only a scheduling turn. The longer wait belongs to the host.
+func TestShortWorkerDelay(t *testing.T) {
+    m := newCallbackMachine(t, nil)
+    m.process.mainSuspended = true
+    m.imports = []string{"DosSleep"}
+    m.handlers = []importHandler{handlerFor("DosSleep")}
+    m.workers = []worker{{
+        id:    2,
+        entry: traps + 2,
+        stack: 16384,
+        arg:   1,
+    }, {
+        id:    3,
+        entry: traps + 2,
+        stack: 16384,
+        arg:   10000,
+    }}
+
+    if err := m.Run(); err != nil {
+        t.Fatal(err)
+    }
+
+    if m.Calls != 2 || len(m.blocked) != 1 || m.blocked[0].id != 3 ||
+        m.WakeDelay() == 0 || m.Busy() {
+        t.Fatal("the short delay did not finish before returning to the UI")
+    }
+
+    m.resumeSleepers(time.Now().Add(time.Minute), 0)
+
+    if err := m.Run(); err != nil {
+        t.Fatal(err)
+    }
+
+    if m.Calls != 2 || m.threadSlots != 0 || m.WakeDelay() != 0 {
+        t.Fatal("resuming a sleeping thread retried DosSleep or leaked its stack")
+    }
+}
+
+// TestConsecutiveWorkerSleeps runs a loader with two one-millisecond yields
+// and a polling loop that must give control back while it is still running.
+func TestConsecutiveWorkerSleeps(t *testing.T) {
+    //load the DosSleep address into EBX, push the delay and clean up the argument
+    code := []byte{0xbb, 0, 0, 0, 0}
+    sleep := []byte{0x6a, 1, 0xff, 0xd3, 0x83, 0xc4, 4}
+
+    le.PutUint32(code[1:], traps+2)
+
+    for _, loop := range []bool{false, true} {
+        body := append(code, sleep...)
+
+        if loop {
+            body = append(body, 0xeb, 0xf7)
+        } else {
+            body = append(body, sleep...)
+            body = append(body, 0xc3)
+        }
+
+        m := newCallbackMachine(t, body)
+        m.process.mainSuspended = true
+        m.imports = []string{"DosSleep"}
+        m.handlers = []importHandler{handlerFor("DosSleep")}
+        m.workers = []worker{{
+            id:    2,
+            entry: rasterPage,
+            stack: 16384,
+        }}
+
+        if err := m.Run(); err != nil {
+            t.Fatal(err)
+        }
+
+        if loop {
+            if m.Calls < 2 || m.WakeDelay() == 0 || m.Busy() {
+                t.Fatal("continuous polling failed to yield to the host", m.Calls)
+            }
+        } else if m.Calls != 2 || m.WakeDelay() != 0 || m.threadSlots != 0 {
+            t.Fatal("returned before a short loader completed", m.Calls)
+        }
+    }
+}
+
+// TestFrameStartupBudget checks that a frame created during the initial
+// run receives its interactive allowance without exceeding the job limit.
+func TestFrameStartupBudget(t *testing.T) {
+    limits := manualFrameLimits()
+    start := time.Now()
+    m := &Machine{
+        Presentation: newPresentation(),
+        budget:       12000,
+        deadline:     start.Add(3 * time.Second),
+        jobEnd:       start.Add(2 * limits.total),
+    }
+
+    m.attachFrame(20, 0)
+
+    if m.readAllowance != limits.read ||
+        m.outputWait != limits.progress ||
+        m.budget != frameCalls ||
+        m.deadline.Before(start.Add(limits.action)) ||
+        m.deadline.After(time.Now().Add(limits.action)) ||
+        m.jobEnd.Sub(m.deadline) != limits.total-limits.action {
+        t.Fatalf("first frame received %d calls and %s", m.budget, m.deadline.Sub(start))
+    }
+
+    limited := &Machine{
+        Presentation: newPresentation(),
+        budget:       frameCalls + 1,
+        deadline:     start.Add(time.Second),
+        jobEnd:       start.Add(2 * time.Second),
+    }
+
+    limited.attachFrame(21, 0)
+
+    if limited.deadline != limited.jobEnd || limited.budget != frameCalls+1 {
+        t.Fatal("frame startup escaped its job or shortened a larger call allowance")
+    }
+}
+
+// TestInputDeadline checks the single read allowance using real DosRead
+// requests. Empty reads and expired jobs get no extra time.
+func TestInputDeadline(t *testing.T) {
+    const (
+        buffer = rasterPage
+        actual = rasterPage + 64
+    )
+
+    m := newAPIMachine(t)
+    status, handle, _ := m.Drive.openSized(`C:\IMAGE.BMP`, 16, 2, 32)
+
+    if status != 0 {
+        t.Fatalf("create input returned %d", status)
+    }
+
+    now := time.Now()
+    first := now.Add(time.Minute)
+    m.deadline = first
+    m.jobEnd = now.Add(3 * time.Minute)
+    m.readAllowance = time.Minute
+
+    if m.fileAPI("DosRead", handle, buffer, 0, actual) != 0 ||
+        m.deadline != first || m.readAllowance != time.Minute {
+        t.Fatal("an empty read consumed the input allowance")
+    }
+
+    for range 2 {
+        if m.fileAPI("DosRead", handle, buffer, 4, actual) != 0 ||
+            m.deadline != first.Add(time.Minute) || m.readAllowance != 0 {
+            t.Fatal("a nonempty read failed to apply the allowance exactly once")
+        }
+    }
+
+    m.deadline = first
+    m.readAllowance = 5 * time.Minute
+
+    m.useAllowance(now, &m.readAllowance)
+
+    if m.deadline != m.jobEnd {
+        t.Fatal("a read escaped the absolute job deadline")
+    }
+
+    m.deadline = now
+    m.readAllowance = time.Minute
+
+    m.useAllowance(first, &m.readAllowance)
+
+    if m.deadline != now {
+        t.Fatal("a late read restarted an expired job")
+    }
+}
+
+// TestBatchOutput gives a long compiler pass time to grow its output file.
+// Rewrites, preallocation and later interactive requests keep their own limits.
+// A productive compiler can use up to six minutes on any host.
+func TestBatchOutput(t *testing.T) {
+    const (
+        buffer = rasterPage
+        actual = rasterPage + 64
+    )
+
+    m := newAPIMachine(t)
+    m.canOpenModal = true
+    m.resume = func() (error, bool) {
+        return nil, true
+    }
+
+    status, handle, _ := m.Drive.open(`C:\UNITS.LIB`, 16, 2)
+
+    if status != 0 {
+        t.Fatalf("create output returned %d", status)
+    }
+
+    limits := batchLimits()
+    start := time.Now()
+
+    if err := m.RunBatch(); err != nil {
+        t.Fatal(err)
+    }
+
+    if limits.total != 6*time.Minute ||
+        m.deadline.Before(start.Add(time.Minute)) ||
+        m.deadline.After(time.Now().Add(time.Minute)) ||
+        m.jobEnd.Sub(m.deadline) != limits.total-limits.action {
+        t.Fatal("unexpected initial batch allowance")
+    }
+
+    now := time.Now()
+    m.deadline = now.Add(time.Second)
+
+    if m.fileAPI("DosWrite", handle, buffer, 4, actual) != 0 ||
+        m.deadline.Before(now.Add(limits.progress)) ||
+        m.deadline.After(time.Now().Add(limits.progress)) {
+        t.Fatal("a growing batch output did not renew its allowance")
+    }
+
+    limit := now.Add(time.Second)
+    m.deadline = limit
+
+    if m.fileAPI("DosSetFilePtr", handle, 0, 0, actual) != 0 ||
+        m.fileAPI("DosWrite", handle, buffer, 4, actual) != 0 ||
+        m.fileAPI("DosSetFileSize", handle, 8, 0, actual) != 0 ||
+        m.fileAPI("DosWrite", handle, buffer, 0, actual) != 0 ||
+        m.deadline != limit {
+        t.Fatal("a rewrite or allocation extended the batch")
+    }
+
+    if err := m.Run(); err != nil {
+        t.Fatal(err)
+    }
+
+    interactive := m.deadline
+
+    if m.fileAPI("DosWrite", handle, buffer, 8, actual) != 0 || m.deadline != interactive {
+        t.Fatal("an interactive write inherited the batch allowance")
+    }
+}
+
+// TestOutputDeadline verifies that a write cannot restart a request or
+// extend a running encoder beyond its original wall-clock and call limits.
+func TestOutputDeadline(t *testing.T) {
+    interval := manualFrameLimits().progress
+    now := time.Now()
+    m := &Machine{
+        Presentation:  &Presentation{manualFrame: true},
+        deadline:      now.Add(time.Second),
+        jobEnd:        now.Add(interval + 10*time.Second),
+        readAllowance: time.Minute,
+        outputWait:    interval,
+        budget:        27,
+    }
+
+    m.extendOutputDeadline(now)
+
+    if !m.deadline.Equal(now.Add(interval)) || m.readAllowance != 0 || m.budget != 27 {
+        t.Fatal("progress did not preserve the call budget")
+    }
+
+    m.extendOutputDeadline(now.Add(20 * time.Second))
+
+    if m.deadline != m.jobEnd {
+        t.Fatal("output escaped the hard deadline")
+    }
+
+    m.deadline = now
+
+    m.extendOutputDeadline(now.Add(time.Second))
+
+    if m.deadline != now {
+        t.Fatal("a late write restarted an expired request")
+    }
+}
+
+// TestScopeRefresh runs the unmodified drawing thread through several
+// sleep, paint and resize cycles. The emulated ADC supplies digital silence.
+func TestScopeRefresh(t *testing.T) {
+    m := loadTest(t, "mixom200.zip", "SCOPE.EXE", "")
+
+    if err := m.Run(); err != nil {
+        t.Fatal(err)
+    }
+
+    for i := range 3 {
+        if delay := m.WakeDelay(); delay <= 0 || delay > 200 || m.Busy() || m.Title() != "Scope" {
+            t.Fatalf("frame %d did not yield to the UI, delay %d", i, delay)
+        }
+
+        if len(m.blocked) != 1 || m.blocked[0].wake.IsZero() {
+            t.Fatal("missing drawing worker")
+        }
+
+        before := m.paintSerial
+        m.blocked[0].wake = time.Now().Add(-time.Second)
+
+        if i == 1 {
+            if err := m.Resize(1440, 600); err != nil {
+                t.Fatal(err)
+            }
+        } else if err := m.Run(); err != nil {
+            t.Fatal(err)
+        }
+
+        if m.paintSerial <= before || len(m.blocked) != 1 || len(m.workers) != 0 {
+            t.Fatal("worker did not repaint and return to sleep")
+        }
+
+        if i == 1 {
+            marks := m.marks[m.clientHWND]
+
+            if len(marks) != 2 || marks[1].W != 1440 || marks[1].H != 1 ||
+                marks[1].Dotted || m.paintSerial-before > 1500 {
+                t.Fatal("missing, truncated or duplicated scope trace", len(marks), m.paintSerial-before)
+            }
+        }
+    }
+
+    if err := m.Quit(); err != nil {
+        t.Fatal(err)
+    }
+
+    if m.ExitCode != 0 || m.WakeDelay() != 0 {
+        t.Fatal("timer survived exit")
+    }
+}

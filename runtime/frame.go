@@ -1,0 +1,302 @@
+package pm
+
+// frameBounds adds the outer border, title and menu to the host area.
+// The standard vertical scrollbar is already inside that area.
+func (p *Presentation) frameBounds() (pair, pair) {
+    s, pos := p.sizes[p.frameHWND], p.origins[p.frameHWND]
+
+    if p.frameFlags&fcfSizeBorder != 0 {
+        bx, by := systemValue(svCxSizeBorder), systemValue(svCySizeBorder)
+        s[0] += 2 * bx
+        s[1] += 2 * by
+        pos[0] -= bx
+        pos[1] -= by
+    }
+
+    if p.frameFlags&fcfTitleBar != 0 {
+        s[1] += systemValue(svCyTitleBar)
+    }
+
+    if p.frameFlags&fcfMenu != 0 {
+        s[1] += systemValue(svCyMenu) + systemValue(svCyBorder)
+    }
+
+    return s, pos
+}
+
+// FullScreen reports whether a guest has detached its title bar and
+// requested the desktop bounds. The host supplies its actual client size.
+func (p *Presentation) FullScreen() bool {
+    return p.fullScreen
+}
+
+// PointerHidden reports whether the guest has hidden the client pointer.
+func (p *Presentation) PointerHidden() bool {
+    return p.pointerHidden
+}
+
+// setWindowPosition applies SWP flags before reporting size and position changes to PMApp.
+func (m *Machine) setWindowPosition(p params) {
+    beforeSize, beforePos := m.sizes[p[0]], m.origins[p[0]]
+
+    if m.manualFrame && p[6]&(swpShow|swpHide) != 0 {
+        m.showWindow(p[0], p[6]&swpHide == 0)
+    }
+
+    if c := m.controls[p[0]]; c != nil {
+        if p[6]&swpShow != 0 {
+            c.Style |= wsVisible
+        }
+
+        if p[6]&swpHide != 0 {
+            c.Style &^= wsVisible
+        }
+    }
+
+    if p[6]&swpMove != 0 {
+        x, y := int(int32(p[2])), int(int32(p[3]))
+        m.origins[p[0]] = pair{x, y}
+
+        if x >= 0 && x <= maxSurfaceAxis && y >= 0 && y <= 128 {
+            for i, b := range m.Buttons {
+                if b.Handle == p[0] {
+                    m.Buttons[i].X, m.Buttons[i].Y = x, y
+
+                    break
+                }
+            }
+        }
+    }
+
+    if len(m.dialogItems) > 0 && p[6]&swpSize != 0 &&
+        p[4] > 0 && p[4] <= maxSurfaceAxis && p[5] > 0 && p[5] <= maxSurfaceAxis {
+        //a fixed dialog can resize itself and its child controls during WM_INITDLG
+        if p[0] == m.clientHWND {
+            m.sizes[p[0]] = pair{p[4], p[5]}
+        }
+
+        for i := range m.dialogItems {
+            item := &m.dialogItems[i]
+
+            if item.Handle == p[0] {
+                item.W, item.H = p[4], p[5]
+                item.X, item.Y = m.origins[p[0]][0], m.origins[p[0]][1]
+
+                break
+            }
+        }
+    }
+
+    if m.manualFrame && p[0] == m.frameHWND && p[6]&swpSize != 0 {
+        //a maximized frame retains FID_TITLEBAR, a full-screen frame detaches it
+        full := p[4] == systemValue(svCxScreen) && p[5] == systemValue(svCyScreen) &&
+            m.origins[p[0]] == (pair{}) && m.children[pair{p[0], fidTitleBar}] == 0
+
+        if full != m.fullScreen &&
+            p[4] > 0 && p[4] <= maxSurfaceAxis &&
+            p[5] > 0 && p[5] <= maxSurfaceAxis {
+            if full {
+                m.restoreBars = m.ToolbarHeight() + max(0, m.origins[m.clientHWND][1])
+            }
+
+            m.fullScreen = full
+
+            m.resize(p[4], p[5])
+        }
+    }
+
+    if m.workerFrame && p[0] == m.frameHWND && p[6]&swpSize != 0 &&
+        p[4] > 0 && p[4] <= 2048 && p[5] > 0 && p[5] <= 1536 {
+        m.resize(p[4], p[5])
+    }
+
+    if p[6]&swpSize != 0 && p[0] != m.clientHWND && p[0] != m.frameHWND {
+        handle := p[0]
+        old := m.sizes[handle]
+        next := pair{p[4], p[5]}
+        m.sizes[handle] = next
+
+        if next[0] > 0 && next[0] <= 512 && next[1] > 0 && next[1] <= 256 {
+            for i, b := range m.Buttons {
+                if b.Handle == handle {
+                    m.Buttons[i].W, m.Buttons[i].H = next[0], next[1]
+
+                    break
+                }
+            }
+        }
+
+        if old != next &&
+            m.procs[handle] != 0 &&
+            p[4] <= maxSurfaceAxis &&
+            p[5] <= maxSurfaceAxis &&
+            !m.destroying[handle] {
+            m.send(handle, size, old[0]&wordMask|old[1]<<wordBits, p[4]|p[5]<<wordBits)
+            m.post(event{handle, paint})
+        }
+
+        if old != next && m.manualFrame && m.systemClasses[handle] == wcFrame &&
+            m.parents[handle] == 1 &&
+            next[0] > 0 && next[0] <= maxSurfaceAxis &&
+            next[1] > 0 && next[1] <= maxSurfaceAxis {
+            if child := m.children[pair{handle, fidClient}]; child != 0 {
+                m.setWindowPosition(params{child, 0, 0, 0, next[0], next[1], 3})
+            }
+        }
+    }
+
+    if p[6]&(swpMove|swpSize) != 0 &&
+        (!m.manualFrame || m.sizes[p[0]] != beforeSize || m.origins[p[0]] != beforePos) &&
+        m.procs[p[0]] != 0 &&
+        p[0] != m.frameHWND &&
+        !m.destroying[p[0]] {
+        // WM_WINDOWPOSCHANGED carries the complete SWP. PMApp reads
+        // the position here to lay out children and draw separators.
+        size, pos := m.sizes[p[0]], m.origins[p[0]]
+        ptr := frameSWP + frameScratchSize + notificationStride*m.depth
+
+        m.words(ptr, p[6], size[1], size[0], pos[1], pos[0], p[1], p[0], 0, 0)
+        m.send(p[0], wmWindowPosChanged, ptr, 0)
+
+        // A control can be created offscreen and moved into its parent
+        // without a size change. Repaint the newly exposed child.
+        if p[6]&swpMove != 0 &&
+            pos[0] >= 0 &&
+            pos[1] >= 0 &&
+            m.parents[m.parents[p[0]]] == m.frameHWND &&
+            m.parents[p[0]] != m.clientHWND {
+            m.post(event{p[0], paint})
+        }
+    }
+}
+
+// The default frame procedure supplies one SWP for the client. The guest's
+// subclass changes that entry and appends SWPs for its frame controls.
+// Keep the array separate from the process environment and guest stack.
+const (
+    frameSWP           = env + page
+    frameRect          = frameSWP + 4000
+    formatFrame        = 0x41
+    updateFrame        = 0x42
+    queryFrameCtlCount = 0x59
+)
+
+// defaultFrame handles the frame layout messages forwarded by PM subclasses.
+func (m *Machine) defaultFrame(msg, swp, rect int) int {
+    switch msg {
+        case updateFrame:
+            m.pendingLayout = true
+
+            return 1
+
+        case queryFrameCtlCount:
+            return 1
+
+        case formatFrame:
+            w, h := m.sizes[m.frameHWND][0], m.sizes[m.frameHWND][1]
+
+            // The host reports the drawing area without the upper and lower bars.
+            if !m.fullScreen && m.restoreBars > 0 {
+                //the restored controls have no measured height until WM_FORMATFRAME returns
+                h += m.restoreBars
+                m.restoreBars = 0
+            } else if !m.fullScreen {
+                h += m.ToolbarHeight()
+
+                if s := m.sizes[m.statusHandle()][1]; s > 0 && s < 128 {
+                    h += s
+                }
+            }
+
+            m.words(swp, swpMove|swpSize, h, w, 0, 0, 0, m.clientHWND, 0, 0)
+
+            if rect != 0 {
+                m.words(rect, 0, 0, w, h)
+            }
+
+            return 1
+    }
+
+    return 0
+}
+
+// formatControls asks the original frame procedure to allocate its client
+// and siblings. Deliver WM_SIZE before painting any of their children.
+func (m *Machine) formatControls() {
+    m.pendingLayout = false
+
+    if m.procs[m.frameHWND] == 0 {
+        return
+    }
+
+    count := m.send(m.frameHWND, queryFrameCtlCount, 0, 0) & wordMask
+
+    //a full-screen frame can leave only FID_CLIENT in the layout
+    if count < 1 || count == 1 && !m.fullScreen || count > 100 {
+        return
+    }
+
+    m.write(frameSWP, make([]byte, frameScratchSize))
+
+    n := m.send(m.frameHWND, formatFrame, frameSWP, frameRect) & wordMask
+
+    if n < 1 || n > count {
+        return
+    }
+
+    for i := range n {
+        addr := frameSWP + 36*i
+        h := m.word(addr + 24)
+
+        if m.parents[h] != m.frameHWND || m.destroying[h] {
+            continue
+        }
+
+        next := pair{m.word(addr + 8), m.word(addr + 4)}
+
+        if next[0] > maxSurfaceAxis || next[1] > maxSurfaceAxis {
+            continue
+        }
+
+        m.origins[h] = pair{int(int32(m.word(addr + 16))), int(int32(m.word(addr + 12)))}
+        old := m.sizes[h]
+        m.sizes[h] = next
+
+        if old != next && m.manualFrame && m.formatted {
+            m.send(h, wmWindowPosChanged, addr, 0)
+        }
+
+        if old != next {
+            oldSize := old[0]&wordMask | old[1]<<wordBits
+            newSize := next[0] | next[1]<<wordBits
+
+            m.post(event{h, size, oldSize, newSize})
+        }
+
+        m.post(event{h, paint})
+    }
+
+    if m.manualFrame {
+        m.layoutUserButtons()
+    }
+
+    m.formatted = true
+}
+
+// treeWindows follows PMApp's frame and nested title windows. Both tree
+// geometry and item text come from the guest, including the current title.
+func (m *Machine) treeWindows() (panel, title, tree int) {
+    panel = m.children[pair{m.frameHWND, 1001}]
+    title = m.children[pair{panel, 100}]
+    tree = m.children[pair{title, 100}]
+
+    if tree == 0 ||
+        m.destroying[panel] ||
+        m.destroying[tree] ||
+        m.sizes[panel][0] < 1 ||
+        m.sizes[tree][1] > maxSurfaceAxis {
+        return 0, 0, 0
+    }
+
+    return
+}

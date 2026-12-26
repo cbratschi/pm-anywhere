@@ -1,0 +1,190 @@
+package pm
+
+import (
+    "runtime"
+    "time"
+)
+
+// frameCalls bounds a manual frame's initial control notifications and each
+// subsequent interaction, including nested guest callbacks.
+const frameCalls = 80000
+
+// manualFrameLimits allows for slower x86 translation in WebAssembly.
+// Some encoders compress an entire block before writing the next byte.
+func manualFrameLimits() runLimits {
+    if runtime.GOOS == "js" {
+        //translated image filters need more wall time on the browser thread
+        return runLimits{
+            action:   time.Minute,
+            read:     time.Minute,
+            progress: 150 * time.Second,
+            total:    15 * time.Minute,
+        }
+    }
+
+    //image encoders may spend several seconds between calls on a full frame
+    return runLimits{
+        action:   30 * time.Second,
+        read:     30 * time.Second,
+        progress: 30 * time.Second,
+        total:    4 * time.Minute,
+    }
+}
+
+// attachFrame adopts a WC_FRAME built with WinCreateWindow. The application
+// subclasses the frame and supplies FID_CLIENT itself. FRAMECDATA is packed,
+// with four bytes of creation flags immediately after the two-byte size.
+func (m *Machine) attachFrame(handle, data int) {
+    m.manualFrame = true
+    m.sizes[handle] = m.sizes[m.frameHWND]
+    m.frameHWND = handle
+
+    //a manually assembled frame can issue thousands of control notifications
+    limits := manualFrameLimits()
+    now := time.Now()
+    end := now.Add(limits.total)
+
+    if m.jobEnd.IsZero() || end.Before(m.jobEnd) {
+        m.jobEnd = end
+    }
+
+    m.budget = max(m.budget, frameCalls)
+    m.deadline = now.Add(limits.action)
+    m.readAllowance = limits.read
+    m.outputWait = limits.progress
+
+    if m.jobEnd.Before(m.deadline) {
+        m.deadline = m.jobEnd
+    }
+
+    if data == 0 || m.word(data)&wordMask < 10 {
+        return
+    }
+
+    flags := m.word(data + 2)
+    m.ResourceID = int(le.Uint16(m.read(data+8, 2)))
+
+    m.createFrameControls(handle, flags)
+}
+
+// createFrameControls creates the system children requested by FRAMECDATA.
+// A secondary frame has its own FID_SYSMENU and never reuses the owner's menu.
+func (m *Machine) createFrameControls(handle, flags int) {
+    for _, part := range []struct{ bits, id, class int }{
+        {fcfTitleBar, fidTitleBar, wcTitleBar},
+        {fcfSysMenu, fidSysMenu, wcMenu},
+        {fcfMinMax, fidMinMax, wcButton},
+        {fcfVertScroll, fidVertScroll, wcScrollbar},
+        {fcfHorzScroll, fidHorzScroll, wcScrollbar},
+    } {
+        if flags&part.bits == 0 {
+            continue
+        }
+
+        h := m.next()
+        m.parents[h] = handle
+        m.children[pair{handle, part.id}] = h
+        m.systemClasses[h] = part.class
+        m.owners[h] = handle
+
+        if part.id == fidSysMenu {
+            m.loadedMenus[h] = []Menu{{
+                ID:    scSysMenu,
+                style: misSubmenu,
+                Children: []Menu{
+                    {ID: scSize, Label: "~Size"},
+                    {ID: scMove, Label: "~Move"},
+                    {ID: scMinimize, Label: "Mi~nimize"},
+                    {ID: scMaximize, Label: "Ma~ximize"},
+                    {ID: scClose, Label: "~Close"},
+                    {ID: scRestore, Label: "~Restore"},
+                    {ID: scAppMenu, Label: "Tas~k List"},
+                },
+            }}
+        }
+    }
+}
+
+// isDescendant checks parent links with a depth bound for cyclic guest trees.
+func (p *Presentation) isDescendant(hwnd, ancestor int) bool {
+    for range 64 {
+        hwnd = p.parents[hwnd]
+
+        if hwnd == 0 {
+            return false
+        }
+
+        if hwnd == ancestor {
+            return true
+        }
+    }
+
+    return false
+}
+
+// positionWindows applies the guest SWP array in order. Read the records
+// before invoking callbacks because they can reenter WinSetMultWindowPos.
+func (m *Machine) positionWindows(p params) int {
+    if p[2] > 256 {
+        return 0
+    }
+
+    records := m.read(p[1], 36*p[2])
+
+    for len(records) > 0 {
+        word := func(i int) int { return int(le.Uint32(records[i*4:])) }
+        request := params{word(6), word(5), word(4), word(3), word(2), word(1), word(0)}
+
+        m.setWindowPosition(request)
+
+        records = records[36:]
+    }
+
+    return 1
+}
+
+// showWindow updates WS_VISIBLE and reports whether the visibility changed.
+func (m *Machine) showWindow(handle int, visible bool) int {
+    key := pair{handle, qwlStyle}
+    before := m.values[key]
+
+    if visible {
+        m.values[key] |= wsVisible
+    } else {
+        m.values[key] &^= wsVisible
+
+        if m.modal != nil && m.modal.frame == handle {
+            m.modal.done = true
+        }
+    }
+
+    if m.values[key] == before {
+        return 0
+    }
+
+    return 1
+}
+
+// statusHandle locates a bottom frame control by its guest layout when
+// the application constructs its own frame without the PMApp status ID.
+func (p *Presentation) statusHandle() int {
+    if !p.manualFrame {
+        return p.children[pair{p.frameHWND, statusID}]
+    }
+
+    height := p.origins[p.clientHWND][1]
+
+    if height < 1 || height > 128 {
+        return 0
+    }
+
+    for handle, parent := range p.parents {
+        if parent == p.frameHWND && p.origins[handle] == (pair{}) &&
+            p.sizes[handle] == (pair{p.sizes[p.clientHWND][0], height}) &&
+            !p.destroying[handle] {
+            return handle
+        }
+    }
+
+    return 0
+}

@@ -1,0 +1,880 @@
+'use strict';
+
+// Reject oversized LX files received from the IDE before creating a new session.
+const builtProgramBytes = 16 * 1024 * 1024;
+
+// One same-origin frame per guest keeps both Wasm heaps and C: drives independent.
+/**
+ * Finds a desktop element by its ID.
+ */
+const byId = (id) => document.getElementById(id);
+const workspace = byId('workspace');
+const stylePicker = byId('stylePicker');
+const language = byId('language');
+const sessions = new Map();
+const catalog = {
+    bitmapViewer: 'Bitmap Viewer',
+    fileBrowser: 'File Browser',
+    editor: 'Editor+',
+    mixomat: 'Mixomat',
+    pmview: 'PMView Pro',
+    sysbench: 'Sysbench',
+    vpIDE: 'Virtual Pascal',
+};
+/**
+ * Chooses English or German text for the active language.
+ */
+const local = (english, german) => (language.value === 'de' ? german : english);
+
+let active,
+    fontFile,
+    openMenu,
+    nextLayer = 1;
+
+// Cache only immutable code. Every application instantiates fresh CPU and Go heaps.
+const modules = new Map();
+
+/**
+ * Compiles a single Wasm resource from the offline bundle or HTTP host.
+ * @param {string} path Relative path to the CPU or Go module.
+ * @returns {Promise<WebAssembly.Module>} Compiled code ready to instantiate.
+ */
+async function compileResource(path) {
+    const response = await pmRead(path);
+
+    if (!response.ok) {
+        throw Error(path + ' (HTTP ' + response.status + ')');
+    }
+
+    if (
+        WebAssembly.compileStreaming &&
+        response.headers.get('Content-Type') === 'application/wasm'
+    ) {
+        return WebAssembly.compileStreaming(response);
+    }
+
+    return WebAssembly.compile(await response.arrayBuffer());
+}
+
+/**
+ * Shares compiled WebAssembly code while keeping guest memory private.
+ * @param {string} path URL of the Wasm module.
+ * @returns {Promise<WebAssembly.Module>} Shared compilation result.
+ */
+function compiledModule(path) {
+    if (!modules.has(path)) {
+        const job = compileResource(path);
+
+        modules.set(path, job);
+        job.catch(() => modules.delete(path));
+    }
+
+    return modules.get(path);
+}
+
+/**
+ * Delivers a desktop event to one guest frame.
+ */
+function sendTo(task, type, options = {}) {
+    pmPost(task.frame.contentWindow, { type, ...options });
+}
+
+/**
+ * Dismisses open desktop menus and resets their buttons.
+ */
+function closeMenus() {
+    if (!openMenu) {
+        return;
+    }
+
+    openMenu.button.setAttribute('aria-expanded', 'false');
+
+    openMenu.panel.hidden = true;
+    openMenu = null;
+}
+
+/**
+ * Opens or closes the menu belonging to a desktop button.
+ */
+function toggleMenu(button, panel) {
+    const current = openMenu?.panel;
+
+    closeMenus();
+
+    if (current === panel) {
+        return;
+    }
+
+    openMenu = { button, panel };
+    panel.hidden = false;
+
+    button.setAttribute('aria-expanded', 'true');
+
+    const bounds = button.getBoundingClientRect();
+
+    panel.style.left = Math.max(0, Math.min(bounds.left, innerWidth - panel.offsetWidth)) + 'px';
+    panel.style.top =
+        (document.body.classList.contains('warp3')
+            ? bounds.top - panel.offsetHeight
+            : bounds.bottom) + 'px';
+
+    panel.querySelector('button')?.focus();
+}
+
+/**
+ * Saves one suspended frame per modal loop. On return, the owner keeps
+ * its previous bounds and the task keeps its current stacking order.
+ * @param {object} task Desktop session containing the live guest frame.
+ * @param {number} depth Number of active modal loops in that guest.
+ */
+function updateOwners(task, depth) {
+    const { frame, node, owners } = task;
+
+    while (owners.length && owners.at(-1).depth > depth) {
+        const state = owners.pop();
+
+        frame.ownerViews.delete(state.depth);
+        state.view?.remove();
+        node.classList.toggle('full', state.full);
+        Object.assign(node.style, state.bounds);
+    }
+
+    if (depth <= (owners.at(-1)?.depth || 0)) {
+        return;
+    }
+
+    const { left, top, width, height } = node.style;
+    const view = frame.ownerViews.get(depth);
+
+    owners.push({
+        depth,
+        view,
+        bounds: { left, top, width, height },
+        full: node.classList.contains('full'),
+    });
+    node.classList.remove('full');
+
+    if (view) {
+        view.hidden = node.hidden;
+
+        node.before(view);
+
+        view.style.zIndex = String(++nextLayer);
+        node.style.zIndex = String(++nextLayer);
+    }
+}
+
+/**
+ * Raises the selected task together with its modal owner.
+ */
+function setActive(task, focus = true) {
+    closeMenus();
+
+    active = task;
+
+    for (const other of sessions.values()) {
+        const selected = other === task;
+
+        other.button.setAttribute('aria-pressed', String(selected));
+        other.node.classList.toggle('inactive', !selected);
+
+        if (other.ready) {
+            sendTo(other, 'active', { selected });
+        }
+    }
+
+    if (!task) {
+        return;
+    }
+
+    for (const { view } of task.owners) {
+        if (view) {
+            view.hidden = false;
+            view.style.zIndex = String(++nextLayer);
+        }
+    }
+
+    task.node.hidden = false;
+    task.node.style.zIndex = String(++nextLayer);
+
+    if (focus) {
+        task.frame.focus();
+    }
+}
+
+/**
+ * Hides the live frame and any suspended owner as one task.
+ * @param {object} task Desktop session to hide.
+ */
+function hideTask(task) {
+    task.node.hidden = true;
+
+    for (const { view } of task.owners) {
+        if (view) {
+            view.hidden = true;
+        }
+    }
+}
+
+/**
+ * Shows the desktop without leaving a suspended owner above the shortcuts.
+ */
+function showDesktop() {
+    for (const task of sessions.values()) {
+        hideTask(task);
+    }
+
+    setActive(null);
+}
+
+/**
+ * Minimizes one session and activates the frontmost remaining window.
+ * @param {object} task Desktop session to minimize.
+ */
+function minimize(task) {
+    hideTask(task);
+
+    const visible = [...sessions.values()].filter((other) => !other.node.hidden);
+
+    visible.sort((a, b) => Number(b.node.style.zIndex) - Number(a.node.style.zIndex));
+    setActive(visible[0]);
+}
+
+/**
+ * Releases a task and removes its desktop elements.
+ */
+function dispose(task) {
+    for (const { view } of task.owners) {
+        view?.remove();
+    }
+
+    task.frame.ownerViews.clear();
+    sessions.delete(task.frame.contentWindow);
+
+    //keep the original Wasm realm alive until the last PM frame closes
+    if (task.node !== task.engine.host) {
+        task.node.remove();
+    }
+
+    task.node.hidden = true;
+
+    if (![...sessions.values()].some((other) => other.engine === task.engine)) {
+        task.engine.host.remove();
+    }
+
+    task.button.remove();
+
+    if (active === task) {
+        minimize(task);
+    }
+}
+
+/**
+ * Places a window on physical pixel boundaries to keep text sharp.
+ * @param {object} task Desktop task to move.
+ * @param {number} left Horizontal offset in CSS pixels.
+ * @param {number} top Vertical offset in CSS pixels.
+ */
+function setPosition(task, left, top) {
+    const { node } = task;
+    const snap = (n) => Math.round(n * devicePixelRatio) / devicePixelRatio;
+
+    node.style.left =
+        snap(Math.max(0, Math.min(workspace.clientWidth - node.offsetWidth, left))) + 'px';
+    node.style.top =
+        snap(Math.max(0, Math.min(workspace.clientHeight - node.offsetHeight, top))) + 'px';
+}
+
+/**
+ * Captures a resize drag above the guest iframe without changing its layout.
+ * @param {object} task Desktop session whose outer size changes.
+ * @param {'right'|'bottom'|'corner'} edge Border that owns the gesture.
+ * @returns {HTMLElement} Transparent hit area in the window frame.
+ */
+function resizeGrip(task, edge) {
+    const { node } = task;
+    const grip = document.createElement('div');
+
+    let drag = null;
+
+    grip.className = 'resizeGrip ' + edge;
+
+    /**
+     * Saves the initial size so reversing a drag also works at the limits.
+     * @param {PointerEvent} event Primary press on this border.
+     */
+    function begin(event) {
+        if (event.button !== 0 || !event.isPrimary || drag) {
+            return;
+        }
+
+        event.preventDefault();
+        setActive(task);
+        grip.setPointerCapture(event.pointerId);
+
+        drag = {
+            id: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            width: node.offsetWidth,
+            height: node.offsetHeight,
+        };
+    }
+
+    /**
+     * Leaves the guest resize notification to its existing ResizeObserver.
+     * @param {PointerEvent} event Current or final position in CSS pixels.
+     */
+    function resize(event) {
+        if (event.pointerId !== drag?.id || !grip.offsetWidth) {
+            return;
+        }
+
+        const width = drag.width + event.clientX - drag.x;
+        const height = drag.height + event.clientY - drag.y;
+
+        if (edge !== 'bottom') {
+            node.style.width =
+                Math.max(0, Math.min(width, workspace.clientWidth - node.offsetLeft)) + 'px';
+        }
+
+        if (edge !== 'right') {
+            node.style.height =
+                Math.max(0, Math.min(height, workspace.clientHeight - node.offsetTop)) + 'px';
+        }
+    }
+
+    grip.onpointerdown = begin;
+    grip.onpointermove = resize;
+    grip.onpointerup = resize;
+    grip.onlostpointercapture = () => {
+        drag = null;
+    };
+
+    return grip;
+}
+
+/**
+ * Creates a labeled launcher with the program's icon.
+ * @param {string} name Visible application name.
+ * @param {string} key Catalog identifier.
+ * @returns {HTMLButtonElement} Unattached task button.
+ */
+function taskButton(name, key) {
+    const button = document.createElement('button');
+    const icon = document.createElement('img');
+    const label = document.createElement('span');
+
+    icon.src = key === 'vpIDE' ? 'vp.svg' : key ? 'demos/launcher/' + key + '.png' : 'logo.svg';
+    icon.alt = '';
+    label.textContent = name;
+
+    button.append(icon, label);
+
+    button.title = name;
+
+    return button;
+}
+
+/**
+ * Opens a desktop frame for a program or a secondary guest window.
+ * An independent DosStartSession request gets its own CPU and drive.
+ * @param {string|null} key Catalog program or null for a selected file.
+ * @param {object} [options] User files, an IDE kit, a session snapshot or a frame owner.
+ */
+function launch(key, { file, libraries, owner, handle, kit, start, family } = {}) {
+    closeMenus();
+
+    byId('notice').hidden = true;
+
+    //each independent launch reserves a separate CPU and Go heap
+    if (!owner && new Set([...sessions.values()].map((task) => task.engine)).size >= 8) {
+        report(
+            local(
+                'Close a window before starting another program.',
+                'Bitte zuerst ein Fenster schließen.',
+            ),
+        );
+
+        return;
+    }
+
+    const name = owner?.button.title || file?.name || start?.name || catalog[key];
+    const node = document.createElement('section');
+    const frame = document.createElement('iframe');
+    const button = taskButton(name, key);
+    const engine = owner?.engine || { host: node };
+    const task = {
+        node,
+        frame,
+        button,
+        key,
+        file,
+        libraries,
+        engine,
+        //only guest-created windows share style, never two independent launches
+        family: owner?.family || family || { style: stylePicker.value },
+        kit,
+        start,
+        owners: [],
+        ready: false,
+    };
+
+    frame.ownerViews = new Map();
+    frame.engine = engine;
+    frame.compiledModule = compiledModule;
+    frame.handle = handle;
+
+    node.className = 'window';
+    frame.title = name;
+
+    if (key === 'vpIDE') {
+        node.classList.add('vpWindow');
+    }
+
+    pmSession(frame, key === 'vpIDE' ? 'session.html#vp' : 'session.html#desktop');
+
+    node.append(
+        frame,
+        resizeGrip(task, 'corner'),
+        resizeGrip(task, 'right'),
+        resizeGrip(task, 'bottom'),
+    );
+    workspace.append(node);
+
+    const offset = (sessions.size % 6) * 26;
+
+    setPosition(
+        task,
+        (workspace.clientWidth - node.offsetWidth) / 2 + offset,
+        (workspace.clientHeight - node.offsetHeight) / 2 + offset,
+    );
+    sessions.set(frame.contentWindow, task);
+    byId('tasks').append(button);
+
+    button.onclick = () => (active === task ? minimize(task) : setActive(task));
+
+    setActive(task);
+}
+
+/**
+ * Associates selected application DLLs with a single program.
+ * @param {FileList|File[]} files Files explicitly selected or dropped by the user.
+ */
+function openFiles(files) {
+    const selected = Array.from(files);
+    const libraries = selected.filter((file) => /\.dll$/i.test(file.name));
+    const programs = selected.filter((file) => /\.(exe|zip)$/i.test(file.name));
+
+    if (libraries.length && programs.length !== 1) {
+        report(
+            local('Select one program with its DLLs.', 'Ein Programm mit seinen DLLs auswählen.'),
+        );
+
+        return;
+    }
+
+    for (const file of selected) {
+        if (/\.dll$/i.test(file.name)) {
+            continue;
+        }
+
+        if (/\.(ttf|otf|ttc|otc|fnt)$/i.test(file.name)) {
+            fontFile = file;
+
+            report(local('Font for new windows', 'Schrift für neue Fenster') + ' · ' + file.name);
+        } else if (/\.(exe|zip)$/i.test(file.name)) {
+            launch(null, { file, libraries });
+        } else if (active) {
+            sendTo(active, 'document', { file });
+        } else {
+            report(local('Open a program first.', 'Zuerst ein Programm öffnen.'));
+        }
+    }
+}
+
+/**
+ * Sends desktop theme and language settings to a running guest.
+ */
+function preferences(task) {
+    sendTo(task, 'preferences', { style: task.family.style, language: language.value });
+}
+
+/**
+ * Shares a system-menu change with the other frames of this launch, including
+ * independent DosStartSession children. Later children inherit this choice.
+ * @param {object} source Task requesting the change.
+ * @param {string} style Desktop theme identifier.
+ */
+function styleApplication(source, style) {
+    if (
+        style === source.family.style ||
+        !Array.from(stylePicker.options).some((o) => o.value === style)
+    ) {
+        return;
+    }
+
+    source.family.style = style;
+
+    for (const task of sessions.values()) {
+        if (task !== source && task.family === source.family) {
+            preferences(task);
+        }
+    }
+}
+
+/** Applies an explicit desktop-wide style choice to every application. */
+function styleDesktop() {
+    for (const task of sessions.values()) {
+        task.family.style = stylePicker.value;
+    }
+
+    updateDesktop();
+}
+
+/**
+ * Applies the selected language and theme to open windows.
+ */
+function updateDesktop() {
+    closeMenus();
+
+    document.body.className = stylePicker.value;
+    document.documentElement.lang = language.value;
+    byId('switch').title = local('Window list', 'Fensterliste');
+
+    byId('switch').setAttribute('aria-label', byId('switch').title);
+
+    for (const node of document.querySelectorAll('[data-de]')) {
+        node.dataset.en ??= node.textContent;
+        node.textContent = local(node.dataset.en, node.dataset.de);
+    }
+
+    for (const task of sessions.values()) {
+        preferences(task);
+    }
+}
+
+/**
+ * Handles window management requests from known sessions.
+ * @param {MessageEvent} event Frame message with a session-specific payload.
+ */
+function onSessionMessage(event) {
+    const task = sessions.get(event.source);
+
+    if (!task || event.origin !== window.origin) {
+        return;
+    }
+
+    const data = event.data;
+    const { node, frame, button } = task;
+
+    switch (data.type) {
+        case 'ready':
+            if (task.ready) {
+                return;
+            }
+
+            task.ready = true;
+
+            preferences(task);
+            sendTo(task, 'active', { selected: task === active });
+            sendTo(task, 'start', {
+                key: task.key,
+                file: task.file,
+                libraries: task.libraries,
+                font: fontFile,
+                kit: task.kit,
+                start: task.start,
+            });
+
+            task.start = null;
+            task.file = null;
+            task.libraries = null;
+
+            break;
+
+        case 'ideReady':
+            if (task.key === 'vpIDE') {
+                vpLauncher.started(task, data.kit);
+
+                task.kit = null;
+            }
+
+            break;
+
+        case 'runBuilt':
+            if (
+                task.key === 'vpIDE' &&
+                data.exe instanceof Uint8Array &&
+                data.exe.length <= builtProgramBytes
+            ) {
+                launch(null, { file: new File([data.exe], 'MAIN.EXE') });
+            }
+
+            break;
+
+        case 'applicationStyle':
+            styleApplication(task, data.style);
+
+            break;
+
+        case 'newSession':
+            launch(task.key, { start: data.start, family: task.family });
+            break;
+
+        case 'frame':
+            launch(task.key, { owner: task, handle: data.handle });
+            break;
+
+        case 'activate':
+            if (task !== active || openMenu) {
+                setActive(task, false);
+            }
+
+            break;
+
+        case 'title':
+            button.lastChild.textContent = data.title;
+            button.title = frame.title = data.title;
+
+            break;
+
+        case 'move':
+            if (!node.classList.contains('full')) {
+                setPosition(task, node.offsetLeft + data.dx, node.offsetTop + data.dy);
+            }
+
+            break;
+
+        case 'modal':
+            updateOwners(task, data.depth);
+
+            break;
+
+        case 'bounds':
+            node.classList.toggle('fixedDialog', data.fixed);
+            node.classList.toggle('guestScreen', data.screen);
+            node.classList.toggle('verticalBar', data.verticalBar);
+            break;
+
+        case 'display':
+            node.classList.toggle('workerDisplay', data.width > 0 && data.height > 0);
+
+            node.style.setProperty('--display-width', data.width + 'px');
+            node.style.setProperty('--display-height', data.height + 'px');
+
+            break;
+
+        case 'fit':
+            node.style.width = data.width + 'px';
+            node.style.height = data.height + 'px';
+
+            const owner = task.owners.at(-1)?.view;
+
+            if (owner) {
+                setPosition(
+                    task,
+                    owner.offsetLeft + (owner.offsetWidth - node.offsetWidth) / 2,
+                    owner.offsetTop + (owner.offsetHeight - node.offsetHeight) / 2,
+                );
+            } else {
+                setPosition(
+                    task,
+                    (workspace.clientWidth - node.offsetWidth) / 2,
+                    (workspace.clientHeight - node.offsetHeight) / 2,
+                );
+            }
+
+            break;
+
+        case 'maximize':
+            node.classList.toggle('full', data.full);
+            break;
+
+        case 'minimize':
+            minimize(task);
+            break;
+
+        case 'close':
+            dispose(task);
+            break;
+
+        case 'drop':
+            openFiles(data.files);
+            break;
+
+        case 'switch':
+            switchTasks();
+            break;
+
+        case 'error':
+            for (const other of [...sessions.values()]) {
+                if (other.engine === task.engine) {
+                    dispose(other);
+                }
+            }
+
+            report(data.message);
+            break;
+    }
+}
+
+/**
+ * Builds the window list from the current desktop sessions.
+ */
+function switchTasks() {
+    const list = byId('windowList');
+
+    list.replaceChildren();
+
+    for (const task of sessions.values()) {
+        const entry = taskButton(task.button.title, task.key);
+
+        entry.onclick = () => setActive(task);
+
+        list.append(entry);
+    }
+
+    if (!sessions.size) {
+        list.textContent = local('No windows', 'Keine Fenster');
+    }
+
+    toggleMenu(byId('switch'), byId('windows'));
+}
+
+/**
+ * Displays a desktop status message.
+ */
+function report(text) {
+    byId('notice').textContent = text;
+    byId('notice').hidden = false;
+}
+
+/**
+ * Refreshes the desktop clock using the host's current time.
+ */
+function updateClock() {
+    const time = new Date();
+
+    byId('clock').textContent = time.toTimeString().slice(0, 5);
+}
+
+/**
+ * Navigates desktop menus and opens the task switcher.
+ */
+function handleKeys(event) {
+    if (event.ctrlKey && event.key === 'Escape') {
+        event.preventDefault();
+        switchTasks();
+    } else if (event.key === 'Escape' && openMenu) {
+        const target = active?.frame || openMenu.button;
+
+        closeMenus();
+        target.focus();
+    } else if (openMenu && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+        event.preventDefault();
+
+        const buttons = [...openMenu.panel.querySelectorAll('button')];
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+
+        buttons.at((buttons.indexOf(document.activeElement) + step) % buttons.length)?.focus();
+    }
+}
+
+/**
+ * Loads the demo manifest and places available shortcuts in their program groups.
+ */
+async function init() {
+    if (pmOpenDemo()) {
+        return;
+    }
+
+    const response = await pmRead('demos/index.json');
+
+    if (!response.ok) {
+        throw new Error('Missing web demo manifest');
+    }
+
+    const demos = await response.json();
+
+    demos.pmview = response.headers.get('X-PM-View') === '1';
+
+    for (const [key, name] of Object.entries(catalog)) {
+        if (!demos[key]) {
+            continue;
+        }
+
+        const own = ['bitmapViewer', 'fileBrowser', 'editor', 'mixomat'].includes(key);
+        const section = own ? 'entries' : 'otherApps';
+        const shortcuts = own ? 'bratschiShortcuts' : 'otherShortcuts';
+
+        for (const group of [shortcuts, section]) {
+            const button = taskButton(name, key);
+
+            button.dataset.program = key;
+            button.onclick = () => launch(key);
+
+            byId(group).append(button);
+        }
+    }
+
+    byId('appDivider').hidden = byId('entries').childElementCount === 0;
+
+    await vpLauncher.init(response);
+
+    if (location.hash === '#file-browser' && demos.fileBrowser) {
+        launch('fileBrowser');
+    } else if (demos.bitmapViewer) {
+        launch('bitmapViewer');
+    }
+}
+
+window.addEventListener('message', onSessionMessage);
+window.addEventListener('keydown', handleKeys);
+window.addEventListener('pointerdown', (event) => {
+    if (
+        openMenu &&
+        !openMenu.panel.contains(event.target) &&
+        !openMenu.button.contains(event.target)
+    ) {
+        closeMenus();
+    }
+});
+window.addEventListener('resize', () => {
+    closeMenus();
+
+    for (const task of sessions.values()) {
+        if (!task.node.hidden && !task.node.classList.contains('full')) {
+            setPosition(task, task.node.offsetLeft, task.node.offsetTop);
+        }
+    }
+});
+
+window.ondragover = (event) => event.preventDefault();
+window.ondrop = (event) => {
+    event.preventDefault();
+    openFiles(event.dataTransfer.files);
+};
+byId('launch').onclick = () => {
+    closeMenus();
+    byId('file').click();
+};
+byId('file').onchange = (event) => {
+    openFiles(event.target.files);
+
+    event.target.value = '';
+};
+
+byId('start').onclick = () => toggleMenu(byId('start'), byId('programs'));
+byId('switch').onclick = switchTasks;
+byId('showDesktop').onclick = showDesktop;
+stylePicker.onchange = styleDesktop;
+language.onchange = updateDesktop;
+byId('notice').onclick = () => {
+    byId('notice').hidden = true;
+};
+
+updateClock();
+setInterval(updateClock, 10000);
+updateDesktop();
+init().catch((error) => report(String(error)));

@@ -1,0 +1,43 @@
+* text=auto
+*.go text eol=lf
+*.html text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.ts text eol=lf
+.editorconfig text eol=lf
+.prettierignore text eol=lf
+.prettierrc.json text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+LICENSE text eol=lf
+*.tcl text eol=lf
+*.ps1 text eol=lf
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.png binary
+*.BMP binary
+*.ttf binary
+internal/pmfont/workplace/wpsu.txt text eol=lf
+
+# The standalone demo copies these assets byte for byte on every host.
+web/**/*.css text eol=lf
+web/**/*.svg text eol=lf
+web/demos/pascal/*.PAS text eol=lf
+third_party/go-fonts.txt text eol=lf
+third_party/unicorn/COPYING text eol=lf
+
+# Preserve original OS/2 source encodings and the complete VP distribution.
+internal/vp/pmapp/src/*.PAS -text whitespace=cr-at-eol
+internal/vp/pmapp/res/*.H -text whitespace=cr-at-eol
+internal/vp/pmapp/res/*.RC -text whitespace=cr-at-eol
+internal/vp/pmapp/res/*.RES binary
+web/demos/pascal/COAST.EXE binary
+web/pascal/vp21b279.zip binary
+web/pascal/VP-LICENCE.txt binary
+web/pascal/PMAPP-LICENSE.txt text eol=lf
+
+# Generated standalone build. Edit the sources under web/ and scripts/ instead.
+demo/** linguist-generated=true -text
+demo/offline-data.js binary
+demo/pascal/VP-LICENCE.txt binary
+demo/vendor/** binary

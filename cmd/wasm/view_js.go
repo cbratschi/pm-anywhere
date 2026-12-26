@@ -1,0 +1,488 @@
+package main
+
+import (
+    "image"
+    "image/draw"
+    "syscall/js"
+
+    "pmanywhere/internal/diagnostic"
+    "pmanywhere/internal/pmfont"
+    pm "pmanywhere/runtime"
+)
+
+// lastBitmap identifies the browser texture that is already resident.
+var lastBitmap image.Image
+
+// lastPreview tracks the image frozen beneath the active modal dialog.
+var lastPreview *pm.Drawing
+
+// paintedButtons identifies the surfaces already installed in the browser.
+var paintedButtons []pm.Button
+
+// paintedIcon tracks WM_SETICON changes between browser updates.
+var paintedIcon int
+
+// paintedFrame invalidates the toolbar cache on a modal frame transition.
+var paintedFrame int
+
+// straightPixels returns tightly packed RGBA bytes with unassociated alpha for
+// a synchronous browser upload. The result may alias the source. Callers
+// must treat it as read-only and finish copying before the image changes.
+func straightPixels(im image.Image) []byte {
+    bounds := im.Bounds()
+    row := bounds.Dx() * 4
+    length := row * bounds.Dy()
+
+    //opaque colors have the same bytes in both alpha representations
+    switch src := im.(type) {
+        case *image.RGBA:
+            if src.Stride == row && src.Opaque() {
+                return src.Pix[:length:length]
+            }
+
+        case *image.NRGBA:
+            if src.Stride == row {
+                return src.Pix[:length:length]
+            }
+    }
+
+    data := image.NewNRGBA(image.Rectangle{Max: bounds.Size()})
+
+    draw.Draw(data, data.Bounds(), im, bounds.Min, draw.Src)
+
+    return data.Pix
+}
+
+// pixels copies the source into a browser-owned RGBA surface for Canvas or WebGL.
+func pixels(im image.Image) map[string]any {
+    size := im.Bounds().Size()
+    data := straightPixels(im)
+    pixels := js.Global().Get("Uint8ClampedArray").New(len(data))
+
+    js.CopyBytesToJS(pixels, data)
+
+    return map[string]any{"width": size.X, "height": size.Y, "data": pixels}
+}
+
+// menus serializes the original command hierarchy and current item states.
+func menus(items []pm.Menu) []any {
+    out := make([]any, 0, len(items))
+
+    for _, item := range items {
+        enabled, checked := guest.MenuState(item.ID)
+        out = append(out, map[string]any{
+            "id":        item.ID,
+            "label":     item.Label,
+            "enabled":   enabled,
+            "checked":   checked,
+            "children":  menus(item.Children),
+            "defaultID": item.DefaultID,
+        })
+    }
+
+    return out
+}
+
+// marks shares GPI geometry between the native and browser canvases.
+func marks(src []pm.Mark) []any {
+    out := make([]any, 0, len(src))
+
+    for _, r := range src {
+        out = append(out, []any{r.X, r.Y, r.W, r.H, r.RGB, r.Dotted})
+    }
+
+    return out
+}
+
+// box passes the guest-supplied toolbar geometry in PM coordinates.
+func box(b pm.ControlBox) map[string]any {
+    return map[string]any{"x": b.X, "y": b.Y, "width": b.W, "height": b.H, "text": b.Text}
+}
+
+// The browser keeps an accessible text alternative for each strip. Glyphs
+// use the guest's measured advances even when zoom changes the device ratio.
+var painter pmfont.Painter
+
+// paintBatch bounds the text transferred during a single presentation pass.
+type paintBatch struct {
+    dpi    int // Host pixels per inch.
+    budget int // Remaining logical pixels available to text strips.
+}
+
+// strip rasterizes a guest run or returns nil when the transfer budget is exhausted.
+func (b *paintBatch) strip(r pm.TextRun) any {
+    metrics := r.Font.Metrics()
+    width, height := min(8192, r.Width()), metrics.Height()
+
+    if width < 1 || width*height > b.budget {
+        return nil
+    }
+
+    b.budget -= width * height
+    data := pixels(painter.Draw(r.Font, r.Text, r.RGB(), b.dpi, width))
+    data["w"], data["h"] = width, height
+
+    return data
+}
+
+// textRuns preserves the command coordinates and decoded string for hit
+// testing and accessibility. The last element contains the rendered glyphs.
+func (b *paintBatch) textRuns(src []pm.TextRun) []any {
+    out := make([]any, 0, len(src))
+
+    for _, r := range src {
+        out = append(out, []any{r.Left(), r.Y, r.Color, r.Text, r.RGB(), b.strip(r)})
+    }
+
+    return out
+}
+
+// icons reuses a pointer crop when the guest draws it on multiple rows.
+func icons(src []pm.IconRun) []any {
+    var out []any
+
+    art := make(map[pm.IconRun]any)
+
+    for _, icon := range src {
+        key := icon
+        key.Window, key.X, key.Y = 0, 0, 0
+
+        if _, ok := art[key]; !ok {
+            if im := guest.Image.PointerIcon(icon); im != nil {
+                art[key] = pixels(im)
+            }
+        }
+
+        if art[key] != nil {
+            out = append(out, []any{icon.X, icon.Y, icon.W, icon.H, art[key]})
+        }
+    }
+
+    return out
+}
+
+// popup serializes a single guest-owned menu or history window.
+func (b *paintBatch) popup(p *pm.PopupView) map[string]any {
+    data := box(p.ControlBox)
+    data["marks"], data["runs"], data["icons"] = marks(p.Marks), b.textRuns(p.Runs), icons(p.Icons)
+    data["handle"], data["serial"], data["delay"] = p.Handle, p.Serial, p.Delay
+
+    return data
+}
+
+// fields serializes visible control values, entry protection and list choices
+// for both the desktop client and the active PM dialog.
+func fields(src []pm.FieldView) []any {
+    var fields []any
+
+    for _, f := range src {
+        data := box(f.ControlBox)
+        data["handle"], data["limit"], data["selected"] = f.Handle, f.Limit, f.Selected
+        data["readOnly"] = f.ReadOnly
+
+        if f.Choices != nil {
+            choices := make([]any, len(f.Choices))
+
+            for i, s := range f.Choices {
+                choices[i] = s
+            }
+
+            data["choices"] = choices
+            data["list"] = f.List
+            data["editable"] = f.Editable
+        }
+
+        fields = append(fields, data)
+    }
+
+    return fields
+}
+
+// client prepares the live or suspended control layer at the current
+// device scale. Text strips share the paint batch's transfer budget.
+func (batch *paintBatch) client(c *pm.ClientView) map[string]any {
+    data := map[string]any{
+        "width":        c.Width,
+        "height":       c.Height,
+        "dialog":       c.Dialog,
+        "scrollable":   guest.ScrollableDialog(),
+        "scrollWidth":  c.ScrollWidth,
+        "scrollDelay":  c.ScrollDelay,
+        "textInput":    c.TextInput,
+        "fields":       fields(c.Fields),
+        "runs":         batch.textRuns(c.Runs),
+        "statusHeight": c.StatusHeight,
+        "statusMarks":  marks(c.StatusMarks),
+        "statusText":   batch.textRuns(c.StatusText),
+    }
+
+    if guest.TracksImagePointer() {
+        data["imageCursor"] = guest.ResizeCursor()
+    }
+
+    if layer := c.ControlLayer(batch.dpi); layer != nil {
+        data["controls"] = pixels(layer)
+        data["marks"] = marks(c.Marks)
+    } else {
+        data["marks"] = marks(c.ControlMarks())
+
+        if bar := c.ScrollLayer(batch.dpi); bar != nil {
+            data["scrollBar"] = pixels(bar)
+            data["scrollLeft"] = bar.Bounds().Min.X
+        }
+    }
+
+    if picture := c.Picture; picture != nil {
+        data["picture"] = map[string]any{
+            "x":     picture.X,
+            "y":     picture.Y,
+            "image": pixels(picture.Image),
+        }
+    }
+
+    if cur := c.Caret; cur != nil {
+        data["caretStyle"] = c.CaretStyle
+        data["caret"] = []any{cur.X, cur.Y, cur.W, cur.H}
+    }
+
+    return data
+}
+
+// ownerStyle redraws one suspended frame without draining its notifications,
+// changing bitmap caches or switching focus. Depth one is the bottom owner.
+func ownerStyle(depth, dpi int) map[string]any {
+    levels := guest.ModalDepth()
+
+    if depth < 1 || depth > levels {
+        return nil
+    }
+
+    active := guest.Presentation
+
+    defer func() {
+        guest.Presentation = active
+    }()
+
+    for level := levels; level >= depth; level-- {
+        guest.Presentation = guest.ModalOwner()
+    }
+
+    batch := paintBatch{dpi: min(384, max(96, dpi)), budget: 512 * 1024}
+    title := guest.Title()
+    style := map[string]any{
+        "title":   title,
+        "caption": batch.strip(pm.TextRun{Text: title, Font: pmfont.Caption, Color: -2}),
+    }
+
+    if c := guest.Canvas(); c != nil {
+        style["canvas"] = batch.client(c)
+    }
+
+    return style
+}
+
+// view exports guest controls and scroll routing. It sends fresh pixels
+// only when the guest replaces the source bitmap.
+// Window resizes send just the new destination rectangle to the browser.
+func view(first bool) map[string]any {
+    result := map[string]any{
+        "title":         guest.Title(),
+        "code":          guest.ExitCode,
+        "previousFrame": guest.HasPreviousFrame(),
+        "frameID":       guest.HostFrame(),
+        "modal":         guest.Modal(),
+        "modalDepth":    guest.ModalDepth(),
+        "dialogID":      guest.DialogHandle(),
+        "fullScreen":    guest.FullScreen(),
+        "hidePointer":   guest.PointerHidden(),
+        "busy":          guest.Busy(),
+        "fileRequest":   guest.FileRequest(),
+        "delay":         guest.ResumeDelay(),
+        "workerDelay":   guest.WakeDelay(),
+        "output":        guest.Console(),
+        "calls":         guest.Calls,
+    }
+
+    if first || paintedIcon != guest.IconID() {
+        paintedIcon = guest.IconID()
+        result["icon"] = nil
+
+        if icon := guest.Image.Icon(paintedIcon); icon != nil {
+            result["icon"] = pixels(icon)
+        }
+    }
+
+    batch := paintBatch{dpi: 96, budget: 512 * 1024}
+
+    if ratio := js.Global().Get("devicePixelRatio"); ratio.Type() == js.TypeNumber {
+        batch.dpi = min(384, max(96, int(ratio.Float()*96+0.5)))
+    }
+
+    if view := guest.Browser(); view != nil {
+        var cells []any
+
+        for _, str := range view.Status {
+            cells = append(cells, str)
+        }
+
+        var popup any
+
+        if p := view.Popup; p != nil {
+            data := batch.popup(p)
+
+            var parents []any
+
+            for _, parent := range p.Parents {
+                parents = append(parents, batch.popup(parent))
+            }
+
+            data["parents"] = parents
+            popup = data
+        }
+
+        var tip any
+
+        if view.Tip != nil {
+            tip = batch.popup(view.Tip)
+        }
+
+        result["browser"] = map[string]any{
+            "hoverWindow": view.HoverWindow,
+            "hoverDelay":  view.HoverDelay,
+            "hoverSerial": view.HoverSerial,
+            "tree":        view.TreeWidth,
+            "cursor":      guest.ResizeCursor(),
+            "treeTop":     view.TreeTop,
+
+            "marks":       marks(view.Marks),
+            "outline":     marks(view.Outline),
+            "toolMarks":   marks(view.ToolMarks),
+            "toolText":    batch.textRuns(view.ToolText),
+            "statusMarks": marks(view.StatusMarks),
+            "statusText":  batch.textRuns(view.StatusText),
+
+            "caption": box(view.Caption),
+            "field":   box(view.Field),
+            "entry":   box(view.Entry),
+
+            "runs":   batch.textRuns(view.Runs),
+            "icons":  icons(view.Icons),
+            "popup":  popup,
+            "tip":    tip,
+            "fields": fields(view.Fields),
+
+            "letters": guest.Drive.Letters(),
+            "address": view.Address,
+            "split":   view.Split,
+            "status":  cells,
+        }
+    }
+
+    if tool := guest.FloatingWindow(); tool != nil {
+        if screen := tool.Image(batch.dpi); screen != nil {
+            result["tool"] = map[string]any{
+                "handle": tool.Handle,
+                "title":  tool.Title,
+                "width":  tool.Client.Width,
+                "height": tool.Client.Height,
+                "image":  pixels(screen),
+            }
+        }
+    }
+
+    if c := guest.Canvas(); c != nil {
+        result["canvas"] = batch.client(c)
+    }
+
+    if c := guest.Context; c != nil {
+        result["context"] = map[string]any{"handle": c.Handle, "x": c.X, "y": c.Y, "items": menus(c.Items)}
+    }
+
+    result["menus"] = menus(guest.Menu)
+    result["notice"] = diagnostic.Notice(guest, "en")
+    result["noticeDE"] = diagnostic.Notice(guest, "de")
+    result["toolbarHeight"] = guest.ToolbarHeight()
+
+    var controls, dialogs, files []any
+
+    if first || paintedFrame != guest.FrameHandle() {
+        paintedFrame = guest.FrameHandle()
+        paintedButtons = paintedButtons[:0]
+    }
+
+    for i, button := range guest.Buttons {
+        data := map[string]any{
+            "handle":    button.Handle,
+            "id":        button.Command,
+            "label":     button.Label,
+            "ownerDraw": button.OwnerDraw,
+            "disabled":  guest.Disabled[button.Handle],
+            "x":         button.X,
+            "y":         button.Y,
+            "width":     button.W,
+            "height":    button.H,
+        }
+
+        if button.Label != "" && button.OwnerDraw {
+            data["glyphs"] = batch.strip(pm.TextRun{Font: pmfont.Default, Text: button.Label, Color: -1})
+        }
+
+        if i >= len(paintedButtons) ||
+            button.Handle != paintedButtons[i].Handle ||
+            button.Face != paintedButtons[i].Face {
+            if button.Face != nil {
+                data["icon"] = pixels(button.Face)
+            } else if im := guest.Image.ButtonIcon(button.Resource); im != nil {
+                data["icon"] = pixels(im)
+            }
+        }
+
+        controls = append(controls, data)
+    }
+
+    paintedButtons = append(paintedButtons[:0], guest.Buttons...)
+    result["buttons"] = controls
+
+    for _, dialog := range guest.TakeDialogs() {
+        dialogs = append(dialogs, map[string]any{"title": dialog.Title, "text": dialog.Text})
+    }
+
+    result["dialogs"] = dialogs
+
+    if alarm := guest.TakeAlarm(); alarm >= 0 {
+        result["alarm"] = alarm
+    }
+
+    for _, path := range guest.Documents() {
+        files = append(files, path)
+    }
+
+    result["files"] = files
+
+    if owner := guest.ModalOwner(); owner != nil && owner.Drawing != nil {
+        d := owner.Drawing
+
+        if lastPreview != nil && lastPreview != d {
+            result["preview"] = pixels(d.Image)
+            result["previewRect"] = []any{d.X, d.Y, d.W, d.H}
+        }
+
+        lastPreview = d
+    } else {
+        lastPreview = nil
+    }
+
+    if d := guest.DisplayDrawing(); d != nil {
+        if d.Image != lastBitmap {
+            result["pixels"] = pixels(d.Image)
+            lastBitmap = d.Image
+        }
+
+        result["rect"] = []any{d.X, d.Y, d.W, d.H}
+        result["workerDisplay"] = !guest.Modal() && guest.FrameHandle() != guest.HostFrame()
+    } else {
+        lastBitmap = nil
+    }
+
+    return result
+}

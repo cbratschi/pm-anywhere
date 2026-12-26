@@ -1,0 +1,1017 @@
+# All OS/2 data arrives as literal arguments to the procedures in this file.
+wm withdraw .
+set pending {}
+set native 0
+set zoomed 0
+set fixed 0
+set screen 0
+set face #cccccc
+set blue #210890
+set titleText ""
+set resizeTimer ""
+set workerTimer ""
+set currentSize {640 420}
+set scale 1.0
+set densityTimer ""
+
+proc px {value} {return [expr {round($value*$::scale)}]}
+
+proc setDensity {dpi} {
+    set ::scale [expr {$dpi/96.0}]
+    if {[winfo exists .paper.view]} {
+        .paper.view configure -width [px 640] -height [px 420]
+        .tools configure -height [px 30]
+        wm minsize . [px 285] [px 165]
+    }
+}
+
+# Keep the icon as the grab owner while the system menu is visible.
+# Tk can then recognize a second press on the same widget immediately.
+proc iconPress {} {
+    set icon .caption.icon
+    set x [winfo rootx $icon]
+    set y [expr {[winfo rooty $icon]+[winfo height $icon]}]
+    pmMenu::systemAt $x $y $icon
+}
+
+proc iconClose {} {
+    pmMenu::close
+    post close
+}
+
+proc post {args} {
+    lappend ::pending $args
+    set ::wake 1
+}
+
+proc nextEvent {{wait 1}} {
+    while {![llength $::pending]} {
+        if {!$wait} { return }
+        vwait ::wake
+    }
+
+    set event [lindex $::pending 0]
+    set ::pending [lrange $::pending 1 end]
+    return $event
+}
+
+# One outstanding wake keeps a drawing thread responsive without polling.
+proc wakeAfter {delay} {
+    after cancel $::workerTimer
+    set ::workerTimer [after $delay {post workerWake}]
+}
+
+# Coalesce successive configure events during an interactive resize.
+proc queueSize {w h} {
+    if {$::fixed} {return}
+    set w [expr {round($w/$::scale)}]
+    set h [expr {round($h/$::scale)}]
+    set ::queuedSize [list $w $h]
+    if {$::resizeTimer eq ""} {
+        set ::resizeTimer [after 16 sendSize]
+    }
+}
+
+proc sendSize {} {
+    set ::resizeTimer ""
+    lassign $::queuedSize w h
+    if {$w < 2 || $h < 2 || $::queuedSize eq $::currentSize} {return}
+    set ::currentSize [list $w $h]
+    post size $w $h
+}
+
+proc buildWindow {} {
+    global face blue
+    pmMenu::close
+    hideTool
+    unset -nocomplain ::popupSerial ::popupHandle ::popupCount ::level ::menuBounds
+    wm withdraw .
+    after cancel $::workerTimer
+    set ::workerTimer ""
+    after cancel $::resizeTimer
+    set ::resizeTimer ""
+    set ::fixed 0
+    set ::screen 0
+    set ::zoomed 0
+    wm resizable . 1 1
+    wm geometry . ""
+    unset -nocomplain ::workerGeometry ::home ::ownerBounds ::ownerOrigin ::restoreDialog
+    set ::ownerLevel 0
+    set ::fieldRects {}
+    unset -nocomplain ::pendingText ::suspendedField
+
+    # The root outlives File Browser's popup on a reused Tk interpreter.
+    bind . <ButtonPress-1> {}
+    set ::pending {}
+    set ::currentSize {}
+    cancelClientMotion
+    armScroll 0
+    unset -nocomplain ::imageMotion ::resizeOwner ::resizeDrag ::drag ::dragOrigin ::dragLast ::dialogPress
+    if {[winfo exists .caption]} {
+        foreach child [winfo children .] {
+            if {$child ne ".terminal"} {destroy $child}
+        }
+        foreach name {warpFont warpTitle browserFont} {
+            if {$name in [font names]} {font delete $name}
+        }
+    }
+    wm minsize . [px 285] [px 165]
+    wm protocol . WM_DELETE_WINDOW {post close}
+    . configure -background $face -padx 0 -pady 0
+    font create warpFont -family Arial -size -13 -weight bold
+    font create warpTitle -family Arial -size -13 -weight bold
+
+    frame .caption -background $face -height 19
+    label .caption.icon -background $face -borderwidth 0 -padx 0 -pady 0 -highlightthickness 0
+    image create photo appIcon
+    image create photo smallIcon
+    .caption.icon configure -text "\u25c6" -font warpFont -foreground $blue
+    pack .caption.icon -side left -padx 1
+    bind .caption.icon <Button-1> {iconPress}
+    bind .caption.icon <Double-Button-1> {iconClose; break}
+    bind .caption.icon <Button-3> {iconPress}
+
+    foreach {kind action} {max toggleZoom min minimize close {post close}} {
+        set c .caption.$kind
+        canvas $c -width 18 -height 18 -highlightthickness 0 -borderwidth 0 -background $face
+        pack $c -side right
+        glyph $kind 0
+        bind $c <ButtonPress-1> [list glyph $kind 1]
+        bind $c <Leave> [list glyph $kind 0]
+        bind $c <ButtonRelease-1> [list releaseControl $kind $action %x %y]
+    }
+    canvas .caption.title -highlightthickness 0 -borderwidth 1 -relief sunken -background $blue
+    bind .caption.title <Configure> paintTitle
+    pack propagate .caption 0
+    bind .caption.title <ButtonPress-1> {startDrag move %X %Y}
+    bind .caption.title <B1-Motion> {dragFrame %X %Y}
+    # A double-click finishes any pending move, including motion generated
+    # when the pointer lands inside the newly restored window.
+    bind . <ButtonRelease-1> {unset -nocomplain ::drag}
+    bind .caption.title <Double-Button-1> {toggleZoom; break}
+    bind .caption.title <Button-3> {pmMenu::systemAt %X %Y}
+
+    frame .bar -background $face
+    frame .tools -background $face -height [px 30] -relief raised -borderwidth 1
+    pack propagate .tools 0
+    frame .paper -borderwidth 1 -relief sunken -background $face
+    canvas .paper.view -width [px 640] -height [px 420] -background white -highlightthickness 0
+    pack .paper.view -fill both -expand 1
+    label .paper.notice -background $face -font warpFont -justify left -anchor w -relief raised -borderwidth 2
+    image create photo picture
+    .paper.view create image 0 0 -anchor nw -image picture -tags bitmap
+    bind .paper.view <Configure> {queueSize %w %h}
+    bind . <Control-Shift-T> {post theme; break}
+    bind . <Control-Shift-t> {post theme; break}
+    bind . <Control-Shift-L> {post language [expr {$::language eq "de" ? "en" : "de"}]}
+    bind . <Alt-space> {
+        if {$::native} {
+            pmMenu::systemAt [winfo rootx .] [winfo rooty .]
+        } else {
+            iconPress
+        }
+        break
+    }
+    bind . <Alt-F4> {post close}
+    bind . <Configure> {
+        if {"%W" eq "."} {
+            after cancel $::densityTimer
+            set ::densityTimer [after 100 {post density}]
+        }
+    }
+    bind . <Map> {
+        if {"%W" eq "." && !$::native && ![wm overrideredirect .]} {
+            wm overrideredirect . 1
+            post restored
+        }
+    }
+    bind . <FocusOut> {
+        if {"%W" eq "." && "%d" ne "NotifyInferior"} {
+            set ::active 0
+            finishClientPress
+            pmMenu::close
+            paintTitle
+        }
+    }
+    bind . <FocusIn> {set ::active 1; paintTitle}
+    bind .paper.view <MouseWheel> {post scroll [expr {%D<0 ? "down" : "up"}] line}
+    bind . <Button-3> {if {"%W" eq ".paper.view"} {pmMenu::systemAt %X %Y}}
+    makeEdges
+}
+
+# A menu change can replace the native wrapper. Do not center a moved
+# dialog again or redirect input to a disabled parent in another interpreter.
+proc beginRestyle {} {
+    set ::restyleFocus [focus]
+    set ::restylePosition {}
+    if {[winfo ismapped .] && [wm state .] eq "normal" && !$::zoomed && !$::screen} {
+        regexp {[+-][0-9]+[+-][0-9]+$} [wm geometry .] ::restylePosition
+    }
+}
+
+proc endRestyle {} {
+    if {$::restylePosition ne ""} {
+        wm geometry . $::restylePosition
+    }
+    update idletasks
+    if {$::restyleFocus ne "" && [winfo exists $::restyleFocus] &&
+        [winfo viewable $::restyleFocus]} {
+        focus $::restyleFocus
+    }
+    unset ::restyleFocus ::restylePosition
+}
+
+proc setTheme {theme lang host minimize maximize restore close windowLabel} {
+    pmMenu::close
+    unset -nocomplain ::drag ::menuDefault
+    set ::windowLabel $windowLabel
+    set ::refocus [expr {[winfo ismapped .] && ![info exists ::restyleFocus]}]
+    if {$::native && $theme ne "native" && [wm state .] eq "zoomed"} {
+        wm state . normal
+        update idletasks
+    }
+    set ::theme $theme
+    set ::face [expr {$theme eq "ecs" ? "#d7d7d7" : "#cccccc"}]
+    set ::blue [dict get {warp3 #400080 warp4 #210890 ecs #353692 candybarz #583995 native #195380} $theme]
+    foreach region {. .caption .bar .fileStatus .pmPopup} {
+        if {[winfo exists $region]} {$region configure -background $::face}
+    }
+    set native [expr {$theme eq "native"}]
+    set ::native $native
+    set ::language $lang
+    . configure -menu {}
+    destroy .system .menubar
+    foreach w [concat [winfo children .tools] [winfo children .bar]] { destroy $w }
+    array unset ::item
+    array unset ::itemState
+    menu .system -tearoff 0
+    .system add command -label $restore -command restoreWindow
+    .system add command -label $minimize -command minimize
+    .system add command -label $maximize -command maximizeWindow
+    .system add separator
+    set ::themeCheck $theme
+    foreach {id caption} [list warp4 "OS/2 Warp 4" warp3 "OS/2 Warp 3" candybarz CandyBarZ ecs eComStation native $host] {
+        .system add radiobutton -label $caption -variable ::themeCheck -value $id -command [list post theme $id]
+    }
+    .system add separator
+    foreach {id caption} {en English de Deutsch} {
+        .system add radiobutton -label $caption -variable ::language -value $id -command [list post language $id]
+    }
+    .system add separator
+    .system add command -label $close -accelerator Alt+F4 -command {post close}
+
+    pack forget .caption .bar .tools .paper
+    if {$::zoomed && $native} { restoreWindow }
+    set borderless [expr {!$native || $::screen}]
+
+    if {[wm overrideredirect .] != $borderless} {
+        wm overrideredirect . $borderless
+    }
+    if {$native} {
+        menu .menubar -tearoff 0
+        . configure -borderwidth 0 -relief flat
+        .tools configure -background [ttk::style lookup TFrame -background] -borderwidth 0
+    } else {
+        . configure -borderwidth [px 4] -relief raised
+        .tools configure -background $::face -borderwidth 1
+        pack .caption .bar -fill x
+    }
+    applyChrome
+    layoutEdges
+}
+
+proc finishControls {} {
+    # The custom frame icon is hidden when the OS owns the title bar.
+    if {$::native} {
+        .menubar add cascade -label $::windowLabel -menu .system -underline 0
+        if {[tk windowingsystem] eq "win32"} {
+            # Tk stops adding normal menu entries at the special system menu.
+            # Attach it last so the Windows title bar and all guest menus work.
+            menu .menubar.system -tearoff 0
+            .menubar.system add separator
+            .menubar.system add command -label "PM Anywhere – OS/2 Warp 4" \
+                -accelerator Ctrl+Shift+T -command {post theme warp4}
+            .menubar add cascade -label "PM Anywhere" -menu .menubar.system
+        }
+        . configure -menu .menubar
+    }
+    if {$::refocus && [focus] eq ""} {focus .}
+    if {[llength [winfo children .tools]]} {pack .tools -fill x}
+    pack .paper -fill both -expand 1
+    if {$::fixed || $::screen} {
+        pack forget .caption.max
+        .system entryconfigure 2 -state disabled
+    }
+    if {[winfo ismapped .] && ($::fixed || [info exists ::restoreDialog])} {
+        if {[info exists ::restoreDialog]} {
+            wm geometry . $::restoreDialog
+        } else {
+            centerFrame
+        }
+
+        # Apply both the dialog and its restored owner before the Windows style refresh.
+        update idletasks
+    }
+
+    unset -nocomplain ::restoreDialog
+    if {$::screen} {
+        pack forget .caption .bar .tools
+        if {[winfo exists .fileStatus]} {pack forget .fileStatus}
+        . configure -menu {} -borderwidth 0
+        .paper configure -borderwidth 0
+        wm geometry . [winfo screenwidth .]x[winfo screenheight .]+0+0
+        bind . <KeyPress> {clientKey %K %A %s}
+        bind . <Escape> {post key 0 15 0}
+    } else {
+        .paper configure -borderwidth 1
+    }
+}
+
+# Use the shape chosen by the guest control owner without repainting the
+# bitmap. A hidden pointer takes precedence until WinShowPointer restores it.
+proc clientPointer {hidden tracking shape} {
+    if {$tracking && ![info exists ::imageMotion]} {
+        set ::imageMotion 1
+        bindClientMotion
+    } elseif {!$tracking && [info exists ::imageMotion]} {
+        unset ::imageMotion
+        cancelClientMotion
+        bind .paper.view <Motion> {}
+        bind .paper.view <Leave> {}
+        .paper.view configure -cursor {}
+    }
+
+    if {$hidden} {
+        set cursor none
+    } elseif {$tracking} {
+        if {[tk windowingsystem] eq "win32"} {
+            set names {move fleur nwse-resize size_nw_se nesw-resize size_ne_sw ew-resize size_we ns-resize size_ns}
+        } else {
+            set names {move fleur nwse-resize top_left_corner nesw-resize top_right_corner ew-resize sb_h_double_arrow ns-resize sb_v_double_arrow}
+        }
+
+        set cursor {}
+        if {[dict exists $names $shape]} {set cursor [dict get $names $shape]}
+    } elseif {[.paper.view cget -cursor] eq "none"} {
+        set cursor {}
+    } else {
+        return
+    }
+
+    if {[info exists ::resizeOwner] && [lindex $::resizeOwner 0] eq ".paper.view"} {
+        lset ::resizeOwner 1 $cursor
+    } elseif {[.paper.view cget -cursor] ne $cursor} {
+        .paper.view configure -cursor $cursor
+    }
+}
+
+# A limitation message is host UI. Never pass guest text to Tcl as source.
+proc setNotice {message} {
+    if {$message eq ""} {place forget .paper.notice; return}
+    .paper.notice configure -text $message -padx [px 12] -pady [px 12] -wraplength [px 235]
+    place .paper.notice -relx .5 -rely .5 -anchor center
+    raise .paper.notice
+}
+
+# Save explicit user bounds before a dialog or a guest full-screen request.
+# Dialog templates specify client pixels, independent of the owner's size.
+proc frameMode {fixed screen} {
+    set ::frameScrollWidth 0
+    set wasLocked [expr {$::fixed || $::screen}]
+    set locked [expr {$fixed || $screen}]
+    set ::fixed $fixed
+    set ::screen $screen
+
+    if {$locked == $wasLocked} {return}
+    after cancel $::resizeTimer
+    set ::resizeTimer ""
+    unset -nocomplain ::drag
+    if {$locked} {
+        if {[winfo ismapped .]} {
+            set ::home [list [wm geometry .] [wm minsize .] [.paper.view cget -width] [.paper.view cget -height] $::zoomed [wm state .]]
+        }
+        if {[wm state .] eq "zoomed"} {wm state . normal}
+        set ::zoomed 0
+        wm minsize . 1 1
+        wm resizable . 0 0
+    } else {
+        wm resizable . 1 1
+        if {[info exists ::home]} {
+            lassign $::home bounds minimum w h ::zoomed state
+            unset ::home
+            wm minsize . {*}$minimum
+            .paper.view configure -width $w -height $h
+            wm geometry . $bounds
+            if {$state eq "zoomed"} {wm state . zoomed}
+        } else {
+            wm minsize . [px 285] [px 165]
+            .paper.view configure -width [px 640] -height [px 420]
+            wm geometry . ""
+        }
+    }
+}
+
+# Center the first visible frame using its final minimum size and DPI.
+proc centerFrame {} {
+    update idletasks
+    lassign [wm minsize .] minW minH
+    set w [expr {max($minW,[winfo reqwidth .])}]
+    set h [expr {max($minH,[winfo reqheight .])}]
+    set x [expr {([winfo screenwidth .]-$w)/2}]
+    set y [expr {([winfo screenheight .]-$h)/2}]
+    if {$::fixed && [info exists ::ownerBounds($::ownerLevel)]} {
+        scan $::ownerBounds($::ownerLevel) "%dx%d%d%d" ow oh ox oy
+        set x [expr {$ox+($ow-$w)/2}]
+        set y [expr {$oy+($oh-$h)/2}]
+    }
+    set x [expr {max(0,min($x,[winfo screenwidth .]-$w))}]
+    set y [expr {max(0,min($y,[winfo screenheight .]-$h))}]
+    if {$::fixed} {
+        wm geometry . ${w}x${h}+$x+$y
+    } else {
+        wm geometry . +$x+$y
+    }
+}
+
+proc showWindow {} {
+    if {!$::screen} {centerFrame}
+    update idletasks
+    wm deiconify .
+    update idletasks
+    raise .
+    focus -force .
+}
+
+proc setTitle {text} {
+    if {$::titleText ne $text} {
+        set ::titleText $text
+        wm title . $text
+        paintTitle
+    }
+}
+
+# Reserve space for a temporary PM display without resizing the guest owner.
+# The window manager limits the available client size on smaller monitors.
+proc workerDisplay {width height} {
+    if {$width == 0 || $height == 0} {
+        if {[info exists ::workerGeometry]} {
+            wm geometry . $::workerGeometry
+            unset ::workerGeometry
+            layoutEdges
+            update idletasks
+        }
+        return
+    }
+
+    if {$::zoomed || [wm state .] eq "zoomed"} {return}
+    update idletasks
+    if {![info exists ::workerGeometry]} {
+        set ::workerGeometry [wm geometry .]
+        layoutEdges
+    }
+
+    lassign [wm maxsize .] maxWidth maxHeight
+    set w [expr {min($maxWidth, $width + [winfo width .] - [winfo width .paper.view])}]
+    set h [expr {min($maxHeight, $height + [winfo height .] - [winfo height .paper.view])}]
+    set x [expr {max(0, ([winfo screenwidth .] - $w) / 2)}]
+    set y [expr {max(0, ([winfo screenheight .] - $h) / 2)}]
+
+    wm geometry . ${w}x${h}+$x+$y
+    update idletasks
+}
+
+proc setPicture {data} {
+    picture configure -data $data -format png
+}
+proc clearPicture {} { picture blank }
+
+# Set the taskbar role before a secondary top-level window can appear.
+proc transientWindow {window} {
+    if {[tk windowingsystem] eq "win32"} {
+        wm attributes $window -toolwindow 1
+    }
+
+    wm transient $window .
+}
+
+# A modeless guest window follows its owner without entering a dialog loop.
+proc hideTool {} {
+    if {[info exists ::toolHandle]} {
+        if {[winfo exists .pmTool]} {wm withdraw .pmTool}
+        unset ::toolHandle
+    }
+}
+
+proc showTool {handle title data} {
+    if {![winfo exists .pmTool]} {
+        toplevel .pmTool -relief raised -borderwidth 2 -takefocus 0
+        wm withdraw .pmTool
+        transientWindow .pmTool
+        wm overrideredirect .pmTool 1
+        wm protocol .pmTool WM_DELETE_WINDOW {post toolClose $::toolHandle}
+        frame .pmTool.bar
+        label .pmTool.bar.name -anchor w -foreground white -font warpTitle -padx [px 4] -relief sunken -borderwidth 1
+        button .pmTool.bar.close -text "×" -takefocus 0 -borderwidth 0 -padx 0 -pady 0 \
+            -command {post toolClose $::toolHandle}
+        pack .pmTool.bar.close -side right
+        pack .pmTool.bar.name -fill x -expand 1
+        pack .pmTool.bar -fill x
+        image create photo toolClient
+        label .pmTool.view -image toolClient -borderwidth 0 -highlightthickness 0
+        pack .pmTool.view
+        bind .pmTool.bar.name <ButtonPress-1> {
+            set ::toolDX [expr {%X-[winfo rootx .pmTool]}]
+            set ::toolDY [expr {%Y-[winfo rooty .pmTool]}]
+        }
+        bind .pmTool.bar.name <B1-Motion> {
+            wm geometry .pmTool +[expr {%X-$::toolDX}]+[expr {%Y-$::toolDY}]
+        }
+        bind .pmTool.view <ButtonRelease-1> {
+            post toolClick $::toolHandle [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
+        }
+    }
+    toolClient configure -data $data -format png
+    .pmTool configure -background $::face
+    .pmTool.bar.name configure -text $title -background $::blue
+    if {[info exists ::controlSize] && !$::native} {
+        .pmTool.bar.close configure -image pm-close-0
+        bind .pmTool.bar.close <ButtonPress-1> {.pmTool.bar.close configure -image pm-close-1}
+        bind .pmTool.bar.close <ButtonRelease-1> {.pmTool.bar.close configure -image pm-close-0}
+        bind .pmTool.bar.close <Leave> {.pmTool.bar.close configure -image pm-close-0}
+    } else {
+        .pmTool.bar.close configure -image {}
+        bind .pmTool.bar.close <ButtonPress-1> {}
+        bind .pmTool.bar.close <ButtonRelease-1> {}
+        bind .pmTool.bar.close <Leave> {}
+    }
+
+    # Tk can replace the native document wrapper after a theme change.
+    set owner [wm frame .]
+
+    if {[info exists ::toolHandle] && $::toolHandle == $handle && $::toolOwner eq $owner} {
+        return
+    }
+
+    set ::toolOwner $owner
+    set ::toolHandle $handle
+    set width [expr {[image width toolClient]+4}]
+    set x [expr {[winfo rootx .]+[winfo width .]+[px 4]}]
+    if {$x+$width > [winfo screenwidth .]} {
+        set x [expr {[winfo rootx .]-$width-[px 4]}]
+        if {$x < 0} {set x [expr {[winfo screenwidth .]-$width}]}
+    }
+    set y [expr {min([winfo rooty .],[winfo screenheight .]-[image height toolClient]-[px 30])}]
+    wm geometry .pmTool +[expr {max(0,$x)}]+[expr {max(0,$y)}]
+    wm deiconify .pmTool
+    update idletasks
+
+    return [wm frame .pmTool]
+}
+
+proc positionPicture {x y} { .paper.view coords bitmap $x $y }
+
+proc topMenu {index caption right} {
+    set text [string map {~ {}} $caption]
+    set key [string first ~ $caption]
+    if {$::native} {
+        set m .menubar.m$index
+        menu $m -tearoff 0
+        .menubar add cascade -label $text -menu $m -underline $key
+    } else {
+        set b .bar.b$index
+        set m $b.menu
+        menubutton $b -text $text -underline $key -menu $m -font warpFont \
+            -padx [px 7] -pady [px 2] -borderwidth 1 -background $::face \
+            -activebackground $::blue -activeforeground white
+        menu $m -tearoff 0 -background $::face -font warpFont -activebackground $::blue -activeforeground white
+        bindtags $b [list $b PmTrack . all]
+        pack $b -side [expr {$right ? "right" : "left"}]
+    }
+    return $m
+}
+
+proc menuItem {m id label submenu} {
+    lassign [split [string map [list "\t" "\b"] $label] "\b"] label shortcut
+    set text [string map {~ {}} $label]
+    set key [string first ~ $label]
+    if {$submenu} {
+        set sub $m.sub$id
+        menu $sub -tearoff 0
+
+        if {![string match ".pmContext*" $m]} {
+            set ::pmMenu::cascade($sub) $id
+
+            if {$::native} {
+                $sub configure -postcommand [list post submenu $id 1]
+                bind $sub <Unmap> [list post submenu $id 0]
+            }
+        }
+
+        $m add cascade -label $text -underline $key -menu $sub -accelerator $shortcut
+    } else {
+        $m add checkbutton -label $text -underline $key -accelerator $shortcut \
+            -variable ::checked($id) -command [list menuCommand $id]
+    }
+
+    # A guest can disable a whole cascade even when its children are enabled.
+    set ::item($id) [list $m [$m index end] $text $key]
+    unset -nocomplain ::itemState($id)
+
+    if {$submenu} {return $sub}
+}
+
+# A conditional cascade marks its default command with a rectangular frame.
+proc defaultMenuItem {menu id} {
+    if {![info exists ::item($id)]} {
+        return
+    }
+
+    lassign $::item($id) parent index
+
+    if {$parent ne $menu} {
+        return
+    }
+
+    set ::menuDefault($menu) $index
+    set size [px 12]
+    set icon defaultIndicator$size
+
+    if {[lsearch -exact [image names] $icon] < 0} {
+        image create photo $icon -width $size -height $size
+
+        set end [expr {$size - 1}]
+        $icon put black -to 0 2 $size 3
+        $icon put black -to 0 [expr {$end - 2}] $size [expr {$end - 1}]
+        $icon put black -to 0 2 1 [expr {$end - 1}]
+        $icon put black -to $end 2 $size [expr {$end - 1}]
+    }
+
+    $menu entryconfigure $index -image $icon -compound left
+}
+
+proc setItem {id enabled checked} {
+    set state [list $enabled $checked]
+    if {[info exists ::itemState($id)] && $::itemState($id) eq $state} {return}
+    set ::itemState($id) $state
+    lassign $::item($id) m index
+    set ::checked($id) $checked
+    $m entryconfigure $index -state [expr {$enabled ? "normal" : "disabled"}]
+
+    pmMenu::updateRow $m $index
+}
+
+# PM owns the check state. Discard Tk's automatic toggle on command dispatch.
+proc menuCommand {id} {
+    if {[info exists ::itemState($id)]} {
+        set ::checked($id) [lindex $::itemState($id) 1]
+    }
+
+    post command $id
+}
+
+# Updating a shortcut must not unmap the frame or disturb keyboard focus.
+proc setItemLabel {id label} {
+    if {![info exists ::item($id)]} {return}
+    lassign $::item($id) m index
+    if {![winfo exists $m]} {return}
+
+    lassign [split [string map [list "\t" "\b"] $label] "\b"] label shortcut
+    set text [string map {~ {}} $label]
+    set key [string first ~ $label]
+
+    $m entryconfigure $index -label $text -underline $key -accelerator $shortcut
+    set ::item($id) [list $m $index $text $key]
+
+    pmMenu::updateRow $m $index 1
+}
+
+proc toolbarHeight {height} {
+    if {$height > 0} {.tools configure -height [px $height]}
+}
+
+proc toolbarButton {handle command x y width height data text flat painted} {
+    set b .tools.b$handle
+    set img img$handle
+    if {[lsearch -exact [image names] $img] < 0} {
+        image create photo $img
+    }
+    if {$data ne ""} {$img configure -data $data -format png} else {set img ""}
+    if {$painted} {
+        button $b -image $img -command [list post command $command] -padx 0 -pady 0 \
+            -borderwidth 0 -highlightthickness 0 -relief flat
+    } elseif {$::native} {
+        ttk::button $b -image $img -text $text -command [list post command $command] -padding 1
+    } else {
+        button $b -image $img -text $text -font warpFont -padx 0 -pady 0 -command [list post command $command] -background $::face \
+            -activebackground #dddddd -borderwidth 2 -highlightthickness 0 -relief raised
+    }
+    if {$flat && !$::native && !$painted} {
+        $b configure -relief flat -overrelief raised -borderwidth 1 -font warpFont -background $::face -activebackground $::face
+    }
+    if {$flat && !$painted && $command in {102 103}} {
+        bind $b <Button-3> [list post buttonMenu $handle]
+        bind $b <ButtonPress-1> [list pressNavigation $b $handle %x %y]
+        bind $b <ButtonRelease-1> {if {[info exists ::holdTimer]} {after cancel $::holdTimer}}
+        bind $b <Leave> {if {[info exists ::holdTimer]} {after cancel $::holdTimer}}
+    }
+    # Round each edge so adjacent buttons also touch at fractional DPI.
+    place $b -bordermode outside -x [px $x] -y [px $y] \
+        -width [expr {[px [expr {$x+$width}]]-[px $x]}] \
+        -height [expr {[px [expr {$y+$height}]]-[px $y]}]
+}
+
+proc pressNavigation {b handle x y} {
+    if {[$b cget -state] eq "disabled"} {return}
+    if {$x >= [winfo width $b]-[px 9] && $y >= [winfo height $b]-[px 9]} {
+        post buttonMenu $handle
+        return -code break
+    }
+    set ::holdTimer [after 500 [list post buttonMenu $handle]]
+}
+
+proc enableButton {handle enabled} {
+    .tools.b$handle configure -state [expr {$enabled ? "normal" : "disabled"}]
+}
+
+proc chooseFile {title import open cancel args} {
+    set ::choice ""
+    toplevel .pick
+    transientWindow .pick
+    wm title .pick "$title  C:\\"
+    wm protocol .pick WM_DELETE_WINDOW {set ::choice ""}
+    listbox .pick.files -width 43 -height 10 -exportselection 0
+    foreach path $args { .pick.files insert end $path }
+    .pick.files selection set 0
+    pack .pick.files -fill both -expand 1 -padx 10 -pady 10
+    set accept {
+        if {[llength [.pick.files curselection]]} {
+            set ::choice [.pick.files get [.pick.files curselection]]
+        }
+    }
+    ttk::button .pick.import -text $import -command {
+        set selected [tk_getOpenFile -parent .pick]
+        if {$selected ne ""} {set ::choice "import $selected"}
+    }
+    ttk::button .pick.cancel -text $cancel -command {set ::choice ""}
+    ttk::button .pick.open -text $open -command $accept
+    pack .pick.import -side left -padx 10 -pady 10
+    pack .pick.cancel .pick.open -side right -padx 5 -pady 10
+    bind .pick.files <Double-Button-1> $accept
+    bind .pick <Return> $accept
+    bind .pick <Escape> {set ::choice ""}
+    wm geometry .pick +[expr {[winfo rootx .]+30}]+[expr {[winfo rooty .]+60}]
+    tkwait visibility .pick
+    grab .pick
+    focus .pick.files
+    vwait ::choice
+    destroy .pick
+    focus .
+    return $::choice
+}
+
+# Use the guest's logical client dimensions for a fixed DLGTEMPLATE.
+proc clientTools {dialog width height status scrollWidth} {
+    set ::frameScrollWidth $scrollWidth
+    if {[winfo exists .fileStatus]} {pack forget .fileStatus}
+    bind . <KeyPress> {}
+    bind . <Escape> {}
+    bind . <Return> {}
+    if {$dialog} {
+        if {"browserFont" ni [font names]} {
+            font create browserFont -family Arial -size -[px 12]
+        }
+        bind . <KeyPress> {dialogKey %K %A %s}
+        bind . <Escape> {post key 0 15 0}
+        bind . <Return> {post key 0 8 0}
+        pack forget .bar
+        .paper.view configure -width [px $width] -height [px $height] -background $::face
+    } else {
+        .paper.view configure -background white
+        bind . <KeyPress> {clientKey %K %A %s}
+    }
+    if {$status > 0} {
+        if {![winfo exists .fileStatus]} {
+            canvas .fileStatus -background $::face -highlightthickness 0
+        }
+        enableResizeZone .fileStatus
+        .fileStatus configure -height [px $status]
+        pack .fileStatus -side bottom -fill x
+    }
+    if {$dialog} {
+        bind .paper.view <ButtonPress-1> {
+            if {[info exists ::fieldRects] && [dict size $::fieldRects]} {
+                focus .
+                update idletasks
+            }
+
+            set ::dialogPress 1
+            post press [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
+        }
+        bind .paper.view <B1-Motion> {post trackButton [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]}
+    } else {
+        bind .paper.view <ButtonPress-1> {browserPress %X %Y %s}
+        bind .paper.view <B1-Motion> {browserDrag %X %Y 0}
+    }
+    bind .paper.view <ButtonRelease-1> {
+        if {[info exists ::dialogPress]} {
+            unset ::dialogPress
+        } elseif {[browserDrag %X %Y 1]} {
+            break
+        }
+
+        if {[activateEditor %x %y]} {break}
+
+        focus .
+        post click [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
+    }
+}
+
+# Keep each suspended frame's own bounds, including dialogs moved by the user.
+proc saveOwnerBounds {level active} {
+    # A startup dialog can replace another before the main frame ever maps.
+    if {$active && [winfo ismapped .]} {
+        set ::ownerBounds($level) [wm geometry .]
+    } elseif {[info exists ::restoreDialog]} {
+        set ::ownerBounds($level) $::restoreDialog
+    }
+
+    unset -nocomplain ::restoreDialog
+    set ::ownerLevel $level
+}
+
+# The first owner retains the existing .owner path used by native hosts.
+proc ownerWindow {level} {
+    if {$level == 1} {return .owner}
+    return .owner$level
+}
+
+proc closeModalOwner {level} {
+    destroy [ownerWindow $level]
+    unset -nocomplain ::ownerOrigin($level)
+
+    if {"modalOwner$level" in [image names]} {
+        image delete modalOwner$level
+    }
+
+    unset -nocomplain ::restoreDialog
+    if {[info exists ::ownerBounds($level)]} {
+        set ::restoreDialog $::ownerBounds($level)
+        unset ::ownerBounds($level)
+    }
+
+    set ::ownerLevel [expr {$level-1}]
+}
+
+# Retain the selected theme's own inactive caption in the client snapshot.
+proc captionState {active} {
+    set previous $::active
+    set ::active $active
+    paintTitle
+    return $previous
+}
+
+# Restrict preview updates to the original client within the inactive frame.
+proc updateOwnerPixels {level data} {
+    lassign $::ownerOrigin($level) x y
+    set name modalOwner$level
+    $name put $data -format png -to $x $y
+}
+
+# A mapped snapshot can receive focus under X11. Route it to the current
+# editor only when the focus belongs to one of our own inactive windows.
+proc redirectOwnerFocus {name} {
+    set current [focus]
+
+    if {$current eq "" || [winfo toplevel $current] ne $name || ![winfo ismapped .]} {
+        return
+    }
+
+    set target [focus -lastfor .]
+
+    if {$target eq "" || ![winfo viewable $target]} {
+        set target .
+    }
+
+    focus $target
+}
+
+# Keep all suspended clients visible and redirect activation to the live dialog.
+proc showModalOwner {level title data framed} {
+    set name [ownerWindow $level]
+    set photo modalOwner$level
+
+    toplevel $name
+
+    if {[tk windowingsystem] eq "win32"} {wm attributes $name -toolwindow 1}
+    wm title $name $title
+    wm protocol $name WM_DELETE_WINDOW {raise .}
+    bind $name <FocusIn> [list redirectOwnerFocus $name]
+
+    image create photo $photo -data $data -format png
+    label $name.picture -image $photo -borderwidth 0 -highlightthickness 0
+    pack $name.picture
+
+    set x [expr {max(0,([winfo screenwidth .]-[image width $photo])/2-[px 50])}]
+    set y [expr {max([px 36],([winfo screenheight .]-[image height $photo])/2-[px 50])}]
+
+    set ::ownerOrigin($level) {0 0}
+    if {$framed} {
+        wm overrideredirect $name 1
+        set x [winfo rootx .]
+        set y [winfo rooty .]
+        set dx [expr {[winfo rootx .paper.view]-$x}]
+        set dy [expr {[winfo rooty .paper.view]-$y}]
+        set ::ownerOrigin($level) [list $dx $dy]
+    } elseif {[winfo ismapped .]} {
+        # The portable snapshot starts at the client, inside the resize border.
+        set x [winfo rootx .paper.view]
+        set y [winfo rooty .paper.view]
+    }
+
+    wm geometry $name +$x+$y
+    bind $name <ButtonPress> {raise .}
+    lower $name .
+
+    if {[winfo ismapped .]} {
+        raise .
+        focus .
+    }
+}
+
+# A focused entry or combo keeps its own editing keys. F1 still belongs to PM.
+proc dialogKey {key text state} {
+    if {$key eq "F1" || [focus] in {. .paper.view}} {
+        clientKey $key $text $state
+    }
+}
+
+# Send only numeric values through the event queue. Text is encoded by Go.
+proc clientKey {key text state} {
+    set keys {BackSpace 5 Tab 6 Return 8 Escape 15 space 16 Prior 17 Next 18 End 19 Home 20 Left 21 Up 22 Right 23 Down 24 Insert 26 Delete 27 KP_Enter 30}
+    set vk 0
+    if {[dict exists $keys $key]} {set vk [dict get $keys $key]}
+    if {[regexp {^F([1-9]|1[0-2])$} $key _ n]} {set vk [expr {31+$n}]}
+    set ch 0
+    if {$text ne "" && ($vk == 0 || $vk == 16)} {scan $text %c ch}
+    if {$vk || $ch} {
+        set flags [expr {($state & 1 ? 8 : 0) | ($state & 4 ? 16 : 0) | ($state & 0x20008 ? 32 : 0)}]
+        post key $ch $vk $flags
+    }
+}
+
+proc paintCaret {x y w h style} {
+    if {[info exists ::caretTimer]} {
+        after cancel $::caretTimer
+    }
+
+    set options [list -fill black -outline {}]
+
+    if {$style & 2} {
+        set options [list -outline black]
+    } elseif {$style & 1} {
+        lappend options -stipple gray50
+    }
+
+    .paper.view create rectangle [px $x] [px $y] [px [expr {$x+$w}]] [px [expr {$y+$h}]] \
+        {*}$options -tags {guest caret}
+
+    if {$style & 4} {
+        set ::caretTimer [after 500 {blinkCaret hidden}]
+    }
+}
+
+# Stop when the guest hides the cursor or the host switches clients.
+proc blinkCaret {state} {
+    if {![winfo exists .paper.view] || ![llength [.paper.view find withtag caret]]} {
+        return
+    }
+
+    .paper.view itemconfigure caret -state $state
+
+    set next [expr {$state eq "hidden" ? "normal" : "hidden"}]
+    set ::caretTimer [after 500 [list blinkCaret $next]]
+}
+
+# Save As accepts a virtual filename. No native save dialog is exposed.
+proc saveName {title save cancel} {
+    set ::choice ""
+    toplevel .pick
+    transientWindow .pick
+    wm title .pick "$title  C:\\"
+    wm protocol .pick WM_DELETE_WINDOW {set ::choice ""}
+    ttk::entry .pick.name -width 40
+    pack .pick.name -padx 12 -pady 12
+    set accept {set ::choice [.pick.name get]}
+    ttk::button .pick.cancel -text $cancel -command {set ::choice ""}
+    ttk::button .pick.save -text $save -command $accept
+    pack .pick.cancel .pick.save -side right -padx 5 -pady 10
+    bind .pick <Return> $accept
+    bind .pick <Escape> {set ::choice ""}
+    tkwait visibility .pick
+    grab .pick
+    focus .pick.name
+    vwait ::choice
+    destroy .pick
+    focus .
+    return $::choice
+}

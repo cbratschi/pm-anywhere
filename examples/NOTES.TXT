@@ -1,0 +1,9 @@
+PM Anywhere
+===========
+File Browser is reading NOTES.TXT from your virtual drive.
+
+Use Back to return to the directory.
+Open HELLO.XML to see the XML view.
+Home displays the original File Browser help.
+
+Files you import are private copies for this session.

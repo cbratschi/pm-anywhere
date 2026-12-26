@@ -1,0 +1,48 @@
+name: Compatible program bug
+description: Report a failure in a verified feature of a listed program.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the compatibility table in docs/compatibility.md first.
+        For other applications and missing APIs, please contribute support
+        in a pull request following CONTRIBUTING.md.
+  - type: dropdown
+    id: program
+    attributes:
+      label: Compatible program
+      options:
+        - Bitmap Viewer
+        - File Browser
+        - Editor+
+        - Mixomat
+        - XMLCHECK
+        - DupeFinder
+        - PMM2NS
+        - Virtual Pascal VPC
+        - Virtual Pascal VP2
+        - PMView Pro English trial
+        - SysBench
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Report scope
+      options:
+        - label: This version and feature are listed as working. This report does not request a missing API.
+          required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Program version, PM Anywhere build and host OS or browser
+      description: Include the theme, display scale and language for rendering problems.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce, expected behavior and actual result
+      description: Include the exact error. Remove private paths, personal data and guest binaries.
+    validations:
+      required: true

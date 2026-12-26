@@ -1,0 +1,186 @@
+package pm
+
+import "strings"
+
+// processState keeps path changes, memory attributes and scheduling decisions
+// local to the guest. No host search path, signal or thread is modified.
+type processState struct {
+    source    *ChildProgram // Original executable and DLLs for a new independent PM session.
+    sessionID int           // Host reservation valid only while delivering a user command.
+
+    extPath        [3]string // BEGINLIBPATH, ENDLIBPATH and LIBPATHSTRICT.
+    pages          map[int]memoryPages
+    gettable       map[int]bool // OBJ_GETTABLE blocks available to this guest's children.
+    pendingSignals int          // Bits indexed by the OS/2 signal numbers.
+    mustComplete   map[int]int  // Nesting by guest thread, with ID zero for the main thread.
+    mainSuspended  bool
+    activeStack    int // Byte length of the active worker mapping, including its TIB.
+}
+
+// extLibraryPath implements the three process-local extended library paths.
+// References expand against the previous values without recursive substitution.
+func (m *Machine) extLibraryPath(api string, p params) int {
+    paths := &m.process.extPath
+
+    if p[1] < 1 || p[1] > len(paths) {
+        return rcInvalidParameter
+    }
+
+    slot := &paths[p[1]-1]
+
+    if api == "DosQueryExtLIBPATH" {
+        if p[0] == 0 {
+            return rcInvalidParameter
+        }
+
+        m.putText(p[0], *slot, 1025)
+
+        return 0
+    }
+
+    value := m.text(p[0])
+
+    if p[1] == 3 {
+        value = strings.ToUpper(value)
+
+        if value != "" && value != "T" && value != "F" {
+            return rcInvalidParameter
+        }
+    } else {
+        value = strings.NewReplacer(
+            "%BEGINLIBPATH%", paths[0],
+            "%ENDLIBPATH%", paths[1],
+        ).Replace(value)
+    }
+
+    if len([]rune(value)) > 1024 {
+        return rcNameTooLong
+    }
+
+    *slot = value
+
+    return 0
+}
+
+// queryProcType distinguishes 16-bit and 32-bit LX exports and recognizes
+// the same virtual system modules as DosQueryProcAddr.
+func (m *Machine) queryProcType(p params) int {
+    if p[3] == 0 {
+        return rcInvalidParameter
+    }
+
+    kind := 1
+
+    if systemModules[p[0]] != "" {
+        if m.systemExport(p) == "" {
+            return rcProcNotFound
+        }
+    } else {
+        if m.Image == nil || p[0] < 1 || p[0] > len(m.Image.libraries)+1 {
+            return rcInvalidHandle
+        }
+
+        image := m.Image
+
+        if p[0] > 1 {
+            image = image.libraries[p[0]-2].image
+        }
+
+        ordinal := p[1]
+
+        if ordinal == 0 {
+            ordinal = image.names[m.text(p[2])]
+        }
+
+        if ordinal < 1 || ordinal > len(image.entries) {
+            return rcProcNotFound
+        }
+
+        entry := image.entries[ordinal-1]
+
+        if entry.object == 0 {
+            return rcProcNotFound
+        }
+
+        if entry.gate || image.objects[entry.object-1].flags&0x2000 == 0 {
+            kind = 0
+        }
+    }
+
+    m.words(p[3], kind)
+
+    return 0
+}
+
+// verifyThread checks IDs only within this virtual process tree. Terminated
+// tools and threads no longer own an ID even if their results are pending.
+func (m *Machine) verifyThread(pid, tid int) int {
+    target := m
+
+    if pid != m.word(pib) {
+        root := m
+
+        if m.parent != nil {
+            root = m.parent
+        }
+
+        switch {
+            case pid == root.word(pib):
+                target = root
+
+            case pid >= 2 && pid < len(root.toolsRunning)+2:
+                target = root.toolsRunning[pid-2]
+
+            default:
+                return rcInvalidPID
+        }
+    }
+
+    if target == nil || target.stopped {
+        return rcInvalidPID
+    }
+
+    if tid == 1 || tid != 0 && tid == target.workerID {
+        return 0
+    }
+
+    for _, list := range [][]worker{target.workers, target.blocked} {
+        for _, w := range list {
+            if w.id == tid {
+                return 0
+            }
+        }
+    }
+
+    return rcInvalidTID
+}
+
+// suspendWorker removes a guest thread from the ready queue. A suspension
+// is independent of the thread's pending event or message wait.
+func (m *Machine) suspendWorker(id int) int {
+    if id == 1 && m.workerID != 0 {
+        m.process.mainSuspended = true
+
+        return 0
+    }
+
+    for i, w := range m.workers {
+        if w.id == id {
+            w.suspended = true
+            m.blocked = append(m.blocked, w)
+            m.workers = append(m.workers[:i], m.workers[i+1:]...)
+
+            return 0
+        }
+    }
+
+    for i, w := range m.blocked {
+        if w.id == id {
+            m.blocked[i].suspended = true
+
+            return 0
+        }
+    }
+
+    return rcInvalidTID
+}

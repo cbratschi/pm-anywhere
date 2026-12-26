@@ -1,0 +1,59 @@
+# Application compatibility
+
+I started with [my own OS/2 programs](https://bratschi.net/) because I know their behavior well. This table also covers PMView, SysBench and Virtual Pascal. If an old favorite is missing, you can [assess its executable](assessment.md) and [contribute support](../CONTRIBUTING.md#bringing-your-own-program-to-pm-anywhere).
+
+The initial startup checks ran on Windows x64. Individual entries identify additional hosts and tested workflows. A startup test ends when an executable exits, faults or waits for a PM message. A visible title or a zero exit code alone says little about the rest of the program.
+
+| Executable | Verified behavior or first observed limitation |
+| --- | --- |
+| BITMAP.EXE 1.20 | Opens files from the virtual drive. New, Open, Stretch, Next, Previous, About and Quit run guest code. Tested in Windows and WebAssembly. |
+| FBROWSER.EXE 1.01 | Windows and WebAssembly show the expandable drive tree, directory listing, file and folder icons, text, XML and built-in help. Tests cover navigation, mounting, rectangle selection, Shift-click, tree and toolbar resizing, clipped tree tips, hover redraw, tree animation, conditional right-click menus, bookmark cascades, the Replace List and Colors pages and opening and closing a second frame. The web desktop gives each frame a window. The native host switches guest frames in the system menu. |
+| SDK/XMLCHECK.EXE | Parses the supplied hello.xml and produces console output. |
+| FBTHUMB.EXE | Reaches the File Browser Thumb Nail message loop. Custom controls need work. |
+| FBCENTER.EXE | Reaches its PM message loop with the original FBCHOOK.DLL. A virtual master volume is available. Full integration with the Workplace Shell is unverified. |
+| SDK/FBCenter/ADDICON.EXE | Exits with code zero when the caller supplies FBCHOOK.DLL from the root of the File Browser ZIP. An icon appearing in another process is unverified. |
+| EDITOR.EXE | Editor+ 1.00 and 1.01 beta 2 open, edit and save documents on Windows and WebAssembly. Native tests include mouse placement, umlauts, Save As, an F2 save and a byte comparison of the backup. Tests also cover the calculator and the six-page Options notebook in 1.01 beta 2. Some shortcuts, clipboard operations, printing and other dialogs remain incomplete. |
+| MDIEDIT.EXE | Creates a frame with four menus and reaches the message loop. Editing is unverified. |
+| DUPEFINDER.EXE | Detects identical files imported to C: on Windows. Read-only mounts can produce false negatives because the program opens inputs for writing. |
+| PIINFO.EXE | Prints startup or usage text and returns zero without arguments. |
+| MCITEST.EXE | Returns zero without arguments. Multimedia functionality is unverified. |
+| PMM2NS.EXE | Converts two messages to a mailbox on virtual C: with arguments or the original Source and Dest prompts. The console host accepts `-stdin`. See [command examples](guide.md#run-from-powershell). |
+| MIXOMAT.EXE 2.00 | The original 72-control main dialog opens on Windows and WebAssembly. Confirm the first-run Settings notebook with port 220H to continue. The guest creates 18 pages. Navigation and reopening are tested. Tested the master levels, L/R lock, gain and exit. The native /CHECK switch identifies a virtual SB16 at 220h. |
+| SCOPE.EXE | Sleeps between repaints and resumes after resize. The virtual SB16 returns digital silence. There is no host audio capture. |
+| LM78.EXE, LM78PM.EXE | The console utility reports no sensor at 290h. LM78PM reaches its message loop. Neither application has a real sensor or a driver service. |
+| Virtual Pascal 2.1.279 VPC.EXE | Compiles and links console and PMApp examples using the original OS/2 DLL and an explicit local unit set. See [Pascal](pascal.md). |
+| PMView Pro 3.23 English trial | Windows and Edge WebAssembly tests cover two independent PMView windows, opening and saving a BMP, the folder tree, thumbnail rendering, nested file options, Preferences, Info, About, System Information, resizing, full screen and Escape, Negative, Solarize and editing a 256-color palette. Selection, Copy, Paste as New Image, Crop, Undo and PNG conversion have pixel checks. Hovering over Next/Previous, Paste, Page and Zoom keeps captions and shortcuts separate. Both hosts open and dismiss nested format options. The four Help commands and eight dialog contexts open in the [Help Manager](runtime.md#help-manager). TWAIN, printer output and the fidelity of every codec remain unverified or unavailable. See [PMView checks](verification.md#pmview-pro-323). |
+| SysBench 0.9.5d | Configuration notebook, result tree, About and **File → Do all tests** in Windows x64 and Edge WebAssembly. All eight PM graphics tests and all three DIVE tests returned positive scores. DIVE reads the guest display. The two raw disks and the CD use virtual timing. The archive's original CPU helper reads virtual counters. Zero CPU load can make the original CD score undefined. See [verification notes](verification.md#sysbench-095d). |
+| Virtual Pascal 2.1.279 VP2.EXE | Native and browser 80 × 25 VIO editor, mouse, keyboard, F2 save, F9 compile and detached Ctrl+F9 launch. The debugger session is stubbed. Inspecting or stepping through the child is unsupported. VP.EXE, VPPM.EXE and the older commercial 2.0 RC2 are unverified for full use. |
+
+## Bug report scope
+
+The compatible programs for bug reports are Bitmap Viewer, File Browser,
+Editor+, Mixomat, XMLCHECK, DupeFinder, PMM2NS, Virtual Pascal (VPC and
+VP2), the English PMView Pro trial and SysBench. Only the versions and
+features verified in the table above are in scope. Other rows track
+exploratory work. Please [contribute support](../CONTRIBUTING.md) for
+other programs and missing APIs directly through pull requests.
+
+## File Browser support
+
+The original EXE creates the windows, reads directory records, selects its own pointer resources and maintains `FBROWSER.HST` on a private `C:` drive. PM Anywhere renders a subset of PMApp controls and GPI output. The [system menu](guide.md#try-file-browser-101) contains the host file picker and drive manager. Native and browser mounts are read-only copies. Each host also supports importing individual files into `C:\`.
+
+The Address label opens the guest's bookmark menu. The Settings submenu uses the guest's hover timer. The General page supports text fields, checkboxes, push buttons and list selection. Other settings pages and custom controls are partially implemented. Right-click menus use the executable's menu resources and changes made through PM messages. A visible item may still call an unsupported feature.
+
+Workers execute cooperatively. Sleeping drawing threads can resume on a host timer. General preemptive scheduling is unavailable. No WPS integration, external process launch, late discovery of plug-in DLLs, network browsing or persistent profiles are provided. EXE launch and large raw binary previews are blocked in the file pane. Use Bitmap Viewer for BMP images. [Extended attributes](runtime.md#virtual-file-metadata) have session scope. File dates, drag autoscroll and full GPI clipping remain incomplete. File Browser draws the address label, underline, dropdown frame and history window. The host supplies the editable text field. WarpSans requests use an [explicit font selection](guide.md#screen-fonts), the optional local WarpSans bitmaps or bundled Workplace Sans. The Warp 4 frame uses bold text. Other proportional faces such as Helvetica use Go Regular, and monospaced requests use Go Mono. Advanced font attributes, editable controls, menus and button effects can differ from OS/2. The application chooses its drive buttons independently of the tree.
+
+The WebAssembly CPU previously trapped during startup after DosReleaseMutExSem. The build now limits x86 translation block length in the pinned CPU module. See [runtime details](runtime.md#webassembly-cpu). The application archive and executable are unchanged.
+
+## Reproduce the checks
+
+```powershell
+.\scripts\get-apps.ps1 -More
+.\release\pm.exe -headless -file-browser -mount "D=.\examples"
+.\release\pm.exe -member SDK/XMLCHECK.EXE .\apps\fbrowser.zip .\examples\hello.xml
+go test -count=1 ./runtime -run 'TestGallery|TestFileBrowser|TestMount|TestEditor|TestMixer|TestSoundBlaster|TestMail'
+.\scripts\build-web.ps1 -Demo
+node .\scripts\test-web.cjs
+```
+
+Use `-trace` before the program path for the OS/2 call sequence. Keep traces private if guest names or commands are sensitive. The optional `-More` switch verifies both Editor+ archives, Mixomat, DupeFinder and PMM2NS. The complete VP distribution ships unchanged. Extracted toolkits stay private.

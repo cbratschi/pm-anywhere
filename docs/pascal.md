@@ -1,0 +1,115 @@
+# Virtual Pascal for OS/2
+
+PM Anywhere can compile and run a single UTF-8 Pascal file without an OS/2 installation. The original 32-bit OS/2 VPC.EXE and VPCOMP21.DLL compile and link the source in guest memory. The resulting LX executable can run on a fresh private drive with no compiler installed.
+
+## Try it
+
+**[Start the offline Pascal playground](../demo/playground/index.html)** or [open the PM Anywhere desktop](../demo/index.html). In the repository, double-click `demo/playground/index.html`. In the offline ZIP, double-click `playground/index.html`. Keep the containing folder intact. A current browser with WebAssembly is enough.
+
+I wrote **PMApp** to build applications for OS/2 Presentation Manager in Pascal. It shipped with Virtual Pascal. Afterglow, Game of Life and the windowed Hello World example use it. The console example runs without it.
+
+The playground starts with [COAST.EXE](../web/demos/pascal/COAST.EXE), compiled from the included source. You can move the sun while the browser prepares the compiler in a worker. The first build may take tens of seconds. Later edits reuse the prepared units in that worker. The preview stays usable if compilation fails. See the [PMApp MIT license](../internal/vp/pmapp/LICENSE) and [Virtual Pascal agreement](../web/pascal/VP-LICENCE.txt).
+
+For the optional loopback server, use a native build.
+
+```powershell
+.\release\PMAnywhereWeb.exe -playground
+```
+
+The browser starts **Afterglow**. Click or tap to place the sun. Drag it with the left mouse button or a finger to move it continuously. Change a color in the Pascal source and choose **Run** or press **Ctrl+Enter**. The compiler output appears under the preview. A syntax error leaves the previous preview available and provides a link to the offending line. **Save PAS** saves UTF-8 source. **Save EXE** downloads the compiled OS/2 program.
+
+| Source | What to try |
+| --- | --- |
+| [COAST.PAS](../web/demos/pascal/COAST.PAS) | Resize the PM frame, move the sun and edit the RGB palette. The program draws GPI strips from bottom-left PM coordinates. |
+| [LIFE.PAS](../web/demos/pascal/LIFE.PAS) | Toggle cells, then click Next generation or Reset. The Pascal program maintains the board and handles hit testing. |
+| [HELLO.PAS](../web/demos/pascal/HELLO.PAS) | Click the client to alternate English and German greetings. PMApp handles the paint and mouse messages. |
+| [CONSOLE.PAS](../web/demos/pascal/CONSOLE.PAS) | Edit the string and see the text emitted by the generated executable. |
+
+## Afterglow from source to a running PM window
+
+![The original OS/2 compiler's output running in the browser beside COAST.PAS](afterglow.png)
+
+Open [COAST.PAS](../web/demos/pascal/COAST.PAS) in the playground. Change `SkyTop` from `$251752` to `$092E54` and press **Ctrl+Enter**. Resize the preview. The water, horizon and reflection are redrawn using the current PM client rectangle.
+
+1. The worker places the source and the locally installed units in a virtual file system. The original OS/2 VPC.EXE uses VPCOMP21.DLL to compile and link a PMApp executable.
+2. A separate preview instance loads the resulting LX bytes. The guest creates its frame and client. The browser displays the GPI operations emitted by the Pascal paint method.
+3. Hold the primary mouse button and drag across the client. The Pascal code requests capture on `WM_BUTTON1DOWN`, updates `SunX` on `WM_MOUSEMOVE` and releases capture on `WM_BUTTON1UP`. The runtime delivers these messages to the actual guest window.
+4. `SunX` starts at 670 thousandths of the client width. `MoveSun` clamps the position and invalidates the client when the value changes. Resizing retains the relative position. To try a different starting point, set `SunX := 250` and rebuild.
+
+Use **Save PAS** for the source and **Save EXE** for the compiled OS/2 program. Open the EXE on a separate PM Anywhere desktop or move it to an OS/2 machine. No compiler is required to run it.
+
+### Local Afterglow launchers
+
+On Windows, open `examples\VPAfterglow.cmd` to load the source in VP2 or `examples\Afterglow.cmd` to run the same bundled demo as the browser preview. To try a private build in a checkout, run `.\release\PMAnywhere.exe .\apps\COAST.EXE` explicitly. The IDE launcher uses `VPIDE.exe` in the package root or the checkout's `release/` folder so Windows opens only the VIO editor. The separate `vpc.exe` keeps its command-line output.
+
+On Linux and macOS the extracted native package includes the toolchain. Both example launchers use the bundled files, even when a previous build is present in `apps/`. To try your own build, run the last three commands from an extracted package. In a checkout, use `./release/vpc` and `./release/pm`.
+
+```sh
+sh examples/run.sh vp-afterglow
+sh examples/run.sh afterglow
+
+mkdir -p apps
+./vpc -o apps/COAST.EXE web/demos/pascal/COAST.PAS
+./pm apps/COAST.EXE
+```
+
+## Original text IDE
+
+Open the [desktop](../demo/index.html) and choose **Start → VP IDE** or click its desktop shortcut. Opening the shortcut again restores the existing IDE window.
+
+VP2 starts with the Afterglow sample in `C:\MAIN.PAS`. Press **F10** for menus, **F2** to save on the virtual drive and **F9** to build. After **Success**, right-click the title bar and choose **Run EXE** to launch the last linked program alongside the IDE. Use **Ctrl+Esc** to switch tasks. The installation persists, but closing the IDE or refreshing the desktop discards its virtual drive. Before closing, press **F2** and choose **Export saved MAIN.PAS…** from the title bar menu.
+
+The public build prepares the tools from the original ZIP in memory. The local web launcher can also use an existing private cache. Closing the guest discards its virtual drive.
+
+Inside the playground, choose **VP IDE** to open the current buffer. **F2** saves MAIN.PAS into the virtual drive and copies the saved file back to the playground. Press **F9**, wait for **Success** and choose **Run EXE** to launch the program. Save changes before using **Back** or closing the tab.
+
+The native host can also open VP2. Close the host window after saving and compiling to export the named files. The export switches are optional and accept new destinations only.
+
+```powershell
+.\release\vpc.exe -ide -save-source .\edited.pas -o .\release\edited.exe .\web\demos\pascal\HELLO.PAS
+.\release\pm.exe .\release\edited.exe
+```
+
+Press **Alt+X** in VP2 to exit. If you edited the current file, VP2 asks whether to save it. **Escape** cancels the exit. **F2** saves to the virtual drive. Export the source before leaving if you need the file outside the session.
+
+VP2 supports mouse input in the 80 × 25 VIO grid, including dragging and menu clicks. F9 displays the original **Compiling...** message while the compiler runs. **Ctrl+F9** can launch the current `C:\MAIN.EXE` in a separate sandbox. The runtime acknowledges VP2’s debugging session and announces the main module so the editor stays interactive. This lifecycle stub has no access to the child’s memory or registers. Breakpoints and stepping are unavailable. On the browser desktop, you can also press **F9** and choose **Run EXE** in the system menu.
+
+PM Anywhere 1.0 supports editing, building and running the supplied examples in VP2. Debugging, tracing, online help and multi-file projects are outside the tested subset. The other launchers VP.EXE and VPPM.EXE have additional dependencies. Opening a raw VP executable alone lacks the required units and DLLs.
+
+## Command line
+
+```powershell
+.\release\vpc.exe -o .\release\hello.exe .\web\demos\pascal\CONSOLE.PAS
+.\release\pm.exe .\release\hello.exe
+.\release\vpc.exe -o .\release\coast.exe .\web\demos\pascal\COAST.PAS
+.\release\PMAnywhere.exe .\release\coast.exe
+```
+
+Source files are limited to 256 KiB and characters representable in CP850. VPC sees MAIN.PAS and only the prepared PMApp, system and OS/2 interface units. Include files and neighbouring directories are never collected from the host. A source file cannot select an output path on the host.
+
+## What ships in the repository
+
+- I’ve included the core of my [PMApp](../internal/vp/pmapp/README.md) framework under the MIT license. You’ll find four Pascal units, the compiled resource and the source files for that resource in the repository. Go embeds the required files in the native compiler host and Wasm runtime.
+- [vp21b279.zip](../web/pascal/vp21b279.zip) is the complete, unchanged [original Virtual Pascal distribution](https://outpostbbs.net/files/vp21b279.zip). Its SHA-256 is `786b4f5da3863ea4cedc614aaf94c90004dc67b7e1ae09d8c829a84199262ac9`.
+- [Prepare](../internal/vp/prepare.go) checks the size and hash before reading any of the six needed solid RAR components. The [built-in reader](../internal/vp/solid.go) works only on those trusted inputs. It verifies member CRCs in memory. No external extractor, toolkit headers or adjacent PMApp repository are required.
+- VPC compiles the supplied units on a private OS/2 drive. Only a small set of tools, compiled units and libraries enters the temporary runtime kit. The browser worker uses this kit for subsequent builds. The preview receives the compiled application alone.
+
+The first build can take longer than later edits because the original VPC builds PMApp from source. The bundled Afterglow executable runs while this happens. You can submit an edit immediately. The worker finishes preparing the compiler before building the edited source. If setup fails, the output pane shows the original diagnostic and **Run** allows another attempt.
+
+The first successful launch of VP2 on the browser desktop keeps the prepared kit in that desktop's memory. Close the IDE and open it again from **Start** to reuse the units. Each launch still gets a new OS/2 process and a separate virtual drive. Reloading the public desktop releases the prepared kit. The packaged VP archive remains unchanged.
+
+## Optional developer overrides
+
+Run `release\vpc.exe -pmapp internal\vp\pmapp -o release\example.exe web\demos\pascal\HELLO.PAS` to compile against working files. The directory can contain `src/` and `res/` or the original flat layout.
+
+On Windows, `scripts\setup-vp.ps1 -IDE` creates an optional reusable `apps/vp21-local.zip` after the native dependencies are built. It refuses to overwrite an existing cache. Omit `-IDE` for the compiler alone. Use `-pack FILE` with vpc to select a private kit or the original archive explicitly. Move an outdated private cache aside before testing the bundled default.
+
+To update the initial program after changing COAST.PAS, compile it to a new file with vpc, verify the resulting LX, then replace `web/demos/pascal/COAST.EXE`. Rebuild the web host and run `python -B scripts/demo.py`. The web demo never reads private kits or guest applications when generated.
+
+## Distribution
+
+The PM Anywhere source license does not cover Virtual Pascal. VP 2.1 is freeware. Its license permits sharing the complete unchanged distribution under its terms and distributing applications you compile. Shipping a modified distribution or embedding part of VP requires written permission. Keep the private archive, extracted units, local fonts and toolkit binaries out of Git, public web builds and releases.
+
+## Verification
+
+`go test ./...` and `node scripts/test-web.cjs` exercise the original archive, PMApp build and compiled examples. Build the web demos with `scripts/build-web.ps1 -Demo` before the Node checks. The optional Tk window tests exercise a real F9 key event. The tests use locally generated EXEs, including a new console program built in the IDE.

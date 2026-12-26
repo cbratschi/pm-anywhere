@@ -1,0 +1,116 @@
+group,test,unit,windows_x64,edge_wasm,edge_percent_of_windows
+PM Graphics,BitBlt S->S copy,Million pixels/second,8807.260,1547.675,17.573
+PM Graphics,BitBlt M->S copy,Million pixels/second,7477.434,1567.134,20.958
+PM Graphics,Filled Rectangle,Million pixels/second,13505.975,5312.751,39.336
+PM Graphics,Pattern Fill,Million pixels/second,11291.996,3947.451,34.958
+PM Graphics,Vertical Lines,Million pixels/second,137.422,8.327,6.059
+PM Graphics,Horizontal Lines,Million pixels/second,172.164,12.198,7.085
+PM Graphics,Diagonal Lines,Million pixels/second,146.683,8.393,5.722
+PM Graphics,Text Render,Million pixels/second,94.442,32.744,34.671
+PM Graphics,Total,PM-Graphics-marks,1160.592,185.793,16.008
+CPU integer,Dhrystone,VAX 11/780 MIPS equivalent,120.500,14.100,11.701
+CPU integer,Hanoi,moves/25 microseconds,34.000,6.000,17.647
+CPU integer,Heapsort,Million Instructions Per Second,94.300,9.700,10.286
+CPU integer,Sieve,Million Instructions Per Second,85.900,14.800,17.229
+CPU integer,Total,CPU integer-marks,93.007,11.938,12.836
+CPU floating point,Linpack,MFLOPS,7.040,1.060,15.057
+CPU floating point,Flops,MFLOPS,10.100,3.200,31.683
+CPU floating point,Fast Fourier Transfrm,VAX FFT's,16.630,4.270,25.676
+CPU floating point,Total,CPU floating point-marks,6.161,1.421,23.064
+DIVE,Video bus bandwidth,Megabytes/second,72.519,7.679,10.589
+DIVE,DIVE fun,fps normalised to 640x480x256,242.679,27.263,11.234
+DIVE,"M->S, DD, 1.00:1",fps normalised to 640x480x256,243.843,28.953,11.874
+DIVE,Total,DIVE-marks,91.323,10.508,11.506
+File I/O,4Kb seq. Uncached w,Kilobytes/second,1098216.800,36976.000,3.367
+File I/O,4Kb seq. Uncached r,Kilobytes/second,1273145.257,35295.247,2.772
+File I/O,4Kb random Uncached w,Kilobytes/second,295549.897,20334.911,6.880
+File I/O,4Kb random Uncached r,Kilobytes/second,307690.687,20205.867,6.567
+File I/O,4Kb seq. Cached w,Kilobytes/second,1111538.933,37086.667,3.337
+File I/O,4Kb seq. Cached r,Kilobytes/second,1275016.267,36005.600,2.824
+File I/O,4Kb random Cached w,Kilobytes/second,298320.112,20611.426,6.909
+File I/O,4Kb random Cached r,Kilobytes/second,308564.267,20333.844,6.590
+File I/O,8Kb seq. Uncached w,Kilobytes/second,2172917.006,73736.000,3.393
+File I/O,8Kb seq. Uncached r,Kilobytes/second,2505379.200,71232.051,2.843
+File I/O,8Kb random Uncached w,Kilobytes/second,577640.957,41652.800,7.211
+File I/O,8Kb random Uncached r,Kilobytes/second,591390.974,40615.467,6.868
+File I/O,8Kb seq. Cached w,Kilobytes/second,2153507.733,74612.800,3.465
+File I/O,8Kb seq. Cached r,Kilobytes/second,2424789.867,71589.867,2.952
+File I/O,8Kb random Cached w,Kilobytes/second,569509.867,41855.876,7.349
+File I/O,8Kb random Cached r,Kilobytes/second,563536.533,40843.677,7.248
+File I/O,16K seq. Uncached w,Kilobytes/second,3879674.667,148936.204,3.839
+File I/O,16K seq. Uncached r,Kilobytes/second,4483163.522,138558.933,3.091
+File I/O,16K random Uncached w,Kilobytes/second,1080817.067,83317.112,7.709
+File I/O,16K random Uncached r,Kilobytes/second,1087843.200,79297.218,7.289
+File I/O,16K seq. Cached w,Kilobytes/second,3838181.455,150375.467,3.918
+File I/O,16K seq. Cached r,Kilobytes/second,4262082.794,139499.733,3.273
+File I/O,16K random Cached w,Kilobytes/second,1063687.467,83507.200,7.851
+File I/O,16K random Cached r,Kilobytes/second,1110636.358,79644.800,7.171
+File I/O,32K seq. Uncached w,Kilobytes/second,7499796.547,296460.800,3.953
+File I/O,32K seq. Uncached r,Kilobytes/second,8367161.600,262885.941,3.142
+File I/O,32K random Uncached w,Kilobytes/second,2095554.133,166273.715,7.935
+File I/O,32K random Uncached r,Kilobytes/second,2200759.467,155144.533,7.050
+File I/O,32K seq. Cached w,Kilobytes/second,7483206.080,299683.488,4.005
+File I/O,32K seq. Cached r,Kilobytes/second,8328697.600,266119.859,3.195
+File I/O,32K random Cached w,Kilobytes/second,2153326.933,166547.200,7.734
+File I/O,32K random Cached r,Kilobytes/second,2197169.067,154289.447,7.022
+File I/O,64K seq. Uncached w,Kilobytes/second,12606694.400,582877.867,4.624
+File I/O,64K seq. Uncached r,Kilobytes/second,14531878.400,468561.067,3.224
+File I/O,64K random Uncached w,Kilobytes/second,3978004.666,329279.381,8.278
+File I/O,64K random Uncached r,Kilobytes/second,4181051.733,288465.067,6.899
+File I/O,64K seq. Cached w,Kilobytes/second,12936989.867,587473.067,4.541
+File I/O,64K seq. Cached r,Kilobytes/second,14633260.183,472949.803,3.232
+File I/O,64K random Cached w,Kilobytes/second,4115566.933,330517.111,8.031
+File I/O,64K random Cached r,Kilobytes/second,4238723.285,290101.193,6.844
+File I/O,Total,File I/O-marks,3747016.045,167593.858,4.473
+Memory,5 kB copy,Megabytes/second,76.326,16.563,21.700
+Memory,10 kB copy,Megabytes/second,76.782,16.625,21.652
+Memory,20 kB copy,Megabytes/second,76.895,16.678,21.689
+Memory,40 kB copy,Megabytes/second,76.260,16.629,21.806
+Memory,80 kB copy,Megabytes/second,75.796,16.660,21.980
+Memory,160 kB copy,Megabytes/second,77.622,16.755,21.585
+Memory,320 kB copy,Megabytes/second,76.928,16.732,21.750
+Memory,640 kB copy,Megabytes/second,76.166,16.793,22.048
+Memory,1280 kB copy,Megabytes/second,77.162,16.738,21.692
+Memory,5 kB read,Megabytes/second,244.134,29.581,12.117
+Memory,10 kB read,Megabytes/second,246.532,29.702,12.048
+Memory,20 kB read,Megabytes/second,248.054,29.657,11.956
+Memory,40 kB read,Megabytes/second,246.754,29.719,12.044
+Memory,80 kB read,Megabytes/second,247.162,29.780,12.049
+Memory,160 kB read,Megabytes/second,248.815,29.538,11.871
+Memory,320 kB read,Megabytes/second,246.700,29.709,12.043
+Memory,640 kB read,Megabytes/second,246.919,29.799,12.068
+Memory,1280 kB read,Megabytes/second,247.350,29.774,12.037
+Memory,5 kB write,Megabytes/second,56.651,27.158,47.939
+Memory,10 kB write,Megabytes/second,56.611,27.243,48.123
+Memory,20 kB write,Megabytes/second,56.768,27.240,47.985
+Memory,40 kB write,Megabytes/second,56.774,27.347,48.168
+Memory,80 kB write,Megabytes/second,56.935,27.181,47.740
+Memory,160 kB write,Megabytes/second,56.885,27.484,48.315
+Memory,320 kB write,Megabytes/second,56.863,27.489,48.343
+Memory,640 kB write,Megabytes/second,57.060,26.964,47.256
+Memory,1280 kB write,Megabytes/second,57.061,26.826,47.013
+Memory,Total,Memory-marks,126.751,24.530,19.353
+Simultaneous I/O,Disk 39-1: 1024 MB,Megabytes/second,24.316,17.480,71.887
+Simultaneous I/O,Disk 39-2: 1024 MB,Megabytes/second,24.316,17.383,71.488
+Simultaneous I/O,Total,Simultaneous I/O-marks,48.633,34.863,71.686
+Disk 1,Avg. data access time,milliseconds,8.100,11.200,138.272
+Disk 1,Cache/Bus xfer rate,Megabytes/second,30.458,20.309,66.679
+Disk 1,Track 0 xfer rate fwd,Megabytes/second,30.443,20.340,66.813
+Disk 1,Middle trk rate fwds.,Megabytes/second,30.475,20.250,66.448
+Disk 1,Last track rate bwds.,Megabytes/second,30.472,20.324,66.697
+Disk 1,Average Transfer rate,Megabytes/second,30.463,20.305,66.655
+Disk 1,Disk use CPU load,percent (approx),33.000,21.000,63.636
+Disk 1,Total,Disk I/O-marks,170.106,114.125,67.091
+Disk 2,Avg. data access time,milliseconds,8.100,9.700,119.753
+Disk 2,Cache/Bus xfer rate,Megabytes/second,30.509,20.314,66.584
+Disk 2,Track 0 xfer rate fwd,Megabytes/second,30.487,20.387,66.871
+Disk 2,Middle trk rate fwds.,Megabytes/second,30.471,20.229,66.388
+Disk 2,Last track rate bwds.,Megabytes/second,30.480,20.229,66.368
+Disk 2,Average Transfer rate,Megabytes/second,30.479,20.281,66.541
+Disk 2,Disk use CPU load,percent (approx),33.000,16.000,48.485
+Disk 2,Total,Disk I/O-marks,170.198,115.037,67.590
+CD-ROM,Avg. data access time,milliseconds,60.300,62.200,103.151
+CD-ROM,Inner sectors rate,Kilobytes/second,7778.000,6924.000,89.020
+CD-ROM,Outer sectors rate,Kilobytes/second,6983.000,6313.000,90.405
+CD-ROM,CD-ROM use CPU load,percent (approx),0.000,31.000,
+CD-ROM,Total,CD I/O-marks,infinity,356.877,

@@ -1,0 +1,250 @@
+package pm
+
+import (
+    "bytes"
+    "maps"
+
+    "golang.org/x/text/collate"
+    "golang.org/x/text/language"
+)
+
+// compareStrings translates the requested single-byte code page and country
+// before returning one of the OS/2 WCS values.
+func (m *Machine) compareStrings(p params) int {
+    if p[3] == 0 || p[4] == 0 || p[5] != 0 {
+        return m.pmFailure(pmerrInvalidStringParm)
+    }
+
+    cp := p[1]
+
+    if cp == 0 {
+        cp = 850
+    }
+
+    table := singleBytePages[cp]
+    locale := makeGuestLocale(countryLocales[p[2]])
+
+    if table == nil || countryLocales[p[2]] == "" {
+        return 0
+    }
+
+    left, right := m.text(p[3]), m.text(p[4])
+
+    if cp != 850 {
+        first, _ := singleBytePages[850].NewEncoder().Bytes([]byte(left))
+        second, _ := singleBytePages[850].NewEncoder().Bytes([]byte(right))
+        left, _ = table.NewDecoder().String(string(first))
+        right, _ = table.NewDecoder().String(string(second))
+    }
+
+    if m.windows.collation == nil || m.windows.country != locale.country {
+        tag := language.English
+
+        if locale.german {
+            tag = language.German
+        }
+
+        m.windows.collation = collate.New(tag)
+        m.windows.country = locale.country
+    }
+
+    switch m.windows.collation.CompareString(left, right) {
+        case -1:
+            return 2
+
+        case 1:
+            return 3
+    }
+
+    return 1
+}
+
+// loadMessage reads a length-prefixed RT_MESSAGE entry from the selected
+// executable or one of its prelinked guest DLLs. Malformed tables fail locally.
+func (m *Machine) loadMessage(p params) int {
+    if p[4] == 0 || int32(p[3]) <= 0 || m.Image == nil {
+        return 0
+    }
+
+    image := m.Image
+
+    if p[1] > 1 {
+        if p[1]-2 >= len(image.libraries) {
+            return 0
+        }
+
+        image = image.libraries[p[1]-2].image
+    }
+
+    data := image.Resource(rtMessage, p[2]/16+1)
+
+    if len(data) < 2 {
+        return 0
+    }
+
+    data = data[2:]
+
+    for index := 0; index <= p[2]%16; index++ {
+        if len(data) == 0 || int(data[0])+1 > len(data) {
+            return 0
+        }
+
+        size := int(data[0])
+
+        if index == p[2]%16 {
+            text := bytes.TrimRight(data[1:1+size], "\x00")
+
+            return m.putText(p[4], decode(text), p[3])
+        }
+
+        data = data[1+size:]
+    }
+
+    return 0
+}
+
+// systemColor resolves guest overrides without changing the host theme or
+// any other virtual desktop. Ordinary GPI colors retain their standard values.
+func (p *Presentation) systemColor(index int) int {
+    if rgb, found := p.windows.colors[index]; found {
+        return rgb
+    }
+
+    return pmColor(index)
+}
+
+// setSystemColors validates the entire indexed or consecutive RGB table
+// before announcing a change to the guest's top-level windows.
+func (m *Machine) setSystemColors(p params) int {
+    if p[0] != 1 || p[1]&^5 != 0 || p[4] > 82 || p[4] != 0 && p[5] == 0 ||
+        p[2] == 1 && p[4]%2 != 0 || p[2] != 1 && p[2] != 2 && p[4] != 0 {
+        return 0
+    }
+
+    colors := make(map[int]int)
+
+    if p[1]&1 == 0 {
+        maps.Copy(colors, m.windows.colors)
+    }
+
+    index := int(int32(p[3]))
+
+    for i := 0; i < p[4]; i++ {
+        if p[2] == 1 {
+            index = int(int32(m.word(p[5] + 4*i)))
+            i++
+        }
+
+        if index < -50 || index > -10 {
+            return 0
+        }
+
+        colors[index] = m.word(p[5]+4*i) & rgbMask
+        index++
+    }
+
+    m.windows.colors = colors
+
+    m.broadcast(params{1, 0x2b})
+
+    return 1
+}
+
+// presentationParameter stores local, binary presentation values. Font
+// strings also drive the text renderer. Removing a value restores inheritance.
+func (m *Machine) presentationParameter(api string, p params) int {
+    key := pair{p[0], p[1]}
+    values := m.windows.parameters
+
+    switch api {
+        case "WinQueryPresParam":
+            return m.queryParameter(p)
+
+        case "WinSetPresParam":
+            if p[2] == 0 || p[2] > 4096 || p[3] == 0 ||
+                len(values) >= 2048 && values[key] == nil {
+                return 0
+            }
+
+            data := m.read(p[3], p[2])
+
+            if bytes.Equal(values[key], data) {
+                return 1
+            }
+
+            if values == nil {
+                values = make(map[pair][]byte)
+                m.windows.parameters = values
+            }
+
+            values[key] = data
+
+            if p[1] == 15 {
+                m.setWindowFont(p[0], decode(bytes.TrimRight(data, "\x00")))
+            }
+
+        case "WinRemovePresParam":
+            _, font := m.fonts[pair{p[0], 0}]
+
+            if values[key] == nil && !(p[1] == 15 && font) {
+                return 0
+            }
+
+            delete(values, key)
+
+            if p[1] == 15 {
+                delete(m.fonts, pair{p[0], 0})
+            }
+    }
+
+    if m.procs[p[0]] != 0 && !m.destroying[p[0]] && len(m.queue) < 256 {
+        m.post(event{p[0], wmPresParamChanged, p[1], 0})
+    }
+
+    return 1
+}
+
+// queryParameter tries both requested IDs at each ancestor. QPF_NOINHERIT
+// restricts the search to one window. Color indices can be returned as RGB.
+func (m *Machine) queryParameter(p params) int {
+    for hwnd, depth := p[0], 0; hwnd != 0 && depth < 64; hwnd, depth = m.parents[hwnd], depth+1 {
+        for i, id := range p[1:3] {
+            data := m.windows.parameters[pair{hwnd, id}]
+
+            if data == nil || id == 0 {
+                continue
+            }
+
+            if p[3] != 0 {
+                m.words(p[3], id)
+            }
+
+            if p[4] == 0 || p[5] == 0 {
+                return len(data)
+            }
+
+            if len(data) == 4 && p[6]&(2<<i) != 0 {
+                rgb := m.systemColor(int(int32(le.Uint32(data))))
+                data = make([]byte, 4)
+
+                le.PutUint32(data, uint32(rgb))
+            }
+
+            count := min(len(data), p[4])
+
+            m.write(p[5], data[:count])
+
+            return count
+        }
+
+        if p[6]&1 != 0 {
+            break
+        }
+    }
+
+    if p[1] == 15 || p[2] == 15 {
+        return m.queryWindowFont(p)
+    }
+
+    return 0
+}

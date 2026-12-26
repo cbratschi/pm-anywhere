@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; script-src 'self' file: 'wasm-unsafe-eval'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data:; connect-src 'none'; worker-src blob:; frame-src 'self' about:; base-uri 'none'; form-action 'none'"
+        />
+        <title>PM Anywhere 1.0</title>
+        <link rel="icon" href="logo.svg" />
+        <link rel="stylesheet" href="desktop.css" />
+        <script src="offline-data.js"></script>
+    </head>
+    <body class="warp4">
+        <header id="center">
+            <button id="start" aria-expanded="false" aria-controls="programs">
+                <img src="logo.svg" alt="" />
+                Start
+            </button>
+            <button
+                id="switch"
+                aria-expanded="false"
+                aria-controls="windows"
+                aria-label="Window list"
+                title="Window list"
+            >
+                <i class="switchIcon"></i>
+            </button>
+            <div class="ridge"></div>
+            <div id="tasks"></div>
+            <div class="ridge"></div>
+            <select id="stylePicker" aria-label="Frame style">
+                <option value="warp4">OS/2 Warp 4</option>
+                <option value="warp3">OS/2 Warp 3</option>
+                <option value="candybarz">CandyBarZ</option>
+                <option value="ecs">eComStation</option>
+                <option value="native">Browser</option>
+            </select>
+            <select id="language" aria-label="Language">
+                <option value="en">English</option>
+                <option value="de">Deutsch</option>
+            </select>
+            <time id="clock"></time>
+        </header>
+        <main id="workspace">
+            <div id="shortcuts">
+                <section aria-labelledby="bratschiTitle">
+                    <h2 id="bratschiTitle">Christoph Bratschi</h2>
+                    <div id="bratschiShortcuts"></div>
+                </section>
+                <section aria-labelledby="otherTitle">
+                    <h2 id="otherTitle" data-de="Weitere Programme">Other applications</h2>
+                    <div id="otherShortcuts"></div>
+                </section>
+            </div>
+            <output id="notice" hidden></output>
+        </main>
+        <nav id="programs" class="menu" aria-label="Start" hidden>
+            <div class="brand">
+                <img src="logo.svg" alt="" />
+                PM Anywhere
+            </div>
+            <div id="entries"></div>
+            <hr id="appDivider" hidden />
+            <div id="otherApps"></div>
+            <button id="vpIDE" disabled>
+                <img src="vp.svg" alt="" />
+                <span data-de="VP IDE installieren…">Install VP IDE…</span>
+            </button>
+            <hr />
+            <button id="launch">
+                <i class="openIcon"></i>
+                <span data-de="Programm öffnen…">Open program…</span>
+            </button>
+            <button id="showDesktop">
+                <i class="switchIcon"></i>
+                <span data-de="Arbeitsoberfläche">Show desktop</span>
+            </button>
+        </nav>
+        <nav id="windows" class="menu" hidden>
+            <div class="brand" data-de="Fensterliste">Window list</div>
+            <div id="windowList"></div>
+        </nav>
+        <input
+            hidden
+            id="file"
+            type="file"
+            multiple
+            accept=".zip,.exe,.dll,.ttf,.otf,.ttc,.otc,.fnt"
+        />
+        <input id="vpArchive" type="file" accept=".zip" hidden />
+        <script src="transport.js"></script>
+        <script src="vp-launcher.js"></script>
+        <script src="desktop.js"></script>
+    </body>
+</html>

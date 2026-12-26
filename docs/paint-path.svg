@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1000" height="498" viewBox="0 0 1000 498" role="img" aria-labelledby="title description">
+    <title id="title">How dragging the sun repaints Afterglow</title>
+    <desc id="description">Read from top to bottom. The host delivers movement to the PM runtime, which sends
+        WM_MOUSEMOVE to the running executable. MoveSun updates the position and invalidates the window.
+        During WM_PAINT the executable calls WinFillRect repeatedly through PMWIN ordinal 743.
+        The runtime clips and draws each rectangle. The host presents the new scene.</desc>
+    <defs>
+        <linearGradient id="header" x2="0" y2="1">
+            <stop stop-color="#155db1"/>
+            <stop offset="1" stop-color="#0a1b67"/>
+        </linearGradient>
+    </defs>
+    <path fill="#f5f8fc" d="M0 0h1000v498H0z"/>
+    <g font-family="Segoe UI, Arial, sans-serif" fill="#112d56">
+        <path stroke="#a7bbd5" stroke-width="2" stroke-dasharray="6 5" d="M138 80v391m362-391v391m362-391v391"/>
+        <g fill="url(#header)">
+            <path d="M20 16h236v64H20z"/>
+            <path d="M382 16h236v64H382z"/>
+            <path d="M744 16h236v64H744z"/>
+        </g>
+        <g text-anchor="middle" fill="#fff" font-size="21" font-weight="bold">
+            <text x="138" y="43">Window</text>
+            <text x="500" y="43">PM Anywhere</text>
+            <text x="862" y="43">Afterglow</text>
+        </g>
+        <g text-anchor="middle" fill="#e0f1ff" font-size="17">
+            <text x="138" y="67">Desktop or browser</text>
+            <text x="500" y="67">Go runtime</text>
+            <text x="862" y="67">OS/2 executable</text>
+        </g>
+
+        <!-- Host coordinates become an OS/2 message. -->
+        <path fill="none" stroke="#007c77" stroke-width="3" d="M138 127h354m8 46h354"/>
+        <path fill="#007c77" d="M487 120l13 7-13 7zm362 46 13 7-13 7z"/>
+        <text x="319" y="115" text-anchor="middle" font-size="19">Drag with the left button</text>
+        <text x="681" y="161" text-anchor="middle" font-family="Consolas, monospace" font-size="19">WM_MOUSEMOVE</text>
+        <path fill="#e0f4f1" stroke="#80c4bd" d="M744 189h236v40H744z"/>
+        <text x="862" y="216" text-anchor="middle" font-size="18" fill="#055953">MoveSun updates SunX</text>
+
+        <!-- Application and runtime exchange calls in guest coordinates. -->
+        <path fill="none" stroke="#155db1" stroke-width="3" d="M862 267H509m-9 47h354m8 47H509"/>
+        <path fill="#155db1" d="M513 260l-13 7 13 7zm336 47 13 7-13 7zm-336 47-13 7 13 7z"/>
+        <g text-anchor="middle" font-family="Consolas, monospace" font-size="19">
+            <text x="681" y="255">WinInvalidateRect</text>
+            <text x="681" y="302">WM_PAINT</text>
+            <text x="681" y="349">WinFillRect (repeated)</text>
+        </g>
+        <g transform="translate(50 185)">
+            <path fill="#fff" stroke="#b0c6e2" stroke-width="2" d="M0 0h349v173H0z"/>
+            <path fill="#155db1" d="M0 0h5v173H0z"/>
+            <text x="24" y="36" font-size="19" font-weight="bold">Inside one drawing call</text>
+            <text x="24" y="69" font-size="18" font-family="Consolas, monospace" fill="#135b9d">PMWIN.743 → WinFillRect</text>
+            <g font-size="17">
+                <text x="24" y="103">The CPU reaches the import stub.</text>
+                <text x="24" y="127">Go reads the guest rectangle and</text>
+                <text x="24" y="151">clips it to the drawing area.</text>
+            </g>
+        </g>
+        <path fill="#e2edff" stroke="#a7bfdf" d="M365 377h270v40H365z"/>
+        <text x="500" y="404" text-anchor="middle" font-size="18">Draw into the guest surface</text>
+
+        <!-- Presenting the result is separate from an individual drawing call. -->
+        <path stroke="#007c77" stroke-width="3" d="M500 458H148"/>
+        <path fill="#007c77" d="M151 451l-13 7 13 7z"/>
+        <text x="319" y="446" text-anchor="middle" font-size="19">Display the updated scene</text>
+        <g fill="#007c77">
+            <circle cx="138" cy="127" r="5"/>
+            <circle cx="500" cy="173" r="5"/>
+            <circle cx="500" cy="458" r="5"/>
+        </g>
+        <g fill="#155db1">
+            <circle cx="862" cy="267" r="5"/>
+            <circle cx="500" cy="314" r="5"/>
+            <circle cx="862" cy="361" r="5"/>
+        </g>
+    </g>
+</svg>

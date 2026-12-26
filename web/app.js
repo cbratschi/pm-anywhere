@@ -1,0 +1,1773 @@
+'use strict';
+
+// One program can load this many guest DLLs from the same selection.
+const guestLibraryLimit = 32;
+
+const sessionMode = window.frameElement?.pmMode || location.hash;
+const ideFrame = sessionMode === '#vp' && parent !== window;
+const desktop = (sessionMode === '#desktop' && parent !== window) || ideFrame;
+
+let vpWindow;
+let lastCaption;
+let pendingStyle = false;
+let displaySize = '0x0';
+let alarmAudio;
+
+/**
+ * Plays a brief PM alarm when the browser has enabled audio for this frame.
+ * A suspended audio context stays silent. Volume and mute remain host settings.
+ * @param {number} type OS/2 alarm type requested by WinAlarm.
+ */
+function playAlarm(type) {
+    if (!window.AudioContext || document.hidden || !navigator.userActivation?.hasBeenActive) {
+        return;
+    }
+
+    try {
+        alarmAudio ??= new AudioContext();
+    } catch {
+        return;
+    }
+
+    if (alarmAudio.state !== 'running') {
+        return;
+    }
+
+    const now = alarmAudio.currentTime;
+    const oscillator = alarmAudio.createOscillator();
+    const volume = alarmAudio.createGain();
+
+    oscillator.frequency.value = [660, 880, 440][type] ?? 660;
+
+    volume.gain.setValueAtTime(0.04, now);
+    volume.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    oscillator.connect(volume).connect(alarmAudio.destination);
+    oscillator.start(now);
+    oscillator.stop(now + 0.12);
+}
+
+/**
+ * Sends a session event to its owning desktop frame.
+ * @param {string} type Desktop command.
+ * @param {object} [details] Command-specific data.
+ */
+function notifyDesktop(type, details = {}) {
+    if (desktop) {
+        pmPost(parent, { type, ...details });
+    }
+}
+
+/**
+ * Finds a session element by its ID.
+ */
+const el = (id) => document.getElementById(id);
+const touchKeyboard = new PMKeyboard(document.body, el(ideFrame ? 'vio' : 'filePane'));
+const frame = el('frame'),
+    client = el('client'),
+    bitmap = el('bitmap');
+const words = {
+    '~Save': '~Speichern',
+    'S~ave as...': 'Speichern ~unter...',
+    '~File': '~Datei',
+    '~New': '~Neu',
+    '~Open...': 'Ö~ffnen...',
+    '~Quit': '~Beenden',
+    '~Bitmap': '~Bitmap',
+    '~Stretch': '~Strecken',
+    '~Next': '~Weiter',
+    '~Previous': '~Zurück',
+    '~Help': '~Hilfe',
+    '~About': '~Info',
+};
+/**
+ * Chooses English or German text for the active language.
+ */
+const local = (en, de) => (el('language').value === 'de' ? de : en);
+/**
+ * Returns the menu caption for a toolbar command without its mnemonic marker.
+ */
+const label = (text) => {
+    const [name] = text.split(menuSeparator);
+
+    return (translateMenu ? words[name] : name).replace('~', '');
+};
+
+// Each suspended modal loop owns at most one focused editor in this session.
+const suspendedEditors = new Map();
+
+let hasDemo = false,
+    cpuModule,
+    session = 0;
+let guest,
+    menu,
+    currentSize = '',
+    graphical = false,
+    selectedCommand,
+    workerTimer,
+    drag,
+    running = false;
+let menuSignature = '',
+    resizeFrame = 0;
+
+/**
+ * Shows an application error without discarding the session.
+ */
+function message(title, body) {
+    el('subject').textContent = title;
+    el('body').textContent = body;
+
+    el('message').showModal();
+
+    if (desktop && !guest) {
+        el('message').onclose = () => notifyDesktop('close');
+    }
+}
+
+/**
+ * Copies an RGBA raster into the backing store of a canvas.
+ */
+function paint(canvas, pixels) {
+    canvas.width = pixels.width;
+    canvas.height = pixels.height;
+
+    canvas
+        .getContext('2d')
+        .putImageData(new ImageData(pixels.data, pixels.width, pixels.height), 0, 0);
+}
+
+/**
+ * Refreshes the active guest's status text.
+ */
+function status() {
+    const text = local(guest.notice, guest.noticeDE);
+
+    el('notice').textContent = text;
+    el('notice').hidden = !text;
+}
+
+// Release a failed CPU before offering another launch. Hide stale guest pixels
+// and menus so an error can never look like a successful but empty window.
+/**
+ * Releases the current guest and clears its presentation state.
+ */
+function endSession() {
+    suspendedEditors.clear();
+    notifyDesktop('close');
+    pointerTimer(null);
+    renderPopup(null);
+    dismiss(false);
+    clearTimeout(workerTimer);
+
+    pendingStyle = false;
+    running = false;
+    guest = null;
+
+    if (!desktop) {
+        pmAction('release');
+    }
+
+    frame.hidden = true;
+    el('restore').hidden = true;
+    el('empty').hidden = false;
+    el('empty').textContent = hasDemo
+        ? local('Open a program or choose a sample.', 'Programm öffnen oder Beispiel wählen.')
+        : local('Open an OS/2 EXE or ZIP.', 'OS/2-EXE oder ZIP öffnen.');
+    el('state').textContent = 'WebAssembly';
+}
+
+// A Wasm trap may leave the x86 engine unusable even for a new guest.
+// Replace its entire linear memory before accepting another program.
+/**
+ * Reports a runtime failure with the guest's last available diagnostics.
+ */
+async function failed(reason) {
+    const report = pmAction('explain', programName, String(reason), el('language').value);
+
+    if (desktop) {
+        notifyDesktop('error', { message: report });
+
+        return;
+    }
+
+    endSession();
+
+    el('launch').disabled = el('fileDemo').disabled = el('demo').disabled = true;
+
+    try {
+        globalThis.pmCPU = await createCPU();
+    } catch (error) {
+        message(
+            'PM Anywhere',
+            report + '\\n' + String(error) + '\\n' + local('Reload this page.', 'Seite neu laden.'),
+        );
+
+        return;
+    }
+
+    el('launch').disabled = el('fileDemo').disabled = el('demo').disabled = false;
+
+    message(
+        local('Application stopped', 'Programm angehalten'),
+        report + '\n\n' + el('empty').textContent,
+    );
+}
+
+/**
+ * Reconciles toolbar controls with the guest command state.
+ */
+function toolbar(first) {
+    const bar = el('toolbar');
+
+    if (first) {
+        bar.replaceChildren();
+        bar.classList.toggle('fileTools', !!guest.browser);
+
+        if (guest.browser) {
+            fileTools(bar);
+        }
+    }
+
+    const live = new Set(guest.buttons.map((b) => 'control' + b.handle));
+
+    for (const b of bar.querySelectorAll('button:not(#comboArrow)')) {
+        if (!live.has(b.id)) {
+            b.remove();
+        }
+    }
+
+    bar.style.height = guest.toolbarHeight + 'px';
+
+    const extent = Math.max(...guest.buttons.map((b) => b.x + b.width), 640);
+
+    if (guest.browser && !frame.classList.contains('full') && (first || extent > bar.clientWidth)) {
+        frame.style.width = Math.min(extent + 14, innerWidth) + 'px';
+    }
+
+    for (const tool of guest.buttons) {
+        let b = el('control' + tool.handle);
+
+        if (!b) {
+            b = button('', () => command(tool.id));
+            b.id = 'control' + tool.handle;
+
+            if (
+                guest.browser &&
+                (tool.id === fileCommands.back || tool.id === fileCommands.forward)
+            ) {
+                historyButton(b, tool);
+            }
+
+            b.classList.toggle('userButton', tool.ownerDraw);
+
+            if (!tool.icon) {
+                b.textContent = tool.label || String(tool.id);
+            }
+
+            bar.append(b);
+        }
+
+        if (tool.icon) {
+            const icon = b.querySelector('canvas') || document.createElement('canvas');
+
+            paint(icon, tool.icon);
+            b.replaceChildren(icon);
+        }
+
+        // Coordinates are relative to the lower-left corner of the PM toolbar.
+        Object.assign(b.style, {
+            left: tool.x + 'px',
+            bottom: tool.y + 'px',
+            width: tool.width + 'px',
+            height: tool.height + 'px',
+        });
+
+        if (tool.glyphs) {
+            b.replaceChildren(glyphCanvas(tool.glyphs, tool.label));
+        } else if (tool.label && b.textContent !== tool.label) {
+            b.textContent = tool.label;
+        }
+
+        const text = guest.menus
+            .flatMap((m) => m.children)
+            .find((item) => item.id === tool.id)?.label;
+
+        b.setAttribute(
+            'aria-label',
+            guest.browser ? tool.label || toolName(tool.id) : text ? label(text) : String(tool.id),
+        );
+
+        b.disabled = tool.disabled;
+    }
+}
+
+/**
+ * Fits a temporary guest display without resizing its suspended owner.
+ * Keep source pixels at their original size whenever the workspace permits.
+ */
+function fitWorkerDisplay() {
+    if (!desktop) {
+        return;
+    }
+
+    const width = guest.workerDisplay ? guest.rect[2] + frame.offsetWidth - client.clientWidth : 0;
+    const height = guest.workerDisplay
+        ? guest.rect[3] + frame.offsetHeight - client.clientHeight
+        : 0;
+    const size = width + 'x' + height;
+
+    if (displaySize !== size) {
+        displaySize = size;
+
+        notifyDesktop('display', { width, height });
+    }
+}
+
+// Retain the uploaded source. The browser compositor can scale it on the GPU
+// without another round trip through either Wasm module.
+/**
+ * Maps the guest bitmap into the current client after a paint or resize.
+ */
+function positionBitmap() {
+    const [x, y, w, h] = guest.rect;
+    const fit = guest.busy ? Math.min(1, client.clientWidth / w, client.clientHeight / h) : 1;
+    const scaleX = (fit * w) / bitmap.width;
+    const scaleY = (fit * h) / bitmap.height;
+
+    bitmap.style.transform = `translate(${x}px,${y}px) scale(${scaleX},${scaleY})`;
+}
+
+/**
+ * Applies the latest guest snapshot to the active frame.
+ * @param {boolean} first Whether to rebuild frame-dependent controls.
+ * @param {boolean} restoring Whether the desktop is restoring saved owner bounds.
+ */
+function render(first, restoring = false) {
+    drawTitle();
+
+    if (desktop && lastCaption !== guest.title) {
+        lastCaption = guest.title;
+
+        notifyDesktop('title', { title: guest.title || programName });
+    }
+
+    el('state').textContent = 'WebAssembly · ' + guest.calls + ' API calls';
+
+    if (guest.code < 0 && (guest.canvas || guest.rect || guest.browser)) {
+        graphical = true;
+    }
+
+    if (guest.code >= 0 && (!guest.output || (guest.code === 0 && graphical))) {
+        endSession();
+
+        return;
+    }
+
+    if ('icon' in guest) {
+        el('appIcon').hidden = !guest.icon;
+
+        if (guest.icon) {
+            paint(el('appIcon'), guest.icon);
+        }
+    }
+
+    if (first) {
+        drawCaption();
+    }
+
+    const fixed = !!guest.canvas?.dialog;
+    const screen = !!guest.fullScreen;
+    const verticalBar = !!guest.canvas?.scrollWidth;
+
+    if (
+        frame.classList.contains('fixedDialog') !== fixed ||
+        frame.classList.contains('guestScreen') !== screen ||
+        frame.classList.contains('verticalBar') !== verticalBar
+    ) {
+        notifyDesktop('bounds', { fixed, screen, verticalBar });
+    }
+
+    frame.classList.toggle('fixedDialog', fixed);
+    frame.classList.toggle('guestScreen', screen);
+    frame.classList.toggle('verticalBar', verticalBar);
+    frame.classList.toggle('hidePointer', !!guest.hidePointer);
+
+    menus();
+    toolbar(first);
+    renderClient(first && !restoring);
+    renderTool(guest.tool);
+
+    if (guest.context && guest.context.handle !== menu?.context) {
+        popup(el('filePane'), guest.context.items, guest.context);
+    }
+
+    if (guest.pixels) {
+        paint(bitmap, guest.pixels);
+    }
+
+    bitmap.hidden = !guest.rect;
+
+    fitWorkerDisplay();
+
+    if (guest.rect) {
+        positionBitmap();
+    }
+
+    el('console').hidden = !guest.output || !!guest.canvas || !!guest.rect || guest.busy;
+    el('console').textContent = guest.output;
+
+    status();
+
+    if (Number.isInteger(guest.alarm)) {
+        playAlarm(guest.alarm);
+
+        delete guest.alarm;
+    }
+
+    for (const d of guest.dialogs) {
+        message(d.title, d.text);
+    }
+}
+
+// The first window owns the Go and CPU modules. Other PM frames select
+// their window tree synchronously in that same process for each operation.
+/**
+ * Connects this frame to the shared engine for a guest process.
+ */
+function connectEngine(engine) {
+    if (!engine.invoke) {
+        const invoke = globalThis.pmAction;
+
+        /**
+         * Selects the requested guest frame before forwarding an engine call.
+         */
+        engine.invoke = (id, args) => {
+            if (id && !['chrome', 'caption'].includes(args[0])) {
+                const state = invoke('activateFrame', id);
+
+                if (state === 'blocked') {
+                    return { unchanged: true };
+                }
+
+                if (!state) {
+                    return { closed: true };
+                }
+            }
+
+            const localArgs = args instanceof Array ? args : structuredClone(args);
+
+            return invoke(...localArgs);
+        };
+    }
+
+    globalThis.pmAction = (...args) => engine.invoke(frameElement.handle, args);
+}
+
+/**
+ * Routes a guest window change to its desktop frame.
+ */
+function reconcileFrame(result) {
+    if (result.closed) {
+        endSession();
+
+        return null;
+    }
+
+    const id = frameElement.handle;
+
+    // Initialization can yield while a temporary frame owns the CPU.
+    if (!id && result.busy) {
+        return result;
+    }
+
+    if (!id || id === result.frameID) {
+        frameElement.handle = result.frameID;
+
+        return result;
+    }
+
+    // A changed handle means either WinCreateStdWindow or WM_DESTROY.
+    const restored = pmAction('snapshot');
+
+    if (restored.closed) {
+        endSession();
+
+        return null;
+    }
+
+    notifyDesktop('frame', { handle: result.frameID });
+
+    return restored;
+}
+
+// freezeOwner retains the last PM frame while its input queue is suspended.
+// A shadow root isolates the inactive controls from the live dialog IDs.
+/**
+ * Keeps a noninteractive copy of the owner visible behind a modal dialog.
+ */
+function freezeOwner() {
+    const host = parent.document.createElement('div');
+    const shadow = host.attachShadow({ mode: 'open' });
+    const sheet = document.querySelector('link[rel="stylesheet"]').cloneNode();
+    const copy = frame.cloneNode(true);
+    const originals = frame.querySelectorAll('canvas');
+
+    sheet.href = new URL(sheet.getAttribute('href'), document.baseURI).href;
+    host.className = frameElement.parentElement.className + ' ownerView';
+    host.style.cssText = frameElement.parentElement.style.cssText;
+    host.inert = true;
+    copy.style.width = '100%';
+    copy.style.height = '100%';
+    copy.style.inset = '0';
+    copy.style.resize = 'none';
+    copy.querySelector('#title').style.background = '#747474';
+
+    for (const [i, canvas] of copy.querySelectorAll('canvas').entries()) {
+        if (canvas.width && canvas.height) {
+            canvas.getContext('2d').drawImage(originals[i], 0, 0);
+        }
+    }
+
+    const selects = frame.querySelectorAll('select');
+
+    for (const [i, select] of copy.querySelectorAll('select').entries()) {
+        select.selectedIndex = selects[i].selectedIndex;
+    }
+
+    shadow.append(sheet, copy);
+
+    return host;
+}
+
+/**
+ * Captures the immediate owner before a nested PM loop replaces its client.
+ * Desktop messages arrive asynchronously, so each depth keeps its own image.
+ * @param {number} depth Number of active modal loops in this task.
+ * @param {object|null} editor Uncommitted state of a focused guest field.
+ */
+function suspendOwner(depth, editor) {
+    if (!desktop || frame.hidden) {
+        return;
+    }
+
+    const owner = pmAction('ownerSnapshot');
+
+    if (owner && typeof owner !== 'string') {
+        guest = owner;
+
+        render(false);
+    }
+
+    if (guest) {
+        restoreEditor(editor, false);
+        frameElement.ownerViews.set(depth, freezeOwner());
+    }
+}
+
+/**
+ * Repaints the disabled owner's bitmap without replacing the live dialog.
+ * @param {object} result Guest view containing a new background image.
+ */
+function updatePreview(result) {
+    const view = frameElement.ownerViews.get(result.modalDepth);
+    const canvas = view?.shadowRoot.getElementById('bitmap');
+
+    if (!canvas) {
+        return;
+    }
+
+    const [x, y, width, height] = result.previewRect;
+    const scaleX = width / result.preview.width;
+    const scaleY = height / result.preview.height;
+
+    paint(canvas, result.preview);
+
+    canvas.hidden = false;
+    canvas.style.transform = `translate(${x}px,${y}px) scale(${scaleX},${scaleY})`;
+}
+
+// A message yields to rendering and input without accumulating the nested
+// timer delay on each CPU slice. Ignore outstanding work from a closed session.
+const jobs = new MessageChannel();
+
+jobs.port1.onmessage = (event) => {
+    if (event.data === session && running && guest?.busy) {
+        send('resume');
+    }
+};
+
+/**
+ * Wakes the next sleeping guest worker without locking normal input.
+ * A stale timer must never run a different program or a paused job.
+ */
+function wakeWorker(current) {
+    if (session === current && running && !guest?.busy && !guest?.fileRequest) {
+        send('workerWake');
+    }
+}
+
+/**
+ * Dispatches an input or command to the current guest session.
+ */
+function send(...args) {
+    if (guest?.fileRequest && !['fileReply', 'quit', 'load'].includes(args[0])) {
+        return;
+    }
+
+    if (guest?.busy && !['resume', 'quit', 'load'].includes(args[0])) {
+        //a suspended guest can retain a release without reentering its CPU
+        if (args[0] !== 'drag' || !args[3]) {
+            return;
+        }
+    }
+
+    let result;
+
+    try {
+        result = pmAction(...args);
+    } catch (err) {
+        return failed(err);
+    }
+
+    if (typeof result === 'string') {
+        return failed(result);
+    }
+
+    if (result.busy) {
+        const current = session;
+
+        if (result.delay > 0) {
+            setTimeout(() => jobs.port2.postMessage(current), result.delay);
+        } else {
+            jobs.port2.postMessage(current);
+        }
+    }
+
+    if (result.starting) {
+        const first = !guest?.starting;
+
+        guest = result;
+        running = true;
+
+        if (first) {
+            drawCaption();
+        }
+
+        return;
+    }
+
+    if (result.unchanged) {
+        if (result.imageCursor !== undefined && guest?.canvas) {
+            guest.canvas.imageCursor = result.imageCursor;
+            guest.hidePointer = result.hidePointer;
+
+            frame.classList.toggle('hidePointer', guest.hidePointer);
+            updateImageCursor();
+        }
+
+        return;
+    }
+
+    if (result.warning) {
+        return message('PM Anywhere', result.warning);
+    }
+
+    if (desktop && result.newSession) {
+        notifyDesktop('newSession', { start: result.newSession });
+
+        delete result.newSession;
+    }
+
+    if (desktop && (result.closed || result.frameID)) {
+        result = reconcileFrame(result);
+
+        if (!result) {
+            return;
+        }
+    }
+
+    const opened = guest?.starting && args[0] === 'resume';
+    const previousDepth = guest?.modalDepth || 0;
+    const depth = result.modalDepth || 0;
+    const transition =
+        previousDepth !== depth ||
+        guest?.dialogID !== result.dialogID ||
+        guest?.frameID !== result.frameID;
+
+    if (transition) {
+        touchKeyboard.toggle(false);
+
+        currentSize = '';
+
+        if (depth > previousDepth) {
+            const editor = suspendEditor();
+
+            if (editor) {
+                suspendedEditors.set(previousDepth, editor);
+            }
+
+            suspendOwner(depth, editor);
+        }
+
+        if (depth !== previousDepth) {
+            notifyDesktop('modal', { depth });
+        }
+    } else if (desktop && result.preview) {
+        updatePreview(result);
+    }
+
+    guest = result;
+    running = result.code < 0;
+
+    clearTimeout(workerTimer);
+
+    if (running && guest.workerDelay > 0) {
+        workerTimer = setTimeout(wakeWorker, guest.workerDelay, session);
+    }
+
+    if (guest.fileRequest) {
+        return showFilePicker(guest.fileRequest === 'save');
+    }
+
+    try {
+        if (args[0] === 'popupMove' && guest.browser?.popup) {
+            renderPopup(guest.browser.popup);
+        } else if (args[0] === 'move') {
+            renderFileBrowser();
+        } else {
+            render(
+                opened ||
+                    transition ||
+                    ['load', 'loadSession', 'snapshot', 'theme'].includes(args[0]),
+                desktop && (depth < previousDepth || (args[0] === 'theme' && !transition)),
+            );
+
+            if (depth < previousDepth) {
+                const editor = suspendedEditors.get(depth);
+
+                for (let level = depth; level < previousDepth; level++) {
+                    suspendedEditors.delete(level);
+                }
+
+                restoreEditor(editor, true);
+            }
+        }
+
+        if (args[0] === 'theme') {
+            restyleOwners(el('stylePicker').value);
+        }
+
+        if (opened) {
+            finishLoad();
+        } else if (pendingStyle && !guest?.busy && !guest?.fileRequest) {
+            applyWindowStyle();
+        }
+    } catch (err) {
+        return failed(err);
+    }
+}
+
+/**
+ * Starts an LX executable with private copies of its input files.
+ */
+function load(name, data, member = '', ...input) {
+    return loadImage('load', name, data, member, input);
+}
+
+/**
+ * Presents the first frame for an explicit load or an independent session.
+ * A session receives the copied files without opening the first one.
+ * @param {'load'|'loadSession'} action Runtime load operation.
+ * @param {string} name Selected image or archive.
+ * @param {Uint8Array} data Authorized executable or archive bytes.
+ * @param {string} member Optional archive entry.
+ * @param {Array<string|Uint8Array>} input Alternating guest names and contents.
+ * @returns {unknown} Result of the initial guest command.
+ */
+function loadImage(action, name, data, member, input) {
+    suspendedEditors.clear();
+    dismiss();
+
+    el('restore').hidden = true;
+    el('empty').hidden = true;
+    frame.hidden = false;
+    currentSize = '';
+    graphical = false;
+
+    session++;
+
+    programName = member || name;
+
+    const pending = send(action, name, data, member, ...input);
+
+    if (!guest?.starting) {
+        finishLoad();
+    }
+
+    return pending;
+}
+
+/**
+ * Applies the selected theme and client size when the first complete frame arrives.
+ */
+function finishLoad() {
+    if (running && (el('stylePicker').value !== 'warp4' || el('language').value === 'de')) {
+        send('theme', el('stylePicker').value, el('language').value);
+    }
+
+    //finish the initial layout before accepting the first menu or image command
+    if (resizeFrame) {
+        cancelAnimationFrame(resizeFrame);
+    }
+
+    applyClientSize();
+}
+
+// Asset names are fixed by the launcher. Private programs use the loopback server.
+// Selected programs and imported documents never become fetch arguments.
+/**
+ * Fetches a binary resource and reports HTTP failures with the requested path.
+ */
+async function asset(path, options) {
+    const response = await pmRead(path, options);
+
+    if (!response.ok) {
+        throw new Error(path + ' (HTTP ' + response.status + ')');
+    }
+
+    return new Uint8Array(await response.arrayBuffer());
+}
+
+/**
+ * Starts Bitmap Viewer with the example bitmaps.
+ */
+async function demo() {
+    el('demo').disabled = true;
+
+    try {
+        const [program, spiral, julia] = await Promise.all(
+            ['bitmap.zip', 'spiral.bmp', 'julia.bmp'].map((file) =>
+                asset('demos/bitmap-viewer/' + file),
+            ),
+        );
+
+        await load('bitmap.zip', program, '', 'GALLERY.BMP', spiral, julia);
+    } catch (err) {
+        message('Bitmap Viewer', String(err));
+    } finally {
+        el('demo').disabled = false;
+    }
+}
+
+/**
+ * Coalesces client area changes before notifying the guest.
+ */
+function scheduleSize() {
+    if (resizeFrame) {
+        return;
+    }
+
+    resizeFrame = requestAnimationFrame(applyClientSize);
+}
+
+/**
+ * Sends the current bounds on first display and after pending layout changes.
+ */
+function applyClientSize() {
+    resizeFrame = 0;
+
+    const w = client.clientWidth,
+        h = client.clientHeight;
+    const size = w + 'x' + h + '@' + devicePixelRatio;
+
+    if (!running || !w || !h) {
+        return;
+    }
+
+    if (guest?.busy) {
+        if (guest.rect) {
+            positionBitmap();
+        }
+
+        return;
+    }
+
+    if (size === currentSize) {
+        return;
+    }
+
+    const scaleChanged = currentSize && !currentSize.endsWith('@' + devicePixelRatio);
+
+    currentSize = size;
+
+    // A fixed PM dialog owns its size. Echoing an owner restore as a
+    // resize would destroy the editor immediately after it regained focus.
+    if (guest?.canvas?.dialog && !scaleChanged) {
+        return;
+    }
+
+    send('resize', w, h);
+}
+
+/**
+ * Dispatches menu actions by their original command IDs.
+ */
+function command(id) {
+    if (!running) {
+        return;
+    }
+
+    if ((guest.canvas && id === pmFileSaveAs) || id === pmFileOpen || id === 'export') {
+        selectedCommand = id;
+
+        return showFilePicker(id === pmFileSaveAs);
+    }
+
+    send(desktop ? 'desktopCommand' : 'command', id);
+}
+
+/**
+ * Opens the virtual drive picker for a pending WinFileDlg or a host operation.
+ * @param {boolean} save Whether to accept a new file name.
+ */
+function showFilePicker(save) {
+    if (save) {
+        el('newName').value = '';
+        el('saveName').returnValue = 'cancel';
+
+        el('saveName').showModal();
+
+        return;
+    }
+
+    // Selection is restricted to session files. Export never triggers a guest command.
+    const exporting = !guest.fileRequest && selectedCommand === 'export';
+
+    el('import').accept = guest.canvas ? '' : '.bmp,.bma,.ico';
+
+    for (const b of el('picker').querySelectorAll('button')) {
+        b.hidden =
+            b.value === 'export'
+                ? !exporting
+                : (exporting && b.value !== 'cancel') ||
+                  (!!guest.fileRequest && b.value === 'import');
+    }
+
+    el('files').replaceChildren(...guest.files.map((name) => new Option(name, name)));
+
+    el('files').selectedIndex = 0;
+    el('picker').returnValue = 'cancel';
+
+    el('picker').showModal();
+}
+
+/**
+ * Reads a selected file subject to the guest file size limit.
+ */
+async function readFile(file) {
+    if (file.size > guestFileBytes) {
+        throw new Error('Maximum file size: 16 MiB');
+    }
+
+    return new Uint8Array(await file.arrayBuffer());
+}
+
+// Use a non-blocking PM-style list for archives with more than one EXE.
+/**
+ * Prompts for an executable when an archive has several candidates.
+ */
+function chooseMember(name, members) {
+    const dialog = el('programs'),
+        list = el('members');
+
+    if (dialog.open) {
+        return '';
+    }
+
+    const preferred = name.replace(/\.zip$/i, '.exe').toUpperCase();
+
+    list.replaceChildren(...members.map((path) => new Option(path, path)));
+
+    list.selectedIndex = Math.max(
+        0,
+        members.findIndex((path) => path.toUpperCase() === preferred),
+    );
+    dialog.returnValue = 'cancel';
+    list.ondblclick = () => dialog.close('open');
+
+    return new Promise((resolve) => {
+        dialog.onclose = () => resolve(dialog.returnValue === 'open' ? list.value : '');
+
+        dialog.showModal();
+    });
+}
+
+/**
+ * Opens a guest program or supplies document data to the active program.
+ * @param {File} file Program, archive or document.
+ * @param {boolean} [asInput=false] Supply a document to the running guest.
+ * @param {File[]} [libraries=[]] Additional modules selected alongside the program.
+ */
+async function openFile(file, asInput = false, libraries = []) {
+    if (!file || el('launch').disabled) {
+        return;
+    }
+
+    try {
+        const data = await readFile(file);
+
+        if (!running && !asInput && /\.(ttf|otf|ttc|otc|fnt)$/i.test(file.name)) {
+            const result = pmAction('font', data);
+
+            if (typeof result === 'string') {
+                return message('PM Anywhere', result);
+            }
+
+            paintedTitle = undefined;
+            el('empty').textContent = local('Font', 'Schriftart') + ' · ' + result.source;
+
+            console.info('PM screen font', result.source);
+
+            return;
+        }
+
+        if (running && guest.browser && (asInput || !/\.(zip|exe)$/i.test(file.name))) {
+            const result = pmAction('import', file.name, data);
+
+            if (typeof result === 'string') {
+                return message('PM Anywhere', result);
+            }
+
+            if (guest.browser.address.toUpperCase() === 'C:\\') {
+                send('command', fileCommands.reload);
+            } else {
+                send('address', 'C:\\');
+            }
+
+            return;
+        }
+
+        if (
+            asInput ||
+            /\.bmp$/i.test(file.name) ||
+            (running && guest.canvas && !guest.canvas.dialog && !/\.(zip|exe)$/i.test(file.name))
+        ) {
+            if (!running) {
+                return message('PM Anywhere', 'Open Bitmap Viewer first.');
+            }
+
+            const result = pmAction('import', file.name, data);
+
+            if (typeof result === 'string') {
+                return message('PM Anywhere', result);
+            }
+
+            send('command', pmFileOpen, result.path);
+
+            return;
+        }
+
+        let member = '';
+
+        if (/\.zip$/i.test(file.name)) {
+            const members = pmAction('members', data);
+
+            if (typeof members === 'string' || !members.length) {
+                return message(
+                    file.name,
+                    pmAction(
+                        'explain',
+                        file.name,
+                        typeof members === 'string' ? members : 'missing or oversized EXE',
+                        el('language').value,
+                    ),
+                );
+            }
+
+            if (members.length > 1) {
+                member = await chooseMember(file.name, members);
+
+                if (!member) {
+                    return notifyDesktop('close');
+                }
+            }
+        }
+
+        const modules = [];
+
+        let size = 0;
+
+        for (const library of libraries) {
+            size += library.size;
+
+            if (size > guestFileBytes || libraries.length > guestLibraryLimit) {
+                throw Error('Application DLLs exceed the 16 MiB or 32 module limit.');
+            }
+
+            modules.push(library.name, new Uint8Array(await library.arrayBuffer()));
+        }
+
+        load(file.name, data, member, ...modules);
+    } catch (error) {
+        message('PM Anywhere', String(error));
+    }
+}
+
+/**
+ * Requests an orderly close through the guest's message loop.
+ */
+function quit() {
+    if (vpWindow) {
+        return vpWindow.close();
+    }
+
+    //WinProcessDlg may reuse the owner frame while its main window is suspended
+    const resume = running && (guest.modal || guest.previousFrame);
+
+    if (running) {
+        send('quit');
+    }
+
+    if (!resume && guest) {
+        endSession();
+    }
+}
+
+/**
+ * Checks whether the active guest frame permits maximizing or restoring.
+ */
+function canZoom() {
+    return !guest?.canvas?.dialog && !guest?.fullScreen;
+}
+
+/**
+ * Toggles between the saved frame bounds and the available desktop area.
+ */
+function zoom() {
+    if (!canZoom()) {
+        return;
+    }
+
+    drag = null;
+
+    frame.classList.toggle('full');
+    notifyDesktop('maximize', { full: frame.classList.contains('full') });
+    drawCaption();
+}
+
+el('title').ondblclick = zoom;
+el('title').onpointerdown = (e) => {
+    if (e.button !== 0 || frame.classList.contains('full')) {
+        return;
+    }
+
+    drag = desktop
+        ? [e.screenX, e.screenY]
+        : [e.clientX - frame.offsetLeft, e.clientY - frame.offsetTop];
+
+    e.target.setPointerCapture(e.pointerId);
+};
+/**
+ * Tracks a captured title bar drag across the desktop.
+ */
+el('title').onpointermove = (e) => {
+    if (!drag) {
+        return;
+    }
+
+    if (desktop) {
+        notifyDesktop('move', { dx: e.screenX - drag[0], dy: e.screenY - drag[1] });
+
+        drag = [e.screenX, e.screenY];
+
+        return;
+    }
+
+    frame.style.left =
+        Math.max(
+            0,
+            Math.min(el('workspace').clientWidth - frame.offsetWidth, e.clientX - drag[0]),
+        ) + 'px';
+    frame.style.top =
+        Math.max(0, Math.min(el('workspace').clientHeight - 30, e.clientY - drag[1])) + 'px';
+};
+el('title').onlostpointercapture = () => (drag = null);
+el('maximize').onclick = zoom;
+el('minimize').onclick = () => {
+    if (desktop) {
+        return notifyDesktop('minimize');
+    }
+
+    frame.hidden = true;
+    el('restore').hidden = false;
+    el('restore').textContent = guest.title || 'PM Anywhere';
+};
+el('restore').onclick = () => {
+    el('restore').hidden = true;
+    frame.hidden = false;
+};
+el('closeApp').onclick = quit;
+// The popup opens below the icon and leaves it available for a double-click.
+el('system').onclick = () => (menu?.anchor === el('system') ? dismiss() : systemMenu());
+el('system').ondblclick = quit;
+/**
+ * Applies session translations while preserving guest strings.
+ */
+el('language').onchange = () => {
+    document.documentElement.lang = el('language').value;
+
+    touchKeyboard.render();
+
+    for (const n of document.querySelectorAll('[data-de]')) {
+        if (!n.dataset.en) {
+            n.dataset.en = n.textContent;
+        }
+
+        n.textContent = local(n.dataset.en, n.dataset.de);
+    }
+
+    if (vpWindow || guest?.starting) {
+        drawCaption();
+
+        return;
+    }
+
+    if (guest) {
+        if (running) {
+            send('theme', el('stylePicker').value, el('language').value);
+        }
+
+        menus();
+        toolbar(false);
+        drawCaption();
+        status();
+        renderClient(false);
+    }
+};
+
+/**
+ * Updates this frame while retaining its bounds, draft field and selection.
+ * A busy guest receives the latest choice when it yields to the host.
+ */
+function applyWindowStyle() {
+    const style = el('stylePicker').value;
+
+    dismiss();
+
+    frame.classList.remove('warp3', 'warp4', 'ecs', 'native', 'candybarz');
+    frame.classList.add(style);
+
+    if (!guest) {
+        return;
+    }
+
+    drawCaption();
+
+    pendingStyle = running && !!(guest.busy || guest.fileRequest);
+
+    if (running && !pendingStyle) {
+        const draft = suspendEditor();
+
+        send('theme', style, el('language').value);
+        restoreEditor(draft, true);
+    }
+}
+
+/** Propagates a local choice without echoing incoming desktop preferences. */
+function chooseWindowStyle() {
+    applyWindowStyle();
+    notifyDesktop('applicationStyle', { style: el('stylePicker').value });
+}
+
+el('stylePicker').onchange = chooseWindowStyle;
+
+el('saveName').onclose = finishSave;
+
+/**
+ * Returns the sandbox path to a pending guest dialog or starts a save command.
+ */
+function finishSave() {
+    if (guest?.fileRequest === 'save') {
+        const path = el('saveName').returnValue === 'save' ? 'C:\\' + el('newName').value : '';
+
+        return send('fileReply', path);
+    }
+
+    if (el('saveName').returnValue === 'save' && running) {
+        send('command', pmFileSaveAs, 'C:\\' + el('newName').value);
+    }
+}
+
+el('picker').onclose = finishFilePicker;
+
+/**
+ * Resumes a guest file request or applies the selected desktop file action.
+ */
+function finishFilePicker() {
+    if (guest?.fileRequest === 'open') {
+        const path = el('picker').returnValue === 'open' ? el('files').value : '';
+
+        return send('fileReply', path);
+    }
+
+    if (el('picker').returnValue === 'export' && el('files').value) {
+        return downloadCopy(el('files').value);
+    }
+
+    if (el('picker').returnValue === 'import') {
+        el('import').click();
+    }
+
+    if (el('picker').returnValue === 'open' && el('files').value) {
+        send('command', selectedCommand, el('files').value);
+    }
+}
+
+el('files').ondblclick = acceptFileChoice;
+
+/**
+ * Accepts the highlighted file with the action that opened the picker.
+ */
+function acceptFileChoice() {
+    const exporting = !guest?.fileRequest && selectedCommand === 'export';
+
+    el('picker').close(exporting ? 'export' : 'open');
+}
+
+// The press that dismisses a menu belongs to the menu, even over a bitmap.
+let menuPointer;
+
+/**
+ * Closes an outside menu before a guest control can capture the same press.
+ * @param {PointerEvent} event Initial contact in this document.
+ */
+function dismissOutsideMenu(event) {
+    menuPointer = undefined;
+
+    if (
+        !menu ||
+        menu.layers.some((layer) => layer.contains(event.target)) ||
+        (!menu.context && menu.anchor.contains(event.target))
+    ) {
+        return;
+    }
+
+    if (event.button === 0 && el('filePane').contains(event.target)) {
+        menuPointer = event.pointerId;
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }
+
+    dismiss();
+}
+
+/**
+ * Consumes the matching release and browser-generated click. A new pointer
+ * press always clears this state, including after capture loss.
+ * @param {PointerEvent|MouseEvent} event End of the dismissal gesture.
+ */
+function finishMenuPointer(event) {
+    if (menuPointer === undefined) {
+        return;
+    }
+
+    if (event.type === 'click') {
+        if (!event.detail || !el('filePane').contains(event.target)) {
+            return;
+        }
+
+        menuPointer = undefined;
+    } else if (event.pointerId !== menuPointer) {
+        return;
+    } else if (event.type === 'pointercancel') {
+        menuPointer = undefined;
+
+        return;
+    }
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+}
+
+document.addEventListener('pointerdown', dismissOutsideMenu, true);
+document.addEventListener('pointerup', finishMenuPointer, true);
+document.addEventListener('pointercancel', finishMenuPointer, true);
+document.addEventListener('click', finishMenuPointer, true);
+
+/**
+ * Routes keyboard input to desktop shortcuts, menus or the active guest.
+ */
+document.addEventListener('keydown', (e) => {
+    if (desktop && e.ctrlKey && e.key === 'Escape') {
+        e.preventDefault();
+        notifyDesktop('switch');
+
+        return;
+    }
+
+    if (vpWindow && !menu && !document.querySelector('dialog[open]')) {
+        vpWindow.key(e);
+
+        return;
+    }
+
+    menuKey(e);
+
+    if (e.ctrlKey && e.shiftKey && ['KeyL', 'KeyT'].includes(e.code)) {
+        e.preventDefault();
+
+        const select = el(e.code === 'KeyL' ? 'language' : 'stylePicker');
+
+        select.selectedIndex = (select.selectedIndex + 1) % select.length;
+
+        select.onchange();
+
+        return;
+    }
+
+    clientKey(e);
+});
+window.addEventListener('resize', () => {
+    if (guest) {
+        drawCaption();
+    }
+});
+
+el('caption').oncontextmenu = (e) => {
+    e.preventDefault();
+    systemMenu();
+};
+
+window.addEventListener('resize', scheduleSize);
+new ResizeObserver(scheduleSize).observe(client);
+
+// Each session owns its linear memory, including after a fault and restart.
+/**
+ * Instantiates the x86 engine for a single guest.
+ */
+function createCPU() {
+    return MUnicorn({
+        instantiateWasm(imports, receive) {
+            receive(new WebAssembly.Instance(cpuModule, imports), cpuModule);
+        },
+    });
+}
+
+// Initialize both Wasm modules locally. Never send selected files to a server.
+/**
+ * Initializes the CPU and Go runtime for the selected launch mode.
+ */
+async function boot() {
+    if (location.protocol === 'file:') {
+        throw new Error('Start PMAnywhereWeb.exe or serve the web directory over HTTP.');
+    }
+
+    if (desktop && frameElement.engine?.invoke) {
+        connectEngine(frameElement.engine);
+        bindSession({});
+
+        return;
+    }
+
+    const compile =
+        (desktop && frameElement.compiledModule) ||
+        (async (path) => WebAssembly.compile(await asset(path)));
+    const [runtime, manifest, engine] = await Promise.all([
+        compile('vendor/pm.wasm'),
+        pmRead('demos/index.json'),
+        compile('vendor/cpu.wasm'),
+    ]);
+
+    cpuModule = engine;
+
+    if (!manifest.ok) {
+        throw new Error('Missing web demo manifest. Rebuild the browser files.');
+    }
+
+    const demos = await manifest.json();
+
+    hasDemo = demos.bitmapViewer;
+
+    if (!ideFrame) {
+        globalThis.pmCPU = await createCPU();
+        globalThis.pmEmulate = (handle, start, end, timeout, count) =>
+            pmCPU._uc_emu_start(handle, BigInt(start), BigInt(end), BigInt(timeout), count);
+    }
+
+    const go = new Go();
+    const instance = await WebAssembly.instantiate(runtime, go.importObject);
+
+    go.run(instance);
+
+    // Only the local launcher advertises a user-installed font. Ordinary
+    // static hosts always use Workplace Sans inside the Go module.
+    if (manifest.headers.get('X-PM-Fonts') === '1') {
+        try {
+            const response = await pmRead('local/fonts', {
+                mode: 'same-origin',
+                cache: 'no-store',
+                headers: { 'X-PM-Font': '1' },
+            });
+
+            if (!response.ok) {
+                throw new Error('Unable to read the local screen font');
+            }
+
+            const result = pmAction('font', new Uint8Array(await response.arrayBuffer()));
+
+            if (typeof result === 'string') {
+                throw new Error(result);
+            }
+        } catch (error) {
+            console.warn('Using bundled Workplace Sans', error);
+        }
+    }
+
+    console.info('PM screen font', pmAction('font').source);
+
+    if (desktop && frameElement.engine) {
+        connectEngine(frameElement.engine);
+    }
+
+    bindSession(demos);
+}
+
+/**
+ * Binds the session controls to the available demo programs.
+ */
+function bindSession(demos) {
+    el('launch').onclick = () => el('file').click();
+
+    for (const id of ['file', 'import']) {
+        el(id).onchange = (e) => {
+            openFile(e.target.files[0], id === 'import');
+
+            e.target.value = '';
+        };
+    }
+
+    window.ondragover = (e) => e.preventDefault();
+    window.ondrop = (e) => {
+        e.preventDefault();
+
+        if (desktop) {
+            notifyDesktop('drop', { files: [...e.dataTransfer.files] });
+        } else {
+            openFile(e.dataTransfer.files[0]);
+        }
+    };
+    el('demo').hidden = !hasDemo;
+    el('demo').onclick = demo;
+
+    bindFileBrowser();
+    bindTouchClient(touchKeyboard);
+
+    if (ideFrame) {
+        touchKeyboard.bindTerminal();
+    }
+
+    el('fileDemo').hidden = !demos.fileBrowser;
+    el('fileDemo').onclick = fileDemo;
+
+    if (desktop) {
+        document.body.classList.add('desktop');
+        window.addEventListener('message', onDesktopMessage);
+        document.addEventListener('pointerdown', () => notifyDesktop('activate'), true);
+        notifyDesktop('ready');
+    } else if (sessionMode === '#preview' && parent !== window) {
+        document.body.classList.add('preview');
+
+        el('empty').textContent = '';
+
+        /**
+         * Accepts preview commands from the same-origin playground.
+         */
+        window.addEventListener('message', (event) => {
+            if (event.source !== parent || event.origin !== window.origin) {
+                return;
+            }
+
+            const data = event.data;
+
+            if (data?.type === 'run' && data.exe instanceof Uint8Array) {
+                if (guest) {
+                    endSession();
+                }
+
+                load('MAIN.EXE', data.exe);
+            }
+
+            if (data?.type === 'theme') {
+                el('stylePicker').value = data.theme;
+
+                el('stylePicker').dispatchEvent(new Event('change'));
+            }
+
+            if (data?.type === 'language') {
+                el('language').value = data.language;
+
+                el('language').dispatchEvent(new Event('change'));
+            }
+        });
+        pmPost(parent, { type: 'ready' });
+    } else if (demos.fileBrowser && location.hash === '#file-browser') {
+        fileDemo();
+    } else if (hasDemo) {
+        demo();
+    } else {
+        el('empty').textContent = 'Open an OS/2 EXE or ZIP';
+    }
+}
+
+// The launcher transfers files by structured clone. Only fixed local sample
+// paths are fetched, and a second request cannot replace a live session.
+/**
+ * Loads a desktop request with its local guest files, including private help
+ * libraries when the user has installed the corresponding application.
+ */
+async function startProgram(data) {
+    if (ideFrame && data.key === 'vpIDE') {
+        vpWindow = new VPWindow();
+
+        return vpWindow.start(data.kit);
+    }
+
+    if (frameElement.handle) {
+        session++;
+
+        el('empty').hidden = true;
+        frame.hidden = false;
+
+        send('snapshot');
+        scheduleSize();
+
+        return;
+    }
+
+    if (data.font) {
+        await openFile(data.font);
+    }
+
+    if (data.start) {
+        const { name, image, input } = data.start;
+
+        return loadImage('loadSession', name, image, '', input);
+    }
+
+    if (data.file) {
+        return openFile(data.file, false, data.libraries);
+    }
+
+    switch (data.key) {
+        case 'bitmapViewer':
+            return demo();
+
+        case 'fileBrowser':
+            return fileDemo();
+
+        case 'editor':
+            return load(
+                'edp101b2.zip',
+                await asset('demos/launcher/edp101b2.zip'),
+                '',
+                'NOTES.TXT',
+                await asset('demos/file-browser/notes.txt'),
+            );
+
+        case 'pmview': {
+            const [program, tips, help, spiral, julia] = await Promise.all([
+                asset('local/pmview', { headers: { 'X-PM-Guest': 'PMView' } }),
+                asset('local/pmview.tip', { headers: { 'X-PM-Guest': 'PMView' } }),
+                asset('local/pmview.hlp', { headers: { 'X-PM-Guest': 'PMView' } }),
+                asset('demos/bitmap-viewer/spiral.bmp'),
+                asset('demos/bitmap-viewer/julia.bmp'),
+            ]);
+
+            return load(
+                'PMVIEW.EXE',
+                program,
+                '',
+                'SPIRAL.BMP',
+                spiral,
+                'JULIA.BMP',
+                julia,
+                'PMVIEW.TIP',
+                tips,
+                'PMVIEW.HLP',
+                help,
+            );
+        }
+
+        case 'sysbench':
+            return load('sysb095d.zip', await asset('demos/launcher/sysb095d.zip'), 'SYSBENCH.EXE');
+
+        case 'mixomat':
+            return load('mixom200.zip', await asset('demos/launcher/mixom200.zip'), 'MIXOMAT.EXE');
+
+        default:
+            throw new Error('Unknown application');
+    }
+}
+
+/**
+ * Routes messages from the owning desktop to this session.
+ * @param {MessageEvent} event Parent frame message.
+ */
+function onDesktopMessage(event) {
+    if (event.source !== parent || event.origin !== window.origin) {
+        return;
+    }
+
+    const data = event.data;
+
+    switch (data.type) {
+        case 'start':
+            if (!session) {
+                startProgram(data).catch((error) =>
+                    notifyDesktop('error', { message: String(error) }),
+                );
+            }
+
+            break;
+
+        case 'preferences':
+            if (el('language').value !== data.language) {
+                el('language').value = data.language;
+
+                el('language').onchange();
+            }
+
+            if (el('stylePicker').value !== data.style) {
+                el('stylePicker').value = data.style;
+
+                applyWindowStyle();
+            }
+
+            break;
+
+        case 'active':
+            document.body.classList.toggle('inactive', !data.selected);
+
+            if (!data.selected) {
+                touchKeyboard.toggle(false);
+                dismiss();
+            } else {
+                vpWindow?.focus();
+            }
+
+            break;
+
+        case 'document':
+            if (!ideFrame) {
+                openFile(data.file);
+            }
+
+            break;
+    }
+}
+
+boot().catch((error) => {
+    notifyDesktop('error', { message: String(error) });
+
+    el('empty').textContent = String(error);
+});

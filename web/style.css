@@ -1,0 +1,202 @@
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body {margin:0; font:14px Arial,sans-serif; color:#121212; background:#007e80; height:100vh; height:100dvh; display:flex;flex-direction:column}
+button,select,dialog,header,footer,#frame {font:inherit;color:inherit;background:#ccc}
+button,select,dialog {border:2px outset #eee;border-radius:0}
+button,select {padding:4px 9px}
+button:enabled,select {cursor:pointer}
+button:active {border-style:inset}
+button:disabled {color:#777}
+header,footer {display:flex;gap:7px;align-items:center;padding:7px 12px;border-bottom:2px outset #eee}
+header strong {display:flex;align-items:center;margin-right:auto;font-size:16px}
+header i {
+    width: 24px;
+    height: 24px;
+    margin-right: 9px;
+    background: url('logo.svg') center / contain no-repeat;
+}
+footer {padding:4px 9px;border:1px outset white;justify-content:space-between;font-size:13px}
+main {flex:1;min-height:0;display:grid;place-items:center;position:relative;overflow:hidden}
+#empty {color:white;font-size:18px}
+/* The frame and client insets leave a 640 × 420 PM client at 100% zoom. */
+#frame {cursor:default;user-select:none}
+#frame input,#frame textarea {user-select:text}
+/* Keep the guest size independent of physical border rounding at fractional scales. */
+#frame {
+    width: min(650px, 100%);
+    height: min(507px, 100%);
+    min-width: min(295px, 100%);
+    min-height: min(160px, 100%);
+    max-height: 100%;
+    max-width: 100%;
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    resize: both;
+    padding: 4px;
+    font: bold 13px Arial, sans-serif;
+    color: #000;
+}
+#frame::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 2px solid;
+    border-color: #fff #777 #777 #fff;
+    pointer-events: none;
+}
+#frame.fixedDialog {resize:none;min-width:0;min-height:0}
+#frame.fixedDialog #maximize {display:none}
+#frame.guestScreen::before {display:none}
+#frame.guestScreen #caption,#frame.guestScreen #menus,#frame.guestScreen #toolbar,#frame.guestScreen #fileStatus {display:none}
+#frame.hidePointer #client,#frame.hidePointer #client * {cursor:none}
+#frame.guestScreen,#frame.full {inset:0!important;width:100%!important;height:100%!important;resize:none}
+#frame button,.popup button {appearance:none;cursor:default;user-select:none;touch-action:manipulation}
+#frame button:focus-visible,.popup button:focus-visible {outline:1px dotted;outline-offset:-3px}
+#caption {display:flex;align-items:center;height:19px;min-height:19px;user-select:none}
+#caption button {width:18px;height:18px;padding:0;display:grid;place-items:center;border:0;flex:none}
+#caption canvas {display:block;width:100%;height:100%;pointer-events:none}
+#caption #appIcon {width:16px;height:16px}
+#system:has(canvas[hidden])::before {content:'◆';color:#210890}
+#title {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;line-height:17px;border:1px inset #ddd;background:#210890;color:white;padding-left:6px;margin:0 1px;touch-action:none}
+.warp3 #title {background:#400080}
+.candybarz #title {text-align:center;background:repeating-linear-gradient(transparent 0 2px,#ffb74666 2px 3px),linear-gradient(90deg,#e67248,#6831a1);text-shadow:0 1px 2px #211035}
+#frame.ecs #caption,#frame.native #caption {height:25px;min-height:25px}
+#frame.ecs,.popup.ecs {font-weight:400}
+.ecs #title,.native #title {line-height:23px;background:#353692;font:bold 14px/23px Arial}
+#frame.ecs #caption button:not(#system) {width:24px;height:24px}
+#frame.native {padding:3px;border-radius:6px;background:#eee;font:14px system-ui}
+#frame.native::before {border:1px solid #ddd;border-radius:inherit}
+#frame.guestScreen {padding:0}
+.native #title {background:#eee;color:#222;border:none}
+
+nav {display:flex;align-items:center;flex:none;height:21px}
+nav button {border:1px solid transparent;padding:2px 7px;line-height:15px;background:transparent}
+nav button.help {margin-left:auto}
+nav button[aria-expanded=true],.popup button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
+nav button[aria-expanded=true] {border-color:#777 white white #777}
+nav u,.popup u {text-underline-offset:1px;text-decoration-thickness:1px}
+#toolbar {position:relative;flex:none;box-shadow:inset 1px 1px white,inset -1px -1px #777}
+#toolbar:empty,nav:empty {display:none}
+#toolbar button {position:absolute;display:grid;place-items:center;background:#ccc;padding:0;border:0;box-shadow:inset 1px 1px #fff,inset -1px -1px #444,inset 2px 2px #eee,inset -2px -2px #888}
+#toolbar button canvas {pointer-events:none;image-rendering:pixelated}
+#toolbar button:disabled canvas {opacity:.45;filter:grayscale(1)}
+#toolbar button:enabled:active:hover {box-shadow:inset 1px 1px #444,inset -1px -1px white,inset 2px 2px #888,inset -2px -2px #eee}
+#toolbar button:enabled:active:hover canvas {transform:translate(1px,1px)}
+nav button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
+#toolbar button:enabled:hover:not(:active) {background:#ddd}
+#client {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+    background: white;
+    margin: 1px;
+    outline: 1px inset #eee;
+}
+#bitmap {position:absolute;transform-origin:0 0;will-change:transform}
+#filePane.pmClient:not([hidden]) + #bitmap {pointer-events:none}
+.pmTool {position:absolute;top:40px;right:4px;max-width:100%;z-index:2;border:2px outset #eee;background:#ccc;color:black}
+.pmTool .toolBar {display:flex;align-items:center;touch-action:none}
+.pmTool .toolName {flex:1;background:var(--pm-accent,#210890);color:white;border:1px inset #ccc;padding:1px 5px;cursor:move}
+.pmTool button {padding:0;border:0}
+.pmTool canvas {display:block;max-width:100%}
+.pmTool .toolClose {width:18px;height:18px}
+.ecs .pmTool .toolClose {width:24px;height:24px}
+#client:has(#vio:not([hidden])) {background:#0000aa}
+#vio {
+    touch-action:none;
+    position:relative;
+    width:80ch;
+    height:25lh;
+    margin:auto;
+    color:white;
+    background:#0000aa;
+    font:16px/20px Consolas,"Liberation Mono",monospace;
+    font-variant-ligatures:none;
+    white-space:pre;
+    outline:none;
+}
+#console {font:14px/1.35 monospace;overflow:auto;white-space:pre-wrap;margin:0;padding:9px;height:100%}
+#notice {position:absolute;top:50%;left:50%;transform:translate(-50%,-38%);max-width:95%;width:263px;background:#ccc;white-space:pre-line;padding:12px;border:2px outset #eee;line-height:1.4}
+.popup {z-index:3;position:fixed;background:#ccc;color:black;max-width:100vw;min-width:112px;max-height:85dvh;overflow-x:hidden;overflow-y:auto;display:grid;padding:2px;border:1px solid;border-color:#fff #555 #555 #fff;box-shadow:1px 1px black,inset 1px 1px #eee,inset -1px -1px #888;font:bold 13px/17px Arial,sans-serif}
+.popup button {display:grid;grid-template-columns:17px minmax(max-content,1fr) max-content 13px;align-items:center;border:0;padding:1px 3px;text-align:left;white-space:pre;background:transparent}
+.popup button[aria-expanded=true] {color:white;background:#210890}
+.popup button::before {content:''}
+.popup button[aria-checked=true]::before {content:'';width:9px;height:4px;margin-left:2px;border-left:2px solid;border-bottom:2px solid;transform:translateY(-1px) rotate(-45deg)}
+.popup button[aria-haspopup]::after {grid-column:4;content:'▶';font-size:10px;justify-self:end}
+.popup button:disabled {color:#777;text-shadow:1px 1px white}
+.popup hr {width:calc(100% - 6px);margin:3px;border:0;border-top:1px solid #888;border-bottom:1px solid #fff}
+dialog {max-width:min(90vw,500px);padding:10px;min-width:min(300px,90vw)}
+dialog::backdrop {background:#00142c4d}
+dialog b {display:block;background:#210890;color:white;padding:5px;margin-bottom:10px}
+dialog pre {font:14px/1.4 Arial;white-space:pre-wrap;max-height:60vh;overflow:auto}
+#members,#files {display:block;width:100%;background:white;margin:9px 0}
+#restore {position:absolute;bottom:10px;left:10px}
+@media(max-width:650px){header{flex-wrap:wrap;gap:4px;padding:6px}header strong{width:100%}header button,select{font-size:12px;padding:4px}footer{font-size:11px}#frame{resize:none}}
+
+/* File Browser's toolbar surrounds a live PM entry field and bitmap buttons. */
+#toolbar button.userButton {box-shadow:none;font:12px Arial}
+#toolbar button.userButton:enabled:hover {background:#ccc;box-shadow:inset 1px 1px white,inset -1px -1px #777}
+#toolbar button.userButton:enabled:active:hover {box-shadow:inset 1px 1px #777,inset -1px -1px white}
+#toolbar.fileTools {overflow:hidden}
+.gpi {position:absolute;left:0;top:0;pointer-events:none}
+#address {position:absolute;padding:0 1px;border:0;border-radius:0;outline:none;font:12px Arial,sans-serif;background:white;color:black}
+#toolbar #comboArrow {background:transparent;box-shadow:none}
+#frame #toolbar button.pmText {box-shadow:none;background:transparent}
+#toolbar #comboArrow:hover {box-shadow:inset 1px 1px #fff,inset -1px -1px #777}
+#toolbar #comboArrow:active {box-shadow:inset 1px 1px #777,inset -1px -1px #fff}
+#filePane .pmField {position:absolute;background:white;color:black;opacity:0;padding:0 2px;font:12px Arial;border:1px inset #ccc;border-radius:0}
+#filePane input.pmField:focus {opacity:1;outline:none}
+#filePane select.pmField:focus-visible {opacity:1}
+#filePane select.pmField[size] {opacity:1;cursor:default;overflow-y:auto;appearance:none;scrollbar-color:#888 #ccc;scrollbar-width:thin}
+#filePane .pmField {border:1px solid;border-color:#777 white white #777;outline:none;box-shadow:inset 1px 1px #444}
+#filePane .pmField option {font:inherit;min-height:14px;padding:0 2px}
+#filePane .pmField.compactRows option {font:11px/12px Arial;height:12px;min-height:12px}
+#filePane .pmField option:checked {background:var(--pm-accent);color:white}
+#frame,.popup {--pm-accent:#210890}
+#frame.warp3,.popup.warp3 {--pm-accent:#400080}
+#frame.ecs,.popup.ecs {--pm-accent:#353692;background:#d7d7d7}
+#frame.candybarz,.popup.candybarz {--pm-accent:#583995}
+.ecs #filePane:not(.pmTextClient),.ecs #toolbar button,.ecs #caption {background:#d7d7d7}
+#frame nav button[aria-expanded=true],.popup button:enabled:is(:hover,:focus-visible),.popup button[aria-expanded=true] {background:var(--pm-accent);color:white}
+.popup button.defaultItem {outline:1px solid currentColor;outline-offset:-2px}
+.popup button.conditional::after {border:1px solid currentColor;padding:1px 3px}
+.pmAncestor>*,#pmPopup>* {pointer-events:none}
+.pmAncestor,#pmPopup {position:absolute;z-index:5;overflow:hidden;background:#ccc;outline:none}
+#roots {display:flex;flex-wrap:wrap;gap:5px;max-width:330px;margin:8px 0}
+#mountControls {margin-bottom:12px}
+/* Leave form fields to the browser and keep pinch zoom available over PM surfaces. */
+#filePane.pmTextClient, #filePane:not(.pmClient), #toolbar, #fileStatus {
+    touch-action: pinch-zoom;
+    -webkit-touch-callout: none;
+}
+
+#filePane {position:absolute;inset:0;overflow:hidden;background:#ccc}
+#filePane canvas:not(.pmGlyphs) {cursor:pointer;image-rendering:pixelated}
+#fileStatus {position:relative;flex:none;overflow:hidden;background:#ccc;height:20px}
+#frame .pmText {position:absolute;display:block;margin:0;padding:0;border:0;background:none;white-space:pre;font:12px Arial,sans-serif}
+#frame span.pmText,#frame .pmGlyphs {pointer-events:none}
+#frame .pmGlyphs {display:block;image-rendering:auto}
+#frame #filePane canvas.controls {image-rendering:auto;pointer-events:none}
+#frame.warp4 #title {display:flex;height:19px;align-items:center}
+#frame #title .pmGlyphs {flex:none}
+#frame button.pmText {cursor:pointer}
+#filePane.pmTextClient {background:white;cursor:default}
+#filePane.pmEditable {cursor:text}
+#filePane.pmClient .gpi {cursor:inherit}
+.pmCursor {position:absolute;box-sizing:border-box;background:white;mix-blend-mode:difference;pointer-events:none}
+.pmCursor.halftone {opacity:.5}
+.pmCursor.outline {background:none;border:1px solid white}
+.pmCursor.flash {animation:pmFlash 1s steps(1,end) infinite}
+@keyframes pmFlash {50% {visibility:hidden}}
+.popup .shortcut {margin-left:auto;padding-left:20px}
+/* Embedded output uses the same PM window, with the host controls in its parent. */
+body.preview {background-color:#096d72;background-image:radial-gradient(#98dad62e 1px,transparent 1px);background-size:16px 16px}
+.preview header,.preview footer {display:none}
+.preview #frame:not(.full) {width:min(650px,94%);height:min(507px,92%);box-shadow:6px 7px #00323f55}
+body.desktop { background:#ccc }
+.desktop header,.desktop footer { display:none }
+.desktop #frame { inset:0!important;width:100%!important;height:100%!important;resize:none }
+.desktop #empty { color:#333;font:bold 14px Arial }
+.desktop.inactive #title { background:#747474 }

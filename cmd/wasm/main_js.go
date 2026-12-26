@@ -1,0 +1,671 @@
+// Command wasm hosts the same Go LX runtime inside the browser.
+package main
+
+import (
+    "archive/zip"
+    "bytes"
+    "fmt"
+    "strings"
+    "syscall/js"
+
+    "pmanywhere/internal/chrome"
+    "pmanywhere/internal/diagnostic"
+    "pmanywhere/internal/pmfont"
+    "pmanywhere/internal/vio"
+    "pmanywhere/internal/vp"
+    "pmanywhere/program"
+    pm "pmanywhere/runtime"
+)
+
+// guest holds the active OS/2 process for this WebAssembly instance.
+var guest *pm.Machine
+
+// bytesFrom copies a user-selected file out of a browser Uint8Array.
+func bytesFrom(value js.Value) []byte {
+    if value.Length() > 16<<20 {
+        panic("file larger than 16 MiB")
+    }
+
+    b := make([]byte, value.Length())
+
+    js.CopyBytesToGo(b, value)
+
+    return b
+}
+
+// terminalView collects the original VIO runs, cursor and exit status for the worker.
+func terminalView() (map[string]any, error) {
+    cells, cursor, err := guest.TerminalScreen()
+
+    if err != nil {
+        return nil, err
+    }
+
+    var runs []any
+
+    for _, r := range vio.Render(cells, cursor) {
+        runs = append(runs, []any{r.Text, r.Fore, r.Back})
+    }
+
+    return map[string]any{"code": guest.ExitCode, "runs": runs, "cursor": cursor}, nil
+}
+
+// showCompilerScreen publishes VP2's message window before VPC takes over the CPU.
+func showCompilerScreen() {
+    view, err := terminalView()
+
+    if err == nil {
+        js.Global().Call("pmProgress", view["runs"])
+    }
+}
+
+// startupView advances the initial guest call without publishing a partial
+// frame. The host resumes a busy startup until the guest waits for input,
+// exits or returns an error. Each slice shares the original execution limits.
+func startupView() any {
+    if err := guest.Run(); err != nil {
+        return err.Error()
+    }
+
+    if guest.Busy() {
+        return map[string]any{
+            "busy":     true,
+            "starting": true,
+            "code":     -1,
+        }
+    }
+
+    guest.AsyncStartup = false
+
+    return view(true)
+}
+
+// action advances the guest by one explicit browser event. The theme event
+// also selects the language of subsequent system dialogs. A submenu event
+// returns just the requested branch to preserve the open menu hierarchy.
+func action(_ js.Value, args []js.Value) (result any) {
+    defer func() {
+        if v := recover(); v != nil {
+            result = fmt.Sprint(v)
+        }
+    }()
+
+    var err error
+
+    switch args[0].String() {
+        case "decode":
+            return vp.DecodeSource(bytesFrom(args[1]))
+
+        case "ide", "ide-key", "ide-mouse":
+            if args[0].String() == "ide" {
+                if guest != nil {
+                    guest.Close()
+
+                    guest = nil
+                }
+
+                guest, err = vp.OpenIDE(bytesFrom(args[1]), string(bytesFrom(args[2])))
+
+                if err == nil && js.Global().Get("pmProgress").Type() == js.TypeFunction {
+                    guest.TerminalRefresh = showCompilerScreen
+                }
+            } else {
+                if guest == nil {
+                    return "IDE unavailable"
+                }
+
+                if args[0].String() == "ide-mouse" {
+                    err = guest.TerminalMouse(args[1].Int(), args[2].Int(), args[3].Int())
+                } else {
+                    err = guest.TerminalKey(vio.Key(args[1].String(), args[2].Int()))
+                }
+            }
+
+            if err != nil {
+                return err.Error()
+            }
+
+            view, err := terminalView()
+
+            if err != nil {
+                return err.Error()
+            }
+
+            if image := guest.TakeTerminalLaunch(); image != nil {
+                out := js.Global().Get("Uint8Array").New(len(image))
+
+                js.CopyBytesToJS(out, image)
+
+                view["launch"] = out
+            }
+
+            return view
+
+        case "prepare-vp":
+            if args[1].Length() != vp.DistributionSize {
+                return "expected the original vp21b279.zip"
+            }
+
+            kit, err := vp.Prepare(bytesFrom(args[1]), nil, true)
+
+            if err != nil {
+                return err.Error()
+            }
+
+            out := js.Global().Get("Uint8Array").New(len(kit))
+
+            js.CopyBytesToJS(out, kit)
+
+            return out
+
+        case "compile":
+            if args[1].Length() > 8<<20 || args[2].Length() > vp.MaxSource {
+                return "compiler input exceeds limit"
+            }
+
+            r, e := vp.Compile(bytesFrom(args[1]), string(bytesFrom(args[2])))
+
+            if e != nil {
+                return fmt.Sprintf("%s\n%v", r.Output, e)
+            }
+
+            out := js.Global().Get("Uint8Array").New(len(r.EXE))
+
+            js.CopyBytesToJS(out, r.EXE)
+
+            return map[string]any{"code": r.Code, "log": r.Output, "exe": out}
+
+        case "font":
+            // Font selection affects both guest layout and pixels. Only change it
+            // before loading an executable so existing windows retain their metrics.
+            if len(args) > 1 {
+                if guest != nil {
+                    return "cannot change PM fonts during execution"
+                }
+
+                if args[1].Length() < 1 || args[1].Length() > pmfont.MaxFontBytes {
+                    return "incorrect font selection size"
+                }
+
+                if err := pmfont.Install(bytesFrom(args[1])); err != nil {
+                    return err.Error()
+                }
+            }
+
+            return map[string]any{"source": pmfont.Default.Metrics().Source}
+
+        case "explain":
+            return diagnostic.Failure(args[1].String(), fmt.Errorf("%s", args[2].String()), args[3].String())
+
+        case "activateFrame":
+            if guest != nil && guest.Modal() && guest.HostFrame() != args[1].Int() {
+                return "blocked"
+            }
+
+            return guest != nil && guest.ActivateFrame(args[1].Int())
+
+        case "theme":
+            if len(args) > 2 {
+                guest.SystemLanguage = args[2].String()
+            }
+
+            guest.SetControlTheme(args[1].String())
+
+            return view(true)
+
+        case "ownerStyle":
+            return ownerStyle(args[1].Int(), args[2].Int())
+
+        case "ownerSnapshot":
+            owner := guest.ModalOwner()
+
+            if owner == nil {
+                return nil
+            }
+
+            active, icon, bitmap := guest.Presentation, paintedIcon, lastBitmap
+            preview := lastPreview
+
+            defer func() {
+                guest.Presentation, paintedIcon, lastBitmap = active, icon, bitmap
+                lastPreview = preview
+            }()
+
+            guest.Presentation = owner
+
+            return view(true)
+
+        case "snapshot":
+            return view(true)
+
+        case "release":
+            // A Wasm fault can also prevent uc_close. Drop references first.
+            old := guest
+            guest, lastBitmap, lastPreview = nil, nil, nil
+
+            if old != nil {
+                old.Close()
+            }
+
+            return nil
+
+        case "caption":
+            if guest == nil {
+                return nil
+            }
+
+            batch := paintBatch{dpi: max(96, min(384, args[1].Int())), budget: 4096 * 16}
+
+            text := guest.Title()
+
+            if len(args) > 2 {
+                text = args[2].String()
+            }
+
+            return batch.strip(pm.TextRun{Text: text, Font: pmfont.Caption, Color: -2})
+
+        case "chrome":
+            theme, size := args[1].String(), max(12, min(120, args[2].Int()))
+            art := map[string]any{}
+
+            for _, kind := range []string{"min", "max", "restore", "close"} {
+                art[kind] = []any{
+                    pixels(chrome.Control(theme, kind, size, false)),
+                    pixels(chrome.Control(theme, kind, size, true)),
+                }
+            }
+
+            return art
+
+        case "members":
+            data := bytesFrom(args[1])
+            archive, e := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+
+            if e != nil {
+                return e.Error()
+            }
+
+            var members []any
+
+            for _, entry := range archive.File {
+                if strings.HasSuffix(strings.ToUpper(entry.Name), ".EXE") {
+                    members = append(members, entry.Name)
+
+                    if len(members) > 128 {
+                        return "too many ZIP members"
+                    }
+                }
+            }
+
+            return members
+
+        case "load", "loadSession":
+            independent := args[0].String() == "loadSession"
+
+            lastBitmap, lastPreview = nil, nil
+            archive := bytesFrom(args[2])
+            name, data, e := program.Decode(args[1].String(), archive, args[3].String())
+
+            if e != nil {
+                return e.Error()
+            }
+
+            if guest != nil {
+                guest.Close()
+            }
+
+            line := ""
+
+            if name == "FBROWSER.EXE" {
+                line = "C:\\"
+            }
+
+            libraries, e := program.ArchiveLibraries(archive, args[3].String())
+
+            if e != nil {
+                return e.Error()
+            }
+
+            for i := 4; i+1 < len(args); i += 2 {
+                file := args[i].String()
+
+                if strings.HasSuffix(strings.ToUpper(file), ".DLL") {
+                    if err := libraries.Add(file, bytesFrom(args[i+1])); err != nil {
+                        return err.Error()
+                    }
+                } else if line == "" {
+                    line = "C:\\" + file
+                }
+            }
+
+            if independent {
+                line = ""
+            }
+
+            guest, err = pm.NewWithLibraries(name, data, line, libraries)
+
+            if err != nil {
+                return err.Error()
+            }
+
+            guest.AsyncFiles = true
+
+            if name == "SYSBENCH.EXE" {
+                guest.Tools, err = program.SysbenchFiles(guest.Drive, archive)
+
+                if err != nil {
+                    return err.Error()
+                }
+            }
+
+            if len(args) == 7 && args[4].String() == "GALLERY.BMP" {
+                first, second := bytesFrom(args[5]), bytesFrom(args[6])
+                gallery, e := program.BitmapArray(first, second)
+
+                if e != nil {
+                    return e.Error()
+                }
+
+                for path, content := range map[string][]byte{
+                    "SPIRAL.BMP":  first,
+                    "JULIA.BMP":   second,
+                    "GALLERY.BMP": gallery,
+                } {
+                    if _, err = guest.Drive.Put(path, content); err != nil {
+                        return err.Error()
+                    }
+                }
+            } else if len(args) > 4 {
+                // The File Browser sample passes its optional input files here.
+                // Opening an archive from the picker selects only its executable.
+                if name == "FBROWSER.EXE" && !independent {
+                    if err := program.FileBrowserExamples(guest.Drive, archive); err != nil {
+                        return err
+                    }
+                }
+
+                for i := 4; i+1 < len(args); i += 2 {
+                    if libraries[strings.ToUpper(args[i].String())] != nil {
+                        continue
+                    }
+
+                    if _, err = guest.Drive.Put(args[i].String(), bytesFrom(args[i+1])); err != nil {
+                        return err.Error()
+                    }
+                }
+            }
+
+            guest.AsyncStartup = true
+
+            return startupView()
+
+        case "export":
+            b, e := guest.Drive.CopyFile(args[1].String())
+
+            if e != nil {
+                return e.Error()
+            }
+
+            out := js.Global().Get("Uint8Array").New(len(b))
+
+            js.CopyBytesToJS(out, b)
+
+            return out
+
+        case "press":
+            if !guest.PressButton(args[1].Int(), args[2].Int()) {
+                return map[string]any{"unchanged": true}
+            }
+
+        case "trackButton":
+            var changed bool
+
+            changed, err = guest.TrackControl(args[1].Int(), args[2].Int())
+
+            if !changed && err == nil {
+                return map[string]any{"unchanged": true}
+            }
+
+        case "submenu":
+            if items, err := guest.TrackSubmenu(args[1].Int(), args[2].Bool()); err != nil {
+                return err.Error()
+            } else if items != nil {
+                return menus(items)
+            }
+
+            return nil
+
+        case "desktopCommand":
+            start, err := guest.SessionCommand(args[1].Int(), nextSessionID)
+
+            if err != nil {
+                return err.Error()
+            }
+
+            result := view(false)
+
+            if start != nil {
+                nextSessionID++
+                result["newSession"] = sessionView(start)
+            }
+
+            return result
+
+        case "command":
+            if len(args) > 2 {
+                path := args[2].String()
+
+                guest.Choose = func() string { return path }
+            }
+
+            err = guest.Command(args[1].Int())
+            guest.Choose = nil
+
+        case "fileReply":
+            err = guest.ReplyFile(args[1].String())
+
+        case "workerWake":
+            if guest.WakeDelay() == 0 {
+                return map[string]any{"unchanged": true}
+            }
+
+            err = guest.Run()
+
+        case "resume":
+            if !guest.Busy() {
+                return map[string]any{"unchanged": true}
+            }
+
+            if guest.AsyncStartup {
+                return startupView()
+            }
+
+            title := guest.Title()
+            frame := guest.FrameHandle()
+
+            err = guest.Run()
+
+            //a worker can close its display while the parent job is still busy
+            if err == nil && guest.Busy() && guest.Drawing == nil && lastBitmap == nil &&
+                guest.FrameHandle() == frame && guest.Title() == title {
+                return map[string]any{
+                    "busy":      true,
+                    "unchanged": true,
+                    "delay":     guest.ResumeDelay(),
+                }
+            }
+
+        case "scroll":
+            err = guest.Scroll(args[1].Bool(), args[2].Bool())
+
+        case "field":
+            err = guest.SetField(args[1].Int(), args[2].String(), args[3].Int())
+
+            if err != nil && !guest.Stopped() {
+                return map[string]any{"warning": err.Error()}
+            }
+
+        case "toolClick":
+            err = guest.ClickTool(args[1].Int(), args[2].Int(), args[3].Int())
+
+        case "toolClose":
+            err = guest.CloseTool(args[1].Int())
+
+        case "repeatScroll":
+            err = guest.RepeatScroll()
+
+        case "beginDrag":
+            err = guest.BeginDrag(args[1].Int(), args[2].Int(), args[3].Int())
+
+        case "drag":
+            paused := guest.Busy()
+            err = guest.DragTo(args[1].Int(), args[2].Int(), args[3].Bool())
+
+            //the original job already scheduled its next resume
+            if paused && err == nil {
+                return map[string]any{"unchanged": true}
+            }
+
+        case "move":
+            var changed bool
+
+            prior := guest.ResizeCursor()
+            hidden := guest.PointerHidden()
+            changed, err = guest.MovePointer(args[1].Int(), args[2].Int())
+
+            if err == nil && !changed {
+                if guest.TracksImagePointer() &&
+                    (prior != guest.ResizeCursor() || hidden != guest.PointerHidden()) {
+                    return map[string]any{
+                        "unchanged":   true,
+                        "imageCursor": guest.ResizeCursor(),
+                        "hidePointer": guest.PointerHidden(),
+                    }
+                }
+
+                return map[string]any{"unchanged": true}
+            }
+
+        case "context":
+            err = guest.ContextAt(args[1].Int(), args[2].Int())
+
+        case "dismissContext":
+            err = guest.DismissContext()
+
+        case "bookmarks":
+            err = guest.Bookmarks()
+
+        case "buttonMenu":
+            err = guest.ButtonMenu(args[1].Int())
+
+        case "popupMove":
+            err = guest.PopupMove(args[1].Int(), args[2].Int(), args[3].Int())
+
+        case "pointerTimeout":
+            err = guest.PointerTimeout(args[1].Int(), args[2].Int())
+
+        case "popupClickAt":
+            err = guest.PopupClickAt(args[1].Int(), args[2].Int(), args[3].Int())
+
+        case "popupTimeout":
+            err = guest.PopupTimeout(args[1].Int(), args[2].Int())
+
+        case "history":
+            err = guest.ToggleHistory()
+
+        case "popupClick":
+            err = guest.PopupClick(args[1].Int(), args[2].Int())
+
+        case "popupKey":
+            err = guest.PopupKey(args[1].Int())
+
+        case "key":
+            err = guest.Key(rune(args[1].Int()), args[2].Int(), args[3].Int())
+
+        case "click":
+            var flags int
+
+            if len(args) > 3 {
+                flags = args[3].Int()
+            }
+
+            err = guest.ClickWithModifiers(args[1].Int(), args[2].Int(), flags)
+
+        case "address":
+            err = guest.EnterAddress(args[1].String())
+
+            if err != nil && !guest.Stopped() {
+                return map[string]any{"warning": err.Error()}
+            }
+
+        case "resize":
+            err = guest.Resize(args[1].Int(), args[2].Int())
+
+        case "mount":
+            // Reject the whole selection on errors. Only relative names cross
+            // the browser boundary. No host file handles reach the guest.
+            rows := args[2]
+
+            if rows.Length() > 128 {
+                return "Too many files in the selected folder."
+            }
+
+            folder := make(map[string][]byte)
+            total := 0
+
+            for i := 0; i < rows.Length(); i++ {
+                row := rows.Index(i)
+                name, data := row.Index(0).String(), row.Index(1)
+                total += data.Length()
+
+                if total > 32<<20 {
+                    return "Folder exceeds the 32 MiB session limit."
+                }
+
+                if _, duplicate := folder[name]; duplicate {
+                    return "Duplicate path in folder."
+                }
+
+                folder[name] = bytesFrom(data)
+            }
+
+            letter := args[1].String()
+
+            if e := guest.Mount(letter, folder); e != nil {
+                return e.Error()
+            }
+
+            return map[string]any{"path": letter + ":\\"}
+
+        case "import":
+            path, e := guest.Drive.Put(args[1].String(), bytesFrom(args[2]))
+
+            if e != nil {
+                return e.Error()
+            }
+
+            return map[string]any{"path": path}
+
+        case "quit":
+            if guest.Busy() {
+                guest.Close()
+
+                return map[string]any{"code": 0}
+            }
+
+            err = guest.Quit()
+    }
+
+    if err != nil {
+        return err.Error()
+    }
+
+    return view(false)
+}
+
+// main holds the Wasm module open while DOM events drive the machine.
+func main() {
+    js.Global().Set("pmAction", js.FuncOf(action))
+
+    select {}
+}

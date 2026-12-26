@@ -1,0 +1,229 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--edge:#344154;--dim:#b4c2d4;--aqua:#80e5cd;--blue:#1b2738}
+body{margin:0;background:#111a27;color:#f4f6fc;font:14px "Segoe UI",system-ui,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column}
+header,.bar,.foot{display:flex;align-items:center;gap:12px;padding:0 16px}
+header{height:62px;border-bottom:1px solid var(--edge)}
+
+header a {
+    color: var(--dim);
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+header a:hover {
+    color: var(--aqua);
+}
+
+h1{display:flex;align-items:center;font-size:18px;font-weight:670;letter-spacing:-.4px;margin:0 auto 0 0}
+h1 i {
+    width: 28px;
+    height: 28px;
+    margin-right: 10px;
+    background: url('../logo.svg') center / contain no-repeat;
+}
+h1 span{margin-left:18px;padding-left:18px;border-left:1px solid #44546a;color:var(--dim);font-weight:400}
+#local{font-size:13px;color:var(--dim)}
+#local:before{content:"";display:inline-block;width:7px;height:7px;background:var(--aqua);border-radius:50%;margin-right:7px}
+main{flex:1;min-height:0;display:grid;grid-template-columns:46fr 54fr;grid-template-rows:100%}
+section{display:flex;flex-direction:column;min-height:0;min-width:0}
+.code{border-right:1px solid var(--edge)}
+.bar,.foot{background:var(--blue);border-bottom:1px solid var(--edge);flex:none}
+.bar{height:56px}
+.foot{height:39px;color:var(--dim);font-size:13px;border-top:1px solid var(--edge);border-bottom:0}
+.foot strong{font-weight:600}
+button,select{font:inherit;color:inherit;padding:6px 10px;border:1px solid #435269;background:#243247;border-radius:5px;cursor:pointer;min-width:0;white-space:nowrap}
+button:enabled:hover,select:hover{background:#34455e}
+button:disabled{cursor:default;opacity:.5}
+button:focus-visible,select:focus-visible{outline:2px solid var(--aqua)}
+#reset,.foot button{background:none;border:0;color:#c1d3ec;padding:4px}
+#reset:hover,.foot button:hover{text-decoration:underline}
+#run{color:#0c3134;background:var(--aqua);font-weight:700;border-color:transparent;padding:7px 14px}
+#run:enabled:hover{background:#a1f7e3}
+#run:before{content:"▶";font-size:11px;margin-right:7px}
+kbd{margin-left:8px;font:12px "Segoe UI",sans-serif}
+#theme,#run,#open,#status{margin-left:auto}
+#editor{position:relative;flex:1;min-height:0;background:#101926}
+#editor>*{position:absolute;inset:0 0 0 55px;white-space:pre;overflow:hidden;tab-size:2;letter-spacing:0;font:14px/22px Consolas,"Liberation Mono",monospace;font-variant-ligatures:none;padding:15px 14px;margin:0;border:none}
+#editor #numbers{inset:0 auto 0 0;width:55px;color:#778fa7;text-align:right;background:#131e2e;border-right:1px solid #243247;user-select:none}
+#editor #source{resize:none;outline:none;background:transparent;color:transparent;caret-color:white;overflow:auto;scrollbar-color:#42526a #101926}
+#source::selection{background:#507bb77d}
+#editor:focus-within #numbers{color:#91aac3}
+#highlight{color:#e1eaf5}
+#highlight .key{color:#b7a3ff}
+#highlight .literal{color:#ffcc8e}
+#highlight .comment{color:#8baeaa}
+#highlight .number{color:#7ce0cf}
+.stage{position:relative;flex:1;min-height:0;background:#096d72}
+iframe{width:100%;height:100%;border:0;display:block}
+#loading{position:absolute;inset:0;display:grid;place-items:center;font-size:16px;color:#e5ffff;background:#096d72}
+#loading:empty,[hidden]{display:none!important}
+
+#log {
+    height: clamp(150px, 20vh, 190px);
+    margin: 0;
+    padding: 12px 16px;
+    overflow: auto;
+    background: #101926;
+    color: #cad8e9;
+    font: 13px/1.45 Consolas, monospace;
+    white-space: pre-wrap;
+}
+
+.sample-note {
+    color: #e1eaf5;
+    font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+    white-space: normal;
+}
+
+.sample-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    color: var(--dim);
+    font-size: 13px;
+}
+
+.sample-title strong {
+    color: var(--aqua);
+    font-size: 15px;
+}
+
+.sample-title span:last-child {
+    margin-left: auto;
+}
+
+.sample-note p {
+    margin: 6px 0 0;
+}
+
+#status{color:var(--aqua)}
+#status.error,#goto{color:#ffac94}
+#manual{padding:10px}
+#original{color:#97edda}
+#terminal{border:1px solid #47637e;background:#101926;color:white;padding:0;max-width:98vw;width:max-content}
+#terminal::backdrop{background:#040b18c9}
+#terminal .bar{flex-wrap:wrap;height:auto;padding:10px;gap:7px}
+#leave{margin-left:auto}
+#vio{position:relative;height:25lh;width:80ch;touch-action:none;font:min(1.94vw,3vh,21px)/1.12 Consolas,"Liberation Mono",monospace;font-variant-ligatures:none;white-space:pre;margin:0;background:#000;overflow:auto;outline:none}
+#note{font-size:12px}
+#terminal .foot{height:auto;padding:9px 12px}
+
+@media (max-width: 1024px) {
+    .code kbd {
+        display: none;
+    }
+}
+
+@media (max-width: 960px) {
+    .bar,
+    .foot {
+        gap: 7px;
+        padding: 0 9px;
+    }
+
+    #local {
+        display: none;
+    }
+
+    #editor > * {
+        font-size: 13px;
+    }
+}
+
+@media (max-width: 760px) {
+    body {
+        height: auto;
+    }
+
+    header {
+        height: 52px;
+        gap: 6px;
+        padding: 0 8px;
+    }
+
+    h1 {
+        font-size: 15px;
+    }
+
+    h1 span {
+        display: none;
+    }
+
+    #original {
+        padding: 5px;
+    }
+
+    main {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .code {
+        height: 62vh;
+        min-height: 330px;
+    }
+
+    .output {
+        height: 82vh;
+        min-height: 490px;
+    }
+
+    #log {
+        height: 150px;
+    }
+
+    .bar {
+        height: 49px;
+    }
+
+    .bar strong {
+        font-size: 12px;
+    }
+}
+
+@media (max-width: 720px) {
+    header {
+        height: auto;
+        padding: 8px;
+        flex-wrap: wrap;
+    }
+
+    header h1 {
+        flex-basis: 100%;
+    }
+}
+
+@media (max-width: 455px) {
+    #log {
+        height: 200px;
+    }
+}
+
+/* The editor occupies 46% of a wide window and the full width below 761px. */
+@media (min-width: 761px) and (max-width: 960px), (max-width: 455px) {
+    .code .bar {
+        gap: 5px;
+        font-size: 13px;
+    }
+
+    #example {
+        padding-inline: 5px;
+    }
+
+    #run {
+        padding-inline: 9px;
+    }
+}
+
+@media (min-width: 761px) and (max-width: 834px), (max-width: 384px) {
+    .code .bar {
+        height: auto;
+        flex-wrap: wrap;
+        padding-block: 7px;
+    }
+
+    #example {
+        flex-basis: 100%;
+    }
+}

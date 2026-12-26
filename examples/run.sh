@@ -1,0 +1,113 @@
+#!/bin/sh
+# Launch examples from a checkout or an extracted Linux or macOS package.
+set -eu
+
+root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
+bin=$root
+apps=$root/apps
+pascal=$root/web/demos/pascal
+
+if [ -f "$root/go.mod" ] && [ -d "$root/release" ]; then
+    bin=$root/release
+fi
+
+# Require local inputs before starting a guest. Never download a program.
+require_file() {
+    if [ ! -f "$1" ]; then
+        printf 'Missing local file: %s\n' "$1" >&2
+        exit 1
+    fi
+}
+
+# Forward remaining arguments as separate words, including paths with spaces.
+launch() {
+    if [ ! -x "$bin/$1" ]; then
+        printf 'Missing executable: %s/%s\n' "$bin" "$1" >&2
+        exit 1
+    fi
+
+    tool=$1
+    shift
+
+    exec "$bin/$tool" "$@"
+}
+
+example=${1:-help}
+if [ "$#" -gt 0 ]; then
+    shift
+fi
+
+case "$example" in
+    bitmap)
+        require_file "$apps/bitmap.zip"
+        launch pm "$@"
+        ;;
+
+    files)
+        require_file "$apps/fbrowser.zip"
+        launch pm -file-browser "$@"
+        ;;
+
+    editor)
+        require_file "$apps/edp101b2.zip"
+        launch pm "$@" "$apps/edp101b2.zip" "$root/examples/NOTES.TXT"
+        ;;
+
+    mixomat|sound)
+        require_file "$apps/mixom200.zip"
+        if [ "$example" = sound ]; then
+            set -- "$@" -args /CHECK
+        fi
+
+        launch pm "$@" -member MIXOMAT.EXE "$apps/mixom200.zip"
+        ;;
+
+    sysbench)
+        require_file "$apps/sysb095d.zip"
+        launch pm "$@" -member SYSBENCH.EXE "$apps/sysb095d.zip"
+        ;;
+
+    pmview)
+        require_file "$apps/pmvos2e_323.exe"
+        if [ "$#" -eq 0 ]; then
+            set -- "$apps/SPIRAL.BMP" "$apps/JULIA.BMP"
+        fi
+
+        launch pm "$apps/pmvos2e_323.exe" "$@"
+        ;;
+
+    afterglow)
+        program=$pascal/COAST.EXE
+        require_file "$program"
+        launch pm "$@" "$program"
+        ;;
+
+    vp|vp-afterglow)
+        source_file=$pascal/HELLO.PAS
+        if [ "$example" = vp-afterglow ]; then
+            source_file=$pascal/COAST.PAS
+        fi
+
+        require_file "$source_file"
+        launch vpc "$@" -ide "$source_file"
+        ;;
+
+    playground)
+        launch pmweb "$@" -playground
+        ;;
+
+    web)
+        launch pmweb "$@"
+        ;;
+
+    *)
+        printf '%s\n' 'Usage: sh examples/run.sh NAME [arguments]' \
+            'bitmap  files  editor  mixomat  sound  sysbench  pmview' \
+            'afterglow  vp  vp-afterglow  playground  web'
+
+        case "$example" in
+            help|-h|--help) exit 0 ;;
+            *) exit 2 ;;
+        esac
+        ;;
+esac

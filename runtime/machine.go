@@ -1,0 +1,834 @@
+package pm
+
+import (
+    "fmt"
+    "io"
+    "iter"
+    "runtime"
+    "strings"
+    "time"
+)
+
+// Machine owns one guest and its private drive. Use it from one goroutine.
+// A host can set Trace and Choose before calling Run, then deliver UI events
+// until ExitCode becomes non-negative. System language affects host-supplied
+// captions only. Always call Close when done.
+type Machine struct {
+    cpu
+    Child           *ChildProgram     // Optional prelinked tool, used by the Pascal IDE.
+    TerminalRefresh func()            // Optional VIO repaint before a synchronous compiler call.
+    Tools           map[string][]byte // Additional guest executables keyed by absolute virtual path.
+    parent          *Machine
+    giveable        map[int]bool
+    toolsRunning    [4]*Machine // Slots stay reserved until DosWaitChild collects their results.
+    toolUntil       time.Time   // End of a child main thread's turn, zero outside the tool scheduler.
+    resumeAt        time.Time   // Earliest useful host resume during a virtual device wait.
+    childPending    bool
+    childCode       int
+    pipes           map[int]*pipe
+    queues          queueTable
+    drag            dragState
+    pendingRelease  *dragRelease // Final pointer position received during a suspended CPU job.
+    clipboard       privateClipboard
+    alarm           int           // Pending WinAlarm type plus one. Zero means no sound at this yield.
+    services        guestServices // Machine-local PM, multimedia and scripting state.
+    workplace       workplaceState
+    process         processState
+    term            *terminal          // Non-nil for interactive sessions.
+    console         *terminal          // Shared far-call device, including redirected output.
+    farCounters     map[string]*Import // Optional counters keyed by module and ordinal.
+    *Presentation                      // Window state, valid between calls to Run.
+
+    SystemLanguage string // "de" for German system dialogs. The default is English.
+
+    Image         *Image // Read-only LX resources and import metadata.
+    Drive         *Drive // Private C: and any mounted snapshots.
+    Name          string // Canonical guest path of the executable.
+    Calls         int    // OS/2 import calls observed since startup.
+    LastAPI       string // Most recently dispatched call, for fault diagnostics.
+    DeniedThreads int    // Requests outside the cooperative worker limits.
+    ExitCode      int    // -1 while running or faulted, otherwise the guest exit status.
+
+    // Trace receives API names and the first five raw stack words when set.
+    Trace io.Writer
+    // Choose handles WinFileDlg. Return a virtual path or "" to cancel.
+    // It may import a file into Drive but must not re-enter Run.
+    Choose func() string
+    // ChooseSave handles a virtual Save As picker, including a new name.
+    // If nil, Choose serves both open and save requests.
+    ChooseSave   func() string
+    AsyncFiles   bool   // Yield WinFileDlg to a host that cannot block while picking a path.
+    AsyncStartup bool   // Yield between startup calls until the host can display the first view.
+    fileRequest  string // Pending virtual picker mode, empty when idle.
+    fileReply    string // Path passed back to the suspended WinFileDlg call.
+
+    media       *virtualMedia // Read-only disks available to an explicit benchmark tool session.
+    timerOrigin time.Time     // Monotonic origin for the guest microsecond timer.
+    usage       cpuUsage      // Guest CPU activity across host requests.
+
+    // Resource accounting spans all synchronous callbacks in a single Run.
+    deadline        time.Time
+    windowAllowance time.Duration // Time reserved for the first window created during a PM input event.
+    readAllowance   time.Duration // One first-read extension, cleared on input or growing output.
+    outputWait      time.Duration // Additional time after a growing file write, zero for ordinary input.
+    budget          int
+    instructions    uintptr
+    resume          func() (error, bool)
+    stopModal       func()
+    yieldUI         func(error) bool
+    canOpenModal    bool
+    depth           int
+    stopped         bool
+    initialized     bool
+    contexts        [20]uintptr     // Saved CPU state at each nested callback depth.
+    handlers        []importHandler // Prelinked entry points in import table order.
+    imports         []string        // API names indexed by the two-byte import stubs.
+
+    sound        soundBlaster
+    releasePorts func()
+    workers      []worker
+    blocked      []worker // Suspended or waiting for a semaphore.
+    pmErrors     pmErrorState
+    matchedFonts fontCatalog // Process-local identities returned in FONTMETRICS.lMatch.
+    storage      threadStorage
+    nls          unicodeState
+    threadSlots  int                // Bit set for each currently mapped worker stack.
+    workerDepth  int                // Callback depth of the interrupted owner when a worker starts.
+    workerTIB    int                // Active worker's thread information block, even in a cross-thread call.
+    mainSP       int                // Main thread's saved stack pointer for synchronous messages.
+    eventTimers  map[int]eventTimer // DOS timers keyed by process-local handle.
+    preempted    bool               // The worker yielded between imports to a timer waiter.
+    atoms        map[string]atom    // Shared by all PM frames in this guest process.
+    nextAtom     int
+    waitEvent    int            // Semaphore that stopped the current worker.
+    waitUntil    time.Time      // Current worker's semaphore timeout or DosSleep deadline.
+    shortYields  int            // Remaining one-millisecond worker yields in this turn.
+    mutexNames   map[string]int // Named mutexes are private to this guest.
+    semRefs      map[int]int    // Additional open references to a semaphore.
+    fileLimit    int            // Advertised number of file slots, including standard streams.
+    jobEnd       time.Time      // Hard deadline for a batch of workers or an interactive export.
+    extended     bool           // A single worker extension is allowed per interactive request.
+    computing    bool           // A CPU-intensive job yielded without reaching a message wait.
+    sliceEnd     time.Time      // Next cooperative refresh for an explicit tool session.
+    display      diveDisplay    // Private direct video mapping for this guest.
+    workerID     int
+    nextTID      int
+    workerCtx    uintptr
+    searches     map[int]*search // Open directory enumeration handles.
+    alloc        map[int]int     // Guest base address to allocation size in bytes.
+    shared       map[string]int  // Session-local name to guest allocation.
+    events       map[int]int     // Event semaphore post counts, local to this process.
+    mutex        map[int]int     // Recursive mutex counts during serialized guest execution.
+    outputBytes  []byte
+    row          int // Previous VIO row, used when converting screen writes to lines.
+}
+
+// New maps an LX executable under name on a new C: drive.
+// args is the guest command line. No host paths are mounted.
+func New(name string, data []byte, args string) (m *Machine, err error) {
+    return NewWithLibraries(name, data, args, nil)
+}
+
+// NewWithLibraries loads explicit OS/2 DLLs by base filename. Dependencies
+// are resolved in guest memory only. No host search path is consulted.
+func NewWithLibraries(name string, data []byte, args string, libraries map[string][]byte) (m *Machine, err error) {
+    im, err := link(data, libraries)
+
+    if err != nil {
+        return nil, err
+    }
+
+    m = &Machine{
+        Image:        im,
+        Drive:        NewDrive(),
+        Presentation: newPresentation(),
+        alloc:        map[int]int{},
+        shared:       map[string]int{},
+        events:       map[int]int{},
+        mutexNames:   map[string]int{},
+        semRefs:      map[int]int{},
+        fileLimit:    20,
+        mutex:        map[int]int{},
+        ExitCode:     -1,
+    }
+
+    defer func() {
+        if err != nil {
+            m.Close()
+        }
+    }()
+    defer fault(&err)
+
+    if err := m.Drive.installSystemFiles(); err != nil {
+        return nil, err
+    }
+
+    m.Name, err = m.Drive.Put(name, data)
+    must(err)
+
+    for filename, b := range libraries {
+        _, err = m.Drive.Put(filename, b)
+        must(err)
+    }
+
+    m.imports = make([]string, len(im.Imports))
+    m.handlers = make([]importHandler, len(im.Imports))
+
+    for index, key := range im.Imports {
+        name := ordinals[key]
+
+        if name == "" {
+            name = key
+        }
+
+        m.imports[index] = name
+        m.handlers[index] = handlerFor(name)
+
+        if name == "DosStartSession" && m.process.source == nil {
+            m.process.source = sessionSource(m.Name, data, libraries)
+        }
+
+        //a dynamically resolved PM procedure can open a modal dialog on its first call
+        if name == "WinDlgBox" || name == "WinProcessDlg" ||
+            name == "WinFileDlg" || name == "WinFontDlg" || name == "WinTrackRect" ||
+            name == "DosQueryProcAddr" {
+            m.canOpenModal = true
+        }
+    }
+
+    m.setup(im, m.Name, args)
+
+    if im.portIO {
+        m.sound.resetMixer()
+
+        m.releasePorts = attachPorts(m.handle, &m.sound)
+    }
+
+    return m, nil
+}
+
+// Stopped is true after an exit or a fatal CPU error. Validation errors
+// from host controls leave the machine available for another event.
+func (m *Machine) Stopped() bool {
+    return m.stopped
+}
+
+// Close releases saved callback contexts and the emulated processor.
+func (m *Machine) Close() {
+    if m.handle == 0 {
+        return
+    }
+
+    m.stopped = true
+
+    if m.stopModal != nil {
+        m.stopModal()
+    }
+
+    for i, child := range m.toolsRunning {
+        if child != nil {
+            child.Close()
+
+            m.toolsRunning[i] = nil
+        }
+    }
+
+    if m.releasePorts != nil {
+        defer m.releasePorts()
+    }
+
+    defer m.cpu.Close()
+
+    for _, list := range [][]worker{m.workers, m.blocked} {
+        for _, w := range list {
+            if w.ctx != 0 {
+                freeContext(w.ctx)
+            }
+        }
+    }
+
+    if m.workerCtx != 0 {
+        freeContext(m.workerCtx)
+    }
+
+    for _, ctx := range m.contexts {
+        if ctx != 0 {
+            freeContext(ctx)
+        }
+    }
+}
+
+// api resolves the INT3 address of an import stub. Unknown ordinals retain
+// their module and number so the host can identify the missing API.
+func (m *Machine) api(addr int) string {
+    if addr <= traps || addr&1 != 0 || addr > traps+len(m.imports)*2 {
+        return ""
+    }
+
+    return m.imports[(addr-traps)/2-1]
+}
+
+// wait retries a blocking import after the next input event or polling slice.
+const wait = -2
+
+// exited unwinds all nested window callbacks on DosExit without reporting a fault.
+type exited struct{}
+
+// runLimits bounds a single guest request, including nested callbacks and
+// pauses for a host repaint. Creating a window or reading a file can add
+// time once per request. Only a growing virtual file can renew the wait
+// between successive blocks.
+type runLimits struct {
+    action   time.Duration // Time to reach the first input wait or output checkpoint.
+    window   time.Duration // One extra interval for building controls after startup.
+    read     time.Duration // One extra interval when a request reads data from a virtual file.
+    progress time.Duration // Allowed gap between writes, zero to disable extensions.
+    total    time.Duration // Hard limit including extensions, zero for the normal job limit.
+}
+
+// Run advances execution until the guest needs a message, keyboard input
+// or a timer, exits or faults. A fault is terminal. Resume a busy tool or
+// startup with Run and a suspended console prompt with ConsoleKey. A PM
+// application gets extra time to build its first frame on a slow CPU.
+// A later event can use the same allowance if it creates new windows.
+// On return to the same interactive client, deliver any deferred mouse release.
+func (m *Machine) Run() error {
+    if err := m.runStep(); err != nil {
+        return err
+    }
+
+    if release := m.pendingRelease; release != nil && !m.Busy() {
+        m.pendingRelease = nil
+
+        if !m.Stopped() && release.frame == m.frameHWND && release.client == m.clientHWND {
+            return m.DragTo(release.x, release.y, true)
+        }
+    }
+
+    return nil
+}
+
+// runStep advances one guest request or resumes its existing execution
+// budget. It returns the guest error before any further input is processed.
+func (m *Machine) runStep() error {
+    const (
+        windowAPI = 3
+        frameTime = 10 * time.Second
+    )
+
+    if m.manualFrame {
+        return m.run(manualFrameLimits(), frameCalls, 3000000)
+    }
+
+    calls := 12000
+    limits := runLimits{action: 3 * time.Second}
+
+    //the first WM_CREATE and WM_PAINT can include an entire directory tree
+    if m.parent == nil && len(m.Tools) == 0 && m.Image != nil && m.Image.kind == windowAPI {
+        if m.initialized {
+            limits.window = frameTime - limits.action
+        } else {
+            limits.action = frameTime
+        }
+    }
+
+    if m.WakeDelay() > 0 {
+        //a resize can coincide with a periodic repaint, each sampling and
+        //drawing every column through several device and graphics calls
+        width := m.sizes[m.clientHWND][0]
+        calls = max(calls, 32*min(width, maxSurfaceAxis))
+    }
+
+    return m.run(limits, calls, 3000000)
+}
+
+// batchLimits bounds a compiler pass on slow hosts. A job without output
+// always has a one-minute limit. WebAssembly allows longer gaps between
+// library blocks. No job can extend its original six-minute deadline.
+func batchLimits() runLimits {
+    progress := 30 * time.Second
+
+    if runtime.GOOS == "js" {
+        progress = time.Minute
+    }
+
+    return runLimits{
+        action:   time.Minute,
+        progress: progress,
+        total:    6 * time.Minute,
+    }
+}
+
+// RunBatch grants an explicitly selected batch job a longer, still finite
+// slice for CPU-intensive work such as compiling and linking a large unit.
+// Growing output can renew the wait up to the absolute batch limit.
+// Interactive calls keep the usual limits, including after this call returns.
+func (m *Machine) RunBatch() error {
+    return m.run(batchLimits(), 180000, 30000000)
+}
+
+// Busy reports whether an explicitly enabled guest job yielded for a repaint.
+// The host must resume it with Run or cancel the session with Close.
+func (m *Machine) Busy() bool {
+    return m.computing
+}
+
+// yieldJob returns control to the host without resetting the job budget.
+// Canceling the iterator unwinds the active guest stack.
+func (m *Machine) yieldJob() {
+    m.computing = true
+
+    resume := m.yieldUI(nil)
+
+    m.computing = false
+
+    if !resume {
+        panic(exited{})
+    }
+}
+
+// run shares one deadline and API budget across all nested guest callbacks.
+func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
+    now := time.Now()
+
+    m.usage.begin(now)
+
+    defer m.usage.end()
+    defer m.placeChildDrawings()
+
+    //a filter may repaint its owner during the next dialog interaction
+    //resuming a published band also needs a fresh surface for the next write
+    for p := m.Presentation; p != nil; p = p.ModalOwner() {
+        p.bandSurface = nil
+    }
+
+    if !m.computing {
+        m.extended = false
+        jobLimit, _ := m.benchmarkLimits()
+
+        if limits.total > 0 && len(m.Tools) == 0 {
+            jobLimit = limits.total
+        }
+
+        m.jobEnd = now.Add(jobLimit)
+        m.deadline = now.Add(limits.action)
+        m.windowAllowance = limits.window
+        m.readAllowance = limits.read
+        m.outputWait = limits.progress
+        m.budget = calls
+        m.instructions = instructions
+        m.sliceEnd = now.Add(45 * time.Millisecond)
+    }
+
+    if !m.canOpenModal && !m.AsyncStartup && len(m.Tools) == 0 {
+        return m.runSlice()
+    }
+
+    if m.resume == nil {
+        m.resume, m.stopModal = iter.Pull(m.runInteractive)
+    }
+
+    result, ok := m.resume()
+
+    if !ok || result != nil {
+        m.stopModal()
+
+        m.resume, m.stopModal = nil, nil
+    }
+
+    return result
+}
+
+// useAllowance adds a one-time interval to the current request and clears
+// the reservation. Creating controls or rereading the same bytes cannot
+// keep an unresponsive guest alive or restart an expired request.
+func (m *Machine) useAllowance(now time.Time, allowance *time.Duration) {
+    extra := *allowance
+    *allowance = 0
+
+    if extra <= 0 || len(m.Tools) != 0 || !now.Before(m.deadline) {
+        return
+    }
+
+    m.deadline = m.deadline.Add(extra)
+
+    if m.deadline.After(m.jobEnd) {
+        m.deadline = m.jobEnd
+    }
+}
+
+// extendOutputDeadline gives a growing virtual file time to produce its
+// next block. The absolute job deadline and API budget never move.
+func (m *Machine) extendOutputDeadline(now time.Time) {
+    if m.outputWait <= 0 || len(m.Tools) != 0 || !now.Before(m.deadline) {
+        return
+    }
+
+    m.readAllowance = 0
+
+    next := now.Add(m.outputWait)
+
+    if next.After(m.jobEnd) {
+        next = m.jobEnd
+    }
+
+    if next.After(m.deadline) {
+        m.deadline = next
+    }
+}
+
+// runInteractive preserves the guest's nested callback stack while a modal
+// dialog waits for input. Close stops the iterator before freeing CPU contexts.
+func (m *Machine) runInteractive(yield func(error) bool) {
+    m.yieldUI = yield
+
+    if err := m.runSlice(); err != nil {
+        yield(err)
+    }
+
+    m.yieldUI = nil
+}
+
+// runSlice advances to a blocking import, processor exit or guest fault.
+func (m *Machine) runSlice() (err error) {
+    if m.stopped {
+        return fmt.Errorf("process stopped")
+    }
+
+    defer func() {
+        if x := recover(); x != nil {
+            m.stopped = true
+
+            if _, ok := x.(exited); !ok {
+                err = fmt.Errorf("%s: %v", m.Name, x)
+
+                if m.LastAPI != "" {
+                    err = fmt.Errorf("%w (API #%d, %s)", err, m.Calls, m.LastAPI)
+                }
+            }
+        }
+    }()
+
+    if !m.initialized {
+        m.initialized = true
+
+        if len(m.Tools) > 0 {
+            //a cache test writes up to twice the virtual machine's reported physical RAM
+            m.Drive.scratch = 2 * physicalMemory
+            m.media = &virtualMedia{}
+        }
+
+        m.initLibraries()
+    }
+
+    m.shortYields = 8
+
+    //a periodic invalidation can share the queued resize paint
+    if len(m.blocked) > 0 && m.resumeSleepers(time.Now(), 0) &&
+        len(m.queue) > 0 && m.queue[len(m.queue)-1][1] == paint {
+        m.runWorker()
+    }
+
+    for m.toolUntil.IsZero() || time.Now().Before(m.toolUntil) {
+        if !m.process.mainSuspended && !m.waitingForMessage() {
+            if m.execute() {
+                m.ExitCode = 0
+                m.stopped = true
+
+                break
+            }
+
+            if m.pendingLayout {
+                m.formatControls()
+
+                continue
+            }
+        }
+
+        if len(m.workers) == 0 {
+            break
+        }
+
+        m.runWorker()
+    }
+
+    if !m.stopped && m.toolUntil.IsZero() {
+        m.prepareMenuLabels()
+    }
+
+    return nil
+}
+
+// invoke calls a guest window procedure synchronously. Save the interrupted
+// registers, arrange a system calling convention stack and return its EAX.
+func (m *Machine) invoke(proc int, args ...int) int {
+    if proc == 0 {
+        return 0
+    }
+
+    check(m.depth < len(m.contexts), "callback depth limit")
+    // Nested PM calls need separate contexts. Reuse them across messages.
+    if m.contexts[m.depth] == 0 {
+        uc(ctxAlloc(m.handle, &m.contexts[m.depth]))
+    }
+
+    ctx := m.contexts[m.depth]
+    m.depth++
+
+    defer func() { m.depth-- }()
+
+    uc(ctxSave(m.handle, ctx))
+
+    defer ctxRestore(m.handle, ctx)
+
+    stack := m.reg(sp) - 4*(1+len(args))
+
+    m.words(stack, append([]int{traps}, args...)...)
+    m.set(sp, stack)
+    m.set(ip, proc)
+    m.execute()
+
+    return m.reg(ax)
+}
+
+// params contains up to twelve 32-bit OS/2 arguments in declaration order.
+// Pointers stay in the guest address space until explicitly read or written.
+type params [12]int
+
+// Fetch a full OS/2 call frame in one native call. The stack starts just
+// below the end of its LX object, so an early call may have fewer words.
+func (m *Machine) arguments() (p params) {
+    start := m.reg(sp) + 4
+    n := len(p) * 4
+
+    if start <= m.Image.stack {
+        n = min(n, m.Image.stack-start)
+    }
+
+    raw := m.read(start, n)
+
+    for i := range n / 4 {
+        p[i] = int(le.Uint32(raw[i*4:]))
+    }
+
+    return p
+}
+
+// execute runs the current thread until a return or wait. Interactive frames
+// and bounded workers can resume across multiple instruction slices without
+// losing registers or extending the enclosing execution deadline.
+// The backend chooses a time or count limit once per entry into the CPU.
+// A two-byte INT3/RET stub for each import yields to the host. A synchronous
+// WinSendMsg can re-enter the guest while the caller's CPU context is saved.
+func (m *Machine) execute() bool {
+    owner := m
+
+    if m.parent != nil {
+        owner = m.parent
+    }
+
+    cooperative := len(owner.Tools) > 0 &&
+        owner.yieldUI != nil &&
+        (m.parent != nil || m.workerID != 0)
+    limit := m.instructions
+
+    //long image filters can run for many blocks between PM calls
+    interactive := m.manualFrame && !cooperative && m.yieldUI != nil
+
+    if interactive && runtime.GOOS == "js" {
+        //keep the desktop responsive during compression on slower Wasm engines
+        limit = 1000000
+    } else if m.manualFrame {
+        limit = max(limit, 64000000)
+    }
+
+    if cooperative {
+        limit = 1000000
+
+        if (m.workerID != 0 && m.media != nil && len(m.media.ready) > 0) ||
+            (!m.toolUntil.IsZero() && (m.workerID != 0 || len(m.workers) > 0)) {
+            //give competing threads time to run between device transfers
+            limit = 65536
+        }
+
+        if !owner.extended {
+            owner.extended = true
+            owner.deadline = time.Now().Add(60 * time.Second)
+            owner.budget = 180000
+
+            if m.workerID != 0 && m.parent == nil {
+                //timed file and memory suites run several passes in one worker
+                owner.budget = 900000000
+                owner.deadline = owner.jobEnd
+            }
+        }
+    }
+
+    isolated := cooperative && m.parent != nil && m.workerID == 0 && len(m.workers) == 0
+    timeout, count := cpuSlice(limit, isolated)
+    pc := m.reg(ip)
+    started := time.Now()
+    ran := false
+
+    for {
+        now := time.Now()
+
+        //yield between control notifications without charging an extra guest call
+        if m.AsyncStartup && m.yieldUI != nil && now.After(m.sliceEnd) {
+            m.yieldJob()
+
+            now = time.Now()
+            started = now
+            m.sliceEnd = now.Add(45 * time.Millisecond)
+        }
+
+        m.budget--
+
+        reading := m.media != nil && len(m.media.ready) != 0
+
+        check(m.budget >= 0 && now.Before(m.deadline), "execution budget exceeded")
+
+        if (len(m.eventTimers) > 0 || len(m.blocked) > 0) &&
+            m.atThreadRoot() && (cooperative || m.budget&255 == 0) {
+            before := len(m.workers)
+
+            m.pollTimers(now)
+
+            if m.workerID != 0 && len(m.workers) > before {
+                m.preempted = true
+
+                return false
+            }
+        }
+
+        if ran && m.atThreadRoot() && !m.toolUntil.IsZero() &&
+            (!now.Before(m.toolUntil) || (m.workerID == 0 && len(m.workers) > 0)) {
+            //the creator and its workers each get a turn before the next process
+            m.preempted = m.workerID != 0
+
+            return false
+        }
+
+        if reading && m.atThreadRoot() && m.pauseForRead(now) {
+            return false
+        }
+
+        if cooperative && ran && m.workerID != 0 && m.atThreadRoot() &&
+            (len(m.workers) > 0 || !m.toolUntil.IsZero()) &&
+            (m.budget&1023 == 0 || now.Sub(started) >= time.Millisecond) {
+            //a foreground I/O loop can otherwise starve its timer worker
+            m.preempted = true
+
+            return false
+        }
+
+        if cooperative && m.budget&1023 == 0 {
+            //the global information segment exposes a live millisecond clock
+            m.words(gis, int(now.Unix()), int(uint32(now.UnixMilli())))
+        }
+
+        if cooperative && now.After(owner.sliceEnd) {
+            m.presentVideo()
+            m.presentRaster()
+
+            owner.yieldJob()
+
+            started = time.Now()
+            owner.sliceEnd = started.Add(45 * time.Millisecond)
+
+            continue
+        }
+
+        rc := emuStart(m.handle, uint64(pc), 0, timeout, count)
+        ran = true
+        pc = m.reg(ip)
+        addr := pc - 1
+
+        //a translation block may end before the next PM call
+        if rc == 0 && pc != 0 && (cooperative || interactive) {
+            if interactive && limit > 8000000 {
+                //subsequent chunks bound host latency during a long encoding pass
+                limit = 8000000
+                timeout, count = cpuSlice(limit, false)
+            }
+
+            if interactive && time.Since(started) >= 250*time.Millisecond {
+                m.yieldJob()
+
+                started = time.Now()
+                m.sliceEnd = started.Add(45 * time.Millisecond)
+            }
+
+            continue
+        }
+
+        if rc == 0 {
+            panic(fmt.Errorf("guest stopped or instruction budget reached at %#x", addr+1))
+        }
+
+        // UC_ERR_EXCEPTION is expected for the INT3 import stubs.
+        if rc != 21 {
+            panic(fmt.Errorf("CPU stopped at %#x (%s)", addr+1, errorString(rc)))
+        }
+
+        if addr == traps {
+            return true
+        }
+
+        if m.console != nil && addr >= 0xfc01 && addr < 0xfe00 && m.reg(cs) == m.segments[traps] {
+            code := m.termCall((addr - 0xfc01) / 8)
+
+            if code == wait {
+                m.set(ip, addr-1)
+
+                return false
+            }
+
+            m.set(ax, code)
+
+            continue
+        }
+
+        api := m.api(addr)
+
+        check(api != "", "unexpected guest interrupt at %#x", addr)
+
+        m.Calls++
+        m.LastAPI = api
+        p := m.arguments()
+
+        if m.Trace != nil {
+            fmt.Fprintf(m.Trace, "%s%s %x\n", strings.Repeat("  ", m.depth), api, p[:5])
+        }
+
+        result := m.handlers[(addr-traps)/2-1](m, api, p)
+
+        if result == wait {
+            check(m.atThreadRoot(), "nested wait unsupported")
+            m.set(ip, addr)
+
+            return false
+        }
+
+        m.set(ax, result)
+    }
+}
+
+// output appends redirected DOS or VIO bytes subject to the session quota.
+func (m *Machine) output(b []byte) {
+    check(len(m.outputBytes)+len(b) <= 1<<20, "console output limit")
+
+    m.outputBytes = append(m.outputBytes, b...)
+}
+
+// Console returns accumulated CP850 output as UTF-8 with control characters
+// removed except for line feeds and tabs. Reading it leaves the buffer intact.
+func (m *Machine) Console() string {
+    return strings.Map(func(c rune) rune {
+        if c >= 32 && c != 127 || c == '\n' || c == '\t' {
+            return c
+        }
+
+        return -1
+    }, decode(m.outputBytes))
+}

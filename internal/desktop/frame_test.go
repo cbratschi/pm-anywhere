@@ -1,0 +1,254 @@
+package desktop
+
+import (
+    "fmt"
+    "os"
+    "path/filepath"
+    "runtime"
+    "testing"
+)
+
+// TestMain runs the optional frame check on the startup thread required by Tk.
+func TestMain(m *testing.M) {
+    if os.Getenv("PMANYWHERE_UI_TEST") == "1" {
+        runtime.LockOSThread()
+
+        if runtime.GOOS == "windows" && os.Getenv("PMANYWHERE_TK_DIR") == "" {
+            dir, err := filepath.Abs("../../release/tk")
+
+            if err != nil {
+                panic(err)
+            }
+
+            if err := os.Setenv("PMANYWHERE_TK_DIR", dir); err != nil {
+                panic(err)
+            }
+        }
+
+        frameErr = initialize()
+
+        if frameErr == nil {
+            frameErr = checkLiteralArguments()
+        }
+
+        if frameErr == nil {
+            _, frameErr = evalScript(frameTest)
+
+            if frameErr == nil {
+                frameErr = checkBrowserWindow()
+            }
+
+            if frameErr == nil {
+                frameErr = checkClientWindow("edp101b2.zip", "EDITOR.EXE")
+            }
+
+            if frameErr == nil {
+                frameErr = checkClientWindow("mixom200.zip", "MIXOMAT.EXE")
+            }
+
+            if frameErr == nil {
+                frameErr = checkSysbenchWindow()
+            }
+
+            if frameErr == nil {
+                frameErr = checkPMViewWindow()
+            }
+
+            if frameErr == nil {
+                frameErr = checkTerminal()
+            }
+        }
+    }
+
+    os.Exit(m.Run())
+}
+
+// checkLiteralArguments protects the boundary shared by both Tk adapters.
+// Brackets, substitutions and separators must stay in the guest's string.
+func checkLiteralArguments() error {
+    const text = "Öffnen $::titleText [error unexpected]; \\ { }\nß"
+
+    empty, err := evalScript("")
+
+    if err != nil || empty != "" {
+        return fmt.Errorf("empty host script returned %q, %v", empty, err)
+    }
+
+    got, err := evalWords("set", "::pmLiteralTest", text)
+
+    if err != nil {
+        return err
+    }
+
+    if got != text {
+        return fmt.Errorf("Tcl argument changed to %q", got)
+    }
+
+    return nil
+}
+
+// frameErr carries the result from the main thread to the test goroutine.
+var frameErr error
+
+// TestFitDisplay checks both limiting dimensions and a larger host window.
+func TestFitDisplay(t *testing.T) {
+    type fitCase struct {
+        width, height int
+        wantW, wantH  int
+    }
+
+    cases := []fitCase{
+        {640, 457, 640, 400},
+        {651, 400, 640, 400},
+        {1440, 720, 1152, 720},
+        {1920, 1080, 1280, 800},
+    }
+
+    for _, tc := range cases {
+        w, h := fitDisplay(1280, 800, tc.width, tc.height)
+
+        if w != tc.wantW || h != tc.wantH {
+            t.Errorf(
+                "fit in %dx%d = %dx%d, want %dx%d",
+                tc.width,
+                tc.height,
+                w,
+                h,
+                tc.wantW,
+                tc.wantH,
+            )
+        }
+    }
+}
+
+// TestWindowTransitions requires a real window manager. Run separately with
+// PMANYWHERE_UI_TEST=1 so ordinary builds never open a desktop on the host.
+func TestWindowTransitions(t *testing.T) {
+    if os.Getenv("PMANYWHERE_UI_TEST") != "1" {
+        t.Skip("requires an interactive desktop")
+    }
+
+    if frameErr != nil {
+        t.Fatal(frameErr)
+    }
+}
+
+// frameTest exercises the enlarged grips and caption buttons in Tk. A pointer move
+// after the second double-click used to reapply the full-screen drag geometry.
+const frameTest = `
+proc doubleClick {time} {
+    foreach phase {ButtonPress ButtonRelease ButtonPress ButtonRelease} {
+        event generate .caption.title <$phase-1> -time $time -x 90 -y 9
+        incr time 40
+    }
+    update
+}
+setDensity 144
+buildWindow
+setTheme warp4 en Host Min Max Restore Close Window
+finishControls
+showWindow
+update
+set original [wm geometry .]
+
+# Drag from inside the client, beyond the small visible frame. The corner
+# moves both sides and a side grip must keep the other dimension fixed.
+proc testGrip {edge insetX insetY dx dy} {
+    set geometry [wm geometry .]
+    set w [winfo width .]
+    set h [winfo height .]
+    set x [expr {[winfo rootx .]+$w-[px $insetX]-[winfo rootx .paper.view]}]
+    set y [expr {[winfo rooty .]+$h-[px $insetY]-[winfo rooty .paper.view]}]
+    set saved [.paper.view cget -cursor]
+
+    event generate .paper.view <Motion> -x $x -y $y
+    if {[.paper.view cget -cursor] ne [.edge$edge cget -cursor]} {
+        error "missing $edge cursor inside the client"
+    }
+
+    event generate .paper.view <ButtonPress-1> -x $x -y $y
+    if {![info exists ::resizeDrag] || [info exists ::dragOrigin]} {
+        error "resize press reached the guest"
+    }
+
+    incr x 31
+    incr y 23
+    event generate .paper.view <B1-Motion> -x $x -y $y
+    event generate .paper.view <ButtonRelease-1> -x $x -y $y
+    update
+
+    if {[winfo width .] != $w+$dx || [winfo height .] != $h+$dy ||
+        [info exists ::resizeDrag] || [.paper.view cget -cursor] ne $saved} {
+        error "incorrect $edge resize from $geometry to [wm geometry .]"
+    }
+
+    wm geometry . $geometry
+    update
+}
+
+testGrip se 14 14 31 23
+testGrip e 7 50 31 0
+testGrip s 50 7 0 23
+
+workerDisplay 640 400
+update
+if {[winfo width .paper.view] != 640 || [winfo height .paper.view] != 400} {
+    error "incorrect worker display size"
+}
+workerDisplay 0 0
+update
+if {[wm geometry .] ne $original} {error "worker changed owner size"}
+doubleClick 1100
+if {!$::zoomed || [wm geometry .] eq $original} {error "maximize failed"}
+if {[resizeZone [expr {[winfo width .]-2}] [expr {[winfo height .]-2}]] ne ""} {
+    error "maximized frame retained a resize grip"
+}
+doubleClick 2600
+event generate .caption.title <B1-Motion> -time 2790 -x 91 -y 9
+update
+if {$::zoomed || [wm geometry .] ne $original} {error "restore failed"}
+setTheme native de Systemfenster Min Max Restore Close Fenster
+finishControls
+update
+if {[.menubar index "Fenster"] eq "none"} {error "missing native Window menu"}
+entry .themeEntry
+place .themeEntry -x 18 -y 22
+.themeEntry insert 0 "sample"
+update
+focus .themeEntry
+update
+set ::pending {}
+event generate .themeEntry <Control-Shift-T>
+update
+if {$::pending ne "theme" || [.themeEntry get] ne "sample"} {
+    error "theme shortcut in [focus] sent $::pending with text [.themeEntry get]"
+}
+destroy .themeEntry
+set ::pending {}
+set menu [.menubar entrycget "Fenster" -menu]
+$menu invoke "OS/2 Warp 4"
+if {$::pending ne {{theme warp4}}} {error "failed to request Warp 4"}
+setTheme warp4 de Systemfenster Min Max Restore Close Fenster
+finishControls
+update
+if {![winfo ismapped .caption.title] || ![wm overrideredirect .]} {error "frame hidden"}
+set ::pending {}
+set time 4800
+
+foreach phase {ButtonPress ButtonRelease ButtonPress ButtonRelease} {
+    event generate .caption.icon <$phase-1> -time $time -x 6 -y 6
+    update idletasks
+
+    if {$time == 4800 && ($::pmMenu::count != 1 || ![winfo ismapped .pmMenu0])} {
+        error "system menu was not visible on the first press"
+    }
+
+    incr time 40
+}
+
+if {$::pending ne "close" || $::pmMenu::count || [grab current .] ne ""} {
+    error "system icon double-click failed"
+}
+
+wm withdraw .
+`

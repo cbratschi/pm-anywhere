@@ -1,0 +1,402 @@
+* {
+    box-sizing: border-box;
+}
+[hidden] {
+    display: none !important;
+}
+body {
+    --face: #ccc;
+    --accent: #210890;
+    --raised:
+        inset 1px 1px white, inset -1px -1px #666, inset 2px 2px #eee,
+        inset -2px -2px #999;
+    --sunken: inset 1px 1px #555, inset -1px -1px white, inset 2px 2px #888;
+    margin: 0;
+    height: 100vh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    font:
+        bold 13px Arial,
+        sans-serif;
+    overflow: hidden;
+    background: #007f80;
+    user-select: none;
+}
+button,
+select,
+header,
+.menu {
+    background: var(--face);
+    color: black;
+    font: inherit;
+    box-shadow: var(--raised);
+    border: 0;
+    border-radius: 0;
+    padding: 3px 7px;
+}
+button {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    cursor: default;
+}
+button:focus-visible,
+select:focus-visible {
+    outline: 1px dotted currentColor;
+    outline-offset: -4px;
+}
+button:active,
+button[aria-expanded="true"],
+button[aria-pressed="true"] {
+    box-shadow: var(--sunken);
+    background: #b6b6b6;
+}
+button:active > * {
+    transform: translate(1px, 1px);
+}
+button img {
+    width: 19px;
+    height: 19px;
+    object-fit: contain;
+    image-rendering: pixelated;
+}
+button img[src="logo.svg"] {
+    image-rendering: auto;
+}
+#center {
+    display: flex;
+    gap: 3px;
+    align-items: stretch;
+    flex: none;
+    height: 36px;
+    padding: 4px;
+    z-index: 2;
+}
+#start img,
+.brand img {
+    width: 23px;
+    height: 23px;
+}
+#switch {
+    width: 36px;
+}
+.switchIcon,
+.openIcon {
+    width: 18px;
+    height: 14px;
+    background: linear-gradient(var(--accent) 3px, white 3px);
+    border: 1px solid #333;
+    display: block;
+    margin: 3px;
+}
+.switchIcon {
+    box-shadow:
+        -3px -3px #ddd,
+        -4px -4px #333;
+}
+.openIcon {
+    background: #ffdc71;
+    box-shadow:
+        inset 0 2px #b78013,
+        inset 1px 3px #fff7ad;
+    transform: skew(-10deg);
+}
+.ridge {
+    width: 2px;
+    box-shadow:
+        -1px 0 #777,
+        1px 0 white;
+    margin: 2px 3px;
+}
+#clock {
+    display: grid;
+    place-items: center;
+    box-shadow: var(--sunken);
+    min-width: 56px;
+    font-variant-numeric: tabular-nums;
+}
+#tasks {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 3px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+#tasks button {
+    flex: 0 1 190px;
+    min-width: 34px;
+    justify-content: flex-start;
+}
+#tasks span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#workspace {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    isolation: isolate;
+    overflow: hidden;
+}
+.window {
+    position: absolute;
+    width: min(650px, 100%);
+    height: min(507px, 100%);
+    min-width: min(294px, 100%);
+    min-height: min(180px, 100%);
+    max-width: 100%;
+    max-height: 100%;
+    overflow: hidden;
+    box-shadow: 3px 4px #00253f58;
+    background: var(--face);
+}
+.window.vpWindow {
+    width: min(850px, 100%);
+    height: min(552px, 100%);
+}
+.window.fixedDialog {
+    min-width: 0;
+    min-height: 0;
+}
+.window.guestScreen,
+.window.full {
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+}
+.window.workerDisplay:not(.full) {
+    inset: 0 !important;
+    width: var(--display-width) !important;
+    height: var(--display-height) !important;
+    margin: auto;
+}
+.resizeGrip {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    touch-action: none;
+}
+.resizeGrip.corner {
+    width: 18px;
+    height: 18px;
+    cursor: nwse-resize;
+}
+.resizeGrip.right {
+    top: 24px;
+    bottom: 18px;
+    width: 8px;
+    cursor: ew-resize;
+}
+.resizeGrip.bottom {
+    left: 0;
+    right: 18px;
+    height: 8px;
+    cursor: ns-resize;
+}
+/* Keep the corner grab area on both sides of a PM scrollbar. Only the
+   outer frame may intercept a press beside the down arrow or slider. */
+.window.verticalBar {
+    --frame-inset: 4px;
+}
+
+.window.verticalBar > .resizeGrip.right {
+    width: var(--frame-inset);
+}
+
+.window.verticalBar > .resizeGrip.corner {
+    --inner: calc(100% - var(--frame-inset));
+    clip-path: polygon(var(--inner) 0, 100% 0, 100% 100%, 0 100%, 0 var(--inner), var(--inner) var(--inner));
+}
+
+.window:is(.fixedDialog, .guestScreen, .full, .workerDisplay) > .resizeGrip {
+    display: none;
+}
+iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: none;
+}
+#shortcuts {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: start;
+    align-items: start;
+    gap: 16px;
+    padding: 16px;
+    height: 100%;
+    overflow: auto;
+}
+#shortcuts section {
+    width: 148px;
+    color: white;
+    text-align: center;
+    text-shadow: 1px 1px #183a48;
+}
+#shortcuts section:has(> div:empty) {
+    display: none;
+}
+#shortcuts h2 {
+    margin: 0 0 10px;
+    border-bottom: 1px solid #ffffff8c;
+    box-shadow: 0 1px #0006;
+    padding: 4px 0 6px;
+    font: bold 13px/1.25 Arial, sans-serif;
+}
+#shortcuts section > div {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+#shortcuts button {
+    flex-direction: column;
+    color: white;
+    box-shadow: none;
+    background: none;
+    width: 100px;
+    padding: 5px 2px;
+    gap: 4px;
+    text-shadow: 1px 1px #183a48;
+}
+#shortcuts img {
+    width: 32px;
+    height: 32px;
+}
+#shortcuts span {
+    padding: 2px 4px;
+}
+#shortcuts button:focus span,
+#shortcuts button:active span {
+    background: var(--accent);
+    outline: 1px dotted white;
+}
+.menu {
+    position: fixed;
+    z-index: 3;
+    min-width: 208px;
+    padding: 3px;
+    box-shadow:
+        var(--raised),
+        2px 3px #0007;
+    max-height: calc(100dvh - 36px);
+    overflow: auto;
+}
+.menu button {
+    padding: 4px 9px;
+    width: 100%;
+    box-shadow: none;
+    justify-content: flex-start;
+    gap: 9px;
+}
+.menu button img {
+    width: 24px;
+    height: 24px;
+}
+.menu button:is(:hover, :focus-visible) {
+    background: var(--accent);
+    color: white;
+}
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 9px;
+    margin-bottom: 3px;
+    background: var(--accent);
+    color: white;
+    font-size: 14px;
+}
+hr {
+    margin: 3px 5px;
+    border: 0;
+    border-top: 1px solid gray;
+    border-bottom: 1px solid white;
+}
+#notice {
+    position: absolute;
+    bottom: 8px;
+    left: 8px;
+    padding: 9px;
+    color: #111;
+    background: #fff5c1;
+    white-space: pre-wrap;
+    max-width: min(95%, 580px);
+    z-index: 99999;
+}
+.warp3 {
+    --accent: #400080;
+    background: #006969;
+}
+.warp3 #center {
+    order: 1;
+    align-self: center;
+    margin-bottom: 5px;
+    width: min(96%, 780px);
+    height: 49px;
+    padding: 5px;
+    outline: 1px solid #222;
+}
+.warp3 #tasks button {
+    flex: none;
+    padding: 3px 6px;
+}
+.warp3 #tasks span {
+    display: none;
+}
+.warp3 #tasks img {
+    width: 32px;
+    height: 32px;
+}
+.warp3 #start img {
+    width: 30px;
+    height: 30px;
+}
+.ecs {
+    --accent: #353692;
+    --face: #d7d7d7;
+    background: #406b91;
+}
+.ecs #center,
+.candybarz #center {
+    background: linear-gradient(#f0f0f0, var(--face) 60%, #999);
+}
+.candybarz {
+    --accent: #583995;
+    background: #45507a;
+}
+.native {
+    --accent: #195380;
+    --face: #eee;
+    font: 13px system-ui;
+}
+@media (max-width: 620px) {
+    #center {
+        gap: 1px;
+    }
+    #center select {
+        font-size: 12px;
+        padding: 1px;
+        max-width: 90px;
+    }
+    #tasks span,
+    .ridge,
+    #clock {
+        display: none;
+    }
+    #tasks button {
+        flex: none;
+        padding: 3px 5px;
+    }
+    #shortcuts {
+        gap: 6px;
+        padding: 5px;
+    }
+    #shortcuts section {
+        width: min(148px, calc(50% - 3px));
+    }
+}

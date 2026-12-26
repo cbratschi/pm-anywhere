@@ -1,0 +1,32 @@
+# Contributing to PM Anywhere
+
+Contributions are welcome when they follow the [project rules](AGENTS.md).
+Read the [architecture notes](docs/runtime.md) and [compatibility table](docs/compatibility.md)
+before changing the runtime. Browser contributions also follow the
+[web rules](web/AGENTS.md).
+
+## Bug reports
+
+Use the issue form only for a failure of a verified feature in a
+[listed compatible program](docs/compatibility.md#bug-report-scope).
+Please do not open issues for unlisted software, known limitations or
+unimplemented APIs.
+
+## Bringing your own program to PM Anywhere
+
+Contributors are welcome to get their own OS/2 programs running and submit
+a pull request directly. No issue is required.
+
+1. Describe the original application's version, the action that fails and
+   what an OS/2 user should see. Include the host, theme, language, display
+   scale and a minimal reproduction. Remove private filenames and data.
+2. Implement the shared API or resource behavior behind the failure. Keep
+   application-specific workarounds out of the UI. Preserve the sandbox.
+3. Add a regression test. Make proprietary fixtures optional and document
+   how a tester can supply a licensed copy locally.
+4. Run the relevant checks in [Development](README.md#development).
+   Report the commands, results, skipped checks and remaining gaps. For
+   rendering changes compare native and browser output at two display scales.
+5. Submit a focused change with its documentation and explain any new
+   dependencies. Keep generated builds and third-party guest binaries out
+   of Git. Contributions to the project source use the [MIT license](LICENSE).

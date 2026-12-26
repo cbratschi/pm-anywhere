@@ -1,0 +1,256 @@
+package pm
+
+import (
+    "maps"
+    "slices"
+    "strings"
+)
+
+// DosCopy accepts only these three flags. Virtual C: stores extended
+// attributes, so DCPY_FAILEAS needs no lossy fallback.
+const (
+    copyExisting = 1
+    copyAppend   = 2
+    copyFailEAs  = 4
+)
+
+// createDirectory adds one directory under an existing writable parent.
+// Reject a malformed EA list before exposing the new directory to the guest.
+func (m *Machine) createDirectory(name string, attributes int) int {
+    d := m.Drive
+    key := d.resolve(name)
+
+    if key == "" || strings.ContainsAny(key, "*?") {
+        return rcInvalidName
+    }
+
+    if _, file := d.files[key]; file || key[0] != 'C' || d.dirs[key] {
+        return rcAccessDenied
+    }
+
+    if !d.dirs[parentDir(key)] {
+        return rcPathNotFound
+    }
+
+    if len(d.dirs) >= 256 {
+        return rcDiskFull
+    }
+
+    d.dirs[key] = true
+
+    if attributes != 0 {
+        if rc := m.setFileInfo(key, params{0, 2, attributes, 12}); rc != 0 {
+            delete(d.dirs, key)
+
+            return rc
+        }
+    }
+
+    return 0
+}
+
+// removeDirectory removes an empty directory and its extended attributes.
+// A mounted snapshot, drive root or current directory cannot be removed.
+func (d *Drive) removeDirectory(name string) int {
+    key := d.resolve(name)
+
+    if !d.dirs[key] {
+        return rcPathNotFound
+    }
+
+    if len(key) <= 3 || key[0] != 'C' {
+        return rcAccessDenied
+    }
+
+    if key == canonical('C', d.cwd['C']) {
+        return rcCurrentDirectory
+    }
+
+    for file := range d.files {
+        if parentDir(file) == key {
+            return rcAccessDenied
+        }
+    }
+
+    for folder := range d.dirs {
+        if parentDir(folder) == key {
+            return rcAccessDenied
+        }
+    }
+
+    delete(d.dirs, key)
+    delete(d.ea, key)
+
+    return 0
+}
+
+// copyAttributes gives a new or replaced entry its own copy of the
+// packed FEA2 list. Appending bytes leaves the destination's list intact.
+func (d *Drive) copyAttributes(from, to string) {
+    if ea := d.ea[from]; ea != nil {
+        d.ea[to] = slices.Clone(ea)
+    } else {
+        delete(d.ea, to)
+    }
+}
+
+// copyVirtualFile copies a single file using resolved drive paths. All
+// bounds and open handles are checked before replacing the destination.
+func (d *Drive) copyVirtualFile(from, to string, flags int) int {
+    data, ok := d.files[from]
+
+    if !ok {
+        return rcFileNotFound
+    }
+
+    if from == to || to == "" || to[0] != 'C' || d.dirs[to] {
+        return rcAccessDenied
+    }
+
+    if !d.dirs[parentDir(to)] {
+        return rcPathNotFound
+    }
+
+    previous, exists := d.files[to]
+
+    if exists && flags&(copyExisting|copyAppend) == 0 {
+        return rcAccessDenied
+    }
+
+    for _, open := range d.handles {
+        if open.key == to {
+            return rcSharingViolation
+        }
+    }
+
+    appendData := exists && flags&copyAppend != 0
+    size := len(data)
+
+    if appendData {
+        size += len(previous)
+    }
+
+    if !d.fits(to, size) {
+        return rcDiskFull
+    }
+
+    if appendData {
+        result := make([]byte, size)
+
+        copy(result, previous)
+        copy(result[len(previous):], data)
+
+        d.files[to] = result
+    } else {
+        d.files[to] = slices.Clone(data)
+
+        d.copyAttributes(from, to)
+    }
+
+    return 0
+}
+
+// copyPath implements DosCopy for files and directory trees. Both names are
+// interpreted inside the guest. OS/2 wildcards are illegal in either path.
+func (d *Drive) copyPath(source, target string, flags int) int {
+    if flags&^(copyExisting|copyAppend|copyFailEAs) != 0 {
+        return rcInvalidParameter
+    }
+
+    from, to := d.resolve(source), d.resolve(target)
+
+    if from == "" || to == "" ||
+        strings.ContainsAny(from, "*?") || strings.ContainsAny(to, "*?") {
+        return rcInvalidName
+    }
+
+    if to[0] != 'C' || from == to {
+        return rcAccessDenied
+    }
+
+    if !d.dirs[parentDir(from)] || !d.dirs[parentDir(to)] {
+        return rcPathNotFound
+    }
+
+    if d.dirs[from] {
+        return d.copyTree(from, to, flags&copyExisting)
+    }
+
+    if d.dirs[to] {
+        base := from[strings.LastIndexByte(from, '\\')+1:]
+        to = d.resolve(strings.TrimSuffix(to, "\\") + "\\" + base)
+    }
+
+    return d.copyVirtualFile(from, to, flags)
+}
+
+// copyTree stages the directory entries in shallow copies of the file
+// tables. Only new file contents consume storage. A quota failure leaves
+// the original drive intact, including any preexisting destination files.
+func (d *Drive) copyTree(from, to string, flags int) int {
+    prefix := strings.TrimSuffix(from, "\\") + "\\"
+
+    //overlapping trees could overwrite unread entries in the staging table
+    if strings.HasPrefix(to, prefix) || strings.HasPrefix(from, strings.TrimSuffix(to, "\\")+"\\") {
+        return rcAccessDenied
+    }
+
+    next := *d
+    next.dirs = maps.Clone(d.dirs)
+    next.files = maps.Clone(d.files)
+    next.ea = maps.Clone(d.ea)
+
+    for dir := range d.dirs {
+        if dir != from && !strings.HasPrefix(dir, prefix) {
+            continue
+        }
+
+        dest := to
+
+        if dir != from {
+            dest = d.resolve(strings.TrimSuffix(to, "\\") + "\\" + dir[len(prefix):])
+        }
+
+        if dest == "" {
+            return rcNameTooLong
+        }
+
+        if _, occupied := d.files[dest]; occupied {
+            return rcDirectory
+        }
+
+        if !next.dirs[dest] {
+            if len(next.dirs) >= 256 {
+                return rcDiskFull
+            }
+
+            next.dirs[dest] = true
+
+            next.copyAttributes(dir, dest)
+        }
+    }
+
+    for name := range d.files {
+        if !strings.HasPrefix(name, prefix) {
+            continue
+        }
+
+        dest := d.resolve(strings.TrimSuffix(to, "\\") + "\\" + name[len(prefix):])
+
+        if dest == "" {
+            return rcNameTooLong
+        }
+
+        if _, exists := d.files[dest]; exists && flags == 0 {
+            continue
+        }
+
+        if rc := next.copyVirtualFile(name, dest, flags); rc != 0 {
+            return rc
+        }
+    }
+
+    d.dirs, d.files, d.ea = next.dirs, next.files, next.ea
+
+    return 0
+}

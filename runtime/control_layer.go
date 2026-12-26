@@ -1,0 +1,265 @@
+package pm
+
+import (
+    "image"
+    "image/draw"
+    "math"
+
+    "golang.org/x/image/vector"
+)
+
+// controlPath records a filled outline at its position in the PM paint order.
+// Coordinates remain in logical client pixels until a host requests a layer.
+type controlPath struct {
+    before int
+    rgb    int
+    points []image.Point
+    arc    int // Zero for polygons, 1 and 2 for the rim halves, 3 for a filled dot.
+}
+
+// polygon inserts a closed control outline before the next solid fill.
+func (v *ClientView) polygon(rgb int, points ...image.Point) {
+    v.paths = append(v.paths, controlPath{
+        before: len(v.Marks),
+        rgb:    rgb,
+        points: points,
+    })
+}
+
+// ControlLayer renders dialog shapes at the host density. A nil result keeps
+// the inexpensive rectangle path for clients without curves or slanted edges.
+// The allocation limit also applies to unusually large guest templates.
+func (v *ClientView) ControlLayer(dpi int) *image.RGBA {
+    if len(v.paths) == 0 || dpi < 96 || dpi > 384 {
+        return nil
+    }
+
+    w, h := (v.Width*dpi+48)/96, (v.Height*dpi+48)/96
+
+    if w < 1 || h < 1 || w > maxSurfaceAxis || h > maxSurfaceAxis || w*h > maxControlPixels {
+        return nil
+    }
+
+    layer := image.NewRGBA(image.Rect(0, 0, w, h))
+
+    v.paintControls(layer, dpi)
+
+    return layer
+}
+
+// ScrollLayer renders just the vertical frame control at the host density.
+// Its bounds include the physical client offset. This keeps the vector
+// arrows sharp without allocating a full image of a scrolling document.
+// A client without a scrollbar or outside the surface limits returns nil.
+func (v *ClientView) ScrollLayer(dpi int) *image.RGBA {
+    const logicalDPI = 96 // Logical PM pixels per inch.
+
+    if v.scroll == nil || dpi < logicalDPI || dpi > 4*logicalDPI ||
+        v.Width > maxSurfaceAxis || v.Height > maxSurfaceAxis {
+        return nil
+    }
+
+    px := func(n int) int {
+        return (n*dpi + logicalDPI/2) / logicalDPI
+    }
+    bounds := image.Rect(px(v.Width-v.ScrollWidth), 0, px(v.Width), px(v.Height))
+
+    if bounds.Empty() || bounds.Dx() > maxControlPixels/bounds.Dy() {
+        return nil
+    }
+
+    layer := image.NewRGBA(bounds)
+
+    v.scroll.paintControls(layer, dpi)
+
+    return layer
+}
+
+// paintControls snaps flat fills to device boundaries and smooths only paths.
+// The same order applies to live windows and suspended dialog owners.
+func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
+    paths := v.paths
+    px := func(n int) int {
+        return int(math.Round(float64(n) * float64(dpi) / 96))
+    }
+
+    for i, mark := range v.Marks {
+        for len(paths) > 0 && paths[0].before == i {
+            paths[0].paint(dst, dpi)
+
+            paths = paths[1:]
+        }
+
+        bounds := image.Rect(px(mark.X), px(mark.Y), px(mark.X+mark.W), px(mark.Y+mark.H))
+
+        draw.Draw(dst, bounds, image.NewUniform(rasterColor(mark.RGB)), image.Point{}, draw.Src)
+    }
+
+    for _, path := range paths {
+        path.paint(dst, dpi)
+    }
+
+    if v.scroll != nil {
+        v.scroll.paintControls(dst, dpi)
+    }
+
+    for _, mark := range v.scrollGrip(dpi) {
+        bounds := image.Rect(mark.X, mark.Y, mark.X+mark.W, mark.Y+mark.H)
+
+        draw.Draw(dst, bounds, image.NewUniform(rasterColor(mark.RGB)), image.Point{}, draw.Src)
+    }
+}
+
+// ControlMarks flattens paths into logical scan lines when the full control
+// layer exceeds the host allocation limit. Check marks, tabs, radio buttons
+// and spin arrows retain their original order relative to solid fills.
+func (v *ClientView) ControlMarks() []Mark {
+    if len(v.paths) == 0 {
+        return v.Marks
+    }
+
+    clip := image.Rect(0, 0, v.Width, v.Height)
+    out := make([]Mark, 0, len(v.Marks))
+    first := 0
+
+    for _, path := range v.paths {
+        out = append(out, v.Marks[first:path.before]...)
+        first = path.before
+
+        bounds := path.bounds(96).Intersect(clip)
+
+        if bounds.Empty() || bounds.Dx() > maxControlPixels/bounds.Dy() {
+            continue
+        }
+
+        mask := image.NewRGBA(bounds)
+
+        path.paint(mask, 96)
+
+        for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+            for x := bounds.Min.X; x < bounds.Max.X; {
+                if mask.RGBAAt(x, y).A < 64 {
+                    x++
+
+                    continue
+                }
+
+                left := x
+
+                for x < bounds.Max.X && mask.RGBAAt(x, y).A >= 64 {
+                    x++
+                }
+
+                out = append(out, Mark{X: left, Y: y, W: x - left, H: 1, RGB: path.rgb})
+            }
+        }
+    }
+
+    return append(out, v.Marks[first:]...)
+}
+
+// bounds includes the partially covered edge pixels of a scaled outline.
+func (path controlPath) bounds(dpi int) image.Rectangle {
+    scale := float64(dpi) / 96
+
+    var bounds image.Rectangle
+
+    for _, pt := range path.points {
+        x := int(math.Floor(float64(pt.X) * scale))
+        y := int(math.Floor(float64(pt.Y) * scale))
+        bounds = bounds.Union(image.Rect(x, y, x+2, y+2))
+    }
+
+    return bounds
+}
+
+// paint limits temporary coverage masks to the visible bounds of one outline.
+func (path controlPath) paint(dst *image.RGBA, dpi int) {
+    scale := float32(dpi) / 96
+    bounds := path.bounds(dpi).Intersect(dst.Bounds())
+
+    if bounds.Empty() {
+        return
+    }
+
+    pen := vector.NewRasterizer(bounds.Dx(), bounds.Dy())
+
+    if path.arc != 0 {
+        path.roundButton(pen, scale, bounds.Min)
+    } else {
+        for i, pt := range path.points {
+            x := float32(pt.X)*scale - float32(bounds.Min.X)
+            y := float32(pt.Y)*scale - float32(bounds.Min.Y)
+
+            if i == 0 {
+                pen.MoveTo(x, y)
+            } else {
+                pen.LineTo(x, y)
+            }
+        }
+    }
+
+    pen.ClosePath()
+    pen.Draw(dst, bounds, image.NewUniform(rasterColor(path.rgb)), image.Point{})
+}
+
+// radio draws a recessed circular rim and an optional selection dot.
+func (v *ClientView) radio(x, y, side, ink int, selected bool) {
+    center := image.Pt(x+side/2, y+side/2)
+    bounds := []image.Point{image.Pt(x, y), image.Pt(x+side, y+side)}
+
+    v.paths = append(v.paths,
+        controlPath{before: len(v.Marks), rgb: 0x808080, points: bounds, arc: 1},
+        controlPath{before: len(v.Marks), rgb: 0xffffff, points: bounds, arc: 2},
+    )
+
+    if selected {
+        v.paths = append(v.paths, controlPath{
+            before: len(v.Marks),
+            rgb:    ink,
+            points: []image.Point{center.Sub(image.Pt(3, 3)), center.Add(image.Pt(3, 3))},
+            arc:    3,
+        })
+    }
+}
+
+// roundButton traces two opposing half rings or one filled disk. Subpixel
+// vertices keep the highlight continuous even at fractional host scales.
+func (path controlPath) roundButton(pen *vector.Rasterizer, scale float32, origin image.Point) {
+    const steps = 24
+
+    a, b := path.points[0], path.points[1]
+    cx := float32(a.X+b.X)*scale/2 - float32(origin.X)
+    cy := float32(a.Y+b.Y)*scale/2 - float32(origin.Y)
+    radius := float32(b.X-a.X) * scale / 2
+    start, end := 0, steps
+
+    switch path.arc {
+        case 1:
+            start, end = 9, 21
+
+        case 2:
+            start, end = 21, 33
+    }
+
+    for i := start; i <= end; i++ {
+        y, x := math.Sincos(float64(i) * 2 * math.Pi / steps)
+        dx, dy := float32(x)*radius, float32(y)*radius
+
+        if i == start {
+            pen.MoveTo(cx+dx, cy+dy)
+        } else {
+            pen.LineTo(cx+dx, cy+dy)
+        }
+    }
+
+    if path.arc == 3 {
+        return
+    }
+
+    for i := end; i >= start; i-- {
+        y, x := math.Sincos(float64(i) * 2 * math.Pi / steps)
+
+        pen.LineTo(cx+float32(x)*(radius-scale), cy+float32(y)*(radius-scale))
+    }
+}

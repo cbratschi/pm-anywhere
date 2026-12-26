@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
+        />
+        <title>Pascal Playground · PM Anywhere 1.0</title>
+        <link rel="icon" href="../logo.svg" />
+        <link rel="stylesheet" href="editor.css" />
+        <link rel="stylesheet" href="../keyboard.css" />
+        <script src="../transport.js" defer></script>
+        <script src="../vio.js" defer></script>
+        <script src="../keyboard.js" defer></script>
+        <script src="editor.js" defer></script>
+    </head>
+    <body>
+        <header>
+            <h1>
+                <i aria-hidden="true"></i>
+                PM Anywhere
+                <span>Pascal Playground</span>
+            </h1>
+            <a href="../pascal/PMAPP-LICENSE.txt" target="_blank" rel="noopener">PMApp · MIT</a>
+            <a href="../pascal/VP-LICENCE.txt" target="_blank" rel="noopener" data-de="VP-Lizenz">
+                VP license
+            </a>
+            <button id="original" disabled>VP IDE</button>
+            <span id="local" data-de="Lokal · WebAssembly">Local · WebAssembly</span>
+            <select id="language" aria-label="Language">
+                <option value="en">English</option>
+                <option value="de">Deutsch</option>
+            </select>
+        </header>
+        <main>
+            <section class="code">
+                <div class="bar">
+                    <select id="example" aria-label="Pascal example">
+                        <option value="COAST" data-de="Abendrot · PMApp + GPI">
+                            Afterglow · PMApp + GPI
+                        </option>
+                        <option value="LIFE" data-de="Spiel des Lebens · PMApp">
+                            Game of Life · PMApp
+                        </option>
+                        <option value="HELLO" data-de="Hallo Welt · PMApp">
+                            Hello World · PMApp
+                        </option>
+                        <option value="CONSOLE" data-de="Hallo Welt · Konsole">
+                            Hello World · Console
+                        </option>
+                    </select>
+                    <button id="reset" data-de="Zurücksetzen">Reset</button>
+                    <button id="run" disabled title="Ctrl + Enter">
+                        <span data-de="Starten">Run</span>
+                        <kbd>Ctrl ↵</kbd>
+                    </button>
+                </div>
+                <div id="editor">
+                    <pre id="numbers" aria-hidden="true"></pre>
+                    <pre id="highlight" aria-hidden="true"></pre>
+                    <textarea
+                        id="source"
+                        aria-label="Pascal source code"
+                        wrap="off"
+                        autocomplete="off"
+                        spellcheck="false"
+                        autocapitalize="off"
+                        readonly
+                    ></textarea>
+                </div>
+                <div class="foot">
+                    <span id="position"></span>
+                    <button id="open" data-de="PAS öffnen">Open PAS</button>
+                    <input id="file" type="file" accept=".pas,.pp,.txt" hidden />
+                    <button id="save" data-de="PAS speichern">Save PAS</button>
+                </div>
+            </section>
+            <section class="output">
+                <div class="bar">
+                    <strong data-de="Vorschau">Preview</strong>
+                    <select id="theme" aria-label="Frame style">
+                        <option value="warp4">OS/2 Warp 4</option>
+                        <option value="warp3">OS/2 Warp 3</option>
+                        <option value="candybarz">CandyBarZ</option>
+                        <option value="ecs">eComStation</option>
+                        <option value="native">Browser</option>
+                    </select>
+                    <button id="download" disabled data-de="EXE speichern">Save EXE</button>
+                </div>
+                <div class="stage">
+                    <iframe id="preview" title="OS/2"></iframe>
+                    <div id="loading" role="status"></div>
+                </div>
+                <div class="foot">
+                    <strong>Virtual Pascal 2.1.279</strong>
+                    <button id="goto" hidden></button>
+                    <span id="status" role="status"></span>
+                </div>
+                <div id="log" role="region" tabindex="0" aria-label="Compiler output"></div>
+                <template id="afterglowNote">
+                    <div class="sample-note">
+                        <div class="sample-title">
+                            <strong>PMApp</strong>
+                            <span>Christoph Bratschi</span>
+                            <span data-de="COAST.EXE läuft">Running COAST.EXE</span>
+                        </div>
+                        <p
+                            data-de="Ich habe PMApp für den OS/2 Presentation Manager geschrieben. Es lag Virtual Pascal bei."
+                        >
+                            I wrote PMApp for OS/2 Presentation Manager. It shipped with Virtual
+                            Pascal.
+                        </p>
+                        <p
+                            data-de="Wenn du die Sonne ziehst, ruft PMApp TView.WMMouseMove in COAST.PAS auf."
+                        >
+                            When you drag the sun, PMApp calls TView.WMMouseMove in COAST.PAS.
+                        </p>
+                    </div>
+                </template>
+                <label id="manual" hidden>
+                    <span data-de="Lokales VP-Archiv wählen">Select local VP archive</span>
+                    <input type="file" id="pack" accept=".zip" />
+                </label>
+            </section>
+        </main>
+        <dialog id="terminal" aria-label="Virtual Pascal">
+            <div class="bar">
+                <strong>VP2.EXE</strong>
+                <button data-key="F2" data-de="F2 Speichern">F2 Save</button>
+                <button data-key="F9">F9 Make</button>
+                <button data-key="F10" data-de="F10 Menü">F10 Menu</button>
+                <button id="ideKeyboard" data-de="Tastatur">Keyboard</button>
+                <button id="runBuilt" data-de="EXE starten">Run EXE</button>
+                <button id="leave" data-de="Zurück">Back</button>
+            </div>
+            <pre id="vio" tabindex="0" aria-label="OS/2 VIO 80 × 25"></pre>
+            <div class="foot"><span id="note" role="status"></span></div>
+        </dialog>
+    </body>
+</html>

@@ -1,0 +1,165 @@
+/* PMApp Ressource File */
+/* Version: 1.05        */
+
+#include "pmapp.h"
+
+/* Error Strings */
+
+#define es_MainWindowError  1
+#define es_WindowError      2
+#define es_HelpError        3
+#define es_UnknownError     4
+#define es_ErrorAppend     99
+#define es_MainWindowCreate 200
+#define es_MainWindowNil    201
+#define es_WindowCreate     300
+#define es_WindowNil        301
+#define es_ClientWindowNil  302
+#define es_WindowWord       303
+#define es_InitHelp         400
+
+STRINGTABLE
+BEGIN
+ es_MainWindowError  "Mainwindow Error"
+ es_WindowError      "Window Error"
+ es_HelpError        "Help Error"
+ es_UnknownError     "Unknown Error"
+
+ es_ErrorAppend      "! Continue?"
+ es_MainWindowCreate "Mainwindow creation error"
+ es_MainWindowNil    "Mainwindow not initialized"
+ es_WindowCreate     "Window creation error"
+ es_WindowNil        "Window not initialized"
+ es_ClientWindowNil  "Clientwindow not initialized"
+ es_WindowWord       "Wrong window word! Close all extensions and utilities!"
+ es_InitHelp         "Help not initialized"
+
+ rs_MDIMore        "More..."
+ rs_MDIMoreTitle   " Windows"
+ rs_FWUntitled     "(Untitled)"
+ rs_FWChanged      "Untitled file has changed. Save?"
+ rs_FWChanged2     "File '%s' has changed. Save?"
+ rs_FWFileChanged  "File Changed"
+ rs_SearchError    "Search Error"
+ rs_SearchNotFound "Search string '%s' not found."
+ rs_FileError      "File Error"
+ rs_FileOpen       "Could not open file '%s'!"
+ rs_FileRead       "Could not read file '%s'!"
+ rs_FileCreate     "Could not create file '%s'!"
+ rs_FileWrite      "Could not write file '%s'!"
+ rs_FileClose      "Could not close file '%s'!"
+ rs_FileErase      "Could not erase file '%s'!"
+
+ rs_MDIClose       "Ctrl+F4"
+ rs_MDIRestore     "Ctrl+F5"
+ rs_MDINext        "Ctrl+F6"
+ rs_MDIMove        "Ctrl+F7"
+ rs_MDISize        "Ctrl+F8"
+ rs_MDIMinimize    "Ctrl+F9"
+ rs_MDIMaximize    "Ctrl+F10"
+ rs_MDIHide        "Ctrl+F11"
+
+END
+
+/* MDI Accelerator Table */
+
+ACCELTABLE  id_MDIWindow
+BEGIN
+ VK_F2, cm_FileSave, VIRTUALKEY
+ VK_F3, cm_CreateChild, VIRTUALKEY
+ VK_F4, cm_FindNext, VIRTUALKEY
+ VK_F4, cm_TileChildren, VIRTUALKEY, SHIFT
+ VK_F5, cm_CascadeChildren, VIRTUALKEY, SHIFT
+ VK_F4, cm_MDIClose, VIRTUALKEY, CONTROL
+ VK_F5, cm_MDIRestore, VIRTUALKEY, CONTROL
+ VK_F6, cm_MDINext, VIRTUALKEY, CONTROL
+ VK_F7, cm_MDIMove, VIRTUALKEY, CONTROL
+ VK_F8, cm_MDISize, VIRTUALKEY, CONTROL
+ VK_F9, cm_MDIMinimize, VIRTUALKEY, CONTROL
+ VK_F10, cm_MDIMaximize, VIRTUALKEY, CONTROL
+ VK_F11, cm_MDIHide, VIRTUALKEY, CONTROL
+END
+
+/* MDIMoreDialog Template */
+
+#define id_MDIMoreDialog  3843
+#define id_MDIMoreListBox 100
+
+DLGTEMPLATE id_MDIMoreDialog LOADONCALL MOVEABLE DISCARDABLE
+BEGIN
+    DIALOG  "MDI Windows", 3843, 93, 37, 150, 85, WS_VISIBLE, FCF_SYSMENU |
+            FCF_TITLEBAR
+    BEGIN
+        LISTBOX         id_MDIMoreListBox, 5, 24, 140, 56
+        PUSHBUTTON      "~Ok", DID_OK, 6, 5, 40, 14
+        PUSHBUTTON      "~Cancel", DID_CANCEL, 49, 5, 40, 14
+    END
+END
+
+/* InputDialog Template */
+
+#define id_InputDialog 3844
+#define id_Prompt       100
+#define id_Input        101
+
+DLGTEMPLATE id_InputDialog LOADONCALL MOVEABLE DISCARDABLE
+BEGIN
+    DIALOG  "", id_InputDialog, 89, 65, 151, 54, WS_VISIBLE, FCF_SYSMENU |
+            FCF_TITLEBAR
+    BEGIN
+        ENTRYFIELD      "", id_Input, 7, 26, 136, 8, ES_MARGIN
+        LTEXT           "", id_Prompt, 5, 41, 140, 8
+        DEFPUSHBUTTON   "~Ok", DID_OK, 6, 4, 40, 14
+        PUSHBUTTON      "~Cancel", DID_CANCEL, 49, 4, 40, 14
+    END
+END
+
+/* TSearchDialog Search Template */
+
+#define id_SearchDialog  3845
+#define id_ReplaceDialog 3846
+#define id_SearchEdit     100
+#define id_ReplaceEdit    101
+#define id_SearchCheck1   200
+#define id_SearchCheck2   201
+#define id_SearchRadio1   300
+#define id_SearchRadio2   301
+
+DLGTEMPLATE id_SearchDialog LOADONCALL MOVEABLE DISCARDABLE
+BEGIN
+    DIALOG  "Find", id_SearchDialog, 80, 32, 175, 75, WS_VISIBLE, FCF_SYSMENU |
+            FCF_TITLEBAR
+    BEGIN
+        DEFPUSHBUTTON   "~Ok", DID_OK, 6, 4, 40, 14
+        PUSHBUTTON      "~Cancel", DID_CANCEL, 49, 4, 40, 14
+        ENTRYFIELD      "", id_SearchEdit, 65, 63, 103, 8, ES_MARGIN
+        LTEXT           "Text to find:", -1, 5, 63, 55, 8
+        GROUPBOX        "Options", -1, 5, 23, 80, 35
+        AUTOCHECKBOX    "Case sensitive", id_SearchCheck1, 10, 38, 70, 10
+        GROUPBOX        "Origin", -1, 90, 23, 80, 35
+        AUTORADIOBUTTON "From begining", id_SearchRadio1, 95, 38, 70, 10, WS_TABSTOP
+        AUTORADIOBUTTON "From cursor", id_SearchRadio2, 95, 28, 60, 10, WS_TABSTOP
+    END
+END
+
+DLGTEMPLATE id_ReplaceDialog LOADONCALL MOVEABLE DISCARDABLE
+BEGIN
+    DIALOG  "Replace", id_ReplaceDialog, 80, 20, 175, 87, WS_VISIBLE, FCF_SYSMENU |
+            FCF_TITLEBAR
+    BEGIN
+        DEFPUSHBUTTON   "~Ok", DID_OK, 6, 4, 40, 14
+        PUSHBUTTON      "~Cancel", DID_CANCEL, 49, 4, 40, 14
+        ENTRYFIELD      "", id_SearchEdit, 77, 75, 91, 8, ES_MARGIN
+        ENTRYFIELD      "", id_ReplaceEdit, 77, 63, 91, 8, ES_MARGIN
+        LTEXT           "Text to find:", -1, 5, 75, 55, 8
+        GROUPBOX        "Options", -1, 5, 23, 80, 35
+        AUTOCHECKBOX    "Case sensitive", id_SearchCheck1, 10, 38, 70, 10
+        GROUPBOX        "Origin", -1, 90, 23, 80, 35
+        AUTORADIOBUTTON "From begining", id_SearchRadio1, 95, 38, 70, 10, WS_TABSTOP
+        AUTORADIOBUTTON "From cursor", id_SearchRadio2, 95, 28, 60, 10, WS_TABSTOP
+        LTEXT           "Text to replace:", -1, 5, 63, 68, 8
+        AUTOCHECKBOX    "Change all", id_SearchCheck2, 10, 28, 69, 10
+    END
+END
+
+/* (c) by Christoph Bratschi */

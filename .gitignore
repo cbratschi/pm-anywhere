@@ -1,0 +1,27 @@
+# Local guest archives, installers and compiled Pascal examples.
+/apps/*.zip
+/apps/pmvos2e_323.exe
+/apps/COAST.EXE
+/apps/CONSOLE.EXE
+/apps/HELLO.EXE
+/apps/LIFE.EXE
+/PMAnywhere.html
+/web/vendor/
+/web/demos/index.json
+/web/demos/bitmap-viewer/*.bmp
+/web/demos/bitmap-viewer/*.zip
+/.cache/
+/bin/
+/.venv/
+.DS_Store
+/web/demos/file-browser/
+/web/demos/launcher/
+/node_modules/
+/scripts/__pycache__/
+
+# Personal OS/2 system resources stay outside source and web builds.
+warpsans.bin
+*.fnt
+*.vdi
+[Dd][Ss][Pp][Rr][Ee][Ss].[Dd][Ll][Ll]
+/release/

@@ -1,0 +1,483 @@
+package pm
+
+import (
+    "image"
+    "slices"
+    "strings"
+)
+
+// maxLoadedMenus bounds the number of menu windows owned by one presentation.
+const maxLoadedMenus = 128
+
+// ContextMenu is a PM menu posted by WinPopupMenu. Coordinates are relative
+// to the top-left of the client, including any frame controls on its left.
+type ContextMenu struct {
+    Handle, Owner, X, Y int
+    Items               []Menu
+}
+
+// loadMenu keeps each loaded instance private. PMApp modifies the resource
+// with MM_* messages before showing it, including a dynamic Back command.
+func (m *Machine) loadMenu(resource []byte) int {
+    if len(resource) == 0 || len(m.loadedMenus) >= maxLoadedMenus {
+        return 0
+    }
+
+    h := m.next()
+    m.loadedMenus[h] = parseMenu(&reader{resource, 0}, 0)
+
+    return h
+}
+
+// findMenuItem also returns the containing slice for MM_DELETEITEM.
+func findMenuItem(items *[]Menu, id int, recursive bool) (*[]Menu, int) {
+    for i := range *items {
+        item := &(*items)[i]
+
+        if item.ID == id {
+            return items, i
+        }
+
+        if recursive {
+            if sub, j := findMenuItem(&item.Children, id, true); sub != nil {
+                return sub, j
+            }
+        }
+    }
+
+    return nil, -1
+}
+
+// refreshMenuHandles updates open submenu views after recursive deletion
+// shortens a child slice in the owning menu tree.
+func (m *Machine) refreshMenuHandles(items []Menu) {
+    for _, item := range items {
+        if item.submenu != 0 {
+            m.loadedMenus[item.submenu] = item.Children
+        }
+
+        m.refreshMenuHandles(item.Children)
+    }
+}
+
+// menuMessage implements PM menu queries and updates for frame menus and popups.
+// Queries return the same cascade handle used by the native and browser hosts.
+func (m *Machine) menuMessage(h, msg, a, b int) int {
+    items := m.loadedMenus[h]
+
+    if h == m.menuHWND {
+        items = m.Menu
+
+        if m.modal != nil && m.modal.owner != nil {
+            items = m.modal.owner.Menu
+        }
+    }
+
+    switch msg {
+        case mmQueryDefaultItemID:
+            return m.defaults[h]
+
+        case mmSetDefaultItemID:
+            m.defaults[h] = a & wordMask
+
+            return 1
+
+        case mmSetItem:
+            if b == 0 {
+                return 0
+            }
+
+            pos := m.word(b) & wordMask
+            id := m.word(b+4) >> wordBits
+
+            if a>>wordBits != 0 {
+                sub, index := findMenuItem(&items, id, true)
+
+                if index < 0 {
+                    return 0
+                }
+
+                items, pos = *sub, index
+            }
+
+            if pos >= len(items) {
+                return 0
+            }
+
+            item := &items[pos]
+            item.style = m.word(b) >> wordBits
+            item.attributes = m.word(b+4) & wordMask
+            item.ID = m.word(b+4) >> wordBits
+            item.data = m.word(b + 12)
+
+            if h == m.menuHWND || m.isDescendant(h, m.menuHWND) {
+                m.attributes[item.ID] = item.attributes
+            }
+
+            return 1
+
+        case mmQueryItemCount:
+            return len(items)
+
+        case mmInsertItem: // MM_INSERTITEM, packed MENUITEM followed by a text pointer.
+            if a == 0 || len(items) >= 256 {
+                return -1
+            }
+
+            pos := int(int16(m.word(a)))
+
+            if pos < 0 {
+                pos = len(items)
+            }
+
+            if pos > len(items) {
+                return -1
+            }
+
+            item := Menu{
+                ID:         m.word(a+4) >> wordBits,
+                Label:      m.text(b),
+                style:      m.word(a) >> wordBits,
+                attributes: m.word(a+4) & wordMask,
+                data:       m.word(a + 12),
+            }
+            m.loadedMenus[h] = slices.Insert(items, pos, item)
+
+            m.syncMenu(m.Menu)
+
+            return pos
+
+        case mmItemIDFromPosition:
+            if i := a & wordMask; i < len(items) {
+                return items[i].ID
+            }
+
+            return -1
+    }
+
+    //text messages identify an item anywhere in the menu tree. The high
+    //word of MM_QUERYITEMTEXT holds a buffer length, not a search flag
+    recursive := a>>wordBits != 0 || msg == mmQueryItemText ||
+        msg == mmQueryItemTextLength || msg == mmSetItemText
+
+    sub, i := findMenuItem(&items, a&wordMask, recursive)
+
+    if i < 0 {
+        return 0
+    }
+
+    item := &(*sub)[i]
+
+    switch msg {
+        case mmDeleteItem, mmRemoveItem:
+            if msg == mmDeleteItem {
+                m.releaseMenu(item.submenu)
+            }
+
+            *sub = slices.Delete(*sub, i, i+1)
+
+            if sub != &items {
+                m.refreshMenuHandles(items)
+            }
+
+            m.loadedMenus[h] = items
+
+        case mmQueryItem: // MM_QUERYITEM
+            if b == 0 {
+                return 0
+            }
+
+            if item.style&misSubmenu != 0 && m.submenuHandle(h, item) == 0 {
+                return 0
+            }
+
+            m.words(
+                b,
+                i|item.style<<wordBits,
+                item.attributes|item.ID<<wordBits,
+                item.submenu,
+                item.data,
+            )
+
+        case mmQueryItemText:
+            return m.putText(b, item.Label, a>>wordBits)
+
+        case mmQueryItemTextLength:
+            return len([]rune(item.Label))
+
+        case mmSetItemHandle:
+            item.data = b
+
+        case mmSetItemText:
+            label := m.text(b)
+
+            if label != item.Label && (h == m.menuHWND || m.isDescendant(h, m.menuHWND)) {
+                m.MenuRevision++
+            }
+
+            item.Label = label
+
+        case mmItemPositionFromID:
+            return i
+
+        case mmQueryItemAttr:
+            return item.attributes & b
+
+        case mmSetItemAttr:
+            item.attributes = item.attributes&^(b&wordMask) | b>>wordBits
+
+            if h == m.menuHWND || m.isDescendant(h, m.menuHWND) {
+                m.attributes[item.ID] = item.attributes
+            }
+
+        case mmIsItemValid:
+            return 1
+
+        default:
+            return 0
+    }
+
+    return 1
+}
+
+// submenuPath finds a cascade by PM menu ID. It returns the requested
+// item first, followed by its ancestors up to the menu bar.
+func submenuPath(items []Menu, id int) []*Menu {
+    for i := range items {
+        item := &items[i]
+
+        if len(item.Children) == 0 {
+            continue
+        }
+
+        if item.ID == id {
+            return []*Menu{item}
+        }
+
+        if path := submenuPath(item.Children, id); path != nil {
+            return append(path, item)
+        }
+    }
+
+    return nil
+}
+
+// submenuHandle gives an existing menu branch a stable PM window handle.
+// A failed allocation leaves the resource intact and returns zero.
+func (m *Machine) submenuHandle(parent int, item *Menu) int {
+    if item.submenu == 0 && len(m.loadedMenus) < maxLoadedMenus {
+        item.submenu = m.next()
+        m.loadedMenus[item.submenu] = item.Children
+        m.parents[item.submenu] = parent
+    }
+
+    return item.submenu
+}
+
+// TrackSubmenu notifies the guest when a frame cascade opens or closes.
+// It returns the current entries after WM_INITMENU, or nil on dismissal
+// or a stale request. Any guest execution error is returned to the host.
+func (m *Machine) TrackSubmenu(id int, opening bool) ([]Menu, error) {
+    if m.Busy() || m.Stopped() || m.Modal() || m.Context != nil || m.menuHWND == 0 {
+        return nil, nil
+    }
+
+    path := submenuPath(m.Menu, id)
+
+    if len(path) == 0 || !opening && path[0].submenu == 0 {
+        return nil, nil
+    }
+
+    handle := m.menuHWND
+
+    for _, item := range slices.Backward(path) {
+        handle = m.submenuHandle(handle, item)
+
+        if handle == 0 {
+            return nil, nil
+        }
+    }
+
+    message := wmMenuEnd
+
+    if opening {
+        message = wmInitMenu
+    }
+
+    m.post(event{m.clientHWND, message, id, handle})
+
+    if err := m.Run(); err != nil {
+        return nil, err
+    }
+
+    if !opening || m.Stopped() {
+        return nil, nil
+    }
+
+    return m.loadedMenus[handle], nil
+}
+
+// prepareMenuLabels requests dynamic captions before the hosts take their menu
+// snapshot. A shortcut-only label asks the guest to supply a new caption.
+// Pair WM_INITMENU with WM_MENUEND so the next command can invalidate it.
+// Nested checkmarks are queried separately when the host opens a cascade.
+func (m *Machine) prepareMenuLabels() {
+    if !m.manualFrame || m.modal != nil || m.procs[m.clientHWND] == 0 {
+        return
+    }
+
+    for i := range m.Menu {
+        menu := &m.Menu[i]
+
+        for _, item := range menu.Children {
+            if !strings.HasPrefix(item.Label, "\t") {
+                continue
+            }
+
+            if m.submenuHandle(m.menuHWND, menu) == 0 {
+                break
+            }
+
+            m.send(m.clientHWND, wmInitMenu, menu.ID, menu.submenu)
+            m.send(m.clientHWND, wmMenuEnd, menu.ID, menu.submenu)
+
+            break
+        }
+    }
+}
+
+// releaseMenu frees the handles of a loaded resource and its queried submenus.
+func (m *Machine) releaseMenu(h int) {
+    if h == 0 {
+        return
+    }
+
+    for _, item := range m.loadedMenus[h] {
+        m.releaseMenu(item.submenu)
+    }
+
+    delete(m.parents, h)
+    delete(m.loadedMenus, h)
+    delete(m.defaults, h)
+}
+
+// syncMenu reconnects slices grown by MM_INSERTITEM through submenu handles.
+func (m *Machine) syncMenu(items []Menu) {
+    for i := range items {
+        item := &items[i]
+
+        if item.submenu != 0 {
+            item.Children = m.loadedMenus[item.submenu]
+            item.DefaultID = m.defaults[item.submenu]
+        }
+
+        m.syncMenu(item.Children)
+    }
+}
+
+// contextTarget resolves the child and mouse position for WM_CONTEXTMENU.
+// Pointer coordinates are in desktop space, message coordinates in child space.
+func (m *Machine) contextTarget(x, y int) (int, int) {
+    if m.InBrowser() {
+        return m.browserPoint(x, y)
+    }
+
+    if !m.usesCanvas() || len(m.dialogItems) != 0 {
+        return 0, 0
+    }
+
+    client := m.clientHWND
+    point := image.Pt(x, m.sizes[client][1]-1-y)
+    h := m.windowAt(client, point, true)
+
+    if h == 0 {
+        return 0, 0
+    }
+
+    origin, child := m.origin(client), m.origin(h)
+    m.pointer = pair{origin[0] + point.X, origin[1] + point.Y}
+    dx, dy := m.pointer[0]-child[0], m.pointer[1]-child[1]
+
+    return h, dx&wordMask | (dy&wordMask)<<wordBits
+}
+
+// ContextAt delivers WM_CONTEXTMENU to the PM child under the pointer. The
+// owner uses WinQueryPointerPos and WinMapWindowPoints to place the menu.
+func (m *Machine) ContextAt(x, y int) error {
+    if m.windows.inputDisabled || m.dragTarget != 0 || m.thumbDrag != nil {
+        return nil
+    }
+
+    if m.Context != nil {
+        if err := m.DismissContext(); err != nil {
+            return err
+        }
+    }
+
+    h, pt := m.contextTarget(x, y)
+
+    if h == 0 {
+        return nil
+    }
+
+    if _, err := m.MovePointer(x, y); err != nil {
+        return err
+    }
+
+    m.post(event{h, wmContextMenu, pt, 1})
+
+    return m.Run()
+}
+
+// postMenu exposes only resource-backed menus owned by the running guest.
+func (m *Machine) postMenu(p params) int {
+    items := m.loadedMenus[p[2]]
+
+    if len(items) == 0 {
+        return 0
+    }
+
+    m.syncMenu(items)
+
+    pos, base := m.origin(p[0]), m.origin(m.clientHWND)
+    x := pos[0] + int(int32(p[3])) - base[0] + m.origins[m.clientHWND][0]
+    y := m.sizes[m.clientHWND][1] - 1 - (pos[1] + int(int32(p[4])) - base[1])
+    m.Context = &ContextMenu{Handle: p[2], Owner: p[1], X: x, Y: y, Items: items}
+
+    return 1
+}
+
+// DismissContext lets PMApp release the popup and remove its highlighting.
+func (m *Machine) DismissContext() error {
+    if c := m.Context; c != nil {
+        m.Context = nil
+
+        m.post(event{c.Owner, wmMenuEnd, 0, c.Handle})
+
+        return m.Run()
+    }
+
+    return nil
+}
+
+// contextCommand dispatches a leaf or a cascade's default to its owner.
+func (m *Machine) contextCommand(id int) error {
+    c := m.Context
+
+    if sub, i := findMenuItem(&c.Items, id, true); i >= 0 {
+        item := (*sub)[i]
+
+        if item.DefaultID != 0 && item.attributes&miaDisabled == 0 {
+            if sub, i := findMenuItem(&item.Children, item.DefaultID, false); i >= 0 {
+                item = (*sub)[i]
+                id = item.ID
+            }
+        }
+
+        if len(item.Children) == 0 && item.Label != "" && item.attributes&miaDisabled == 0 {
+            m.post(event{c.Owner, command, id, 2})
+        }
+    }
+
+    return m.DismissContext()
+}
