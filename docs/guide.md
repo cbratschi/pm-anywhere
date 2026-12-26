@@ -125,7 +125,7 @@ For native Windows examples, run these commands from the project directory after
 
 ## Try PMView Pro
 
-Click the original **PMView Pro** icon or choose **Start → PMView Pro**. On first use, the public desktop downloads the complete, unchanged PMView Pro 3.23 English trial from GitHub Pages. PM Anywhere checks its SHA-256 digest and opens the program, help and tips in memory. The browser saves the verified installer locally in IndexedDB when available. The [publisher’s license](https://pmview.com/help/pmview/license_agreement.html) covers the 31-day trial.
+[Launch PMView Pro](https://cbratschi.github.io/pm-anywhere/?launch=pmview) directly, click its original desktop icon or choose **Start → PMView Pro**. On first use, the public desktop downloads the complete, unchanged PMView Pro 3.23 English trial from GitHub Pages. PM Anywhere checks its SHA-256 digest and opens the program, help and tips in memory. The browser saves the verified installer locally in IndexedDB when available. The [publisher’s license](https://pmview.com/help/pmview/license_agreement.html) covers the 31-day trial.
 
 The offline desktop can also download the installer from Pages while you’re connected. If you’re offline or the download is blocked, use **Choose file…** or drop the original `pmvos2e_323.exe` from [Hobbes](https://hobbes.os2voice.org/sw/graphics/viewer/old/pmvos2e_323.exe) onto the dialog. Leave the installer closed.
 

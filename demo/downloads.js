@@ -118,6 +118,22 @@ function createDownloads() {
     }
 
     /**
+     * Allows an explicit launch link only for an archive served by this desktop.
+     * A link can name a catalog entry, never an external host or arbitrary URL.
+     * @param {string|null} key Program requested by a top-level navigation.
+     * @returns {boolean} True if the archive lives in this site's downloads folder.
+     */
+    function canLaunchFromLink(key) {
+        if (!key || window !== window.top || !optional(key)) {
+            return false;
+        }
+
+        const directory = new URL('downloads/', location.href).href;
+
+        return optionalPrograms[key].mirror?.startsWith(directory) === true;
+    }
+
+    /**
      * Names the first-use download without replacing the original program icon.
      * @param {string} key Optional catalog ID.
      * @returns {string} Localized tooltip for a desktop or Start entry.
@@ -340,5 +356,5 @@ function createDownloads() {
     picker.onchange = selectArchive;
     dialog.ondrop = dropArchive;
 
-    return { init, optional, open, label, refreshLabels };
+    return { init, optional, canLaunchFromLink, open, label, refreshLabels };
 }

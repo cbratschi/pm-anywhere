@@ -39,7 +39,9 @@ I’ve set up four of my own programs so you can try them right away. Choose a p
 
 **[Launch VP IDE](https://cbratschi.github.io/pm-anywhere/#vp-ide)** opens the original Virtual Pascal editor on the desktop. Press **F9** to build the example and **Ctrl+F9** to run it. The first build prepares the PMApp units on your computer and can take a minute or longer.
 
-**Other applications** — Click the original [PMView Pro](docs/guide.md#try-pmview-pro) or [SysBench](docs/guide.md#try-sysbench) shortcut, or choose either program from **Start**. PM Anywhere downloads and verifies it on first use. On a touchscreen, tap Editor+ or VP IDE for the [on-screen keyboard](docs/guide.md#using-a-touchscreen).
+[<img src="web/icons/pmview.png" width="24" height="24" alt="" /> **Launch PMView Pro**](https://cbratschi.github.io/pm-anywhere/?launch=pmview) opens the [English 31-day trial](docs/guide.md#try-pmview-pro) with a sample image. The first click downloads and verifies the original installer.
+
+**More on the desktop** — Choose **Start → [SysBench](docs/guide.md#try-sysbench)** to download and run the benchmark. On a touchscreen, tap Editor+ or VP IDE for the [on-screen keyboard](docs/guide.md#using-a-touchscreen).
 
 ### Already have a program?
 

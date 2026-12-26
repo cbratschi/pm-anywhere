@@ -15,8 +15,8 @@ const sessions = new Map();
 // Older loopback launchers only serve assets known to their build.
 // Keep installed applications usable if they omit the optional download host.
 const downloads = typeof createDownloads === 'function' ? createDownloads() : null;
-// Only prepared, bundled examples can open from a shared URL. External
-// downloads always require a click on the desktop or in Start.
+// Hash links select bundled examples. A separate launch request can open a
+// same-site download. Third-party sources always require a desktop click.
 const preparedLinks = new Map([
     ['#bitmap-viewer', 'bitmapViewer'],
     ['#file-browser', 'fileBrowser'],
@@ -910,6 +910,12 @@ async function init() {
 
     if (location.hash === '#vp-ide') {
         return vpLauncher.open();
+    }
+
+    const requested = new URLSearchParams(location.search).get('launch');
+
+    if (downloads?.canLaunchFromLink?.(requested)) {
+        return downloads.open(requested);
     }
 
     const initial = preparedLinks.get(location.hash) || 'bitmapViewer';

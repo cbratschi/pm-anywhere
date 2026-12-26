@@ -2030,6 +2030,21 @@ async function checkProgramCache(page, key) {
     }
 
     page.on('request', recordDownload);
+
+    if (key === 'pmview' && new URL('downloads/pmvos2e_323.exe', site).href === trialURL) {
+        await page.goto(new URL('?launch=pmview', site).href);
+
+        const session = page.locator('.window:not(.starting) iframe');
+
+        await session.first().waitFor();
+
+        assert.equal(await session.count(), 1);
+        assert.match(await session.getAttribute('title'), /PMView.*SPIRAL/i);
+        assert.deepEqual(requests, []);
+
+        return;
+    }
+
     await page.reload();
     await page.locator('#vpShortcut').waitFor();
     await page.locator('.window:not(.starting) iframe').first().waitFor();
