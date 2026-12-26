@@ -680,14 +680,22 @@ async function checkResultsRedraw(frame) {
 }
 
 /**
+ * Accepts the initial machine dialog and waits for the SysBench results window.
+ * @param {import('playwright').Frame} frame Newly launched SysBench session.
+ */
+async function acceptMachineConfiguration(frame) {
+    await clickLabel(frame, 'OK');
+    await frame.waitForFunction(() => !guest.modal && guest.title.includes('Ready'));
+}
+
+/**
  * Checks About and Dhrystone or returns a full set of offline measurements.
  * @param {import('playwright').Page} page Offline desktop.
  * @param {import('playwright').Frame} frame SysBench guest.
  * @returns {Promise<object|undefined>} Raw results only for the full suite.
  */
 async function sysbench(page, frame) {
-    await clickLabel(frame, 'OK');
-    await frame.waitForFunction(() => guest.title.includes('Ready'));
+    await acceptMachineConfiguration(frame);
 
     if (fullSuite) {
         return completeSysbench(page, frame);
@@ -1996,33 +2004,65 @@ async function playground(page, frame) {
 }
 
 /**
- * Checks whether this browser kept the worker's compiler files across pages.
- * @returns {Promise<boolean>} True when this profile has a prepared kit.
+ * Relaunches a verified optional program from a new desktop document. The
+ * original installer must not need a second download or a second file picker.
+ * @param {import('playwright').Page} page Desktop after the first run.
+ * @param {string} key Optional program ID in the Start menu.
  */
-async function hasCachedCompiler() {
-    const url = new URL('../pascal/vp21b279.zip', location.href).href;
+async function checkProgramCache(page, key) {
+    const requests = [];
 
-    try {
-        return !!(await caches.match(url));
-    } catch {
-        return false;
+    /**
+     * Records another transfer of an optional program archive.
+     * @param {import('playwright').Request} request Outgoing browser request.
+     */
+    function recordDownload(request) {
+        const url = request.url();
+
+        if (!url.startsWith(site.href) || url.startsWith(site.href + 'local/download/')) {
+            requests.push(url);
+        }
     }
+
+    page.on('request', recordDownload);
+    await page.reload();
+    await page.locator('#vpShortcut').waitFor();
+    await page.locator('.window:not(.starting) iframe').first().waitFor();
+
+    const sessions = await page.locator('iframe').count();
+
+    await page.locator('#start').click();
+    await page.locator('#programs [data-program="' + key + '"]').click();
+    await page.waitForFunction(
+        (previous) =>
+            document.querySelectorAll('iframe').length > previous ||
+            document.querySelector('#downloadDialog').open,
+        sessions,
+    );
+
+    assert.equal(await page.locator('#downloadDialog').isVisible(), false, key);
+
+    const frame = page.frames().at(-1);
+
+    await frame.waitForFunction(() => typeof guest !== 'undefined' && guest?.title && !guest.busy);
+
+    if (key === 'sysbench') {
+        await acceptMachineConfiguration(frame);
+    }
+
+    assert.match(
+        await frame.evaluate(() => guest.title),
+        key === 'pmview' ? /PMView.*SPIRAL/i : /SysBench.*Ready/i,
+    );
+    assert.deepEqual(requests, []);
 }
 
 /**
  * Crosses from the playground to the original VP2 desktop without fetching
- * the distribution again. Cache storage is optional in private contexts.
+ * the distribution again. The hosted test profile allows persistent storage.
  * @param {import('playwright').Page} page Playground after a successful build.
  */
 async function checkCompilerCache(page) {
-    const cached = await page.evaluate(hasCachedCompiler);
-
-    if (!cached) {
-        console.log('No persistent compiler cache in this browser context');
-
-        return;
-    }
-
     const downloads = [];
 
     /**
@@ -2043,6 +2083,10 @@ async function checkCompilerCache(page) {
     await screen.filter({ hasText: 'MAIN.PAS' }).waitFor();
     await screen.press('F9');
     await screen.filter({ hasText: 'Success.' }).waitFor();
+
+    await page.goto(new URL('playground/', site).href);
+    await page.locator('#status').filter({ hasText: 'Compiler ready' }).waitFor();
+
     assert.deepEqual(downloads, []);
 }
 
@@ -2260,6 +2304,10 @@ async function exercise(browser, check) {
         const result = touch
             ? await require('./test-touch.cjs').checkTouch(page, frame, check.name)
             : await check(page, frame);
+
+        if (online && !touch && !fullSuite && [sysbench, pmview].includes(check)) {
+            await checkProgramCache(page, check.name);
+        }
 
         assert.deepEqual(errors, []);
 

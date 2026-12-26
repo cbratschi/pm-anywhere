@@ -52,7 +52,7 @@ function createVPLauncher() {
 
         if (!localKit) {
             try {
-                const stored = await caches.match(kitURL, { cacheName: storeName });
+                const stored = await storedArchive(storeName, kitURL);
 
                 if (stored) {
                     archive = new Uint8Array(await stored.arrayBuffer());
@@ -195,11 +195,7 @@ function createVPLauncher() {
 
         register();
 
-        try {
-            const storage = await caches.open(storeName);
-
-            await storage.put(kitURL, new Response(archive));
-        } catch {
+        if (!(await storeArchive(storeName, kitURL, archive))) {
             report(
                 local(
                     'Storage unavailable. VP IDE will stay installed until this desktop closes.',

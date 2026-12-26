@@ -109,6 +109,140 @@ function pmPost(target, data) {
     }
 }
 
+// Storage is optional. A blocked database must never hold up desktop startup.
+const archiveOpenLimitMS = 2000;
+const archiveStore = 'archives';
+
+/**
+ * Runs one operation and closes its database connection as soon as the
+ * transaction has been scheduled. A write succeeds only after it commits.
+ * @param {IDBTransactionMode} mode Access required for this operation.
+ * @param {(store: IDBObjectStore) => IDBRequest} request Read or write to issue.
+ * @returns {Promise<unknown>} The result, or a rejection if storage is unavailable.
+ */
+function archiveTransaction(mode, request) {
+    /**
+     * Opens the archive database for the lifetime of this operation only.
+     * @param {Function} resolve Receives the committed request result.
+     * @param {Function} reject Reports a blocked connection or failed request.
+     */
+    function openArchive(resolve, reject) {
+        let expired = false;
+
+        const opening = indexedDB.open('pm-anywhere-archives');
+        const deadline = setTimeout(unavailable, archiveOpenLimitMS);
+
+        /** Lets the caller fall back when a browser blocks the database. */
+        function unavailable() {
+            clearTimeout(deadline);
+
+            expired = true;
+
+            reject(Error('Archive storage unavailable'));
+        }
+
+        /** Installs the single store on the first visit to this origin. */
+        function initialize() {
+            opening.result.createObjectStore(archiveStore);
+        }
+
+        /** Issues the request synchronously while the transaction is active. */
+        function execute() {
+            clearTimeout(deadline);
+
+            const database = opening.result;
+
+            try {
+                if (expired) {
+                    return;
+                }
+
+                const transaction = database.transaction(archiveStore, mode);
+                const result = request(transaction.objectStore(archiveStore));
+
+                transaction.oncomplete = () => resolve(result.result);
+                transaction.onabort = () => reject(transaction.error);
+            } catch (error) {
+                reject(error);
+            } finally {
+                database.close();
+            }
+        }
+
+        opening.onblocked = unavailable;
+        opening.onerror = unavailable;
+        opening.onupgradeneeded = initialize;
+        opening.onsuccess = execute;
+    }
+
+    return new Promise(openArchive);
+}
+
+/**
+ * Reads an installation scoped to its version and absolute URL. Some WebKit
+ * profiles discard Cache Storage on navigation, even within the same site.
+ * Existing installations in that cache remain readable after an upgrade.
+ * @param {string} name Versioned collection of related files.
+ * @param {string} url Absolute key for this site and program.
+ * @returns {Promise<Response|undefined>} Unverified data for the caller to check.
+ */
+async function storedArchive(name, url) {
+    if (location.protocol === 'file:') {
+        return;
+    }
+
+    try {
+        const record = await archiveTransaction('readonly', (store) => store.get([name, url]));
+
+        if (record?.bytes instanceof Uint8Array) {
+            return new Response(record.bytes, { headers: record.headers });
+        }
+    } catch {
+        //try the previous cache when IndexedDB is unavailable
+    }
+
+    try {
+        return await caches.match(url, { cacheName: name });
+    } catch {
+        //the desktop can still use its own copy in memory
+    }
+}
+
+/**
+ * Retains only verified installation files. A browser that denies both
+ * storage mechanisms leaves the current desktop's in-memory copy intact.
+ * @param {string} name Versioned collection of related files.
+ * @param {string} url Absolute key shared by the desktop and the playground.
+ * @param {Uint8Array} bytes Original archive or private compiler kit.
+ * @param {Record<string, string>} [headers] Checksum for a locally built kit.
+ * @returns {Promise<boolean>} True if a store accepted the file.
+ */
+async function storeArchive(name, url, bytes, headers = {}) {
+    if (location.protocol === 'file:') {
+        return false;
+    }
+
+    try {
+        await archiveTransaction('readwrite', (store) =>
+            store.put({ bytes, headers }, [name, url]),
+        );
+
+        return true;
+    } catch {
+        //an older browser may only offer Cache Storage
+    }
+
+    try {
+        const store = await caches.open(name);
+
+        await store.put(url, new Response(bytes, { headers }));
+
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 // Bump the cache version when PMApp or the required set of VP units changes.
 const compilerCache = 'pm-anywhere-pmapp-279-v1';
 
@@ -133,8 +267,7 @@ async function readCompiler(path) {
     if (!offlineKit) {
         try {
             const url = new URL(path, location.href).href;
-            const store = await caches.open(compilerCache);
-            const saved = await store.match(url);
+            const saved = await storedArchive(compilerCache, url);
 
             if (saved) {
                 const bytes = new Uint8Array(await saved.arrayBuffer());
@@ -146,11 +279,9 @@ async function readCompiler(path) {
                 ) {
                     return new Response(bytes);
                 }
-
-                await store.delete(url);
             }
         } catch {
-            //private browsing can disable persistent storage
+            //a failed read falls back to the original distribution
         }
     }
 
@@ -169,10 +300,10 @@ async function saveCompiler(path, bytes) {
     }
 
     try {
-        const store = await caches.open(compilerCache);
+        const url = new URL(path, location.href).href;
         const headers = { 'X-PM-Checksum': await kitDigest(bytes) };
 
-        await store.put(new URL(path, location.href).href, new Response(bytes, { headers }));
+        await storeArchive(compilerCache, url, bytes, headers);
     } catch {
         //a full or disabled cache must not interrupt the running program
     }

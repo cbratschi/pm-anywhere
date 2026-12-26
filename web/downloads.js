@@ -146,22 +146,20 @@ function createDownloads() {
      * @returns {Promise<Uint8Array|undefined>} Verified bytes on a cache hit.
      */
     async function cache(program, bytes) {
-        if (!globalThis.caches || location.protocol === 'file:') {
+        if (location.protocol === 'file:') {
             return;
         }
 
         const url = new URL('local/' + program.sha256, location.href).href;
 
         try {
-            const store = await caches.open(cacheName);
-
             if (bytes) {
-                await store.put(url, new Response(bytes));
+                await storeArchive(cacheName, url, bytes);
 
                 return;
             }
 
-            const item = await store.match(url);
+            const item = await storedArchive(cacheName, url);
 
             if (item) {
                 const saved = await readArchive(item, program.bytes);
@@ -169,8 +167,6 @@ function createDownloads() {
                 if (await verifiedArchive(program, saved)) {
                     return saved;
                 }
-
-                await store.delete(url);
             }
         } catch {
             //storage is optional, including when a browser is out of disk space

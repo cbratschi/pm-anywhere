@@ -96,7 +96,7 @@ Source files are limited to 256 KiB and characters representable in CP850. VPC s
 
 The first build can take longer than later edits because the original VPC builds PMApp from source. The bundled Afterglow executable runs while this happens. You can submit an edit immediately. The worker finishes preparing the compiler before building the edited source. If setup fails, the output pane shows the original diagnostic and **Run** allows another attempt.
 
-After a successful setup, the online desktop and playground can reuse the compiler files in the same browser profile. The cache holds only the tools, libraries and compiled units. Your edited source and the resulting application stay on the session’s virtual drive. Clearing site data removes this cache. If storage is unavailable or you opened the offline copy from disk, the current desktop still reuses the prepared tools until you close or reload it. Each launch gets a fresh OS/2 process. The original VP archive stays unchanged.
+After a successful setup, the online desktop and playground can reuse the compiler files in the same browser profile. PM Anywhere checks the saved kit before loading it. It stores only the tools, libraries and compiled units in IndexedDB, with Cache Storage as a fallback. Your edited source and the resulting application stay on the session’s virtual drive. Clearing site data removes this cache. If storage is unavailable or you opened the offline copy from disk, the current desktop still reuses the prepared tools until you close or reload it. Each launch gets a fresh OS/2 process. The original VP archive stays unchanged.
 
 ## Optional developer overrides
 
