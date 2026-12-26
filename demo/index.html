@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width,initial-scale=1" />
         <meta
             http-equiv="Content-Security-Policy"
-            content="default-src 'none'; script-src 'self' file: 'wasm-unsafe-eval'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data:; connect-src https://archive.org/cors/hobbes-archive-2020-02/os2/util/benchmark/sysb095d.zip; worker-src blob:; frame-src 'self' about:; base-uri 'none'; form-action 'none'"
+            content="default-src 'none'; script-src 'self' file: 'wasm-unsafe-eval'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data:; connect-src https://archive.org/cors/hobbes-archive-2020-02/os2/util/benchmark/sysb095d.zip https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe; worker-src blob:; frame-src 'self' about:; base-uri 'none'; form-action 'none'"
         />
         <title>PM Anywhere 1.0</title>
         <link rel="icon" href="logo.svg" />
@@ -125,7 +125,7 @@
             <input type="file" hidden id="downloadFile" />
         </dialog>
         <script src="transport.js"></script>
-        <script src="downloads.js"></script>
+        <script src="downloads.js?pmview=323"></script>
         <script src="vp-launcher.js"></script>
         <script src="desktop.js"></script>
     </body>

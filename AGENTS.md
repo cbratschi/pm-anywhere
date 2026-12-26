@@ -11,8 +11,11 @@ in PowerShell and CMD scripts, with blank lines between steps. Keep Windows
 launchers in examples and local executables in release. Preserve CMD CRLF.
 Preserve original programs byte for byte. Only the unmodified guest archives
 in `scripts/bundled-apps.json`, the complete VP distribution and the checked-in
-Pascal sample belong in public builds. Keep other guest binaries, personal
-fonts, disk images, downloaded trials and prepared compiler packs private.
+Pascal sample belong in public packages. The Pages workflow may stage the
+complete, checksum-verified English PMView Pro 3.23 trial installer only
+after packaging, for on-demand launches. Keep it out of Git and all packages.
+Keep other guest binaries, personal fonts, disk images, downloaded trials
+and prepared compiler packs private.
 
 Use Go 1.26 or newer. Run `go run ./cmd/pmfmt`, `go test ./...`, `go vet ./...`
 and `npm run check:web` as applicable. Document optional test fixtures that

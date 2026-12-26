@@ -16,7 +16,7 @@ I wrote Bitmap Viewer, File Browser, Editor+ and Mixomat for OS/2. I started wit
 4. Try **Start → Editor+** to edit a copy of the notes. In **Start → Mixomat**, accept port **220H** and move the volume sliders. The mixer is virtual.
 5. [Virtual Pascal](#virtual-pascal-playground-and-original-ide) is ready to use. Choose **Start → VP IDE** and press **F9** to compile the example offline.
 
-The browser needs WebAssembly, BigInt and Canvas 2D. All five examples work offline. The two optional downloads are [PMView Pro](#try-pmview-pro) and [SysBench](#try-sysbench). Choose either program in **Start**. The native and loopback launchers can download both. On the public desktop you select the PMView file yourself. PM Anywhere checks both downloads against their original SHA-256 hashes.
+The browser needs WebAssembly, BigInt and Canvas 2D. All five examples work offline. [PMView Pro](#try-pmview-pro) and [SysBench](#try-sysbench) are optional downloads. PM Anywhere retrieves and verifies each file the first time you open the program.
 
 ### Try your own program
 
@@ -125,7 +125,9 @@ For native Windows examples, run these commands from the project directory after
 
 ## Try PMView Pro
 
-Choose **Start → PMView Pro**. In the browser, follow **Download from Hobbes** to get the [PMView Pro 3.23 English trial](https://hobbes.os2voice.org/sw/graphics/viewer/old/pmvos2e_323.exe). Use **Choose file…** or drop the unchanged `pmvos2e_323.exe` onto the dialog. Leave the installer closed. Hobbes does not allow a web page on another site to read the download directly. The local server can retrieve it for you. PM Anywhere verifies the file and reads the program, help and tips in memory. The trial retains its original registration behavior.
+Click the original **PMView Pro** icon or choose **Start → PMView Pro**. On first use, the public desktop downloads the complete, unchanged PMView Pro 3.23 English trial from GitHub Pages. PM Anywhere checks its SHA-256 digest and opens the program, help and tips in memory. The browser saves the verified installer locally in IndexedDB when available. The [publisher’s license](https://pmview.com/help/pmview/license_agreement.html) covers the 31-day trial.
+
+The offline desktop can also download the installer from Pages while you’re connected. If you’re offline or the download is blocked, use **Choose file…** or drop the original `pmvos2e_323.exe` from [Hobbes](https://hobbes.os2voice.org/sw/graphics/viewer/old/pmvos2e_323.exe) onto the dialog. Leave the installer closed.
 
 On Windows run [PMView.cmd](../examples/PMView.cmd). On Linux or macOS run `sh examples/run.sh pmview`. The launchers check `apps/` and your user cache for a verified installer before downloading it. You can also put the unchanged file in `apps/` first. Windows opens the spiral sample by default. To use a different image, drop it onto the script or run `.\examples\PMView.cmd .\apps\JULIA.BMP`.
 

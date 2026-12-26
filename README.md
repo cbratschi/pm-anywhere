@@ -39,7 +39,7 @@ I’ve set up four of my own programs so you can try them right away. Choose a p
 
 **[Launch VP IDE](https://cbratschi.github.io/pm-anywhere/#vp-ide)** opens the original Virtual Pascal editor on the desktop. Press **F9** to build the example and **Ctrl+F9** to run it. The first build prepares the PMApp units on your computer and can take a minute or longer.
 
-**Other applications** — [PMView Pro](docs/guide.md#try-pmview-pro) and [SysBench](docs/guide.md#try-sysbench) are separate downloads on first use. The browser asks you to select the original PMView trial file. On a touchscreen, tap Editor+ or VP IDE for the [on-screen keyboard](docs/guide.md#using-a-touchscreen).
+**Other applications** — Click the original [PMView Pro](docs/guide.md#try-pmview-pro) or [SysBench](docs/guide.md#try-sysbench) shortcut, or choose either program from **Start**. PM Anywhere downloads and verifies it on first use. On a touchscreen, tap Editor+ or VP IDE for the [on-screen keyboard](docs/guide.md#using-a-touchscreen).
 
 ### Already have a program?
 
@@ -305,7 +305,7 @@ Run `release/pm.exe -apis web/demos/pascal/COAST.EXE` for a static list or `rele
 - **Unicorn and Unicorn.js** use [GPLv2](third_party/unicorn/COPYING). For releases that include the engines, distribute the combined builds under GPLv2 and provide complete corresponding source alongside the downloads, including the exact engine sources, local changes and build scripts. This includes the CPU module delivered to browsers. The [runtime guide](docs/runtime.md#webassembly-cpu) describes the engine changes.
 - **Workplace Sans** comes from the author's [bitmap-enabled 1.04 archive](https://www.altsan.org/creative/fonts/workplace/wpsu_bit_104.zip). The two TTFs are unmodified. Keep the [copyright notice and SIL Open Font License 1.1](internal/pmfont/workplace/wpsu.txt) with distributions. Use `pm.exe -font-license` to read it. The web build also writes `web/vendor/workplace-sans.txt`.
 - **Other dependencies** include the [Go fonts](third_party/go-fonts.txt), [Go libraries](go.mod) and Tcl/Tk. Keep their notices with distributions. The Windows `tk` directory includes `distribution-license.txt` and a `license.terms` file in each script archive. See [native dependencies](docs/runtime.md#native-dependency) for build inputs and verification.
-- **Original applications** are distributed as [unchanged ZIPs](apps/README.md) with their own licenses, manuals and credits. The original PMView Pro and SysBench icons identify the optional downloads. Their applications are obtained separately.
+- **Original applications** are distributed as [unchanged ZIPs](apps/README.md) with their own licenses, manuals and credits. The original PMView Pro and SysBench icons identify separate downloads. GitHub Pages serves the complete, unchanged PMView Pro 3.23 English installer from Hobbes on demand. The [publisher’s license](https://pmview.com/help/pmview/license_agreement.html) covers the 31-day trial. Keep the installer out of Git and all distribution packages.
 - **Private files** include `DSPRES.DLL`, extracted WarpSans data, disk images, local compiler kits, additional installers and personal documents. Keep them outside public releases.
 
 For a source release, review `git ls-files` and create an archive from the intended tag or commit. For a public browser build, start in a clean checkout, omit `-Demo` and publish only the [listed web assets](web/demos/README.md) with the required notices. The packager verifies the original archives and excludes locally installed extras.

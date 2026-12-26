@@ -61,8 +61,9 @@ Only the explicitly listed site assets are copied. The script rejects
 unexpected files in the public directory. Never publish the working
 `web/` folder, a developer's entire `release/` folder, or a local compiler
 pack. Keep the original program ZIPs intact, including their documentation
-and licenses. PMView and SysBench supply only their shortcut icons. Exclude
-their executables, downloaded installers, disk images and private fonts.
+and licenses. Only the shortcut icons for PMView and SysBench belong
+in Git and the distribution packages. Exclude their binaries, other
+downloaded installers, disk images and private fonts.
 
 The two web archives serve different launch methods. Use
 `pm-anywhere-web.zip` on a web server. To test `pm-anywhere-offline.zip`,
@@ -94,9 +95,9 @@ operations, VP2 and all four Pascal examples. Compiler checks include a
 second build using the cached units when persistent storage is available.
 
 The default browser is Edge. Set `PM_BROWSER` to `firefox` or `webkit` for
-another installed Playwright engine. For PMView, first put the original
-trial in `apps/` with `./scripts/get-apps.ps1 -PMView`. The test selects
-it through the normal file dialog. Set `PM_TEST_APPS` to a comma-separated
+another installed Playwright engine. Check that PMView launches
+with one click and no file picker. Test the local file fallback separately
+with the download blocked. Set `PM_TEST_APPS` to a comma-separated
 list such as `editor,mixomat` to repeat individual failures. Remove that
 filter for the final desktop check. The normal online pass runs selected
 SysBench checks. Use the separate full benchmark procedure for timings.
@@ -158,3 +159,11 @@ Select GitHub Actions as the Pages source before manually running the
 the deployment job and check both the desktop and the relative
 `playground/` URL. The public build accepts user-supplied programs.
 The private loopback endpoints are unavailable on a static host.
+
+Only the Pages deployment adds `downloads/pmvos2e_323.exe` after packaging.
+Use the complete, unmodified English PMView Pro 3.23 installer from
+[Hobbes](https://hobbes.os2voice.org/sw/graphics/viewer/old/pmvos2e_323.exe).
+Verify the [SHA-256 digest](runtime.md#pmview-pro) before deployment.
+Keep the installer out of Git and all package archives. The
+[publisher’s license](https://pmview.com/help/pmview/license_agreement.html)
+covers the 31-day trial.

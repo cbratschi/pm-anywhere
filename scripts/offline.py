@@ -9,6 +9,10 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+OPTIONAL_DOWNLOADS = (
+    'https://archive.org/cors/hobbes-archive-2020-02/os2/util/benchmark/sysb095d.zip',
+    'https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe',
+)
 DEMOS = {
     'bitmapViewer': ['bitmap-viewer/bitmap.zip', 'bitmap-viewer/spiral.bmp', 'bitmap-viewer/julia.bmp'],
     'fileBrowser': ['file-browser/fbrowser.zip', 'file-browser/notes.txt', 'file-browser/hello.xml'],
@@ -27,16 +31,16 @@ def offline_page(path, prefix=None):
         "connect-src 'none'; worker-src blob:; frame-src 'self' about:; "
         "base-uri 'none'; form-action 'none'"
     )
-    # Only a click on an optional host shortcut can use the desktop mirror.
+    # Only an explicit host shortcut can contact these two archive URLs.
     # Guest sessions, the playground and its compiler keep the offline policy.
     if prefix == '':
         connection = page.split('connect-src ', 1)[1].split(';', 1)[0]
-        mirror = connection.removeprefix("'self' ")
+        mirrors = ' '.join(OPTIONAL_DOWNLOADS)
 
-        if not mirror.startswith('https://archive.org/cors/') or ' ' in mirror:
-            raise ValueError('Unexpected optional download origin')
+        if connection != "'self' " + mirrors:
+            raise ValueError('Unexpected optional download URL')
 
-        policy = policy.replace("connect-src 'none'", f'connect-src {mirror}')
+        policy = policy.replace("connect-src 'none'", f'connect-src {mirrors}')
 
     start = page.index("default-src 'none'")
     end = page.index('"', start)

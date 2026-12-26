@@ -1,13 +1,14 @@
 'use strict';
 
 // Only these public, byte-for-byte verified versions have prepared launch paths.
-// A browser cannot read a Hobbes response across origins. The loopback host
-// can fetch either original, and the Internet Archive serves SysBench with CORS.
+// The loopback host can fetch the originals directly. Browsers use the full
+// PMView trial on Pages and the SysBench ZIP at the Internet Archive.
 const optionalPrograms = {
     pmview: {
         name: 'PMView Pro 3.23 (English trial)',
         file: 'pmvos2e_323.exe',
         original: 'https://hobbes.os2voice.org/sw/graphics/viewer/old/pmvos2e_323.exe',
+        mirror: 'https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe',
         bytes: 4571708,
         sha256: 'ee4af351f3a68621e1b77ee7e8ddaf8976555287f5b1b9b9c25614516a690f80',
     },

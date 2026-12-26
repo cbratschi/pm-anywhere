@@ -20,6 +20,14 @@ jobs:
       - shell: pwsh
         run: ./scripts/build-web.ps1
       - run: python scripts/package.py --web-only
+      - name: Stage the complete English PMView trial for Pages only
+        shell: pwsh
+        run: |
+          ./scripts/get-apps.ps1 -PMView
+
+          $downloads = New-Item -ItemType Directory -Path release/site/downloads
+
+          Copy-Item -LiteralPath apps/pmvos2e_323.exe -Destination $downloads.FullName
       - uses: actions/upload-pages-artifact@v4
         with:
           path: release/site

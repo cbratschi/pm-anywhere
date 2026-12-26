@@ -30,14 +30,14 @@ In **Start → Editor+**, edit a copy of `NOTES.TXT`. In **Start → Mixomat**, 
 
 ## Try PMView Pro or SysBench
 
-Choose **Start → PMView Pro** or **Start → SysBench** on the browser desktop. PM Anywhere requests the original file on demand and verifies its SHA-256 digest. If the browser cannot download it, select an unchanged local copy when prompted. Both programs retain their publishers’ terms.
+Click the original **PMView Pro** or **SysBench** shortcut, or choose either program from **Start**. PM Anywhere downloads the original file on first use and checks its SHA-256 digest. The offline browser desktop can fetch the unchanged PMView installer from GitHub Pages while connected. If you’re offline or a download is blocked, select an unchanged local copy when prompted.
 
 | Separate download | Original file | Windows launcher in `examples\` | Linux or macOS command |
 | --- | --- | --- | --- |
 | PMView Pro 3.23 English trial | `pmvos2e_323.exe` | `PMView.cmd` | `sh examples/run.sh pmview` |
 | SysBench 0.9.5d | `sysb095d.zip` | `Sysbench.cmd` | `sh examples/run.sh sysbench` |
 
-The native launchers check `apps/` and your user cache before downloading and verifying a missing file. To work offline, put the original files in `apps/` before running the launchers. The PMView trial is a 31-day evaluation.
+The native launchers check `apps/` and your user cache before downloading and verifying a missing file. To work offline, put the original files in `apps/` before running the launchers. See the [publisher’s license](https://pmview.com/help/pmview/license_agreement.html) for the 31-day PMView trial.
 
 ## Open your own program
 

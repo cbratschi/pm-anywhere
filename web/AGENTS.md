@@ -15,7 +15,9 @@ empty headings. Keep launcher changes out of the guest UI.
 Leave generated vendor files alone. The desktop opens Bitmap Viewer and
 offers File Browser, Editor+ and Mixomat from verified original ZIPs.
 PMView and SysBench use original shortcut icons and load only on request.
-Keep their installers, local compiler kits and WarpSans data out of Git.
+The PMView shortcut fetches the complete, verified English trial from Pages.
+Keep both optional archives, local compiler kits and WarpSans data out of
+Git and packages. Never fetch an optional app during desktop startup.
 Regenerate demo/ with `python -B scripts/demo.py` and check the prepared apps
 with `node scripts/test-offline.cjs demo --desktop`. Build the public site
 using [the release guide](../docs/release.md).

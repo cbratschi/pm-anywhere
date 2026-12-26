@@ -32,7 +32,18 @@ function Get-GuestArchive([string]$Url, [string]$Hash) {
 }
 
 if ($PMView) {
-    Get-GuestArchive 'https://hobbes.os2voice.org/sw/graphics/viewer/old/pmvos2e_323.exe' 'EE4AF351F3A68621E1B77EE7E8DDAF8976555287F5B1B9B9C25614516A690F80'
+    # Both archives must contain the same unmodified English trial installer.
+    $trialHash = 'EE4AF351F3A68621E1B77EE7E8DDAF8976555287F5B1B9B9C25614516A690F80'
+
+    try {
+        Get-GuestArchive 'https://hobbes.os2voice.org/sw/graphics/viewer/old/pmvos2e_323.exe' $trialHash
+    } catch {
+        if (Test-Path -LiteralPath (Join-Path $apps 'pmvos2e_323.exe')) {
+            throw
+        }
+
+        Get-GuestArchive 'https://www.os2site.com/sw/graphics/viewer/old/pmvos2e_323.exe' $trialHash
+    }
 
     if (!$More -and !$Sysbench) {
         return

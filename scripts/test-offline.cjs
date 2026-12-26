@@ -21,6 +21,7 @@ const selected = process.env.PM_TEST_APPS && process.env.PM_TEST_APPS.split(',')
 const fullSuite = process.argv.includes('--sysbench-all');
 const touch = process.argv.includes('--touch');
 const resultPath = process.env.PMANYWHERE_SYSBENCH_RESULT;
+const trialURL = 'https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe';
 
 /**
  * Returns the rendered client text without copying the guest framebuffer.
@@ -2019,7 +2020,11 @@ async function checkProgramCache(page, key) {
     function recordDownload(request) {
         const url = request.url();
 
-        if (!url.startsWith(site.href) || url.startsWith(site.href + 'local/download/')) {
+        if (
+            url === trialURL ||
+            !url.startsWith(site.href) ||
+            url.startsWith(site.href + 'local/download/')
+        ) {
             requests.push(url);
         }
     }
@@ -2157,6 +2162,8 @@ async function exercise(browser, check) {
         : pathToFileURL(path.join(root, directory, 'index.html'));
     const started = Date.now();
 
+    let requested = false;
+
     //cold toolkit builds include the first compilation of the PMApp units
     page.setDefaultTimeout([vpIDE, playground].includes(check) ? 7 * 60 * 1000 + 10000 : 35000);
 
@@ -2194,7 +2201,11 @@ async function exercise(browser, check) {
             const benchmark =
                 'https://archive.org/cors/hobbes-archive-2020-02/os2/util/benchmark/sysb095d.zip';
 
-            if (check === sysbench && resource === benchmark) {
+            if (
+                requested &&
+                ((check === sysbench && resource === benchmark) ||
+                    (check === pmview && resource === trialURL))
+            ) {
                 return;
             }
 
@@ -2261,20 +2272,21 @@ async function exercise(browser, check) {
 
             await page.locator('#start')[action]();
             await page.locator('#showDesktop')[action]();
+
+            requested = true;
+
             await page.locator('#shortcuts [data-program="' + check.name + '"]')[action]();
-
-            if (online && check === pmview) {
-                await page.locator('#downloadDialog').waitFor();
-
-                const installer = path.resolve('apps/pmvos2e_323.exe');
-
-                assert.ok(fs.existsSync(installer), 'Run scripts/get-apps.ps1 -PMView first');
-                await page.locator('#downloadFile').setInputFiles(installer);
-            }
-
             await page.waitForFunction(
-                (previous) => document.querySelectorAll('iframe').length > previous,
+                (previous) =>
+                    document.querySelectorAll('iframe').length > previous ||
+                    document.querySelector('#downloadDialog').open,
                 sessions,
+            );
+
+            assert.equal(
+                await page.locator('#downloadDialog').isVisible(),
+                false,
+                check.name + ' must open with one click',
             );
         }
 

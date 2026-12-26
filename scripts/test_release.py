@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import package
+from offline import OPTIONAL_DOWNLOADS, offline_page
 from release_checks import (
     ARCHIVES, DESKTOP_APPS, OFFLINE_PREFIX, PUBLIC_MANIFEST,
     check_archive, check_binary, check_offline, check_source_name,
@@ -74,6 +75,27 @@ class ReleaseChecks(unittest.TestCase):
 
                 with self.assertRaises(ValueError):
                     check_archive(name, data[:-1] + bytes([data[-1] ^ 1]))
+
+    def test_optional_downloads(self):
+        """Keep archive access on the desktop and reject extra download origins."""
+        web = package.ROOT / 'web'
+        page = offline_page(web / 'index.html', '')
+
+        self.assertIn('connect-src ' + ' '.join(OPTIONAL_DOWNLOADS) + ';', page)
+
+        for file in ('session.html', 'playground/index.html'):
+            self.assertIn("connect-src 'none';", offline_page(web / file))
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'index.html'
+            source = (web / 'index.html').read_text(encoding='utf-8')
+
+            for url in OPTIONAL_DOWNLOADS:
+                with self.subTest(url=url):
+                    path.write_text(source.replace(url, url + ' https://example.invalid'), encoding='utf-8')
+
+                    with self.assertRaises(ValueError):
+                        offline_page(path, '')
 
     def test_offline_manifest(self):
         """Reject a private launcher, local compiler kit or changed VP distribution."""

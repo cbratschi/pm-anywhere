@@ -56,8 +56,8 @@ hover preserves the bitmap element and its pixels.
 
 Use the [English trial and the two sample BMPs](guide.md#try-pmview-pro).
 Keep all test files in the private desktop or the guest's virtual drive.
-The public demo contains no PMView binary. The original executable owns its
-menus, resources, file readers and filters.
+Check that the desktop requests the installer only when you launch PMView.
+The original executable owns its menus, resources, file readers and filters.
 
 | Workflow | What to check |
 | --- | --- |
