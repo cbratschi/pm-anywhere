@@ -71,14 +71,19 @@ func (m *Machine) pmAPI(api string, p params) int {
             return 0
 
         case "WinQueryAccelTable":
-            return m.accels[p[1]]
+            return m.messageFrame(p[1]).accels[p[1]]
 
         case "WinSetAccelTable":
             if p[1] != 0 && m.tables[p[1]] == nil {
                 return 0
             }
 
-            m.accels[p[2]] = p[1]
+            view := m.messageFrame(p[2])
+            view.accels[p[2]] = p[1]
+
+            if _, local := view.frameTables[p[1]]; local && p[2] == view.frameHWND {
+                view.frameTables[p[1]] = true
+            }
 
         case "WinCreateAccelTable":
             return m.createAccelerators(p)
@@ -411,7 +416,7 @@ func (m *Machine) pmAPI(api string, p params) int {
             return 1
 
         case "WinLoadAccelTable":
-            return m.newAccel(m.Image.Resource(rtAccelTable, p[2]))
+            return m.resourceAccelerator(p[2], false)
 
         case "WinLoadMenu":
             h := m.loadMenu(m.Image.Resource(rtMenu, p[2]))
@@ -769,13 +774,14 @@ func (m *Machine) pmAPI(api string, p params) int {
             m.words(p[1], 0, 0, s[0], s[1])
 
         case "WinQueryWindowPos":
-            s := m.sizes[p[0]]
-            pos := m.origins[p[0]]
+            view := m.messageFrame(p[0])
+            s := view.sizes[p[0]]
+            pos := view.origins[p[0]]
 
             if p[0] == 1 {
                 s = pair{systemValue(svCxScreen), systemValue(svCyScreen)}
-            } else if p[0] == m.frameHWND {
-                s, pos = m.frameBounds()
+            } else if p[0] == view.frameHWND {
+                s, pos = view.frameBounds()
             }
 
             m.words(p[1], 0, s[1], s[0], pos[1], pos[0], 0, p[0], 0, 0)
@@ -793,7 +799,7 @@ func (m *Machine) pmAPI(api string, p params) int {
             m.post(event{p[0], p[1], p[2], p[3]})
 
         case "WinSendMsg":
-            return m.sendToOwner(p)
+            return m.sendWindowMessage(p)
 
         case "WinGetMsg", "WinPeekMsg":
             return m.nextMessage(api, p)
@@ -856,6 +862,11 @@ func (m *Machine) pmAPI(api string, p params) int {
 
         case "WinReleasePS":
             m.releaseClip(p[0])
+
+            //a worker can redraw part of a line after the main thread's last paint
+            if m.workerID != 0 && m.hasCaret && p[0] == m.clientHWND {
+                m.repaintClient()
+            }
 
         case "WinUpdateWindow":
             for i, msg := range m.queue {
@@ -976,6 +987,16 @@ func (m *Machine) pmAPI(api string, p params) int {
                 return m.paintUserButton(p[0])
             }
 
+            if p[0] == m.frameHWND || api == "WinDefDlgProc" && p[0] == m.clientHWND {
+                switch p[1] {
+                    case wmSetAccelTable:
+                        return m.pmAPI("WinSetAccelTable", params{0, p[2], m.frameHWND})
+
+                    case wmQueryAccelTable:
+                        return m.accels[m.frameHWND]
+                }
+            }
+
             if p[1] == wmSetIcon || p[1] == wmQueryIcon {
                 hwnd := p[0]
 
@@ -1054,6 +1075,18 @@ func (m *Machine) pmAPI(api string, p params) int {
     return 1
 }
 
+// resourceAccelerator loads an RT_ACCELTABLE and records whether the
+// frame owns it. WinLoadAccelTable alone leaves ownership with the caller.
+func (m *Machine) resourceAccelerator(id int, attached bool) int {
+    handle := m.newAccel(m.Image.Resource(rtAccelTable, id))
+
+    if handle != 0 {
+        m.frameTables[handle] = attached
+    }
+
+    return handle
+}
+
 // createAccelerators reads a bounded ACCELTABLE from guest memory.
 func (m *Machine) createAccelerators(p params) int {
     if p[1] == 0 {
@@ -1077,9 +1110,13 @@ func (m *Machine) destroyAccelerators(p params) int {
 
     delete(m.tables, p[0])
 
-    for w, a := range m.accels {
-        if a == p[0] {
-            delete(m.accels, w)
+    for view := m.messageSource(); view != nil; view = view.previous {
+        delete(view.frameTables, p[0])
+
+        for window, table := range view.accels {
+            if table == p[0] {
+                delete(view.accels, window)
+            }
         }
     }
 
@@ -1244,7 +1281,7 @@ func (m *Machine) standardWindow(p params) int {
     }
 
     if p[2] != 0 && m.frameFlags&fcfAccelTable != 0 {
-        m.accels[m.frameHWND] = m.newAccel(m.Image.Resource(rtAccelTable, resourceID))
+        m.accels[m.frameHWND] = m.resourceAccelerator(resourceID, true)
     }
 
     m.titles[m.frameHWND] = m.text(caption)
@@ -1454,6 +1491,53 @@ func (m *Machine) childWindow(p params) int {
     return handle
 }
 
+// messageSource returns the head of the live frame list, including while
+// a synchronous message is being dispatched to an inactive frame.
+func (p *Presentation) messageSource() *Presentation {
+    if p.sender != nil {
+        return p.sender
+    }
+
+    return p
+}
+
+// messageFrame finds a guest window in a suspended presentation. A nested
+// WinSendMsg can also query the original sender while its callback runs.
+func (p *Presentation) messageFrame(hwnd int) *Presentation {
+    for view := p.messageSource(); view != nil; view = view.previous {
+        if hwnd == view.frameHWND || hwnd == view.clientHWND || view.parents[hwnd] != 0 {
+            return view
+        }
+    }
+
+    return p
+}
+
+// sendWindowMessage delivers WinSendMsg in the receiving frame's context.
+// A modeless dialog can notify an inactive document before it is destroyed.
+// Both frames allocate window handles and timers from the same sequences.
+func (m *Machine) sendWindowMessage(p params) int {
+    active := m.Presentation
+    target := active.messageFrame(p[0])
+
+    if target == active || target.destroying[p[0]] {
+        return m.sendToOwner(p)
+    }
+
+    sender := target.sender
+    target.sender = active.messageSource()
+    target.serial, target.timerSerial = active.serial, active.timerSerial
+    m.Presentation = target
+
+    defer func() {
+        active.serial, active.timerSerial = target.serial, target.timerSerial
+        target.sender = sender
+        m.Presentation = active
+    }()
+
+    return m.sendToOwner(p)
+}
+
 // nextMessage fills a guest QMSG. WinPeekMsg can inspect without removing
 // the event. An empty blocking queue yields to the host without spinning.
 func (m *Machine) nextMessage(api string, p params) int {
@@ -1498,6 +1582,61 @@ func (m *Machine) nextMessage(api string, p params) int {
     return 1
 }
 
+// releaseWindowBindings removes switch entries after the guest's last
+// callback. Resource dialogs expose their client as the guest window, so
+// closing that client also retires the synthetic frame and its shortcuts.
+func (m *Machine) releaseWindowBindings(hwnd int) {
+    closedFrame := hwnd == m.frameHWND || hwnd == m.clientHWND && m.destroying[m.frameHWND]
+
+    for handle, entry := range m.services.switches {
+        window := int(le.Uint32(entry))
+        belongsToFrame := window == m.frameHWND ||
+            window == m.clientHWND ||
+            m.parents[window] != 0
+
+        if window == hwnd || closedFrame && belongsToFrame {
+            delete(m.services.switches, handle)
+        }
+    }
+
+    delete(m.accels, hwnd)
+
+    if !closedFrame {
+        return
+    }
+
+    delete(m.accels, m.frameHWND)
+    delete(m.accels, m.clientHWND)
+
+    for table, attached := range m.frameTables {
+        if attached {
+            m.releaseFrameTable(table)
+        }
+    }
+
+    clear(m.frameTables)
+}
+
+// releaseFrameTable transfers a shared resource to another bound frame.
+// Only the last frame using the table drops the process-wide handle.
+func (p *Presentation) releaseFrameTable(table int) {
+    for view := p.messageSource(); view != nil; view = view.previous {
+        if view == p || view.destroying[view.frameHWND] {
+            continue
+        }
+
+        for _, handle := range view.accels {
+            if handle == table {
+                view.frameTables[table] = true
+
+                return
+            }
+        }
+    }
+
+    delete(p.tables, table)
+}
+
 // destroyWindow notifies the client before its parent. A callback may try to
 // destroy the same handle again, so mark it before dispatching WM_DESTROY.
 func (m *Machine) destroyWindow(hwnd int) {
@@ -1506,6 +1645,12 @@ func (m *Machine) destroyWindow(hwnd int) {
     }
 
     m.destroying[hwnd] = true
+
+    //a modeless desktop dialog saves its state while its guest object is still live
+    if hwnd == m.clientHWND && m.FixedDialog() && m.modal == nil &&
+        m.previous != nil && m.parents[m.frameHWND] == hwndDesktop {
+        m.send(hwnd, wmSaveApplication, 0, 0)
+    }
 
     if c := m.controls[hwnd]; c != nil && c.Class == wcComboBox {
         for _, id := range []int{comboListID, comboEditID} {
@@ -1534,6 +1679,7 @@ func (m *Machine) destroyWindow(hwnd int) {
     }
 
     m.send(hwnd, destroy, 0, 0)
+    m.releaseWindowBindings(hwnd)
 
     delete(m.entries, hwnd)
     delete(m.values, pair{hwnd, framePointer})

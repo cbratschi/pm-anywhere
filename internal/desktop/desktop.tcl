@@ -188,12 +188,20 @@ proc buildWindow {} {
     bind . <FocusOut> {
         if {"%W" eq "." && "%d" ne "NotifyInferior"} {
             set ::active 0
+            syncCaret
             finishClientPress
             pmMenu::close
             paintTitle
         }
     }
-    bind . <FocusIn> {set ::active 1; paintTitle}
+    bind . <FocusIn> {
+        if {!$::active} {
+            set ::active 1
+            syncCaret
+        }
+
+        paintTitle
+    }
     bind .paper.view <MouseWheel> {post scroll [expr {%D<0 ? "down" : "up"}] line}
     bind . <Button-3> {if {"%W" eq ".paper.view"} {pmMenu::systemAt %X %Y}}
     makeEdges
@@ -959,11 +967,9 @@ proc clientKey {key text state} {
     }
 }
 
+# Retain the guest's blink flag when a suspended window regains focus.
 proc paintCaret {x y w h style} {
-    if {[info exists ::caretTimer]} {
-        after cancel $::caretTimer
-    }
-
+    set ::caretFlash [expr {($style & 4) != 0}]
     set options [list -fill black -outline {}]
 
     if {$style & 2} {
@@ -975,9 +981,25 @@ proc paintCaret {x y w h style} {
     .paper.view create rectangle [px $x] [px $y] [px [expr {$x+$w}]] [px [expr {$y+$h}]] \
         {*}$options -tags {guest caret}
 
-    if {$style & 4} {
-        set ::caretTimer [after 500 {blinkCaret hidden}]
+    syncCaret
+}
+
+# A modal dialog can disable its owner before Tk delivers FocusOut.
+proc syncCaret {{enabled 1}} {
+    if {[info exists ::caretTimer]} {
+        after cancel $::caretTimer
+        unset ::caretTimer
     }
+
+    if {!$enabled || !$::active} {
+        if {[winfo exists .paper.view]} {
+            .paper.view itemconfigure caret -state hidden
+        }
+
+        return
+    }
+
+    blinkCaret normal
 }
 
 # Stop when the guest hides the cursor or the host switches clients.
@@ -988,8 +1010,10 @@ proc blinkCaret {state} {
 
     .paper.view itemconfigure caret -state $state
 
-    set next [expr {$state eq "hidden" ? "normal" : "hidden"}]
-    set ::caretTimer [after 500 [list blinkCaret $next]]
+    if {$::caretFlash} {
+        set next [expr {$state eq "hidden" ? "normal" : "hidden"}]
+        set ::caretTimer [after 500 [list blinkCaret $next]]
+    }
 }
 
 # Save As accepts a virtual filename. No native save dialog is exposed.

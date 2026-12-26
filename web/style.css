@@ -189,6 +189,8 @@ dialog pre {font:14px/1.4 Arial;white-space:pre-wrap;max-height:60vh;overflow:au
 .pmCursor.halftone {opacity:.5}
 .pmCursor.outline {background:none;border:1px solid white}
 .pmCursor.flash {animation:pmFlash 1s steps(1,end) infinite}
+/* A suspended owner lives in a shadow tree. Only the active client has a caret. */
+:host(.ownerView) .pmCursor,.desktop.inactive .pmCursor {display:none;animation:none}
 @keyframes pmFlash {50% {visibility:hidden}}
 .popup .shortcut {margin-left:auto;padding-left:20px}
 /* Embedded output uses the same PM window, with the host controls in its parent. */

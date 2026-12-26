@@ -3,6 +3,8 @@
 // Keep the editor and its worker within the guest source and build limits.
 const sourceByteLimit = 256 * 1024;
 const compileTimeoutMS = 7 * 60 * 1000;
+const distribution = '../pascal/vp21b279.zip';
+const preparation = new VPBuildProgress(showBuildProgress);
 
 /** Finds a control in the playground by ID. */
 const $ = (id) => document.getElementById(id);
@@ -120,6 +122,28 @@ function status(en, de = en, error = false) {
 }
 
 /**
+ * Reports completed units without obscuring a running program or the source.
+ * @param {string} name Last interface produced by the guest compiler.
+ * @param {number} count Interfaces built in this pass.
+ * @param {number} seconds Time since the first interface was built.
+ */
+function showBuildProgress(name, count, seconds) {
+    const detail = count + ' · ' + name + ' · ' + seconds + ' s';
+
+    if (terminal.open) {
+        $('note').textContent = text('Building units · ', 'Units erstellen · ') + detail;
+
+        return;
+    }
+
+    status('Building units · ' + detail, 'Units erstellen · ' + detail);
+
+    if (!built) {
+        $('loading').textContent = $('status').textContent;
+    }
+}
+
+/**
  * Handles compiler output and runs a successful build in the preview.
  */
 function finish(result) {
@@ -183,6 +207,8 @@ function finish(result) {
  * Stops compilation and reports the failure.
  */
 function abort(message) {
+    preparation.stop();
+
     if (compiler) {
         compiler.onmessage = null;
 
@@ -199,6 +225,22 @@ function abort(message) {
  * @param {MessageEvent} event Worker response for the active tool.
  */
 function receiveCompilerMessage({ data }) {
+    if (data.unit) {
+        preparation.update(data.unit, data.completed);
+
+        return;
+    }
+
+    if (data.kit && kit?.length > preparedKitBytes) {
+        kit = data.kit;
+
+        void saveCompiler(distribution, kit);
+    }
+
+    if (!data.progress) {
+        preparation.stop();
+    }
+
     if (data.prepared === false) {
         if (terminal.open) {
             terminal.close();
@@ -213,7 +255,15 @@ function receiveCompilerMessage({ data }) {
     }
 
     if (data.prepared) {
+        clearTimeout(watchdog);
+
         if (busy) {
+            status('Compiling MAIN.PAS…', 'Kompiliere MAIN.PAS…');
+
+            if (!built) {
+                $('loading').textContent = $('status').textContent;
+            }
+
             watchCompiler();
         } else if (!terminal.open) {
             status('Compiler ready', 'Compiler bereit');
@@ -254,6 +304,7 @@ function startTools() {
     if (location.hash !== '#ide') {
         if (built && active === 'COAST' && source.value === samples.get(active)) {
             createCompiler();
+            watchCompiler();
             compiler.postMessage({ op: 'prepare', pack: kit });
 
             $('run').disabled = false;
@@ -741,7 +792,7 @@ async function start() {
               method: direct ? 'POST' : 'GET',
               headers: { 'X-PM-Compiler': direct ? 'install' : 'VP2' },
           })
-        : await pmRead('../pascal/vp21b279.zip');
+        : await readCompiler(distribution);
 
     if (response.ok) {
         install(await response.arrayBuffer());

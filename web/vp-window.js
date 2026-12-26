@@ -1,5 +1,15 @@
 'use strict';
 
+/**
+ * Shows compiler setup on the desktop task button without changing VP2's screen.
+ * @param {string} name Last completed unit reported by VPC.
+ * @param {number} count Number of units built in this session.
+ * @param {number} seconds Elapsed time since the first unit completed.
+ */
+function showIDEProgress(name, count, seconds) {
+    notifyDesktop('title', { title: 'VP · ' + seconds + ' s · ' + count + ' · ' + name });
+}
+
 // One VP2 process lives in the compiler worker for the lifetime of this frame.
 // The host paints its original VIO cells and forwards keyboard scan codes.
 /**
@@ -20,6 +30,7 @@ class VPWindow {
             );
         this.pending = 0;
         this.ready = false;
+        this.build = new VPBuildProgress(showIDEProgress);
 
         bindVIOMouse(this.screen, (input) => this.submit(input));
     }
@@ -90,6 +101,7 @@ class VPWindow {
      * Reports an IDE worker failure to the session.
      */
     fail(reason) {
+        this.build.stop();
         this.worker.terminate();
         notifyDesktop('error', { message: 'VP2.EXE · ' + reason });
     }
@@ -98,6 +110,7 @@ class VPWindow {
      * Ends the worker and closes its frame.
      */
     close() {
+        this.build.stop();
         this.worker.terminate();
         notifyDesktop('close');
     }
@@ -124,6 +137,16 @@ class VPWindow {
      * Applies a worker response to the terminal and command state.
      */
     receive(data) {
+        if (data.unit) {
+            this.build.update(data.unit, data.completed);
+
+            return;
+        }
+
+        if (!data.progress && this.build.stop()) {
+            notifyDesktop('title', { title: guest.title });
+        }
+
         if (typeof data === 'string' || data.log) {
             this.fail(data.log || data);
 
@@ -163,6 +186,10 @@ class VPWindow {
             return;
         }
 
+        if (data.kit) {
+            notifyDesktop('ideKit', { kit: data.kit });
+        }
+
         if (data.launch) {
             notifyDesktop('runBuilt', { exe: data.launch });
         }
@@ -170,7 +197,8 @@ class VPWindow {
         if (!this.ready) {
             this.ready = true;
 
-            notifyDesktop('ideReady', { kit: data.kit });
+            notifyDesktop('present');
+            notifyDesktop('ideReady');
             this.focus();
         } else {
             this.pending--;

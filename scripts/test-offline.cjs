@@ -13,10 +13,11 @@ const { scores } = require('./sysbench.cjs');
 
 const channel = process.env.PM_BROWSER || 'msedge';
 const desktop = process.argv.includes('--desktop');
-const root = path.resolve(
-    process.argv.slice(2).find((arg) => !arg.startsWith('--')) ||
-        (desktop ? 'demo' : 'release/private/Browser'),
-);
+const target = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
+const online = process.argv.includes('--online');
+const site = online && new URL(target || 'https://cbratschi.github.io/pm-anywhere/');
+const root = path.resolve(online ? '.' : target || (desktop ? 'demo' : 'release/private/Browser'));
+const selected = process.env.PM_TEST_APPS && process.env.PM_TEST_APPS.split(',');
 const fullSuite = process.argv.includes('--sysbench-all');
 const touch = process.argv.includes('--touch');
 const resultPath = process.env.PMANYWHERE_SYSBENCH_RESULT;
@@ -252,9 +253,143 @@ async function fileBrowser(page, frame) {
 }
 
 /**
- * Checks save-name validation, a real F2 save and the separate calculator frame.
+ * Checks the caret after the desktop has restored the editor's bounds.
+ * A repaint can replace the cursor while a modal dialog is closing.
+ * @param {import('playwright').Frame} frame Editor or its active dialog.
+ * @param {boolean} active Whether the editor should accept keyboard input.
+ */
+async function checkEditorCaret(frame, active) {
+    /**
+     * Reads the current owner or client without sampling the blink phase.
+     * @param {boolean} expected Whether the caret should be blinking.
+     * @returns {boolean} Whether the current paint matches the focus state.
+     */
+    function matchesCaret(expected) {
+        const root = guest.modalDepth
+            ? frameElement.ownerViews.get(guest.modalDepth)?.shadowRoot
+            : document;
+        const caret = root?.querySelector('.pmCursor');
+
+        if (!caret) {
+            return false;
+        }
+
+        const style = getComputedStyle(caret);
+
+        return expected
+            ? style.display !== 'none' && style.animationName === 'pmFlash'
+            : style.display === 'none' && style.animationName === 'none';
+    }
+
+    await frame.waitForFunction(matchesCaret, active);
+}
+
+/**
+ * Reads the text starting at the guest's fixed-width caret on the matching line.
+ * @returns {string} Remainder of the line, or an empty string for a missing row.
+ */
+function editorMatch() {
+    const { caret, runs } = guest.canvas;
+    const [x, y, width] = caret;
+    const line = runs.find((row) => row[1] === y);
+
+    return line ? line[3].slice((x - line[0]) / width) : '';
+}
+
+/**
+ * Finds a word, edits both replacement fields and verifies the displayed and
+ * saved document. A repaint of the first field must preserve the next click.
+ * @param {import('playwright').Frame} frame Editor with NOTES.TXT open.
+ */
+async function checkEditorSearch(frame) {
+    const fields = frame.locator('#filePane input.pmField');
+    const keyboard = frame.page().keyboard;
+
+    /**
+     * The first paint on return can still be clipped to the dialog bounds.
+     * @returns {boolean} Whether the editor has repainted at its full size.
+     */
+    function editorReady() {
+        return (
+            !guest.modalDepth &&
+            !guest.busy &&
+            !frameElement.ownerViews.size &&
+            guest.canvas.width === client.clientWidth &&
+            guest.canvas.height === client.clientHeight
+        );
+    }
+
+    await choose(frame, 'Search', /^Find/);
+    await fields.first().fill('virtual');
+    await clickLabel(frame, 'Ok');
+    await frame.waitForFunction(editorReady);
+
+    assert.equal(await frame.evaluate(editorMatch), 'virtual drive.');
+
+    await choose(frame, 'Search', /^Replace/);
+    assert.equal(await fields.first().inputValue(), 'virtual');
+    await fields.first().fill('HELLO');
+    await fields.last().click();
+    await keyboard.type('WORLD');
+    await clickLabel(frame, 'Ok');
+    await frame.waitForFunction(editorReady);
+
+    const lines = await frame.evaluate(clientText);
+
+    assert.ok(lines.includes('Open WORLD.XML to see the XML view.'));
+    assert.ok(!lines.some((line) => line.includes('HELLO.XML')));
+    await keyboard.press('F2');
+
+    const saved = await frame.evaluate(() =>
+        new TextDecoder().decode(pmAction('export', 'C:\\NOTES.TXT')),
+    );
+
+    assert.match(saved, /Open WORLD\.XML to see the XML view\./);
+    assert.doesNotMatch(saved, /HELLO\.XML/);
+}
+
+/**
+ * Opens and closes a fresh calculator while the editor keeps its document.
+ * @param {import('playwright').Page} page Desktop that hosts both frames.
+ * @param {import('playwright').Frame} frame Editor window.
+ */
+async function checkCalculator(page, frame) {
+    await choose(frame, 'Tools', 'Calc');
+    await frame.waitForFunction(
+        () => document.body.classList.contains('inactive') || guest.code >= 0,
+    );
+
+    const state = await frame.evaluate(() => ({ code: guest.code, output: guest.output }));
+
+    assert.equal(state.code, -1, state.output);
+    await checkEditorCaret(frame, false);
+
+    const calc = page.frames().at(-1);
+
+    await calc.waitForFunction(() => typeof guest !== 'undefined' && guest?.title === 'Calc');
+
+    for (const key of ['7', '+', '3', '=']) {
+        await clickLabel(calc, key);
+    }
+
+    assert.equal((await calc.evaluate(clientText))[0], '10');
+    await Promise.all([
+        page.waitForEvent('framedetached', (current) => current === calc),
+        calc.locator('#closeApp').click(),
+    ]);
+    await frame.waitForFunction(
+        () => !document.body.classList.contains('inactive') && guest.title.includes('SECOND.TXT'),
+    );
+    await checkEditorCaret(frame, true);
+}
+
+/**
+ * Checks the caret around About, Find and Replace, F2 and repeated calculator launches.
+ * @param {import('playwright').Page} page Desktop containing Editor+.
+ * @param {import('playwright').Frame} frame Editor window.
  */
 async function editor(page, frame) {
+    await frame.waitForFunction(() => document.hasFocus());
     await page.keyboard.press('F10');
     await frame.locator('.popup').waitFor();
     await page.keyboard.press('Escape');
@@ -277,6 +412,15 @@ async function editor(page, frame) {
 
     assert.equal(first, 'xyz');
 
+    await checkEditorCaret(frame, true);
+    await choose(frame, 'Help', /^About/);
+    await page.locator('.ownerView').waitFor();
+    await checkEditorCaret(frame, false);
+    await clickLabel(frame, 'Ok');
+    await page.locator('.ownerView').waitFor({ state: 'detached' });
+    await checkEditorCaret(frame, true);
+    await checkEditorSearch(frame);
+
     await choose(frame, 'File', /^Save as/);
 
     const name = frame.locator('#newName');
@@ -290,20 +434,9 @@ async function editor(page, frame) {
     await frame.locator('#saveName button[value=save]').click();
     await frame.waitForFunction(() => guest.title.includes('SECOND.TXT'));
 
-    const [calc] = await Promise.all([
-        page.waitForEvent('frameattached'),
-        choose(frame, 'Tools', 'Calc'),
-    ]);
-
-    await calc.waitForFunction(() => typeof guest !== 'undefined' && guest?.title === 'Calc');
-
-    for (const key of ['7', '+', '3', '=']) {
-        await clickLabel(calc, key);
-    }
-
-    assert.equal((await calc.evaluate(clientText))[0], '10');
-    await calc.locator('#closeApp').click();
-    await frame.waitForFunction(() => guest.title.includes('SECOND.TXT'));
+    //the second launch exercises the guest's cleanup of its first calculator
+    await checkCalculator(page, frame);
+    await checkCalculator(page, frame);
 }
 
 /**
@@ -317,6 +450,10 @@ async function mixomat(page, frame) {
 
     assert.equal(grip, 0, 'A fixed Mixomat dialog must hide the desktop grip');
 
+    const owner = await page.locator('.ownerView #client').boundingBox();
+
+    assert.deepEqual([owner.width, owner.height], [602, 344]);
+
     await frame.locator('#system').click();
     await frame.locator('.popup button:disabled').filter({ hasText: 'Maximize' }).waitFor();
     await page.keyboard.press('Escape');
@@ -326,6 +463,11 @@ async function mixomat(page, frame) {
     await clickLabel(frame, 'General 1');
     await clickLabel(frame, 'Ok');
     await frame.waitForFunction(() => !guest.modal && guest.title.includes('Mixomat'));
+    await page.locator('.ownerView').waitFor({ state: 'detached' });
+
+    const restored = await frame.locator('#client').boundingBox();
+
+    assert.deepEqual(restored, owner, 'Closing Settings must restore the original fixed mixer');
 
     const before = await frame.evaluate(() => JSON.stringify(guest.canvas.marks));
 
@@ -1637,9 +1779,7 @@ async function reopenVP(page, frame, preview) {
         page.locator('#vpShortcut').click(),
     ]);
 
-    await reopened.waitForFunction(() => typeof vpWindow !== 'undefined' && vpWindow?.ready, null, {
-        timeout: 75000,
-    });
+    await reopened.locator('#vio').filter({ hasText: 'MAIN.PAS' }).waitFor({ timeout: 75000 });
 
     const size = await reopened.evaluate(() => window.testVPKitBytes);
     const screen = reopened.locator('#vio');
@@ -1698,9 +1838,8 @@ async function vpIDE(page, frame) {
         screen.press('Control+F9'),
     ]);
 
-    await preview.waitForFunction(
-        () => typeof guest !== 'undefined' && guest?.title?.includes('Afterglow'),
-    );
+    await preview.locator('#title').filter({ hasText: 'Afterglow' }).waitFor();
+    await preview.locator('#filePane').waitFor();
     await reopenVP(page, frame, preview);
 }
 
@@ -1734,7 +1873,7 @@ async function checkPMAppNote(page) {
     assert.ok(german.includes('COAST.EXE läuft'));
     assert.match(
         await page.locator('#status').innerText(),
-        /^Compiler (wird vorbereitet…|bereit)$/,
+        /^(Compiler (wird vorbereitet…|bereit)|Units erstellen · \d+ · \w+ · \d+ s)$/,
     );
 
     const size = page.viewportSize();
@@ -1762,7 +1901,7 @@ async function checkPMAppNote(page) {
     assert.equal(await note.innerText(), english);
     assert.match(
         await page.locator('#status').innerText(),
-        /^(Preparing compiler…|Compiler ready)$/,
+        /^(Preparing compiler…|Compiler ready|Building units · \d+ · \w+ · \d+ s)$/,
     );
 }
 
@@ -1850,15 +1989,117 @@ async function playground(page, frame) {
 
     await examples.selectOption('CONSOLE');
     await frame.locator('#console').getByText('Hello World!').waitFor();
+
+    if (online) {
+        await checkCompilerCache(page);
+    }
 }
 
 /**
- * Opens the specified example from disk in a fresh offline context.
- * Any network attempt, uncaught exception or browser error fails the check.
+ * Checks whether this browser kept the worker's compiler files across pages.
+ * @returns {Promise<boolean>} True when this profile has a prepared kit.
+ */
+async function hasCachedCompiler() {
+    const url = new URL('../pascal/vp21b279.zip', location.href).href;
+
+    try {
+        return !!(await caches.match(url));
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Crosses from the playground to the original VP2 desktop without fetching
+ * the distribution again. Cache storage is optional in private contexts.
+ * @param {import('playwright').Page} page Playground after a successful build.
+ */
+async function checkCompilerCache(page) {
+    const cached = await page.evaluate(hasCachedCompiler);
+
+    if (!cached) {
+        console.log('No persistent compiler cache in this browser context');
+
+        return;
+    }
+
+    const downloads = [];
+
+    /**
+     * Records unwanted installer downloads while switching tools.
+     * @param {import('playwright').Request} request Outgoing browser request.
+     */
+    function recordCompilerDownload(request) {
+        if (request.url().endsWith('vp21b279.zip')) {
+            downloads.push(request.url());
+        }
+    }
+
+    page.on('request', recordCompilerDownload);
+    await page.goto(new URL('#vp-ide', site).href);
+
+    const screen = page.locator('iframe').contentFrame().locator('#vio');
+
+    await screen.filter({ hasText: 'MAIN.PAS' }).waitFor();
+    await screen.press('F9');
+    await screen.filter({ hasText: 'Success.' }).waitFor();
+    assert.deepEqual(downloads, []);
+}
+
+/**
+ * Records the first visible desktop frame before any test can interact with it.
+ * A hidden bootstrap frame must never reveal the standalone header or blank canvas.
+ */
+function observeFirstPaint() {
+    if (window !== top) {
+        return;
+    }
+
+    requestAnimationFrame(inspect);
+
+    /** Checks only the first paint at which the window could be seen. */
+    function inspect() {
+        const node = document.querySelector('#workspace .window');
+
+        if (!node || node.hidden || getComputedStyle(node).visibility === 'hidden') {
+            requestAnimationFrame(inspect);
+
+            return;
+        }
+
+        const content = node.querySelector('iframe')?.contentDocument;
+        const image = content?.querySelector('#bitmap');
+        const title = content?.querySelector('#title')?.textContent;
+
+        window.firstPaint = {
+            title: title || '',
+            bitmap: !!image?.offsetWidth && !image.hidden,
+            header: !!content?.querySelector('header')?.offsetHeight,
+        };
+    }
+}
+
+/**
+ * Verifies that the shipped default image is ready on the first visible frame.
+ * @param {import('playwright').Page} page Fresh desktop with Bitmap Viewer.
+ */
+async function checkFirstPaint(page) {
+    await page.waitForFunction(() => window.firstPaint);
+
+    const first = await page.evaluate(() => window.firstPaint);
+
+    assert.match(first.title, /Bitmap Viewer/);
+    assert.equal(first.bitmap, true);
+    assert.equal(first.header, false);
+}
+
+/**
+ * Opens the specified example in a fresh context on disk or at the review site.
+ * Unexpected network requests, uncaught exceptions and browser errors fail the check.
  */
 async function exercise(browser, check) {
     const page = await browser.newPage({
-        offline: channel !== 'webkit',
+        offline: !online && channel !== 'webkit',
         hasTouch: touch,
         isMobile: touch && channel !== 'firefox',
         serviceWorkers: 'block',
@@ -1866,8 +2107,11 @@ async function exercise(browser, check) {
         deviceScaleFactor: fullSuite ? 1 : 1.25,
     });
     const errors = [];
-    const entry = check === playground ? 'playground/index.html' : 'index.html';
-    const url = pathToFileURL(path.join(root, entry));
+    const directory = check === playground ? 'playground/' : './';
+    const url = online
+        ? new URL(directory, site)
+        : pathToFileURL(path.join(root, directory, 'index.html'));
+    const started = Date.now();
 
     //cold toolkit builds include the first compilation of the PMApp units
     page.setDefaultTimeout([vpIDE, playground].includes(check) ? 7 * 60 * 1000 + 10000 : 35000);
@@ -1892,13 +2136,34 @@ async function exercise(browser, check) {
     }
 
     /**
-     * Reports HTTP requests even if the offline context blocks them.
+     * Rejects unexpected network activity, including requests from offline guests.
      * @param {import('playwright').Request} request Resource requested by the page.
      */
     function recordNetworkAttempt(request) {
-        if (/^https?:/.test(request.url())) {
-            errors.push(request.url());
+        const resource = request.url();
+
+        if (!/^https?:/.test(resource)) {
+            return;
         }
+
+        if (online) {
+            const benchmark =
+                'https://archive.org/cors/hobbes-archive-2020-02/os2/util/benchmark/sysb095d.zip';
+
+            if (check === sysbench && resource === benchmark) {
+                return;
+            }
+
+            if (
+                resource.startsWith(site.href) &&
+                !resource.endsWith('pmvos2e_323.exe') &&
+                (!resource.endsWith('vp21b279.zip') || [vpIDE, playground].includes(check))
+            ) {
+                return;
+            }
+        }
+
+        errors.push(resource);
     }
 
     /**
@@ -1913,10 +2178,15 @@ async function exercise(browser, check) {
     }
 
     try {
-        if (channel === 'webkit') {
+        if (!online && channel === 'webkit') {
             //WebKit's offline switch also rejects the initial file URL
             await page.context().route(/^https?:/i, (route) => route.abort());
-            await page.context().routeWebSocket(/^wss?:/i, rejectSocket);
+        }
+
+        await page.context().routeWebSocket(/^wss?:/i, rejectSocket);
+
+        if (check === bitmapViewer) {
+            await page.addInitScript(observeFirstPaint);
         }
 
         if (check === fileBrowser) {
@@ -1929,7 +2199,7 @@ async function exercise(browser, check) {
 
         await page.goto(url.href);
 
-        if (desktop) {
+        if ((desktop || online) && check !== playground) {
             await page.locator('#vpShortcut').waitFor();
 
             const prepared = await page.locator('#entries button').allTextContents();
@@ -1948,6 +2218,16 @@ async function exercise(browser, check) {
             await page.locator('#start')[action]();
             await page.locator('#showDesktop')[action]();
             await page.locator('#shortcuts [data-program="' + check.name + '"]')[action]();
+
+            if (online && check === pmview) {
+                await page.locator('#downloadDialog').waitFor();
+
+                const installer = path.resolve('apps/pmvos2e_323.exe');
+
+                assert.ok(fs.existsSync(installer), 'Run scripts/get-apps.ps1 -PMView first');
+                await page.locator('#downloadFile').setInputFiles(installer);
+            }
+
             await page.waitForFunction(
                 (previous) => document.querySelectorAll('iframe').length > previous,
                 sessions,
@@ -1958,6 +2238,7 @@ async function exercise(browser, check) {
 
         const frame = page.frames().at(-1);
 
+        await frame.locator('#frame').waitFor({ state: 'attached' });
         await frame.waitForFunction(
             () =>
                 typeof guest !== 'undefined' &&
@@ -1965,6 +2246,16 @@ async function exercise(browser, check) {
                 !guest.busy &&
                 (!ideFrame || vpWindow?.ready),
         );
+
+        if (check !== playground) {
+            await page.waitForFunction(() => !document.querySelector('.window.starting'));
+        }
+
+        if (check === bitmapViewer) {
+            await checkFirstPaint(page);
+        }
+
+        console.log('Ready', check.name, Date.now() - started, 'ms');
 
         const result = touch
             ? await require('./test-touch.cjs').checkTouch(page, frame, check.name)
@@ -2025,7 +2316,7 @@ async function main() {
 
     const browser = await launchBrowser();
 
-    console.log('Offline browser', channel, browser.version());
+    console.log(online ? site.href : 'Offline browser', channel, browser.version());
 
     try {
         if (fullSuite) {
@@ -2042,7 +2333,20 @@ async function main() {
                 ? [fileBrowser, editor, sysbench, vpIDE, playground]
                 : [bitmapViewer, fileBrowser, editor, mixomat, sysbench, pmview, vpIDE, playground];
 
+        if (selected) {
+            for (const name of selected) {
+                assert.ok(
+                    checks.some((check) => check.name === name),
+                    'Unknown app ' + name,
+                );
+            }
+        }
+
         for (const check of checks) {
+            if (selected && !selected.includes(check.name)) {
+                continue;
+            }
+
             try {
                 await exercise(browser, check);
             } catch (error) {

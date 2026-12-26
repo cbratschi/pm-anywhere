@@ -75,5 +75,5 @@ func extractedKit(path string, source fs.FS, ide bool) ([]byte, error) {
         files[name] = data
     }
 
-    return buildUnits(files, source, ide)
+    return buildUnits(files, source, ide, nil)
 }

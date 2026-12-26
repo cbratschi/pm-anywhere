@@ -63,7 +63,7 @@ func compile(files map[string][]byte, src []byte, args string) (*pm.Machine, err
 // Compile translates UTF-8 source to DOS text and invokes the real compiler
 // and linker. Only a successful build can return a MAIN.EXE.
 func Compile(pack []byte, source string) (Result, error) {
-    files, src, err := inputs(pack, source)
+    files, src, err := inputs(pack, source, nil)
 
     if err != nil {
         return Result{}, err
@@ -174,12 +174,24 @@ var components = func() map[string]bool {
 }()
 
 // inputs validates the source and prepares the OS/2 encoding for both tools.
-func inputs(pack []byte, source string) (map[string][]byte, []byte, error) {
+// Only an IDE launch with pending streams accepts an original distribution.
+func inputs(
+    pack []byte,
+    source string,
+    pending map[string][]byte,
+) (map[string][]byte, []byte, error) {
     if len(source) == 0 || len(source) > MaxSource || strings.IndexByte(source, 0) >= 0 {
         return nil, nil, fmt.Errorf("expected 1–%d bytes of Pascal source without NULs", MaxSource)
     }
 
-    files, err := unpack(pack)
+    var files map[string][]byte
+    var err error
+
+    if pending != nil {
+        files, err = extract(pack, true, pending)
+    } else {
+        files, err = unpack(pack)
+    }
 
     if err != nil {
         return nil, nil, err
@@ -195,10 +207,31 @@ func inputs(pack []byte, source string) (map[string][]byte, []byte, error) {
     return files, []byte(src), nil
 }
 
-// OpenIDE opens the original text-mode VP2 in a fresh private session.
-// Its sole allowed child is the selected archive's command-line compiler.
+// OpenIDE opens VP2 in a fresh private session from a prepared kit or the
+// original distribution. VP2 can invoke only the selected VPC compiler.
+// With original sources, the first Make builds any missing units.
 func OpenIDE(pack []byte, source string) (*pm.Machine, error) {
-    files, src, err := inputs(pack, source)
+    return OpenIDEWithEvents(pack, source, IDEEvents{})
+}
+
+// IDEEvents observes the one-time setup of an IDE started from original media.
+// Both callbacks are optional and run synchronously during the first build.
+type IDEEvents struct {
+    UnitBuilt func(name string, completed int) // Uppercase unit name and cumulative count.
+    KitReady  func([]byte)                     // Complete private kit without user documents.
+}
+
+// OpenIDEWithEvents opens the same private editor as OpenIDE and reports
+// generated units to events. Omitting KitReady skips the extra ZIP in memory.
+// An existing kit needs no setup and produces no events.
+func OpenIDEWithEvents(pack []byte, source string, events IDEEvents) (*pm.Machine, error) {
+    var pending map[string][]byte
+
+    if len(pack) == DistributionSize {
+        pending = make(map[string][]byte)
+    }
+
+    files, src, err := inputs(pack, source, pending)
 
     if err != nil {
         return nil, err
@@ -208,7 +241,10 @@ func OpenIDE(pack []byte, source string) (*pm.Machine, error) {
         return nil, fmt.Errorf("prepare the VP installation with -IDE")
     }
 
-    dlls := map[string][]byte{"VPCOMP21.DLL": files["VPCOMP21.DLL"], "VPDBGDLL.DLL": files["VPDBGDLL.DLL"]}
+    dlls := map[string][]byte{
+        "VPCOMP21.DLL": files["VPCOMP21.DLL"],
+        "VPDBGDLL.DLL": files["VPDBGDLL.DLL"],
+    }
     m, err := pm.NewWithLibraries("VP2.EXE", files["VP2.EXE"], "MAIN.PAS", dlls)
 
     if err != nil {
@@ -219,6 +255,19 @@ func OpenIDE(pack []byte, source string) (*pm.Machine, error) {
         Name:      "VPC.EXE",
         Image:     files["VPC.EXE"],
         Libraries: map[string][]byte{"VPCOMP21.DLL": files["VPCOMP21.DLL"]},
+    }
+
+    if pending != nil {
+        build := &firstBuild{
+            files:   files,
+            pending: pending,
+            events:  events,
+        }
+        m.Child.Prepare = build.install
+        files = map[string][]byte{
+            "VPC.EXE":       files["VPC.EXE"],
+            "COMMON/VP.STR": files["VP.STR"],
+        }
     }
 
     files["MAIN.PAS"] = src

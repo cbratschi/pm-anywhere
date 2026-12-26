@@ -22,12 +22,31 @@ type ChildProgram struct {
     Name      string
     Image     []byte
     Libraries map[string][]byte
+    Prepare   func(*Drive) error // Optional host setup before the first authorized child launch.
+}
+
+// prepareChild suspends the caller's action timer for the authorized
+// setup work. Its separate execution budget cannot extend the job limit.
+func (m *Machine) prepareChild(tool *ChildProgram) error {
+    started := time.Now()
+
+    defer func() {
+        m.deadline = m.deadline.Add(time.Since(started))
+
+        if m.deadline.After(m.jobEnd) {
+            m.deadline = m.jobEnd
+        }
+    }()
+
+    return tool.Prepare(m.Drive)
 }
 
 // execGuest starts an explicitly supplied LX tool and returns an OS/2 status.
 // EXEC_SYNC waits for this child and writes its result before returning.
 // EXEC_ASYNCRESULT leaves the result for DosWaitChild. The prelinked compiler
 // finishes early so the IDE can read its shared output when it resumes.
+// Only the explicitly supplied child can request one-time host preparation.
+// If setup fails, DosExecPgm reports an error and the caller can try again.
 func (m *Machine) execGuest(p params) int {
     const (
         execSync        = 0
@@ -58,6 +77,20 @@ func (m *Machine) execGuest(p params) int {
     if p[3] != 0 {
         first := m.text(p[3])
         args = m.text(p[3] + len(first) + 1)
+    }
+
+    if m.Child != nil {
+        if m.TerminalRefresh != nil {
+            m.TerminalRefresh()
+        }
+
+        if tool.Prepare != nil {
+            if err := m.prepareChild(tool); err != nil {
+                return rcAccessDenied
+            }
+
+            tool.Prepare = nil
+        }
     }
 
     child, err := NewWithLibraries(tool.Name, tool.Image, args, tool.Libraries)
@@ -98,10 +131,6 @@ func (m *Machine) execGuest(p params) int {
     defer child.Close()
 
     child.words(pib, 2, 1)
-
-    if m.TerminalRefresh != nil {
-        m.TerminalRefresh()
-    }
 
     err = child.RunBatch()
 

@@ -83,6 +83,7 @@ type Presentation struct {
     surface                         *rasterSurface        // Active offscreen or full-window GPI target.
     frameFlags                      int                   // Standard frame decorations outside the virtual client.
     previous                        *Presentation         // Suspended frame in the same guest process.
+    sender                          *Presentation         // Active frame at the start of a synchronous cross-frame message.
     bandSurface                     *image.RGBA           // Mutable only during the current execution slice.
     clipSessions                    map[int][]clipSession // Temporary visible regions from WinGetClipPS.
     paintClips                      []paintClip           // Application clips suspended by WinBeginPaint.
@@ -124,6 +125,7 @@ type Presentation struct {
     spins                    map[int]*spinControl
     accels                   map[int]int          // Frame HWND to accelerator table handle.
     tables                   map[int][]byte       // Packed OS/2 ACCELTABLE records.
+    frameTables              map[int]bool         // Local resource tables, true once assigned to this frame.
     fonts                    map[pair]pmfont.Face // Presentation parameter or logical font by PS and set ID.
     marks                    map[int][]Mark
     positions                map[int]pair
@@ -201,6 +203,7 @@ func newPresentation() *Presentation {
         checks:        make(map[int]int),
         accels:        make(map[int]int),
         tables:        make(map[int][]byte),
+        frameTables:   make(map[int]bool),
 
         fonts:      make(map[pair]pmfont.Face),
         marks:      make(map[int][]Mark),

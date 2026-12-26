@@ -20,6 +20,31 @@ import (
 // guest holds the active OS/2 process for this WebAssembly instance.
 var guest *pm.Machine
 
+// preparedKit holds the first compiler setup result until the worker receives
+// its next complete IDE screen. It never contains MAIN.PAS or its executable.
+var preparedKit []byte
+
+// showBuiltUnit reports real compiler progress separately from VP2's screen.
+func showBuiltUnit(name string, completed int) {
+    if notify := js.Global().Get("pmBuildProgress"); notify.Type() == js.TypeFunction {
+        notify.Invoke(name, completed)
+    }
+}
+
+// keepKit records the single private kit produced by a cold IDE launch.
+func keepKit(kit []byte) {
+    preparedKit = kit
+}
+
+// kitBytes copies the prepared archive into an independent browser buffer.
+func kitBytes(kit []byte) js.Value {
+    out := js.Global().Get("Uint8Array").New(len(kit))
+
+    js.CopyBytesToJS(out, kit)
+
+    return out
+}
+
 // bytesFrom copies a user-selected file out of a browser Uint8Array.
 func bytesFrom(value js.Value) []byte {
     if value.Length() > 16<<20 {
@@ -104,7 +129,15 @@ func action(_ js.Value, args []js.Value) (result any) {
                     guest = nil
                 }
 
-                guest, err = vp.OpenIDE(bytesFrom(args[1]), string(bytesFrom(args[2])))
+                preparedKit = nil
+                guest, err = vp.OpenIDEWithEvents(
+                    bytesFrom(args[1]),
+                    string(bytesFrom(args[2])),
+                    vp.IDEEvents{
+                        UnitBuilt: showBuiltUnit,
+                        KitReady:  keepKit,
+                    },
+                )
 
                 if err == nil && js.Global().Get("pmProgress").Type() == js.TypeFunction {
                     guest.TerminalRefresh = showCompilerScreen
@@ -131,6 +164,11 @@ func action(_ js.Value, args []js.Value) (result any) {
                 return err.Error()
             }
 
+            if preparedKit != nil {
+                view["kit"] = kitBytes(preparedKit)
+                preparedKit = nil
+            }
+
             if image := guest.TakeTerminalLaunch(); image != nil {
                 out := js.Global().Get("Uint8Array").New(len(image))
 
@@ -146,17 +184,13 @@ func action(_ js.Value, args []js.Value) (result any) {
                 return "expected the original vp21b279.zip"
             }
 
-            kit, err := vp.Prepare(bytesFrom(args[1]), nil, true)
+            archive := bytesFrom(args[1])
 
-            if err != nil {
+            if kit, err := vp.PrepareWithProgress(archive, nil, true, showBuiltUnit); err != nil {
                 return err.Error()
+            } else {
+                return kitBytes(kit)
             }
-
-            out := js.Global().Get("Uint8Array").New(len(kit))
-
-            js.CopyBytesToJS(out, kit)
-
-            return out
 
         case "compile":
             if args[1].Length() > 8<<20 || args[2].Length() > vp.MaxSource {
@@ -242,6 +276,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             // A Wasm fault can also prevent uc_close. Drop references first.
             old := guest
             guest, lastBitmap, lastPreview = nil, nil, nil
+            preparedKit = nil
 
             if old != nil {
                 old.Close()

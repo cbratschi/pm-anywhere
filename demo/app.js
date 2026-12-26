@@ -117,6 +117,7 @@ function message(title, body) {
     el('body').textContent = body;
 
     el('message').showModal();
+    notifyDesktop('present');
 
     if (desktop && !guest) {
         el('message').onclose = () => notifyDesktop('close');
@@ -552,9 +553,15 @@ function suspendOwner(depth, editor) {
     const owner = pmAction('ownerSnapshot');
 
     if (owner && typeof owner !== 'string') {
+        // A fixed owner can open a dialog before its first layout reaches the desktop.
+        const canvas = owner.canvas;
+        const fit =
+            canvas?.dialog &&
+            (client.clientWidth !== canvas.width || client.clientHeight !== canvas.height);
+
         guest = owner;
 
-        render(false);
+        render(fit);
     }
 
     if (guest) {
@@ -820,6 +827,7 @@ function finishLoad() {
     }
 
     applyClientSize();
+    notifyDesktop('present');
 }
 
 // Asset names are fixed by the launcher. Private programs use the loopback server.
@@ -930,6 +938,8 @@ function command(id) {
  * @param {boolean} save Whether to accept a new file name.
  */
 function showFilePicker(save) {
+    notifyDesktop('present');
+
     if (save) {
         el('newName').value = '';
         el('saveName').returnValue = 'cancel';
@@ -1573,7 +1583,7 @@ function bindSession(demos) {
         document.body.classList.add('desktop');
         window.addEventListener('message', onDesktopMessage);
         document.addEventListener('pointerdown', () => notifyDesktop('activate'), true);
-        notifyDesktop('ready');
+        notifyDesktop('ready', { deferred: true });
     } else if (sessionMode === '#preview' && parent !== window) {
         document.body.classList.add('preview');
 
@@ -1640,6 +1650,7 @@ async function startProgram(data) {
 
         send('snapshot');
         scheduleSize();
+        notifyDesktop('present');
 
         return;
     }

@@ -493,6 +493,8 @@ proc activateEditor {x y} {
 # Preserve a pending entry across nested message loops. On Windows the
 # widget survives. Other hosts rebuild it when the original dialog returns.
 proc suspendEditor {} {
+    syncCaret 0
+
     set field [focus]
 
     if {![info exists ::fieldRects] || ![dict exists $::fieldRects $field]} {

@@ -164,7 +164,7 @@ The following commands use a native Windows build.
 .\release\pm.exe .\release\hello.exe
 ```
 
-The original VP2.EXE opens in its own desktop window. You can also start it from the **VP IDE** shortcut. Press **F2** to save and **F9** to build. After **Success**, right-click the title bar and choose **Run EXE**. The program opens in a separate window while the IDE stays open. Export saved source from the same menu before closing the IDE.
+[Launch VP IDE](https://cbratschi.github.io/pm-anywhere/#vp-ide) to open the original VP2.EXE in its own desktop window. You can also start it from the **VP IDE** shortcut. Press **F2** to save and **F9** to build. The first build prepares PMApp and can take a minute or more. Check the task button for progress. After **Success**, right-click the title bar and choose **Run EXE**. The program opens in a separate window while the IDE stays open. Export saved source from the same menu before closing the IDE.
 
 In the playground, edit the interactive seascape or Game of Life and press **Ctrl+Enter**. Choose **VP IDE** for the original editor with keyboard and mouse input. Use **F2** to save, **F9** to build, **Ctrl+F9** to run and **Alt+X** to exit. If the file has changed, VP2 presents its own save prompt. VP2 gets a stub debugging session. Breakpoints and stepping are unavailable.
 

@@ -131,6 +131,12 @@ button img[src="logo.svg"] {
     min-width: 34px;
     justify-content: flex-start;
 }
+#tasks button[aria-busy] {
+    cursor: progress;
+}
+#tasks button[aria-busy]::after {
+    content: '…';
+}
 #tasks span {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -153,6 +159,10 @@ button img[src="logo.svg"] {
     overflow: hidden;
     box-shadow: 3px 4px #00253f58;
     background: var(--face);
+}
+/* Let the guest measure its real client while the runtime initializes. */
+.window.starting {
+    visibility: hidden;
 }
 .window.vpWindow {
     width: min(850px, 100%);

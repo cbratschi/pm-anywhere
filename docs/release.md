@@ -83,6 +83,24 @@ caches and personal fonts. Check the generated files with
 a development environment with Playwright and Edge. Keep the generated
 folder together. Do not hand-edit its copies of the web sources.
 
+### Check the online desktop
+
+Run `node scripts/test-offline.cjs --online` against the published desktop.
+To test a local staging server, append its complete base URL with a trailing
+slash. Each program starts in a fresh browser context. The checks exercise
+the first visible bitmap, file navigation, editing, finding and replacing
+text, reopening Calc, changing mixer settings, benchmark results, image
+operations, VP2 and all four Pascal examples. Compiler checks include a
+second build using the cached units when persistent storage is available.
+
+The default browser is Edge. Set `PM_BROWSER` to `firefox` or `webkit` for
+another installed Playwright engine. For PMView, first put the original
+trial in `apps/` with `./scripts/get-apps.ps1 -PMView`. The test selects
+it through the normal file dialog. Set `PM_TEST_APPS` to a comma-separated
+list such as `editor,mixomat` to repeat individual failures. Remove that
+filter for the final desktop check. The normal online pass runs selected
+SysBench checks. Use the separate full benchmark procedure for timings.
+
 ## Private offline desktop
 
 After preparing any optional local application archives,

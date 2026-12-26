@@ -11,6 +11,10 @@ import (
 // Drive is a writable, in-memory C: and optional read-only snapshots. Paths never
 // reach os.Open. A drive belongs to a single machine and is not concurrent.
 type Drive struct {
+    // OutputClosed optionally observes the virtual path when a writable
+    // handle closes a nonempty file. It runs synchronously after DosClose.
+    OutputClosed func(string)
+
     scratch int               // Extra volatile bytes reserved for sessions with virtual benchmark media.
     ea      map[string][]byte // Packed FEA2 lists owned by the virtual C: drive.
     files   map[string][]byte
@@ -391,6 +395,10 @@ func (m *Machine) fileAPI(api string, handle, buffer, count, actual int) int {
     switch api {
         case "DosClose":
             delete(drive.handles, handle)
+
+            if drive.OutputClosed != nil && f.mode != openAccessReadOnly && len(buf) != 0 {
+                drive.OutputClosed(f.key)
+            }
 
         case "DosSetFilePtr":
             offset, origin := int(int32(buffer)), count

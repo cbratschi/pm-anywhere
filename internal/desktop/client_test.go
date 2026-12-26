@@ -156,7 +156,8 @@ func checkClientWindow(archive, member string) (err error) {
 }
 
 // checkEditorDialogs verifies the Tk controls follow modeless and modal
-// transitions and that closing either dialog restores the editor's document.
+// transitions. It checks that About suspends the live owner's caret and
+// that closing each dialog restores the editor's document.
 func (w *window) checkEditorDialogs() error {
     call("wm", "geometry", ".", "845x610+60+40")
     call("update")
@@ -175,6 +176,19 @@ func (w *window) checkEditorDialogs() error {
             call("wm", "resizable", ".") != "0 0" ||
             call("winfo", "ismapped", ".edgee") != "0" {
             return fmt.Errorf("dialog %d lost its parent or permits resizing", id)
+        }
+
+        if host := w.dialogHost(); id == 999 && host != nil {
+            var suspended bool
+
+            host.withParent(func() {
+                suspended = call(".paper.view", "itemcget", "caret", "-state") == "hidden" &&
+                    call("info", "exists", "::caretTimer") == "0"
+            })
+
+            if !suspended {
+                return fmt.Errorf("editor caret still active behind About")
+            }
         }
 
         if id == 701 {
@@ -199,6 +213,11 @@ func (w *window) checkEditorDialogs() error {
 
         if w.guest.Canvas().Dialog || w.guest.HasPreviousFrame() {
             return fmt.Errorf("editor did not resume after dialog %d", id)
+        }
+
+        if id == 999 && call("set", "::active") == "1" &&
+            call("info", "exists", "::caretTimer") != "1" {
+            return fmt.Errorf("editor caret did not resume after About")
         }
     }
 

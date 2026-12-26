@@ -153,6 +153,10 @@ The runtime uses the same window handle for a retained presentation space and a 
 
 ### Window activation and taskbar buttons
 
+A new web session measures and paints its first frame while it is hidden. The desktop shows a busy task button until the guest has a client, its initial theme and its final bounds. A program that opens a dialog during startup can size its owner first. Both windows appear together. A session that finishes starting in the background leaves the current task in front.
+
+When a modeless dialog closes, the runtime delivers `WM_SAVEAPPLICATION` while the original window object is still valid. A synchronous `WinSendMsg` can enter the inactive document and query its sender’s bounds. This lets Editor+ release its calculator and reopen it later. A suspended document keeps a still image of its controls with the caret hidden.
+
 The Windows example scripts call the GUI executable with `-launch`. A [short-lived launcher](../internal/desktop/taskbar_windows.go) starts the same executable with the guest arguments, requests foreground permission for that process and waits for its first input loop, up to five seconds. The script can then exit while the guest keeps running. Opening the executable directly skips the launcher. Windows can [decline activation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow), for example when the user switches applications during startup.
 
 A document frame gets one taskbar button. An owned dialog uses a tool window, with its immediate parent disabled until dismissal. Switching to or from host decorations can replace the Win32 window handles. The adapter restores the owner links and taskbar flags on the new handles. The task switcher keeps the document icon while the PM caption follows the guest's own `WM_SETICON` requests, including an explicit clear.

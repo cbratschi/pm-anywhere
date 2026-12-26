@@ -168,6 +168,8 @@ function updateOwners(task, depth) {
     if (view) {
         view.hidden = node.hidden;
 
+        // The owner may have sent its initial size after the frame was cloned.
+        Object.assign(view.style, { left, top, width, height });
         node.before(view);
 
         view.style.zIndex = String(++nextLayer);
@@ -441,8 +443,10 @@ function launch(key, { file, libraries, owner, handle, kit, start, family } = {}
     frame.compiledModule = compiledModule;
     frame.handle = handle;
 
-    node.className = 'window';
+    node.className = 'window starting';
     frame.title = name;
+
+    button.setAttribute('aria-busy', 'true');
 
     if (key === 'vpIDE') {
         node.classList.add('vpWindow');
@@ -573,6 +577,31 @@ function updateDesktop() {
 }
 
 /**
+ * Reveals the first painted frame with any startup dialogs. A background
+ * session must leave the foreground task and its keyboard focus alone.
+ * @param {object} task Session whose first client layout is complete.
+ */
+function presentTask(task) {
+    const { node, button, frame } = task;
+
+    if (!node.classList.contains('starting')) {
+        return;
+    }
+
+    node.classList.remove('starting');
+    button.removeAttribute('aria-busy');
+
+    for (const { view } of task.owners) {
+        view?.classList.remove('starting');
+    }
+
+    if (task === active && !openMenu && !node.hidden) {
+        frame.focus();
+        sendTo(task, 'active', { selected: true });
+    }
+}
+
+/**
  * Handles window management requests from known sessions.
  * @param {MessageEvent} event Frame message with a session-specific payload.
  */
@@ -593,6 +622,11 @@ function onSessionMessage(event) {
             }
 
             task.ready = true;
+
+            // A cached session from an earlier deployment has no first-paint signal.
+            if (!data.deferred) {
+                presentTask(task);
+            }
 
             preferences(task);
             sendTo(task, 'active', { selected: task === active });
@@ -615,9 +649,21 @@ function onSessionMessage(event) {
 
             break;
 
+        case 'present':
+            presentTask(task);
+
+            break;
+
+        case 'ideKit':
+            if (task.key === 'vpIDE') {
+                vpLauncher.prepared(data.kit);
+            }
+
+            break;
+
         case 'ideReady':
             if (task.key === 'vpIDE') {
-                vpLauncher.started(task, data.kit);
+                vpLauncher.started(task);
 
                 task.kit = null;
             }
@@ -811,6 +857,14 @@ async function init() {
         return;
     }
 
+    // Compile in parallel with the desktop icons and session scripts.
+    if (!offlineKit) {
+        void Promise.allSettled([
+            compiledModule('vendor/pm.wasm'),
+            compiledModule('vendor/cpu.wasm'),
+        ]);
+    }
+
     const response = await pmRead('demos/index.json');
 
     if (!response.ok) {
@@ -853,6 +907,10 @@ async function init() {
     byId('appDivider').hidden = byId('entries').childElementCount === 0;
 
     await vpLauncher.init(response);
+
+    if (location.hash === '#vp-ide') {
+        return vpLauncher.open();
+    }
 
     const initial = preparedLinks.get(location.hash) || 'bitmapViewer';
 

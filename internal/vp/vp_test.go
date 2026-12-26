@@ -25,8 +25,9 @@ func TestCompilerInputs(t *testing.T) {
     }
 }
 
-// testInstallation builds the compiler kit directly from the shipped distribution.
-func testInstallation(t *testing.T) []byte {
+// testDistribution reads the original installation media and selects the
+// local CPU library for native tests in a Windows source checkout.
+func testDistribution(t *testing.T) []byte {
     t.Helper()
 
     if runtime.GOOS == "windows" && os.Getenv("PMANYWHERE_UNICORN") == "" {
@@ -45,6 +46,14 @@ func testInstallation(t *testing.T) []byte {
         t.Fatal(err)
     }
 
+    return archive
+}
+
+// testInstallation builds the compiler kit directly from the shipped distribution.
+func testInstallation(t *testing.T) []byte {
+    t.Helper()
+
+    archive := testDistribution(t)
     pack, err := Prepare(archive, nil, true)
 
     if err != nil {
@@ -65,7 +74,16 @@ func TestDistributionIdentity(t *testing.T) {
 
 // TestLocalVPC verifies diagnostics and boots each freshly linked program.
 func TestLocalVPC(t *testing.T) {
-    pack := testInstallation(t)
+    var units builtUnits
+
+    archive := testDistribution(t)
+    pack, err := PrepareWithProgress(archive, nil, true, units.record)
+
+    if err != nil || !IncludesIDE(pack) {
+        t.Fatalf("prepare compiler and IDE: %v", err)
+    }
+
+    units.check(t)
 
     bad, err := Compile(pack, "program Broken;\nbegin BadName end.")
 

@@ -109,6 +109,129 @@ function pmPost(target, data) {
     }
 }
 
+// Bump the cache version when PMApp or the required set of VP units changes.
+const compilerCache = 'pm-anywhere-pmapp-279-v1';
+
+/**
+ * Calculates a checksum for a generated compiler kit kept on this device.
+ * @param {Uint8Array} bytes Validated ZIP from the compiler worker.
+ * @returns {Promise<string>} Base64-encoded SHA-256 digest.
+ */
+async function kitDigest(bytes) {
+    const hash = await crypto.subtle.digest('SHA-256', bytes);
+
+    return btoa(String.fromCharCode(...new Uint8Array(hash)));
+}
+
+/**
+ * Retrieves only compiler files built from the shipped VP and PMApp sources.
+ * The desktop and playground share a cache scoped to this installation.
+ * @param {string} path Relative path of the complete VP distribution.
+ * @returns {Promise<Response>} A private kit or the original distribution.
+ */
+async function readCompiler(path) {
+    if (!offlineKit) {
+        try {
+            const url = new URL(path, location.href).href;
+            const store = await caches.open(compilerCache);
+            const saved = await store.match(url);
+
+            if (saved) {
+                const bytes = new Uint8Array(await saved.arrayBuffer());
+
+                if (
+                    bytes.length > 0 &&
+                    bytes.length <= preparedKitBytes &&
+                    (await kitDigest(bytes)) === saved.headers.get('X-PM-Checksum')
+                ) {
+                    return new Response(bytes);
+                }
+
+                await store.delete(url);
+            }
+        } catch {
+            //private browsing can disable persistent storage
+        }
+    }
+
+    return pmRead(path, { mode: 'same-origin' });
+}
+
+/**
+ * Saves only the compiler's fixed file list. Edits and built applications
+ * remain on their private drives. Storage failures leave the worker usable.
+ * @param {string} path Relative path of the complete VP distribution.
+ * @param {Uint8Array} bytes Compiler kit built from that distribution.
+ */
+async function saveCompiler(path, bytes) {
+    if (offlineKit || !bytes.length || bytes.length > preparedKitBytes) {
+        return;
+    }
+
+    try {
+        const store = await caches.open(compilerCache);
+        const headers = { 'X-PM-Checksum': await kitDigest(bytes) };
+
+        await store.put(new URL(path, location.href).href, new Response(bytes, { headers }));
+    } catch {
+        //a full or disabled cache must not interrupt the running program
+    }
+}
+
+/**
+ * Shows real compiler output and elapsed time while VPC builds a long unit.
+ * Each display supplies its own labels without changing the guest screen.
+ */
+class VPBuildProgress {
+    /**
+     * Creates a timer that stays idle until the compiler finishes a unit.
+     * @param {Function} display Renders the last unit, count and elapsed seconds.
+     */
+    constructor(display) {
+        this.display = display;
+    }
+
+    /**
+     * Updates the last completed interface from the worker.
+     * @param {string} name Unit name reported by the compiler.
+     * @param {number} completed Number of completed interfaces.
+     */
+    update(name, completed) {
+        this.name = name;
+        this.completed = completed;
+
+        if (!this.timer) {
+            this.started = performance.now();
+            this.timer = setInterval(() => this.refresh(), 1000);
+        }
+
+        this.refresh();
+    }
+
+    /** Updates the elapsed time even while VPC is busy compiling PMApp. */
+    refresh() {
+        const seconds = Math.floor((performance.now() - this.started) / 1000);
+
+        this.display(this.name, this.completed, seconds);
+    }
+
+    /**
+     * Stops the clock when setup completes or the session ends.
+     * @returns {boolean} Whether a progress label needs to be cleared.
+     */
+    stop() {
+        if (!this.timer) {
+            return false;
+        }
+
+        clearInterval(this.timer);
+
+        this.timer = null;
+
+        return true;
+    }
+}
+
 /**
  * Creates the Pascal compiler from the packaged scripts or the server URL.
  * @param {string} url Worker path relative to the calling page.

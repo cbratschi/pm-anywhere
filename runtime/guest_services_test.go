@@ -123,6 +123,69 @@ func TestSwitchEntries(t *testing.T) {
     }
 }
 
+// TestFrameResourceCleanup destroys a tool with its own switch entries and
+// a shared accelerator. A process entry and an unbound table must survive.
+func TestFrameResourceCleanup(t *testing.T) {
+    const record = rasterPage
+
+    m := newAPIMachine(t)
+    m.workerFrame = false
+    m.Image.resources = map[resourceID][]byte{
+        {rtAccelTable, 9}: {0, 0, 82, 3},
+    }
+    document := m.Presentation
+
+    m.words(record, 0)
+
+    process := callOrdinal(t, m, "PMSHAPI.121", 16, record)
+
+    m.words(record, document.frameHWND)
+
+    original := callOrdinal(t, m, "PMSHAPI.121", 16, record)
+
+    m.pushFrame()
+    m.words(record, m.frameHWND)
+
+    frameEntry := callOrdinal(t, m, "PMSHAPI.121", 16, record)
+
+    m.words(record, m.clientHWND)
+
+    clientEntry := callOrdinal(t, m, "PMSHAPI.121", 16, record)
+    shared := callOrdinal(t, m, "PMWIN.776", 16, 0, 9)
+    unbound := callOrdinal(t, m, "PMWIN.776", 16, 0, 9)
+
+    if process == 0 || original == 0 || frameEntry == 0 || clientEntry == 0 ||
+        shared == 0 || unbound == 0 || shared == unbound {
+        t.Fatal("could not create independent frame resources")
+    }
+
+    if callOrdinal(t, m, "PMWIN.910", m.clientHWND, wmSetAccelTable, shared, 0) != 1 ||
+        callOrdinal(t, m, "PMWIN.910", m.clientHWND, wmQueryAccelTable, 0, 0) != shared {
+        t.Fatal("dialog did not install its accelerator")
+    }
+
+    if callOrdinal(t, m, "PMWIN.850", 16, shared, document.frameHWND) != 1 ||
+        callOrdinal(t, m, "PMWIN.798", 16, document.frameHWND) != shared {
+        t.Fatal("could not share the accelerator with the suspended document")
+    }
+
+    callOrdinal(t, m, "PMWIN.728", m.frameHWND)
+
+    if len(m.services.switches) != 2 || m.services.switches[process] == nil ||
+        m.services.switches[original] == nil || len(m.tables) != 2 {
+        t.Fatal("destroying the tool lost a live entry or retained a stale one")
+    }
+
+    m.Presentation = document
+
+    callOrdinal(t, m, "PMWIN.728", document.frameHWND)
+
+    if len(m.services.switches) != 1 || m.services.switches[process] == nil ||
+        len(m.tables) != 1 || m.tables[unbound] == nil {
+        t.Fatal("closing the last frame should release only the shared table and its own entry")
+    }
+}
+
 // TestDDEConversation executes a guest procedure that returns the message
 // number from WM_DDE_INITIATEACK and records synchronous notifications.
 func TestDDEConversation(t *testing.T) {

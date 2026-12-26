@@ -16,10 +16,13 @@ const (
     wmDrawItem          = 0x36  // WM_DRAWITEM
     wmControlPointer    = 0x38  // WM_CONTROLPOINTER
     wmInitDlg           = 0x3b  // WM_INITDLG
+    wmSaveApplication   = 0x3e  // WM_SAVEAPPLICATION
     wmFlashWindow       = 0x40  // WM_FLASHWINDOW
     wmFocusChange       = 0x43  // WM_FOCUSCHANGE
     wmSetIcon           = 0x47  // WM_SETICON
     wmQueryIcon         = 0x48  // WM_QUERYICON
+    wmSetAccelTable     = 0x49  // WM_SETACCELTABLE
+    wmQueryAccelTable   = 0x4a  // WM_QUERYACCELTABLE
     wmWindowPosChanged  = 0x55  // WM_WINDOWPOSCHANGED
     wmRenderFmt         = 0x60  // WM_RENDERFMT
     wmDestroyClipboard  = 0x62  // WM_DESTROYCLIPBOARD

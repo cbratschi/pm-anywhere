@@ -50,7 +50,7 @@ func (m *Machine) loadDialog(p params) int {
         m.books = make(map[int]*notebook)
         m.pages = make(map[int][]dialogItem)
         m.ResourceID = p[4]
-        m.accels[m.frameHWND] = m.newAccel(m.Image.Resource(rtAccelTable, p[4]))
+        m.accels[m.frameHWND] = m.resourceAccelerator(p[4], true)
     }
 
     m.procs[root] = p[2]

@@ -4,7 +4,11 @@
 
 **Run original, unmodified OS/2 programs in your browser or on Windows, macOS and Linux.**
 
-**[Open the PM Anywhere desktop](https://cbratschi.github.io/pm-anywhere/)** · [Download the offline copy](https://github.com/cbratschi/pm-anywhere/archive/refs/heads/main.zip) · [See what works](docs/compatibility.md)
+| [![Launch desktop](docs/launch-desktop.svg)](https://cbratschi.github.io/pm-anywhere/) | [![Open Pascal Playground](docs/launch-playground.svg)](https://cbratschi.github.io/pm-anywhere/playground/) |
+| --- | --- |
+| **Start here.** Bitmap Viewer opens with two images. Use **Start** to run other OS/2 programs side by side. | **Try programming.** Drag the sun in Afterglow, edit the Pascal source and click **Run**. The original OS/2 compiler runs in your browser. |
+
+Both run in your browser without installing anything. [Download the offline copy](https://github.com/cbratschi/pm-anywhere/archive/refs/heads/main.zip) · [See what works](docs/compatibility.md)
 
 ## Back to the ’90s
 
@@ -18,20 +22,22 @@ I started PM Anywhere out of nostalgia. I wanted to open File Browser again and 
 
 [Open the desktop](https://cbratschi.github.io/pm-anywhere/) and **Bitmap Viewer** opens with a spiral. Click the right arrow to see the second image. Leave the window open and choose **Start → File Browser**. Both programs are running on your computer.
 
-I’ve set up four of my own programs so you can try them right away. Click a name below to open it directly.
+I’ve set up four of my own programs so you can try them right away. Choose a program to launch it directly on the desktop.
 
 | Program | Try it |
 | --- | --- |
-| [Bitmap Viewer](https://cbratschi.github.io/pm-anywhere/#bitmap-viewer) | Choose **Bitmap → Next** and **Previous** to switch between two fractals. |
-| [File Browser](https://cbratschi.github.io/pm-anywhere/#file-browser) | Expand `C:\` with **+** and open `NOTES.TXT`. |
-| [Editor+](https://cbratschi.github.io/pm-anywhere/#editor) | Change the sample text and press **F2** to save it on the virtual drive. |
-| [Mixomat](https://cbratschi.github.io/pm-anywhere/#mixomat) | Accept port **220H** and move the linked volume sliders. The Sound Blaster is virtual. |
+| [<img src="demo/demos/launcher/bitmapViewer.png" width="24" height="24" alt="" /> **Bitmap Viewer**](https://cbratschi.github.io/pm-anywhere/#bitmap-viewer) | Choose **Bitmap → Next** and **Previous** to switch between two fractals. |
+| [<img src="demo/demos/launcher/fileBrowser.png" width="24" height="24" alt="" /> **File Browser**](https://cbratschi.github.io/pm-anywhere/#file-browser) | Expand `C:\` with **+** and open `NOTES.TXT`. |
+| [<img src="demo/demos/launcher/editor.png" width="24" height="24" alt="" /> **Editor+**](https://cbratschi.github.io/pm-anywhere/#editor) | Change the sample text and press **F2** to save it on the virtual drive. |
+| [<img src="demo/demos/launcher/mixomat.png" width="24" height="24" alt="" /> **Mixomat**](https://cbratschi.github.io/pm-anywhere/#mixomat) | Accept port **220H** and move the linked volume sliders. The Sound Blaster is virtual. |
 
 **Why start with these programs?** PM Anywhere implements a subset of the OS/2 APIs. Another program may need calls I haven’t implemented yet, even if its main window opens. The [compatibility table](docs/compatibility.md) lists the versions and features I’ve tested.
 
 **Offline** — [Download the source ZIP](https://github.com/cbratschi/pm-anywhere/archive/refs/heads/main.zip), extract it and double-click [`demo/index.html`](demo/index.html). All four programs, the sample files and **VP IDE** work without a server or an internet connection.
 
-**Other applications** — Choose **Start → VP IDE** for Virtual Pascal. [PMView Pro](docs/guide.md#try-pmview-pro) and [SysBench](docs/guide.md#try-sysbench) are separate downloads on first use. The browser asks you to select the original PMView trial file. On a touchscreen, tap Editor+ or VP IDE for the [on-screen keyboard](docs/guide.md#using-a-touchscreen).
+**[Launch VP IDE](https://cbratschi.github.io/pm-anywhere/#vp-ide)** opens the original Virtual Pascal editor on the desktop. Press **F9** to build the example and **Ctrl+F9** to run it. The first build prepares the PMApp units on your computer and can take a minute or longer.
+
+**Other applications** — [PMView Pro](docs/guide.md#try-pmview-pro) and [SysBench](docs/guide.md#try-sysbench) are separate downloads on first use. The browser asks you to select the original PMView trial file. On a touchscreen, tap Editor+ or VP IDE for the [on-screen keyboard](docs/guide.md#using-a-touchscreen).
 
 ### Already have a program?
 

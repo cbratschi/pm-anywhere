@@ -452,14 +452,37 @@ function renderPopup(view) {
 }
 
 /**
+ * Identifies a PM field across a repaint without retaining its old DOM node.
+ * @param {EventTarget|null} field Current or incoming focus target.
+ * @returns {object|null} Guest window and control identity for a PM field.
+ */
+function editorTarget(field) {
+    if (
+        !guest ||
+        !(field instanceof HTMLElement) ||
+        !field.matches('#filePane .pmField[data-handle]')
+    ) {
+        return null;
+    }
+
+    return {
+        frame: guest.frameID,
+        dialog: guest.dialogID,
+        handle: field.dataset.handle,
+        tag: field.localName,
+    };
+}
+
+/**
  * Saves the active control before PM starts a nested message loop. Removing
  * the old editor must not send a late change to the new dialog.
  * @returns {object|null} The owner, control handle and any uncommitted edit.
  */
 function suspendEditor() {
     const field = document.activeElement;
+    const target = editorTarget(field);
 
-    if (!guest || !field?.matches('#filePane .pmField[data-handle]')) {
+    if (!target) {
         return null;
     }
 
@@ -467,10 +490,7 @@ function suspendEditor() {
     field.onblur = null;
 
     return {
-        frame: guest.frameID,
-        dialog: guest.dialogID,
-        handle: field.dataset.handle,
-        tag: field.localName,
+        ...target,
         original: field.defaultValue,
         value: field.value,
         start: field.selectionStart,
@@ -481,9 +501,10 @@ function suspendEditor() {
 }
 
 /**
- * Reinstates a draft only when PM still owns the same unchanged control.
- * The inactive copy shows the edit without taking focus from the new dialog.
- * @param {object|null} saved Editor state captured by suspendEditor.
+ * Restores focus to the matching control and reinstates any pending draft
+ * only when the guest left the field unchanged. The inactive copy shows the
+ * edit without taking focus from the new dialog.
+ * @param {object|null} saved Field identity or editor state captured by suspendEditor.
  * @param {boolean} active Whether the original dialog is active again.
  */
 function restoreEditor(saved, active) {
@@ -504,11 +525,6 @@ function restoreEditor(saved, active) {
 
     if (entry && !field.readOnly && saved.value !== field.value) {
         field.value = saved.value;
-
-        // An assigned value alone does not cause a native change on blur.
-        if (active) {
-            field.onblur = field.onchange;
-        }
     }
 
     if (active) {
@@ -567,14 +583,23 @@ function addFieldEditor(parent, field) {
         }
     };
 
+    // An assigned value alone does not cause a native change on blur.
     /**
      * Sends a changed entry to the guest without choosing a dropdown item.
+     * Blur identifies the next field before the guest repaints the dialog.
+     * @param {FocusEvent} event Focus transfer to another control.
      */
-    input.onchange = () => {
-        input.onblur = null;
+    input.onblur = function commitField(event) {
+        if (!input.isConnected || input.readOnly || input.value === field.text) {
+            return;
+        }
 
-        if (!input.readOnly && input.value !== field.text) {
-            send('field', field.handle, input.value, -1);
+        const next = editorTarget(event.relatedTarget);
+
+        send('field', field.handle, input.value, -1);
+
+        if (next && !event.relatedTarget.isConnected) {
+            restoreEditor(next, true);
         }
     };
 

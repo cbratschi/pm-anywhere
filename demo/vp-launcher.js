@@ -11,6 +11,7 @@ function createVPLauncher() {
     let archive;
     let opening = false;
 
+    const distribution = 'pascal/vp21b279.zip';
     const storeName = 'pm-anywhere-vp2-v1';
     const kitURL = new URL('local/vp21-local.zip', location.href).href;
 
@@ -130,12 +131,15 @@ function createVPLauncher() {
 
         try {
             if (!archive) {
-                const path = localKit ? 'local/vp' : 'pascal/vp21b279.zip';
-                const response = await pmRead(path, {
-                    mode: 'same-origin',
-                    cache: 'no-store',
-                    headers: { 'X-PM-Compiler': 'VP2' },
-                });
+                report(local('Loading Virtual Pascal…', 'Virtual Pascal wird geladen…'));
+
+                const response = localKit
+                    ? await pmRead('local/vp', {
+                          mode: 'same-origin',
+                          cache: 'no-store',
+                          headers: { 'X-PM-Compiler': 'VP2' },
+                      })
+                    : await readCompiler(distribution);
 
                 if (!response.ok) {
                     installed = false;
@@ -159,28 +163,31 @@ function createVPLauncher() {
         }
     }
 
-    // Only remember a manual installation after the real IDE reaches VIO.
     /**
-     * Reuses a verified build in memory until the desktop closes. Only a
-     * manually selected archive is eligible for the existing browser cache.
-     * @param {object} task IDE session that reached its first VIO screen.
-     * @param {Uint8Array} [prepared] Units built from the full VP distribution.
+     * Reuses the units built by the IDE and remembers them on supported hosts.
+     * @param {Uint8Array} kit Compiler files without the user's source or output.
      */
-    async function started(task, prepared) {
-        if (!task.kit) {
-            return;
-        }
+    function prepared(kit) {
+        if (
+            archive?.byteLength > preparedKitBytes &&
+            kit instanceof Uint8Array &&
+            kit.byteLength > 0 &&
+            kit.byteLength <= preparedKitBytes
+        ) {
+            archive = kit;
 
-        if (installed) {
-            if (
-                task.kit.byteLength > preparedKitBytes &&
-                prepared instanceof Uint8Array &&
-                prepared.byteLength > 0 &&
-                prepared.byteLength <= preparedKitBytes
-            ) {
-                archive = prepared;
+            if (!localKit) {
+                void saveCompiler(distribution, kit);
             }
+        }
+    }
 
+    /**
+     * Saves a manually selected kit only after the real IDE reaches VIO.
+     * @param {object} task IDE session that reached its first visible screen.
+     */
+    async function started(task) {
+        if (installed || !task.kit) {
             return;
         }
 
@@ -202,7 +209,7 @@ function createVPLauncher() {
         }
     }
 
-    return { init, started };
+    return { init, open, started, prepared };
 }
 
 const vpLauncher = createVPLauncher();

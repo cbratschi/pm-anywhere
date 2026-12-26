@@ -8,7 +8,7 @@ PM Anywhere can compile and run a single UTF-8 Pascal file without an OS/2 insta
 
 I wrote **PMApp** to build applications for OS/2 Presentation Manager in Pascal. It shipped with Virtual Pascal. Afterglow, Game of Life and the windowed Hello World example use it. The console example runs without it.
 
-The playground starts with [COAST.EXE](../web/demos/pascal/COAST.EXE), compiled from the included source. You can move the sun while the browser prepares the compiler in a worker. The first build may take tens of seconds. Later edits reuse the prepared units in that worker. The preview stays usable if compilation fails. See the [PMApp MIT license](../internal/vp/pmapp/LICENSE) and [Virtual Pascal agreement](../web/pascal/VP-LICENCE.txt).
+The playground starts with [COAST.EXE](../web/demos/pascal/COAST.EXE), compiled from the included source. You can move the sun while the browser prepares the compiler in a worker. You can edit immediately. Building the compiler units the first time takes tens of seconds on many computers and can take several minutes on slower browsers. The line below the program shows how many units VPC has finished, the last completed unit and elapsed time. PMApp is the largest unit, so the name may stay the same for a while. The preview stays usable if compilation fails. See the [PMApp MIT license](../internal/vp/pmapp/LICENSE) and [Virtual Pascal agreement](../web/pascal/VP-LICENCE.txt).
 
 For the optional loopback server, use a native build.
 
@@ -59,7 +59,7 @@ Open the [desktop](../demo/index.html) and choose **Start → VP IDE** or click 
 
 VP2 starts with the Afterglow sample in `C:\MAIN.PAS`. Press **F10** for menus, **F2** to save on the virtual drive and **F9** to build. After **Success**, right-click the title bar and choose **Run EXE** to launch the last linked program alongside the IDE. Use **Ctrl+Esc** to switch tasks. The installation persists, but closing the IDE or refreshing the desktop discards its virtual drive. Before closing, press **F2** and choose **Export saved MAIN.PAS…** from the title bar menu.
 
-The public build prepares the tools from the original ZIP in memory. The local web launcher can also use an existing private cache. Closing the guest discards its virtual drive.
+[Launch VP IDE on the desktop](https://cbratschi.github.io/pm-anywhere/#vp-ide) to start with the original editor. On a fresh visit, VP2 starts as soon as its editor files are ready. It waits until you choose **Make** or **Run** to build the compiler units. The desktop task button reports progress while the IDE continues to show its own compiler screen.
 
 Inside the playground, choose **VP IDE** to open the current buffer. **F2** saves MAIN.PAS into the virtual drive and copies the saved file back to the playground. Press **F9**, wait for **Success** and choose **Run EXE** to launch the program. Save changes before using **Back** or closing the tab.
 
@@ -96,7 +96,7 @@ Source files are limited to 256 KiB and characters representable in CP850. VPC s
 
 The first build can take longer than later edits because the original VPC builds PMApp from source. The bundled Afterglow executable runs while this happens. You can submit an edit immediately. The worker finishes preparing the compiler before building the edited source. If setup fails, the output pane shows the original diagnostic and **Run** allows another attempt.
 
-The first successful launch of VP2 on the browser desktop keeps the prepared kit in that desktop's memory. Close the IDE and open it again from **Start** to reuse the units. Each launch still gets a new OS/2 process and a separate virtual drive. Reloading the public desktop releases the prepared kit. The packaged VP archive remains unchanged.
+After a successful setup, the online desktop and playground can reuse the compiler files in the same browser profile. The cache holds only the tools, libraries and compiled units. Your edited source and the resulting application stay on the session’s virtual drive. Clearing site data removes this cache. If storage is unavailable or you opened the offline copy from disk, the current desktop still reuses the prepared tools until you close or reload it. Each launch gets a fresh OS/2 process. The original VP archive stays unchanged.
 
 ## Optional developer overrides
 
