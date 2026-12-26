@@ -12,7 +12,9 @@ const workspace = byId('workspace');
 const stylePicker = byId('stylePicker');
 const language = byId('language');
 const sessions = new Map();
-const downloads = createDownloads();
+// Older loopback launchers only serve assets known to their build.
+// Keep installed applications usable if they omit the optional download host.
+const downloads = typeof createDownloads === 'function' ? createDownloads() : null;
 // Only prepared, bundled examples can open from a shared URL. External
 // downloads always require a click on the desktop or in Start.
 const preparedLinks = new Map([
@@ -374,7 +376,7 @@ function taskButton(name, key) {
     const icon = document.createElement('img');
     const label = document.createElement('span');
 
-    if (downloads.optional(key)) {
+    if (downloads?.optional(key)) {
         icon.src = 'icons/' + key + '.png';
     } else {
         icon.src = key === 'vpIDE' ? 'vp.svg' : key ? 'demos/launcher/' + key + '.png' : 'logo.svg';
@@ -563,7 +565,7 @@ function updateDesktop() {
         node.textContent = local(node.dataset.en, node.dataset.de);
     }
 
-    downloads.refreshLabels();
+    downloads?.refreshLabels();
 
     for (const task of sessions.values()) {
         preferences(task);
@@ -603,7 +605,7 @@ function onSessionMessage(event) {
                 start: task.start,
             });
 
-            if (downloads.optional(task.key)) {
+            if (downloads?.optional(task.key)) {
                 task.kit = null;
             }
 
@@ -819,10 +821,10 @@ async function init() {
 
     demos.pmview = response.headers.get('X-PM-View') === '1';
 
-    downloads.init(response, demos);
+    downloads?.init(response, demos);
 
     for (const [key, name] of Object.entries(catalog)) {
-        const optional = downloads.optional(key);
+        const optional = downloads?.optional(key);
 
         if (!demos[key] && !optional) {
             continue;
