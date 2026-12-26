@@ -1,7 +1,10 @@
 # PMApp for the Pascal examples
 
 **MIT License · Copyright © 1995–2002 Christoph Bratschi**
-I wrote PMApp to build OS/2 Presentation Manager applications in Pascal. I’ve included the part you need to compile the PM Anywhere examples. The [complete license](LICENSE) covers these PMApp files. Virtual Pascal has its [own license](../../../web/pascal/VP-LICENCE.txt).
+
+I wrote PMApp to build OS/2 Presentation Manager applications in Pascal. It shipped with Virtual Pascal. If you’ve seen the “VP/2 OWL clone” next to my name in the *Virtual Pascal for OS/2* acknowledgments, that was PMApp.
+
+I’ve included the part you need to compile the PM Anywhere examples. The [complete license](LICENSE) covers these PMApp files. Virtual Pascal has its [own license](../../../web/pascal/VP-LICENCE.txt).
 
 | File | Role |
 | --- | --- |

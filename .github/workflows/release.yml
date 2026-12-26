@@ -38,15 +38,16 @@ jobs:
               flags="$flags -extldflags=-s"
           fi
 
-          mkdir -p out
+          # Keep build output out of the working tree status for all three Go binaries.
+          mkdir -p release/out
 
           for tool in pm pmweb vpc; do
-              go build -trimpath -ldflags "$flags" -tags netgo,osusergo -o "out/$tool" "./cmd/$tool"
+              go build -trimpath -ldflags "$flags" -tags netgo,osusergo -o "release/out/$tool" "./cmd/$tool"
           done
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: out/
+          path: release/out/
           if-no-files-found: error
 
   packages:

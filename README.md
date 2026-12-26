@@ -10,7 +10,9 @@
 
 **Pascal Playground** — Drag the sun in Afterglow, edit the source and click **Run**. The original Virtual Pascal compiler builds its libraries in your browser on first use. This can take a few minutes.
 
-Both run in your browser without installing anything. [Download the offline copy](https://github.com/cbratschi/pm-anywhere/archive/refs/heads/main.zip) · [See what works](docs/compatibility.md)
+**[PM Anywhere 1.0 on GitHub Releases](https://github.com/cbratschi/pm-anywhere/releases/tag/v1.0)** · [Release notes](docs/releases/1.0.md) · [See what works](docs/compatibility.md)
+
+**Download** — [Windows x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-windows-amd64.zip) · [Mac (Apple silicon)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-arm64.tar.gz) · [Mac (Intel)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-amd64.tar.gz) · [Linux x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-amd64.tar.gz) · [Linux ARM64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-arm64.tar.gz) · [Offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-offline.zip)
 
 ## Back to the ’90s
 
@@ -35,7 +37,7 @@ I’ve set up four of my own programs so you can try them right away. Choose a p
 
 **Why start with these programs?** PM Anywhere implements a subset of the OS/2 APIs. Another program may need calls I haven’t implemented yet, even if its main window opens. The [compatibility table](docs/compatibility.md) lists the versions and features I’ve tested.
 
-**Offline** — [Download the source ZIP](https://github.com/cbratschi/pm-anywhere/archive/refs/heads/main.zip), extract it and double-click [`demo/index.html`](demo/index.html). All four programs, the sample files and **VP IDE** work without a server or an internet connection.
+**Offline** — [Download the offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-offline.zip), extract it and double-click `index.html`. All four programs, the sample files and **VP IDE** work without a server or an internet connection. In the [1.0 source ZIP](https://github.com/cbratschi/pm-anywhere/archive/refs/tags/v1.0.zip), open [`demo/index.html`](demo/index.html) instead.
 
 **[Launch VP IDE](https://cbratschi.github.io/pm-anywhere/#vp-ide)** opens the original Virtual Pascal editor on the desktop. Press **F9** to build the example and **Ctrl+F9** to run it. The first build prepares the PMApp units on your computer and can take a minute or longer.
 
@@ -48,9 +50,6 @@ I’ve set up four of my own programs so you can try them right away. Choose a p
 - **Browser** — Drop a trusted OS/2 EXE or ZIP onto the [desktop](https://cbratschi.github.io/pm-anywhere/).
 - **Windows** — Drag the EXE onto `PMAnywhere.exe` in the [native package](#choose-a-package).
 - **Linux or macOS** — Run `./pm ./APP.EXE` in the extracted package.
-
-Version 1.0 is the first release of PM Anywhere. See the [release notes](docs/releases/1.0.md) and check [which applications and features work](docs/compatibility.md).
-For the standalone offline package, open `index.html` at the top level.
 
 [The story](#why-pm-anywhere-exists) · [Architecture](#how-it-works) · [Packages](#choose-a-package) · [Examples](#launch-the-examples) · [User guide](docs/guide.md) · [Build](#build-from-source) · [Contribute](#development) · [Licenses](#distribution-and-licenses)
 
@@ -116,7 +115,7 @@ Change `SkyTop = $251752` to `SkyTop = $092E54` and press **Ctrl+Enter**. Watch 
 
 [Virtual Pascal](https://ecsoft2.org/virtual-pascal) was a 32-bit development system for programmers familiar with Borland Pascal or Delphi. It combined an optimizing compiler, linker, runtime libraries and a text-mode IDE with a debugger. The playground uses [Virtual Pascal 2.1 build 279](https://www.softpedia.com/get/Programming/Coding-languages-Compilers/Virtual-Pascal.shtml), released as freeware under its [own license](web/pascal/VP-LICENCE.txt).
 
-I wrote **PMApp**, the Pascal framework Afterglow uses to create its windows. It shipped with Virtual Pascal. You’ll find my name in the acknowledgments on page 10 of my copy of the *Virtual Pascal for OS/2* manual. I’ve included the [MIT-licensed subset](internal/vp/pmapp/README.md) you need to build Afterglow.
+When you drag the sun, you’re using code I wrote in the ’90s. I called my Pascal framework for OS/2 Presentation Manager [**PMApp**](internal/vp/pmapp/README.md). It shipped with Virtual Pascal. In Afterglow, PMApp passes each mouse movement to [this little method in `COAST.PAS`](web/demos/pascal/COAST.PAS#L136-L139).
 
 1. A browser worker runs the original OS/2 compiler `VPC.EXE` and `VPCOMP21.DLL`. They compile the edited Pascal source with PMApp and link an OS/2 LX executable on a virtual drive.
 2. A fresh PM Anywhere session loads the resulting bytes. The OS/2 program you just built receives the mouse movements and paints the new sky.
@@ -126,19 +125,19 @@ To try the original text-mode IDE, choose **VP IDE**. Press **F2** to save, **F9
 
 ## Choose a package
 
-The [web desktop](https://cbratschi.github.io/pm-anywhere/) and [offline source ZIP](https://github.com/cbratschi/pm-anywhere/archive/refs/heads/main.zip) are ready to use. For prebuilt packages, see [GitHub Releases](https://github.com/cbratschi/pm-anywhere/releases). When downloading a package, verify its SHA-256 against `SHA256SUMS` from the same release.
+**PM Anywhere 1.0** is the first release. Download your package below or browse [GitHub Releases](https://github.com/cbratschi/pm-anywhere/releases). Verify the archive against [SHA256SUMS](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/SHA256SUMS) before extracting it.
 
 **Use a 64-bit host for native packages.** Extract the whole archive and start with its [package README](docs/desktop-package.md). Unicorn and Tcl/Tk are bundled. Keep `tk` and `unicorn.dll` beside the Windows executables, or `lib/pm-anywhere/` beside the Unix tools.
 
-| Platform | Archive | Start with your own program | Tested on |
+| Platform | Download | Start with your own program | Tested on |
 | --- | --- | --- | --- |
-| Browser, offline | `pm-anywhere-offline.zip` | Open `index.html` and drop an EXE or ZIP | Edge, Firefox and WebKit on Windows |
-| Windows x64 | `pm-anywhere-windows-amd64.zip` | Drag an EXE onto `PMAnywhere.exe` | Windows x64 |
-| Linux x64 or ARM64 | `pm-anywhere-linux-amd64.tar.gz` or `pm-anywhere-linux-arm64.tar.gz` | Run `./pm ./APP.EXE` | Debian x64 with Xvfb and ARM64 under QEMU |
-| macOS Intel or Apple silicon | `pm-anywhere-darwin-amd64.tar.gz` or `pm-anywhere-darwin-arm64.tar.gz` | Run `./pm ./APP.EXE` | Cross-built only. Native Mac verification pending. |
-| Browser, hosted | `pm-anywhere-web.zip` | Serve the extracted folder over HTTP or HTTPS | Edge and Node.js |
+| Browser, offline | [pm-anywhere-offline.zip](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-offline.zip) | Open `index.html` and drop an EXE or ZIP | Edge, Firefox and WebKit on Windows |
+| Windows x64 | [pm-anywhere-windows-amd64.zip](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-windows-amd64.zip) | Drag an EXE onto `PMAnywhere.exe` | Windows x64 |
+| Linux x64 or ARM64 | [x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-amd64.tar.gz) · [ARM64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-arm64.tar.gz) | Run `./pm ./APP.EXE` | Debian x64 with Xvfb and ARM64 under QEMU |
+| macOS Intel or Apple silicon | [Intel](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-amd64.tar.gz) · [Apple silicon](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-arm64.tar.gz) | Run `./pm ./APP.EXE` | Native Mac verification pending. |
+| Browser, hosted | [pm-anywhere-web.zip](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-web.zip) | Serve the extracted folder over HTTP or HTTPS | Edge and Node.js |
 
-The Mac builds are unsigned and still need testing on a Mac. Linux requires a glibc desktop with X11 or XWayland and font libraries. Browser builds need WebAssembly, BigInt and Canvas 2D. See [package verification](docs/verification.md#distribution) and [offline tests](docs/verification.md#offline-application-checks) for the exact coverage.
+The Mac builds have no Apple Developer ID signature or notarization. Linux requires a glibc desktop with X11 or XWayland and font libraries. Browser builds need WebAssembly, BigInt and Canvas 2D. See [package verification](docs/verification.md#distribution) and [offline tests](docs/verification.md#offline-application-checks) for the exact coverage.
 
 **Which `index.html`?** Double-click the one in `demo/` or the offline ZIP. The one in `web/` or the hosted ZIP fetches its files over HTTP. For a local server, start `PMAnywhereWeb.exe` or `./pmweb` in the native package and leave it running. If you see a fetch error after double-clicking a hosted file, switch to the offline copy.
 
