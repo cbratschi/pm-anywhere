@@ -2,51 +2,45 @@
 
 <img src="web/logo.svg" width="68" height="68" align="right" alt="" />
 
-**Run original OS/2 programs in your browser or on your desktop.**
+**Run original, unmodified OS/2 programs in your browser or on Windows, macOS and Linux.**
+
+**[Open the PM Anywhere desktop](https://cbratschi.github.io/pm-anywhere/)** · [Download the offline copy](https://github.com/cbratschi/pm-anywhere/archive/refs/heads/main.zip) · [See what works](docs/compatibility.md)
 
 ## Back to the ’90s
 
 Which OS/2 program would you bring back first?
 
-I’d start with **PMView**. I used it all the time. Then I’d open a Pascal source file in **Virtual Pascal** and press **F9**.
+I started PM Anywhere out of nostalgia. I wanted to open File Browser again and see the same tree, toolbar and menus I wrote all those years ago. I wanted to do it by running the original `FBROWSER.EXE`. Now I can do that in a browser tab, without installing OS/2.
 
-I started PM Anywhere out of nostalgia. I want to bring as many of those old OS/2 programs as possible to the computers we use today.
-
-You can run the original executables in a browser or on Windows, macOS and Linux, without installing OS/2 or setting up a virtual machine. [See what runs in 1.0](docs/compatibility.md).
+[![The PM Anywhere desktop running File Browser and Bitmap Viewer side by side with the original application icons](docs/desktop.png)](https://cbratschi.github.io/pm-anywhere/)
 
 ## Quick start
 
-**Try Afterglow.** You can change the sky in this little OS/2 program and recompile it right in your browser.
+[Open the desktop](https://cbratschi.github.io/pm-anywhere/) and **Bitmap Viewer** opens with a spiral. Click the right arrow to see the second image. Leave the window open and choose **Start → File Browser**. Both programs are running on your computer.
 
-- **Online** — Open the [Pascal playground](https://cbratschi.github.io/pm-anywhere/playground/).
-- **Offline** — Extract the [1.0 source ZIP](https://github.com/cbratschi/pm-anywhere/archive/refs/tags/v1.0.zip) and double-click [`demo/playground/index.html`](demo/playground/index.html).
+I’ve set up four of my own programs so you can try them right away. Click a name below to open it directly.
 
-Drag the sun across the horizon with a mouse or your finger.
+| Program | Try it |
+| --- | --- |
+| [Bitmap Viewer](https://cbratschi.github.io/pm-anywhere/#bitmap-viewer) | Choose **Bitmap → Next** and **Previous** to switch between two fractals. |
+| [File Browser](https://cbratschi.github.io/pm-anywhere/#file-browser) | Expand `C:\` with **+** and open `NOTES.TXT`. |
+| [Editor+](https://cbratschi.github.io/pm-anywhere/#editor) | Change the sample text and press **F2** to save it on the virtual drive. |
+| [Mixomat](https://cbratschi.github.io/pm-anywhere/#mixomat) | Accept port **220H** and move the linked volume sliders. The Sound Blaster is virtual. |
 
-The compiler and your program both run on your computer. The offline copy needs no server.
+**Why start with these programs?** PM Anywhere implements a subset of the OS/2 APIs. Another program may need calls I haven’t implemented yet, even if its main window opens. The [compatibility table](docs/compatibility.md) lists the versions and features I’ve tested.
 
-[![Afterglow in the Pascal playground, with the source on the left and the running program on the right](docs/afterglow.png)](demo/playground/index.html)
+**Offline** — [Download the source ZIP](https://github.com/cbratschi/pm-anywhere/archive/refs/heads/main.zip), extract it and double-click [`demo/index.html`](demo/index.html). All four programs, the sample files and **VP IDE** work without a server or an internet connection.
 
-### Make it yours
-
-Change `SkyTop = $251752` to `SkyTop = $092E54` in the editor.
-Choose **Run** or press **Ctrl+Enter**. Watch the sky change color.
-
-An OS/2 compiler just built a new program on your computer.
-Click **Save EXE**, open [the desktop](demo/index.html) and drop the file into it.
-The new program opens with the color you chose.
-
-On a touchscreen, tap Editor+ or the Virtual Pascal IDE to bring up the
-[on-screen keyboard](docs/guide.md#using-a-touchscreen).
+**Other applications** — Choose **Start → VP IDE** for Virtual Pascal. [PMView Pro](docs/guide.md#try-pmview-pro) and [SysBench](docs/guide.md#try-sysbench) are separate downloads on first use. The browser asks you to select the original PMView trial file. On a touchscreen, tap Editor+ or VP IDE for the [on-screen keyboard](docs/guide.md#using-a-touchscreen).
 
 ### Already have a program?
 
-- **Browser** — Open `demo/index.html` and drop a trusted EXE or ZIP onto the desktop.
+- **Browser** — Drop a trusted OS/2 EXE or ZIP onto the [desktop](https://cbratschi.github.io/pm-anywhere/).
 - **Windows** — Drag the EXE onto `PMAnywhere.exe` in the [native package](#choose-a-package).
 - **Linux or macOS** — Run `./pm ./APP.EXE` in the extracted package.
 
 Version 1.0 is the first release of PM Anywhere. See the [release notes](docs/releases/1.0.md) and check [which applications and features work](docs/compatibility.md).
-On GitHub, extract the ZIP before opening the HTML files. For the standalone offline package, omit `demo/` from the paths above.
+For the standalone offline package, open `index.html` at the top level.
 
 [The story](#why-pm-anywhere-exists) · [Architecture](#how-it-works) · [Packages](#choose-a-package) · [Examples](#launch-the-examples) · [User guide](docs/guide.md) · [Build](#build-from-source) · [Contribute](#development) · [Licenses](#distribution-and-licenses)
 
@@ -56,9 +50,9 @@ I was 17 when I first installed OS/2 in February 1995. After DOS and Windows 3.1
 
 I used OS/2 until 2010, then switched to Windows. These days I use Windows, macOS and Linux.
 
-The question that got me started was simple. Could I drop `FBROWSER.EXE` into a browser window and use File Browser again?
+I used PMView all the time. I’d love to see it and many more of my old favorites running again on the computers we use today.
 
-I wrote File Browser, Bitmap Viewer and Editor+, so I know how they should feel. They were the easiest place to start. I can tell when a menu opens too late, when a selection disappears as I drag back or when a toolbar button is a few pixels out of place.
+I know my own programs well enough to spot small differences. I can tell when a menu opens too late, when a selection disappears as I drag back or when a toolbar button is a few pixels out of place.
 
 The real test is what happens when I open someone else’s program. If I get a Presentation Manager call right for File Browser, every other program that uses that call can benefit. [Here’s how to try a favorite of your own](#already-have-a-program).
 
@@ -102,7 +96,13 @@ Drag the sun in Afterglow. The [Pascal source](web/demos/pascal/COAST.PAS) captu
 
 PM Anywhere is also a proof of concept. Could an OS/2 development system from the ’90s still build a new graphical application today, entirely inside a browser?
 
-Open Afterglow and you’re running a prebuilt `COAST.EXE`. Change a color and press **Ctrl+Enter**. The original OS/2 version of Virtual Pascal compiles the source and links it with PMApp. PM Anywhere then runs the new OS/2 executable in the same tab. The [offline demo](demo/playground/index.html) does all of this without a network connection.
+[Open the Pascal playground](https://cbratschi.github.io/pm-anywhere/playground/) or double-click [`demo/playground/index.html`](demo/playground/index.html) in the extracted source ZIP. Drag the sun across the horizon with your mouse or finger. You’re running `COAST.EXE`, an OS/2 program I called Afterglow.
+
+[![Afterglow in the Pascal playground, with the source on the left and the running program on the right](docs/afterglow.png)](https://cbratschi.github.io/pm-anywhere/playground/)
+
+### Make it yours
+
+Change `SkyTop = $251752` to `SkyTop = $092E54` and press **Ctrl+Enter**. Watch the sky change color. The original OS/2 compiler just built a new program in your browser. This also works entirely offline.
 
 [Virtual Pascal](https://ecsoft2.org/virtual-pascal) was a 32-bit development system for programmers familiar with Borland Pascal or Delphi. It combined an optimizing compiler, linker, runtime libraries and a text-mode IDE with a debugger. The playground uses [Virtual Pascal 2.1 build 279](https://www.softpedia.com/get/Programming/Coding-languages-Compilers/Virtual-Pascal.shtml), released as freeware under its [own license](web/pascal/VP-LICENCE.txt).
 
@@ -116,7 +116,7 @@ To try the original text-mode IDE, choose **VP IDE**. Press **F2** to save, **F9
 
 ## Choose a package
 
-Choose a [PM Anywhere 1.0 download](https://github.com/cbratschi/pm-anywhere/releases/tag/v1.0) and check its SHA-256 against `SHA256SUMS` from the same release. The [standalone demo](demo/playground/index.html) also runs from the extracted source ZIP. Try the [web desktop](https://cbratschi.github.io/pm-anywhere/) to open your own program online.
+The [web desktop](https://cbratschi.github.io/pm-anywhere/) and [offline source ZIP](https://github.com/cbratschi/pm-anywhere/archive/refs/heads/main.zip) are ready to use. For prebuilt packages, see [GitHub Releases](https://github.com/cbratschi/pm-anywhere/releases). When downloading a package, verify its SHA-256 against `SHA256SUMS` from the same release.
 
 **Use a 64-bit host for native packages.** Extract the whole archive and start with its [package README](docs/desktop-package.md). Unicorn and Tcl/Tk are bundled. Keep `tk` and `unicorn.dll` beside the Windows executables, or `lib/pm-anywhere/` beside the Unix tools.
 
@@ -144,18 +144,18 @@ The default frame recreates Warp 4. Choose Warp 3, CandyBarZ, eComStation or hos
 
 ## Launch the examples
 
-The public packages include Afterglow, the compiler, the IDE and the four playground examples. The other programs are optional. Place your own copies in `apps/` next to `examples/`. Start in the extracted package, or at the root of a checkout after building the launchers. The Windows launchers can also be opened in Explorer. The Unix launcher looks for `pm`, `pmweb` and `vpc` in the package root or in the checkout's `release/` directory. Use `sh examples/run.sh help` for the complete list.
+The packages include [my eleven original ZIPs](apps/README.md), the two sample images and Virtual Pascal with its examples. The native launchers retrieve PMView and SysBench on first use and verify them before running them. Start in the extracted package, or at the root of a checkout after building the launchers. The Windows launchers can also be opened in Explorer. The Unix launcher looks for `pm`, `pmweb` and `vpc` in the package root or in the checkout's `release/` directory. Use `sh examples/run.sh help` for the complete list.
 
-| Example | Windows | Linux and macOS | Local inputs in `apps/` |
+| Example | Windows | Linux and macOS | Program files |
 | --- | --- | --- | --- |
 | Web desktop | `examples\WebDesktop.cmd` | `sh examples/run.sh web` | None |
-| Bitmap Viewer | `examples\BitmapViewer.cmd` | `sh examples/run.sh bitmap` | `bitmap.zip` (the two sample images are included) |
-| File Browser | `examples\FileBrowser.cmd` | `sh examples/run.sh files` | `fbrowser.zip` |
-| Editor+ | `examples\EditorPlus.cmd` | `sh examples/run.sh editor` | `edp101b2.zip` |
-| Mixomat | `examples\Mixomat.cmd` | `sh examples/run.sh mixomat` | `mixom200.zip` |
-| Sound Blaster check | `examples\SoundBlasterCheck.cmd` | `sh examples/run.sh sound` | `mixom200.zip` |
-| SysBench | `examples\Sysbench.cmd` | `sh examples/run.sh sysbench` | `sysb095d.zip` |
-| PMView trial | `examples\PMView.cmd` | `sh examples/run.sh pmview` | `pmvos2e_323.exe` required. An image argument is optional. |
+| Bitmap Viewer | `examples\BitmapViewer.cmd` | `sh examples/run.sh bitmap` | Included with both images |
+| File Browser | `examples\FileBrowser.cmd` | `sh examples/run.sh files` | Included · `fbrowser.zip` |
+| Editor+ | `examples\EditorPlus.cmd` | `sh examples/run.sh editor` | Included · `edp101b2.zip` |
+| Mixomat | `examples\Mixomat.cmd` | `sh examples/run.sh mixomat` | Included · `mixom200.zip` |
+| Sound Blaster check | `examples\SoundBlasterCheck.cmd` | `sh examples/run.sh sound` | Included · `mixom200.zip` |
+| SysBench | `examples\Sysbench.cmd` | `sh examples/run.sh sysbench` | On demand · `sysb095d.zip` |
+| PMView trial | `examples\PMView.cmd` | `sh examples/run.sh pmview` | On demand · `pmvos2e_323.exe`. Optional image argument. |
 | Afterglow | `examples\Afterglow.cmd` | `sh examples/run.sh afterglow` | None. Runs the same bundled EXE as the Pascal playground. |
 | VP2 IDE | `examples\VirtualPascal.cmd` | `sh examples/run.sh vp` | None |
 | Afterglow in VP2 | `examples\VPAfterglow.cmd` | `sh examples/run.sh vp-afterglow` | None |
@@ -163,7 +163,7 @@ The public packages include Afterglow, the compiler, the IDE and the four playgr
 
 For example, `sh examples/run.sh files -mount "D=$HOME/Pictures"` mounts a read-only snapshot. See [Virtual Pascal and Afterglow](docs/pascal.md) for compilation, the IDE and optional developer overrides.
 
-The [illustrated user guide](docs/guide.md) covers the private desktop, individual applications, fonts, file import and export, and command-line options. The [private offline build](docs/release.md#private-offline-desktop) can include your own installed examples. Keep that copy private.
+The [illustrated user guide](docs/guide.md) covers the web desktop, individual applications, fonts, file import and export, and command-line options. The [private offline build](docs/release.md#private-offline-desktop) can include your own installed examples. Keep that copy private.
 
 ## Compatibility and isolation
 
@@ -174,7 +174,7 @@ See the [compatibility table](docs/compatibility.md) for specific versions and t
 | [File Browser 1.01](docs/guide.md#try-file-browser-101) | Browse a read-only folder snapshot, navigate history and read text or XML. |
 | [Bitmap Viewer 1.20](docs/guide.md#try-bitmap-viewer-on-windows) | Open, stretch and step through a two-image OS/2 bitmap array. |
 | [Editor+ and Mixomat](docs/guide.md#try-editor-and-mixomat) | Edit a private copy, try the calculator, or operate a virtual Sound Blaster mixer. |
-| [PMView Pro 3.23](docs/guide.md#try-pmview-pro) | Use your own English trial to select, crop, undo, filter and convert an image. |
+| [PMView Pro 3.23](docs/guide.md#try-pmview-pro) | Use the verified English trial to select, crop, undo, filter and convert an image. |
 | [SysBench 0.9.5d](docs/guide.md#try-sysbench) | Compare all ten groups in [Windows and offline Edge](docs/verification.md#sysbench-095d). The scores include emulated CPU time and virtual devices. |
 | [Virtual Pascal](docs/pascal.md) | Compile in the playground or use VP2 with its original text screen, menus, keyboard and mouse. |
 | [Command-line tools](docs/guide.md#run-from-powershell) | Check XML, find duplicate files and convert PMMail messages. |
@@ -189,27 +189,25 @@ See the [compatibility table](docs/compatibility.md) for specific versions and t
 
 ## Build from source
 
-Start in the repository root with **Go 1.26 or later**, PowerShell and an internet connection for the initial dependency downloads. The repository contains the runtime source, sample documents, two test bitmaps and the free fallback fonts. Use the [prebuilt packages](#choose-a-package) to skip this step. The build creates the launchers. The optional download script retrieves the original application ZIPs from their distribution sites and verifies their SHA-256 hashes.
+Start in the repository root with **Go 1.26 or later**, PowerShell and an internet connection for the initial dependency downloads. The repository contains the runtime source, original examples, sample documents, two test bitmaps and the fallback fonts. Use the [prebuilt packages](#choose-a-package) to skip this step. The build creates the launchers. The optional `scripts/get-apps.ps1 -More` command verifies or restores all eleven original archives.
 
 ### Browser on Windows
 
 Use a browser with WebAssembly, BigInt and Canvas 2D. The build also uses `tar`. The browser runs the CPU and Go runtime locally.
 
 ```powershell
-.\scripts\get-apps.ps1
-.\scripts\build-web.ps1 -Demo
-.\release\PMAnywhereWeb.exe -file-browser
+.\scripts\build-web.ps1
+.\release\PMAnywhereWeb.exe
 ```
 
-To open your own executable without downloading the sample programs, run `.\scripts\build-web.ps1` without `-Demo`, start `.\release\PMAnywhereWeb.exe` and drop an OS/2 EXE or ZIP on the page. See [browser hosting](docs/guide.md#run-in-a-browser) for other platforms.
+The standard build includes the four prepared programs. Use `-Demo` only for private tests with a locally installed SysBench archive. See [browser hosting](docs/guide.md#run-in-a-browser) for other platforms.
 
 ### Native desktop on Windows x64
 
-Use a Visual Studio x64 developer shell with C++ build tools and CMake on `PATH`. The first command builds Unicorn 2.1.4 with the x86 guest backend. Run it once per checkout. You can skip the second command if the demo archives are already present or you are supplying your own executable.
+Use a Visual Studio x64 developer shell with C++ build tools and CMake on `PATH`. The first command builds Unicorn 2.1.4 with the x86 guest backend. Run it once per checkout.
 
 ```powershell
 .\scripts\build-unicorn.ps1
-.\scripts\get-apps.ps1
 .\scripts\build.ps1
 .\release\PMAnywhere.exe -file-browser
 ```
@@ -218,7 +216,7 @@ The build script also runs [build-tk.ps1](scripts/build-tk.ps1). It checks the p
 
 | Launcher | Use |
 | --- | --- |
-| `PMAnywhere.exe` | Desktop window. With both demos installed, double-click for Bitmap Viewer or use `-file-browser`. |
+| `PMAnywhere.exe` | Desktop window. Double-click for Bitmap Viewer or use `-file-browser`. |
 | `pm.exe` | Same native runtime with a console for VIO programs, diagnostics and tracing. |
 | `PMAnywhereWeb.exe` | Starts a loopback server and opens the browser. Keep the adjacent `web` directory. |
 
@@ -248,7 +246,7 @@ Contributions are welcome. Please follow the [contribution guide](CONTRIBUTING.m
 | [internal/desktop](internal/desktop/) and [internal/chrome](internal/chrome/) | Tk desktop, frame controls, DPI handling and shared artwork |
 | [cmd/pm](cmd/pm/) and [cmd/warpfont](cmd/warpfont/) | Native entry point and private font importer |
 | [cmd/wasm](cmd/wasm/), [cmd/pmweb](cmd/pmweb/) and [cmd/packweb](cmd/packweb/) | Wasm bridge, local server and web packaging |
-| [web](web/) | Browser host, menus, frame, File Browser rendering and optional [demos](web/demos/) |
+| [web](web/) | Browser host, menus, frame, File Browser rendering and the [prepared examples](web/demos/) |
 | [scripts](scripts/) and [docs](docs/) | Build scripts, regression checks, implementation notes and screenshots |
 
 ### Go formatting
@@ -273,11 +271,11 @@ go vet ./...
 go test ./runtime -run '^$' -bench . -benchmem
 go doc -all ./runtime
 
-# After building with -Demo, exercise the staged guests in Wasm using Node.js.
+# After building the web desktop, exercise the prepared examples in Wasm.
 node .\scripts\test-web.cjs
 ```
 
-For a live desktop check, set `PMANYWHERE_UI_TEST=1` and run `go test -count=1 ./internal/desktop`. With File Browser installed this checks the window, title, toolbar and history popup at 96 and 144 dpi. To repeat the font and application tests with your private cache, set `PMANYWHERE_TEST_FONT` to its absolute path. Use `PMANYWHERE_TEST_FACE` with an outline font path for the live desktop and Wasm tests. Leave both variables unset for the portable test suite.
+For a live desktop check, set `PMANYWHERE_UI_TEST=1` and run `go test -count=1 ./internal/desktop`. This checks the window, title, toolbar and history popup at 96 and 144 dpi. To repeat the font and application tests with your private cache, set `PMANYWHERE_TEST_FONT` to its absolute path. Use `PMANYWHERE_TEST_FACE` with an outline font path for the live desktop and Wasm tests. Leave both variables unset for the portable test suite.
 
 ### Reporting a compatibility problem
 
@@ -299,8 +297,9 @@ Run `release/pm.exe -apis web/demos/pascal/COAST.EXE` for a static list or `rele
 - **Unicorn and Unicorn.js** use [GPLv2](third_party/unicorn/COPYING). For releases that include the engines, distribute the combined builds under GPLv2 and provide complete corresponding source alongside the downloads, including the exact engine sources, local changes and build scripts. This includes the CPU module delivered to browsers. The [runtime guide](docs/runtime.md#webassembly-cpu) describes the engine changes.
 - **Workplace Sans** comes from the author's [bitmap-enabled 1.04 archive](https://www.altsan.org/creative/fonts/workplace/wpsu_bit_104.zip). The two TTFs are unmodified. Keep the [copyright notice and SIL Open Font License 1.1](internal/pmfont/workplace/wpsu.txt) with distributions. Use `pm.exe -font-license` to read it. The web build also writes `web/vendor/workplace-sans.txt`.
 - **Other dependencies** include the [Go fonts](third_party/go-fonts.txt), [Go libraries](go.mod) and Tcl/Tk. Keep their notices with distributions. The Windows `tk` directory includes `distribution-license.txt` and a `license.terms` file in each script archive. See [native dependencies](docs/runtime.md#native-dependency) for build inputs and verification.
-- **Private files** include `DSPRES.DLL`, extracted WarpSans data, disk images, application archives and personal documents. Keep them outside public releases. The original application ZIPs are optional downloads.
+- **Original applications** are distributed as [unchanged ZIPs](apps/README.md) with their own licenses, manuals and credits. The original PMView Pro and SysBench icons identify the optional downloads. Their applications are obtained separately.
+- **Private files** include `DSPRES.DLL`, extracted WarpSans data, disk images, local compiler kits, additional installers and personal documents. Keep them outside public releases.
 
-For a source release, review `git ls-files` and create an archive from the intended tag or commit. For a public browser build, start in a clean checkout, omit `-Demo` and publish only the [listed web assets](web/demos/README.md) with the required notices. Rebuilding without `-Demo` disables the optional private apps but can leave old files on disk.
+For a source release, review `git ls-files` and create an archive from the intended tag or commit. For a public browser build, start in a clean checkout, omit `-Demo` and publish only the [listed web assets](web/demos/README.md) with the required notices. The packager verifies the original archives and excludes locally installed extras.
 
 Copyright © 2026 Christoph Bratschi · [PM Anywhere source](LICENSE) · [PMApp](internal/vp/pmapp/LICENSE) · [Virtual Pascal](web/pascal/VP-LICENCE.txt)

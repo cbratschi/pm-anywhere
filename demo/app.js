@@ -1675,6 +1675,23 @@ async function startProgram(data) {
             );
 
         case 'pmview': {
+            if (data.kit) {
+                const [spiral, julia] = await Promise.all([
+                    asset('demos/bitmap-viewer/spiral.bmp'),
+                    asset('demos/bitmap-viewer/julia.bmp'),
+                ]);
+
+                return load(
+                    'pmvos2e_323.exe',
+                    data.kit,
+                    '',
+                    'SPIRAL.BMP',
+                    spiral,
+                    'JULIA.BMP',
+                    julia,
+                );
+            }
+
             const [program, tips, help, spiral, julia] = await Promise.all([
                 asset('local/pmview', { headers: { 'X-PM-Guest': 'PMView' } }),
                 asset('local/pmview.tip', { headers: { 'X-PM-Guest': 'PMView' } }),
@@ -1699,7 +1716,11 @@ async function startProgram(data) {
         }
 
         case 'sysbench':
-            return load('sysb095d.zip', await asset('demos/launcher/sysb095d.zip'), 'SYSBENCH.EXE');
+            return load(
+                'sysb095d.zip',
+                data.kit || (await asset('demos/launcher/sysb095d.zip')),
+                'SYSBENCH.EXE',
+            );
 
         case 'mixomat':
             return load('mixom200.zip', await asset('demos/launcher/mixom200.zip'), 'MIXOMAT.EXE');

@@ -5,17 +5,15 @@ import tempfile
 from pathlib import Path
 
 from offline import ROOT, offline_files
-from package import public_files
+from package import public_files, write_manifest
 
 
 def main():
-    """Use an empty guest manifest and never read the private application folder."""
+    """Embed the prepared examples without copying any optional downloads."""
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         inputs = public_files()
-        manifest = work / 'index.json'
-        manifest.write_bytes(b'{}\n')
-        inputs['demos/index.json'] = manifest
+        inputs['demos/index.json'] = write_manifest(work / 'index.json')
 
         for name, path in offline_files(inputs, work).items():
             # The complete ZIP is already present under web/pascal and in offline-data.js.
@@ -26,7 +24,7 @@ def main():
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, dest)
 
-    print('Open demo/playground/index.html or demo/index.html')
+    print('Open demo/index.html for the desktop or demo/playground/index.html for Pascal')
 
 
 if __name__ == '__main__':

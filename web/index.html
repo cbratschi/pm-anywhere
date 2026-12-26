@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width,initial-scale=1" />
         <meta
             http-equiv="Content-Security-Policy"
-            content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
+            content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' https://archive.org/cors/hobbes-archive-2020-02/os2/util/benchmark/sysb095d.zip; frame-src 'self'; base-uri 'none'; form-action 'none'"
         />
         <title>PM Anywhere 1.0</title>
         <link rel="icon" href="logo.svg" />
@@ -89,7 +89,42 @@
             accept=".zip,.exe,.dll,.ttf,.otf,.ttc,.otc,.fnt"
         />
         <input id="vpArchive" type="file" accept=".zip" hidden />
+        <dialog id="downloadDialog" aria-labelledby="downloadTitle">
+            <div class="brand" id="downloadTitle"></div>
+            <p
+                id="downloadError"
+                role="alert"
+                hidden
+                data-de="Datei nicht verfügbar oder falsche Version. Bitte die angegebene Originaldatei verwenden."
+            >
+                File unavailable or version mismatch. Use the original file shown below.
+            </p>
+            <p>
+                <span data-de="Dieses Programm ist separat erhältlich.">
+                    This program is a separate download.
+                </span>
+                <a id="downloadLink" target="_blank" rel="noopener noreferrer">
+                    <span data-de="Von Hobbes herunterladen">Download from Hobbes</span>
+                </a>
+            </p>
+            <p>
+                <span data-de="Hier auswählen oder ablegen">Choose or drop here</span>
+                <strong id="downloadName"></strong>
+            </p>
+            <p
+                data-de="Datei weder ausführen noch entpacken. PM Anywhere prüft sie vor dem Öffnen."
+            >
+                Leave the file intact. PM Anywhere verifies it before opening it. No installation is
+                needed.
+            </p>
+            <div>
+                <button id="chooseDownload" data-de="Datei auswählen…">Choose file…</button>
+                <button id="cancelDownload" data-de="Abbrechen">Cancel</button>
+            </div>
+            <input type="file" hidden id="downloadFile" />
+        </dialog>
         <script src="transport.js"></script>
+        <script src="downloads.js"></script>
         <script src="vp-launcher.js"></script>
         <script src="desktop.js"></script>
     </body>

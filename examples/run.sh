@@ -11,7 +11,7 @@ if [ -f "$root/go.mod" ] && [ -d "$root/release" ]; then
     bin=$root/release
 fi
 
-# Require local inputs before starting a guest. Never download a program.
+# Check local inputs for guests without an on-demand launcher.
 require_file() {
     if [ ! -f "$1" ]; then
         printf 'Missing local file: %s\n' "$1" >&2
@@ -63,17 +63,15 @@ case "$example" in
         ;;
 
     sysbench)
-        require_file "$apps/sysb095d.zip"
-        launch pm "$@" -member SYSBENCH.EXE "$apps/sysb095d.zip"
+        launch pm -example sysbench "$@"
         ;;
 
     pmview)
-        require_file "$apps/pmvos2e_323.exe"
         if [ "$#" -eq 0 ]; then
             set -- "$apps/SPIRAL.BMP" "$apps/JULIA.BMP"
         fi
 
-        launch pm "$apps/pmvos2e_323.exe" "$@"
+        launch pm -example pmview -- "$@"
         ;;
 
     afterglow)

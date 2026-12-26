@@ -1,4 +1,4 @@
-// Command packweb stages static browser dependencies and optional guest files.
+// Command packweb stages browser dependencies and the original desktop examples.
 // It runs from the repository root. No executable is embedded in source code.
 package main
 
@@ -96,17 +96,13 @@ type demoManifest struct {
     FileBrowser  bool `json:"fileBrowser"`
     Editor       bool `json:"editor"`
     Mixomat      bool `json:"mixomat"`
-    Sysbench     bool `json:"sysbench"`
+    Sysbench     bool `json:"sysbench,omitempty"`
 }
 
-// stageProgram extracts a launcher icon from the original executable without
-// running it. Optional archives can be omitted from a local demo build.
-func stageProgram(name, archive, member string, id int, optional bool) bool {
+// stageProgram copies an original archive and extracts one launcher icon from
+// its LX resources. Missing programs or icons stop the build before publication.
+func stageProgram(name, archive, member, folder string, id int) {
     path := "apps/" + archive
-
-    if _, err := os.Stat(path); optional && os.IsNotExist(err) {
-        return false
-    }
 
     _, data, err := program.Read(path, member)
 
@@ -133,17 +129,55 @@ func stageProgram(name, archive, member string, id int, optional bool) bool {
     }
 
     write("web/demos/launcher/"+name+".png", image.Bytes())
+    write("web/demos/"+folder+"/"+archive, read(path))
+}
 
-    if optional {
-        write("web/demos/launcher/"+archive, read(path))
+// stageDesktop prepares the four bundled applications and their sample files.
+// A local build can opt into an additional installed SysBench archive.
+func stageDesktop(local bool) demoManifest {
+    const (
+        bitmapIcon   = 100
+        pmAppIcon    = 1000
+        sysbenchIcon = 5000
+    )
+
+    spiral, julia := read("apps/SPIRAL.BMP"), read("apps/JULIA.BMP")
+
+    if _, err := program.BitmapArray(spiral, julia); err != nil {
+        log.Fatal(err)
     }
 
-    return true
+    stageProgram("bitmapViewer", "bitmap.zip", "", "bitmap-viewer", bitmapIcon)
+    stageProgram("fileBrowser", "fbrowser.zip", "FBROWSER.EXE", "file-browser", pmAppIcon)
+    stageProgram("editor", "edp101b2.zip", "", "launcher", pmAppIcon)
+    stageProgram("mixomat", "mixom200.zip", "MIXOMAT.EXE", "launcher", pmAppIcon)
+
+    write("web/demos/file-browser/hello.xml", read("examples/hello.xml"))
+    write("web/demos/file-browser/notes.txt", read("examples/NOTES.TXT"))
+    write("web/demos/bitmap-viewer/spiral.bmp", spiral)
+    write("web/demos/bitmap-viewer/julia.bmp", julia)
+
+    manifest := demoManifest{
+        BitmapViewer: true,
+        FileBrowser:  true,
+        Editor:       true,
+        Mixomat:      true,
+    }
+
+    if local {
+        if _, err := os.Stat("apps/sysb095d.zip"); !os.IsNotExist(err) {
+            stageProgram("sysbench", "sysb095d.zip", "SYSBENCH.EXE", "launcher", sysbenchIcon)
+
+            manifest.Sysbench = true
+        }
+    }
+
+    return manifest
 }
 
 // main verifies the CPU backend and pairs Go's support script with its compiler.
 func main() {
-    demo := flag.Bool("demo", false, "stage local PM applications and launcher icons")
+    demo := flag.Bool("demo", false, "also stage an installed SysBench for private tests")
     trial := flag.String("private-trial", "", "extract the verified local trial for an offline test")
 
     flag.Parse()
@@ -172,35 +206,13 @@ func main() {
     write("web/vendor/cpu.wasm", cpu)
     write("web/vendor/wasm_exec.js", read(filepath.Join(runtime.GOROOT(), "lib", "wasm", "wasm_exec.js")))
 
-    var manifest demoManifest
+    manifest := stageDesktop(*demo)
 
-    if *demo {
-        spiral, julia := read("apps/SPIRAL.BMP"), read("apps/JULIA.BMP")
-
-        if _, err := program.BitmapArray(spiral, julia); err != nil {
-            log.Fatal(err)
-        }
-
-        manifest.BitmapViewer = stageProgram("bitmapViewer", "bitmap.zip", "", 100, false)
-        manifest.FileBrowser = stageProgram("fileBrowser", "fbrowser.zip", "FBROWSER.EXE", 1000, false)
-        manifest.Editor = stageProgram("editor", "edp101b2.zip", "", 1000, true)
-        manifest.Sysbench = stageProgram("sysbench", "sysb095d.zip", "SYSBENCH.EXE", 5000, true)
-        manifest.Mixomat = stageProgram("mixomat", "mixom200.zip", "MIXOMAT.EXE", 1000, true)
-
-        write("web/demos/file-browser/fbrowser.zip", read("apps/fbrowser.zip"))
-        write("web/demos/file-browser/hello.xml", read("examples/hello.xml"))
-        write("web/demos/file-browser/notes.txt", read("examples/NOTES.TXT"))
-        write("web/demos/bitmap-viewer/bitmap.zip", read("apps/bitmap.zip"))
-        write("web/demos/bitmap-viewer/spiral.bmp", spiral)
-        write("web/demos/bitmap-viewer/julia.bmp", julia)
-    }
-
-    data, err := json.Marshal(manifest)
-
-    if err != nil {
+    if data, err := json.Marshal(manifest); err != nil {
         log.Fatal(err)
+    } else {
+        write("web/demos/index.json", append(data, '\n'))
     }
 
-    write("web/demos/index.json", append(data, '\n'))
     fmt.Println("Browser files ready in web/")
 }

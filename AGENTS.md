@@ -9,7 +9,10 @@ or input. Keep guest files and modules inside the virtual drive.
 Use US English for source and project documentation. Group commands logically
 in PowerShell and CMD scripts, with blank lines between steps. Keep Windows
 launchers in examples and local executables in release. Preserve CMD CRLF.
-Keep personal fonts, guest binaries, disk images and compiler packs private.
+Preserve original programs byte for byte. Only the unmodified guest archives
+in `scripts/bundled-apps.json`, the complete VP distribution and the checked-in
+Pascal sample belong in public builds. Keep other guest binaries, personal
+fonts, disk images, downloaded trials and prepared compiler packs private.
 
 Use Go 1.26 or newer. Run `go run ./cmd/pmfmt`, `go test ./...`, `go vet ./...`
 and `npm run check:web` as applicable. Document optional test fixtures that

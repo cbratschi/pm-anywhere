@@ -1,0 +1,347 @@
+'use strict';
+
+// Only these public, byte-for-byte verified versions have prepared launch paths.
+// A browser cannot read a Hobbes response across origins. The loopback host
+// can fetch either original, and the Internet Archive serves SysBench with CORS.
+const optionalPrograms = {
+    pmview: {
+        name: 'PMView Pro 3.23 (English trial)',
+        file: 'pmvos2e_323.exe',
+        original: 'https://hobbes.os2voice.org/sw/graphics/viewer/old/pmvos2e_323.exe',
+        bytes: 4571708,
+        sha256: 'ee4af351f3a68621e1b77ee7e8ddaf8976555287f5b1b9b9c25614516a690f80',
+    },
+    sysbench: {
+        name: 'SysBench 0.9.5d',
+        file: 'sysb095d.zip',
+        original: 'https://hobbes.os2voice.org/sw/util/benchmark/sysb095d.zip',
+        mirror: 'https://archive.org/cors/hobbes-archive-2020-02/os2/util/benchmark/sysb095d.zip',
+        bytes: 697534,
+        sha256: 'c817d9b439001d6ec938807301d4432d10ed62bc3383ae214efd982d3eb2f054',
+    },
+};
+
+/**
+ * Checks the exact original archive before the host gives any bytes to Wasm.
+ * @param {object} program Expected byte length, filename and SHA-256 digest.
+ * @param {Uint8Array} bytes Local file, cache entry or network response.
+ * @returns {Promise<boolean>} Whether the bytes are the supported version.
+ */
+async function verifiedArchive(program, bytes) {
+    if (bytes.length !== program.bytes) {
+        return false;
+    }
+
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const hex = Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+    return hex === program.sha256;
+}
+
+/**
+ * Reads a response with a strict upper bound even if it omits Content-Length.
+ * @param {Response} response Archive returned by a fixed source.
+ * @param {number} size Exact byte count for this version.
+ * @returns {Promise<Uint8Array>} A complete archive ready for verification.
+ */
+async function readArchive(response, size) {
+    if (!response.ok || !response.body) {
+        throw Error('Download unavailable');
+    }
+
+    const bytes = new Uint8Array(size);
+    const reader = response.body.getReader();
+
+    let offset = 0;
+
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+
+            if (done) {
+                return bytes.subarray(0, offset);
+            }
+
+            if (value.length > size - offset) {
+                throw Error('Unexpected archive size');
+            }
+
+            bytes.set(value, offset);
+
+            offset += value.length;
+        }
+    } finally {
+        await reader.cancel();
+    }
+}
+
+/**
+ * Keeps optional downloads inside the host desktop. A guest cannot supply a URL
+ * or trigger a network request through its virtual drive or session messages.
+ * @returns {object} Methods for registering and opening optional programs.
+ */
+function createDownloads() {
+    const cacheName = 'pm-anywhere-programs-v1';
+    const timeoutMS = 95000;
+    const available = new Map();
+    const pending = new Set();
+    const installed = new Set();
+    const dialog = byId('downloadDialog');
+    const picker = byId('downloadFile');
+
+    let loopback = false;
+    let choosing;
+
+    /**
+     * Notes which programs the local build already has. No network I/O here.
+     * @param {Response} manifest Desktop launcher response.
+     * @param {object} demos Applications supplied by the current build.
+     */
+    function init(manifest, demos) {
+        loopback = manifest.headers.get('X-PM-Catalog') === '1';
+
+        for (const key of Object.keys(optionalPrograms)) {
+            if (demos[key]) {
+                installed.add(key);
+            }
+        }
+    }
+
+    /**
+     * Identifies an optional launcher that needs an external archive.
+     * @param {string} key Desktop catalog ID.
+     * @returns {boolean} True only for a known, unstaged program.
+     */
+    function optional(key) {
+        return Object.hasOwn(optionalPrograms, key) && !installed.has(key);
+    }
+
+    /**
+     * Names the first-use download without replacing the original program icon.
+     * @param {string} key Optional catalog ID.
+     * @returns {string} Localized tooltip for a desktop or Start entry.
+     */
+    function label(key) {
+        const prefix = available.has(key) ? '' : local('Download ', 'Herunterladen · ');
+
+        return prefix + optionalPrograms[key].name;
+    }
+
+    /** Updates the host tooltips after a launch or language change. */
+    function refreshLabels() {
+        for (const button of document.querySelectorAll('[data-program]')) {
+            const key = button.dataset.program;
+
+            if (optional(key)) {
+                button.title = label(key);
+            }
+        }
+    }
+
+    /**
+     * Uses an origin-local cache where supported. file: and private windows
+     * can deny storage, so the open desktop keeps an in-memory copy too.
+     * @param {object} program Verified program descriptor.
+     * @param {Uint8Array} [bytes] Verified contents to remember.
+     * @returns {Promise<Uint8Array|undefined>} Verified bytes on a cache hit.
+     */
+    async function cache(program, bytes) {
+        if (!globalThis.caches || location.protocol === 'file:') {
+            return;
+        }
+
+        const url = new URL('local/' + program.sha256, location.href).href;
+
+        try {
+            const store = await caches.open(cacheName);
+
+            if (bytes) {
+                await store.put(url, new Response(bytes));
+
+                return;
+            }
+
+            const item = await store.match(url);
+
+            if (item) {
+                const saved = await readArchive(item, program.bytes);
+
+                if (await verifiedArchive(program, saved)) {
+                    return saved;
+                }
+
+                await store.delete(url);
+            }
+        } catch {
+            //storage is optional, including when a browser is out of disk space
+        }
+    }
+
+    /**
+     * Opens the host's file picker instructions when there is no readable mirror.
+     * @param {string} key Desktop catalog ID.
+     * @param {boolean} [failed] A direct fetch or selected file failed verification.
+     */
+    function choose(key, failed = false) {
+        const program = optionalPrograms[key];
+        const link = byId('downloadLink');
+
+        choosing = key;
+
+        byId('downloadTitle').textContent = program.name;
+        byId('downloadName').textContent = program.file;
+        byId('downloadError').hidden = !failed;
+        byId('notice').hidden = true;
+        link.href = program.original;
+        picker.accept = key === 'pmview' ? '.exe' : '.zip';
+
+        if (!dialog.open) {
+            dialog.showModal();
+        }
+    }
+
+    /**
+     * Saves the verified archive for repeat launches and starts the original app.
+     * @param {string} key Desktop catalog ID.
+     * @param {Uint8Array} bytes Unchanged original archive.
+     */
+    function start(key, bytes) {
+        available.set(key, bytes);
+        refreshLabels();
+
+        if (dialog.open && choosing === key) {
+            dialog.close();
+        }
+
+        launch(key, { kit: bytes });
+    }
+
+    /**
+     * Checks a file selected or dropped onto the download dialog.
+     * @param {File} file The original installer or ZIP on the user's computer.
+     */
+    async function accept(file) {
+        const key = choosing;
+        const program = optionalPrograms[key];
+
+        if (!file || !program || pending.has(key)) {
+            return;
+        }
+
+        pending.add(key);
+
+        try {
+            if (file.size === program.bytes) {
+                const bytes = new Uint8Array(await file.arrayBuffer());
+
+                if (await verifiedArchive(program, bytes)) {
+                    if (dialog.open && choosing === key) {
+                        start(key, bytes);
+                        await cache(program, bytes);
+                    }
+
+                    return;
+                }
+            }
+        } catch {
+            //let the user retry a failed read without leaving the desktop
+        } finally {
+            pending.delete(key);
+        }
+
+        if (dialog.open && choosing === key) {
+            choose(key, true);
+        }
+    }
+
+    /**
+     * Fetches only after a user clicks a program. Do not forward cookies, local
+     * paths, guest data or redirections to external sites.
+     * @param {string} key Desktop catalog ID.
+     */
+    async function open(key) {
+        closeMenus();
+
+        if (pending.has(key)) {
+            return;
+        }
+
+        if (available.has(key)) {
+            launch(key, { kit: available.get(key) });
+
+            return;
+        }
+
+        const program = optionalPrograms[key];
+
+        pending.add(key);
+
+        try {
+            const saved = await cache(program);
+
+            if (saved) {
+                start(key, saved);
+
+                return;
+            }
+
+            if (!loopback && (!program.mirror || !navigator.onLine)) {
+                choose(key);
+
+                return;
+            }
+
+            report(local('Downloading ', 'Lade ') + program.name + '…');
+
+            const response = await fetch(loopback ? 'local/download/' + key : program.mirror, {
+                mode: loopback ? 'same-origin' : 'cors',
+                headers: loopback ? { 'X-PM-Download': '1' } : {},
+                credentials: 'omit',
+                referrerPolicy: 'no-referrer',
+                redirect: 'error',
+                cache: 'no-store',
+                signal: AbortSignal.timeout(timeoutMS),
+            });
+            const bytes = await readArchive(response, program.bytes);
+
+            if (!(await verifiedArchive(program, bytes))) {
+                choose(key, true);
+
+                return;
+            }
+
+            start(key, bytes);
+            await cache(program, bytes);
+        } catch {
+            choose(key, true);
+        } finally {
+            pending.delete(key);
+        }
+    }
+
+    /** Reads a selection and allows another attempt with the same file. */
+    function selectArchive() {
+        const file = picker.files[0];
+
+        picker.value = '';
+
+        accept(file);
+    }
+
+    /**
+     * Keeps a dropped installer out of the desktop's general EXE handler.
+     * @param {DragEvent} event Drop onto the host download dialog.
+     */
+    function dropArchive(event) {
+        event.preventDefault();
+        event.stopPropagation();
+        accept(event.dataTransfer.files[0]);
+    }
+
+    byId('chooseDownload').onclick = () => picker.click();
+    byId('cancelDownload').onclick = () => dialog.close();
+    picker.onchange = selectArchive;
+    dialog.ondrop = dropArchive;
+
+    return { init, optional, open, label, refreshLabels };
+}

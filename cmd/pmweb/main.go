@@ -1,7 +1,7 @@
 // Command pmweb serves the local browser build on a loopback-only port.
 // Guest execution stays in Wasm. Only selected assets and the optional
 // local screen font cache can be read. A local Start menu launch may also
-// request the user's private Virtual Pascal kit.
+// request the user's private Virtual Pascal kit or a pinned guest archive.
 package main
 
 import (
@@ -18,6 +18,7 @@ import (
     "strings"
     "time"
 
+    "pmanywhere/internal/catalog"
     "pmanywhere/internal/pmfont"
     "pmanywhere/internal/vp"
     "pmanywhere/program"
@@ -57,6 +58,9 @@ var assets = map[string]string{
     "vp-window.js":                    "text/javascript",
     "vp.svg":                          "image/svg+xml",
     "transport.js":                    "text/javascript",
+    "downloads.js":                    "text/javascript",
+    "icons/pmview.png":                "image/png",
+    "icons/sysbench.png":              "image/png",
     "desktop.js":                      "text/javascript",
     "desktop.css":                     "text/css; charset=utf-8",
     "logo.svg":                        "image/svg+xml",
@@ -262,7 +266,7 @@ func main() {
     }
 
     if *browser && !demos.FileBrowser {
-        log.Fatal("Rebuild with scripts/build-web.ps1 -Demo to use File Browser.")
+        log.Fatal("Rebuild with scripts/build-web.ps1 to use File Browser.")
     }
 
     ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", *port))
@@ -274,6 +278,12 @@ func main() {
     host := ln.Addr().String()
     url := "http://" + host + "/"
     serve := handler(root, host, demos, localFont)
+    serve = downloadHandler{
+        next: serve,
+        host: host,
+        apps: filepath.Join(program.DataRoot(exe), "apps"),
+        load: catalog.Load,
+    }
 
     if demos.BitmapViewer && *folder == filepath.Join(program.DataRoot(exe), "web") {
         path := filepath.Join(program.DataRoot(exe), "apps", program.PMViewInstaller)
@@ -346,7 +356,7 @@ func playground(next http.Handler, host string, pack []byte) http.Handler {
     })
 }
 
-// serveKit sends a private toolchain without allowing browser caching.
+// serveKit sends an archive to the local page without allowing browser caching.
 func serveKit(w http.ResponseWriter, pack []byte) {
     w.Header().Set("Content-Type", "application/octet-stream")
     w.Header().Set("X-Content-Type-Options", "nosniff")

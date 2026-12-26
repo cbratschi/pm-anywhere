@@ -16,16 +16,8 @@ if not exist "%bin%\PMAnywhere.exe" (
     exit /b 1
 )
 
-if not exist "%root%\apps\pmvos2e_323.exe" (
-    echo Place the PMView Pro trial installer in apps\pmvos2e_323.exe.
-
-    pause
-
-    exit /b 1
-)
-
 if "%~1"=="" (
-    "%bin%\PMAnywhere.exe" -launch "%root%\apps\pmvos2e_323.exe" "%root%\apps\SPIRAL.BMP" "%root%\apps\JULIA.BMP"
+    "%bin%\PMAnywhere.exe" -launch -example pmview -- "%root%\apps\SPIRAL.BMP" "%root%\apps\JULIA.BMP"
 ) else (
-    "%bin%\PMAnywhere.exe" -launch "%root%\apps\pmvos2e_323.exe" %*
+    "%bin%\PMAnywhere.exe" -launch -example pmview -- %*
 )

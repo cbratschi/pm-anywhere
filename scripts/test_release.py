@@ -8,7 +8,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import package
-from release_checks import OFFLINE_PREFIX, check_binary, check_offline, check_source_name
+from release_checks import (
+    ARCHIVES, DESKTOP_APPS, OFFLINE_PREFIX, PUBLIC_MANIFEST,
+    check_archive, check_binary, check_offline, check_source_name,
+)
 
 
 class ReleaseChecks(unittest.TestCase):
@@ -31,8 +34,10 @@ class ReleaseChecks(unittest.TestCase):
         check_binary('app', b'qemu/accel/tcg/translate-all.c\0')
 
     def test_source_tree(self):
-        """Keep both example images and the two explicitly distributed guest files."""
+        """Keep only the listed guest archives, icons, sample images and Pascal assets."""
         for name in (
+            *ARCHIVES,
+            'apps/README.md',
             'apps/JULIA.BMP',
             'apps/SPIRAL.BMP',
             'web/demos/pascal/COAST.EXE',
@@ -42,6 +47,10 @@ class ReleaseChecks(unittest.TestCase):
 
         for name in (
             'apps/other.bmp',
+            'apps/other.zip',
+            'apps/vp21-local.zip',
+            'apps/sysb095d.zip',
+            'apps/pmvos2e_323.exe',
             'demo/LOCAL/vp',
             'demo/WarpSans.bin',
             'desktop/.env.local',
@@ -54,27 +63,57 @@ class ReleaseChecks(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 check_source_name(name)
 
+    def test_originals(self):
+        """Require every published archive and reject a one-byte change to any ZIP."""
+        self.assertEqual(set(DESKTOP_APPS), {'bitmapViewer', 'fileBrowser', 'editor', 'mixomat'})
+        files = package.bundled_files()
+
+        for name in ARCHIVES:
+            with self.subTest(name=name):
+                data = files[name].read_bytes()
+
+                with self.assertRaises(ValueError):
+                    check_archive(name, data[:-1] + bytes([data[-1] ^ 1]))
+
     def test_offline_manifest(self):
         """Reject a private launcher, local compiler kit or changed VP distribution."""
         key = 'demos/index.json'
-        assets = {key: base64.b64encode(b'{}\n').decode('ascii')}
+        assets = {key: base64.b64encode(json.dumps(PUBLIC_MANIFEST).encode()).decode('ascii')}
+
+        for name in DESKTOP_APPS.values():
+            data = (package.ROOT / package.DESKTOP_FILES[name]).read_bytes()
+            assets[name] = base64.b64encode(data).decode('ascii')
+
+        expected = set(assets)
         demo = dict(session='', preview='', worker='', files=assets, ide=False)
 
         def encoded():
             """Encode the same assignment as the standalone file generator."""
             return (OFFLINE_PREFIX + json.dumps(demo) + ';\n').encode('utf-8')
 
-        check_offline(encoded(), {key})
+        check_offline(encoded(), expected)
+        sample = DESKTOP_APPS['editor']
+        original = assets.pop(sample)
+
+        with self.assertRaises(ValueError):
+            check_offline(encoded(), set(assets))
+
+        assets[sample] = ''
+
+        with self.assertRaises(ValueError):
+            check_offline(encoded(), expected)
+
+        assets[sample] = original
         demo['ide'] = True
 
         with self.assertRaises(ValueError):
-            check_offline(encoded(), {key})
+            check_offline(encoded(), expected)
 
         demo['ide'] = False
         assets['local/vp'] = ''
 
         with self.assertRaises(ValueError):
-            check_offline(encoded(), {key})
+            check_offline(encoded(), expected)
 
         del assets['local/vp']
         assets['pascal/vp21b279.zip'] = ''
@@ -83,10 +122,11 @@ class ReleaseChecks(unittest.TestCase):
             check_offline(encoded(), set(assets))
 
         del assets['pascal/vp21b279.zip']
-        assets[key] = base64.b64encode(b'{"editor":true}').decode('ascii')
+        for manifest in (b'{}', b'{"editor":true}', b'{"sysbench":true}'):
+            assets[key] = base64.b64encode(manifest).decode('ascii')
 
-        with self.assertRaises(ValueError):
-            check_offline(encoded(), {key})
+            with self.assertRaises(ValueError):
+                check_offline(encoded(), expected)
 
     def test_upload_directory(self):
         """A stale private archive must stop a build before the upload step."""

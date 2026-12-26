@@ -1,27 +1,44 @@
-# Local guest archives, installers and compiled Pascal examples.
-/apps/*.zip
+# Private third-party downloads and the locally prepared VP kit.
 /apps/pmvos2e_323.exe
+/apps/sysb095d.zip
+/apps/vp21-local.zip
+
+# Local compiler output. The checked-in OS/2 archives and COAST.EXE stay visible.
 /apps/COAST.EXE
 /apps/CONSOLE.EXE
 /apps/HELLO.EXE
 /apps/LIFE.EXE
-/PMAnywhere.html
+
+# Reproducible web build products. Original archives live in apps/.
 /web/vendor/
 /web/demos/index.json
-/web/demos/bitmap-viewer/*.bmp
-/web/demos/bitmap-viewer/*.zip
+/web/demos/bitmap-viewer/bitmap.zip
+/web/demos/bitmap-viewer/julia.bmp
+/web/demos/bitmap-viewer/spiral.bmp
+/web/demos/file-browser/fbrowser.zip
+/web/demos/file-browser/hello.xml
+/web/demos/file-browser/notes.txt
+/web/demos/launcher/bitmapViewer.png
+/web/demos/launcher/editor.png
+/web/demos/launcher/edp101b2.zip
+/web/demos/launcher/fileBrowser.png
+/web/demos/launcher/mixom200.zip
+/web/demos/launcher/mixomat.png
+/web/demos/launcher/sysb095d.zip
+/web/demos/launcher/sysbench.png
+
+# Build directories, packages and developer tools.
+/PMAnywhere.html
 /.cache/
 /bin/
 /.venv/
-.DS_Store
-/web/demos/file-browser/
-/web/demos/launcher/
 /node_modules/
 /scripts/__pycache__/
+/release/
+.DS_Store
 
 # Personal OS/2 system resources stay outside source and web builds.
 warpsans.bin
 *.fnt
 *.vdi
 [Dd][Ss][Pp][Rr][Ee][Ss].[Dd][Ll][Ll]
-/release/

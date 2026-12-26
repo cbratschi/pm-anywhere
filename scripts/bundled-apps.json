@@ -1,0 +1,46 @@
+{
+    "bitmap.zip": {
+        "url": "https://bratschi.net/zip/bitmap.zip",
+        "sha256": "e4e924ed7203ddafef034dec19d245f074aa219afaa495cb462fe3eab34f333d"
+    },
+    "dupefinder.zip": {
+        "url": "https://bratschi.net/zip/dupefinder.zip",
+        "sha256": "50ae579f05ac97cf8a909114e238943aaeb2412f38bf8da11999a54257ce9daf"
+    },
+    "edp100.zip": {
+        "url": "https://bratschi.net/edp/edp100.zip",
+        "sha256": "8afa64705a0baa4f8157d6745a2ffe930e5c81059f7bdc56b9ddeb234a4211bf"
+    },
+    "edp101b2.zip": {
+        "url": "https://bratschi.net/edp/edp101b2.zip",
+        "sha256": "50d653511173b1e19dbd5c34e6ce627369ec6f4b7aa83cdb6815db6a0285837f"
+    },
+    "fbrowser.zip": {
+        "url": "https://bratschi.net/fbrowser/fbrowser.zip",
+        "sha256": "ef95cd72851c73615dbfb80e82bd49d7908f3b5bab8a50fffeb95fca491eeae0"
+    },
+    "lm78.zip": {
+        "url": "https://bratschi.net/zip/lm78.zip",
+        "sha256": "0378afcd5c379ef85c3c3e38bea7afb716df60658e07189954957a3955b1d2b2"
+    },
+    "mcitest.zip": {
+        "url": "https://bratschi.net/zip/mcitest.zip",
+        "sha256": "cb0346ebaf97b7f37e9c1481806fda752d2b1dfa09033820ada84cea46ff7d26"
+    },
+    "mdiedit.zip": {
+        "url": "https://bratschi.net/zip/mdiedit.zip",
+        "sha256": "8a6610a02305b669549ef071172ae0f09bca87772438bf44639b55fedc57699e"
+    },
+    "mixom200.zip": {
+        "url": "https://bratschi.net/mixomat/mixom200.zip",
+        "sha256": "13e88cb8a38b49179281df0231a4e4479a308adf1d298128195419f42036f3df"
+    },
+    "piinfo.zip": {
+        "url": "https://bratschi.net/zip/piinfo.zip",
+        "sha256": "e2206940ffe760d05c1ea2a930b1b2a8691e3c875822dad80570a64bbc8f1ee0"
+    },
+    "pmm2ns.zip": {
+        "url": "https://bratschi.net/zip/pmm2ns.zip",
+        "sha256": "5ea345fb85fe07cb1614d089e27c620e5761830873e1daae391cff49eb77111b"
+    }
+}

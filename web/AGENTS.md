@@ -12,6 +12,10 @@ Verify English and German, the four frame presets, a small viewport and
 maximize/restore. Check that absent programs produce no shortcuts or
 empty headings. Keep launcher changes out of the guest UI.
 
-Never edit generated files in vendor or publish demo archives, extracted
-icons, the VP toolkit, PMView or local WarpSans data. Build the public
-site using [the release guide](../docs/release.md).
+Leave generated vendor files alone. The desktop opens Bitmap Viewer and
+offers File Browser, Editor+ and Mixomat from verified original ZIPs.
+PMView and SysBench use original shortcut icons and load only on request.
+Keep their installers, local compiler kits and WarpSans data out of Git.
+Regenerate demo/ with `python -B scripts/demo.py` and check the prepared apps
+with `node scripts/test-offline.cjs demo --desktop`. Build the public site
+using [the release guide](../docs/release.md).

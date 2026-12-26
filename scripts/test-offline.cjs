@@ -1,6 +1,6 @@
 'use strict';
 
-// Exercise the extracted private desktop through normal mouse and keyboard events.
+// Exercise public or private desktops through normal mouse and keyboard events.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -12,7 +12,11 @@ const { chromium, firefox, webkit } = require('playwright');
 const { scores } = require('./sysbench.cjs');
 
 const channel = process.env.PM_BROWSER || 'msedge';
-const root = path.resolve(process.argv[2] || 'release/private/Browser');
+const desktop = process.argv.includes('--desktop');
+const root = path.resolve(
+    process.argv.slice(2).find((arg) => !arg.startsWith('--')) ||
+        (desktop ? 'demo' : 'release/private/Browser'),
+);
 const fullSuite = process.argv.includes('--sysbench-all');
 const touch = process.argv.includes('--touch');
 const resultPath = process.env.PMANYWHERE_SYSBENCH_RESULT;
@@ -1925,6 +1929,18 @@ async function exercise(browser, check) {
 
         await page.goto(url.href);
 
+        if (desktop) {
+            await page.locator('#vpShortcut').waitFor();
+
+            const prepared = await page.locator('#entries button').allTextContents();
+
+            assert.deepEqual(prepared, ['Bitmap Viewer', 'File Browser', 'Editor+', 'Mixomat']);
+            assert.equal(await page.locator('#bratschiShortcuts img').count(), prepared.length);
+            await page.waitForFunction(() =>
+                [...document.querySelectorAll('#shortcuts img')].every((icon) => icon.naturalWidth),
+            );
+        }
+
         if (![playground, fileBrowser, bitmapViewer].includes(check)) {
             const sessions = await page.locator('iframe').count();
             const action = touch ? 'tap' : 'click';
@@ -2018,11 +2034,13 @@ async function main() {
             return;
         }
 
-        const checks = process.argv.includes('--pascal')
-            ? [playground, vpIDE]
-            : touch
-              ? [fileBrowser, editor, sysbench, vpIDE, playground]
-              : [bitmapViewer, fileBrowser, editor, mixomat, sysbench, pmview, vpIDE, playground];
+        const checks = desktop
+            ? [bitmapViewer, fileBrowser, editor, mixomat, vpIDE]
+            : process.argv.includes('--pascal')
+              ? [playground, vpIDE]
+              : touch
+                ? [fileBrowser, editor, sysbench, vpIDE, playground]
+                : [bitmapViewer, fileBrowser, editor, mixomat, sysbench, pmview, vpIDE, playground];
 
         for (const check of checks) {
             try {

@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import shutil
 import subprocess
 import tarfile
@@ -11,7 +12,10 @@ import zipfile
 from pathlib import Path
 
 from offline import offline_files
-from release_checks import VP_SHA256, check_binary, check_offline, check_source_name
+from release_checks import (
+    ARCHIVES, DESKTOP_APPS, PUBLIC_MANIFEST, SAMPLES, VP_SHA256,
+    check_archive, check_binary, check_offline, check_source_name,
+)
 from unix_runtime import runtime_files
 
 
@@ -23,7 +27,7 @@ TARGETS = ('linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64')
 STATIC = (
     'app.js', 'chrome.js', 'client.js', 'desktop.css', 'desktop.js', 'file-browser.js',
     'index.html', 'keyboard.css', 'keyboard.js', 'logo.svg', 'transport.js', 'menus.js', 'session.html', 'style.css',
-    'touch.js', 'vio.js',
+    'touch.js', 'vio.js', 'downloads.js', 'icons/pmview.png', 'icons/sysbench.png',
     'vp-launcher.js', 'vp-window.js', 'vp.svg', 'playground/index.html',
     'playground/editor.js', 'playground/editor.css', 'playground/compiler.js',
     'pascal/vp21b279.zip', 'pascal/PMAPP-LICENSE.txt', 'pascal/VP-LICENCE.txt',
@@ -80,9 +84,41 @@ def engine_source(name):
     return path
 
 
+# Build public demos from the tracked originals. A private -Demo build may
+# contain additional applications and must never determine the public menu.
+DESKTOP_FILES = {
+    **{name: 'apps/' + Path(name).name for name in DESKTOP_APPS.values()},
+    **{f'demos/launcher/{key}.png': f'web/demos/launcher/{key}.png' for key in DESKTOP_APPS},
+    'demos/bitmap-viewer/spiral.bmp': 'apps/SPIRAL.BMP',
+    'demos/bitmap-viewer/julia.bmp': 'apps/JULIA.BMP',
+    'demos/file-browser/notes.txt': 'examples/NOTES.TXT',
+    'demos/file-browser/hello.xml': 'examples/hello.xml',
+}
+
+
+def write_manifest(dest):
+    """Write only the four prepared desktop applications, regardless of local extras."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes((json.dumps(PUBLIC_MANIFEST, separators=(',', ':')) + '\n').encode('ascii'))
+
+    return dest
+
+
+def bundled_files():
+    """Read the exact original application ZIPs used by every public package."""
+    files = {name: ROOT / name for name in sorted(SAMPLES | ARCHIVES.keys())}
+
+    for name in ARCHIVES:
+        check_archive(name, files[name].read_bytes())
+
+    return files
+
+
 def public_files():
     """Verify the distribution and both notices before generating a runnable demo."""
     files = {name: ROOT / 'web' / name for name in STATIC}
+    bundled_files()
+    files.update({name: ROOT / path for name, path in DESKTOP_FILES.items()})
     original = files['pascal/vp21b279.zip']
 
     if hashlib.sha256(original.read_bytes()).hexdigest() != VP_SHA256:
@@ -117,10 +153,17 @@ def project_source(path):
                 if not item.is_dir():
                     check_source_name(item.filename)
 
+            for name in ARCHIVES:
+                if name not in archive.namelist():
+                    raise ValueError(f'Original program missing from Git: {name}')
+
+                check_archive(name, archive.read(name))
+
             expected = {
                 name for name in STATIC
                 if name.endswith('.wasm') or name.startswith('demos/') or name == 'pascal/vp21b279.zip'
             }
+            expected.update(name for name in DESKTOP_FILES if not name.endswith('.png'))
             expected.add('demos/index.json')
             check_offline(archive.read('demo/offline-data.js'), expected)
 
@@ -150,7 +193,7 @@ def stage_site():
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dest)
 
-    (SITE / manifest).write_bytes(b'{}\n')
+    write_manifest(SITE / manifest)
     project_source(SITE / project)
 
     return {key: SITE / key for key in sorted(allowed)}
@@ -218,10 +261,13 @@ def main():
     check_package_directory(args.web_only)
 
     public = stage_site()
-    archives = [make_zip('web', public)]
+    examples = bundled_files()
+    examples['scripts/bundled-apps.json'] = ROOT / 'scripts/bundled-apps.json'
+    examples['docs/compatibility.md'] = ROOT / 'docs/compatibility.md'
+    archives = [make_zip('web', public | examples)]
 
     with tempfile.TemporaryDirectory() as temp:
-        archives.append(make_zip('offline', offline_files(public, Path(temp))))
+        archives.append(make_zip('offline', offline_files(public, Path(temp)) | examples))
 
     if not args.web_only:
         common = {'web/' + name: file for name, file in public.items()}
@@ -232,9 +278,7 @@ def main():
         for name in ('architecture.svg', 'paint-path.svg', 'assessment.md'):
             common['docs/' + name] = ROOT / 'docs' / name
 
-        # Both images are tracked examples. Never scan apps for private guest files.
-        for name in ('SPIRAL.BMP', 'JULIA.BMP'):
-            common['apps/' + name] = ROOT / 'apps' / name
+        common.update(examples)
 
         for name in ('NOTES.TXT', 'hello.xml'):
             common['examples/' + name] = ROOT / 'examples' / name

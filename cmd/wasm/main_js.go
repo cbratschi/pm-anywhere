@@ -350,6 +350,12 @@ func action(_ js.Value, args []js.Value) (result any) {
 
             guest.AsyncFiles = true
 
+            if strings.EqualFold(args[1].String(), program.PMViewInstaller) {
+                if err := program.PMViewFiles(guest.Drive, archive); err != nil {
+                    return err.Error()
+                }
+            }
+
             if name == "SYSBENCH.EXE" {
                 guest.Tools, err = program.SysbenchFiles(guest.Drive, archive)
 

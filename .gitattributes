@@ -16,6 +16,9 @@ LICENSE text eol=lf
 *.cmd text eol=crlf
 *.png binary
 *.BMP binary
+apps/*.zip binary
+examples/NOTES.TXT text eol=lf
+examples/hello.xml text eol=lf
 *.ttf binary
 internal/pmfont/workplace/wpsu.txt text eol=lf
 

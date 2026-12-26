@@ -2,15 +2,33 @@
 
 [Back to the quick start](../README.md#quick-start) · [Launchers and required files](../README.md#launch-the-examples) · [Compatibility](compatibility.md)
 
-These walkthroughs use a local checkout with the Windows launchers in `release/`. For an extracted native package, run its launchers from the package root and omit `release\`. For Linux and macOS, use [the shell launcher](../examples/run.sh). The optional OS/2 applications are separate downloads. The [offline playground](../demo/playground/index.html) needs none of them.
+I wrote Bitmap Viewer, File Browser, Editor+ and Mixomat for OS/2. I started with them because I know what should happen when you click a button or open a file. PM Anywhere runs their original, unmodified OS/2 code on the computer you use today. You can try all four from **Start** without installing OS/2.
+
+**Start with the included examples.** PM Anywhere implements only a subset of the OS/2 APIs. Your own EXE may need additional API functions before it can start or complete a particular task. The [compatibility table](compatibility.md) lists the versions and features I’ve tested.
 
 [Browser](#run-in-a-browser) · [File Browser](#try-file-browser-101) · [Bitmap Viewer](#try-bitmap-viewer-on-windows) · [Editor+ and Mixomat](#try-editor-and-mixomat) · [PMView](#try-pmview-pro) · [SysBench](#try-sysbench) · [Virtual Pascal](#virtual-pascal-playground-and-original-ide) · [Command line](#run-from-powershell) · [Frames](#frame-styles) · [Fonts](#screen-fonts)
 
 ## Run in a browser
 
-Double-click **PMAnywhereWeb.exe** in the extracted package or under `release/` in a checkout. It opens a loopback URL in the default browser. Keep the console open while using the site. Close it or press Ctrl+C to stop the server. To choose a browser manually, run `.\release\PMAnywhereWeb.exe -open=false` and open the printed URL. The browser needs WebAssembly, BigInt and Canvas 2D. The [standalone desktop](../demo/index.html) and [playground](../demo/playground/index.html) also work directly from disk.
+1. [Open the PM Anywhere desktop](https://cbratschi.github.io/pm-anywhere/). For offline use, extract the [source ZIP](https://github.com/cbratschi/pm-anywhere/archive/refs/heads/main.zip) and double-click [`demo/index.html`](../demo/index.html). In the standalone offline package, open `index.html` at the top level.
+2. **Bitmap Viewer** opens with a spiral. Click the right arrow to see the Julia set. The original `BITMAP.EXE` chooses the next image in the OS/2 bitmap array.
+3. Choose **Start → File Browser**. Click the **+** next to `C:\` and open `NOTES.TXT`. Append `#file-browser` to the desktop URL to start with File Browser.
+4. Try **Start → Editor+** to edit a copy of the notes. In **Start → Mixomat**, accept port **220H** and move the volume sliders. The mixer is virtual.
+5. [Virtual Pascal](#virtual-pascal-playground-and-original-ide) is ready to use. Choose **Start → VP IDE** and press **F9** to compile the example offline.
 
-Use **Start** or a desktop shortcut to launch a program. The demo build opens Bitmap Viewer initially. Append `#file-browser` to start File Browser directly. Run `.\scripts\get-apps.ps1 -More` before `.\scripts\build-web.ps1 -Demo` to include Editor+ and Mixomat. Program icons come from the OS/2 executables. Choose **Start → Open program…** or drop an EXE or ZIP onto the desktop to launch your own copy. Multi-program archives prompt for an executable.
+The browser needs WebAssembly, BigInt and Canvas 2D. All five examples work offline. The two optional downloads are [PMView Pro](#try-pmview-pro) and [SysBench](#try-sysbench). Choose either program in **Start**. The native and loopback launchers can download both. On the public desktop you select the PMView file yourself. PM Anywhere checks both downloads against their original SHA-256 hashes.
+
+### Try your own program
+
+Drop a trusted OS/2 EXE or ZIP onto the desktop or choose **Start → Open program…**. Select an executable if the ZIP contains several. If a call is missing, the [contribution guide](../CONTRIBUTING.md#bringing-your-own-program-to-pm-anywhere) explains how to add it to the shared runtime and write a regression test.
+
+### Use a native package or a source build
+
+Extract the whole native package. On Windows, double-click **PMAnywhereWeb.exe**. On Linux or macOS, run `./pmweb`. The launcher serves the desktop on your computer. Keep its terminal open and press **Ctrl+C** to stop the server. On Windows, use `.\PMAnywhereWeb.exe -open=false` to open the printed URL in a browser of your choice.
+
+The PowerShell examples below assume a [source build](../README.md#build-from-source) with Windows executables in `release\`. In an extracted native package, omit `release\`. On Linux and macOS, use [the shell launcher](../examples/run.sh) from the package root.
+
+### Work with windows and files
 
 - Each launch gets its own Wasm runtime, CPU and in-memory drive. The desktop supports up to eight independently launched sessions, subject to available memory. Files and folder snapshots stay in the browser. The local server supplies static assets and an optional screen font.
 - Click a task button to minimize or restore its window. Use the adjacent window-list button or **Ctrl+Esc** to switch tasks. Drag the title bar to move a window. Drag its right edge, lower edge or bottom-right corner to resize it. Double-click the title bar to maximize and restore.
@@ -22,7 +40,7 @@ For a static site, serve the [web build](../web/demos/README.md) over HTTP or HT
 
 Use F10 or Alt with an underlined letter to open a menu, arrows to navigate and Escape to dismiss it.
 
-![The optional local desktop with installed guest applications](desktop.png)
+![PM Anywhere desktop with OS/2 programs and shortcuts](desktop.png)
 
 ## Using a touchscreen
 
@@ -54,7 +72,7 @@ above. Physical tablets and phones still need testing.
 
 On Windows, double-click [FileBrowser.cmd](../examples/FileBrowser.cmd) in the examples folder to open File Browser in its own seamless window. The default frame uses Warp 4. Run `.\examples\FileBrowser.cmd -native` for the Windows title bar. The script passes other options through, including `-lang de` and `-mount "D=C:\My Files"`.
 
-After building the desktop and staging the optional web demos with `scripts\build-web.ps1 -Demo`, these commands launch the desktop and web versions respectively. Both launchers load the original `FBROWSER.EXE` from `apps\fbrowser.zip`. With the optional demos staged, you can also double-click **PMAnywhereWeb.exe** and select **File Browser** on the page.
+These commands open the Windows and browser versions from a source build. Both run the original `FBROWSER.EXE` from `apps\fbrowser.zip`. On Linux and macOS, use `sh examples/run.sh files` for a native window.
 
 ```powershell
 .\release\PMAnywhere.exe -file-browser
@@ -85,14 +103,15 @@ The 128-file and 32 MiB session limits include the EXE, history and examples. Ea
 3. Click the upper-left icon for the system menu. Select a style or **Deutsch**. Double-click the title bar to maximize or restore. Double-click the icon to close the window. **Ctrl+Shift+T** cycles styles. **Ctrl+Shift+L** switches languages.
 4. Close the application through **File → Quit**. Closing discards the virtual drive and all guest changes.
 
-To try another program, drop its **OS/2 EXE** or a **ZIP containing one EXE** onto `PMAnywhere.exe` in Explorer. Dropping onto an already open guest window is outside this prototype. For archives with several programs, use `-member`. Compatibility depends on the APIs the guest actually calls.
+To try another program, drop its **OS/2 EXE** or a **ZIP containing one EXE** onto the `PMAnywhere.exe` icon in Explorer. An open native application window does not accept program drops. For archives with several programs, use `-member`. Compatibility depends on the APIs the guest actually calls.
 
 ## Try Editor+ and Mixomat
 
-The extra archives stay in the ignored `apps` folder. Run these commands from the project directory after building the launchers.
+Choose **Start → Editor+** or **Start → Mixomat** on the browser desktop. The source tree includes [eleven original, unchanged OS/2 archives](../apps/README.md) in `apps/`. The manuals, credits and registration instructions are part of those historical distributions. Mixomat 2.00 is the original 30-day shareware version.
+
+For native Windows examples, run these commands from the project directory after building the launchers.
 
 ```powershell
-.\scripts\get-apps.ps1 -More
 .\release\pm.exe -member MIXOMAT.EXE -args '/CHECK' .\apps\mixom200.zip
 .\release\pm.exe -member MIXOMAT.EXE .\apps\mixom200.zip
 .\release\pm.exe -export 'C:\HELLO.XML=edited.xml' .\apps\edp101b2.zip .\examples\hello.xml
@@ -102,40 +121,41 @@ The extra archives stay in the ignored `apps` folder. Run these commands from th
 
 **Editor+ 1.00 and 1.01 beta 2** use the original text buffer, menu commands and GPI drawing. In 1.01 beta 2, open **Tools → Calc** or select a notebook page from **Options**. Press F2 to save. The example exports the virtual file to a new `edited.xml`. Choose a fresh destination on each run. The source XML stays untouched. For a new document, choose **File → Save as** and give it a virtual filename.
 
-**In a browser**, start `.\release\PMAnywhereWeb.exe`, drop the ZIP and select the EXE if prompted. In Editor+ open a text file, edit and save it, then use **system menu → Export copy** before closing. The raw download retains the original code page. The optional demo build also offers Editor+ and Mixomat in the Start menu.
+**In a browser**, open a text file in Editor+, edit and save it, then choose **system menu → Export copy** before closing. The download retains the original code page.
 
 ## Try PMView Pro
 
-PMView is optional. The local launcher supports the [English PMView Pro 3.23 trial listed by Hobbes](https://hobbes.os2voice.org/sw/graphics/viewer/old/index.html). The archive describes a 31-day evaluation. Use it under the publisher's terms. PM Anywhere ships no copy, registration data or license for PMView.
+Choose **Start → PMView Pro**. In the browser, follow **Download from Hobbes** to get the [PMView Pro 3.23 English trial](https://hobbes.os2voice.org/sw/graphics/viewer/old/pmvos2e_323.exe). Use **Choose file…** or drop the unchanged `pmvos2e_323.exe` onto the dialog. Leave the installer closed. Hobbes does not allow a web page on another site to read the download directly. The local server can retrieve it for you. PM Anywhere verifies the file and reads the program, help and tips in memory. The trial retains its original registration behavior.
 
-After building PM Anywhere, download the original OS/2 installer once with `.\scripts\get-apps.ps1 -PMView`. The script verifies the file before saving it under the ignored `apps` directory.
+On Windows run [PMView.cmd](../examples/PMView.cmd). On Linux or macOS run `sh examples/run.sh pmview`. The launchers check `apps/` and your user cache for a verified installer before downloading it. You can also put the unchanged file in `apps/` first. Windows opens the spiral sample by default. To use a different image, drop it onto the script or run `.\examples\PMView.cmd .\apps\JULIA.BMP`.
 
-- Run [PMView.cmd](../examples/PMView.cmd) on Windows. It opens the spiral sample. You can also drop an image onto the script or run `.\examples\PMView.cmd .\apps\JULIA.BMP`.
-- For WebAssembly, build with `.\scripts\build-web.ps1 -Demo` and start [WebDesktop.cmd](../examples/WebDesktop.cmd). Restart the local server if it was already running. Choose **Start → PMView Pro**. The local server supplies the verified trial, its icon, tips and help book. The public site excludes all four.
-- In either window, try **Color → Negative**. The OS/2 program performs the transformation. The guest menus remain English when you change the desktop language.
-- For offline use, build the [private desktop](release.md#private-offline-desktop), extract the ZIP and open `index.html`. Choose **Start → PMView Pro**. Keep this package private.
+Try **Color → Negative**. The original OS/2 program transforms the pixels. Its menus remain in English when you change the desktop language.
 
 Drag a rectangle in the image. PMView shows the selection dimensions in a small, modeless window. **View → Show → Selection Info** is checked by default, even before you make a selection. Uncheck it to hide the window while keeping the rectangle. Check it again to show the window for the current selection. Click outside the rectangle to clear it.
 
 Choose **File → New → PMView Window** for a second instance. Dismiss the trial's About and Tip of the Day dialogs. Open `JULIA.BMP` there and leave the spiral in the first window. Each [independent session](runtime.md#independent-pm-sessions) has its own CPU and a private copy of the original session's documents. Later edits stay in the window that made them.
 
-Try **File → Open** and select `JULIA.BMP` by its thumbnail. In **File → Save as**, open **Options**, cancel that dialog, enter a fresh BMP name and save. Reopen the copy from the virtual drive. Choose **File → Convert**, select PNG, give the result a new name and export it from the system menu to keep a copy. Drag in the image to select an area. Reverse direction to shrink it. Release the mouse, then hover over a corner or the middle of an edge. The pointer follows the selected handle. Try Crop and Undo. **Color → Solarize** previews the filter in the image window. Cancel restores the original pixels. **View → Show → Tool Bar** hides and restores the 13 guest-painted buttons.
+Try **File → Open** and select `JULIA.BMP` by its thumbnail. In **File → Save as**, open **Options**, cancel that dialog, enter a fresh BMP name and save. Reopen the copy from the virtual drive. Choose **File → Convert**, select PNG, give the result a new name and export it from the system menu to keep a copy. Drag in the image to select an area. Reverse direction to shrink it. Release the mouse, then hover over a corner or the middle of an edge. The pointer follows the selected handle. Try Crop and Undo. **Color → Solarize** shows the effect in the image window. Cancel restores the original pixels. **View → Show → Tool Bar** hides and restores the 13 guest-painted buttons.
 
 Try **Help → Keys Help** and select **General keys**. Use the mouse wheel or Page Down to move through the table. **Previous** returns to the shortcut list. For context help, open **View → Preferences** and press F1. Close Help to continue in the same dialog. The [Help Manager](runtime.md#help-manager) reads the trial's original English book. Changing the system language translates its navigation controls.
 
 All 422 imports in this build have a runtime mapping. The [API assessment](assessment.md#pmview-pro-323) separates mappings, observed calls and direct tests. See [verified workflows](verification.md#pmview-pro-323) before reporting a problem. Scanning needs an unavailable TWAIN driver. Printer drivers, advanced help features and untested codec settings remain outside the verified scope.
 
-## Try Sysbench
+## Try SysBench
 
-Run `.\scripts\get-apps.ps1 -Sysbench` for the optional [Sysbench archive](https://hobbes.os2voice.org/sw/util/benchmark/index.html). On Windows, run [Sysbench.cmd](../examples/Sysbench.cmd). For the web desktop, rebuild with `.\scripts\build-web.ps1 -Demo` and choose **Start → Sysbench** below the bratschi.net applications.
+Choose **Start → SysBench**. The first launch requests and verifies the [SysBench 0.9.5d archive](https://hobbes.os2voice.org/sw/util/benchmark/sysb095d.zip). If the browser cannot download it, select the original `sysb095d.zip` when prompted.
 
-Confirm **Machine Info** with **OK**. For a short test, choose **CPU-int → Dhrystone**, wait for **Ready** and choose **File → Expand All**. For the full suite, choose **File → Do all tests** and leave the tab in the foreground. Both Windows x64 and Edge WebAssembly finished the ten test groups. See the [complete comparison](verification.md#sysbench-095d) and [all 115 result rows](sysbench-offline.csv). Scores reflect guest execution, host scheduling and virtual devices. Leave D: free for the virtual CD.
+On Windows run [Sysbench.cmd](../examples/Sysbench.cmd). On Linux or macOS run `sh examples/run.sh sysbench`. The launchers check `apps/` and your user cache for a verified ZIP before downloading it. For offline use, put the unchanged ZIP in `apps/` first.
 
-For a quick check of simultaneous disk I/O, start a fresh session, confirm **Machine Info** and select **Disk I/O → Simultaneous I/O test**. After about ten seconds, expand the results. Look for two drive speeds and a total. The original `DISKIT.EXE` runs once per drive in overlapping time slices. Direct disk and CD tests use [read-only virtual devices](runtime.md#benchmark-devices-and-processes). Scores reflect simulated transfer limits and host scheduling. They cannot measure the host disk or optical drive. Keep the ZIP and generated demo files out of source distributions.
+Confirm **Machine Info** with **OK**. For a short test, choose **CPU-int → Dhrystone**, wait for **Ready** and choose **File → Expand All**. For the full suite, choose **File → Do all tests** and leave the tab in the foreground. Leave D: free for the virtual CD. See the [verification notes](verification.md#sysbench-095d) for the tested features.
+
+To try simultaneous disk I/O, start a fresh session, confirm **Machine Info** and select **Disk I/O → Simultaneous I/O test**. The original `DISKIT.EXE` runs once per drive in overlapping time slices. The disk and CD tests use [read-only virtual devices](runtime.md#benchmark-devices-and-processes). Their results describe the simulation. They cannot measure the host disk or optical drive.
 
 ## Virtual Pascal playground and original IDE
 
-[Open the standalone playground](../demo/playground/index.html) to compile PMApp and console programs. The [compiler guide](pascal.md) covers the original VPC.EXE, VP2.EXE and how to rebuild the included framework. The following commands use a native Windows build.
+Choose **Start → VP IDE** for the original text-mode editor or open [`demo/playground/index.html`](../demo/playground/index.html) from the extracted source ZIP. In the standalone offline package, use `playground/index.html`. Both work offline with the bundled Virtual Pascal 2.1 build 279 distribution. The [compiler guide](pascal.md) covers the original VPC.EXE, VP2.EXE and how to rebuild the included framework.
+
+The following commands use a native Windows build.
 
 ```powershell
 .\release\PMAnywhereWeb.exe -playground
@@ -144,7 +164,7 @@ For a quick check of simultaneous disk I/O, start a fresh session, confirm **Mac
 .\release\pm.exe .\release\hello.exe
 ```
 
-Run `examples\WebDesktop.cmd` and choose **Start → VP IDE** or the **VP IDE** desktop shortcut. The original VP2.EXE opens in its own desktop window. Press **F2** to save and **F9** to build. After **Success**, right-click the title bar and choose **Run EXE**. The program opens in a separate window while the IDE stays open. Export saved source from the same menu before closing the IDE.
+The original VP2.EXE opens in its own desktop window. You can also start it from the **VP IDE** shortcut. Press **F2** to save and **F9** to build. After **Success**, right-click the title bar and choose **Run EXE**. The program opens in a separate window while the IDE stays open. Export saved source from the same menu before closing the IDE.
 
 In the playground, edit the interactive seascape or Game of Life and press **Ctrl+Enter**. Choose **VP IDE** for the original editor with keyboard and mouse input. Use **F2** to save, **F9** to build, **Ctrl+F9** to run and **Alt+X** to exit. If the file has changed, VP2 presents its own save prompt. VP2 gets a stub debugging session. Breakpoints and stepping are unavailable.
 

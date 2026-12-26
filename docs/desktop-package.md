@@ -1,61 +1,66 @@
 # PM Anywhere 1.0
 
-Run an original OS/2 program in its own window on a 64-bit computer.
-Keep the extracted package together. It contains the CPU library, Tcl/Tk and the example programs below.
+I wanted to see the OS/2 programs I remember from the ’90s running on the computers we use today. I started with my own applications because I know how they should behave. This package runs their original, unmodified OS/2 executables.
 
-## Start here
+**Try the included examples first.** PM Anywhere implements only a subset of the OS/2 APIs. Your own EXE may need additional API functions to start or to use a particular feature.
 
-| Your computer | Open Afterglow |
-| --- | --- |
-| Windows x64 | Double-click `examples\Afterglow.cmd`. |
-| Linux x64 or ARM64 | Open a terminal in this folder and run `sh examples/run.sh afterglow`. |
-| macOS Intel or Apple silicon | Run `sh examples/run.sh afterglow` from this folder. These builds are unsigned and still need testing on a Mac. |
+## Open the desktop
 
-Drag the sun across the horizon. This is an OS/2 application running from `web/demos/pascal/COAST.EXE`.
-No OS/2 installation, application download or compiler setup is needed.
-Linux requires a glibc desktop with X11 or XWayland and font libraries.
+Extract the entire package and keep its folders together. You can start with the browser desktop or open File Browser in a native window. Neither needs an OS/2 installation.
 
-## Change the sky
+| Your computer | Browser desktop | Native File Browser |
+| --- | --- | --- |
+| Windows x64 | Double-click `PMAnywhereWeb.exe`. | Double-click `examples\FileBrowser.cmd`. |
+| Linux x64 or Arm64 | Run `./pmweb`. | Run `sh examples/run.sh files`. |
+| Intel Mac or Apple silicon | Run `./pmweb`. | Run `sh examples/run.sh files`. |
 
-1. On Windows open `examples\PascalPlayground.cmd`. On Linux or macOS run `sh examples/run.sh playground`.
-2. Leave the local server running. The playground opens in your browser.
-3. Change `SkyTop = $251752` to `SkyTop = $092E54` and press **Ctrl+Enter**.
-4. Choose **Save EXE** to keep the program you just built with Virtual Pascal.
+Run commands from the extracted folder. Linux requires a glibc desktop with X11 or XWayland and font libraries. The Mac builds are unsigned and still need testing on a Mac.
 
-For the original VP2 editor, use `examples\VPAfterglow.cmd` or `sh examples/run.sh vp-afterglow`.
-Press **F2** to save, **F9** to build, **Ctrl+F9** to run and **Alt+X** to exit.
+Leave the local server running while you use the browser desktop. **Bitmap Viewer** opens with a spiral. Click the right arrow for the Julia set. Choose **Start → File Browser** and expand `C:\`. The little **+** still calls my original OS/2 code.
+
+In **Start → Editor+**, edit a copy of `NOTES.TXT`. In **Start → Mixomat**, accept port **220H** and try the virtual mixer. **Virtual Pascal** is already included. Choose **Start → VP IDE** and press **F9** to compile the example. All five programs work offline. You can also open them in native windows.
+
+| Application | Windows launcher in `examples\` | Linux or macOS command |
+| --- | --- | --- |
+| Bitmap Viewer | `BitmapViewer.cmd` | `sh examples/run.sh bitmap` |
+| File Browser | `FileBrowser.cmd` | `sh examples/run.sh files` |
+| Editor+ | `EditorPlus.cmd` | `sh examples/run.sh editor` |
+| Mixomat | `Mixomat.cmd` | `sh examples/run.sh mixomat` |
+| Virtual Pascal IDE | `VirtualPascal.cmd` | `sh examples/run.sh vp` |
+
+## Try PMView Pro or SysBench
+
+Choose **Start → PMView Pro** or **Start → SysBench** on the browser desktop. PM Anywhere requests the original file on demand and verifies its SHA-256 digest. If the browser cannot download it, select an unchanged local copy when prompted. Both programs retain their publishers’ terms.
+
+| Separate download | Original file | Windows launcher in `examples\` | Linux or macOS command |
+| --- | --- | --- | --- |
+| PMView Pro 3.23 English trial | `pmvos2e_323.exe` | `PMView.cmd` | `sh examples/run.sh pmview` |
+| SysBench 0.9.5d | `sysb095d.zip` | `Sysbench.cmd` | `sh examples/run.sh sysbench` |
+
+The native launchers check `apps/` and your user cache before downloading and verifying a missing file. To work offline, put the original files in `apps/` before running the launchers. The PMView trial is a 31-day evaluation.
 
 ## Open your own program
 
-- On Windows drag a trusted OS/2 EXE onto `PMAnywhere.exe`. Use `pm.exe` for console output.
-- On Linux or macOS run `./pm ./APP.EXE`.
-- For the browser desktop, run `PMAnywhereWeb.exe` or `./pmweb`. Drop the EXE or ZIP onto the desktop.
-  The files in `web/` use this local server. To work directly from disk, use the separate offline archive.
+- On Windows, drag a trusted OS/2 EXE onto `PMAnywhere.exe`. Use `pm.exe` for console output.
+- On Linux or macOS, run `./pm ./APP.EXE`.
+- In the browser, drop an EXE or ZIP onto the desktop. Choose the executable if the archive contains several programs.
 
-PM Anywhere supports a subset of OS/2 APIs for 32-bit LX executables.
-Each process has its own virtual drive. Export files you want to keep before closing a session.
-Use only trusted programs. The virtual drive does not provide OS-level security isolation.
+PM Anywhere loads 32-bit OS/2 LX executables. Each process has its own virtual drive. Export files you want to keep before closing a session. Use only trusted programs. The virtual drive does not provide OS-level security isolation.
 
-## Other examples
+## Compile an OS/2 program
 
-The remaining launchers expect your own OS/2 applications in the `apps` folder.
-The two sample bitmaps are already there. The applications themselves are separate downloads.
+1. On Windows, open `examples\PascalPlayground.cmd`. On Linux or macOS, run `sh examples/run.sh playground`. Leave the local server running.
+2. Drag the sun across the sky in Afterglow. Change `SkyTop = $251752` to `SkyTop = $092E54` and press **Ctrl+Enter**.
+3. Choose **Save EXE** and drop the new executable onto the browser desktop. The original Virtual Pascal compiler and the program it just built both run in your browser.
 
-| Application | File you supply | Windows launcher in `examples` | Linux or macOS command |
-| --- | --- | --- | --- |
-| Bitmap Viewer | `bitmap.zip` | `BitmapViewer.cmd` | `sh examples/run.sh bitmap` |
-| File Browser | `fbrowser.zip` | `FileBrowser.cmd` | `sh examples/run.sh files` |
-| Editor+ | `edp101b2.zip` | `EditorPlus.cmd` | `sh examples/run.sh editor` |
-| Mixomat | `mixom200.zip` | `Mixomat.cmd` | `sh examples/run.sh mixomat` |
-| SysBench | `sysb095d.zip` | `Sysbench.cmd` | `sh examples/run.sh sysbench` |
-| PMView English trial | `pmvos2e_323.exe` | `PMView.cmd` | `sh examples/run.sh pmview` |
+For the original text editor, use `examples\VPAfterglow.cmd` or `sh examples/run.sh vp-afterglow`. Press **F2** to save, **F9** to build, **Ctrl+F9** to run and **Alt+X** to exit. To open the prebuilt sunset in a native window, use `examples\Afterglow.cmd` or `sh examples/run.sh afterglow`.
 
 ## Inside the package
 
-Open `docs/architecture.svg` for an overview and `docs/paint-path.svg` to follow a mouse movement through Afterglow.
-Extract `web/source/pm-anywhere-source.zip` into a separate directory for the complete README, the illustrated user guide,
-the compatibility list and the standalone offline demo.
+The `apps/` folder contains my eleven original application archives and two sample bitmaps. Keep the ZIPs intact, including their manuals, credits and licenses. The archives preserve historical contact and payment information for reference. Mixomat 2.00 is the original 30-day shareware version.
 
-PM Anywhere source and PMApp use the MIT license. The combined build includes GPLv2 CPU engines.
-Keep `LICENSE`, `web/source/`, the notices in `web/vendor/`, the licenses in `web/pascal/` and the native library notices with this distribution.
-Virtual Pascal is separate freeware with its own license.
+Open `docs/architecture.svg` for an overview and `docs/paint-path.svg` to follow a mouse movement through Afterglow. Extract `web/source/pm-anywhere-source.zip` into a separate directory for the README, illustrated guide, compatibility list and standalone desktop in `demo/index.html`. The native package’s `web/` directory uses the local server. In the separate offline browser package, open `index.html` directly.
+
+PM Anywhere source and PMApp use the MIT license. The combined build includes GPLv2 CPU engines. Keep `LICENSE`, `web/source/`, the notices in `web/vendor/`, the licenses in `web/pascal/` and the native library notices with this distribution. Virtual Pascal is separate freeware with its own license. The original OS/2 applications retain their own terms.
+
+Christoph Bratschi

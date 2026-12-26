@@ -7,7 +7,17 @@ from pathlib import Path, PurePosixPath
 
 
 VP_SHA256 = '786b4f5da3863ea4cedc614aaf94c90004dc67b7e1ae09d8c829a84199262ac9'
-SAMPLES = {'apps/JULIA.BMP', 'apps/SPIRAL.BMP'}
+BUNDLED = json.loads(Path(__file__).with_name('bundled-apps.json').read_text(encoding='utf-8'))
+ARCHIVES = {'apps/' + name: item['sha256'] for name, item in BUNDLED.items()}
+SAMPLES = {'apps/JULIA.BMP', 'apps/SPIRAL.BMP', 'apps/README.md'}
+DESKTOP_APPS = {
+    'bitmapViewer': 'demos/bitmap-viewer/bitmap.zip',
+    'fileBrowser': 'demos/file-browser/fbrowser.zip',
+    'editor': 'demos/launcher/edp101b2.zip',
+    'mixomat': 'demos/launcher/mixom200.zip',
+}
+PUBLIC_MANIFEST = {key: True for key in DESKTOP_APPS}
+
 PRIVATE_DIRS = {'.git', '.ssh', '.codex', 'local', 'private', 'release', 'node_modules'}
 PRIVATE_SUFFIXES = {'.fnt', '.iso', '.key', '.pem', '.pfx', '.vdi', '.vhd', '.vhdx', '.vmdk'}
 PUBLIC_BINARIES = {'web/demos/pascal/COAST.EXE', 'web/pascal/vp21b279.zip'}
@@ -40,13 +50,19 @@ def check_source_name(name):
     if parts & PRIVATE_DIRS or suffix in PRIVATE_SUFFIXES or path.name.lower().startswith('.env'):
         raise ValueError(f'Private source entry {name}')
 
-    if 'apps' in parts and name not in SAMPLES:
+    if 'apps' in parts and name not in SAMPLES and name not in ARCHIVES:
         raise ValueError(f'Unexpected local guest file {name}')
 
     if path.name.lower() == 'warpsans.bin' or (
-        suffix in {'.dll', '.exe', '.zip'} and name not in PUBLIC_BINARIES
+        suffix in {'.dll', '.exe', '.zip'} and name not in PUBLIC_BINARIES and name not in ARCHIVES
     ):
         raise ValueError(f'Unexpected binary in source archive {name}')
+
+
+def check_archive(name, data):
+    """Reject any changed ZIP, including edits to manuals, comments or member order."""
+    if name not in ARCHIVES or hashlib.sha256(data).hexdigest() != ARCHIVES[name]:
+        raise ValueError(f'Expected the original published archive {name}')
 
 
 def check_offline(data, expected):
@@ -62,14 +78,19 @@ def check_offline(data, expected):
     if set(bundle) != {'session', 'preview', 'worker', 'files', 'ide'}:
         raise ValueError('Unexpected fields in the public demo')
 
-    if bundle['ide'] is not False or set(assets) != expected:
+    required = {'demos/index.json', *DESKTOP_APPS.values()}
+
+    if bundle['ide'] is not False or set(assets) != expected or not required.issubset(assets):
         raise ValueError('Unexpected files in the public demo')
 
     for name, encoded in assets.items():
         content = base64.b64decode(encoded, validate=True)
 
-        if name == 'demos/index.json' and json.loads(content) != {}:
-            raise ValueError('Private applications in the public demo')
+        if name == 'demos/index.json' and json.loads(content) != PUBLIC_MANIFEST:
+            raise ValueError('Unexpected desktop applications in the public demo')
+
+        if name in DESKTOP_APPS.values():
+            check_archive('apps/' + PurePosixPath(name).name, content)
 
         if name == 'pascal/vp21b279.zip' and hashlib.sha256(content).hexdigest() != VP_SHA256:
             raise ValueError('Unexpected VP archive in the public demo')

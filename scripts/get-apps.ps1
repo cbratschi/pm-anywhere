@@ -1,4 +1,4 @@
-# Optional local test fixtures. Keep the original archives intact and out of Git.
+# Verify or restore bundled originals. Only explicit switches fetch third-party inputs.
 
 param([switch]$More, [switch]$Sysbench, [switch]$PMView)
 
@@ -47,13 +47,10 @@ if ($Sysbench) {
     }
 }
 
-Get-GuestArchive 'https://bratschi.net/zip/bitmap.zip' 'E4E924ED7203DDAFEF034DEC19D245F074AA219AFAA495CB462FE3EAB34F333D'
-Get-GuestArchive 'https://bratschi.net/fbrowser/fbrowser.zip' 'EF95CD72851C73615DBFB80E82BD49D7908F3B5BAB8A50FFFEB95FCA491EEAE0'
+$catalog = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'bundled-apps.json') | ConvertFrom-Json
 
-if ($More) {
-    Get-GuestArchive 'https://bratschi.net/edp/edp100.zip' '8AFA64705A0BAA4F8157D6745A2FFE930E5C81059F7BDC56B9DDEB234A4211BF'
-    Get-GuestArchive 'https://bratschi.net/edp/edp101b2.zip' '50D653511173B1E19DBD5C34E6CE627369EC6F4B7AA83CDB6815DB6A0285837F'
-    Get-GuestArchive 'https://bratschi.net/mixomat/mixom200.zip' '13E88CB8A38B49179281DF0231A4E4479A308ADF1D298128195419F42036F3DF'
-    Get-GuestArchive 'https://bratschi.net/zip/dupefinder.zip' '50AE579F05AC97CF8A909114E238943AAEB2412F38BF8DA11999A54257CE9DAF'
-    Get-GuestArchive 'https://bratschi.net/zip/pmm2ns.zip' '5EA345FB85FE07CB1614D089E27C620E5761830873E1DAAE391CFF49EB77111B'
+foreach ($entry in $catalog.PSObject.Properties) {
+    if ($More -or $entry.Name -in @('bitmap.zip', 'fbrowser.zip', 'edp101b2.zip', 'mixom200.zip')) {
+        Get-GuestArchive $entry.Value.url $entry.Value.sha256
+    }
 }

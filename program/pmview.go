@@ -28,6 +28,24 @@ func PMViewHelp(archive []byte) ([]byte, error) {
     return trialAsset(archive, "PMView.HLP", 493739)
 }
 
+// PMViewFiles copies the original English trial's tips and help to the guest
+// drive. It returns the first verification, extraction or write error.
+func PMViewFiles(dst Destination, archive []byte) error {
+    if tips, err := PMViewTips(archive); err != nil {
+        return err
+    } else if _, err := dst.Put("PMVIEW.TIP", tips); err != nil {
+        return err
+    }
+
+    if help, err := PMViewHelp(archive); err != nil {
+        return err
+    } else if _, err := dst.Put("PMVIEW.HLP", help); err != nil {
+        return err
+    }
+
+    return nil
+}
+
 // trialAsset reads a bounded WarpIN member from the pinned English trial.
 // A mismatched archive, missing name or short payload fails the extraction.
 func trialAsset(archive []byte, name string, size int) ([]byte, error) {

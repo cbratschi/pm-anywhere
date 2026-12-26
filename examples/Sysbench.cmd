@@ -16,12 +16,4 @@ if not exist "%bin%\PMAnywhere.exe" (
     exit /b 1
 )
 
-if not exist "%root%\apps\sysb095d.zip" (
-    echo apps\sysb095d.zip is missing. In a source checkout, run scripts\get-apps.ps1 -Sysbench first.
-
-    pause
-
-    exit /b 1
-)
-
-"%bin%\PMAnywhere.exe" -launch %* -member SYSBENCH.EXE "%root%\apps\sysb095d.zip"
+"%bin%\PMAnywhere.exe" -launch -example sysbench %*

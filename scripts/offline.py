@@ -27,6 +27,17 @@ def offline_page(path, prefix=None):
         "connect-src 'none'; worker-src blob:; frame-src 'self' about:; "
         "base-uri 'none'; form-action 'none'"
     )
+    # Only a click on an optional host shortcut can use the desktop mirror.
+    # Guest sessions, the playground and its compiler keep the offline policy.
+    if prefix == '':
+        connection = page.split('connect-src ', 1)[1].split(';', 1)[0]
+        mirror = connection.removeprefix("'self' ")
+
+        if not mirror.startswith('https://archive.org/cors/') or ' ' in mirror:
+            raise ValueError('Unexpected optional download origin')
+
+        policy = policy.replace("connect-src 'none'", f'connect-src {mirror}')
+
     start = page.index("default-src 'none'")
     end = page.index('"', start)
     page = page[:start] + policy + page[end:]

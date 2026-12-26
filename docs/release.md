@@ -4,7 +4,7 @@ The first release is [PM Anywhere 1.0](releases/1.0.md). Its Git tag is `v1.0`.
 
 Local builds and GitHub publication are separate steps. Neither building nor
 packaging updates a remote. The public site and all desktop packages include
-the same WebAssembly runtime and empty demo manifest.
+the same WebAssembly runtime and four prepared desktop applications.
 
 ## Local packages
 
@@ -15,7 +15,7 @@ selected Go dependencies from `go mod vendor`. Rebuild after source changes.
 
 1. On Windows run `scripts/build-unicorn.ps1`, `scripts/build.ps1` and
    `scripts/build-web.ps1`. The Windows executables, Unicorn and Tk live in
-   `release/`. Public builds do not need the optional demos.
+   `release/`. Use the default web build for the public desktop.
 2. For each Linux and macOS combination of amd64 and arm64, compile
    `./cmd/pm`, `./cmd/pmweb` and `./cmd/vpc` with cgo enabled for the
    target. Use `-trimpath` and `-ldflags "-s -w"`. On Linux, pass
@@ -36,14 +36,17 @@ selected Go dependencies from `go mod vendor`. Rebuild after source changes.
    into `lib/pm-anywhere/`. No package manager runs on the target machine.
 4. Check `release/packages/SHA256SUMS`. Extract each archive into an empty
    folder. Test the launchers with a personal copy of an LX application.
-   Check that the web desktop starts without private fonts or programs.
+   Check that Bitmap Viewer opens automatically and the other three prepared
+   programs launch from Start without private fonts or local downloads.
    Record the host architecture, OS version, runtime libraries and results.
    A successful cross-build alone does not establish interactive support.
 
 Each native archive uses the [package quick start](desktop-package.md) as
 its root README. Check the launchers against the extracted directory.
 The package includes both architecture diagrams and the two tracked sample
-bitmaps. Only `SPIRAL.BMP` and `JULIA.BMP` come from `apps/`. The complete
+bitmaps. The [archive list](../scripts/bundled-apps.json) pins the original
+eleven ZIPs in `apps/`. The packager checks the working files and their
+committed copies, including the four ZIPs in the offline desktop. The complete
 repository README and offline demo are in `web/source/pm-anywhere-source.zip`.
 
 The public directory is `release/site/`. Serve it over HTTP with the Wasm
@@ -57,13 +60,14 @@ before distribution.
 Only the explicitly listed site assets are copied. The script rejects
 unexpected files in the public directory. Never publish the working
 `web/` folder, a developer's entire `release/` folder, or a local compiler
-pack. Besides the pinned original VP distribution, exclude guest installers, trial software, disk images and
-extracted WarpSans data.
+pack. Keep the original program ZIPs intact, including their documentation
+and licenses. PMView and SysBench supply only their shortcut icons. Exclude
+their executables, downloaded installers, disk images and private fonts.
 
 The two web archives serve different launch methods. Use
 `pm-anywhere-web.zip` on a web server. To test `pm-anywhere-offline.zip`,
-extract it, disable networking, open `index.html` directly and select an
-LX program. Check that VP IDE is available and no private programs are listed. Reload
+extract it, disable networking, open `index.html` directly and switch
+between both images. Launch File Browser, Editor+, Mixomat and VP IDE. Reload
 the page and open `playground/index.html`. Run Afterglow,
 edit the source, compile and open VP2. The original VP ZIP stays
 unchanged. Include the VP and PMApp notices in `pascal/`.
@@ -71,10 +75,11 @@ unchanged. Include the VP and PMApp notices in `pascal/`.
 ### Repository demo
 
 After a clean web build run `python -B scripts/demo.py`. This generates
-[the standalone demo](../demo/playground/index.html) from an explicit
-asset list and an empty private guest manifest. It ignores installed
-application archives, compiler caches and personal fonts. Check the
-generated files with `node scripts/test-offline.cjs demo --pascal` in
+[the standalone desktop](../demo/index.html) from an explicit file list
+and the verified example archives. It ignores optional downloads, compiler
+caches and personal fonts. Check the generated files with
+`node scripts/test-offline.cjs demo --desktop` and
+`node scripts/test-offline.cjs demo --pascal` in
 a development environment with Playwright and Edge. Keep the generated
 folder together. Do not hand-edit its copies of the web sources.
 
@@ -99,11 +104,11 @@ Use a separate repository with a single root commit for the first public
 snapshot. Keep the original development history private. Verify that the
 snapshot and the reviewed source have the same Git tree, that the new
 repository starts with only `main` and that the commit uses a GitHub noreply
-address. Create the annotated `v1.0` tag on that commit with the same noreply
-address. Check both the commit and tag metadata before publishing either ref.
+address. Continue review with ordinary commits on `main`. After approval,
+create the annotated `v1.0` tag on the reviewed commit with the same noreply
+address. Check both the commit and tag metadata before publication.
 Build from the tagged commit so the packaged source and the revision in each
-native executable agree. Continue with ordinary commits on the public branch
-after the first release.
+native executable agree.
 
 Review `git ls-files`, the commit metadata, original source headers,
 screenshots, nested archives and the decoded offline payload. Run a local
@@ -114,11 +119,12 @@ Preserve the author credits and the original third-party notices.
 
 Upload only the seven archives in `SHA256SUMS` and the checksum file.
 The repository demo and GitHub Pages both use the public desktop. The
-screenshot showing extra applications illustrates a private installation.
+shortcut icons for PMView and SysBench identify on-demand downloads.
 
 ## Manual GitHub operations
 
-Publish the reviewed source and the `v1.0` tag from the separate repository.
+Publish the source and deploy Pages for review first. Publish the `v1.0`
+tag separately after the source and live desktop have been approved.
 The [release workflow](../.github/workflows/release.yml) runs only on manual
 dispatch. A branch run produces package artifacts for testing. A run on
 `v1.0` prepares **PM Anywhere 1.0** as a standard GitHub release with the

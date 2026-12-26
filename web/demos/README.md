@@ -1,21 +1,20 @@
-# Local browser demos
+# Browser desktop examples
 
-Run `scripts/get-apps.ps1 -More` and `scripts/build-web.ps1 -Demo` from the repository root. The generated demo files are excluded from Git.
+[Open the desktop](https://cbratschi.github.io/pm-anywhere/) or double-click [`demo/index.html`](../../demo/index.html) in an extracted checkout. Bitmap Viewer opens immediately. **Start** also offers File Browser, Editor+ and Mixomat. All four run unchanged from [the original ZIPs](../../apps/README.md). No download script, server or OS/2 installation is needed for the offline desktop.
 
-| File | Role |
-| --- | --- |
-| `index.json` | Enables the installed demos |
-| `bitmap-viewer/bitmap.zip` | Original archive containing BITMAP.EXE |
-| `bitmap-viewer/spiral.bmp`, `bitmap-viewer/julia.bmp` | Original images combined into GALLERY.BMP in the guest |
-| `file-browser/fbrowser.zip` | Original archive containing FBROWSER.EXE, SDK/FORMLET.PAS and SDK/FBCENTER/FBCDEF.PAS |
-| `file-browser/hello.xml`, `file-browser/notes.txt` | Two sample documents on the guest C drive |
+| Link | Executable | Prepared files |
+| --- | --- | --- |
+| [Bitmap Viewer](https://cbratschi.github.io/pm-anywhere/#bitmap-viewer) | `BITMAP.EXE` | `SPIRAL.BMP` and `JULIA.BMP`, also available as `GALLERY.BMP` |
+| [File Browser](https://cbratschi.github.io/pm-anywhere/#file-browser) | `FBROWSER.EXE` | `NOTES.TXT`, `HELLO.XML` and two Pascal sources from the SDK |
+| [Editor+](https://cbratschi.github.io/pm-anywhere/#editor) | `EDITOR.EXE` | A private copy of `NOTES.TXT` |
+| [Mixomat](https://cbratschi.github.io/pm-anywhere/#mixomat) | `MIXOMAT.EXE` | A virtual Sound Blaster at 220H |
 
-The optional `launcher/` directory contains the original Editor+ and Mixomat archives when present and the 32-pixel icons extracted from the available applications. The generated manifest controls which Start entries and shortcuts are shown.
+Each launch starts with a separate virtual drive. Use the system menu to import files or mount read-only folder snapshots. See the [guide](../../docs/guide.md) for the optional PMView and SysBench downloads. Their original 32-pixel [shortcut icons](../icons/) identify the two programs. Neither application is bundled.
 
-The default demo starts Bitmap Viewer. Use **File Browser** or append `#file-browser` to the URL to start File Browser. Each launch gets a new drive. The system menu supports local file imports and read-only folder snapshots for File Browser.
+## Rebuilding
 
-Building without `-Demo` disables the optional local guest applications and prevents the local launcher from serving their files. For a static deployment, use the public `pm-anywhere-web.zip` from the [release workflow](../../docs/release.md). The [packager](../../scripts/package.py) tracks required scripts and assets in `STATIC` and writes an empty demo manifest. For a browser without a server, extract `pm-anywhere-offline.zip` and open `index.html`.
+Run `scripts/build-web.ps1` from the repository root. [packweb](../../cmd/packweb/main.go) stages the original programs, sample files and launcher icons. The generated `index.json` lists the installed examples. Use `-Demo` only for a private build with a local SysBench archive. Run `python -B scripts/demo.py` to regenerate the tracked offline desktop from the public inputs.
 
-Keep the generated notices `vendor/pm-anywhere.txt`, `vendor/unicorn-gpl.txt`, `vendor/go-fonts.txt`, `vendor/go-license.txt` and `vendor/workplace-sans.txt`. Include the remaining third-party notices and make the [corresponding source](../../README.md#distribution-and-licenses) available alongside the web build. Workplace Sans is embedded in `pm.wasm`. Original WarpSans is supplied at runtime only by the local launcher when installed. Do not deploy the private font cache. Serve the Wasm files as `application/wasm`. The downloaded package and single-file CPU bundle are build inputs only.
+For a static deployment, follow the [release guide](../../docs/release.md). The [packager](../../scripts/package.py) builds from the explicitly listed files and verifies each ZIP against the [archive checksums](../../scripts/bundled-apps.json). Keep the notices, [corresponding source](../../README.md#distribution-and-licenses) and packaged Workplace Sans font. Serve Wasm files as `application/wasm`. Never publish the working web directory, private compiler kits or local WarpSans data.
 
-The tracked [Pascal samples](pascal/) are editable source files for the [offline playground](../../docs/pascal.md). The [standalone playground](../../demo/playground/index.html) includes the original VP distribution and MIT-licensed [PMApp core](../../internal/vp/pmapp/). Never publish the extracted VP toolchain.
+The [Pascal samples](pascal/) use the [original VP distribution](../pascal/vp21b279.zip) and [MIT-licensed PMApp core](../../internal/vp/pmapp/). The desktop fetches VP on first launch of the IDE. The [offline playground](../../docs/pascal.md) and desktop share the embedded archive in `demo/offline-data.js`.

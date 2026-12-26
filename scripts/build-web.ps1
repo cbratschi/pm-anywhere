@@ -1,5 +1,5 @@
 # Package the Go guest runtime and the x86 build of Unicorn.js as static assets.
-# -Demo stages the original applications and the example files.
+# The four prepared apps are always available. -Demo adds local SysBench files.
 
 param([switch]$Demo)
 

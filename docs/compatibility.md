@@ -2,6 +2,8 @@
 
 I started with [my own OS/2 programs](https://bratschi.net/) because I know their behavior well. This table also covers PMView, SysBench and Virtual Pascal. If an old favorite is missing, you can [assess its executable](assessment.md) and [contribute support](../CONTRIBUTING.md#bringing-your-own-program-to-pm-anywhere).
 
+**Start with the [prepared desktop](https://cbratschi.github.io/pm-anywhere/).** Bitmap Viewer, File Browser, Editor+ and Mixomat run directly from [my original archives](../apps/README.md). Virtual Pascal is included too. The desktop offers PMView Pro and SysBench separately. PM Anywhere implements a subset of the OS/2 APIs, so other programs may need additional work.
+
 The initial startup checks ran on Windows x64. Individual entries identify additional hosts and tested workflows. A startup test ends when an executable exits, faults or waits for a PM message. A visible title or a zero exit code alone says little about the rest of the program.
 
 | Executable | Verified behavior or first observed limitation |
@@ -56,4 +58,4 @@ go test -count=1 ./runtime -run 'TestGallery|TestFileBrowser|TestMount|TestEdito
 node .\scripts\test-web.cjs
 ```
 
-Use `-trace` before the program path for the OS/2 call sequence. Keep traces private if guest names or commands are sensitive. The optional `-More` switch verifies both Editor+ archives, Mixomat, DupeFinder and PMM2NS. The complete VP distribution ships unchanged. Extracted toolkits stay private.
+Use `-trace` before the program path for the OS/2 call sequence. Keep traces private if guest names or commands are sensitive. The optional `-More` switch verifies all eleven original ZIPs and restores missing files. The complete VP distribution ships unchanged. Extracted toolkits stay private.

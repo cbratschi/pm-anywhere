@@ -2,6 +2,7 @@
 package main
 
 import (
+    "context"
     "flag"
     "fmt"
     "os"
@@ -9,6 +10,7 @@ import (
     "runtime"
     "strings"
 
+    "pmanywhere/internal/catalog"
     "pmanywhere/internal/desktop"
     "pmanywhere/internal/diagnostic"
     "pmanywhere/internal/pmfont"
@@ -27,7 +29,7 @@ type options struct {
     headless, inspect, apis, trace  bool
     fileBrowser, stdin              bool
     audit                           *assessment
-    commands                        string
+    commands, example               string
 }
 
 // main pins Tk to the startup thread, handles a Windows launch request
@@ -41,6 +43,7 @@ func main() {
 
     var o options
 
+    flag.StringVar(&o.example, "example", "", "get and run a verified example (pmview or sysbench)")
     flag.StringVar(&o.member, "member", "", "EXE member in a ZIP with multiple programs")
     flag.StringVar(&o.guestArgs, "args", "", "command line passed to the OS/2 program")
     flag.StringVar(
@@ -154,11 +157,8 @@ func main() {
     }
 
     o.Theme = strings.ToLower(o.Theme)
-    o.path = flag.Arg(0)
 
-    if flag.NArg() > 1 {
-        o.imports = append(o.imports, flag.Args()[1:]...)
-    }
+    o.selectProgram(flag.Args())
 
     if *audit {
         o.audit = &assessment{
@@ -205,6 +205,48 @@ func main() {
     os.Exit(code)
 }
 
+// selectProgram treats all positional arguments as guest files when an
+// explicit example supplies the program. A normal run still uses the first
+// argument as the executable, even when its name matches a catalog key.
+func (o *options) selectProgram(args []string) {
+    if o.example != "" {
+        o.path = o.example
+    } else if len(args) > 0 {
+        o.path = args[0]
+        args = args[1:]
+    }
+
+    o.imports = append(o.imports, args...)
+}
+
+// readArchive reads a local program by default. An explicit example instead
+// supplies verified archive bytes and selects its original executable.
+// Lookup and verification failures stop the launch before guest creation.
+func (o *options) readArchive() ([]byte, error) {
+    if o.example == "" {
+        return program.ReadFile(o.path)
+    }
+
+    if o.member != "" {
+        return nil, fmt.Errorf("-example already selects the executable, omit -member")
+    }
+
+    var apps string
+
+    if exe, err := os.Executable(); err == nil {
+        apps = filepath.Join(program.DataRoot(exe), "apps")
+    }
+
+    if archive, err := catalog.Load(context.Background(), apps, o.example); err != nil {
+        return nil, err
+    } else {
+        o.path = archive.Name
+        o.member = archive.Member
+
+        return archive.Data, nil
+    }
+}
+
 // start prepares the private drive and any companion files before running the guest.
 // Console programs and inspection runs never enter the desktop event loop.
 func start(o options) (int, error) {
@@ -222,6 +264,10 @@ func start(o options) (int, error) {
 
     if o.audit != nil && (o.apis || o.inspect || o.export != "") {
         return 1, fmt.Errorf("-audit cannot be combined with -apis, -inspect or -export")
+    }
+
+    if o.example != "" && o.fileBrowser {
+        return 1, fmt.Errorf("-example cannot be combined with -file-browser")
     }
 
     var gallery []byte
@@ -271,9 +317,12 @@ func start(o options) (int, error) {
         }
     }
 
-    archive, err := program.ReadFile(o.path)
+    var (
+        archive []byte
+        err     error
+    )
 
-    if err != nil {
+    if archive, err = o.readArchive(); err != nil {
         return 1, err
     }
 
@@ -373,23 +422,7 @@ func start(o options) (int, error) {
     defer m.Close()
 
     if strings.EqualFold(filepath.Base(o.path), program.PMViewInstaller) {
-        tips, err := program.PMViewTips(archive)
-
-        if err != nil {
-            return 1, err
-        }
-
-        if _, err := m.Drive.Put("PMVIEW.TIP", tips); err != nil {
-            return 1, err
-        }
-
-        help, err := program.PMViewHelp(archive)
-
-        if err != nil {
-            return 1, err
-        }
-
-        if _, err := m.Drive.Put("PMVIEW.HLP", help); err != nil {
+        if err := program.PMViewFiles(m.Drive, archive); err != nil {
             return 1, err
         }
     }

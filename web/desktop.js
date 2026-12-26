@@ -12,13 +12,22 @@ const workspace = byId('workspace');
 const stylePicker = byId('stylePicker');
 const language = byId('language');
 const sessions = new Map();
+const downloads = createDownloads();
+// Only prepared, bundled examples can open from a shared URL. External
+// downloads always require a click on the desktop or in Start.
+const preparedLinks = new Map([
+    ['#bitmap-viewer', 'bitmapViewer'],
+    ['#file-browser', 'fileBrowser'],
+    ['#editor', 'editor'],
+    ['#mixomat', 'mixomat'],
+]);
 const catalog = {
     bitmapViewer: 'Bitmap Viewer',
     fileBrowser: 'File Browser',
     editor: 'Editor+',
     mixomat: 'Mixomat',
     pmview: 'PMView Pro',
-    sysbench: 'Sysbench',
+    sysbench: 'SysBench',
     vpIDE: 'Virtual Pascal',
 };
 /**
@@ -365,7 +374,12 @@ function taskButton(name, key) {
     const icon = document.createElement('img');
     const label = document.createElement('span');
 
-    icon.src = key === 'vpIDE' ? 'vp.svg' : key ? 'demos/launcher/' + key + '.png' : 'logo.svg';
+    if (downloads.optional(key)) {
+        icon.src = 'icons/' + key + '.png';
+    } else {
+        icon.src = key === 'vpIDE' ? 'vp.svg' : key ? 'demos/launcher/' + key + '.png' : 'logo.svg';
+    }
+
     icon.alt = '';
     label.textContent = name;
 
@@ -549,6 +563,8 @@ function updateDesktop() {
         node.textContent = local(node.dataset.en, node.dataset.de);
     }
 
+    downloads.refreshLabels();
+
     for (const task of sessions.values()) {
         preferences(task);
     }
@@ -586,6 +602,10 @@ function onSessionMessage(event) {
                 kit: task.kit,
                 start: task.start,
             });
+
+            if (downloads.optional(task.key)) {
+                task.kit = null;
+            }
 
             task.start = null;
             task.file = null;
@@ -799,8 +819,12 @@ async function init() {
 
     demos.pmview = response.headers.get('X-PM-View') === '1';
 
+    downloads.init(response, demos);
+
     for (const [key, name] of Object.entries(catalog)) {
-        if (!demos[key]) {
+        const optional = downloads.optional(key);
+
+        if (!demos[key] && !optional) {
             continue;
         }
 
@@ -812,7 +836,13 @@ async function init() {
             const button = taskButton(name, key);
 
             button.dataset.program = key;
-            button.onclick = () => launch(key);
+
+            if (optional) {
+                button.title = downloads.label(key);
+                button.onclick = () => downloads.open(key);
+            } else {
+                button.onclick = () => launch(key);
+            }
 
             byId(group).append(button);
         }
@@ -822,10 +852,10 @@ async function init() {
 
     await vpLauncher.init(response);
 
-    if (location.hash === '#file-browser' && demos.fileBrowser) {
-        launch('fileBrowser');
-    } else if (demos.bitmapViewer) {
-        launch('bitmapViewer');
+    const initial = preparedLinks.get(location.hash) || 'bitmapViewer';
+
+    if (demos[initial]) {
+        launch(initial);
     }
 }
 
