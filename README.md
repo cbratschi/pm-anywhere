@@ -4,9 +4,11 @@
 
 **Run original, unmodified OS/2 programs in your browser or on Windows, macOS and Linux.**
 
-| [![Launch desktop](docs/launch-desktop.svg)](https://cbratschi.github.io/pm-anywhere/) | [![Open Pascal Playground](docs/launch-playground.svg)](https://cbratschi.github.io/pm-anywhere/playground/) |
-| --- | --- |
-| **Start here.** Bitmap Viewer opens with two images. Use **Start** to run other OS/2 programs side by side. | **Try programming.** Drag the sun in Afterglow, edit the Pascal source and click **Run**. The original OS/2 compiler runs in your browser. |
+[![Launch desktop](docs/launch-desktop.svg)](https://cbratschi.github.io/pm-anywhere/) &ensp; [![Open Pascal Playground](docs/launch-playground.svg)](https://cbratschi.github.io/pm-anywhere/playground/)
+
+**Desktop** — Start here. Bitmap Viewer opens with two fractals. Use **Start** to open File Browser alongside it.
+
+**Pascal Playground** — Drag the sun in Afterglow, edit the source and click **Run**. The original Virtual Pascal compiler builds its libraries in your browser on first use. This can take a few minutes.
 
 Both run in your browser without installing anything. [Download the offline copy](https://github.com/cbratschi/pm-anywhere/archive/refs/heads/main.zip) · [See what works](docs/compatibility.md)
 
