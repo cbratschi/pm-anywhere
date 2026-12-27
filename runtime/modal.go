@@ -323,6 +323,10 @@ func (m *Machine) processFrame(hwnd int, modeless bool) int {
 
     result := m.dialogLoop(hwnd, d)
 
+    //a dismissed preview may still have a worker committing the document
+    //only the live dialog can accept input before that worker returns
+    m.pump.work = noFrameWork
+
     m.modal, m.clientHWND, m.focus = modal, owner, focus
     m.Menu, m.Buttons, m.Drawing = menu, buttons, snapshot.Drawing
     m.bandSurface, m.bandTarget = nil, snapshot.bandTarget

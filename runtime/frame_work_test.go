@@ -85,3 +85,31 @@ func TestFrameWorkerBudget(t *testing.T) {
         t.Fatal("a stale worker wake entered the guest")
     }
 }
+
+// TestFrameWorkerDismissal simulates closing a preview while the worker still
+// owns the final bitmap. An immediate Undo must wait for that worker.
+func TestFrameWorkerDismissal(t *testing.T) {
+    m := &Machine{
+        Presentation: newPresentation(),
+        workers:      []worker{{}},
+        sliceEnd:     time.Now().Add(-hostSlice),
+        pump:         framePump{work: activeFrame},
+    }
+    frame := m.next()
+    m.yieldUI = func(error) bool {
+        if !m.BackgroundReady() {
+            t.Fatal("the open dialog should remain interactive")
+        }
+
+        m.pump.work = activeFrame
+        m.modal.done = true
+
+        return true
+    }
+
+    m.processFrame(frame, true)
+
+    if m.pump.work != noFrameWork || m.frameTurnDone() || len(m.workers) == 0 {
+        t.Fatal("the dismissed dialog allowed input during the pending commit")
+    }
+}

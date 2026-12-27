@@ -433,8 +433,8 @@ async function exerciseWindow({ app, steps, extended, second }) {
 
             await measure('solarize', label('OK'), restored);
 
-            if (guest.modal) {
-                throw Error('Solarize did not close');
+            if (guest.modal || guest.background) {
+                throw Error('Solarize returned the owner before the filter finished');
             }
 
             compare(before, 'different');

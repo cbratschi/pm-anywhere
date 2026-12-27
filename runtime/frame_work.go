@@ -84,9 +84,7 @@ func (m *Machine) discoverFrame() {
     hwnd := m.secondaryFrame()
 
     if hwnd == nullHandle {
-        if m.pump.work == startingFrame {
-            m.pump.work = noFrameWork
-        }
+        m.pump.work = noFrameWork
 
         return
     }
@@ -116,8 +114,8 @@ func (m *Machine) runFrameWorker() {
     m.runWorker()
 }
 
-// frameTurnDone lets a dialog or its restored owner handle input at the next
-// message wait. Never expose a worker context or an unfinished notification.
+// frameTurnDone lets the open dialog handle input at its next message wait.
+// Never expose a worker context or an unfinished notification to the host.
 func (m *Machine) frameTurnDone() bool {
     return m.pump.work == activeFrame && len(m.workers) > 0 &&
         len(m.queue) == 0 && time.Now().After(m.sliceEnd)

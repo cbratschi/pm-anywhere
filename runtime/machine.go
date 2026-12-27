@@ -600,13 +600,8 @@ func (m *Machine) runSlice() (err error) {
             break
         }
 
+        //return to WinGetMsg before offering the host another input turn
         m.runFrameWorker()
-
-        if m.frameTurnDone() {
-            m.pump.work = waitingFrame
-
-            return nil
-        }
     }
 
     if !m.stopped && m.toolUntil.IsZero() {
