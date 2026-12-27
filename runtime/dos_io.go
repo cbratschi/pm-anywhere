@@ -1,0 +1,283 @@
+package pm
+
+import (
+    "strings"
+    "time"
+)
+
+// dosClose releases a stream, disc or file, notifying the session when an output file
+// is ready.
+func (m *Machine) dosClose(p params) int {
+    handle := p[0]
+
+    if stream := m.pipes[handle]; stream != nil {
+        delete(m.pipes, handle)
+
+        return rcOK
+    }
+
+    if m.opticalHandle(handle) {
+        return m.closeOptical(handle)
+    }
+
+    drive := m.Drive
+    f := drive.handles[handle]
+
+    if f == nil {
+        return rcInvalidHandle
+    }
+
+    buf := drive.files[f.key]
+
+    delete(drive.handles, handle)
+
+    if drive.OutputClosed != nil && f.mode != openAccessReadOnly && len(buf) != 0 {
+        drive.OutputClosed(f.key)
+    }
+
+    return rcOK
+}
+
+// dosSetFilePtr validates a signed displacement and reports the resulting absolute
+// file offset.
+func (m *Machine) dosSetFilePtr(p params) int {
+    handle := p[0]
+
+    if m.pipes[handle] != nil {
+        return rcInvalidHandle
+    }
+
+    if m.opticalHandle(handle) {
+        return m.seekOptical(p)
+    }
+
+    drive := m.Drive
+    f := drive.handles[handle]
+
+    if f == nil {
+        return rcInvalidHandle
+    }
+
+    buf := drive.files[f.key]
+
+    offset, origin := int(int32(p[1])), p[2]
+
+    if origin > seekFromEnd {
+        return rcInvalidParameter
+    }
+
+    pos := [...]int{0, f.pos, len(buf)}[origin] + offset
+
+    if pos < 0 || pos > max(maxFile, drive.scratch) {
+        return rcInvalidParameter
+    }
+
+    f.pos = pos
+
+    m.words(p[3], pos)
+
+    return rcOK
+}
+
+// dosRead consumes a stream or reads up to the available bytes in a guest file or
+// disc.
+func (m *Machine) dosRead(p params) int {
+    handle := p[0]
+
+    if stream := m.pipes[handle]; stream != nil {
+        count := m.copyPipeData(stream, p)
+        stream.data = stream.data[count:]
+
+        return rcOK
+    }
+
+    if m.opticalHandle(handle) {
+        return m.readOptical(p)
+    }
+
+    drive := m.Drive
+    f := drive.handles[handle]
+
+    if f == nil {
+        return rcInvalidHandle
+    }
+
+    buf := drive.files[f.key]
+
+    if f.mode == openAccessWriteOnly {
+        return rcAccessDenied
+    }
+
+    n := min(p[2], max(0, len(buf) - f.pos))
+
+    if n > 0 {
+        m.write(p[1], buf[f.pos:f.pos + n])
+
+        if m.readAllowance > 0 {
+            m.useAllowance(time.Now(), &m.readAllowance)
+        }
+    }
+
+    f.pos += n
+
+    m.words(p[3], n)
+
+    return rcOK
+}
+
+// dosWrite writes bytes to an open guest stream or file, extending the deadline only
+// for growing output.
+func (m *Machine) dosWrite(p params) int {
+    handle := p[0]
+
+    if stream := m.pipes[handle]; stream != nil {
+        return m.writePipe(stream, p)
+    }
+
+    if m.opticalHandle(handle) {
+        return m.rejectOpticalWrite(handle)
+    }
+
+    buffer, count, actual := p[1], p[2], p[3]
+
+    if handle == stdoutHandle || handle == stderrHandle {
+        m.output(m.read(buffer, count))
+        m.words(actual, count)
+
+        return rcOK
+    }
+
+    drive := m.Drive
+    f := drive.handles[handle]
+
+    if f == nil {
+        return rcInvalidHandle
+    }
+
+    if f.mode == openAccessReadOnly {
+        return rcAccessDenied
+    }
+
+    if count < 0 || count > maxFile || count > max(maxFile, drive.scratch) - f.pos {
+        return rcDiskFull
+    }
+
+    previous := len(drive.files[f.key])
+    data, code := drive.resizedFile(f, max(previous, f.pos + count))
+
+    if code != rcOK {
+        return code
+    }
+
+    if count > 0 {
+        uc(memRead(m.handle, uint64(buffer), &data[f.pos], uintptr(count)))
+    }
+
+    f.pos += count
+
+    m.words(actual, count)
+
+    if len(data) > previous && count > 0 && m.outputWait > 0 {
+        m.extendOutputDeadline(time.Now())
+    }
+
+    drive.files[f.key] = data
+
+    return rcOK
+}
+
+// dosSetFileSize grows or truncates an open regular file within the virtual drive
+// quota.
+func (m *Machine) dosSetFileSize(p params) int {
+    handle := p[0]
+
+    if m.pipes[handle] != nil {
+        return rcInvalidHandle
+    }
+
+    if m.opticalHandle(handle) {
+        return m.rejectOpticalWrite(handle)
+    }
+
+    drive := m.Drive
+    f := drive.handles[handle]
+
+    if f == nil {
+        return rcInvalidHandle
+    }
+
+    if f.mode == openAccessReadOnly {
+        return rcAccessDenied
+    }
+
+    data, code := drive.resizedFile(f, p[1])
+
+    if code != rcOK {
+        return code
+    }
+
+    drive.files[f.key] = data
+
+    return rcOK
+}
+
+// dosOpen opens a virtual device, named pipe or regular file and writes the handle
+// and open action.
+func (m *Machine) dosOpen(p params) int {
+    name := m.text(p[0])
+
+    if handle := m.openDevice(name, p[6]); handle != nullHandle {
+        m.words(p[1], handle)
+        m.words(p[2], fileExisted)
+
+        return rcOK
+    }
+
+    if strings.HasPrefix(strings.ToUpper(name), "\\PIPE\\") {
+        return m.openNamedPipe(name, p, false)
+    }
+
+    return m.openRegularFile(name, p)
+}
+
+// dosOpenL validates the 64-bit size before passing a bounded request to DosOpen.
+func (m *Machine) dosOpenL(p params) int {
+    //the sandbox cannot allocate files beyond its per-file quota
+    if p[4] != 0 || p[3] > max(maxFile, m.Drive.scratch) {
+        return rcDiskFull
+    }
+
+    //discard the checked high size word and retain the four trailing arguments
+    return m.dosOpen(params{p[0], p[1], p[2], p[3], p[5], p[6], p[7], p[8]})
+}
+
+// dosSetFilePtrL accepts sign-extended offsets and clears the upper result word on
+// success.
+func (m *Machine) dosSetFilePtrL(p params) int {
+    //the high word must be a sign extension in the bounded drive
+    if int32(p[2]) != int32(p[1]) >> (dwordBits - 1) || p[4] == nullPointer {
+        return rcInvalidParameter
+    }
+
+    rc := m.dosSetFilePtr(params{p[0], p[1], p[3], p[4]})
+
+    if rc == rcOK {
+        m.words(p[4] + dwordBytes, 0)
+    }
+
+    return rc
+}
+
+// dosSetFileSizeL rejects lengths that cannot fit the private drive.
+func (m *Machine) dosSetFileSizeL(p params) int {
+    if p[2] != 0 {
+        return rcDiskFull
+    }
+
+    return m.dosSetFileSize(params{p[0], p[1]})
+}
+
+// dosSetFileLocksL applies guest byte-range locks to the selected file.
+func (m *Machine) dosSetFileLocksL(p params) int {
+    return m.setFileLocks(p)
+}
