@@ -165,3 +165,64 @@ const (
     rexxSlots       = 256 // Bound registrations in a single guest.
     rexxExportBytes = 255 // LX length-prefixed export.
 )
+
+// rexxRegisterFunctionDll registers a validated external function name inside the
+// guest.
+func (m *Machine) rexxRegisterFunctionDll(p params) int {
+    name := strings.ToUpper(m.text(p[0]))
+
+    if name == "" || len(name) > rexxNameBytes {
+        return rexxBadName
+    }
+
+    functions := m.services.rexx
+    _, exists := functions[name]
+
+    if exists {
+        return rexxDuplicate
+    }
+
+    if len(functions) >= rexxSlots {
+        return rexxFull
+    }
+
+    module, export := m.text(p[1]), m.text(p[2])
+
+    if module == "" || len(module) > guestPathBytes {
+        return rexxBadModule
+    }
+
+    if export == "" || len(export) > rexxExportBytes {
+        return rexxBadExport
+    }
+
+    if functions == nil {
+        functions = make(map[string]rexxEntry)
+        m.services.rexx = functions
+    }
+
+    functions[name] = rexxEntry{module: module, export: export}
+
+    return rcOK
+}
+
+// rexxDeregisterFunction removes a private function or reports a missing
+// registration.
+func (m *Machine) rexxDeregisterFunction(p params) int {
+    name := strings.ToUpper(m.text(p[0]))
+
+    if name == "" || len(name) > rexxNameBytes {
+        return rexxBadName
+    }
+
+    functions := m.services.rexx
+    _, exists := functions[name]
+
+    if !exists {
+        return rexxMissing
+    }
+
+    delete(functions, name)
+
+    return rcOK
+}

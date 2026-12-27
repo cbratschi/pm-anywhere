@@ -120,6 +120,113 @@ func (m *Machine) unicodeAPI(api string, p params) int {
 // guest string keeps an unterminated read from consuming the whole heap.
 const maxWideUnits = 1 << 20
 
+// uniStrlen counts guest code units before a NUL or the scan limit.
+func (m *Machine) uniStrlen(p params) int {
+    return len(m.wideString(p[0], maxWideUnits))
+}
+
+// uniStrncmp compares at most the supplied number of 16-bit guest code units.
+func (m *Machine) uniStrncmp(p params) int {
+    left := m.wideString(p[0], p[2])
+    right := m.wideString(p[1], p[2])
+
+    for i := range min(len(left), len(right)) {
+        if left[i] != right[i] {
+            return int(left[i]) - int(right[i])
+        }
+    }
+
+    return len(left) - len(right)
+}
+
+// uniQueryCharType returns the guest character type record for the low word.
+func (m *Machine) uniQueryCharType(p params) int {
+    return m.characterType(rune(p[0] & wordMask))
+}
+
+// uniTransLower converts the supplied code unit to lowercase using the virtual
+// Unicode table.
+func (m *Machine) uniTransLower(p params) int {
+    return int(unicode.ToLower(rune(p[1] & wordMask)))
+}
+
+// uniTransUpper converts the supplied code unit to uppercase using the virtual
+// Unicode table.
+func (m *Machine) uniTransUpper(p params) int {
+    return int(unicode.ToUpper(rune(p[1] & wordMask)))
+}
+
+// uniTolower converts the low word of the first argument to lowercase.
+func (m *Machine) uniTolower(p params) int {
+    return int(unicode.ToLower(rune(p[0] & wordMask)))
+}
+
+// uniToupper converts the low word of the first argument to uppercase.
+func (m *Machine) uniToupper(p params) int {
+    return int(unicode.ToUpper(rune(p[0] & wordMask)))
+}
+
+// uniQueryXdigit reports whether the code unit is a hexadecimal digit.
+func (m *Machine) uniQueryXdigit(p params) int {
+    return guestBool(unicode.Is(unicode.Hex_Digit, rune(p[1] & wordMask)))
+}
+
+// uniQuerySpace recognizes Unicode whitespace.
+func (m *Machine) uniQuerySpace(p params) int {
+    return guestBool(unicode.IsSpace(rune(p[1] & wordMask)))
+}
+
+// uniQueryPrint reports whether the character is printable.
+func (m *Machine) uniQueryPrint(p params) int {
+    return guestBool(unicode.IsPrint(rune(p[1] & wordMask)))
+}
+
+// uniQueryGraph recognizes graphic characters other than spaces.
+func (m *Machine) uniQueryGraph(p params) int {
+    ch := rune(p[1] & wordMask)
+
+    return guestBool(unicode.IsGraphic(ch) && !unicode.IsSpace(ch))
+}
+
+// uniQueryCntrl recognizes Unicode control characters.
+func (m *Machine) uniQueryCntrl(p params) int {
+    return guestBool(unicode.IsControl(rune(p[1] & wordMask)))
+}
+
+// uniQueryAlpha recognizes Unicode letters.
+func (m *Machine) uniQueryAlpha(p params) int {
+    return guestBool(unicode.IsLetter(rune(p[1] & wordMask)))
+}
+
+// uniQueryUpper recognizes uppercase letters.
+func (m *Machine) uniQueryUpper(p params) int {
+    return guestBool(unicode.IsUpper(rune(p[1] & wordMask)))
+}
+
+// uniQueryPunct recognizes punctuation and symbols.
+func (m *Machine) uniQueryPunct(p params) int {
+    ch := rune(p[1] & wordMask)
+
+    return guestBool(unicode.IsPunct(ch) || unicode.IsSymbol(ch))
+}
+
+// uniQueryLower recognizes lowercase letters.
+func (m *Machine) uniQueryLower(p params) int {
+    return guestBool(unicode.IsLower(rune(p[1] & wordMask)))
+}
+
+// uniQueryDigit recognizes Unicode decimal digits.
+func (m *Machine) uniQueryDigit(p params) int {
+    return guestBool(unicode.IsDigit(rune(p[1] & wordMask)))
+}
+
+// uniQueryAlnum recognizes letters and decimal digits.
+func (m *Machine) uniQueryAlnum(p params) int {
+    ch := rune(p[1] & wordMask)
+
+    return guestBool(unicode.IsLetter(ch) || unicode.IsDigit(ch))
+}
+
 // wideString reads an optionally terminated guest string up to limit units.
 // Stop on the first zero without probing an unmapped page past the terminator.
 func (m *Machine) wideString(address, limit int) []uint16 {
@@ -231,6 +338,104 @@ func (m *Machine) converterAPI(api string, p params) int {
         default:
             return m.convertString(table, p, api == "UniUconvFromUcs")
     }
+}
+
+// uniMapCpToUcsCp maps a supported OEM code page or the default to its terminated
+// Unicode converter name.
+func (m *Machine) uniMapCpToUcsCp(p params) int {
+    const defaultPage = 0 // Select the current process encoding.
+
+    cp := p[0]
+
+    if cp == defaultPage {
+        cp = guestCodePage
+    }
+
+    name := singleBytePages[cp]
+
+    if name == nil {
+        return ulsNoMatch
+    }
+
+    value := wideBytes(converterName(cp))
+
+    if len(value) > p[2] {
+        return ulsBufferFull
+    }
+
+    m.write(p[1], value)
+
+    return rcOK
+}
+
+// uniCreateUconvObject returns an immutable SBCS converter handle equal to its OS/2
+// code page number.
+func (m *Machine) uniCreateUconvObject(p params) int {
+    const maxName = 128 // Maximum converter name in UCS-2 units.
+
+    name := strings.ToUpper(string(utf16.Decode(m.wideString(p[0], maxName))))
+    name, _, _ = strings.Cut(name, "@")
+
+    if name == "" {
+        name = converterName(guestCodePage)
+    }
+
+    for cp := range singleBytePages {
+        if name == converterName(cp) {
+            m.words(p[1], cp)
+
+            return rcOK
+        }
+    }
+
+    return ulsNoMatch
+}
+
+// uniFreeUconvObject validates a shared converter handle without freeing the
+// immutable table.
+func (m *Machine) uniFreeUconvObject(p params) int {
+    table := singleBytePages[p[0]]
+
+    if table == nil {
+        return ulsBadObject
+    }
+
+    return rcOK
+}
+
+// uniQueryUconvObject copies the attributes of a valid single-byte converter.
+func (m *Machine) uniQueryUconvObject(p params) int {
+    table := singleBytePages[p[0]]
+
+    if table == nil {
+        return ulsBadObject
+    }
+
+    return m.queryConverter(p)
+}
+
+// uniUconvToUcs expands guest bytes into 16-bit units and updates the caller's
+// cursors.
+func (m *Machine) uniUconvToUcs(p params) int {
+    table := singleBytePages[p[0]]
+
+    if table == nil {
+        return ulsBadObject
+    }
+
+    return m.convertString(table, p, false)
+}
+
+// uniUconvFromUcs converts 16-bit units to guest bytes and updates the caller's
+// cursors.
+func (m *Machine) uniUconvFromUcs(p params) int {
+    table := singleBytePages[p[0]]
+
+    if table == nil {
+        return ulsBadObject
+    }
+
+    return m.convertString(table, p, true)
 }
 
 // converterName returns the canonical OS/2 name of a supported table.

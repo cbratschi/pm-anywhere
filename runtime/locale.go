@@ -208,6 +208,105 @@ func (m *Machine) localeAPI(api string, p params) int {
     }
 }
 
+// uniMapCtryToLocale writes a terminated locale name for the given country code.
+func (m *Machine) uniMapCtryToLocale(p params) int {
+    name := countryLocales[p[0]]
+
+    if name == "" {
+        return ulsNoMatch
+    }
+
+    data := wideBytes(name)
+
+    if p[2] < len(data) / wordBytes {
+        return ulsBufferFull
+    }
+
+    m.write(p[1], data)
+
+    return rcOK
+}
+
+// uniCreateLocaleObject creates an isolated locale from the selected guest
+// representation.
+func (m *Machine) uniCreateLocaleObject(p params) int {
+    return m.createLocale(p)
+}
+
+// uniFreeLocaleObject releases one locale handle and rejects unknown objects.
+func (m *Machine) uniFreeLocaleObject(p params) int {
+    if m.nls.locales[p[0]] == nil {
+        return ulsBadHandle
+    }
+
+    delete(m.nls.locales, p[0])
+
+    return rcOK
+}
+
+// uniFreeLocaleInfo releases only a packed UniLconv previously returned by the guest
+// locale service.
+func (m *Machine) uniFreeLocaleInfo(p params) int {
+    return m.freeLocaleBuffer(p[0], true)
+}
+
+// uniFreeMem releases an allocated locale string and rejects convention records.
+func (m *Machine) uniFreeMem(p params) int {
+    return m.freeLocaleBuffer(p[0], false)
+}
+
+// freeLocaleBuffer checks the kind of a locale allocation before freeing its pages.
+func (m *Machine) freeLocaleBuffer(address int, conventions bool) int {
+    info, present := m.nls.blocks[address]
+
+    if !present || info != conventions {
+        return ulsInvalid
+    }
+
+    return m.freePages(address)
+}
+
+// localeFor returns an explicit locale or the guest default for a null locale handle.
+func (m *Machine) localeFor(handle int) *guestLocale {
+    if handle != nullHandle {
+        return m.nls.locales[handle]
+    }
+
+    if m.nls.fallback == nil {
+        m.nls.fallback = makeGuestLocale("")
+    }
+
+    return m.nls.fallback
+}
+
+// uniQueryLocaleItem returns a single locale string in a guest-owned allocation.
+func (m *Machine) uniQueryLocaleItem(p params) int {
+    locale := m.localeFor(p[0])
+
+    if locale == nil {
+        return ulsBadHandle
+    }
+
+    value, found := locale.item(p[1])
+
+    if !found {
+        return ulsInvalid
+    }
+
+    return m.localeBuffer(p[2], wideBytes(value), false)
+}
+
+// uniQueryLocaleInfo packs numeric and monetary conventions into a guest UniLconv.
+func (m *Machine) uniQueryLocaleInfo(p params) int {
+    locale := m.localeFor(p[0])
+
+    if locale == nil {
+        return ulsBadHandle
+    }
+
+    return m.localeBuffer(p[1], locale.conventions(), true)
+}
+
 // localeBuffer transfers a variable-length result to the caller. A UniLconv
 // uses guest pointers into the same allocation as its header.
 func (m *Machine) localeBuffer(out int, data []byte, info bool) int {
