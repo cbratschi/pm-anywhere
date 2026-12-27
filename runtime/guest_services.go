@@ -115,56 +115,6 @@ type rexxEntry struct {
     export string
 }
 
-// rexxFunction manages the private function table using the REXX SAA
-// duplicate, missing and invalid-registration return codes.
-func (m *Machine) rexxFunction(api string, p params) int {
-    name := strings.ToUpper(m.text(p[0]))
-
-    if name == "" || len(name) > 250 {
-        return 70
-    }
-
-    functions := m.services.rexx
-    _, exists := functions[name]
-
-    if api == "RexxDeregisterFunction" {
-        if !exists {
-            return 30
-        }
-
-        delete(functions, name)
-
-        return 0
-    }
-
-    if exists {
-        return 10
-    }
-
-    if len(functions) >= 256 {
-        return 20
-    }
-
-    module, export := m.text(p[1]), m.text(p[2])
-
-    if module == "" || len(module) > 260 {
-        return 40
-    }
-
-    if export == "" || len(export) > 255 {
-        return 50
-    }
-
-    if functions == nil {
-        functions = make(map[string]rexxEntry)
-        m.services.rexx = functions
-    }
-
-    functions[name] = rexxEntry{module: module, export: export}
-
-    return 0
-}
-
 // rexxDuplicate and related SAA registration codes describe the private
 // function table. DLL names are guest strings, never host search targets.
 const (

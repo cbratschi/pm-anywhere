@@ -5,7 +5,6 @@ import (
     "path"
     "sort"
     "strings"
-    "time"
 )
 
 // Drive is a writable, in-memory C: and optional read-only snapshots. Paths never
@@ -372,117 +371,6 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
     d.handles[h] = &file{key: k, mode: mode & fileAccessBits}
 
     return 0, h, action
-}
-
-// fileAPI translates OS/2 handle operations into bounded byte-slice operations.
-// Only handles 1 and 2 redirect writes to the guest console buffer.
-func (m *Machine) fileAPI(api string, handle, buffer, count, actual int) int {
-    if api == "DosWrite" && (handle == 1 || handle == 2) {
-        m.output(m.read(buffer, count))
-        m.words(actual, count)
-
-        return 0
-    }
-
-    drive := m.Drive
-    f := drive.handles[handle]
-
-    if f == nil {
-        return rcInvalidHandle
-    }
-
-    buf := drive.files[f.key]
-
-    switch api {
-        case "DosClose":
-            delete(drive.handles, handle)
-
-            if drive.OutputClosed != nil && f.mode != openAccessReadOnly && len(buf) != 0 {
-                drive.OutputClosed(f.key)
-            }
-
-        case "DosSetFilePtr":
-            offset, origin := int(int32(buffer)), count
-
-            if origin > 2 {
-                return rcInvalidParameter
-            }
-
-            pos := [3]int{0, f.pos, len(buf)}[origin] + offset
-
-            if pos < 0 || pos > max(maxFile, drive.scratch) {
-                return rcInvalidParameter
-            }
-
-            f.pos = pos
-
-            m.words(actual, pos)
-
-        case "DosRead":
-            if f.mode == openAccessWriteOnly {
-                return rcAccessDenied
-            }
-
-            n := min(count, max(0, len(buf) - f.pos))
-
-            if n > 0 {
-                m.write(buffer, buf[f.pos:f.pos + n])
-
-                if m.readAllowance > 0 {
-                    m.useAllowance(time.Now(), &m.readAllowance)
-                }
-            }
-
-            f.pos += n
-
-            m.words(actual, n)
-
-        case "DosWrite", "DosSetFileSize":
-            if f.mode == openAccessReadOnly {
-                return rcAccessDenied
-            }
-
-            size := buffer
-
-            if api == "DosWrite" {
-                if count < 0 || count > maxFile || count > max(maxFile, drive.scratch) - f.pos {
-                    return rcDiskFull
-                }
-
-                size = max(len(buf), f.pos + count)
-            }
-
-            if !drive.fits(f.key, size) {
-                return rcDiskFull
-            }
-
-            growing := size > len(buf)
-
-            if growing {
-                buf = append(buf, make([]byte, size - len(buf))...)
-            } else if size < len(buf) / 2 {
-                //a truncated file must release its previous allocation against the drive quota
-                buf = append([]byte(nil), buf[:size]...)
-            }
-
-            if api == "DosWrite" {
-                if count > 0 {
-                    uc(memRead(m.handle, uint64(buffer), &buf[f.pos], uintptr(count)))
-                }
-
-                f.pos += count
-
-                m.words(actual, count)
-
-                if growing && count > 0 && m.outputWait > 0 {
-                    m.extendOutputDeadline(time.Now())
-                }
-            }
-
-            drive.files[f.key] = buf[:size]
-    }
-
-    return 0
 }
 
 // resizedFile returns a buffer of the requested length without modifying

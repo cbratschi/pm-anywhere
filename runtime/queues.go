@@ -232,57 +232,6 @@ func (m *Machine) readRequest(q *dosQueue, peek bool, p params) int {
     return 0
 }
 
-// queueAPI dispatches QUECALLS requests against the caller's private
-// queue handles. Closing the owner's last handle invalidates open writers.
-func (m *Machine) queueAPI(api string, p params) int {
-    if api == "DosCreateQueue" || api == "DosOpenQueue" {
-        return m.openQueue(api == "DosCreateQueue", p)
-    }
-
-    q := m.queues[p[0]]
-
-    if q == nil || q.owner == nil {
-        return rcQueueInvalidHandle
-    }
-
-    switch api {
-        case "DosCloseQueue":
-            delete(m.queues, p[0])
-
-            if q.owner == m {
-                for _, other := range m.queues {
-                    if other == q {
-                        return 0
-                    }
-                }
-
-                q.owner = nil
-                q.entries = nil
-            }
-
-        case "DosWriteQueue":
-            return q.writeRequest(m.word(pib), p)
-
-        case "DosQueryQueue":
-            m.words(p[1], len(q.entries))
-
-        case "DosPurgeQueue", "DosReadQueue", "DosPeekQueue":
-            if q.owner != m {
-                return rcQueueNotOwned
-            }
-
-            if api == "DosPurgeQueue" {
-                q.entries = nil
-
-                return 0
-            }
-
-            return m.readRequest(q, api == "DosPeekQueue", p)
-    }
-
-    return 0
-}
-
 // dosCreateQueue creates a named queue owned by the calling process.
 func (m *Machine) dosCreateQueue(p params) int {
     return m.openQueue(true, p)
