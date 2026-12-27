@@ -4,10 +4,12 @@
  * Shows compiler setup on the desktop task button without changing VP2's screen.
  * @param {string} name Last completed unit reported by VPC.
  * @param {number} count Number of units built in this session.
- * @param {number} seconds Elapsed time since the first unit completed.
+ * @param {number} seconds Elapsed time since the synchronous compiler call.
  */
 function showIDEProgress(name, count, seconds) {
-    notifyDesktop('title', { title: 'VP · ' + seconds + ' s · ' + count + ' · ' + name });
+    const stage = name ? count + ' · ' + name : local('Compiling', 'Kompilieren');
+
+    notifyDesktop('title', { title: 'VP · ' + seconds + ' s · ' + stage, compiling: true });
 }
 
 // One VP2 process lives in the compiler worker for the lifetime of this frame.
@@ -28,7 +30,8 @@ class VPWindow {
                 event.message ||
                     local('Compiler worker failed', 'Compiler konnte nicht gestartet werden'),
             );
-        this.pending = 0;
+        this.pending = false;
+        this.queue = [];
         this.ready = false;
         this.build = new VPBuildProgress(showIDEProgress);
 
@@ -37,6 +40,7 @@ class VPWindow {
 
     /**
      * Starts VP with the selected toolkit and example source.
+     * @param {Uint8Array} pack Original distribution or a cached compiler kit.
      */
     async start(pack) {
         const source = new TextDecoder().decode(await asset('demos/pascal/COAST.PAS'));
@@ -99,11 +103,17 @@ class VPWindow {
 
     /**
      * Reports an IDE worker failure to the session.
+     * @param {string} reason Worker diagnostic or failed startup message.
      */
     fail(reason) {
         this.build.stop();
         this.worker.terminate();
-        notifyDesktop('error', { message: 'VP2.EXE · ' + reason });
+
+        const retry = this.ready
+            ? ''
+            : local('\nChoose VP IDE to retry.', '\nZum Wiederholen VP IDE wählen.');
+
+        notifyDesktop('error', { message: 'VP2.EXE · ' + reason + retry });
     }
 
     /**
@@ -123,18 +133,31 @@ class VPWindow {
     }
 
     /**
-     * Queues terminal input for the running worker.
+     * Sends one input at a time. A synchronous compiler call can then discard
+     * queued keystrokes before they reach the next dialog or the source file.
+     * @param {object} input Keyboard or mouse message for the guest.
      */
     submit(input) {
-        if (input && this.ready && this.pending < vioQueueLimit) {
-            this.pending++;
-
-            this.worker.postMessage(input);
+        if (!input || !this.ready || this.build.active) {
+            return;
         }
+
+        if (this.pending) {
+            if (this.queue.length < vioQueueLimit) {
+                this.queue.push(input);
+            }
+
+            return;
+        }
+
+        this.pending = true;
+
+        this.worker.postMessage(input);
     }
 
     /**
      * Applies a worker response to the terminal and command state.
+     * @param {object|string} data Worker event, guest view or error message.
      */
     receive(data) {
         if (data.unit) {
@@ -143,8 +166,19 @@ class VPWindow {
             return;
         }
 
-        if (!data.progress && this.build.stop()) {
-            notifyDesktop('title', { title: guest.title });
+        if (data.progress) {
+            this.queue.length = 0;
+
+            paintVIO(this.screen, data.runs);
+            this.screen.setAttribute('aria-busy', 'true');
+            this.build.update();
+
+            return;
+        }
+
+        if (this.build.stop()) {
+            this.screen.removeAttribute('aria-busy');
+            notifyDesktop('title', { title: guest.title, compiling: false });
         }
 
         if (typeof data === 'string' || data.log) {
@@ -182,10 +216,6 @@ class VPWindow {
 
         paintVIO(this.screen, data.runs);
 
-        if (data.progress) {
-            return;
-        }
-
         if (data.kit) {
             notifyDesktop('ideKit', { kit: data.kit });
         }
@@ -201,7 +231,11 @@ class VPWindow {
             notifyDesktop('ideReady');
             this.focus();
         } else {
-            this.pending--;
+            this.pending = false;
+
+            if (this.queue.length) {
+                this.submit(this.queue.shift());
+            }
         }
     }
 
@@ -225,12 +259,12 @@ class VPWindow {
         return [
             {
                 label: local('~Run EXE', 'EXE ~starten'),
-                enabled: this.ready,
+                enabled: this.ready && !this.pending,
                 action: () => this.worker.postMessage({ op: 'read', name: 'MAIN.EXE' }),
             },
             {
                 label: local('~Export saved MAIN.PAS…', 'Gespeicherte MAIN.PAS ~exportieren…'),
-                enabled: this.ready,
+                enabled: this.ready && !this.pending,
                 action: () => this.worker.postMessage({ op: 'read', name: 'MAIN.PAS' }),
             },
             {},

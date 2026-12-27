@@ -125,13 +125,15 @@ function status(en, de = en, error = false) {
  * Reports completed units without obscuring a running program or the source.
  * @param {string} name Last interface produced by the guest compiler.
  * @param {number} count Interfaces built in this pass.
- * @param {number} seconds Time since the first interface was built.
+ * @param {number} seconds Time since the build started.
  */
 function showBuildProgress(name, count, seconds) {
     const detail = count + ' · ' + name + ' · ' + seconds + ' s';
 
     if (terminal.open) {
-        $('note').textContent = text('Building units · ', 'Units erstellen · ') + detail;
+        $('note').textContent = name
+            ? text('Building units · ', 'Units erstellen · ') + detail
+            : text('Compiling MAIN.PAS · ', 'Kompiliere MAIN.PAS · ') + seconds + ' s';
 
         return;
     }
@@ -620,12 +622,18 @@ function leaveIDE() {
  */
 function ideResult(data) {
     if (data.progress) {
+        ideQueue.length = 0;
+
         paintVIO(screenText, data.runs);
+        screenText.setAttribute('aria-busy', 'true');
+        preparation.update();
 
         return;
     }
 
     idePending = false;
+
+    screenText.removeAttribute('aria-busy');
 
     if (typeof data === 'string' || data.log) {
         $('note').textContent = data.log || data;
@@ -681,7 +689,7 @@ function ideResult(data) {
  * Sends a key and modifier mask to the IDE.
  */
 function ideKey(key, mods = 0) {
-    if (ideQueue.length >= vioQueueLimit) {
+    if (preparation.active || ideQueue.length >= vioQueueLimit) {
         return;
     }
 
@@ -696,8 +704,12 @@ function ideKey(key, mods = 0) {
     }
 }
 
-bindVIOMouse(screenText, (input) => {
-    if (ideQueue.length >= vioQueueLimit) {
+/**
+ * Queues mouse events while the IDE processes input and ignores them during a build.
+ * @param {{op: string, x: number, y: number, buttons: number}} input VIO cell and button mask.
+ */
+function ideMouse(input) {
+    if (preparation.active || ideQueue.length >= vioQueueLimit) {
         return;
     }
 
@@ -706,7 +718,9 @@ bindVIOMouse(screenText, (input) => {
     } else {
         ideMessage(input);
     }
-});
+}
+
+bindVIOMouse(screenText, ideMouse);
 
 $('original').onclick = startIDE;
 $('leave').onclick = () => {

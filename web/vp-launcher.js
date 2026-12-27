@@ -127,12 +127,14 @@ function createVPLauncher() {
             return;
         }
 
+        const progress = new LaunchProgress(catalog.vpIDE);
+
+        let kit = archive;
+
         opening = true;
 
         try {
-            if (!archive) {
-                report(local('Loading Virtual Pascal…', 'Virtual Pascal wird geladen…'));
-
+            if (!kit) {
                 const response = localKit
                     ? await pmRead('local/vp', {
                           mode: 'same-origin',
@@ -142,22 +144,29 @@ function createVPLauncher() {
                     : await readCompiler(distribution);
 
                 if (!response.ok) {
-                    installed = false;
+                    installed = response.status !== 404;
 
-                    throw Error(
-                        local(
-                            'Could not read Virtual Pascal. Extract the complete web archive.',
-                            'Virtual Pascal fehlt. Bitte das gesamte Webarchiv entpacken.',
-                        ),
-                    );
+                    throw Error('HTTP ' + response.status);
                 }
 
-                archive = new Uint8Array(await response.arrayBuffer());
+                kit = await progress.readKit(response);
             }
 
-            launch('vpIDE', { kit: archive });
+            launch('vpIDE', { kit, progress });
         } catch (error) {
-            report(String(error));
+            progress.finish();
+
+            const hint = installed
+                ? local(
+                      'Could not load Virtual Pascal. Choose VP IDE to retry.',
+                      'Virtual Pascal konnte nicht geladen werden. Zum Wiederholen VP IDE wählen.',
+                  )
+                : local(
+                      'Virtual Pascal is missing. Extract the complete web archive.',
+                      'Virtual Pascal fehlt. Bitte das gesamte Webarchiv entpacken.',
+                  );
+
+            report(hint + '\n' + String(error));
         } finally {
             opening = false;
         }
@@ -183,15 +192,20 @@ function createVPLauncher() {
     }
 
     /**
-     * Saves a manually selected kit only after the real IDE reaches VIO.
+     * Retains an archive only after the real IDE reaches VIO, so interrupted
+     * downloads can be retried. Manually selected kits can also be saved.
      * @param {object} task IDE session that reached its first visible screen.
      */
     async function started(task) {
-        if (installed || !task.kit) {
+        if (!task.kit) {
             return;
         }
 
         archive = task.kit;
+
+        if (installed) {
+            return;
+        }
 
         register();
 
