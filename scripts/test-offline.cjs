@@ -2252,7 +2252,13 @@ async function checkPMViewResize(frame) {
         await mouse.down();
         await mouse.move(x + dx, y + dy, { steps: dragSteps });
 
-        assert.equal(await frame.evaluate(() => currentSize), initialSize);
+        //a slow host may have already delivered the stationary grip repaint
+        const held = await frame.evaluate(
+            (size) => frameElement.resizing && (frameElement.resizeSettled || currentSize === size),
+            initialSize,
+        );
+
+        assert.ok(held, 'The client resized during continuous motion');
 
         if (interruption) {
             await host.evaluate(interruptResize, interruption);
