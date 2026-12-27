@@ -210,6 +210,80 @@ func (m *Machine) presentationParameter(api string, p params) int {
 // the guest font resolver. Removing a local value restores inheritance.
 const ppFontNameSize = 15
 
+// winQueryPresParam retrieves the first matching presentation parameter with optional
+// inheritance.
+func (m *Machine) winQueryPresParam(p params) int {
+    return m.queryParameter(p)
+}
+
+// winSetPresParam stores a changed binary parameter and refreshes the selected font
+// when needed.
+func (m *Machine) winSetPresParam(p params) int {
+    const (
+        maxParameterBytes = page // Limit a single caller-supplied value to one guest page.
+        maxParameters     = 2048 // Bound the number of retained window and parameter pairs.
+    )
+
+    key := pair{p[0], p[1]}
+    values := m.windows.parameters
+
+    if p[2] == 0 || p[2] > maxParameterBytes || p[3] == nullPointer ||
+        len(values) >= maxParameters && values[key] == nil {
+        return pmFalse
+    }
+
+    data := m.read(p[3], p[2])
+
+    if bytes.Equal(values[key], data) {
+        return pmTrue
+    }
+
+    if values == nil {
+        values = make(map[pair][]byte)
+        m.windows.parameters = values
+    }
+
+    values[key] = data
+
+    if p[1] == ppFontNameSize {
+        m.setWindowFont(p[0], decode(bytes.TrimRight(data, "\x00")))
+    }
+
+    m.notifyParameter(p[0], p[1])
+
+    return pmTrue
+}
+
+// winRemovePresParam removes a local override and notifies the window procedure.
+func (m *Machine) winRemovePresParam(p params) int {
+    key := pair{p[0], p[1]}
+    values := m.windows.parameters
+
+    _, font := m.fonts[pair{p[0], defaultSetID}]
+
+    if values[key] == nil && !(p[1] == ppFontNameSize && font) {
+        return pmFalse
+    }
+
+    delete(values, key)
+
+    if p[1] == ppFontNameSize {
+        delete(m.fonts, pair{p[0], defaultSetID})
+    }
+
+    m.notifyParameter(p[0], p[1])
+
+    return pmTrue
+}
+
+// notifyParameter queues a presentation change only for a live window with space in
+// its message queue.
+func (m *Machine) notifyParameter(hwnd, id int) {
+    if m.procs[hwnd] != nullPointer && !m.destroying[hwnd] && len(m.queue) < maxQueuedMessages {
+        m.post(event{hwnd, wmPresParamChanged, id, 0})
+    }
+}
+
 // queryParameter tries both requested IDs at each ancestor. QPF_NOINHERIT
 // restricts the search to one window. Color indices can be returned as RGB.
 func (m *Machine) queryParameter(p params) int {

@@ -58,6 +58,61 @@ func (m *Machine) fileIconAPI(api string, p params) int {
     return handle
 }
 
+// winFreeFileIcon releases a previously loaded private file icon.
+func (m *Machine) winFreeFileIcon(p params) int {
+    icons := m.services.fileIcons
+
+    if icons[p[0]] == nil {
+        return pmFalse
+    }
+
+    delete(icons, p[0])
+
+    return pmTrue
+}
+
+// winLoadFileIcon decodes an OS/2 icon file, LX resource or the object's private
+// ICONFILE setting.
+func (m *Machine) winLoadFileIcon(p params) int {
+    const maxFileIcons = 256 // Bound cached file icon surfaces per session.
+
+    icons := m.services.fileIcons
+
+    if len(icons) >= maxFileIcons {
+        return nullHandle
+    }
+
+    key := m.Drive.resolve(m.text(p[0]))
+
+    if !m.objectExists(key) {
+        return nullHandle
+    }
+
+    for _, obj := range m.workplace {
+        if obj.path == key && obj.properties["ICONFILE"] != "" {
+            key = m.Drive.resolve(obj.properties["ICONFILE"])
+
+            break
+        }
+    }
+
+    art := m.loadIconFile(key)
+
+    if art == nil {
+        return nullHandle
+    }
+
+    if icons == nil {
+        icons = make(map[int]*image.RGBA)
+        m.services.fileIcons = icons
+    }
+
+    handle := fileIconBase + m.next()
+    icons[handle] = art
+
+    return handle
+}
+
 // loadIconFile returns a 32-pixel color pointer with its transparency mask.
 // Other executables are parsed only for resources and are never started.
 func (m *Machine) loadIconFile(key string) *image.RGBA {

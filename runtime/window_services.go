@@ -394,3 +394,95 @@ func (m *Machine) windowAPI(api string, p params) int {
 
     return 1
 }
+
+// winPostQueueMsg posts a thread message only to the current PM queue.
+func (m *Machine) winPostQueueMsg(p params) int {
+    if p[0] != pmQueue || len(m.queue) >= maxQueuedMessages {
+        return pmFalse
+    }
+
+    m.post(event{nullHandle, p[1], p[2], p[3]})
+
+    return pmTrue
+}
+
+// winBroadcastMsg delivers a message to eligible windows in this process.
+func (m *Machine) winBroadcastMsg(p params) int {
+    return m.broadcast(p)
+}
+
+// winWindowFromPoint finds the window at a signed desktop point with optional child
+// traversal.
+func (m *Machine) winWindowFromPoint(p params) int {
+    if p[1] == nullPointer {
+        return nullHandle
+    }
+
+    point := image.Pt(int(int32(m.word(p[1]))), int(int32(m.word(p[1] + dwordBytes))))
+
+    return m.windowAt(p[0], point, p[2] != pmFalse)
+}
+
+// winIsWindowShowing checks a locked visibility snapshot or the live window
+// hierarchy.
+func (m *Machine) winIsWindowShowing(p params) int {
+    if visibility := m.windows.visibility; visibility != nil {
+        if !visibility[p[0]] {
+            return pmFalse
+        }
+    } else if !m.windowShown(p[0]) {
+        return pmFalse
+    }
+
+    return pmTrue
+}
+
+// winGetMinPosition writes the minimized window position.
+func (m *Machine) winGetMinPosition(p params) int {
+    return m.minimizedPosition(p)
+}
+
+// winFlashWindow notifies the owner of a valid window that its flash state changed.
+func (m *Machine) winFlashWindow(p params) int {
+    if m.winIsWindow(params{nullHandle, p[0]}) == pmFalse {
+        return pmFalse
+    }
+
+    m.sendToOwner(params{p[0], wmFlashWindow, p[1], 0})
+
+    return pmTrue
+}
+
+// winLockVisRegions freezes or releases the desktop visibility snapshot.
+func (m *Machine) winLockVisRegions(p params) int {
+    if p[0] != hwndDesktop {
+        return pmFalse
+    }
+
+    return m.lockVisibility(p[1] != pmFalse)
+}
+
+// winEnablePhysInput changes physical input delivery to the guest desktop.
+func (m *Machine) winEnablePhysInput(p params) int {
+    if p[0] != hwndDesktop {
+        return pmFalse
+    }
+
+    m.windows.inputDisabled = p[1] == pmFalse
+
+    return pmTrue
+}
+
+// winGetPhysKeyState returns the virtual state of the requested physical key.
+func (m *Machine) winGetPhysKeyState(p params) int {
+    return m.physicalKey(p[1])
+}
+
+// winQueryPointer returns the selected shape or the system arrow.
+func (m *Machine) winQueryPointer(_ params) int {
+    if m.pointerShape != nullHandle {
+        return m.pointerShape
+    }
+
+    return systemPointerBase + sptrArrow // SPTR_ARROW
+}
