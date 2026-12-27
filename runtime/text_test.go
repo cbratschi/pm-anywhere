@@ -61,6 +61,46 @@ func TestOpaqueTextRefresh(t *testing.T) {
     }
 }
 
+// TestDialogLabelRepaint simulates a file list redraw between scan passes.
+// Dotted frames, adjacent windows and partial fills must keep their labels.
+func TestDialogLabelRepaint(t *testing.T) {
+    const (
+        width  = 220 // Logical pixels in one file list cell.
+        height = 42
+        inset  = 5 // Leave room for the font's left bearing.
+    )
+
+    p := newRasterMachine(t, width, height)
+    h := p.clientHWND
+    other := p.next()
+    p.dialogItems = []dialogItem{{}}
+    p.Labels = []TextRun{{
+        Window: h,
+        X:      inset,
+        Y:      inset,
+        Text:   "SPIRAL.BMP",
+    }, {
+        Window: other,
+        X:      inset,
+        Y:      inset,
+        Text:   "JULIA.BMP",
+    }}
+    both := len(p.Labels)
+
+    p.mark(h, 0, 0, width, height, clrBlack, true)
+    p.mark(h, 0, 0, width, inset + 1, clrBlack, false)
+
+    if len(p.Labels) != both {
+        t.Fatal("the focus frame or a partial fill removed a file name")
+    }
+
+    p.mark(h, 0, 0, width, height, clrBlack, false)
+
+    if len(p.Labels) != 1 || p.Labels[0].Window != other {
+        t.Fatal("an opaque redraw should remove only the covered file name")
+    }
+}
+
 // TestOpaqueTextClip limits both the background and old label removal to
 // the active presentation space clip, including an empty intersection.
 func TestOpaqueTextClip(t *testing.T) {

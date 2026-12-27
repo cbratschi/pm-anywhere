@@ -120,7 +120,10 @@ func (p *Presentation) mark(h, x1, y1, x2, y2, ink int, dotted bool) {
     // Subclassed controls often paint incremental updates with WinGetPS.
     // Drop fully covered rectangles to keep repeated changes bounded.
     if len(p.dialogItems) > 0 && !dotted {
-        p.dropCoveredMarks(h, image.Rect(x1, y1, x2, y2))
+        area := image.Rect(x1, y1, x2, y2)
+
+        p.dropCoveredMarks(h, area)
+        p.dropCoveredText(h, area)
     }
 
     rgb := p.resolveColor(h, ink)

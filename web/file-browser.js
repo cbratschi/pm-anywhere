@@ -104,17 +104,33 @@ function fileTools(bar) {
 // Replay the same clipped GPI fills and strokes as the desktop canvas.
 /**
  * Renders PM drawing primitives on a device-scaled canvas.
+ * @param {HTMLElement} target Client whose current dimensions provide defaults.
+ * @param {Array} marks Guest lines and fills in logical pixels.
+ * @param {number} [height] Guest height when the containing frame is still resizing.
+ * @param {number} [width] Guest width when the containing frame is still resizing.
+ * @returns {HTMLCanvasElement} A backing store bounded like a PM drawing surface.
  */
-function marksLayer(target, marks, height = target.clientHeight) {
+function marksLayer(target, marks, height = target.clientHeight, width = target.clientWidth) {
+    // Match the runtime limits on physical axes and full backing store area.
+    const maxSurfaceAxis = 8192;
+    const maxSurfacePixels = 16_000_000;
+    const logicalScale = 1;
+    const maxScale = 4; // The Wasm renderer accepts at most four device pixels per PM pixel.
     const layer = document.createElement('canvas');
 
     layer.className = 'gpi';
 
-    const scale = Math.max(1, Math.min(devicePixelRatio, 4));
+    const scale = Math.max(logicalScale, Math.min(devicePixelRatio, maxScale));
     const px = (n) => Math.round(n * scale);
+    const w = px(width);
+    const h = px(height);
 
-    layer.width = px(target.clientWidth);
-    layer.height = px(height);
+    if (w < 0 || h < 0 || w > maxSurfaceAxis || h > maxSurfaceAxis || w * h > maxSurfacePixels) {
+        throw RangeError('PM drawing surface exceeds the size limit');
+    }
+
+    layer.width = w;
+    layer.height = h;
     layer.style.width = layer.width / scale + 'px';
     layer.style.height = layer.height / scale + 'px';
 

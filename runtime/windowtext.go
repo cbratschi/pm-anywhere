@@ -23,10 +23,17 @@ func (p *Presentation) eraseTextCells(h int, area image.Rectangle, ink int) bool
 
     if len(p.dialogItems) == 0 {
         p.dropCoveredMarks(h, area)
+        p.dropCoveredText(h, area)
     }
 
     p.mark(h, area.Min.X, area.Min.Y, area.Max.X, area.Max.Y, ink, false)
 
+    return true
+}
+
+// dropCoveredText removes labels overwritten by an opaque fill in this window.
+// A partial intersection leaves the original run intact.
+func (p *Presentation) dropCoveredText(h int, area image.Rectangle) {
     kept := p.Labels[:0]
 
     for _, run := range p.Labels {
@@ -46,8 +53,6 @@ func (p *Presentation) eraseTextCells(h int, area image.Rectangle, ink int) bool
     clear(p.Labels[len(kept):])
 
     p.Labels = kept
-
-    return true
 }
 
 // windowText shares measured extents with GpiQueryTextBox. DT_MNEMONIC
