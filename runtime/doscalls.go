@@ -1052,8 +1052,16 @@ func (m *Machine) memoryAPI(api string, address, sizeOrName, sharedSize int) int
     return 0
 }
 
-// dosModule is the virtual handle used to resolve DOSCALLS procedures.
-const dosModule = 0xff04
+// dosCall1Module and its peers are stable virtual handles. Keep the dynamic
+// allowlist separate from the static registry. No host library is loaded.
+const (
+    dosCall1Module = 0xff01
+    helpModule     = 0xff02
+    pmctlsModule   = 0xff03
+    dosModule      = 0xff04
+    pmwinModule    = 0xff05
+    pmshapiModule  = 0xff06
+)
 
 // lookupByName is the ordinal sentinel for named OS/2 procedure queries.
 const lookupByName = 0

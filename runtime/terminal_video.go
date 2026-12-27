@@ -9,10 +9,19 @@ import (
 // The virtual text adapter exposes a single CP850 page of character and
 // attribute pairs. All addresses, including the linear buffer, are guest-only.
 const (
-    textColumns = 80
-    textRows    = 25
-    textCells   = textColumns * textRows
-    textBytes   = textCells * 2
+    textColumns      = 80
+    textRows         = 25
+    textCells        = textColumns * textRows
+    textBytes        = textCells * cellBytes
+    cellBytes        = 2             // Character followed by its attribute.
+    cellAttribute    = 1             // Offset of the color byte in a cell.
+    defaultAttribute = 7             // Light gray on black.
+    vioHandle        = 0             // The current text display is the only virtual screen group.
+    fontWidth        = 8             // Pixels per fixed-width glyph.
+    fontHeight       = 16            // Pixel rows per glyph.
+    firstCell        = 0             // Origin of the visible text page.
+    noCursor         = -1            // Cursor hidden or position not yet set.
+    cursorInfoBytes  = 4 * wordBytes // VIOCURSORINFO.yStart, cEnd, cx and attr.
 )
 
 // resetVideo clears the text screen to light gray on black.
