@@ -309,29 +309,157 @@ async function saveCompiler(path, bytes) {
     }
 }
 
+// Keep cached launches quiet. Each slow request owns its indicator until the
+// first complete guest frame appears, even if another program starts sooner.
+const launchDelayMS = 200;
+const launchPhases = {
+    loading: ['Loading', 'Laden'],
+    downloading: ['Downloading', 'Herunterladen'],
+    verifying: ['Verifying', 'Prüfen'],
+    unpacking: ['Extracting', 'Entpacken'],
+    starting: ['Starting', 'Starten'],
+};
+
+/** Shows one host-side transfer or startup without taking input from the user. */
+class LaunchProgress {
+    /**
+     * Creates an independent indicator for one launch.
+     * @param {string} name Application name from the desktop or file picker.
+     */
+    constructor(name) {
+        this.name = name;
+        this.row = document.createElement('section');
+        this.label = document.createElement('span');
+        this.bar = document.createElement('progress');
+        this.detail = document.createElement('span');
+        this.translate = () => this.render();
+
+        this.label.setAttribute('role', 'status');
+        this.detail.setAttribute('aria-hidden', 'true');
+        this.row.append(this.label, this.detail, this.bar);
+
+        this.timer = setTimeout(() => this.show(), launchDelayMS);
+
+        this.update('loading');
+    }
+
+    /** Displays the pending launch and tracks later language changes. */
+    show() {
+        byId('launches').append(this.row);
+        language.addEventListener('change', this.translate);
+        this.render();
+    }
+
+    /**
+     * Records a real stage, optionally with a byte count. Missing lengths stay
+     * indeterminate. Only the phase name is a live announcement.
+     * @param {string} phase Key in launchPhases.
+     * @param {number} [received] Bytes read so far.
+     * @param {number} [total] Expected uncompressed bytes, if known.
+     */
+    update(phase, received = 0, total = 0) {
+        this.phase = phase;
+        this.received = received;
+        this.total = total;
+
+        if (this.row.isConnected) {
+            this.render();
+        }
+    }
+
+    /** Updates the localized label and progress without stealing focus. */
+    render() {
+        const caption = this.name + ' · ' + local(...launchPhases[this.phase]);
+
+        if (this.label.textContent !== caption) {
+            this.label.textContent = caption;
+
+            this.bar.setAttribute('aria-label', caption);
+        }
+
+        if (this.total > 0 && this.received <= this.total) {
+            this.bar.max = this.total;
+            this.bar.value = this.received;
+            this.detail.textContent = Math.floor((100 * this.received) / this.total) + '%';
+        } else {
+            this.bar.removeAttribute('value');
+
+            this.detail.textContent = this.received ? Math.ceil(this.received / 1024) + ' KiB' : '';
+        }
+    }
+
+    /**
+     * Reads an IDE response, forwarding actual byte counts while preserving
+     * the existing cache and local-file paths.
+     * @param {Response} response Checked toolkit response.
+     * @returns {Promise<Uint8Array>} Original archive or a prepared kit.
+     */
+    async readKit(response) {
+        if (!response.url || !response.body || typeof TransformStream === 'undefined') {
+            return new Uint8Array(await response.arrayBuffer());
+        }
+
+        const progress = this;
+        const total = response.headers.get('Content-Encoding')
+            ? 0
+            : Number(response.headers.get('Content-Length'));
+
+        let received = 0;
+
+        /**
+         * Counts bytes as the browser releases them and forwards the original chunk.
+         * @param {Uint8Array} chunk Decoded archive bytes.
+         * @param {TransformStreamDefaultController<Uint8Array>} controller Stream output.
+         */
+        function countBytes(chunk, controller) {
+            received += chunk.byteLength;
+
+            progress.update('downloading', received, total);
+            controller.enqueue(chunk);
+        }
+
+        const counter = new TransformStream({ transform: countBytes });
+        const stream = response.body.pipeThrough(counter);
+
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+
+    /** Cancels a pending appearance or removes the indicator after completion. */
+    finish() {
+        clearTimeout(this.timer);
+        language.removeEventListener('change', this.translate);
+        this.row.remove();
+    }
+}
+
 /**
  * Shows real compiler output and elapsed time while VPC builds a long unit.
  * Each display supplies its own labels without changing the guest screen.
  */
 class VPBuildProgress {
     /**
-     * Creates a timer that stays idle until the compiler finishes a unit.
+     * Creates a timer that stays idle until a build or unit notification.
      * @param {Function} display Renders the last unit, count and elapsed seconds.
      */
     constructor(display) {
         this.display = display;
     }
 
+    /** Returns whether a compiler job is keeping the guest editor busy. */
+    get active() {
+        return this.timer !== undefined;
+    }
+
     /**
-     * Updates the last completed interface from the worker.
-     * @param {string} name Unit name reported by the compiler.
-     * @param {number} completed Number of completed interfaces.
+     * Starts on the compiler call, before the first unit is available.
+     * @param {string} [name] Last completed unit, if the kit needs preparation.
+     * @param {number} [completed] Number of completed interfaces.
      */
-    update(name, completed) {
+    update(name = '', completed = 0) {
         this.name = name;
         this.completed = completed;
 
-        if (!this.timer) {
+        if (!this.active) {
             this.started = performance.now();
             this.timer = setInterval(() => this.refresh(), 1000);
         }
@@ -351,13 +479,13 @@ class VPBuildProgress {
      * @returns {boolean} Whether a progress label needs to be cleared.
      */
     stop() {
-        if (!this.timer) {
+        if (!this.active) {
             return false;
         }
 
         clearInterval(this.timer);
 
-        this.timer = null;
+        this.timer = undefined;
 
         return true;
     }
