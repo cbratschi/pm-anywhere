@@ -116,7 +116,7 @@ func (m *Machine) loadIconFile(key string) *image.RGBA {
 // drawPointer retains an icon at the requested PM coordinates. A file
 // pointer keeps its pixels even after WinFreeFileIcon releases the handle.
 func (m *Machine) drawPointer(p params) int {
-    if len(m.icons) >= 512 {
+    if len(m.icons) >= maxIconRuns {
         return 0
     }
 
@@ -131,7 +131,7 @@ func (m *Machine) drawPointer(p params) int {
         }
     }
 
-    size := 32
+    size := pointerSide
 
     if p[4] & 4 != 0 {
         size = 16
@@ -141,7 +141,7 @@ func (m *Machine) drawPointer(p params) int {
         Window:   p[0],
         Resource: id,
         Inverted: p[4] & 2 != 0,
-        Source:   image.Rect(0, 0, 32, 32),
+        Source:   image.Rect(0, 0, pointerSide, pointerSide),
         X:        int(int32(p[1])),
         Y:        int(int32(p[2])),
         W:        size,

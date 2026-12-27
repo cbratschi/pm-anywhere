@@ -4,6 +4,7 @@ import (
     "bytes"
     "fmt"
     "image"
+    "image/draw"
     "strings"
 
     "golang.org/x/text/encoding/charmap"
@@ -305,28 +306,48 @@ func (p *Presentation) fileBar() scrollTarget {
 }
 
 // IconRun records one GPI copy in client coordinates. Source is the
-// top-left crop of the original RT_POINTER artwork.
+// top-left crop of an RT_POINTER resource or a retained bitmap.
 type IconRun struct {
-    artwork          *image.RGBA // Immutable pixels for a private WinLoadFileIcon pointer.
+    artwork          *image.RGBA // Immutable file icon or composited pointer pixels.
     Window, Resource int
     Inverted         bool // WinInvertRect toggles the destination pixels of a selected icon.
     Source           image.Rectangle
     X, Y, W, H       int
 }
 
+// pointerSide is the size in pixels of the standard OS/2 color pointer.
+// Limit memory for guest bitmaps separately from the number of copies
+// that a guest can accumulate in one presentation.
+const (
+    pointerSide = 32
+    maxIconAxis = 128 // Maximum width or height of a displayed pointer in pixels.
+    maxIconRuns = 512 // Maximum retained copies per presentation.
+)
+
 // copyIcon follows PMApp's three raster passes on a memory PS. The color
-// handle identifies both the mask and color planes in the same RT_POINTER.
-// Defer their decoding until the guest copies the composition to a window.
+// handle identifies the mask and color planes in the same RT_POINTER.
+// Full copies can keep a reference to the original resource.
 func (m *Machine) copyIcon(p params) {
-    if p[2] != 4 {
+    const (
+        rectanglePoints = 4    // Two corners each for the target and source.
+        ropSourcePaint  = 0xee // ROP_SRCPAINT combines the color plane with the masked target.
+    )
+
+    if p[2] != rectanglePoints || p[3] == nullPointer {
         return
     }
 
     target, src, points, rop := p[0], p[1], p[3], p[4]
-    coord := func(n int) int { return int(int32(m.word(points + 4 * n))) }
+    low, high := m.gpiPoint(points), m.gpiPoint(points + pointBytes)
+    //GpiWCBitBlt includes the last target pixel and excludes the last source pixel
+    to := image.Rectangle{Min: image.Pt(low[0], low[1]), Max: image.Pt(high[0] + 1, high[1] + 1)}
+
+    if to.Empty() || to.Dx() > maxIconAxis || to.Dy() > maxIconAxis {
+        return
+    }
 
     switch rop {
-        case 0xee: // ROP_SRCPAINT
+        case ropSourcePaint:
             dst := m.values[pair{target, psBitmap}]
 
             if (src >> wordBits != resourceColorTag && src >> wordBits != fileColorTag) ||
@@ -334,7 +355,9 @@ func (m *Machine) copyIcon(p params) {
                 return
             }
 
-            rect := image.Rect(coord(4), 32 - coord(7), coord(6), 32 - coord(5))
+            first := m.gpiPoint(points + rectBytes)
+            last := m.gpiPoint(points + rectBytes + pointBytes)
+            rect := image.Rect(first[0], pointerSide - last[1], last[0], pointerSide - first[1])
             icon := IconRun{Resource: src & wordMask, Source: rect}
 
             if src >> wordBits == fileColorTag {
@@ -346,24 +369,62 @@ func (m *Machine) copyIcon(p params) {
                 }
             }
 
-            m.planes[dst] = icon
+            m.paintIconPlane(dst, to, icon)
 
-        case 0xcc: // ROP_SRCCOPY
+        case ropSourceCopy:
             icon, ok := m.planes[src]
 
-            if !ok || len(m.icons) >= 512 {
+            if !ok || len(m.icons) >= maxIconRuns {
                 return
             }
 
-            icon.Window, icon.X, icon.Y = target, coord(0), coord(1)
-            icon.W, icon.H = coord(2) - icon.X + 1, coord(3) - icon.Y + 1
+            icon.Window, icon.X, icon.Y = target, to.Min.X, to.Min.Y
+            icon.W, icon.H = to.Dx(), to.Dy()
+            m.icons = append(m.icons, icon)
 
-            if icon.W > 0 && icon.W <= 128 && icon.H > 0 && icon.H <= 128 {
-                m.icons = append(m.icons, icon)
-
-                m.paintSerial++
-            }
+            m.paintSerial++
     }
+}
+
+// paintIconPlane clips a pointer copy to its memory bitmap. A guest can
+// assemble a single frame from several translated copies before displaying
+// it. Keep previous window snapshots immutable when the bitmap is reused.
+func (m *Machine) paintIconPlane(dst int, to image.Rectangle, icon IconRun) {
+    bounds := image.Rectangle{Max: m.bitmaps[dst].Bounds().Size()}
+
+    if to == bounds {
+        m.planes[dst] = icon
+
+        return
+    }
+
+    if !to.Overlaps(bounds) || to.Size() != icon.Source.Size() ||
+        bounds.Dx() > maxIconAxis || bounds.Dy() > maxIconAxis {
+        return
+    }
+
+    art := m.Image.PointerIcon(icon)
+
+    if art == nil {
+        return
+    }
+
+    pixels := image.NewRGBA(bounds)
+
+    if previous, ok := m.planes[dst]; ok {
+        if base := m.Image.PointerIcon(previous); base != nil {
+            draw.Draw(pixels, bounds, base, base.Bounds().Min, draw.Src)
+        }
+    }
+
+    //convert PM bottom-up rows before clipping to preserve the source offset
+    target := image.Rect(to.Min.X, bounds.Max.Y - to.Max.Y, to.Max.X, bounds.Max.Y - to.Min.Y)
+
+    draw.Draw(pixels, target, art, art.Bounds().Min, draw.Src)
+
+    icon.artwork = pixels
+    icon.Source = bounds
+    m.planes[dst] = icon
 }
 
 // Click supplies a PM button-down and button-up at host client coordinates.

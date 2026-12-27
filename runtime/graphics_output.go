@@ -79,6 +79,11 @@ func (m *Machine) paintPart(h int, r image.Rectangle, ink int, dotted bool) {
         return
     }
 
+    //a solid background clears any pointer fragments from the previous frame
+    if !dotted && part == boundsPM {
+        delete(m.planes, m.values[pair{h, psBitmap}])
+    }
+
     pixel := rasterColor(m.resolveColor(h, ink))
 
     if part.Dx() == 1 && part.Dy() == 1 {
