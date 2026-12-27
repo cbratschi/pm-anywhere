@@ -465,6 +465,253 @@ const (
     drawControlOn         = 1      // DCTL_ON.
 )
 
+// gpiCreatePS allocates a private presentation space and applies its initial size and
+// options.
+func (m *Machine) gpiCreatePS(p params) int {
+    if len(m.spaces) >= maxPresentationSpaces {
+        return nullHandle
+    }
+
+    h := m.next()
+    s := defaultSpace(nullHandle, pair{})
+    s.options |= p[3] & spaceOptions
+    m.spaces[h] = s
+
+    if p[3] & associateDevice != 0 {
+        s.device = p[1]
+    }
+
+    if m.configureSpace(h, p[2], p[3], true) == pmFalse {
+        delete(m.spaces, h)
+
+        return nullHandle
+    }
+
+    return h
+}
+
+// gpiDestroyPS releases a presentation space and its drawing attributes.
+func (m *Machine) gpiDestroyPS(p params) int {
+    if m.spaces[p[0]] == nil {
+        return pmFalse
+    }
+
+    m.clearDrawingAttributes(p[0])
+    delete(m.values, pair{p[0], psBitmap})
+    delete(m.values, pair{p[0], psAttrMode})
+    delete(m.spaces, p[0])
+
+    return pmTrue
+}
+
+// gpiSetPS reconfigures an existing space and its world coordinates.
+func (m *Machine) gpiSetPS(p params) int {
+    return m.configureSpace(p[0], p[1], p[2], false)
+}
+
+// gpiSavePS saves drawing state on the space's stack.
+func (m *Machine) gpiSavePS(p params) int {
+    return m.saveGraphics(p[0])
+}
+
+// gpiRestorePS restores a saved state by signed stack identifier.
+func (m *Machine) gpiRestorePS(p params) int {
+    return m.restoreGraphics(p[0], int(int32(p[1])))
+}
+
+// gpiQueryDevice returns the associated device context.
+func (m *Machine) gpiQueryDevice(p params) int {
+    s := m.space(p[0])
+
+    return s.device
+}
+
+// gpiAssociate binds a device context to the selected space.
+func (m *Machine) gpiAssociate(p params) int {
+    s := m.space(p[0])
+
+    s.device = p[1]
+
+    return pmTrue
+}
+
+// gpiQueryPS returns the options and optionally writes the logical size.
+func (m *Machine) gpiQueryPS(p params) int {
+    s := m.space(p[0])
+
+    if p[1] != nullPointer {
+        m.words(p[1], s.size[:]...)
+    }
+
+    return s.options
+}
+
+// gpiSetPageViewport validates and installs a nonempty device viewport.
+func (m *Machine) gpiSetPageViewport(p params) int {
+    s := m.space(p[0])
+
+    if p[1] == nullPointer {
+        return pmFalse
+    }
+
+    r := m.gpiRect(p[1])
+
+    if r.Empty() {
+        return pmFalse
+    }
+
+    s.view = r
+
+    return pmTrue
+}
+
+// gpiQueryPageViewport writes the current page viewport.
+func (m *Machine) gpiQueryPageViewport(p params) int {
+    s := m.space(p[0])
+
+    if p[1] == nullPointer {
+        return pmFalse
+    }
+
+    m.putGPIRect(p[1], s.view)
+
+    return pmTrue
+}
+
+// gpiSetPickAperturePosition changes the pick aperture center.
+func (m *Machine) gpiSetPickAperturePosition(p params) int {
+    s := m.space(p[0])
+
+    if p[1] == nullPointer {
+        return pmFalse
+    }
+
+    s.pick = m.gpiPoint(p[1])
+
+    return pmTrue
+}
+
+// gpiQueryPickAperturePosition writes the current pick aperture center.
+func (m *Machine) gpiQueryPickAperturePosition(p params) int {
+    s := m.space(p[0])
+
+    if p[1] == nullPointer {
+        return pmFalse
+    }
+
+    m.words(p[1], s.pick[:]...)
+
+    return pmTrue
+}
+
+// gpiQueryPickApertureSize writes the requested aperture or derives its default size
+// from the device transform.
+func (m *Machine) gpiQueryPickApertureSize(p params) int {
+    s := m.space(p[0])
+
+    if p[1] == nullPointer {
+        return pmFalse
+    }
+
+    const charHeight = 11 // CAPS_CHAR_HEIGHT in pixels.
+
+    value := s.aperture
+
+    if value == (pair{}) {
+        height := float64(deviceCaps[charHeight])
+        view := s.deviceTransform()
+        value = pair{int(math.Round(height / view.xx)), int(math.Round(height / view.yy))}
+    }
+
+    m.words(p[1], value[:]...)
+
+    return pmTrue
+}
+
+// gpiSetPickApertureSize sets an explicit positive size or restores the default
+// aperture.
+func (m *Machine) gpiSetPickApertureSize(p params) int {
+    s := m.space(p[0])
+
+    const (
+        defaultSize  = 0 // Restore device-dependent picking.
+        explicitSize = 2 // Read a SIZEL from guest memory.
+    )
+
+    if p[1] == defaultSize {
+        s.aperture = pair{}
+
+        return pmTrue
+    }
+
+    if p[1] != explicitSize || p[2] == nullPointer {
+        return pmFalse
+    }
+
+    size := m.gpiPoint(p[2])
+
+    if size[0] <= 0 || size[1] <= 0 {
+        return pmFalse
+    }
+
+    s.aperture = size
+
+    return pmTrue
+}
+
+// gpiQueryDrawControl returns the selected drawing control or the GPI error sentinel.
+func (m *Machine) gpiQueryDrawControl(p params) int {
+    s := m.space(p[0])
+
+    if p[1] < firstDrawControl || p[1] >= len(s.controls) {
+        return gpiAltError
+    }
+
+    return s.controls[p[1]]
+}
+
+// gpiSetDrawControl enables or disables a supported drawing control.
+func (m *Machine) gpiSetDrawControl(p params) int {
+    s := m.space(p[0])
+
+    if p[1] < firstDrawControl ||
+        p[1] >= len(s.controls) ||
+        p[2] < drawControlOff ||
+        p[2] > drawControlOn {
+        return pmFalse
+    }
+
+    s.controls[p[1]] = p[2]
+
+    return pmTrue
+}
+
+// gpiResetBoundaryData clears the accumulated drawing bounds.
+func (m *Machine) gpiResetBoundaryData(p params) int {
+    s := m.space(p[0])
+
+    s.boundary = image.Rectangle{}
+
+    return pmTrue
+}
+
+// gpiQueryBoundaryData writes the inclusive maximum of the accumulated drawing
+// bounds.
+func (m *Machine) gpiQueryBoundaryData(p params) int {
+    s := m.space(p[0])
+
+    if p[1] == nullPointer {
+        return pmFalse
+    }
+
+    r := s.boundary
+    r.Max = r.Max.Sub(image.Pt(1, 1))
+
+    m.putGPIRect(p[1], r)
+
+    return pmTrue
+}
+
 // outputPoint collects inclusive model bounds before applying the viewport.
 // DCTL_DISPLAY can suppress output while boundary accumulation remains enabled.
 func (p *Presentation) outputPoint(h int, point pair) (pair, bool) {
