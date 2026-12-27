@@ -1687,7 +1687,7 @@ function bindSession(demos) {
         document.body.classList.add('desktop');
         window.addEventListener('message', onDesktopMessage);
         document.addEventListener('pointerdown', () => notifyDesktop('activate'), true);
-        notifyDesktop('ready', { deferred: true });
+        notifyDesktop('ready', { deferred: true, acceptsTrialFiles: true });
     } else if (sessionMode === '#preview' && parent !== window) {
         document.body.classList.add('preview');
 
@@ -1808,9 +1808,9 @@ async function startProgram(data) {
             }
 
             const [program, tips, help, spiral, julia] = await Promise.all([
-                asset('local/pmview', { headers: { 'X-PM-Guest': 'PMView' } }),
-                asset('local/pmview.tip', { headers: { 'X-PM-Guest': 'PMView' } }),
-                asset('local/pmview.hlp', { headers: { 'X-PM-Guest': 'PMView' } }),
+                data.trial?.program ?? asset('local/pmview', { headers: { 'X-PM-Guest': 'PMView' } }),
+                data.trial?.tips ?? asset('local/pmview.tip', { headers: { 'X-PM-Guest': 'PMView' } }),
+                data.trial?.help ?? asset('local/pmview.hlp', { headers: { 'X-PM-Guest': 'PMView' } }),
                 asset('demos/bitmap-viewer/spiral.bmp'),
                 asset('demos/bitmap-viewer/julia.bmp'),
             ]);

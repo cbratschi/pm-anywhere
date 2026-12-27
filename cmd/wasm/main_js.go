@@ -117,6 +117,18 @@ func action(_ js.Value, args []js.Value) (result any) {
     var err error
 
     switch args[0].String() {
+        case "prepare-pmview":
+            files, err := program.UnpackPMView(bytesFrom(args[1]))
+            if err != nil {
+                return err.Error()
+            }
+
+            return map[string]any{
+                "program": kitBytes(files.Executable),
+                "tips":    kitBytes(files.Tips),
+                "help":    kitBytes(files.Help),
+            }
+
         case "decode":
             return vp.DecodeSource(bytesFrom(args[1]))
 

@@ -88,6 +88,7 @@ function createDownloads() {
     const cacheName = 'pm-anywhere-programs-v1';
     const timeoutMS = 95000;
     const available = new Map();
+    const installations = new WeakMap();
     const pending = new Set();
     const installed = new Set();
     const dialog = byId('downloadDialog');
@@ -237,6 +238,77 @@ function createDownloads() {
     }
 
     /**
+     * Prepares the verified trial while its window loads. Each session receives
+     * a structured copy. Only the original archive goes into persistent storage.
+     * @param {Uint8Array} archive Original installer from the download catalog.
+     * @returns {Promise<object|null>} Files or null to use the in-frame verifier.
+     */
+    function prepareTrial(archive) {
+        if (!installations.has(archive)) {
+            const preparation = unpackTrial(archive).catch(() => {
+                installations.delete(archive);
+
+                return null;
+            });
+
+            installations.set(archive, preparation);
+        }
+
+        return installations.get(archive);
+    }
+
+    /**
+     * Unpacks a single installer away from the UI thread. The download timeout
+     * also bounds a worker that cannot finish loading on an older browser.
+     * @param {Uint8Array} archive Pinned, unchanged PMView installer.
+     * @returns {Promise<object>} Verified executable, tips and help.
+     */
+    async function unpackTrial(archive) {
+        const runtime = await compiledModule('vendor/pm.wasm');
+        const worker = pmUnpacker();
+
+        let timer;
+
+        /**
+         * Sends the original archive by copy so a failure can be retried.
+         * @param {Function} resolve Accepts all three verified trial members.
+         * @param {Function} reject Discards an incomplete or failed installation.
+         */
+        function request(resolve, reject) {
+            timer = setTimeout(() => reject(Error('Installer timed out')), timeoutMS);
+
+            /** Accepts one complete response from the dedicated worker. */
+            function receive({ data }) {
+                const files = [data?.program, data?.tips, data?.help];
+
+                if (
+                    data?.error ||
+                    !files.every((file) => file instanceof Uint8Array && file.length)
+                ) {
+                    reject(Error(data?.error || 'Incomplete trial installation'));
+
+                    return;
+                }
+
+                resolve(data);
+            }
+
+            worker.onerror = reject;
+            worker.onmessageerror = reject;
+            worker.onmessage = receive;
+
+            worker.postMessage({ runtime, archive });
+        }
+
+        try {
+            return await new Promise(request);
+        } finally {
+            clearTimeout(timer);
+            worker.terminate();
+        }
+    }
+
+    /**
      * Checks a file selected or dropped onto the download dialog.
      * @param {File} file The original installer or ZIP on the user's computer.
      */
@@ -370,5 +442,5 @@ function createDownloads() {
     picker.onchange = selectArchive;
     dialog.ondrop = dropArchive;
 
-    return { init, optional, canLaunchFromLink, open, label, refreshLabels };
+    return { init, optional, canLaunchFromLink, open, label, refreshLabels, prepareTrial };
 }

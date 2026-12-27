@@ -59,6 +59,8 @@ def offline_files(inputs, output):
     preview = session.replace('src="', 'src="../').replace('href="', 'href="../')
     scripts = ('vendor/wasm_exec.js', 'vendor/cpu.js', 'wasm.js', 'playground/compiler.js')
     worker = '\n;\n'.join(inputs[name].read_text(encoding='utf-8') for name in scripts)
+    unpack_scripts = ('vendor/wasm_exec.js', 'wasm.js', 'unpack.js')
+    unpack = '\n;\n'.join(inputs[name].read_text(encoding='utf-8') for name in unpack_scripts)
     assets = {}
     result = {}
 
@@ -80,7 +82,7 @@ def offline_files(inputs, output):
             name.startswith(('demos/', 'local/')) and not name.endswith('.png')
         ):
             assets[name] = base64.b64encode(path.read_bytes()).decode('ascii')
-        elif name not in ('session.html', 'playground/compiler.js'):
+        elif name not in ('session.html', 'playground/compiler.js', 'unpack.js'):
             result[name] = path
 
     ide = False
@@ -89,7 +91,14 @@ def offline_files(inputs, output):
         with zipfile.ZipFile(inputs['local/vp']) as kit:
             ide = 'VP2.EXE' in kit.namelist()
 
-    bundle = {'session': session, 'preview': preview, 'worker': worker, 'files': assets, 'ide': ide}
+    bundle = {
+        'session': session,
+        'preview': preview,
+        'worker': worker,
+        'unpack': unpack,
+        'files': assets,
+        'ide': ide,
+    }
     script = 'globalThis.pmOffline = ' + json.dumps(bundle, separators=(',', ':')) + ';\n'
     result['offline-data.js'] = output / 'offline-data.js'
     result['offline-data.js'].write_text(script, encoding='utf-8', newline='\n')

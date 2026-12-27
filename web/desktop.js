@@ -667,6 +667,7 @@ function launch(key, { file, libraries, owner, handle, kit, start, family, progr
         //only guest-created windows share style, never two independent launches
         family: owner?.family || family || { style: stylePicker.value },
         kit,
+        installation: key === 'pmview' && kit ? downloads.prepareTrial(kit) : null,
         start,
         owners: [],
         ready: false,
@@ -843,6 +844,40 @@ function presentTask(task) {
 }
 
 /**
+ * Starts a session after its runtime and any installer worker are ready.
+ * Older clients and browsers without workers receive the original installer.
+ * @param {object} task One desktop session.
+ * @param {boolean} acceptsTrialFiles Whether the session accepts unpacked files.
+ * @returns {Promise<void>} Resolves once started or if the frame already closed.
+ */
+async function startSession(task, acceptsTrialFiles) {
+    const files = acceptsTrialFiles && task.installation ? await task.installation : null;
+
+    if (sessions.get(task.frame.contentWindow) !== task) {
+        return;
+    }
+
+    sendTo(task, 'start', {
+        key: task.key,
+        file: task.file,
+        libraries: task.libraries,
+        font: fontFile,
+        kit: files ? null : task.kit,
+        trial: files,
+        start: task.start,
+    });
+
+    if (downloads?.optional(task.key)) {
+        task.kit = null;
+    }
+
+    task.installation = null;
+    task.start = null;
+    task.file = null;
+    task.libraries = null;
+}
+
+/**
  * Handles window management requests from known sessions.
  * @param {MessageEvent} event Frame message with a session-specific payload.
  */
@@ -875,22 +910,7 @@ function onSessionMessage(event) {
 
             preferences(task);
             sendTo(task, 'active', { selected: task === active });
-            sendTo(task, 'start', {
-                key: task.key,
-                file: task.file,
-                libraries: task.libraries,
-                font: fontFile,
-                kit: task.kit,
-                start: task.start,
-            });
-
-            if (downloads?.optional(task.key)) {
-                task.kit = null;
-            }
-
-            task.start = null;
-            task.file = null;
-            task.libraries = null;
+            startSession(task, data.acceptsTrialFiles);
 
             break;
 

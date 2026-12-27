@@ -16,16 +16,59 @@ const PMViewInstaller = "pmvos2e_323.exe"
 // installerHash pins both the program and the optional help assets.
 const installerHash = "ee4af351f3a68621e1b77ee7e8ddaf8976555287f5b1b9b9c25614516a690f80"
 
+// The pinned WarpIN records place a fixed-width name field before each
+// bzip2 stream. Limit expansion to the original English trial member sizes.
+const (
+    trialNameBytes = 265
+    trialTipBytes  = 7902
+    trialHelpBytes = 493739
+    trialExeBytes  = 2842652
+)
+
+// PMViewPayload contains the three original files needed for an isolated
+// trial launch. The caller owns the extracted buffers.
+type PMViewPayload struct {
+    Executable []byte
+    Tips       []byte
+    Help       []byte
+}
+
+// UnpackPMView verifies one complete English trial installer and extracts its
+// executable, tips and help. No installer code runs. Any failure discards
+// the partial result so the browser cannot cache an incomplete installation.
+func UnpackPMView(archive []byte) (PMViewPayload, error) {
+    image, err := pmViewTrial(archive)
+    if err != nil {
+        return PMViewPayload{}, err
+    }
+
+    tips, err := readTrialMember(archive, "PMView.tip", trialTipBytes)
+    if err != nil {
+        return PMViewPayload{}, err
+    }
+
+    help, err := readTrialMember(archive, "PMView.HLP", trialHelpBytes)
+    if err != nil {
+        return PMViewPayload{}, err
+    }
+
+    return PMViewPayload{
+        Executable: image,
+        Tips:       tips,
+        Help:       help,
+    }, nil
+}
+
 // PMViewTips reads the original Tip of the Day text from a verified local
 // installer. It reads only the expected byte count and rejects short reads.
 func PMViewTips(archive []byte) ([]byte, error) {
-    return trialAsset(archive, "PMView.tip", 7902)
+    return trialAsset(archive, "PMView.tip", trialTipBytes)
 }
 
 // PMViewHelp extracts the original compiled help library from a verified
 // local installer. The returned bytes belong to the caller.
 func PMViewHelp(archive []byte) ([]byte, error) {
-    return trialAsset(archive, "PMView.HLP", 493739)
+    return trialAsset(archive, "PMView.HLP", trialHelpBytes)
 }
 
 // PMViewFiles copies the original English trial's tips and help to the guest
@@ -53,17 +96,23 @@ func trialAsset(archive []byte, name string, size int) ([]byte, error) {
         return nil, fmt.Errorf("unexpected %s", PMViewInstaller)
     }
 
+    return readTrialMember(archive, name, size)
+}
+
+// readTrialMember extracts exactly size bytes from an already authenticated
+// archive. A missing record, truncated name or short stream fails the read.
+func readTrialMember(archive []byte, name string, size int) ([]byte, error) {
     offset := bytes.Index(archive, []byte(name + "\x00"))
 
-    if offset < 0 || offset + 265 >= len(archive) {
+    if offset < 0 || offset + trialNameBytes >= len(archive) {
         return nil, fmt.Errorf("missing %s", name)
     }
 
-    source := bzip2.NewReader(bytes.NewReader(archive[offset + 265:]))
-    data, err := io.ReadAll(io.LimitReader(source, int64(size)))
+    source := bzip2.NewReader(bytes.NewReader(archive[offset + trialNameBytes:]))
+    data := make([]byte, size)
 
-    if err != nil || len(data) != size {
-        return nil, fmt.Errorf("invalid %s payload", name)
+    if _, err := io.ReadFull(source, data); err != nil {
+        return nil, fmt.Errorf("invalid %s payload: %w", name, err)
     }
 
     return data, nil
@@ -81,7 +130,6 @@ var verifiedTrial struct {
 // under the launcher entry. No installer code runs and no files are written.
 func pmViewTrial(archive []byte) ([]byte, error) {
     const programHash = "6e7ec252d81a4ea23bb9faace5a6337aea76acbf2b29e620ac7d9e60352567e1"
-    const programBytes = 2842652
 
     if fmt.Sprintf("%x", sha256.Sum256(archive)) != installerHash {
         return nil, fmt.Errorf(
@@ -98,20 +146,12 @@ func pmViewTrial(archive []byte) ([]byte, error) {
         return bytes.Clone(verifiedTrial.image), nil
     }
 
-    //the pinned WarpIN record stores a 265-byte name field before the bzip2 stream
-    start := bytes.Index(archive, []byte("PMView.exe\x00"))
-
-    if start < 0 || start + 265 >= len(archive) {
-        return nil, fmt.Errorf("missing PMView executable")
-    }
-
-    source := bzip2.NewReader(bytes.NewReader(archive[start + 265:]))
-    data, err := io.ReadAll(io.LimitReader(source, programBytes))
+    data, err := readTrialMember(archive, "PMView.exe", trialExeBytes)
     if err != nil {
-        return nil, fmt.Errorf("read PMVIEW.EXE: %w", err)
+        return nil, err
     }
 
-    if len(data) != programBytes || fmt.Sprintf("%x", sha256.Sum256(data)) != programHash {
+    if fmt.Sprintf("%x", sha256.Sum256(data)) != programHash {
         return nil, fmt.Errorf("unexpected PMVIEW.EXE payload")
     }
 
