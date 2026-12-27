@@ -2,6 +2,11 @@ name: Prepare PM Anywhere release
 
 on:
   workflow_dispatch:
+    inputs:
+      windows_ui:
+        description: Test native Windows apps and dialogs with PMView and SysBench after branch packaging
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -111,6 +116,48 @@ jobs:
           name: release-packages
           path: release/packages/
           if-no-files-found: error
+      - name: Exercise native Windows apps and dialogs
+        if: inputs.windows_ui && github.ref_type == 'branch'
+        shell: pwsh
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          # Use the packaged compiler and libraries. Keep test inputs outside the archives.
+          $package = Join-Path $env:RUNNER_TEMP 'PM Anywhere'
+          Expand-Archive -LiteralPath release/packages/pm-anywhere-windows-amd64.zip -DestinationPath $package
+
+          $env:PMANYWHERE_TK_DIR = Join-Path $package 'tk'
+          $env:PMANYWHERE_UNICORN = Join-Path $package 'unicorn.dll'
+          $env:PMANYWHERE_TEST_CONTROLS = Join-Path $env:RUNNER_TEMP 'CONTROLS.EXE'
+
+          & "$package/vpc.exe" -o $env:PMANYWHERE_TEST_CONTROLS "$package/web/demos/pascal/CONTROLS.PAS"
+
+          if ($LASTEXITCODE) {
+              throw 'PM Controls did not compile with the packaged launcher'
+          }
+
+          $audit = & "$package/pm.exe" -headless -audit $env:PMANYWHERE_TEST_CONTROLS | ConvertFrom-Json
+
+          if ($LASTEXITCODE -or !$audit -or $audit.failure -or $audit.reachedUnmapped -or
+              $audit.title -ne 'PM Controls 1.0') {
+              throw 'The packaged Windows launcher did not open PM Controls'
+          }
+
+          # The native benchmark checks guest output after each operation.
+          node scripts/benchmark.cjs --host native
+
+          if ($LASTEXITCODE) {
+              throw 'A bundled Windows application failed'
+          }
+
+          ./scripts/get-apps.ps1 -PMView -Sysbench
+
+          $env:PMANYWHERE_UI_TEST = '1'
+          go test -v -count=1 ./internal/desktop -run '^TestWindowTransitions$'
+
+          if ($LASTEXITCODE) {
+              throw 'Windows desktop or dialog regression'
+          }
 
   draft:
     if: startsWith(github.ref, 'refs/tags/')

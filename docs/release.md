@@ -1,6 +1,7 @@
 # Release preparation
 
 The first release is [PM Anywhere 1.0](releases/1.0.md). Its Git tag is `v1.0`.
+The [1.1 release notes](releases/1.1.md) describe the current test packages.
 
 Local builds and GitHub publication are separate steps. Neither building nor
 packaging updates a remote. The public site and all desktop packages include
@@ -157,6 +158,14 @@ keeps the release unpublished until the maintainer reviews and publishes it.
 Check the seven archives against the checksum file from that same build.
 For later versions the workflow uses `docs/releases/<version>.md` when present
 and falls back to generated notes.
+
+For a branch build, select `windows_ui` to exercise the native Windows
+desktop. This step extracts the Windows archive and uses its compiler,
+Tk and Unicorn to test PM Controls and the bundled programs. It fetches
+the checksum-verified PMView and SysBench inputs on the temporary runner
+after the package upload. The [window test](verification.md#pm-controls-on-macos-and-webassembly)
+checks menus, dialogs, scrolling and resizing. Review the result of this
+step even when the package artifact is already available.
 
 Select GitHub Actions as the Pages source before manually running the
 [Pages workflow](../.github/workflows/pages.yml). It builds a clean
