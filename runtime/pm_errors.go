@@ -62,7 +62,7 @@ func (m *Machine) allocatePMBlock(size int) int {
 
     defer m.set(sp, oldSP)
 
-    if m.memoryAPI("DosAllocMem", slot, size, 0) != 0 {
+    if m.allocatePages(slot, size, false) != rcOK {
         return 0
     }
 

@@ -131,7 +131,9 @@ func checkVirtualMedia(t *testing.T, m *Machine, addr int) {
         t.Fatal("stale device handle")
     }
 
-    if m.openDevice("D:", 0xa010) != cdDrive || m.opticalIO("DosWrite", params{cdDrive}) != 5 {
+    const opticalMode = openDASD | openFailOnError | openShareDenyReadWrite | openAccessReadOnly
+
+    if m.openDevice("D:", opticalMode) != cdDrive || m.dosWrite(params{cdDrive}) != rcAccessDenied {
         t.Fatal("optical drive must be read-only")
     }
 }
@@ -168,8 +170,6 @@ func TestToolTurns(t *testing.T) {
         Presentation: newPresentation(),
         ExitCode:     -1,
 
-        imports:  []string{"DosSleep"},
-        handlers: []importHandler{handlerFor("DosSleep")},
         workers: []worker{{
             id:    2,
             entry: heap,
@@ -182,6 +182,7 @@ func TestToolTurns(t *testing.T) {
         deadline:    time.Now().Add(time.Second),
     }
 
+    child.bindImports([]string{"DOSCALLS.229"})
     child.setup(im, "TOOL.EXE", "")
 
     defer child.Close()

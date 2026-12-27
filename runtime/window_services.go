@@ -178,18 +178,28 @@ func (p *Presentation) windowAt(parent int, point image.Point, descend bool) int
 // broadcast dispatches to the guest descendants selected by BMSG flags.
 // Queue broadcasts use the sole HMQ assigned to this PM presentation.
 func (m *Machine) broadcast(p params) int {
+    const (
+        send        = 0x01         // BMSG_SEND.
+        queue       = 0x02         // BMSG_POSTQUEUE.
+        descendants = 0x04         // BMSG_DESCENDANTS.
+        frames      = 0x08         // BMSG_FRAMEONLY.
+        delivery    = send | queue // Mutually exclusive delivery modes.
+        supported   = delivery | descendants | frames
+    )
+
     parent, flags := p[0], p[4]
 
-    if parent == 0 {
-        parent = 1
+    if parent == nullHandle {
+        parent = hwndDesktop
     }
 
-    if flags &^ 15 != 0 || flags & 3 == 3 || m.pmAPI("WinIsWindow", params{0, parent}) == 0 {
-        return 0
+    if flags &^ supported != 0 || flags & delivery == delivery ||
+        m.winIsWindow(params{nullHandle, parent}) == pmFalse {
+        return pmFalse
     }
 
-    if flags & 2 != 0 {
-        return m.windowAPI("WinPostQueueMsg", params{17, p[1], p[2], p[3]})
+    if flags & queue != 0 {
+        return m.winPostQueueMsg(params{pmQueue, p[1], p[2], p[3]})
     }
 
     targets := m.windowChildren(parent)
@@ -204,32 +214,32 @@ func (m *Machine) broadcast(p params) int {
 
         visited[hwnd] = true
 
-        if flags & 4 != 0 {
+        if flags & descendants != 0 {
             targets = append(targets, m.windowChildren(hwnd)...)
         }
 
-        if flags & 8 != 0 && hwnd != m.frameHWND && m.systemClasses[hwnd] != wcFrame {
+        if flags & frames != 0 && hwnd != m.frameHWND && m.systemClasses[hwnd] != wcFrame {
             continue
         }
 
-        if flags & 1 != 0 {
+        if flags & send != 0 {
             m.sendToOwner(params{hwnd, p[1], p[2], p[3]})
         } else {
-            if len(m.queue) >= 256 {
-                return 0
+            if len(m.queue) >= maxQueuedMessages {
+                return pmFalse
             }
 
             m.post(event{hwnd, p[1], p[2], p[3]})
         }
     }
 
-    return 1
+    return pmTrue
 }
 
 // minimizedPosition chooses a free icon cell nearest to the requested point.
 // The SWP includes both SWP_MOVE and SWP_SIZE in the documented field order.
 func (m *Machine) minimizedPosition(p params) int {
-    if p[1] == 0 || m.pmAPI("WinIsWindow", params{0, p[0]}) == 0 {
+    if p[1] == 0 || m.winIsWindow(params{nullHandle, p[0]}) == 0 {
         return 0
     }
 
@@ -324,75 +334,6 @@ func (m *Machine) TakeAlarm() int {
     m.alarm = 0
 
     return alarm - 1
-}
-
-// windowAPI handles desktop queries and messages within the active PM frame.
-func (m *Machine) windowAPI(api string, p params) int {
-    switch api {
-        case "WinPostQueueMsg":
-            if p[0] != 17 || len(m.queue) >= 256 {
-                return 0
-            }
-
-            m.post(event{0, p[1], p[2], p[3]})
-
-        case "WinBroadcastMsg":
-            return m.broadcast(p)
-
-        case "WinWindowFromPoint":
-            if p[1] == 0 {
-                return 0
-            }
-
-            point := image.Pt(int(int32(m.word(p[1]))), int(int32(m.word(p[1] + 4))))
-
-            return m.windowAt(p[0], point, p[2] != 0)
-
-        case "WinIsWindowShowing":
-            if visibility := m.windows.visibility; visibility != nil {
-                if !visibility[p[0]] {
-                    return 0
-                }
-            } else if !m.windowShown(p[0]) {
-                return 0
-            }
-
-        case "WinGetMinPosition":
-            return m.minimizedPosition(p)
-
-        case "WinFlashWindow":
-            if m.pmAPI("WinIsWindow", params{0, p[0]}) == 0 {
-                return 0
-            }
-
-            m.sendToOwner(params{p[0], wmFlashWindow, p[1], 0})
-
-        case "WinLockVisRegions":
-            if p[0] != 1 {
-                return 0
-            }
-
-            return m.lockVisibility(p[1] != 0)
-
-        case "WinEnablePhysInput":
-            if p[0] != 1 {
-                return 0
-            }
-
-            m.windows.inputDisabled = p[1] == 0
-
-        case "WinGetPhysKeyState":
-            return m.physicalKey(p[1])
-
-        case "WinQueryPointer":
-            if m.pointerShape != 0 {
-                return m.pointerShape
-            }
-
-            return systemPointerBase + sptrArrow // SPTR_ARROW
-    }
-
-    return 1
 }
 
 // winPostQueueMsg posts a thread message only to the current PM queue.

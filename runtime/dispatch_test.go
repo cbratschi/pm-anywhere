@@ -1,92 +1,61 @@
 package pm
 
 import (
-    "go/ast"
-    "go/parser"
-    "go/token"
-    "os"
-    "strconv"
+    "reflect"
+    "runtime"
     "strings"
     "testing"
 )
 
-// dispatchCases collects the API names handled by production dispatchers.
-// String constants in the ordinal table, comments and tests do not count.
-type dispatchCases map[string]bool
+// checkAdapter verifies the actual Go method selected for a published export.
+// This catches swapped methods even when both have the right ABI signature.
+func checkAdapter(t *testing.T, key, name string, call any) {
+    t.Helper()
 
-// record visits switch statements that select a handler by API name.
-// Each explicit string label contributes one candidate dispatch target.
-func (names dispatchCases) record(node ast.Node) bool {
-    stmt, ok := node.(*ast.SwitchStmt)
+    entry := reflect.ValueOf(call)
 
-    if !ok {
-        return true
+    if name == "" || entry.IsNil() {
+        t.Fatalf("%s has an incomplete binding for %q", key, name)
     }
 
-    tag, ok := stmt.Tag.(*ast.Ident)
+    want := ".(*Machine)." + strings.ToLower(name[:1]) + name[1:]
 
-    if !ok || tag.Name != "api" {
-        return true
+    //the first Wasm instruction can belong to an inlined helper
+    const endOfStack = uintptr(0) // Let CallersFrames expand the final inline chain.
+
+    frames := runtime.CallersFrames([]uintptr{entry.Pointer(), endOfStack})
+    frame, more := frames.Next()
+
+    for frame.Func == nil && more {
+        frame, more = frames.Next()
     }
 
-    for _, item := range stmt.Body.List {
-        clause := item.(*ast.CaseClause)
+    got := frame.Function
 
-        for _, value := range clause.List {
-            literal, ok := value.(*ast.BasicLit)
-
-            if !ok || literal.Kind != token.STRING {
-                continue
-            }
-
-            name, err := strconv.Unquote(literal.Value)
-            if err != nil {
-                continue
-            }
-
-            names[name] = true
-        }
+    if !strings.HasSuffix(got, want) {
+        t.Errorf("%s (%s) invokes %s, expected %s", key, name, got, want)
     }
-
-    return true
 }
 
-// TestOrdinalDispatch checks the static assessment without a guest binary.
-// An explicit case is necessary but cannot prove the behavior of the handler.
+// TestOrdinalDispatch checks every adapter, the identity of named imports
+// and the distinction between a 32-bit trap and a 16-bit Pascal call.
 func TestOrdinalDispatch(t *testing.T) {
-    entries, err := os.ReadDir(".")
-    if err != nil {
-        t.Fatal(err)
-    }
+    for key, spec := range exports.byOrdinal {
+        checkAdapter(t, key, spec.name, spec.call)
 
-    positions := token.NewFileSet()
-    names := make(dispatchCases)
+        module, _, _ := strings.Cut(key, ".")
+        named := module + "." + strings.ToLower(spec.name)
 
-    for _, entry := range entries {
-        path := entry.Name()
-
-        if entry.IsDir() || !strings.HasSuffix(path, ".go") ||
-            strings.HasSuffix(path, "_test.go") || path == "audit.go" {
-            continue
+        if exports.resolve(key) != spec || exports.resolve(named) != spec {
+            t.Errorf("%s differs from %s", key, named)
         }
-
-        file, err := parser.ParseFile(positions, path, nil, parser.SkipObjectResolution)
-        if err != nil {
-            t.Fatal(err)
-        }
-
-        ast.Inspect(file, names.record)
     }
 
     for key, spec := range segmented {
-        if !names[spec.name] || spec.call == nil || spec.bytes < 2 || ordinals[key] != "" {
-            t.Errorf("invalid far dispatch for %s (%s)", key, spec.name)
-        }
-    }
+        checkAdapter(t, key, spec.name, spec.call)
 
-    for key, name := range ordinals {
-        if !names[name] {
-            t.Errorf("%s maps to %s without a dispatch case", key, name)
+        if spec.bytes < wordBytes || spec.bytes % wordBytes != 0 || exports.resolve(key) != nil {
+            t.Errorf("invalid Pascal binding for %s (%s)", key, spec.name)
         }
     }
 }

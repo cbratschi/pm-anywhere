@@ -41,9 +41,9 @@ type Machine struct {
     Tools           map[string][]byte // Additional guest executables keyed by absolute virtual path.
     parent          *Machine
     giveable        map[int]bool
-    toolsRunning    [4]*Machine // Slots stay reserved until DosWaitChild collects their results.
-    toolUntil       time.Time   // End of a child main thread's turn, zero outside the tool scheduler.
-    resumeAt        time.Time   // Earliest useful host resume during a virtual device wait.
+    toolsRunning    [maxChildProcesses]*Machine // Slots stay reserved until DosWaitChild collects their results.
+    toolUntil       time.Time                   // End of a child main thread's turn, zero outside the tool scheduler.
+    resumeAt        time.Time                   // Earliest useful host resume during a virtual device wait.
     childPending    bool
     childCode       int
     pipes           map[int]*pipe
@@ -55,10 +55,10 @@ type Machine struct {
     services        guestServices // Machine-local PM, multimedia and scripting state.
     workplace       workplaceState
     process         processState
-    term            *terminal          // Non-nil for interactive sessions.
-    console         *terminal          // Shared far-call device, including redirected output.
-    farCounters     map[string]*Import // Optional counters keyed by module and ordinal.
-    *Presentation                      // Window state, valid between calls to Run.
+    term            *terminal     // Non-nil for interactive sessions.
+    console         *terminal     // Shared far-call device, including redirected output.
+    audit           *Observations // Optional counters for this machine, including late imports.
+    *Presentation                 // Window state, valid between calls to Run.
 
     SystemLanguage string // "de" for German system dialogs. The default is English.
 
@@ -101,9 +101,10 @@ type Machine struct {
     depth           int
     stopped         bool
     initialized     bool
-    contexts        [20]uintptr     // Saved CPU state at each nested callback depth.
-    handlers        []importHandler // Prelinked entry points in import table order.
-    imports         []string        // API names indexed by the two-byte import stubs.
+    contexts        [maxCallbackDepth]uintptr // Saved CPU state at each nested callback depth.
+    imports         []boundImport             // LX order followed by late system procedure bindings.
+    procedures      map[*flatExport]int       // First guest address per export, created on demand.
+    defaultProc     int                       // WinDefWindowProc guest trap, zero when not imported.
 
     sound        soundBlaster
     releasePorts func()
@@ -167,9 +168,9 @@ func NewWithLibraries(name string, data []byte, args string, libraries map[strin
         events:       map[int]int{},
         mutexNames:   map[string]int{},
         semRefs:      map[int]int{},
-        fileLimit:    20,
+        fileLimit:    initialFileLimit,
         mutex:        map[int]int{},
-        ExitCode:     -1,
+        ExitCode:     exitPending,
     }
 
     defer func() {
@@ -193,29 +194,11 @@ func NewWithLibraries(name string, data []byte, args string, libraries map[strin
         must(err)
     }
 
-    m.imports = make([]string, len(im.Imports))
-    m.handlers = make([]importHandler, len(im.Imports))
+    flags := m.bindImports(im.Imports)
+    m.canOpenModal = flags & mayOpenModal != 0
 
-    for index, key := range im.Imports {
-        name := ordinals[key]
-
-        if name == "" {
-            name = key
-        }
-
-        m.imports[index] = name
-        m.handlers[index] = handlerFor(name)
-
-        if name == "DosStartSession" && m.process.source == nil {
-            m.process.source = sessionSource(m.Name, data, libraries)
-        }
-
-        //a dynamically resolved PM procedure can open a modal dialog on its first call
-        if name == "WinDlgBox" || name == "WinProcessDlg" ||
-            name == "WinFileDlg" || name == "WinFontDlg" || name == "WinTrackRect" ||
-            name == "DosQueryProcAddr" {
-            m.canOpenModal = true
-        }
+    if flags & startsSession != 0 && m.process.source == nil {
+        m.process.source = sessionSource(m.Name, data, libraries)
     }
 
     m.setup(im, m.Name, args)
@@ -280,16 +263,6 @@ func (m *Machine) Close() {
     }
 }
 
-// api resolves the INT3 address of an import stub. Unknown ordinals retain
-// their module and number so the host can identify the missing API.
-func (m *Machine) api(addr int) string {
-    if addr <= traps || addr & 1 != 0 || addr > traps + len(m.imports) * 2 {
-        return ""
-    }
-
-    return m.imports[(addr - traps) / 2 - 1]
-}
-
 // traceArgumentCount is the historical prefix of the OS/2 stack shown in a trace.
 const traceArgumentCount = 5
 
@@ -337,16 +310,18 @@ func (m *Machine) Run() error {
 // budget. It returns the guest error before any further input is processed.
 func (m *Machine) runStep() error {
     const (
-        windowAPI = 3
-        frameTime = 10 * time.Second
+        windowAPI      = 3                // LX application type requiring Presentation Manager.
+        actionTime     = 3 * time.Second  // Ordinary input without window creation.
+        frameTime      = 10 * time.Second // Extra work during WM_CREATE and initial layout.
+        callsPerColumn = 32               // Allow periodic paint and resize to overlap at each pixel column.
     )
 
     if m.manualFrame {
-        return m.run(manualFrameLimits(), frameCalls, 3000000)
+        return m.run(manualFrameLimits(), frameCalls, interactiveInstructions)
     }
 
-    calls := 12000
-    limits := runLimits{action: 3 * time.Second}
+    calls := interactiveCallLimit
+    limits := runLimits{action: actionTime}
 
     //the first WM_CREATE and WM_PAINT can include an entire directory tree
     if m.parent == nil && len(m.Tools) == 0 && m.Image != nil && m.Image.kind == windowAPI {
@@ -361,26 +336,32 @@ func (m *Machine) runStep() error {
         //a resize can coincide with a periodic repaint, each sampling and
         //drawing every column through several device and graphics calls
         width := m.sizes[m.clientHWND][0]
-        calls = max(calls, 32 * min(width, maxSurfaceAxis))
+        calls = max(calls, callsPerColumn * min(width, maxSurfaceAxis))
     }
 
-    return m.run(limits, calls, 3000000)
+    return m.run(limits, calls, interactiveInstructions)
 }
 
 // batchLimits bounds a compiler pass on slow hosts. A job without output
 // always has a one-minute limit. WebAssembly allows longer gaps between
 // library blocks. No job can extend its original six-minute deadline.
 func batchLimits() runLimits {
-    progress := 30 * time.Second
+    const (
+        nativeProgress = 30 * time.Second // Maximum silence between native output writes.
+        batchSilence   = time.Minute      // Initial wait and maximum gap on WebAssembly.
+        batchDeadline  = 6 * time.Minute  // Absolute cap even for jobs producing constant output.
+    )
+
+    progress := nativeProgress
 
     if runtime.GOOS == "js" {
-        progress = time.Minute
+        progress = batchSilence
     }
 
     return runLimits{
-        action:   time.Minute,
+        action:   batchSilence,
         progress: progress,
-        total:    6 * time.Minute,
+        total:    batchDeadline,
     }
 }
 
@@ -389,7 +370,7 @@ func batchLimits() runLimits {
 // Growing output can renew the wait up to the absolute batch limit.
 // Interactive calls keep the usual limits, including after this call returns.
 func (m *Machine) RunBatch() error {
-    return m.run(batchLimits(), 180000, 30000000)
+    return m.run(batchLimits(), batchCallLimit, batchInstructions)
 }
 
 // RunBatchWithEvents runs a synchronous batch on the caller's thread. Between
@@ -471,7 +452,7 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
         m.outputWait = limits.progress
         m.budget = calls
         m.instructions = instructions
-        m.sliceEnd = now.Add(45 * time.Millisecond)
+        m.sliceEnd = now.Add(hostSlice)
     }
 
     if !m.canOpenModal && !m.AsyncStartup && len(m.Tools) == 0 {
@@ -545,6 +526,11 @@ func (m *Machine) runInteractive(yield func(error) bool) {
 
 // runSlice advances to a blocking import, processor exit or guest fault.
 func (m *Machine) runSlice() (err error) {
+    const (
+        cacheTestFactor = 2 // Maximum scratch capacity in multiples of advertised RAM.
+        shortYieldLimit = 8 // One-millisecond worker sleeps allowed per host turn.
+    )
+
     if m.stopped {
         return fmt.Errorf("process stopped")
     }
@@ -568,14 +554,14 @@ func (m *Machine) runSlice() (err error) {
 
         if len(m.Tools) > 0 {
             //a cache test writes up to twice the virtual machine's reported physical RAM
-            m.Drive.scratch = 2 * physicalMemory
+            m.Drive.scratch = cacheTestFactor * physicalMemory
             m.media = &virtualMedia{}
         }
 
         m.initLibraries()
     }
 
-    m.shortYields = 8
+    m.shortYields = shortYieldLimit
 
     //a periodic invalidation can share the queued resize paint
     if len(m.blocked) > 0 && m.resumeSleepers(time.Now(), 0) &&
@@ -616,8 +602,8 @@ func (m *Machine) runSlice() (err error) {
 // invoke calls a guest window procedure synchronously. Save the interrupted
 // registers, arrange a system calling convention stack and return its EAX.
 func (m *Machine) invoke(proc int, args ...int) int {
-    if proc == 0 {
-        return 0
+    if proc == nullPointer {
+        return unhandledMessage
     }
 
     check(m.depth < len(m.contexts), "callback depth limit")
@@ -630,13 +616,15 @@ func (m *Machine) invoke(proc int, args ...int) int {
 
     m.depth++
 
-    defer func() { m.depth-- }()
+    defer func() {
+        m.depth--
+    }()
 
     uc(ctxSave(m.handle, ctx))
 
     defer ctxRestore(m.handle, ctx)
 
-    stack := m.reg(sp) - 4 * (1 + len(args))
+    stack := m.reg(sp) - dwordBytes * (1 + len(args)) // Return trap followed by the arguments.
 
     m.words(stack, append([]int{traps}, args...)...)
     m.set(sp, stack)
@@ -650,15 +638,15 @@ func (m *Machine) invoke(proc int, args ...int) int {
 // by this ABI. Each guest parameter occupies one ULONG on the x86 stack.
 const maxArgumentWords = 12
 
-// params contains up to twelve 32-bit OS/2 arguments in declaration order.
-// Pointers stay in the guest address space until explicitly read or written.
-type params [12]int
+// params holds the OS/2 arguments in declaration order. Pointers stay in
+// the guest address space until explicitly read or written.
+type params [maxArgumentWords]int
 
-// Fetch a full OS/2 call frame in one native call. The stack starts just
+// arguments fetches the OS/2 call frame in one transfer. The stack starts just
 // below the end of its LX object, so an early call may have fewer words.
 func (m *Machine) arguments() (p params) {
-    start := m.reg(sp) + 4
-    n := len(p) * 4
+    start := m.reg(sp) + dwordBytes // Skip the flat return address.
+    n := len(p) * dwordBytes
 
     if start <= m.Image.stack {
         n = min(n, m.Image.stack - start)
@@ -666,8 +654,8 @@ func (m *Machine) arguments() (p params) {
 
     raw := m.read(start, n)
 
-    for i := range n / 4 {
-        p[i] = int(le.Uint32(raw[i * 4:]))
+    for i := range n / dwordBytes {
+        p[i] = int(le.Uint32(raw[i * dwordBytes:]))
     }
 
     return p
@@ -680,6 +668,20 @@ func (m *Machine) arguments() (p params) {
 // A two-byte INT3/RET stub for each import yields to the host. A synchronous
 // WinSendMsg can re-enter the guest while the caller's CPU context is saved.
 func (m *Machine) execute() bool {
+    const (
+        cooperativeInstructions = 1_000_000              // Bound UI polling latency during concurrent work.
+        filterInstructions      = 64_000_000             // Initial allowance for long native image filters.
+        encodingInstructions    = 8_000_000              // Limit later encoding passes between host polls.
+        transferInstructions    = 65_536                 // Short turns while threads compete for a device.
+        workerCallLimit         = 900_000_000            // Long, multi-pass file and memory benchmark jobs.
+        toolTimeout             = time.Minute            // One bounded turn for a child job before it yields.
+        timerPollMask           = 256 - 1                // Check scheduled DOS events every 256 iterations.
+        workerPollMask          = 1024 - 1               // Sample worker fairness and the guest clock every 1024 iterations.
+        workerSlice             = time.Millisecond       // Prevent foreground I/O from starving timer workers.
+        filterSlice             = 250 * time.Millisecond // Publish progress during long synchronous filters.
+        breakpointBytes         = 1                      // The x86 PC follows the one-byte INT3 instruction.
+    )
+
     owner := m
 
     if m.parent != nil {
@@ -688,7 +690,7 @@ func (m *Machine) execute() bool {
 
     cooperative := len(owner.Tools) > 0 &&
         owner.yieldUI != nil &&
-        (m.parent != nil || m.workerID != 0)
+        (m.parent != nil || m.workerID != mainThreadID)
     limit := m.instructions
 
     //long image filters can run for many blocks between PM calls
@@ -696,34 +698,34 @@ func (m *Machine) execute() bool {
 
     if interactive && runtime.GOOS == "js" {
         //keep the desktop responsive during compression on slower Wasm engines
-        limit = 1000000
+        limit = cooperativeInstructions
     } else if m.manualFrame {
-        limit = max(limit, 64000000)
+        limit = max(limit, filterInstructions)
     }
 
     if cooperative {
-        limit = 1000000
+        limit = cooperativeInstructions
 
-        if (m.workerID != 0 && m.media != nil && len(m.media.ready) > 0) ||
-            (!m.toolUntil.IsZero() && (m.workerID != 0 || len(m.workers) > 0)) {
+        if (m.workerID != mainThreadID && m.media != nil && len(m.media.ready) > 0) ||
+            (!m.toolUntil.IsZero() && (m.workerID != mainThreadID || len(m.workers) > 0)) {
             //give competing threads time to run between device transfers
-            limit = 65536
+            limit = transferInstructions
         }
 
         if !owner.extended {
             owner.extended = true
-            owner.deadline = time.Now().Add(60 * time.Second)
-            owner.budget = 180000
+            owner.deadline = time.Now().Add(toolTimeout)
+            owner.budget = batchCallLimit
 
-            if m.workerID != 0 && m.parent == nil {
+            if m.workerID != mainThreadID && m.parent == nil {
                 //timed file and memory suites run several passes in one worker
-                owner.budget = 900000000
+                owner.budget = workerCallLimit
                 owner.deadline = owner.jobEnd
             }
         }
     }
 
-    isolated := cooperative && m.parent != nil && m.workerID == 0 && len(m.workers) == 0
+    isolated := cooperative && m.parent != nil && m.workerID == mainThreadID && len(m.workers) == 0
     timeout, count := cpuSlice(limit, isolated)
     pc := m.reg(ip)
     started := time.Now()
@@ -738,7 +740,7 @@ func (m *Machine) execute() bool {
 
             now = time.Now()
             started = now
-            m.sliceEnd = now.Add(45 * time.Millisecond)
+            m.sliceEnd = now.Add(hostSlice)
         }
 
         m.budget--
@@ -748,12 +750,12 @@ func (m *Machine) execute() bool {
         check(m.budget >= 0 && now.Before(m.deadline), "execution budget exceeded")
 
         if (len(m.eventTimers) > 0 || len(m.blocked) > 0) &&
-            m.atThreadRoot() && (cooperative || m.budget & 255 == 0) {
+            m.atThreadRoot() && (cooperative || m.budget & timerPollMask == 0) {
             before := len(m.workers)
 
             m.pollTimers(now)
 
-            if m.workerID != 0 && len(m.workers) > before {
+            if m.workerID != mainThreadID && len(m.workers) > before {
                 m.preempted = true
 
                 return false
@@ -761,9 +763,9 @@ func (m *Machine) execute() bool {
         }
 
         if ran && m.atThreadRoot() && !m.toolUntil.IsZero() &&
-            (!now.Before(m.toolUntil) || (m.workerID == 0 && len(m.workers) > 0)) {
+            (!now.Before(m.toolUntil) || (m.workerID == mainThreadID && len(m.workers) > 0)) {
             //the creator and its workers each get a turn before the next process
-            m.preempted = m.workerID != 0
+            m.preempted = m.workerID != mainThreadID
 
             return false
         }
@@ -772,16 +774,16 @@ func (m *Machine) execute() bool {
             return false
         }
 
-        if cooperative && ran && m.workerID != 0 && m.atThreadRoot() &&
+        if cooperative && ran && m.workerID != mainThreadID && m.atThreadRoot() &&
             (len(m.workers) > 0 || !m.toolUntil.IsZero()) &&
-            (m.budget & 1023 == 0 || now.Sub(started) >= time.Millisecond) {
+            (m.budget & workerPollMask == 0 || now.Sub(started) >= workerSlice) {
             //a foreground I/O loop can otherwise starve its timer worker
             m.preempted = true
 
             return false
         }
 
-        if cooperative && m.budget & 1023 == 0 {
+        if cooperative && m.budget & workerPollMask == 0 {
             //the global information segment exposes a live millisecond clock
             m.words(gis, int(now.Unix()), int(uint32(now.UnixMilli())))
         }
@@ -793,7 +795,7 @@ func (m *Machine) execute() bool {
             owner.yieldJob()
 
             started = time.Now()
-            owner.sliceEnd = started.Add(45 * time.Millisecond)
+            owner.sliceEnd = started.Add(hostSlice)
 
             continue
         }
@@ -801,44 +803,49 @@ func (m *Machine) execute() bool {
         rc := emuStart(m.handle, uint64(pc), 0, timeout, count)
         ran = true
         pc = m.reg(ip)
-        addr := pc - 1
+        addr := pc - breakpointBytes
 
         //a translation block may end before the next PM call
-        if rc == 0 && pc != 0 && (cooperative || interactive) {
-            if interactive && limit > 8000000 {
+        if rc == ucSuccess && pc != nullPointer && (cooperative || interactive) {
+            if interactive && limit > encodingInstructions {
                 //subsequent chunks bound host latency during a long encoding pass
-                limit = 8000000
+                limit = encodingInstructions
                 timeout, count = cpuSlice(limit, false)
             }
 
-            if interactive && time.Since(started) >= 250 * time.Millisecond {
+            if interactive && time.Since(started) >= filterSlice {
                 m.yieldJob()
 
                 started = time.Now()
-                m.sliceEnd = started.Add(45 * time.Millisecond)
+                m.sliceEnd = started.Add(hostSlice)
             }
 
             continue
         }
 
-        if rc == 0 {
-            panic(fmt.Errorf("guest stopped or instruction budget reached at %#x", addr + 1))
+        if rc == ucSuccess {
+            panic(fmt.Errorf("guest stopped or instruction budget reached at %#x", pc))
         }
 
         // UC_ERR_EXCEPTION is expected for the INT3 import stubs.
-        if rc != 21 {
-            panic(fmt.Errorf("CPU stopped at %#x (%s)", addr + 1, errorString(rc)))
+        if rc != ucException {
+            panic(fmt.Errorf("CPU stopped at %#x (%s)", pc, errorString(rc)))
         }
 
         if addr == traps {
             return true
         }
 
-        if m.console != nil && addr >= 0xfc01 && addr < 0xfe00 && m.reg(cs) == m.segments[traps] {
-            code := m.termCall((addr - 0xfc01) / 8)
+        if m.console != nil && addr >= firstFarInterrupt && addr < farStubEnd &&
+            m.reg(cs) == m.segments[traps] {
+            index, valid := farInterruptIndex(addr)
+
+            check(valid, "unexpected guest far interrupt at %#x", addr)
+
+            code := m.termCall(index)
 
             if code == wait {
-                m.set(ip, addr - 1)
+                m.set(ip, addr - farInterruptDelta)
 
                 return false
             }
@@ -848,20 +855,20 @@ func (m *Machine) execute() bool {
             continue
         }
 
-        api := m.api(addr)
+        slot := m.importAt(addr)
 
-        check(api != "", "unexpected guest interrupt at %#x", addr)
+        check(slot != nil, "unexpected guest interrupt at %#x", addr)
 
         m.Calls++
 
-        m.LastAPI = api
+        m.LastAPI = slot.name
         p := m.arguments()
 
         if m.Trace != nil {
-            fmt.Fprintf(m.Trace, "%s%s %x\n", strings.Repeat("  ", m.depth), api, p[:5])
+            fmt.Fprintf(m.Trace, "%s%s %x\n", strings.Repeat("  ", m.depth), slot.name, p[:traceArgumentCount])
         }
 
-        result := m.handlers[(addr - traps) / 2 - 1](m, api, p)
+        result := slot.invoke(m, p)
 
         if result == wait {
             check(m.atThreadRoot(), "nested wait unsupported")
@@ -876,7 +883,9 @@ func (m *Machine) execute() bool {
 
 // output appends redirected DOS or VIO bytes subject to the session quota.
 func (m *Machine) output(b []byte) {
-    check(len(m.outputBytes) + len(b) <= 1 << 20, "console output limit")
+    const maxConsoleBytes = 1 << 20 // Cap redirected guest output retained in memory.
+
+    check(len(m.outputBytes) + len(b) <= maxConsoleBytes, "console output limit")
 
     m.outputBytes = append(m.outputBytes, b...)
 }
@@ -884,11 +893,13 @@ func (m *Machine) output(b []byte) {
 // Console returns accumulated CP850 output as UTF-8 with control characters
 // removed except for line feeds and tabs. Reading it leaves the buffer intact.
 func (m *Machine) Console() string {
+    const omit = -1 // strings.Map drops a rune for a negative return value.
+
     return strings.Map(func(c rune) rune {
-        if c >= 32 && c != 127 || c == '\n' || c == '\t' {
+        if c >= ' ' && c != '\x7f' || c == '\n' || c == '\t' {
             return c
         }
 
-        return -1
+        return omit
     }, decode(m.outputBytes))
 }

@@ -115,7 +115,7 @@ func (c *cpu) initializeThread(base, bottom, top, id int) {
 
 // uc turns native emulator failures into faults caught at the machine boundary.
 func uc(rc int32) {
-    if rc != 0 {
+    if rc != ucSuccess {
         panic(fmt.Errorf("Unicorn: %s", errorString(rc)))
     }
 }
@@ -174,10 +174,10 @@ func (c *cpu) write(addr int, b []byte) {
 
 // words packs adjacent OS/2 ULONG values into a single guest memory write.
 func (c *cpu) words(addr int, words ...int) {
-    b := make([]byte, 4 * len(words))
+    b := make([]byte, dwordBytes * len(words))
 
     for i, v := range words {
-        le.PutUint32(b[i * 4:], uint32(v))
+        le.PutUint32(b[i * dwordBytes:], uint32(v))
     }
 
     c.write(addr, b)
@@ -185,7 +185,7 @@ func (c *cpu) words(addr int, words ...int) {
 
 // word reads one little-endian guest ULONG, including unaligned structure fields.
 func (c *cpu) word(addr int) int {
-    return int(le.Uint32(c.read(addr, 4)))
+    return int(le.Uint32(c.read(addr, dwordBytes)))
 }
 
 // decode converts guest code page 850 strings to UTF-8 for the host interface.
@@ -198,7 +198,9 @@ func decode(b []byte) string {
 // text reads a bounded ASCIIZ string without crossing an unmapped page after
 // its terminator. The OS/2 null pointer represents an omitted string.
 func (c *cpu) text(p int) string {
-    return c.textLimit(p, 1024)
+    const maxGuestText = 1024 // Byte limit for a NUL-terminated scalar argument.
+
+    return c.textLimit(p, maxGuestText)
 }
 
 // textLimit reads at most limit guest bytes up to the first NUL, even
@@ -246,8 +248,8 @@ func (c *cpu) putText(p int, s string, limit int) int {
 // Flat selectors use page granularity. Tiled aliases cover exactly 64 KiB.
 func (c *cpu) descriptor(slot, base, access, mode int) {
     c.write(gdt + slot, []byte{
-        255, 255, byte(base), byte(base >> 8),
-        byte(base >> 16), byte(access), byte(mode), byte(base >> 24),
+        byteMask, byteMask, byte(base), byte(base >> byteBits),
+        byte(base >> wordBits), byte(access), byte(mode), byte(base >> (wordBits + byteBits)),
     })
 }
 
@@ -255,48 +257,61 @@ func (c *cpu) descriptor(slot, base, access, mode int) {
 // FS addresses the thread information block. The stack holds a return stub,
 // module handle, reserved word, environment and command line pointers.
 func (c *cpu) setup(im *Image, name, args string) {
+    const (
+        initialStackBytes = 16 << 10       // Guest stack extent initially reported in the TIB.
+        startupBytes      = 5 * dwordBytes // Return address and four LX entry arguments.
+        initialGISWord    = 310            // Preserve the original third GIS word after both clocks.
+        noParent          = 0              // The sandbox root has no parent PID.
+        noStatus          = 0              // Initial PIB status flags.
+        pmSession         = 3              // PIB application type for a Presentation Manager process.
+        reserved          = 0              // Reserved argument to the LX entry procedure.
+        flatBase          = 0              // All linear guest addresses use a zero segment base.
+        breakpoint        = 0xcc           // INT3 enters the runtime before the guest returns.
+        nearReturn        = 0xc3           // RET resumes a 32-bit caller.
+    )
+
     bindCPU()
-    uc(openCPU(4, 4, &c.handle)) // UC_ARCH_X86, UC_MODE_32
-    // UC_CTL_WRITE(UC_CTL_TCG_BUFFER_SIZE, 1) limits the translation cache.
-    uc(ctl(c.handle, 0x4400000d, 8 << 20))
+    uc(openCPU(ucArchX86, ucMode32, &c.handle))
+    uc(ctl(c.handle, ucSetCacheSize, translationBytes))
 
     for _, o := range im.objects {
-        uc(memMap(c.handle, uint64(o.addr), uintptr(len(o.data)), uint32(o.flags & 7)))
+        uc(memMap(c.handle, uint64(o.addr), uintptr(len(o.data)), uint32(o.flags & objectAccessMask)))
         c.write(o.addr, o.data)
     }
 
-    uc(memMap(c.handle, gdt, 0x9000, 3))
-    uc(memMap(c.handle, gis, page, 1))
-    c.descriptor(gis >> 13, gis, 0x91, 0)
+    uc(memMap(c.handle, gdt, processAreaBytes, dataPermissions))
+    uc(memMap(c.handle, gis, page, readAccess))
+    c.descriptor(gis >> tileSelectorShift, gis, readOnlyData, tileMode)
 
     now := time.Now()
 
-    c.words(gis, int(now.Unix()), int(uint32(now.UnixMilli())), 310)
-    uc(memMap(c.handle, traps, 0x10000, 5))
-    c.write(traps, bytes.Repeat([]byte{0xcc, 0xc3}, 32768))
-    c.descriptor(8, 0, 0x9b, 0xcf)
-    c.descriptor(16, 0, 0x93, 0xcf)
-    c.descriptor(24, tib, 0x93, 0xcf)
+    c.words(gis, int(now.Unix()), int(uint32(now.UnixMilli())), initialGISWord)
+
+    uc(memMap(c.handle, traps, trapPageBytes, trapPermissions))
+    c.write(traps, bytes.Repeat([]byte{breakpoint, nearReturn}, trapPageBytes / flatStubBytes))
+    c.descriptor(flatCodeSelector, flatBase, readableCode, flatMode)
+    c.descriptor(flatDataSelector, flatBase, writableData, flatMode)
+    c.descriptor(threadInfoSelector, tib, writableData, flatMode)
 
     for base, slot := range im.aliases {
-        c.descriptor(slot, base, 0x9b, 0)
+        c.descriptor(slot, base, readableCode, tileMode)
     }
 
     c.segments = map[int]int{}
-    table := [3]uint64{0, gdt, 8191}
+    //Unicorn's x86 memory register has a selector, base and inclusive limit
+    table := [...]uint64{nullHandle, gdt, gdtBytes - 1}
 
     uc(regWrite(c.handle, gdtr, unsafe.Pointer(&table)))
-    c.set(cs, 8)
-    c.set(ds, 16)
-    c.set(es, 16)
-    c.set(ss, 16)
-    c.set(fs, 24)
-    c.words(tib, -1, im.stack - 0x4000, im.stack, tib + 64, 0, 1)
-    c.words(tib + 64, 1, 0x200, 1, 0)
-    c.words(pib, 1, 0, 1, cmd, env, 0, 3)
+    c.set(cs, flatCodeSelector)
+    c.set(ds, flatDataSelector)
+    c.set(es, flatDataSelector)
+    c.set(ss, flatDataSelector)
+    c.set(fs, threadInfoSelector)
+    c.initializeThread(tib, im.stack - initialStackBytes, im.stack, pmThreadID)
+    c.words(pib, pmProcessID, noParent, mainModule, cmd, env, noStatus, pmSession)
     c.putText(cmd, name + "\x00" + args + "\x00", page)
     c.putText(env, "PATH=C:\\\x00\x00", page)
-    c.words(im.stack - 20, traps, 1, 0, env, cmd)
-    c.set(sp, im.stack - 20)
+    c.words(im.stack - startupBytes, traps, mainModule, reserved, env, cmd)
+    c.set(sp, im.stack - startupBytes)
     c.set(ip, im.entry)
 }

@@ -125,6 +125,40 @@ func (m *Machine) winScrollWindow(p params) int {
     return pmTrue
 }
 
+// winBeginPaint consumes the pending area and returns its bounding RECTL.
+// A directly sent WM_PAINT has no queued damage and uses the whole window.
+func (m *Machine) winBeginPaint(p params) int {
+    hwnd := p[0]
+    view := m.messageFrame(hwnd)
+    bounds := view.clientRect(hwnd)
+    parts := view.updates[hwnd].parts
+
+    if !view.liveWindow(hwnd) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    if !view.beginPaintClip(hwnd, p[1], parts) {
+        return nullHandle
+    }
+
+    view.finishUpdate(hwnd)
+
+    //a later validation cannot clear invalidations received during this paint
+    view.updates[hwnd] = windowUpdate{observed: true}
+
+    if len(parts) == 0 {
+        view.clearPaintSurface(hwnd)
+    } else {
+        bounds = regionBounds(parts).Intersect(bounds)
+    }
+
+    if p[2] != nullPointer {
+        m.putGPIRect(p[2], bounds)
+    }
+
+    return hwnd
+}
+
 // clearPaintSurface retires retained content only for a complete repaint.
 // A partial update must preserve pixels outside its clip.
 func (p *Presentation) clearPaintSurface(hwnd int) {

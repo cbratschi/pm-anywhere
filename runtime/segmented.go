@@ -7,47 +7,47 @@ import "fmt"
 type farImport struct {
     name  string
     bytes int
-    call  func(*Machine, string, farArgs) int
+    call  func(*Machine, farArgs) int
 }
 
 // segmented lists APIs entered through 16-bit selectors. Keep these keys
 // distinct from the flat handlers selected by the LX import traps.
 var segmented = map[string]farImport{
-    "KBDCALLS.4":  {"KbdCharIn", 8, (*Machine).keyboardCall},
-    "KBDCALLS.10": {"KbdGetStatus", 6, (*Machine).keyboardCall},
-    "KBDCALLS.11": {"KbdSetStatus", 6, (*Machine).keyboardCall},
-    "KBDCALLS.22": {"KbdPeek", 6, (*Machine).keyboardCall},
-    "MONCALLS.2":  {"DosMonRead", 14, (*Machine).monitorCall},
-    "MONCALLS.3":  {"DosMonClose", 2, (*Machine).monitorCall},
-    "MONCALLS.4":  {"DosMonOpen", 8, (*Machine).monitorCall},
-    "MONCALLS.5":  {"DosMonReg", 14, (*Machine).monitorCall},
-    "MOUCALLS.8":  {"MouGetNumButtons", 6, (*Machine).mouseCall},
-    "MOUCALLS.9":  {"MouClose", 2, (*Machine).mouseCall},
-    "MOUCALLS.13": {"MouGetNumQueEl", 6, (*Machine).mouseCall},
-    "MOUCALLS.15": {"MouGetEventMask", 6, (*Machine).mouseCall},
-    "MOUCALLS.16": {"MouSetEventMask", 6, (*Machine).mouseCall},
-    "MOUCALLS.17": {"MouOpen", 8, (*Machine).mouseCall},
-    "MOUCALLS.18": {"MouRemovePtr", 6, (*Machine).mouseCall},
-    "MOUCALLS.19": {"MouGetPtrPos", 6, (*Machine).mouseCall},
-    "MOUCALLS.20": {"MouReadEventQue", 10, (*Machine).mouseCall},
-    "MOUCALLS.26": {"MouDrawPtr", 2, (*Machine).mouseCall},
-    "VIOCALLS.1":  {"VioEndPopUp", 2, (*Machine).videoCall},
-    "VIOCALLS.7":  {"VioScrollUp", 16, (*Machine).videoCall},
-    "VIOCALLS.9":  {"VioGetCurPos", 10, (*Machine).videoCall},
-    "VIOCALLS.11": {"VioPopUp", 6, (*Machine).videoCall},
-    "VIOCALLS.15": {"VioSetCurPos", 6, (*Machine).videoCall},
-    "VIOCALLS.19": {"VioWrtTTY", 8, (*Machine).videoCall},
-    "VIOCALLS.21": {"VioGetMode", 6, (*Machine).videoCall},
-    "VIOCALLS.22": {"VioSetMode", 6, (*Machine).videoCall},
-    "VIOCALLS.24": {"VioReadCellStr", 14, (*Machine).videoCall},
-    "VIOCALLS.26": {"VioWrtNAttr", 12, (*Machine).videoCall},
-    "VIOCALLS.27": {"VioGetCurType", 6, (*Machine).videoCall},
-    "VIOCALLS.29": {"VioGetFont", 6, (*Machine).videoCall},
-    "VIOCALLS.31": {"VioGetBuf", 10, (*Machine).videoCall},
-    "VIOCALLS.32": {"VioSetCurType", 6, (*Machine).videoCall},
-    "VIOCALLS.43": {"VioShowBuf", 6, (*Machine).videoCall},
-    "VIOCALLS.46": {"VioGetConfig", 8, (*Machine).videoCall},
-    "VIOCALLS.48": {"VioWrtCharStrAtt", 16, (*Machine).videoCall},
+    "KBDCALLS.4":  {"KbdCharIn", 8, (*Machine).kbdCharIn},
+    "KBDCALLS.10": {"KbdGetStatus", 6, (*Machine).kbdGetStatus},
+    "KBDCALLS.11": {"KbdSetStatus", 6, (*Machine).kbdSetStatus},
+    "KBDCALLS.22": {"KbdPeek", 6, (*Machine).kbdPeek},
+    "MONCALLS.2":  {"DosMonRead", 14, (*Machine).dosMonRead},
+    "MONCALLS.3":  {"DosMonClose", 2, (*Machine).dosMonClose},
+    "MONCALLS.4":  {"DosMonOpen", 8, (*Machine).dosMonOpen},
+    "MONCALLS.5":  {"DosMonReg", 14, (*Machine).dosMonReg},
+    "MOUCALLS.8":  {"MouGetNumButtons", 6, (*Machine).mouGetNumButtons},
+    "MOUCALLS.9":  {"MouClose", 2, (*Machine).mouClose},
+    "MOUCALLS.13": {"MouGetNumQueEl", 6, (*Machine).mouGetNumQueEl},
+    "MOUCALLS.15": {"MouGetEventMask", 6, (*Machine).mouGetEventMask},
+    "MOUCALLS.16": {"MouSetEventMask", 6, (*Machine).mouSetEventMask},
+    "MOUCALLS.17": {"MouOpen", 8, (*Machine).mouOpen},
+    "MOUCALLS.18": {"MouRemovePtr", 6, (*Machine).mouRemovePtr},
+    "MOUCALLS.19": {"MouGetPtrPos", 6, (*Machine).mouGetPtrPos},
+    "MOUCALLS.20": {"MouReadEventQue", 10, (*Machine).mouReadEventQue},
+    "MOUCALLS.26": {"MouDrawPtr", 2, (*Machine).mouDrawPtr},
+    "VIOCALLS.1":  {"VioEndPopUp", 2, (*Machine).vioEndPopUp},
+    "VIOCALLS.7":  {"VioScrollUp", 16, (*Machine).vioScrollUp},
+    "VIOCALLS.9":  {"VioGetCurPos", 10, (*Machine).vioGetCurPos},
+    "VIOCALLS.11": {"VioPopUp", 6, (*Machine).vioPopUp},
+    "VIOCALLS.15": {"VioSetCurPos", 6, (*Machine).vioSetCurPos},
+    "VIOCALLS.19": {"VioWrtTTY", 8, (*Machine).vioWrtTTY},
+    "VIOCALLS.21": {"VioGetMode", 6, (*Machine).vioGetMode},
+    "VIOCALLS.22": {"VioSetMode", 6, (*Machine).vioSetMode},
+    "VIOCALLS.24": {"VioReadCellStr", 14, (*Machine).vioReadCellStr},
+    "VIOCALLS.26": {"VioWrtNAttr", 12, (*Machine).vioWrtNAttr},
+    "VIOCALLS.27": {"VioGetCurType", 6, (*Machine).vioGetCurType},
+    "VIOCALLS.29": {"VioGetFont", 6, (*Machine).vioGetFont},
+    "VIOCALLS.31": {"VioGetBuf", 10, (*Machine).vioGetBuf},
+    "VIOCALLS.32": {"VioSetCurType", 6, (*Machine).vioSetCurType},
+    "VIOCALLS.43": {"VioShowBuf", 6, (*Machine).vioShowBuf},
+    "VIOCALLS.46": {"VioGetConfig", 8, (*Machine).vioGetConfig},
+    "VIOCALLS.48": {"VioWrtCharStrAtt", 16, (*Machine).vioWrtCharStrAtt},
 }
 
 // farBinding records a Pascal method and its original LX slot. Use the
@@ -86,13 +86,28 @@ func farInterruptIndex(offset int) (int, bool) {
 
 // consoleDevice creates one private 80 by 25 text display on demand.
 func (m *Machine) consoleDevice() *terminal {
+    const (
+        cursorRows  = 2             // Default underline covers the last two scan lines.
+        cursorWidth = 1             // One text cell.
+        endRow      = wordBytes     // VIOCURSORINFO.cEnd.
+        width       = 2 * wordBytes // VIOCURSORINFO.cx.
+    )
+
     if m.console == nil {
-        uc(memMap(m.handle, video, 65536, 3))
+        uc(memMap(m.handle, video, tileBytes, dataPermissions))
 
         m.console = &terminal{
-            cursor:     -1,
-            keyStatus:  [10]byte{10, 0, 9, 0, 13},
-            cursorType: [8]byte{14, 0, 15, 0, 1},
+            cursor: noCursor,
+            keyStatus: [kbdStatusBytes]byte{
+                0:           kbdStatusBytes,
+                maskOffset:  echoOn | asciiInput,
+                enterOffset: '\r',
+            },
+            cursorType: [cursorInfoBytes]byte{
+                0:      fontHeight - cursorRows,
+                endRow: fontHeight - 1,
+                width:  cursorWidth,
+            },
         }
 
         m.resetVideo()
@@ -101,27 +116,35 @@ func (m *Machine) consoleDevice() *terminal {
     return m.console
 }
 
-// termStub installs one far return per imported ordinal. The interrupt
+// termStub binds one far return per imported ordinal. The interrupt
 // transfers control before RETF discards the packed Pascal arguments.
-func (m *Machine) termStub(key string) int {
+func (m *Machine) termStub(index int) int {
+    key := m.imports[index].key
     spec := segmented[key]
 
-    check(spec.bytes > 0, "unknown terminal import %s", key)
+    check(spec.call != nil, "unsupported 16-bit import %s", key)
 
     device := m.consoleDevice()
 
-    for index, installed := range device.calls {
-        if installed == key {
-            return traps + 0xfc00 + index * 8
+    for pos, installed := range device.calls {
+        if installed.index == index {
+            return traps + farStubBase + pos * farStubBytes
         }
     }
 
-    check(len(device.calls) < 64, "too many terminal imports")
+    check(len(device.calls) < maxFarImports, "too many terminal imports")
 
-    addr := traps + 0xfc00 + len(device.calls) * 8
-    device.calls = append(device.calls, key)
+    addr := traps + farStubBase + len(device.calls) * farStubBytes
+    device.calls = append(device.calls, farBinding{index: index, spec: spec})
 
-    m.write(addr, []byte{0xcd, 0xfd, 0x31, 0xd2, 0xca, byte(spec.bytes), 0})
+    //INT FDh enters the host, XOR DX,DX clears the high word, RETF pops the Pascal arguments
+    stub := []byte{
+        interruptOpcode, farVector,
+        xorRegister, bothDX,
+        farReturnOpcode, byte(spec.bytes), byte(spec.bytes >> byteBits),
+    }
+
+    m.write(addr, stub)
 
     return addr
 }
@@ -129,32 +152,34 @@ func (m *Machine) termStub(key string) int {
 // termCall decodes a far Pascal call at SS:SP and records actual use
 // independently of the flat DosFlatToSel call that obtained the address.
 func (m *Machine) termCall(index int) int {
-    check(index >= 0 && index < len(m.console.calls), "invalid far call index %d", index)
+    check(m.console != nil && uint(index) < uint(len(m.console.calls)), "invalid far call index %d", index)
 
-    key := m.console.calls[index]
-    spec := segmented[key]
-    ptr := m.segment(m.reg(ss)) + (m.reg(sp) & 65535)
-    args := farArgs(m.read(ptr + 4, spec.bytes))
+    binding := m.console.calls[index]
+    slot := &m.imports[binding.index]
+    spec := binding.spec
+    ptr := m.segment(m.reg(ss)) + (m.reg(sp) & wordMask)
+    args := farArgs(m.read(ptr + farReturnBytes, spec.bytes))
 
     m.Calls++
 
     m.LastAPI = spec.name
 
-    if counter := m.farCounters[key]; counter != nil {
-        counter.Calls++
+    if slot.counter != nil {
+        slot.counter.Calls++
     }
 
     if m.Trace != nil {
-        fmt.Fprintf(m.Trace, "%s %s %x\n", key, spec.name, args)
+        fmt.Fprintf(m.Trace, "%s %s %x\n", slot.key, spec.name, args)
     }
 
-    return m.dispatchFar(key, args)
+    return spec.call(m, args)
 }
 
 // farArgs holds packed little-endian arguments in reverse declaration order.
+// Each adapter consumes a private slice header, leaving the stack untouched.
 type farArgs []byte
 
-// word reads one unsigned 16-bit value at a byte offset.
+// word reads an unsigned 16-bit structure field at a byte offset.
 func (a farArgs) word(offset int) int {
     return int(le.Uint16(a[offset:]))
 }
@@ -177,10 +202,10 @@ func (m *Machine) popPointer(a *farArgs) int {
 
 // farPointer resolves a selector and offset, preserving a null far pointer.
 func (m *Machine) farPointer(a farArgs, offset int) int {
-    selector, delta := a.word(offset + 2), a.word(offset)
+    selector, delta := a.word(offset + wordBytes), a.word(offset)
 
     if selector == 0 && delta == 0 {
-        return 0
+        return nullPointer
     }
 
     return m.segment(selector) + delta
@@ -188,17 +213,5 @@ func (m *Machine) farPointer(a farArgs, offset int) int {
 
 // putShort updates a packed 16-bit field without overwriting adjacent data.
 func (m *Machine) putShort(addr, value int) {
-    m.write(addr, []byte{byte(value), byte(value >> 8)})
-}
-
-// dispatchFar routes the same Pascal calls for interactive and redirected
-// programs. Only the terminal selected by the host accepts live input.
-func (m *Machine) dispatchFar(key string, args farArgs) int {
-    spec := segmented[key]
-
-    if spec.bytes == 0 || len(args) != spec.bytes {
-        return rcInvalidParameter
-    }
-
-    return spec.call(m, spec.name, args)
+    m.write(addr, []byte{byte(value), byte(value >> byteBits)})
 }

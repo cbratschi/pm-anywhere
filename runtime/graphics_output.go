@@ -9,15 +9,22 @@ import (
 // simpleRaster keeps the direct worker loop for untransformed, unclipped
 // primitives. A path bracket always takes precedence over immediate output.
 func (p *Presentation) simpleRaster(h int) bool {
+    if p.paintDamage(h) != nil {
+        return false
+    }
+
     s := p.spaces[h]
 
     if s == nil {
-        return p.values[pair{h, psClipRegion}] == 0
+        return p.values[pair{h, psClipRegion}] == nullHandle
     }
 
-    return s.controls[2] != 0 && s.controls[3] == 0 && !s.path.open &&
-        s.model == identityTransform && s.deviceTransform() == identityTransform &&
-        p.values[pair{h, psClipRegion}] == 0
+    return s.controls[displayControl] != drawControlOff &&
+        s.controls[boundaryControl] == drawControlOff &&
+        !s.path.open &&
+        s.model == identityTransform &&
+        s.deviceTransform() == identityTransform &&
+        p.values[pair{h, psClipRegion}] == nullHandle
 }
 
 // paintDevice applies a selected clip region before drawing to memory or
@@ -27,12 +34,12 @@ func (m *Machine) paintDevice(h int, r image.Rectangle, ink int, dotted bool) {
         return
     }
 
-    if s := m.spaces[h]; s != nil && s.controls[2] == 0 {
+    if s := m.spaces[h]; s != nil && s.controls[displayControl] == drawControlOff {
         return
     }
 
-    if id := m.values[pair{h, psClipRegion}]; id != 0 {
-        for _, clip := range m.regionParts(id) {
+    if parts, clipped := m.drawingClip(h); clipped {
+        for _, clip := range parts {
             if part := r.Intersect(clip); !part.Empty() {
                 m.paintPart(h, part, ink, dotted)
             }

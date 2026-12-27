@@ -96,23 +96,25 @@ func BenchmarkBitmapResize(b *testing.B) {
     }
 }
 
-// BenchmarkImportDispatch compares the same mutex request with a prelinked
-// entry point and the fallback dispatcher, excluding guest CPU time.
+// BenchmarkImportDispatch measures a prelinked mutex request including
+// trap validation, excluding x86 execution and optional instrumentation.
 func BenchmarkImportDispatch(b *testing.B) {
-    m := &Machine{mutex: map[int]int{1: 0}}
-    p := params{1}
+    const (
+        mutex   = 1           // Private, initially unlocked semaphore for this benchmark.
+        request = "PMWIN.979" // WinRequestMutExSem.
+    )
 
-    for _, entry := range []struct {
-        name string
-        call importHandler
-    }{
-        {"lookup", (*Machine).dispatch},
-        {"linked", handlerFor("WinRequestMutExSem")},
-    } {
-        b.Run(entry.name, func(b *testing.B) {
-            for b.Loop() {
-                entry.call(m, "WinRequestMutExSem", p)
-            }
-        })
+    m := &Machine{mutex: map[int]int{mutex: 0}}
+    p := params{mutex}
+
+    m.bindImports([]string{request})
+    b.ReportAllocs()
+
+    for b.Loop() {
+        m.importAt(trapAddress(0)).invoke(m, p)
+    }
+
+    if m.mutex[mutex] != b.N {
+        b.Fatalf("recorded %d of %d requests", m.mutex[mutex], b.N)
     }
 }

@@ -6,12 +6,15 @@ import (
     "time"
 )
 
+// apiSurfaceExtent sets the square client size in guest pixels for API tests.
+const apiSurfaceExtent = 64
+
 // newAPIMachine maps the process information block and a small scratch stack
 // for direct ordinal calls. It does not need a proprietary guest executable.
 func newAPIMachine(t *testing.T) *Machine {
     t.Helper()
 
-    m := newRasterMachine(t, 64, 64)
+    m := newRasterMachine(t, apiSurfaceExtent, apiSurfaceExtent)
     m.Image = &Image{}
     m.Drive = NewDrive()
     m.alloc = make(map[int]int)
@@ -37,21 +40,21 @@ func callOrdinal(t *testing.T, m *Machine, key string, args ...int) int {
         t.Fatal("too many guest arguments")
     }
 
-    name := ordinals[key]
+    spec := exports.resolve(key)
 
-    if name == "" {
+    if spec == nil {
         t.Fatalf("missing import %s", key)
     }
 
-    return handlerFor(name)(m, name, p)
+    return spec.call(m, p)
 }
 
 // waitForSignal lets a one-argument guest thread wait indefinitely on its
 // event. The OS/2 thread entry point receives only the event handle.
-func waitForSignal(m *Machine, api string, p params) int {
+func waitForSignal(m *Machine, p params) int {
     p[1] = 0xffffffff
 
-    return m.dispatch(api, p)
+    return m.winWaitEventSem(p)
 }
 
 // TestNestedWorkerWait runs two guest threads while a PM callback waits.
@@ -72,8 +75,6 @@ func TestNestedWorkerWait(t *testing.T) {
     m := &Machine{
         Image:        im,
         Presentation: newPresentation(),
-        imports:      []string{"WinWaitEventSem", "DosPostEventSem"},
-        handlers:     []importHandler{waitForSignal, handlerFor("DosPostEventSem")},
         events: map[int]int{
             7: 0,
             8: 0,
@@ -93,6 +94,13 @@ func TestNestedWorkerWait(t *testing.T) {
         budget:       32,
         instructions: 10000,
     }
+
+    m.bindImports([]string{"PMWIN.978", "DOSCALLS.328"})
+
+    //override only this worker's one-argument fixture
+    waiter := *m.imports[0].flatExport
+    waiter.call = waitForSignal
+    m.imports[0].flatExport = &waiter
 
     m.setup(im, "TEST.EXE", "")
     t.Cleanup(m.Close)
@@ -173,7 +181,7 @@ func TestWindowAllowance(t *testing.T) {
             10: id,
         }
 
-        handle := m.pmAPI("WinCreateWindow", args)
+        handle := m.winCreateWindow(args)
 
         if handle == 0 || m.deadline != deadline || m.windowAllowance != 0 || m.budget != budget {
             t.Fatalf("control %d received a different time or call limit", id)
@@ -402,13 +410,15 @@ func TestPrivateLibraryPath(t *testing.T) {
 // freeing the middle page of a three-page guest allocation.
 func TestMemoryQuery(t *testing.T) {
     const (
-        count = rasterPage + 4
-        flags = rasterPage + 8
+        count           = rasterPage + dwordBytes
+        flags           = count + dwordBytes
+        allocationBytes = 3 * page // A decommitted page between two accessible pages.
+        committedAccess = pagCommit | dataPermissions
     )
 
     m := newAPIMachine(t)
 
-    if rc := m.dispatch("DosAllocMem", params{rasterPage, 3 * page, 0x13}); rc != 0 {
+    if rc := m.dosAllocMem(params{rasterPage, allocationBytes, committedAccess}); rc != rcOK {
         t.Fatalf("allocation returned %d", rc)
     }
 
@@ -416,7 +426,7 @@ func TestMemoryQuery(t *testing.T) {
 
     m.words(base + page, 999)
 
-    if rc := m.dispatch("DosSetMem", params{base + page, page, pagDecommit}); rc != 0 {
+    if rc := m.dosSetMem(params{base + page, page, pagDecommit}); rc != rcOK {
         t.Fatalf("decommit returned %d", rc)
     }
 
@@ -425,13 +435,13 @@ func TestMemoryQuery(t *testing.T) {
         access  int
     }{{
         address: base,
-        access:  pagBase | 0x13,
+        access:  pagBase | committedAccess,
     }, {
         address: base + page,
         access:  0,
     }, {
         address: base + 2 * page,
-        access:  0x13,
+        access:  committedAccess,
     }} {
         m.words(count, 3 * page)
 
@@ -441,7 +451,7 @@ func TestMemoryQuery(t *testing.T) {
         }
     }
 
-    if m.word(base + page) != 0 || m.dispatch("DosFreeMem", params{base}) != 0 ||
+    if m.word(base + page) != 0 || m.dosFreeMem(params{base}) != 0 ||
         callOrdinal(t, m, "DOSCALLS.306", base, count, flags) != 0 ||
         m.word(flags) != pagFree {
         t.Fatal("released bytes or page attributes were retained")
@@ -452,12 +462,15 @@ func TestMemoryQuery(t *testing.T) {
 // verifies that queue handles share priority order, IDs and notifications.
 func TestPipeAndQueueState(t *testing.T) {
     const (
-        name     = rasterPage
-        out      = rasterPage + 128
-        count    = out + 8
-        ptr      = out + 12
-        id       = out + 16
-        priority = out + 20
+        name           = rasterPage
+        mode           = testPipeMode | pipeTypeMessage
+        expectedServer = 0xc501 // Server end, nonblocking, message type and read mode, one instance.
+        expectedClient = 0x0401 // Only the message type and instance count carry over.
+        out            = rasterPage + 128
+        count          = out + 8
+        ptr            = out + 12
+        id             = out + 16
+        priority       = out + 20
     )
 
     m := newAPIMachine(t)
@@ -466,21 +479,21 @@ func TestPipeAndQueueState(t *testing.T) {
 
     m.putText(name, "\\PIPE\\APP", 64)
 
-    if m.dispatch("DosCreateNPipe", params{name, out, 0, 0x8501}) != 0 ||
-        callOrdinal(t, m, "DOSCALLS.245", m.word(out), count) != 0 ||
-        m.word(count) != 0xc501 {
+    if m.dosCreateNPipe(params{name, out, testPipeInbound, mode}) != rcOK ||
+        callOrdinal(t, m, "DOSCALLS.245", m.word(out), count) != rcOK ||
+        m.word(count) != expectedServer {
         t.Fatal("missing server state")
     }
 
-    if m.dispatch("DosOpen", params{name, out, ptr}) != 0 ||
-        callOrdinal(t, m, "DOSCALLS.245", m.word(out), count) != 0 ||
-        m.word(count) != 0x401 {
+    if m.dosOpen(params{name, out, ptr}) != rcOK ||
+        callOrdinal(t, m, "DOSCALLS.245", m.word(out), count) != rcOK ||
+        m.word(count) != expectedClient {
         t.Fatal("incorrect client state")
     }
 
     m.putText(name, "\\QUEUES\\APP", 64)
 
-    if callOrdinal(t, m, "QUECALLS.15", ptr, out, name) != 343 ||
+    if callOrdinal(t, m, "QUECALLS.15", ptr, out, name) != rcQueueNameNotFound ||
         callOrdinal(t, m, "QUECALLS.16", out, 2, name) != 0 {
         t.Fatal("could not create a private queue")
     }

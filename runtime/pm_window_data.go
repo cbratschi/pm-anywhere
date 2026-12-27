@@ -34,6 +34,27 @@ type windowFields struct {
     data  []byte
 }
 
+// bindClass installs the guest procedure and instance layout before WM_CREATE.
+func (p *Presentation) bindClass(hwnd int, name string) {
+    class, ok := p.classes[name]
+
+    if !ok {
+        return
+    }
+
+    p.releaseFields(hwnd)
+
+    p.procs[hwnd] = class.proc
+    p.fields[hwnd] = windowFields{class: name, limit: class.dataBytes}
+}
+
+// releaseFields returns the instance budget only after the last WM_DESTROY callback.
+func (p *Presentation) releaseFields(hwnd int) {
+    p.fieldBytes -= len(p.fields[hwnd].data)
+
+    delete(p.fields, hwnd)
+}
+
 // windowID reads a dialog item's own ID even when several labels share it.
 // Other windows use the same parent index as WinWindowFromID.
 func (p *Presentation) windowID(hwnd int) int {
@@ -80,6 +101,18 @@ func (p *Presentation) setWindowID(hwnd, id int) {
     }
 }
 
+// fieldStorage checks a byte span before allocating or accessing guest data.
+// System words use their own accessors and never index this byte array.
+func (p *Presentation) fieldStorage(hwnd, offset, width int) (windowFields, bool) {
+    fields, ok := p.fields[hwnd]
+
+    if !ok {
+        fields.limit = systemFieldBytes
+    }
+
+    return fields, offset >= 0 && offset <= fields.limit - width
+}
+
 // read returns an unsigned little-endian word, zero-extending unwritten bytes.
 func (f windowFields) read(offset, width int) int {
     if offset >= len(f.data) {
@@ -96,4 +129,146 @@ func (f windowFields) read(offset, width int) int {
 // hasFields allows reads and writes during the guest's own WM_DESTROY callback.
 func (p *Presentation) hasFields(hwnd int) bool {
     return p.ownsWindow(hwnd) && (!p.destroying[hwnd] || p.procs[hwnd] != nullPointer)
+}
+
+// readWindowField returns a guest USHORT or ULONG and records a PM error for
+// an invalid handle, system index, width or instance range.
+func (m *Machine) readWindowField(hwnd, index, width int) int {
+    view := m.messageFrame(hwnd)
+
+    if !view.hasFields(hwnd) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    offset := int(uint32(index))
+
+    switch {
+        case offset == qwlStyle && width == dwordBytes:
+            return view.values[pair{hwnd, qwlStyle}]
+
+        case offset == qwsID && width == wordBytes:
+            return view.windowID(hwnd)
+    }
+
+    fields, ok := view.fieldStorage(hwnd, offset, width)
+
+    if !ok {
+        return m.pmFailure(pmerrParameterRange)
+    }
+
+    return fields.read(offset, width)
+}
+
+// growFields reserves space for an already validated write. Doubling the
+// previous span amortizes sequential writes. Near either limit, use only
+// the available space. A rejected request leaves the old bytes intact.
+func (p *Presentation) growFields(hwnd int, fields *windowFields, end int) bool {
+    current := len(fields.data)
+    available := maxFieldBytes - p.fieldBytes
+
+    if end - current > available {
+        return false
+    }
+
+    capacity := min(fields.limit, current + available, max(end, 2 * current))
+    data := make([]byte, capacity)
+
+    copy(data, fields.data)
+
+    fields.data = data
+    p.fields[hwnd] = *fields
+    p.fieldBytes += capacity - current
+
+    return true
+}
+
+// writeWindowField applies a mask to one guest field. It preserves adjacent
+// bytes and rejects invalid offsets before allocating any storage.
+func (m *Machine) writeWindowField(hwnd, index, width, value, mask int) int {
+    view := m.messageFrame(hwnd)
+
+    if !view.hasFields(hwnd) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    offset := int(uint32(index))
+
+    switch {
+        case offset == qwlStyle && width == dwordBytes:
+            key := pair{hwnd, qwlStyle}
+            view.values[key] = view.values[key] &^ mask | value & mask
+
+            return pmTrue
+
+        case offset == qwsID && width == wordBytes:
+            view.setWindowID(hwnd, value & wordMask)
+
+            return pmTrue
+    }
+
+    fields, ok := view.fieldStorage(hwnd, offset, width)
+
+    if !ok {
+        return m.pmFailure(pmerrParameterRange)
+    }
+
+    if end := offset + width; end > len(fields.data) {
+        if !view.growFields(hwnd, &fields, end) {
+            return m.pmFailure(pmerrHeapExhausted)
+        }
+    }
+
+    if width == wordBytes {
+        le.PutUint16(fields.data[offset:], uint16(value))
+    } else {
+        data := fields.data[offset:]
+        bits := le.Uint32(data) &^ uint32(mask) | uint32(value & mask)
+
+        le.PutUint32(data, bits)
+    }
+
+    return pmTrue
+}
+
+// winSetWindowBits updates only the selected bits of a 32-bit window field.
+func (m *Machine) winSetWindowBits(p params) int {
+    return m.writeWindowField(p[0], p[1], dwordBytes, p[2], p[3])
+}
+
+// winSetWindowULong replaces a complete 32-bit field.
+func (m *Machine) winSetWindowULong(p params) int {
+    return m.writeWindowField(p[0], p[1], dwordBytes, p[2], dwordMask)
+}
+
+// winSetWindowUShort writes only the low 16 bits of the supplied value.
+func (m *Machine) winSetWindowUShort(p params) int {
+    return m.writeWindowField(p[0], p[1], wordBytes, p[2], wordMask)
+}
+
+// winQueryWindowPtr returns a flat guest address. An installed procedure
+// identifies its window until WM_DESTROY finishes, including in callbacks.
+func (m *Machine) winQueryWindowPtr(p params) int {
+    if uint32(p[1]) != qwpProc {
+        return m.readWindowField(p[0], p[1], dwordBytes)
+    }
+
+    view := m.messageFrame(p[0])
+    proc := view.procs[p[0]]
+
+    if proc == nullPointer && !view.liveWindow(p[0]) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    return proc
+}
+
+// winQueryWindowULong reads the same flat field as WinQueryWindowPtr.
+// Both return the original 32-bit pattern regardless of the host width.
+func (m *Machine) winQueryWindowULong(p params) int {
+    return m.winQueryWindowPtr(p)
+}
+
+// winQueryWindowUShort returns an unsigned 16-bit window field or child ID.
+func (m *Machine) winQueryWindowUShort(p params) int {
+    return m.readWindowField(p[0], p[1], wordBytes)
 }

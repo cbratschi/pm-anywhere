@@ -33,7 +33,9 @@ func TestProcessBoundaries(t *testing.T) {
         t.Fatal("main thread lost its nesting")
     }
 
-    if m.dispatch("DosAllocSharedMem", params{out, 0, page, 0x113}) != 0 {
+    const sharedAccess = objGettable | pagCommit | dataPermissions
+
+    if m.dosAllocSharedMem(params{out, nullPointer, page, sharedAccess}) != rcOK {
         t.Fatal("shared allocation failed")
     }
 
@@ -41,7 +43,7 @@ func TestProcessBoundaries(t *testing.T) {
 
     m.words(base, 0xdecaf)
 
-    if callOrdinal(t, child, "DOSCALLS.302", base, 3) != 0 || child.word(base) != 0xdecaf ||
+    if callOrdinal(t, child, "DOSCALLS.302", base, dataPermissions) != rcOK || child.word(base) != 0xdecaf ||
         callOrdinal(t, child, "DOSCALLS.302", base + page, 3) != 487 {
         t.Fatal("incorrect shared memory attachment")
     }
@@ -134,6 +136,14 @@ func TestGuestExceptions(t *testing.T) {
     }
 }
 
+// testPipeInbound and testPipeMode select one nonblocking, inbound pipe
+// instance. Tests add NP_TYPE_MESSAGE separately to check the client's view.
+const (
+    testPipeInbound   = 0 // NP_ACCESS_INBOUND
+    testPipeInstances = 1
+    testPipeMode      = pipeNoWait | pipeReadMessage | testPipeInstances
+)
+
 // TestFileAndPipeServices checks reuse of a disconnected virtual pipe,
 // immediate write visibility and pagination of extended attribute names.
 func TestFileAndPipeServices(t *testing.T) {
@@ -141,25 +151,28 @@ func TestFileAndPipeServices(t *testing.T) {
     m.Child = &ChildProgram{}
 
     const (
-        name = rasterPage
-        out  = name + 64
-        data = name + 128
+        name         = rasterPage
+        out          = name + 64
+        data         = name + 128
+        clientHandle = out + dwordBytes
+        action       = clientHandle + dwordBytes
+        waitMS       = 1 // Shortest nonzero timeout for DosWaitNPipe.
     )
 
     m.putText(name, "\\PIPE\\LOCAL", 64)
 
-    if m.dispatch("DosCreateNPipe", params{name, out, 0, 0x8101}) != 0 ||
-        callOrdinal(t, m, "DOSCALLS.253", name, 1) != 0 {
+    if m.dosCreateNPipe(params{name, out, testPipeInbound, testPipeMode}) != rcOK ||
+        callOrdinal(t, m, "DOSCALLS.253", name, waitMS) != rcOK {
         t.Fatal("private pipe missing")
     }
 
     server := m.word(out)
 
-    if m.pipeAPI("DosOpen", params{name, out + 4, out + 8}) != 0 ||
-        callOrdinal(t, m, "DOSCALLS.253", name, 1) != 121 ||
-        callOrdinal(t, m, "DOSCALLS.242", server) != 0 ||
-        callOrdinal(t, m, "DOSCALLS.253", name, 1) != 0 ||
-        m.pipes[m.word(out + 4)] != nil {
+    if m.dosOpen(params{name, clientHandle, action}) != rcOK ||
+        callOrdinal(t, m, "DOSCALLS.253", name, waitMS) != rcSemTimeout ||
+        callOrdinal(t, m, "DOSCALLS.242", server) != rcOK ||
+        callOrdinal(t, m, "DOSCALLS.253", name, waitMS) != rcOK ||
+        m.pipes[m.word(clientHandle)] != nil {
         t.Fatal("disconnected pipe kept a client")
     }
 

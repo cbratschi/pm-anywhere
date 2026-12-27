@@ -47,8 +47,9 @@ func TestSleepingWorkers(t *testing.T) {
 func TestShortWorkerDelay(t *testing.T) {
     m := newCallbackMachine(t, nil)
     m.process.mainSuspended = true
-    m.imports = []string{"DosSleep"}
-    m.handlers = []importHandler{handlerFor("DosSleep")}
+
+    m.bindImports([]string{"DOSCALLS.229"})
+
     m.workers = []worker{{
         id:    2,
         entry: traps + 2,
@@ -102,8 +103,9 @@ func TestConsecutiveWorkerSleeps(t *testing.T) {
 
         m := newCallbackMachine(t, body)
         m.process.mainSuspended = true
-        m.imports = []string{"DosSleep"}
-        m.handlers = []importHandler{handlerFor("DosSleep")}
+
+        m.bindImports([]string{"DOSCALLS.229"})
+
         m.workers = []worker{{
             id:    2,
             entry: rasterPage,
@@ -165,14 +167,16 @@ func TestFrameStartupBudget(t *testing.T) {
 // requests. Empty reads and expired jobs get no extra time.
 func TestInputDeadline(t *testing.T) {
     const (
-        buffer = rasterPage
-        actual = rasterPage + 64
+        buffer        = rasterPage
+        actual        = rasterPage + 64
+        chunkBytes    = dwordBytes // One guest ULONG of data per transfer.
+        emptyTransfer = 0          // A zero-length request cannot extend the deadline.
     )
 
     m := newAPIMachine(t)
-    status, handle, _ := m.Drive.openSized(`C:\IMAGE.BMP`, 16, 2, 32)
+    status, handle, _ := m.Drive.openSized(`C:\IMAGE.BMP`, openActionCreateIfNew, openAccessReadWrite, 32)
 
-    if status != 0 {
+    if status != rcOK {
         t.Fatalf("create input returned %d", status)
     }
 
@@ -182,13 +186,13 @@ func TestInputDeadline(t *testing.T) {
     m.jobEnd = now.Add(3 * time.Minute)
     m.readAllowance = time.Minute
 
-    if m.fileAPI("DosRead", handle, buffer, 0, actual) != 0 ||
+    if m.dosRead(params{handle, buffer, emptyTransfer, actual}) != rcOK ||
         m.deadline != first || m.readAllowance != time.Minute {
         t.Fatal("an empty read consumed the input allowance")
     }
 
     for range 2 {
-        if m.fileAPI("DosRead", handle, buffer, 4, actual) != 0 ||
+        if m.dosRead(params{handle, buffer, chunkBytes, actual}) != rcOK ||
             m.deadline != first.Add(time.Minute) || m.readAllowance != 0 {
             t.Fatal("a nonempty read failed to apply the allowance exactly once")
         }
@@ -218,8 +222,12 @@ func TestInputDeadline(t *testing.T) {
 // A productive compiler can use up to six minutes on any host.
 func TestBatchOutput(t *testing.T) {
     const (
-        buffer = rasterPage
-        actual = rasterPage + 64
+        buffer          = rasterPage
+        actual          = rasterPage + 64
+        chunkBytes      = dwordBytes     // One guest ULONG of data per transfer.
+        emptyTransfer   = 0              // A zero-length request cannot extend the deadline.
+        allocationBytes = 2 * chunkBytes // Reserve room for one more write.
+        firstByte       = 0              // Rewind to overwrite existing data.
     )
 
     m := newAPIMachine(t)
@@ -228,9 +236,9 @@ func TestBatchOutput(t *testing.T) {
         return nil, true
     }
 
-    status, handle, _ := m.Drive.open(`C:\UNITS.LIB`, 16, 2)
+    status, handle, _ := m.Drive.open(`C:\UNITS.LIB`, openActionCreateIfNew, openAccessReadWrite)
 
-    if status != 0 {
+    if status != rcOK {
         t.Fatalf("create output returned %d", status)
     }
 
@@ -251,7 +259,7 @@ func TestBatchOutput(t *testing.T) {
     now := time.Now()
     m.deadline = now.Add(time.Second)
 
-    if m.fileAPI("DosWrite", handle, buffer, 4, actual) != 0 ||
+    if m.dosWrite(params{handle, buffer, chunkBytes, actual}) != rcOK ||
         m.deadline.Before(now.Add(limits.progress)) ||
         m.deadline.After(time.Now().Add(limits.progress)) {
         t.Fatal("a growing batch output did not renew its allowance")
@@ -260,10 +268,10 @@ func TestBatchOutput(t *testing.T) {
     limit := now.Add(time.Second)
     m.deadline = limit
 
-    if m.fileAPI("DosSetFilePtr", handle, 0, 0, actual) != 0 ||
-        m.fileAPI("DosWrite", handle, buffer, 4, actual) != 0 ||
-        m.fileAPI("DosSetFileSize", handle, 8, 0, actual) != 0 ||
-        m.fileAPI("DosWrite", handle, buffer, 0, actual) != 0 ||
+    if m.dosSetFilePtr(params{handle, firstByte, seekFromStart, actual}) != rcOK ||
+        m.dosWrite(params{handle, buffer, chunkBytes, actual}) != rcOK ||
+        m.dosSetFileSize(params{handle, allocationBytes}) != rcOK ||
+        m.dosWrite(params{handle, buffer, emptyTransfer, actual}) != rcOK ||
         m.deadline != limit {
         t.Fatal("a rewrite or allocation extended the batch")
     }
@@ -274,7 +282,7 @@ func TestBatchOutput(t *testing.T) {
 
     interactive := m.deadline
 
-    if m.fileAPI("DosWrite", handle, buffer, 8, actual) != 0 || m.deadline != interactive {
+    if m.dosWrite(params{handle, buffer, allocationBytes, actual}) != rcOK || m.deadline != interactive {
         t.Fatal("an interactive write inherited the batch allowance")
     }
 }

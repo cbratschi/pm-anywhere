@@ -48,6 +48,16 @@ func (m *Machine) winQueryQueueInfo(p params) int {
     return pmTrue
 }
 
+// winGetMsg removes the front message or yields to the host for input.
+func (m *Machine) winGetMsg(p params) int {
+    return m.nextMessage(p, true)
+}
+
+// winPeekMsg checks for a message using the supplied removal flags without blocking.
+func (m *Machine) winPeekMsg(p params) int {
+    return m.nextMessage(p, false)
+}
+
 // winDispatchMsg reads the four contiguous QMSG words in one transfer and dispatches
 // them to the owning window.
 func (m *Machine) winDispatchMsg(p params) int {

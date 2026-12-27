@@ -24,13 +24,7 @@ type memoryPages struct {
 
 // recordAllocation saves the access and commit state requested by DosAllocMem
 // or DosAllocSharedMem. Internal PM buffers use the committed read/write default.
-func (m *Machine) recordAllocation(base int, api string, p params) {
-    flags := p[2] & 0x1f
-
-    if api == "DosAllocSharedMem" {
-        flags = p[3] & 0x1f | pagShared
-    }
-
+func (m *Machine) recordAllocation(base, flags int) {
     if m.process.pages == nil {
         m.process.pages = make(map[int]memoryPages)
     }
@@ -44,7 +38,7 @@ func (m *Machine) allocationPages(base int) memoryPages {
         return block
     }
 
-    return memoryPages{initial: pagCommit | 3}
+    return memoryPages{initial: pagCommit | dataPermissions}
 }
 
 // setMemory records protection changes and clears discarded guest bytes.
@@ -157,15 +151,15 @@ func (m *Machine) queryMemory(p params) int {
         flags: pagFree,
     }
 
-    region.consider(gdt, 0x9000, pagCommit | 3)
-    region.consider(gis, page, pagCommit | pagShared | 1)
-    region.consider(traps, 0x10000, pagCommit | 5)
-    region.consider(m.workerTIB, m.process.activeStack, pagCommit | 3)
+    region.consider(gdt, processAreaBytes, pagCommit | dataPermissions)
+    region.consider(gis, page, pagCommit | pagShared | readAccess)
+    region.consider(traps, trapPageBytes, pagCommit | trapPermissions)
+    region.consider(m.workerTIB, m.process.activeStack, pagCommit | dataPermissions)
 
     for _, list := range [][]worker{m.workers, m.blocked} {
         for _, w := range list {
             if w.base != 0 {
-                region.consider(w.base, w.stack + workerOverhead, pagCommit | 3)
+                region.consider(w.base, w.stack + workerOverhead, pagCommit | dataPermissions)
             }
         }
     }

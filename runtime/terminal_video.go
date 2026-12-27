@@ -28,110 +28,11 @@ const (
 func (m *Machine) resetVideo() {
     cells := make([]byte, textBytes)
 
-    for i := 0; i < len(cells); i += 2 {
-        cells[i], cells[i + 1] = ' ', 7
+    for i := 0; i < len(cells); i += cellBytes {
+        cells[i], cells[i + cellAttribute] = ' ', defaultAttribute
     }
 
     m.write(video, cells)
-}
-
-// videoCall handles the text-mode VIO interface. Mode changes are limited
-// to the fixed 80 by 25 display used by both native and browser terminals.
-func (m *Machine) videoCall(api string, a farArgs) int {
-    device := m.console
-
-    if a.word(0) != 0 {
-        return rcVIOInvalidHandle
-    }
-
-    switch api {
-        case "VioGetMode", "VioSetMode", "VioGetConfig", "VioGetFont":
-            return m.videoInfo(api, a)
-
-        case "VioGetBuf":
-            m.words(m.farPointer(a, 6), m.tilePointer(video))
-            m.putShort(m.farPointer(a, 2), textBytes)
-
-        case "VioShowBuf":
-            //the mapped buffer is already visible at the next host yield
-            if a.word(4) + a.word(2) > textBytes {
-                return rcVIOInvalidLength
-            }
-
-        case "VioGetCurType":
-            data := device.cursorType
-
-            m.write(m.farPointer(a, 2), data[:])
-
-        case "VioSetCurType":
-            data := m.read(m.farPointer(a, 2), 8)
-            device.hidden = le.Uint16(data[6:]) == 0xffff
-
-            copy(device.cursorType[:], data)
-
-        case "VioGetCurPos":
-            pos := max(0, device.cursor)
-
-            m.putShort(m.farPointer(a, 2), pos % textColumns)
-            m.putShort(m.farPointer(a, 6), pos / textColumns)
-
-        case "VioSetCurPos":
-            if a.word(4) >= textRows {
-                return rcVIORow
-            }
-
-            if a.word(2) >= textColumns {
-                return rcVIOCol
-            }
-
-            device.cursor = a.word(4) * textColumns + a.word(2)
-
-        case "VioPopUp":
-            if device.popup != nil {
-                return rcVIOExistingPopup
-            }
-
-            flags := le.Uint16(m.read(m.farPointer(a, 2), 2))
-
-            if flags &^ 3 != 0 {
-                return rcVIOInvalidMask
-            }
-
-            device.savedCursor = device.cursor
-            device.popup = m.read(video, textBytes)
-
-            if flags & 2 == 0 {
-                device.cursor = 0
-
-                m.resetVideo()
-            }
-
-        case "VioEndPopUp":
-            if device.popup == nil {
-                return rcVIONoPopup
-            }
-
-            m.write(video, device.popup)
-
-            device.popup = nil
-            device.cursor = device.savedCursor
-
-        case "VioWrtTTY":
-            data := m.read(m.farPointer(a, 4), a.word(2))
-
-            m.videoTTY(data)
-
-        case "VioScrollUp":
-            return m.scrollVideo(a)
-
-        case "VioWrtCharStrAtt", "VioWrtNAttr", "VioReadCellStr":
-            return m.videoCells(api, a)
-
-        default:
-            return rcVIOMode
-    }
-
-    return 0
 }
 
 // vioGetBuf returns the private text buffer as a far address and byte count.
@@ -303,96 +204,26 @@ func (m *Machine) vioWrtTTY(a farArgs) int {
     return rcOK
 }
 
-// videoInfo respects the caller's structure length and never publishes a
-// host pointer. A VIO font request reads glyphs from the bundled fixed face.
-func (m *Machine) videoInfo(api string, a farArgs) int {
-    addr := m.farPointer(a, 2)
-
-    if addr == 0 {
-        return rcVIOPointer
+// videoInfo checks a length-prefixed VIO structure without publishing
+// host pointers. The caller selects the minimum readable guest layout.
+func (m *Machine) videoInfo(a *farArgs, minimum int) (addr, size, code int) {
+    if a.popWord() != vioHandle {
+        return nullPointer, 0, rcVIOInvalidHandle
     }
 
-    size := int(le.Uint16(m.read(addr, 2)))
+    addr = m.popPointer(a)
 
-    if size < 4 {
-        return rcVIOInvalidLength
+    if addr == nullPointer {
+        return nullPointer, 0, rcVIOPointer
     }
 
-    var data [34]byte
+    size = int(le.Uint16(m.read(addr, wordBytes)))
 
-    le.PutUint16(data[:], uint16(size))
-
-    switch api {
-        case "VioGetMode":
-            copy(data[2:], []byte{1, 4, 80, 0, 25, 0, 128, 2, 144, 1, 1, 1})
-            le.PutUint32(data[14:], uint32(m.tilePointer(video)))
-            le.PutUint32(data[18:], textBytes)
-            le.PutUint32(data[22:], textBytes)
-            le.PutUint32(data[26:], textBytes)
-
-        case "VioSetMode":
-            if size < 8 {
-                return rcVIOInvalidLength
-            }
-
-            mode := farArgs(m.read(addr, 8))
-
-            if mode[2] & 2 != 0 || mode.word(4) != textColumns || mode.word(6) != textRows {
-                return rcVIOMode
-            }
-
-            m.resetVideo()
-
-            m.console.cursor = 0
-
-            return 0
-
-        case "VioGetConfig":
-            if a.word(6) > 1 {
-                return rcVIOInvalidParams
-            }
-
-            data[2], data[4] = 3, 3
-
-            le.PutUint32(data[6:], 256 * 1024)
-            le.PutUint32(data[16:], textBytes)
-            le.PutUint32(data[20:], textBytes)
-            le.PutUint32(data[24:], textBytes)
-
-            size = min(size, 32)
-
-        case "VioGetFont":
-            if size < 14 {
-                return rcVIOInvalidLength
-            }
-
-            info := farArgs(m.read(addr, 14))
-
-            if info.word(2) > 1 {
-                return rcVIOFont
-            }
-
-            font := terminalFont()
-            out := m.farPointer(info, 8)
-
-            m.putShort(addr + 4, 8)
-            m.putShort(addr + 6, 16)
-            m.putShort(addr + 12, len(font))
-
-            if out != 0 {
-                if info.word(12) < len(font) {
-                    return rcVIOInvalidLength
-                }
-
-                m.write(out, font)
-            }
-
-            return 0
+    if size < minimum {
+        return addr, size, rcVIOInvalidLength
     }
 
-    m.write(addr, data[:min(size, len(data))])
-
-    return 0
+    return addr, size, rcOK
 }
 
 // vioInfoHeader is the length and first option word common to VIO queries.
@@ -408,134 +239,194 @@ const (
     modePrefix        = modeRowsOffset + wordBytes
 )
 
+// vioGetMode reports the fixed text page in the caller's VIOMODEINFO.
+func (m *Machine) vioGetMode(a farArgs) int {
+    const (
+        modeSize        = 34                      // Packed VIOMODEINFO bytes including the extension field.
+        pixelWidth      = modePrefix              // VIOMODEINFO.hres in pixels.
+        pixelHeight     = pixelWidth + wordBytes  // vres in pixels.
+        formatOffset    = pixelHeight + wordBytes // fmt_ID.
+        attributeOffset = formatOffset + 1        // attrib, bytes per cell attribute.
+        bufferOffset    = attributeOffset + 1     // buf_addr after the display geometry.
+        textAdapter     = 0x01                    // VGMT_OTHER.
+        palette16       = 0x04                    // COLORS_16.
+        textFormat      = 1                       // Standard interleaved text mode.
+        attributeBytes  = 1                       // One foreground/background byte per character.
+        bufferLength    = 18                      // buf_length in bytes.
+        fullLength      = 22                      // full_length in bytes.
+        partialLength   = 26                      // partial_length in bytes.
+    )
+
+    addr, size, code := m.videoInfo(&a, vioInfoHeader)
+
+    if code != rcOK {
+        return code
+    }
+
+    var data [modeSize]byte
+
+    le.PutUint16(data[:], uint16(size))
+
+    data[modeTypeOffset], data[modeColorOffset] = textAdapter, palette16
+
+    le.PutUint16(data[modeColumnsOffset:], textColumns)
+    le.PutUint16(data[modeRowsOffset:], textRows)
+    le.PutUint16(data[pixelWidth:], textColumns * fontWidth)
+    le.PutUint16(data[pixelHeight:], textRows * fontHeight)
+
+    data[formatOffset], data[attributeOffset] = textFormat, attributeBytes
+
+    le.PutUint32(data[bufferOffset:], uint32(m.tilePointer(video)))
+    le.PutUint32(data[bufferLength:], textBytes)
+    le.PutUint32(data[fullLength:], textBytes)
+    le.PutUint32(data[partialLength:], textBytes)
+    m.write(addr, data[:min(size, len(data))])
+
+    return rcOK
+}
+
+// vioSetMode accepts only the text mode shared by native and web terminals.
+func (m *Machine) vioSetMode(a farArgs) int {
+    const graphicsMode = 0x02 // VGMT_GRAPHICS is unavailable on the text adapter.
+
+    addr, _, code := m.videoInfo(&a, modePrefix)
+
+    if code != rcOK {
+        return code
+    }
+
+    mode := farArgs(m.read(addr, modePrefix))
+
+    if mode[modeTypeOffset] & graphicsMode != 0 ||
+        mode.word(modeColumnsOffset) != textColumns ||
+        mode.word(modeRowsOffset) != textRows {
+        return rcVIOMode
+    }
+
+    m.resetVideo()
+
+    m.console.cursor = firstCell
+
+    return rcOK
+}
+
+// vioGetConfig writes the supported VIOCONFIGINFO fields within the supplied size.
+func (m *Machine) vioGetConfig(a farArgs) int {
+    const (
+        configBytes   = 32        // Maximum VIOCONFIGINFO returned by this device.
+        lastDisplay   = 1         // Current or primary display query.
+        adapterOffset = 2         // VIOCONFIGINFO.adapter
+        displayOffset = 4         // VIOCONFIGINFO.display
+        memoryOffset  = 6         // VIOCONFIGINFO.cbMemory
+        bufferOffset  = 16        // Logical buffer size in bytes.
+        fullOffset    = 20        // Full buffer save size in bytes.
+        partialOffset = 24        // Partial buffer save size in bytes.
+        adapter       = 3         // Virtual VGA adapter identifier.
+        display       = 3         // Virtual color display identifier.
+        videoMemory   = 256 << 10 // Advertise 256 KiB of adapter memory.
+    )
+
+    addr, size, code := m.videoInfo(&a, vioInfoHeader)
+
+    if code != rcOK {
+        return code
+    }
+
+    if a.popWord() > lastDisplay {
+        return rcVIOInvalidParams
+    }
+
+    var data [configBytes]byte
+
+    le.PutUint16(data[:], uint16(size))
+
+    data[adapterOffset], data[displayOffset] = adapter, display
+
+    le.PutUint32(data[memoryOffset:], videoMemory)
+    le.PutUint32(data[bufferOffset:], textBytes)
+    le.PutUint32(data[fullOffset:], textBytes)
+    le.PutUint32(data[partialOffset:], textBytes)
+    m.write(addr, data[:min(size, len(data))])
+
+    return rcOK
+}
+
+// vioGetFont returns fixed-face glyphs and the byte count required for them.
+func (m *Machine) vioGetFont(a farArgs) int {
+    const (
+        typeOffset    = 2  // VIOFONTINFO.type
+        widthOffset   = 4  // cxCell
+        heightOffset  = 6  // cyCell
+        dataOffset    = 8  // pbData, a packed far pointer.
+        sizeOffset    = 12 // cbData
+        fontInfoBytes = sizeOffset + wordBytes
+        lastFontType  = 1 // Current or default font.
+    )
+
+    addr, _, code := m.videoInfo(&a, fontInfoBytes)
+
+    if code != rcOK {
+        return code
+    }
+
+    info := farArgs(m.read(addr, fontInfoBytes))
+
+    if info.word(typeOffset) > lastFontType {
+        return rcVIOFont
+    }
+
+    font := terminalFont()
+    out := m.farPointer(info, dataOffset)
+
+    m.putShort(addr + widthOffset, fontWidth)
+    m.putShort(addr + heightOffset, fontHeight)
+    m.putShort(addr + sizeOffset, len(font))
+
+    if out != nullPointer {
+        if info.word(sizeOffset) < len(font) {
+            return rcVIOInvalidLength
+        }
+
+        m.write(out, font)
+    }
+
+    return rcOK
+}
+
 // terminalFont caches one read-only copy of the screen font across VIO sessions.
 var terminalFont = sync.OnceValue(rasterizeTerminalFont)
 
 // rasterizeTerminalFont packs each printable CP850 glyph into sixteen rows
 // with the leftmost column in the high bit. Control codes remain blank.
 func rasterizeTerminalFont() []byte {
+    const (
+        characterCount = 1 << byteBits        // A complete single-byte code page.
+        firstPrintable = ' '                  // Lower codes are reserved for control characters.
+        terminalEm     = 13                   // Logical em size fitting the 16-pixel text row.
+        whiteInk       = 0xffffff             // Opaque RGB white for the coverage mask.
+        minCoverage    = 96                   // Alpha cutoff that retains thin strokes in a one-bit glyph.
+        firstColumn    = 1 << (fontWidth - 1) // Leftmost pixel occupies the high bit.
+    )
+
     var painter pmfont.Painter
 
-    face := pmfont.Face{Mono: true, Em: 13}
-    data := make([]byte, 256 * 16)
+    face := pmfont.Face{Mono: true, Em: terminalEm}
+    data := make([]byte, characterCount * fontHeight)
 
-    for code := 32; code < 256; code++ {
-        glyph := painter.Draw(face, decode([]byte{byte(code)}), 0xffffff, 96, 8)
+    for code := int(firstPrintable); code < characterCount; code++ {
+        text := decode([]byte{byte(code)})
+        glyph := painter.Draw(face, text, whiteInk, rasterDPI, fontWidth)
 
-        for y := 0; y < 16; y++ {
-            for x := 0; x < 8; x++ {
-                if glyph.RGBAAt(x, y).A >= 96 {
-                    data[16 * code + y] |= 0x80 >> x
+        for y := range fontHeight {
+            for x := range fontWidth {
+                if glyph.RGBAAt(x, y).A >= minCoverage {
+                    data[fontHeight * code + y] |= firstColumn >> x
                 }
             }
         }
     }
 
     return data
-}
-
-// videoCells reads or modifies contiguous cells without wrapping beyond
-// the last row. Character counts and interleaved byte counts are distinct.
-func (m *Machine) videoCells(api string, a farArgs) int {
-    start := 2
-
-    if api == "VioWrtCharStrAtt" {
-        start = 6
-    }
-
-    col, row := a.word(start), a.word(start + 2)
-
-    if row >= textRows {
-        return rcVIORow
-    }
-
-    if col >= textColumns {
-        return rcVIOCol
-    }
-
-    offset := row * textColumns + col
-    addr := video + offset * 2
-    left := textCells - offset
-
-    if api == "VioReadCellStr" {
-        length := m.farPointer(a, 6)
-        n := min(left * 2, int(le.Uint16(m.read(length, 2)))) &^ 1
-
-        m.write(m.farPointer(a, 10), m.read(addr, n))
-        m.putShort(length, n)
-
-        return 0
-    }
-
-    n := min(left, a.word(start + 4))
-    cells := m.read(addr, 2 * n)
-
-    var attr byte
-
-    if api == "VioWrtCharStrAtt" {
-        text := m.read(m.farPointer(a, 12), n)
-        attr = m.read(m.farPointer(a, 2), 1)[0]
-
-        for i, c := range text {
-            cells[2 * i] = c
-        }
-
-        if m.term == nil {
-            if len(m.outputBytes) > 0 && (row != m.row || col == 0) {
-                m.output([]byte{'\n'})
-            }
-
-            m.row = row
-
-            m.output(text)
-        }
-    } else {
-        attr = m.read(m.farPointer(a, 8), 1)[0]
-    }
-
-    for i := range n {
-        cells[2 * i + 1] = attr
-    }
-
-    m.write(addr, cells)
-
-    return 0
-}
-
-// scrollVideo scrolls an inclusive text rectangle, filling vacated cells
-// with the supplied character and attribute. A zero count clears the area.
-func (m *Machine) scrollVideo(a farArgs) int {
-    top, left := a.word(14), a.word(12)
-    bottom, right := min(textRows - 1, a.word(10)), min(textColumns - 1, a.word(8))
-    lines := a.word(6)
-
-    if left > right || top > bottom {
-        return rcVIOInvalidParams
-    }
-
-    if lines == 0 {
-        lines = bottom - top + 1
-    }
-
-    fill := m.read(m.farPointer(a, 2), 2)
-    page := m.read(video, textBytes)
-
-    for row := top; row <= bottom; row++ {
-        for col := left; col <= right; col++ {
-            index := 2 * (row * textColumns + col)
-            source := fill
-
-            if row + lines <= bottom {
-                source = page[index + 2 * lines * textColumns:]
-            }
-
-            page[index], page[index + 1] = source[0], source[1]
-        }
-    }
-
-    m.write(video, page)
-
-    return 0
 }
 
 // videoRun locates a contiguous run without wrapping beyond the last row.

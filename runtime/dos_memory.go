@@ -27,6 +27,55 @@ func (m *Machine) dosGetNamedSharedMem(p params) int {
     return rcOK
 }
 
+// dosAllocMem allocates a private block and records the page attributes visible to
+// DosQueryMem.
+func (m *Machine) dosAllocMem(p params) int {
+    code := m.allocatePages(p[0], p[1], false)
+
+    if code == rcOK {
+        m.recordAllocation(m.word(p[0]), p[2] & allocationFlags)
+    }
+
+    return code
+}
+
+// dosAllocSharedMem allocates a block in the virtual process tree and records its
+// permitted sharing modes.
+func (m *Machine) dosAllocSharedMem(p params) int {
+    code := m.allocatePages(p[0], p[2], true)
+
+    if code != rcOK {
+        return code
+    }
+
+    addr := m.word(p[0])
+    flags := p[3]
+
+    if p[1] != nullPointer {
+        m.shared[m.text(p[1])] = addr
+    }
+
+    m.recordAllocation(addr, flags & allocationFlags | pagShared)
+
+    if flags & objGettable != 0 {
+        if m.process.gettable == nil {
+            m.process.gettable = make(map[int]bool)
+        }
+
+        m.process.gettable[addr] = true
+    }
+
+    if flags & objGiveable != 0 {
+        if m.giveable == nil {
+            m.giveable = make(map[int]bool)
+        }
+
+        m.giveable[addr] = true
+    }
+
+    return rcOK
+}
+
 // allocatePages maps a page-aligned guest heap block and writes the address. Shared
 // blocks avoid existing parent allocations.
 func (m *Machine) allocatePages(address, n int, shared bool) int {

@@ -7,11 +7,11 @@ import (
 
 // terminal owns VIO keyboard, mouse and cursor state plus the 16-bit stub table.
 type terminal struct {
-    calls        []string
+    calls        []farBinding
     mouseOpen    bool
     mouseHidden  bool
-    keyStatus    [10]byte // KBDINFO, preserved across KbdGetStatus and KbdSetStatus.
-    cursorType   [8]byte  // Packed scan line range, width and visibility flags.
+    keyStatus    [kbdStatusBytes]byte  // KBDINFO, preserved across KbdGetStatus and KbdSetStatus.
+    cursorType   [cursorInfoBytes]byte // Packed scan line range, width and visibility flags.
     monitor      inputMonitor
     popup        []byte // Interleaved cells saved at VioPopUp.
     savedCursor  int
@@ -21,7 +21,7 @@ type terminal struct {
     reading      bool // A blocking KbdCharIn has yielded for input.
     polls        int
     mask         int
-    mouse        [10]byte // Packed MOU event with flags, milliseconds, row and column.
+    mouse        [mouseEventBytes]byte // Packed MOU event with flags, milliseconds, row and column.
     queued       bool
     buttons      int
     debugSession bool   // A detached guest session can answer debugger lifecycle queries.
@@ -36,24 +36,29 @@ const terminalPID = 2
 // It announces one executable on the first stop. The child runs in a separate
 // machine, so the stub never exposes registers, memory or a host process.
 func (m *Machine) debugDetached(addr int) int {
-    t := m.term
-
-    if t == nil || !t.debugSession || addr == 0 || m.word(addr) != terminalPID {
-        return 5
-    }
-
     const (
-        connect     = 21
-        stop        = 10
-        run         = 7
-        step        = 9
-        resume      = 27
-        terminate   = 8
-        moduleLoad  = -8
-        processTerm = -6
+        threadOffset  = dwordBytes     // DEBUGBUFFER.Tid follows Pid.
+        commandOffset = 2 * dwordBytes // DEBUGBUFFER.Cmd, also the notification field.
+        moduleOffset  = 8 * dwordBytes // DEBUGBUFFER.MTE.
+        connect       = 21             // DBG_C_Connect.
+        stop          = 10             // DBG_C_Stop.
+        run           = 7              // DBG_C_Go.
+        step          = 9              // DBG_C_SStep.
+        resume        = 27             // DBG_C_Resume.
+        terminate     = 8              // DBG_C_Term.
+        moduleLoad    = -8             // DBG_N_ModuleLoad.
+        processTerm   = -6             // DBG_N_ProcTerm.
+        success       = 0              // DBG_N_Success.
+        noValue       = 0              // No extended notification value.
     )
 
-    switch m.word(addr + 8) {
+    t := m.term
+
+    if t == nil || !t.debugSession || addr == nullPointer || m.word(addr) != terminalPID {
+        return rcAccessDenied
+    }
+
+    switch m.word(addr + commandOffset) {
         case connect:
             t.debugLoad = true
 
@@ -62,28 +67,28 @@ func (m *Machine) debugDetached(addr int) int {
                 t.debugLoad = false
 
                 //the IDE indexes the main module before checking for debug symbols
-                m.words(addr + 4, 1, moduleLoad, 0)
-                m.words(addr + 32, 1)
+                m.words(addr + threadOffset, pmThreadID, moduleLoad, noValue)
+                m.words(addr + moduleOffset, mainModule)
 
-                return 0
+                return rcOK
             }
 
         case run, step, resume:
-            m.words(addr + 4, 1, processTerm, 0)
+            m.words(addr + threadOffset, pmThreadID, processTerm, noValue)
 
-            return 0
+            return rcOK
 
         case terminate:
             t.debugSession = false
             t.debugLoad = false
 
         default:
-            return 5
+            return rcAccessDenied
     }
 
-    m.words(addr + 8, 0, 0)
+    m.words(addr + commandOffset, success, noValue)
 
-    return 0
+    return rcOK
 }
 
 // video is the guest linear address of the shared VIO screen buffer.
@@ -104,15 +109,17 @@ func (m *Machine) EnableTerminal() (err error) {
 // TerminalKey runs a bounded group of polling cycles. Key is an OS/2
 // character byte, scan byte and keyboard shift state, or zero for idle.
 func (m *Machine) TerminalKey(key int) error {
+    const pollsPerTurn = 18 // Permit the IDE to drain a short input burst before yielding.
+
     if m.term == nil || m.stopped {
         return fmt.Errorf("terminal unavailable")
     }
 
     m.term.key = key
-    m.term.polls = 18
+    m.term.polls = pollsPerTurn
 
-    if key != 0 {
-        packet := [10]byte{byte(key), byte(key >> 8), 0x40, 0, byte(key >> 16)}
+    if key != noQueuedKey {
+        packet := keyInfo(key)
 
         m.term.monitor.notifyMonitor("KBD$", packet[:])
     }
@@ -123,35 +130,56 @@ func (m *Machine) TerminalKey(key int) error {
 // TerminalMouse submits a zero-based VIO cell and the current left, right
 // and middle button bits. It returns input bounds or guest execution errors.
 func (m *Machine) TerminalMouse(x, y, buttons int) error {
+    const (
+        left = 1 << iota // Host input bits for the three guest buttons.
+        right
+        middle
+        supported   = left | right | middle
+        released    = 0 // No pressed button is reported on a release.
+        motionShift = 1 // MOUSE_MOTION_WITH_BNn_DOWN precedes MOUSE_BNn_DOWN by one bit.
+    )
+
     t := m.term
 
-    if t == nil || m.stopped || x < 0 || x >= 80 || y < 0 || y >= 25 || buttons &^ 7 != 0 {
+    if t == nil || m.stopped || x < 0 || x >= textColumns ||
+        y < 0 || y >= textRows || buttons &^ supported != 0 {
         return fmt.Errorf("invalid terminal mouse input")
     }
 
-    //MOUCALLS uses separate flags for a press and for motion with a button down
-    flags := (buttons & 1) << 2 | (buttons & 2) << 3 | (buttons & 4) << 4
+    flags := released
+
+    if buttons & left != 0 {
+        flags |= mouseLeftDown
+    }
+
+    if buttons & right != 0 {
+        flags |= mouseRightDown
+    }
+
+    if buttons & middle != 0 {
+        flags |= mouseMiddleDown
+    }
 
     if buttons == t.buttons {
-        flags >>= 1
+        flags >>= motionShift
 
-        if buttons == 0 {
-            flags = 1
+        if buttons == released {
+            flags = mouseMotion
         }
     }
 
     t.buttons = buttons
 
     le.PutUint16(t.mouse[:], uint16(flags))
-    le.PutUint32(t.mouse[2:], uint32(time.Now().UnixMilli()))
-    le.PutUint16(t.mouse[6:], uint16(y))
-    le.PutUint16(t.mouse[8:], uint16(x))
+    le.PutUint32(t.mouse[mouseTimeOffset:], uint32(time.Now().UnixMilli()))
+    le.PutUint16(t.mouse[mouseRowOffset:], uint16(y))
+    le.PutUint16(t.mouse[mouseColumnOffset:], uint16(x))
 
-    t.queued = flags == 0 || flags & t.mask != 0
+    t.queued = flags == released || flags & t.mask != 0
 
     t.monitor.notifyMonitor("MOUSE$", t.mouse[:])
 
-    return m.TerminalKey(0)
+    return m.TerminalKey(noQueuedKey)
 }
 
 // TakeTerminalLaunch transfers a pending OS/2 program to the host for
@@ -175,10 +203,10 @@ func (m *Machine) TerminalScreen() (cells []byte, cursor int, err error) {
     check(m.term != nil && m.handle != 0, "terminal unavailable")
 
     if m.term.hidden {
-        cursor = -1
+        cursor = noCursor
     } else {
         cursor = m.term.cursor
     }
 
-    return m.read(video, 4000), cursor, nil
+    return m.read(video, textBytes), cursor, nil
 }

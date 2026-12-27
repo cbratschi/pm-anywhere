@@ -40,8 +40,17 @@ const (
 // createHelp reads the packed HELPINIT record and returns a private handle.
 // A missing or truncated initialization record cannot create a help instance.
 func (m *Machine) createHelp(at int) int {
-    if at == 0 || m.word(at) < 44 || len(m.services.help) >= 64 {
-        return 0
+    const (
+        resultOffset  = dwordBytes      // HELPINIT.ulReturnCode.
+        tableOffset   = 3 * dwordBytes  // HELPINIT.phtHelpTable.
+        titleOffset   = 8 * dwordBytes  // HELPINIT.pszHelpWindowTitle.
+        libraryOffset = 10 * dwordBytes // HELPINIT.pszHelpLibraryName.
+        initBytes     = libraryOffset + dwordBytes
+        maxInstances  = 64 // Bound retained guest windows and library names per process.
+    )
+
+    if at == nullPointer || m.word(at) < initBytes || len(m.services.help) >= maxInstances {
+        return nullHandle
     }
 
     if m.services.help == nil {
@@ -49,13 +58,15 @@ func (m *Machine) createHelp(at int) int {
     }
 
     handle := m.next()
+    //the help manager exposes a subclassable window without a visible frame
+    m.parents[handle] = hwndObject
     m.services.help[handle] = &helpInstance{
-        table:   m.word(at + 12),
-        title:   m.text(m.word(at + 32)),
-        library: m.text(m.word(at + 40)),
+        table:   m.word(at + tableOffset),
+        title:   m.text(m.word(at + titleOffset)),
+        library: m.text(m.word(at + libraryOffset)),
     }
 
-    m.words(at + 4, 0)
+    m.words(at + resultOffset, rcOK)
 
     return handle
 }
@@ -65,14 +76,14 @@ func (m *Machine) createHelp(at int) int {
 func (m *Machine) associateHelp(handle, owner int) int {
     instance := m.services.help[handle]
 
-    if owner == 0 || handle != 0 && instance == nil {
-        return 0
+    if owner == nullHandle || handle != nullHandle && instance == nil {
+        return pmFalse
     }
 
     key := pair{owner, helpAssociation}
 
     if old := m.services.help[m.values[key]]; old != nil && old.owner == owner {
-        old.owner = 0
+        old.owner = nullHandle
     }
 
     if instance == nil {
@@ -82,19 +93,27 @@ func (m *Machine) associateHelp(handle, owner int) int {
         m.values[key] = handle
     }
 
-    return 1
+    return pmTrue
 }
 
 // destroyHelp removes references from all presentations of this process.
 // A suspended owner must not return the handle after the dialog closes.
 func (m *Machine) destroyHelp(handle int) int {
     if m.services.help[handle] == nil {
-        return 0
+        return pmFalse
     }
 
     delete(m.services.help, handle)
 
-    for p := m.Presentation; p != nil; p = p.previous {
+    for p := m.messageSource(); p != nil; p = p.previous {
+        if p.parents[handle] == hwndObject {
+            p.releaseFields(handle)
+            p.finishUpdate(handle)
+            delete(p.parents, handle)
+            delete(p.procs, handle)
+            delete(p.values, pair{handle, qwlStyle})
+        }
+
         for key, value := range p.values {
             if key[1] == helpAssociation && value == handle {
                 delete(p.values, key)
@@ -102,7 +121,7 @@ func (m *Machine) destroyHelp(handle int) int {
         }
     }
 
-    return 1
+    return pmTrue
 }
 
 // helpMessage handles the supported HM messages in the original guest queue.
@@ -269,7 +288,7 @@ func (m *Machine) contextHelp(window, item int) int {
     }
 
     if item == 0 || item == 3 {
-        item = m.pmAPI("WinQueryWindowUShort", params{m.focus, -1})
+        item = m.winQueryWindowUShort(params{m.focus, qwsID})
     }
 
     id := m.generalPanel(h, window, item)
@@ -291,7 +310,7 @@ func (m *Machine) generalPanel(h *helpInstance, window, item int) uint16 {
         return 0
     }
 
-    id := m.pmAPI("WinQueryWindowUShort", params{window, -1})
+    id := m.winQueryWindowUShort(params{window, qwsID})
 
     return m.tablePanel(h.table, id, item)
 }

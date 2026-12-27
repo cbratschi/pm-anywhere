@@ -42,6 +42,12 @@ func regionBounds(parts []image.Rectangle) image.Rectangle {
     return bounds
 }
 
+// invalidateAll records full damage without enqueueing a second WM_PAINT.
+func (p *Presentation) invalidateAll(hwnd int) {
+    previous := p.updates[hwnd]
+    p.updates[hwnd] = windowUpdate{full: true, newer: previous.observed || previous.newer}
+}
+
 // removePaint removes the coalesced notification and keeps the order of
 // unrelated events, including mouse releases queued after a paint.
 func (p *Presentation) removePaint(hwnd int) {
@@ -52,6 +58,94 @@ func (p *Presentation) removePaint(hwnd int) {
             return
         }
     }
+}
+
+// finishUpdate retires only the damage known at entry. Guest callbacks can
+// subsequently invalidate the same window while it is being painted.
+func (p *Presentation) finishUpdate(hwnd int) {
+    delete(p.updates, hwnd)
+
+    p.removePaint(hwnd)
+}
+
+// updateParts returns the current disjoint damage in local coordinates.
+// The caller must copy partial damage before handing it to a mutable region.
+func (p *Presentation) updateParts(hwnd int) []image.Rectangle {
+    area := p.updates[hwnd]
+
+    if area.full {
+        if bounds := p.clientRect(hwnd); !bounds.Empty() {
+            return []image.Rectangle{bounds}
+        }
+
+        return nil
+    }
+
+    return area.parts
+}
+
+// observeUpdate starts a validation snapshot without consuming the paint.
+func (p *Presentation) observeUpdate(hwnd int) []image.Rectangle {
+    area := p.updates[hwnd]
+    area.observed, area.newer = true, false
+    p.updates[hwnd] = area
+
+    return p.updateParts(hwnd)
+}
+
+// invalidateParts unions already clipped input with the pending damage.
+// If a guest exceeds the region budget, repaint the window conservatively.
+func (p *Presentation) invalidateParts(hwnd int, parts []image.Rectangle) {
+    previous := p.updates[hwnd]
+
+    if parts == nil || previous.full {
+        p.invalidateAll(hwnd)
+    } else {
+        combined, ok := combineParts(previous.parts, parts, regionUnion)
+
+        if !ok {
+            p.invalidateAll(hwnd)
+        } else {
+            p.updates[hwnd] = windowUpdate{
+                parts: combined,
+                newer: previous.observed || previous.newer,
+            }
+        }
+    }
+
+    p.enqueue(event{hwnd, paint})
+}
+
+// validateParts subtracts a region from a stable snapshot. A rectangle
+// validated against an older query must not consume a newer invalidation.
+func (p *Presentation) validateParts(hwnd int, parts []image.Rectangle) {
+    old := p.updates[hwnd]
+
+    if old.newer || !old.full && len(old.parts) == 0 {
+        return
+    }
+
+    if parts == nil {
+        p.finishUpdate(hwnd)
+
+        return
+    }
+
+    remaining, ok := subtractRegion(p.updateParts(hwnd), parts)
+
+    if !ok {
+        return
+    }
+
+    if len(remaining) == 0 {
+        p.finishUpdate(hwnd)
+
+        return
+    }
+
+    p.updates[hwnd] = windowUpdate{parts: remaining, observed: old.observed}
+
+    p.enqueue(event{hwnd, paint})
 }
 
 // clippedParts copies a disjoint region into window coordinates. A nil
@@ -133,4 +227,101 @@ func (m *Machine) updateRect(at int) []image.Rectangle {
     }
 
     return []image.Rectangle{m.gpiRect(at)}
+}
+
+// winInvalidateRect adds the requested pixels to the pending update region.
+func (m *Machine) winInvalidateRect(p params) int {
+    return m.applyUpdate(p, m.updateRect(p[1]), (*Presentation).invalidateParts)
+}
+
+// winInvalidateRegion copies the supplied GPI region, or invalidates the
+// complete window for NULLHANDLE. Empty regions leave the queue unchanged.
+func (m *Machine) winInvalidateRegion(p params) int {
+    if p[1] == nullHandle {
+        return m.applyUpdate(p, nil, (*Presentation).invalidateParts)
+    }
+
+    switch m.regionType(p[1]) {
+        case regionError:
+            return m.pmFailure(pmerrInvRegion)
+
+        case regionEmpty:
+            return pmTrue
+    }
+
+    return m.applyUpdate(p, m.regionParts(p[1]), (*Presentation).invalidateParts)
+}
+
+// winValidateRect removes only pixels covered by the guest's validation.
+func (m *Machine) winValidateRect(p params) int {
+    return m.applyUpdate(p, m.updateRect(p[1]), (*Presentation).validateParts)
+}
+
+// winQueryUpdateRect reports the current update bounds. A fully valid
+// window returns FALSE and an empty rectangle, independent of its geometry.
+func (m *Machine) winQueryUpdateRect(p params) int {
+    view := m.messageFrame(p[0])
+
+    if !view.liveWindow(p[0]) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    bounds := regionBounds(view.observeUpdate(p[0]))
+
+    if p[1] != nullPointer {
+        m.putGPIRect(p[1], bounds)
+    }
+
+    if bounds.Empty() {
+        return pmFalse
+    }
+
+    return pmTrue
+}
+
+// winQueryUpdateRegion copies the pending rectangles to a live guest region
+// and returns its GPI complexity, preserving any holes in the update.
+func (m *Machine) winQueryUpdateRegion(p params) int {
+    view := m.messageFrame(p[0])
+
+    if !view.liveWindow(p[0]) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    if m.regionType(p[1]) == regionError {
+        return m.pmFailure(pmerrInvRegion)
+    }
+
+    return m.replaceRegion(p[1], slices.Clone(view.observeUpdate(p[0])))
+}
+
+// winUpdateWindow delivers a pending paint synchronously in the owning frame.
+// The delivery guard also covers a paint already removed by WinGetMsg.
+func (m *Machine) winUpdateWindow(p params) int {
+    hwnd := p[0]
+    view := m.messageFrame(hwnd)
+
+    if !view.liveWindow(hwnd) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    pending := view.updates[hwnd]
+
+    if pending.sending || !pending.full && len(pending.parts) == 0 {
+        return pmTrue
+    }
+
+    view.removePaint(hwnd)
+
+    pending.sending = true
+    view.updates[hwnd] = pending
+
+    m.sendWindowMessage(params{hwnd, paint})
+
+    //a nested invalidation or partial validation replaces the pending revision
+    if view.updates[hwnd].sending {
+        view.finishUpdate(hwnd)
+    }
+
+    return pmTrue
 }

@@ -323,10 +323,13 @@ func (m *Machine) startWorker(w *worker) {
     bottom := w.base + page
     top := bottom + w.stack
 
-    m.words(w.base, -1, bottom, top, w.base + 64, 0, 1)
-    m.words(w.base + 64, w.id, 0x200, 1, 0)
-    m.words(top - 8, traps, w.arg)
-    m.set(sp, top - 8)
+    const startupBytes = 2 * dwordBytes // Return address and worker argument.
+
+    stack := top - startupBytes
+
+    m.initializeThread(w.base, bottom, top, w.id)
+    m.words(stack, traps, w.arg)
+    m.set(sp, stack)
     m.set(ip, w.entry)
 }
 
@@ -378,8 +381,8 @@ func (m *Machine) runWorker() {
     m.workerTIB = w.base
     m.process.activeStack = w.stack + workerOverhead
 
-    m.descriptor(24, w.base, 0x93, 0xcf)
-    m.set(fs, 24)
+    m.descriptor(threadInfoSelector, w.base, writableData, flatMode)
+    m.set(fs, threadInfoSelector)
 
     defer func() {
         m.switchStorage(w.id, 0)
@@ -389,7 +392,7 @@ func (m *Machine) runWorker() {
         m.workerTIB = 0
         m.process.activeStack = 0
 
-        m.descriptor(24, tib, 0x93, 0xcf)
+        m.descriptor(threadInfoSelector, tib, writableData, flatMode)
 
         if !yielded && w.event == 0 && w.queue == nil {
             m.releaseWorker(w)
@@ -491,16 +494,16 @@ func (m *Machine) sendToOwner(p params) int {
     m.switchStorage(id, 0)
     m.set(sp, m.mainSP)
 
-    m.descriptor(24, tib, 0x93, 0xcf)
-    m.set(fs, 24)
+    m.descriptor(threadInfoSelector, tib, writableData, flatMode)
+    m.set(fs, threadInfoSelector)
 
     defer func() {
         m.workerID = id
 
         m.switchStorage(0, id)
         m.set(sp, stack)
-        m.descriptor(24, m.workerTIB, 0x93, 0xcf)
-        m.set(fs, 24)
+        m.descriptor(threadInfoSelector, m.workerTIB, writableData, flatMode)
+        m.set(fs, threadInfoSelector)
     }()
 
     return m.send(p[0], p[1], p[2], p[3])

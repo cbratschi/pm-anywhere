@@ -213,6 +213,58 @@ func (m *Machine) dosSetMaxFH(_ params) int {
     return rcOK
 }
 
+// dosQueryFSInfo writes allocation details or the private volume label for the
+// selected drive.
+func (m *Machine) dosQueryFSInfo(p params) int {
+    const (
+        allocationLevel = 1              // FSIL_ALLOC
+        volumeLevel     = 2              // FSIL_VOLSER
+        sectorOffset    = 4 * dwordBytes // FSALLOCATE.cbSector
+        allocationBytes = sectorOffset + wordBytes
+        volumeBytes     = 16 // Minimum FSINFO buffer for the virtual label.
+        fileSystemID    = 0  // No real disk identifier is exposed.
+        noSerial        = 0  // Volume creation stamp for the in-memory drive.
+        sectorsPerUnit  = diskBlockBytes / sectorBytes
+        opticalUnit     = 1           // One sector per read-only allocation unit.
+        fixedCapacity   = 2 * maxFile // Base virtual capacity before tool scratch space.
+    )
+
+    if p[0] == opticalDisk && m.media != nil && m.media.optical &&
+        p[1] == allocationLevel && p[3] >= allocationBytes {
+        m.words(p[2], fileSystemID, opticalUnit, cdSectors, 0)
+        m.putShort(p[2] + sectorOffset, cdSectorBytes)
+
+        return rcOK
+    }
+
+    if m.Drive.disk(p[0]) == unmountedDrive {
+        return rcInvalidDrive
+    }
+
+    switch {
+        case p[1] == allocationLevel && p[3] >= allocationBytes:
+            used := 0
+
+            for _, data := range m.Drive.files {
+                used += (len(data) + diskBlockBytes - 1) / diskBlockBytes
+            }
+
+            blocks := (fixedCapacity + m.Drive.scratch) / diskBlockBytes
+
+            m.words(p[2], fileSystemID, sectorsPerUnit, blocks, max(0, blocks - used))
+            m.putShort(p[2] + sectorOffset, sectorBytes)
+
+        case p[1] == volumeLevel && p[3] >= volumeBytes:
+            m.words(p[2], noSerial)
+            m.write(p[2] + dwordBytes, []byte("\x08PMANYWRE\x00"))
+
+        default:
+            return rcInvalidLevel
+    }
+
+    return rcOK
+}
+
 // dosQueryFSAttach writes a packed local HPFS attachment record for a drive root.
 func (m *Machine) dosQueryFSAttach(p params) int {
     const (

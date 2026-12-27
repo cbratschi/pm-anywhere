@@ -15,7 +15,13 @@ func (m *Machine) ConsoleKey(ch rune) error {
         return fmt.Errorf("no pending console read")
     }
 
-    key, ok := singleBytePages[850].EncodeRune(ch)
+    const (
+        enterKey     = 0x1c0d // Scan code 1Ch and carriage return.
+        backspaceKey = 0x0e08 // Scan code 0Eh and backspace.
+        escapeKey    = 0x011b // Scan code 01h and escape.
+    )
+
+    key, ok := singleBytePages[guestCodePage].EncodeRune(ch)
 
     if !ok || key == 0 {
         return fmt.Errorf("invalid console character %U", ch)
@@ -25,13 +31,13 @@ func (m *Machine) ConsoleKey(ch rune) error {
 
     switch key {
         case '\n', '\r':
-            m.console.key = 0x1c0d
+            m.console.key = enterKey
 
         case '\b':
-            m.console.key = 0x0e08
+            m.console.key = backspaceKey
 
-        case 27:
-            m.console.key = 0x011b
+        case '\x1b':
+            m.console.key = escapeKey
     }
 
     return m.Run()
@@ -40,14 +46,12 @@ func (m *Machine) ConsoleKey(ch rune) error {
 // flatToSel converts a guest address or imported function into a far pointer.
 // Segmented calls keep their Pascal calling convention in both console modes.
 func (m *Machine) flatToSel(addr int) int {
-    if addr == 0 {
-        return 0
+    if addr == nullPointer {
+        return nullPointer
     }
 
-    if api := m.api(addr); api != "" {
-        check(segmented[api].bytes != 0, "unsupported 16-bit import %s", api)
-
-        addr = m.termStub(api)
+    if index, ok := m.importIndex(addr); ok {
+        addr = m.termStub(index)
     }
 
     return m.tilePointer(addr)
@@ -55,24 +59,22 @@ func (m *Machine) flatToSel(addr int) int {
 
 // tilePointer aliases a 64 KiB guest tile and preserves its linear offset.
 func (m *Machine) tilePointer(addr int) int {
-    base := addr & -65536
+    base := addr & -tileBytes
 
     if m.segments[base] == 0 {
-        slot := 32 + 8 * (len(m.Image.aliases) + len(m.segments))
-
-        check(slot < 4096, "out of selectors")
+        slot := aliasSelector(len(m.Image.aliases) + len(m.segments))
 
         m.segments[base] = slot
-        bits := 0x93
+        bits := writableData
 
         if base == traps {
-            bits = 0x9b
+            bits = readableCode
         }
 
-        m.descriptor(slot, base, bits, 0)
+        m.descriptor(slot, base, bits, tileMode)
     }
 
-    return m.segments[base] << 16 | addr & 65535
+    return m.segments[base] << wordBits | addr & wordMask
 }
 
 // segment resolves a selector allocated by DosFlatToSel to its 64 KiB tile.

@@ -1,80 +1,14 @@
 package pm
 
 import (
+    "fmt"
     "strconv"
     "strings"
 )
 
-// importHandler is a Go entry point selected when the guest imports a symbol.
-// Guest pointers remain offsets into the current machine's address space.
-type importHandler func(*Machine, string, params) int
-
-// handlerFor resolves hot imports once. Dynamic and uncommon APIs share the
-// normal dispatcher, including its unsupported API diagnostics.
-func handlerFor(api string) importHandler {
-    switch api {
-        case "DosRequestMutExSem", "DosReleaseMutExSem", "WinRequestMutExSem":
-            return (*Machine).mutexCall
-
-        case "DosGetInfoBlocks":
-            return (*Machine).infoBlocks
-
-        case "WinQueryWindowPtr", "WinQueryWindowULong", "WinQueryWindowProcess", "WinQueryWindowPos", "WinGetNextWindow":
-            return (*Machine).pmAPI
-
-        case "GpiBox", "GpiSetColor", "GpiMove", "GpiLine", "GpiBitBlt", "GpiCharStringAt":
-            return (*Machine).graphicsAPI
-
-        default:
-            return (*Machine).dispatch
-    }
-}
-
-// infoBlocks writes the current thread and process block addresses to guest memory.
-func (m *Machine) infoBlocks(_ string, p params) int {
-    addr := tib
-
-    if m.workerID != 0 {
-        addr = m.workerTIB
-    }
-
-    m.words(p[0], addr)
-    m.words(p[1], pib)
-
-    return 0
-}
-
-// mutexCall updates a virtual mutex's recursion count and closes named handles.
-// Invalid handles return ERROR_INVALID_HANDLE. Unmatched releases return 288.
-func (m *Machine) mutexCall(api string, p params) int {
-    n, ok := m.mutex[p[0]]
-
-    if !ok {
-        return 6
-    }
-
-    if api == "DosRequestMutExSem" || api == "WinRequestMutExSem" {
-        m.mutex[p[0]]++
-    } else if api == "DosCloseMutExSem" {
-        if m.semRefs[p[0]] > 0 {
-            m.semRefs[p[0]]--
-        } else {
-            delete(m.mutex, p[0])
-
-            for name, id := range m.mutexNames {
-                if id == p[0] {
-                    delete(m.mutexNames, name)
-                }
-            }
-        }
-    } else if n > 0 {
-        m.mutex[p[0]]--
-    } else {
-        return 288
-    }
-
-    return 0
-}
+// importHandler is a method expression shared by all guests. Only the
+// caller supplies the machine, its virtual addresses and the stack words.
+type importHandler func(*Machine, params) int
 
 // exportFlags describes binding side effects and optional audit events.
 // These flags never select the implementation of an imported procedure.
@@ -218,6 +152,16 @@ type boundImport struct {
     counter *Import
 }
 
+// invoke calls the prelinked method. Auditing counts attempts before any
+// handler that might suspend, enter a callback or terminate the process.
+func (slot *boundImport) invoke(m *Machine, p params) int {
+    if slot.counter != nil {
+        return m.audit.observe(m, slot, p)
+    }
+
+    return slot.call(m, p)
+}
+
 // flatStubBytes is the x86 INT3 and RET pair. Slot zero in the trap page
 // is the guest return sentinel. Keep the original additional safety margin
 // before the separate 16-bit Pascal stubs at the end of the same segment.
@@ -226,3 +170,131 @@ const (
     maxFlatImports = 32_000
     trapPageBytes  = tileBytes // One 64 KiB tile shared by the two ABIs.
 )
+
+// trapAddress converts a zero-based binding index into a guest address.
+func trapAddress(index int) int {
+    return traps + flatStubBytes * (index + 1)
+}
+
+// importIndex maps a flat INT3 to its binding. The return sentinel,
+// trailing RET bytes and unassigned slots are never procedure entries.
+func (m *Machine) importIndex(addr int) (int, bool) {
+    offset := addr - traps
+    index := offset / flatStubBytes - 1
+
+    return index, offset % flatStubBytes == 0 && uint(index) < uint(len(m.imports))
+}
+
+// importAt returns the prelinked handler for a validated trap or nil.
+func (m *Machine) importAt(addr int) *boundImport {
+    index, ok := m.importIndex(addr)
+
+    if !ok {
+        return nil
+    }
+
+    return &m.imports[index]
+}
+
+// bindImports links system references in LX order, retaining unknown
+// keys for diagnostics and far references for DosFlatToSel. It returns
+// the combined startup requirements of the bound procedures.
+func (m *Machine) bindImports(keys []string) exportFlags {
+    var flags exportFlags
+
+    check(len(keys) <= maxFlatImports, "too many imports")
+
+    m.imports = make([]boundImport, len(keys))
+    m.procedures = nil
+    m.defaultProc = nullPointer
+
+    for index, key := range keys {
+        spec := exports.resolve(key)
+
+        if spec == nil {
+            spec = &flatExport{
+                key:  key,
+                name: key,
+                call: (*Machine).unsupportedImport,
+            }
+        }
+
+        m.imports[index] = boundImport{flatExport: spec}
+        flags |= spec.flags
+
+        if spec.flags & defaultWindowProc != 0 && m.defaultProc == nullPointer {
+            m.defaultProc = trapAddress(index)
+        }
+    }
+
+    return flags
+}
+
+// unsupportedImport preserves the original LX key when a guest attempts
+// to call an unresolved import through a flat trap.
+func (m *Machine) unsupportedImport(_ params) int {
+    panic(fmt.Errorf("unsupported OS/2 API: %s", m.LastAPI))
+}
+
+// systemExport resolves an allowlisted guest system procedure without
+// allocating an interrupt stub for type-only queries.
+func (m *Machine) systemExport(p params) *flatExport {
+    module := systemModules[p[0]]
+
+    if module == "" {
+        return nil
+    }
+
+    if p[1] != lookupByName {
+        return exports.byOrdinal[module + "." + strconv.Itoa(p[1])]
+    }
+
+    return exports.byName[module + "." + strings.ToUpper(m.text(p[2]))]
+}
+
+// systemProcedure reuses the first static or dynamic slot for an export.
+// Index existing slots only on the first dynamic query. No guest receives
+// a host function address, including when the import table grows.
+func (m *Machine) systemProcedure(p params) int {
+    spec := m.systemExport(p)
+
+    if spec == nil {
+        return rcProcNotFound
+    }
+
+    if m.procedures == nil {
+        m.procedures = make(map[*flatExport]int, len(m.imports))
+
+        for index, slot := range m.imports {
+            if m.procedures[slot.flatExport] == nullPointer {
+                m.procedures[slot.flatExport] = trapAddress(index)
+            }
+        }
+    }
+
+    addr := m.procedures[spec]
+
+    if addr == nullPointer {
+        if len(m.imports) >= maxFlatImports {
+            return rcNotEnoughMemory
+        }
+
+        slot := boundImport{flatExport: spec}
+
+        if m.audit != nil {
+            slot.counter = m.audit.addDynamic(spec)
+        }
+
+        addr = trapAddress(len(m.imports))
+        m.imports = append(m.imports, slot)
+        m.procedures[spec] = addr
+
+        if spec.flags & defaultWindowProc != 0 {
+            m.defaultProc = addr
+        }
+    }
+
+    m.words(p[3], addr)
+
+    return rcOK
+}

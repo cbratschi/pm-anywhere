@@ -30,6 +30,11 @@ type linker struct {
 
 // link shares a bounded import table and address space across LX modules.
 func link(data []byte, files map[string][]byte) (im *Image, err error) {
+    const (
+        maxModuleFixups   = 250_000 // Shared relocation budget for the complete LX process.
+        maxGuestLibraries = 32      // Bound recursive module loading and retained images.
+    )
+
     defer fault(&err)
 
     l := linker{
@@ -37,10 +42,10 @@ func link(data []byte, files map[string][]byte) (im *Image, err error) {
         loaded:    map[string]*Image{},
         aliases:   map[int]int{},
         addresses: map[string]int{},
-        budget:    250000,
+        budget:    maxModuleFixups,
     }
 
-    check(len(files) <= 32, "too many guest libraries")
+    check(len(files) <= maxGuestLibraries, "too many guest libraries")
 
     for name, b := range files {
         key, ok := strings.CutSuffix(strings.ToUpper(name), ".DLL")
@@ -82,11 +87,11 @@ const firstDLLHandle = mainModule + 1
 func (l *linker) resolve(module, key string, ord int) int {
     //DOSCALLS exports the global and thread information selectors as absolute values
     if key == "DOSCALLS.217" {
-        return gis >> 13
+        return gis >> tileSelectorShift
     }
 
     if key == "DOSCALLS.419" {
-        return 24
+        return threadInfoSelector
     }
 
     if addr := l.addresses[key]; addr != 0 {
@@ -96,7 +101,7 @@ func (l *linker) resolve(module, key string, ord int) int {
     if l.files[module] != nil {
         im := l.loadLibrary(module)
 
-        if ord == 0 {
+        if ord == lookupByName {
             ord = im.names[strings.TrimPrefix(key, module + ".")]
         }
 
@@ -106,10 +111,10 @@ func (l *linker) resolve(module, key string, ord int) int {
 
         l.addresses[key] = addr
     } else {
-        check(len(l.imports) < 32000, "too many imports")
+        check(len(l.imports) < maxFlatImports, "too many imports")
 
         l.imports = append(l.imports, key)
-        l.addresses[key] = traps + 2 * len(l.imports)
+        l.addresses[key] = trapAddress(len(l.imports) - 1)
     }
 
     return l.addresses[key]
@@ -127,7 +132,7 @@ func (l *linker) loadLibrary(name string) *Image {
     l.loaded[name] = nil
     im := l.decode(l.files[name], true)
     l.loaded[name] = im
-    l.libraries = append(l.libraries, library{"C:\\" + name + ".DLL", im, len(l.libraries) + 2})
+    l.libraries = append(l.libraries, library{"C:\\" + name + ".DLL", im, len(l.libraries) + firstDLLHandle})
 
     return im
 }
@@ -153,7 +158,7 @@ func (im *Image) readNames(r reader) {
         name := string(r.take(n))
 
         if ord := r.u16(); ord != 0 {
-            check(len(im.names) < 65535, "too many LX export names")
+            check(len(im.names) < wordMask, "too many LX export names")
 
             im.names[name] = ord
         }

@@ -2,8 +2,8 @@ package pm
 
 // mustComplete tracks nested critical work per guest thread. The virtual
 // scheduler delivers no asynchronous host signals while a thread executes.
-func (m *Machine) mustComplete(api string, out int) int {
-    if out == 0 {
+func (m *Machine) mustComplete(enter bool, out int) int {
+    if out == nullPointer {
         return rcInvalidParameter
     }
 
@@ -14,8 +14,8 @@ func (m *Machine) mustComplete(api string, out int) int {
     levels := m.process.mustComplete
     n := levels[m.workerID]
 
-    if api == "DosEnterMustComplete" {
-        if n == 0xffffffff {
+    if enter {
+        if n == dwordMask {
             return rcNestingTooDeep
         }
 
@@ -125,7 +125,7 @@ func (m *Machine) getShared(base, flags int) int {
 
     m.alloc[base] = size
 
-    m.recordAllocation(base, "DosAllocSharedMem", params{0, 0, size, flags | pagCommit})
+    m.recordAllocation(base, flags & allocationFlags | pagCommit | pagShared)
 
     return 0
 }

@@ -41,16 +41,16 @@ func (p *Presentation) replaceRegion(id int, parts []image.Rectangle) int {
     delete(p.bands, id)
 
     if bounds.Empty() {
-        return 1
+        return regionEmpty
     }
 
     if int64(bounds.Dx()) * int64(bounds.Dy()) == area {
-        return 2
+        return regionRectangle
     }
 
     p.bands[id] = parts
 
-    return 3
+    return regionComplex
 }
 
 // regionType reports the OS/2 complexity code, with zero for an invalid handle.
@@ -58,18 +58,18 @@ func (p *Presentation) regionType(id int) int {
     r, ok := p.regions[id]
 
     if !ok {
-        return 0
+        return regionError
     }
 
     if r.Empty() {
-        return 1
+        return regionEmpty
     }
 
     if len(p.bands[id]) == 0 {
-        return 2
+        return regionRectangle
     }
 
-    return 3
+    return regionComplex
 }
 
 // splitRect appends the nonoverlapping strips of a rectangle outside cut.
@@ -103,7 +103,7 @@ func splitRect(parts []image.Rectangle, r, cut image.Rectangle) []image.Rectangl
 // intersections from consuming unbounded time or memory inside a guest call.
 func subtractRegion(src, cuts []image.Rectangle) ([]image.Rectangle, bool) {
     parts := slices.Clone(src)
-    budget := 4 << 20
+    budget := maxRegionComparisons
 
     var next []image.Rectangle
 
@@ -144,11 +144,11 @@ const (
 // Source and destination handles may refer to the same region.
 func combineParts(a, b []image.Rectangle, op int) ([]image.Rectangle, bool) {
     switch op {
-        case 2:
+        case regionCopy:
             return slices.Clone(a), true
 
-        case 6:
-            if len(a) * len(b) > 4 << 20 {
+        case regionIntersection:
+            if len(a) * len(b) > maxRegionComparisons {
                 return nil, false
             }
 
@@ -168,16 +168,16 @@ func combineParts(a, b []image.Rectangle, op int) ([]image.Rectangle, bool) {
 
             return parts, true
 
-        case 1, 4, 7:
+        case regionUnion, regionXOR, regionDifference:
             parts, ok := subtractRegion(a, b)
 
-            if !ok || op == 7 {
+            if !ok || op == regionDifference {
                 return parts, ok
             }
 
             other := b
 
-            if op == 4 {
+            if op == regionXOR {
                 other, ok = subtractRegion(b, a)
             }
 
@@ -480,6 +480,40 @@ func (m *Machine) gpiSetClipRegion(p params) int {
 // gpiQueryClipRegion returns the selected clip handle.
 func (m *Machine) gpiQueryClipRegion(p params) int {
     return m.values[pair{p[0], psClipRegion}]
+}
+
+// gpiQueryClipBox intersects the destination and active clip bounds.
+func (m *Machine) gpiQueryClipBox(p params) int {
+    h := p[0]
+
+    if p[1] == nullPointer {
+        return regionError
+    }
+
+    size := m.sizes[h]
+
+    if dst := m.bitmaps[m.values[pair{h, psBitmap}]]; dst != nil {
+        size = pair{dst.Bounds().Dx(), dst.Bounds().Dy()}
+    }
+
+    bounds := image.Rect(0, 0, size[0], size[1])
+    complexity := regionRectangle
+
+    if parts, clipped := m.drawingClip(h); clipped {
+        bounds = bounds.Intersect(regionBounds(parts))
+
+        if len(parts) > 1 {
+            complexity = regionComplex
+        }
+    }
+
+    m.putGPIRect(p[1], bounds)
+
+    if bounds.Empty() {
+        return regionEmpty
+    }
+
+    return complexity
 }
 
 // gpiSetRegion replaces a region after validating the entire guest rectangle array.

@@ -1,6 +1,7 @@
 package pm
 
 import (
+    "fmt"
     "time"
     "unicode/utf8"
 )
@@ -85,6 +86,38 @@ func (m *Machine) winQueryWindowProcess(p params) int {
     return pmTrue
 }
 
+// winQueryClassInfo copies the registered CLASSINFO fields in guest order.
+func (m *Machine) winQueryClassInfo(p params) int {
+    class, ok := m.classes[m.text(p[1])]
+
+    if !ok || p[2] == nullPointer {
+        return pmFalse
+    }
+
+    m.words(p[2], class.style, class.proc, class.dataBytes)
+
+    return pmTrue
+}
+
+// winSubclassWindow installs a replacement procedure and returns the previous
+// procedure or the bound PM default.
+func (m *Machine) winSubclassWindow(p params) int {
+    view := m.messageFrame(p[0])
+
+    if !view.hasFields(p[0]) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    old := view.procs[p[0]]
+    view.procs[p[0]] = p[1]
+
+    if old == nullPointer {
+        return m.defaultProc
+    }
+
+    return old
+}
+
 // allowWindowCreation applies the one-time budget for the first page of controls
 // created during a host input event.
 func (m *Machine) allowWindowCreation() {
@@ -105,6 +138,34 @@ func (m *Machine) winCreateWindow(p params) int {
     m.allowWindowCreation()
 
     return m.childWindow(p)
+}
+
+// winRegisterClass records the procedure, style and instance byte count.
+// Bound windows keep their original storage limit if a name is registered again.
+func (m *Machine) winRegisterClass(p params) int {
+    if p[4] < 0 || p[4] > maxClassBytes {
+        return m.pmFailure(pmerrParameterRange)
+    }
+
+    m.classes[m.text(p[1])] = windowClass{
+        proc:      p[2],
+        style:     p[3],
+        dataBytes: p[4],
+    }
+
+    return pmTrue
+}
+
+// winQueryClassName returns the number of bytes copied for a system atom
+// or the registered name. Subclassing an instance preserves its class name.
+func (m *Machine) winQueryClassName(p params) int {
+    view := m.messageFrame(p[0])
+
+    if atom := view.systemClasses[p[0]]; atom != noAtom {
+        return m.putText(p[2], fmt.Sprintf("#%d", atom), p[1])
+    }
+
+    return m.putText(p[2], view.fields[p[0]].class, p[1])
 }
 
 // winDestroyWindow tears down a window and releases its frame bindings.

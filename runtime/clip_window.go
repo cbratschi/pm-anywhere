@@ -7,14 +7,15 @@ import "image"
 type paintClip struct {
     window   int
     saved    int
-    serial   int  // Last handle allocated before this paint.
-    implicit bool // True when the caller passed a null presentation space.
+    serial   int               // Last handle allocated before this paint.
+    implicit bool              // True when the caller passed a null presentation space.
+    damage   []image.Rectangle // System clip for a partial update, independent of GpiSetClipRegion.
 }
 
 // beginPaintClip preserves the application's clip. A cache PS starts with
 // the current window bounds, even after a resize or a modal dialog.
-func (p *Presentation) beginPaintClip(window, ps int) bool {
-    if len(p.paintClips) >= 64 {
+func (p *Presentation) beginPaintClip(window, ps int, damage []image.Rectangle) bool {
+    if len(p.paintClips) >= maxClipDepth {
         return false
     }
 
@@ -23,7 +24,8 @@ func (p *Presentation) beginPaintClip(window, ps int) bool {
         window:   window,
         saved:    p.values[key],
         serial:   p.serial,
-        implicit: ps == 0,
+        implicit: ps == nullHandle,
+        damage:   damage,
     }
 
     p.paintClips = append(p.paintClips, clip)
@@ -33,6 +35,42 @@ func (p *Presentation) beginPaintClip(window, ps int) bool {
     }
 
     return true
+}
+
+// paintDamage returns the innermost active paint limit, or nil for a full paint.
+func (p *Presentation) paintDamage(hwnd int) []image.Rectangle {
+    for i := len(p.paintClips) - 1; i >= 0; i-- {
+        if clip := p.paintClips[i]; clip.window == hwnd {
+            return clip.damage
+        }
+    }
+
+    return nil
+}
+
+// drawingClip intersects the guest's application clip with the system paint
+// limit. The boolean distinguishes an empty intersection from no active clip.
+func (p *Presentation) drawingClip(hwnd int) ([]image.Rectangle, bool) {
+    id := p.values[pair{hwnd, psClipRegion}]
+    damage := p.paintDamage(hwnd)
+
+    if id == nullHandle {
+        return damage, damage != nil
+    }
+
+    parts := p.regionParts(id)
+
+    if damage == nil {
+        return parts, true
+    }
+
+    visible, ok := combineParts(parts, damage, regionIntersection)
+
+    if !ok {
+        return nil, true
+    }
+
+    return visible, true
 }
 
 // endPaintClip restores the previous clip and retires the temporary PS's
@@ -78,23 +116,35 @@ type clipSession struct {
 // clipWindow intersects the application clip with a guest window, its
 // ancestors and optional sibling or child exclusions. No host HWND is used.
 func (m *Machine) clipWindow(p params) int {
+    const (
+        lockUpdate   = 0x01 // PSF_LOCKWINDOWUPDATE.
+        clipUp       = 0x02 // PSF_CLIPUPWARDS.
+        clipDown     = 0x04 // PSF_CLIPDOWNWARDS.
+        clipSiblings = 0x08 // PSF_CLIPSIBLINGS.
+        clipChildren = 0x10 // PSF_CLIPCHILDREN.
+        parentClip   = 0x20 // PSF_PARENTCLIP.
+        hierarchy    = clipUp | clipDown | parentClip
+        exclusions   = clipSiblings | clipChildren
+        supported    = lockUpdate | hierarchy | exclusions
+    )
+
     h, relative, flags := p[0], p[1], p[2]
 
-    if flags &^ 0x3f != 0 || m.pmAPI("WinIsWindow", params{0, h}) == 0 ||
-        relative != 0 && m.pmAPI("WinIsWindow", params{0, relative}) == 0 ||
-        len(m.clipSessions[h]) >= 64 || len(m.regions) >= 1024 {
-        return 0
+    if flags &^ supported != 0 || m.winIsWindow(params{nullHandle, h}) == pmFalse ||
+        relative != nullHandle && m.winIsWindow(params{nullHandle, relative}) == pmFalse ||
+        len(m.clipSessions[h]) >= maxClipDepth || len(m.regions) >= maxRegions {
+        return nullHandle
     }
 
     base := m.origin(h)
     bounds := m.clipWindowRect(h, base)
 
-    if relative != 0 && relative != h {
+    if relative != nullHandle && relative != h {
         bounds = bounds.Intersect(m.clipWindowRect(relative, base))
     }
 
-    if flags & 0x26 != 0 {
-        for parent, depth := m.parents[h], 0; parent != 0 && depth < 64; depth++ {
+    if flags & hierarchy != 0 {
+        for parent, depth := m.parents[h], 0; parent != nullHandle && depth < maxWindowDepth; depth++ {
             bounds = bounds.Intersect(m.clipWindowRect(parent, base))
 
             if parent == relative || parent == hwndDesktop || m.parents[parent] == parent {
@@ -108,20 +158,20 @@ func (m *Machine) clipWindow(p params) int {
     parts := []image.Rectangle{bounds}
     previous := m.values[pair{h, psClipRegion}]
 
-    if previous != 0 {
+    if previous != nullHandle {
         var ok bool
 
-        parts, ok = combineParts(parts, m.regionParts(previous), 6)
+        parts, ok = combineParts(parts, m.regionParts(previous), regionIntersection)
 
         if !ok {
-            return 0
+            return nullHandle
         }
     }
 
-    if flags & 0x18 != 0 {
+    if flags & exclusions != 0 {
         for child, parent := range m.parents {
-            sibling := flags & 8 != 0 && parent == m.parents[h] && child > h
-            descendant := flags & 16 != 0 && parent == h
+            sibling := flags & clipSiblings != 0 && parent == m.parents[h] && child > h
+            descendant := flags & clipChildren != 0 && parent == h
 
             if !sibling && !descendant || m.destroying[child] ||
                 m.values[pair{child, qwlStyle}] & wsVisible == 0 {
@@ -131,7 +181,7 @@ func (m *Machine) clipWindow(p params) int {
             next, ok := subtractRegion(parts, []image.Rectangle{m.clipWindowRect(child, base)})
 
             if !ok {
-                return 0
+                return nullHandle
             }
 
             parts = next

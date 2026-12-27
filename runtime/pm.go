@@ -144,14 +144,16 @@ type Presentation struct {
     icons         []IconRun                 // Copied pointer artwork, ordered by paint.
     planes        map[int]IconRun           // Selected pointer planes per off-screen bitmap.
     Labels        []TextRun                 // Text emitted by character-based GPI drawing calls.
-    classes       map[string]int            // Class name to guest procedure address.
+    classes       map[string]windowClass    // Process-wide WinRegisterClass definitions.
+    fields        map[int]windowFields      // Application bytes belong to a single HWND.
+    fieldBytes    int                       // Bytes allocated for this presentation's window data.
     procs         map[int]int               // Installed window procedure for each HWND.
     regions       map[int]image.Rectangle   // Device bounds of each GPI region.
     bands         map[int][]image.Rectangle // Disjoint rectangles for nonrectangular regions.
     spaces        map[int]*graphicsSpace    // Extended GPI state, allocated on first use.
     palettes      map[int][]int             // Guest RGB entries with high-byte palette flags.
     devices       map[int]int               // Device context type per DevOpenDC handle.
-    values        map[pair]int              // Window words by HWND and byte offset.
+    values        map[pair]int              // System styles and private presentation state.
     children      map[pair]int              // Child HWND by parent and control ID.
     sizes         map[int]pair              // Window dimensions in pixels.
     titles        map[int]string
@@ -161,14 +163,15 @@ type Presentation struct {
     attributes    map[int]int         // PM menu flags keyed by command ID.
     dialogs       []Dialog
     queue         []event
-    serial        int               // Last handle assigned by next.
-    inks          map[int]int       // Current foreground colour per presentation space.
-    scrollbars    map[int]scrollbar // WC_SCROLLBAR ranges, positions and thumb proportions.
-    thumbDrag     *scrollDrag       // Captured arrow, page or thumb of the vertical frame control.
-    restoreBars   int               // Combined bar height before the frame detached its controls.
-    fullScreen    bool              // A borderless frame has requested the entire desktop.
-    pointerHidden bool              // WinShowPointer can hide the host pointer over the guest client.
-    pointerShape  int               // Last HPOINTER assigned by WinSetPointer.
+    updates       map[int]windowUpdate // Pending PM damage survives removal of WM_PAINT.
+    serial        int                  // Last handle assigned by next.
+    inks          map[int]int          // Current foreground color per presentation space.
+    scrollbars    map[int]scrollbar    // WC_SCROLLBAR ranges, positions and thumb proportions.
+    thumbDrag     *scrollDrag          // Captured arrow, page or thumb of the vertical frame control.
+    restoreBars   int                  // Combined bar height before the frame detached its controls.
+    fullScreen    bool                 // A borderless frame has requested the entire desktop.
+    pointerHidden bool                 // WinShowPointer can hide the host pointer over the guest client.
+    pointerShape  int                  // Last HPOINTER assigned by WinSetPointer.
     windows       windowState
     dragModifiers int    // KC_SHIFT, KC_CTRL and KC_ALT while captured.
     dragBorder    []Mark // Inverted outline above the latest directory paint.
@@ -214,8 +217,10 @@ func newPresentation() *Presentation {
 
         origins:      make(map[int]pair),
         parents:      make(map[int]int),
-        classes:      map[string]int{},
+        classes:      make(map[string]windowClass),
+        fields:       make(map[int]windowFields),
         procs:        map[int]int{},
+        updates:      make(map[int]windowUpdate),
         regions:      make(map[int]image.Rectangle),
         bands:        make(map[int][]image.Rectangle),
         spaces:       make(map[int]*graphicsSpace),
@@ -331,19 +336,23 @@ func (p *Presentation) Title() string {
     return p.titles[p.frameHWND]
 }
 
-// post queues an asynchronous message and coalesces duplicate paints and quits.
+// post routes an asynchronous event to its frame. A plain WM_PAINT from
+// layout or input supersedes any smaller invalidation for the same window.
 func (p *Presentation) post(e event) {
-    //a worker may post completion to a frame below its temporary test window
-    for owner := p; owner != nil && e[0] != 0; owner = owner.previous {
-        if owner.frameHWND == e[0] || owner.clientHWND == e[0] || owner.parents[e[0]] != 0 {
-            p = owner
-
-            break
-        }
+    if e[0] != nullHandle {
+        p = p.messageFrame(e[0])
     }
 
-    check(len(p.queue) < 256, "message queue full")
+    if e[1] == paint && p.liveWindow(e[0]) {
+        p.invalidateAll(e[0])
+    }
 
+    p.enqueue(e)
+}
+
+// enqueue coalesces paints and quits before checking the queue budget.
+// An existing paint can still cover a larger area when the queue is full.
+func (p *Presentation) enqueue(e event) {
     if e[1] == paint || e[1] == quit {
         for _, old := range p.queue {
             if old == e {
@@ -351,6 +360,8 @@ func (p *Presentation) post(e event) {
             }
         }
     }
+
+    check(len(p.queue) < maxQueuedMessages, "message queue full")
 
     p.queue = append(p.queue, e)
 }
@@ -398,10 +409,27 @@ func (m *Machine) Resize(w, h int) error {
     return m.Run()
 }
 
-// Command delivers a menu or toolbar ID to the guest window procedure.
+// Command delivers a menu, toolbar, or dialog button ID to the guest window
+// procedure. A default button notifies the same owner as a pointer click.
 func (m *Machine) Command(id int) error {
     if m.Context != nil {
         return m.contextCommand(id)
+    }
+
+    if m.modal != nil && m.standardDialogFrame() {
+        handle := m.children[pair{m.clientHWND, id}]
+        button := m.controls[handle]
+
+        if button != nil && button.Class == wcButton &&
+            button.Style & buttonKindMask == bsPushButton {
+            if m.Disabled[handle] || button.Style & wsVisible == 0 {
+                return nil
+            }
+
+            m.post(event{button.owner, command, id, cmdSrcPushButton})
+
+            return m.Run()
+        }
     }
 
     // Direct WC_BUTTON IDs notify their PM parent. PMApp buttons whose
@@ -579,7 +607,7 @@ func (r TextRun) Width() int {
 
 // drawText collects explicitly sized CP850 text without scanning for a NUL.
 func (m *Machine) drawText(hwnd, point, length, data int, underscore bool) {
-    if length == 0 || length > 4096 || len(m.Labels) >= 512 {
+    if length == 0 || length > maxGPITextBytes || len(m.Labels) >= maxWindowLabels {
         return
     }
 
@@ -600,13 +628,13 @@ func (m *Machine) drawText(hwnd, point, length, data int, underscore bool) {
     metrics := face.Metrics()
 
     switch m.values[pair{hwnd, psTextAlignY}] {
-        case 0x200:
+        case textTop:
             y -= metrics.Height() // TA_TOP
 
-        case 0x300:
+        case textHalf:
             y -= metrics.Height() / 2 // TA_HALF
 
-        case 0x500: // TA_BOTTOM
+        case textBottom: // TA_BOTTOM
 
         default:
             y -= metrics.Descent // TA_NORMAL_VERT and TA_BASE

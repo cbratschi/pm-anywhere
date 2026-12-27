@@ -19,28 +19,34 @@ type processState struct {
 
 // extLibraryPath implements the three process-local extended library paths.
 // References expand against the previous values without recursive substitution.
-func (m *Machine) extLibraryPath(api string, p params) int {
+func (m *Machine) extLibraryPath(p params, query bool) int {
+    const (
+        firstSetting  = 1    // BEGINLIBPATH starts the one-based setting table.
+        strictSetting = 3    // LIBPATHSTRICT
+        maxPath       = 1024 // Characters before the terminating NUL.
+    )
+
     paths := &m.process.extPath
 
-    if p[1] < 1 || p[1] > len(paths) {
+    if p[1] < firstSetting || p[1] > len(paths) {
         return rcInvalidParameter
     }
 
-    slot := &paths[p[1] - 1]
+    slot := &paths[p[1] - firstSetting]
 
-    if api == "DosQueryExtLIBPATH" {
+    if query {
         if p[0] == 0 {
             return rcInvalidParameter
         }
 
-        m.putText(p[0], *slot, 1025)
+        m.putText(p[0], *slot, maxPath + 1)
 
         return 0
     }
 
     value := m.text(p[0])
 
-    if p[1] == 3 {
+    if p[1] == strictSetting {
         value = strings.ToUpper(value)
 
         if value != "" && value != "T" && value != "F" {
@@ -53,7 +59,7 @@ func (m *Machine) extLibraryPath(api string, p params) int {
         ).Replace(value)
     }
 
-    if len([]rune(value)) > 1024 {
+    if len([]rune(value)) > maxPath {
         return rcNameTooLong
     }
 
@@ -69,26 +75,32 @@ func (m *Machine) queryProcType(p params) int {
         return rcInvalidParameter
     }
 
-    kind := 1
+    const (
+        procedure16 = 0      // PT_16BIT
+        procedure32 = 1      // PT_32BIT
+        bigObject   = 0x2000 // 32-bit default operand size in the LX object table.
+    )
+
+    kind := procedure32
 
     if systemModules[p[0]] != "" {
-        if m.systemExport(p) == "" {
+        if m.systemExport(p) == nil {
             return rcProcNotFound
         }
     } else {
-        if m.Image == nil || p[0] < 1 || p[0] > len(m.Image.libraries) + 1 {
+        if m.Image == nil || p[0] < mainModule || p[0] >= firstDLLHandle + len(m.Image.libraries) {
             return rcInvalidHandle
         }
 
         image := m.Image
 
-        if p[0] > 1 {
-            image = image.libraries[p[0] - 2].image
+        if p[0] >= firstDLLHandle {
+            image = image.libraries[p[0] - firstDLLHandle].image
         }
 
         ordinal := p[1]
 
-        if ordinal == 0 {
+        if ordinal == lookupByName {
             ordinal = image.names[m.text(p[2])]
         }
 
@@ -102,14 +114,14 @@ func (m *Machine) queryProcType(p params) int {
             return rcProcNotFound
         }
 
-        if entry.gate || image.objects[entry.object - 1].flags & 0x2000 == 0 {
-            kind = 0
+        if entry.gate || image.objects[entry.object - 1].flags & bigObject == 0 {
+            kind = procedure16
         }
     }
 
     m.words(p[3], kind)
 
-    return 0
+    return rcOK
 }
 
 // verifyThread checks IDs only within this virtual process tree. Terminated

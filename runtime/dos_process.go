@@ -110,6 +110,18 @@ func (m *Machine) dosUnwindException(p params) int {
     return m.handleException(p, true)
 }
 
+// dosEnterMustComplete enters a critical section and writes the new per-thread
+// nesting depth.
+func (m *Machine) dosEnterMustComplete(p params) int {
+    return m.mustComplete(true, p[0])
+}
+
+// dosExitMustComplete leaves a critical section and reports underflow or the new
+// nesting depth.
+func (m *Machine) dosExitMustComplete(p params) int {
+    return m.mustComplete(false, p[0])
+}
+
 // dosExitList reports that termination callbacks are unavailable after the virtual
 // process is released.
 func (m *Machine) dosExitList(_ params) int {

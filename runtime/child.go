@@ -343,7 +343,7 @@ func (m *Machine) giveShared(p params) int {
 
     parent.alloc[p[0]] = size
 
-    parent.recordAllocation(p[0], "DosAllocSharedMem", params{0, 0, size, p[2] | pagCommit})
+    parent.recordAllocation(p[0], p[2] & allocationFlags | pagCommit | pagShared)
 
     return 0
 }

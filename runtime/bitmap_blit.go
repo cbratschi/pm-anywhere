@@ -59,7 +59,7 @@ func (m *Machine) bitmapBlit(p params, world bool) int {
 // drawTransfer chooses the PM drawing target before intersecting the
 // transfer with its clip region. It returns zero for an invalid target.
 func (m *Machine) drawTransfer(h int, op *bitmapTransfer) int {
-    if space := m.spaces[h]; space != nil && space.controls[2] == 0 {
+    if space := m.spaces[h]; space != nil && space.controls[displayControl] == drawControlOff {
         return 1
     }
 
@@ -101,8 +101,8 @@ func (m *Machine) drawTransfer(h int, op *bitmapTransfer) int {
         op.src = clone
     }
 
-    if clip := m.values[pair{h, psClipRegion}]; clip != 0 {
-        for _, r := range m.regionParts(clip) {
+    if parts, clipped := m.drawingClip(h); clipped {
+        for _, r := range parts {
             op.copyPart(r.Intersect(op.to))
         }
     } else {

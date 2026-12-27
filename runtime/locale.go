@@ -133,81 +133,6 @@ func (m *Machine) createLocale(p params) int {
     return 0
 }
 
-// localeAPI dispatches locale creation, country mapping, collation and
-// result ownership. A null locale selects the machine's default.
-func (m *Machine) localeAPI(api string, p params) int {
-    switch api {
-        case "UniMapCtryToLocale":
-            name := countryLocales[p[0]]
-
-            if name == "" {
-                return ulsNoMatch
-            }
-
-            data := wideBytes(name)
-
-            if p[2] < len(data) / 2 {
-                return ulsBufferFull
-            }
-
-            m.write(p[1], data)
-
-            return 0
-
-        case "UniCreateLocaleObject":
-            return m.createLocale(p)
-
-        case "UniFreeLocaleObject":
-            if m.nls.locales[p[0]] == nil {
-                return ulsBadHandle
-            }
-
-            delete(m.nls.locales, p[0])
-
-            return 0
-
-        case "UniFreeLocaleInfo", "UniFreeMem":
-            info, present := m.nls.blocks[p[0]]
-
-            if !present || info != (api == "UniFreeLocaleInfo") {
-                return ulsInvalid
-            }
-
-            return m.memoryAPI("DosFreeMem", p[0], 0, 0)
-    }
-
-    locale := m.nls.locales[p[0]]
-
-    if p[0] == 0 {
-        if m.nls.fallback == nil {
-            m.nls.fallback = makeGuestLocale("")
-        }
-
-        locale = m.nls.fallback
-    }
-
-    if locale == nil {
-        return ulsBadHandle
-    }
-
-    switch api {
-        case "UniQueryLocaleItem":
-            value, found := locale.item(p[1])
-
-            if !found {
-                return ulsInvalid
-            }
-
-            return m.localeBuffer(p[2], wideBytes(value), false)
-
-        case "UniQueryLocaleInfo":
-            return m.localeBuffer(p[1], locale.conventions(), true)
-
-        default:
-            return m.collation(locale, api, p)
-    }
-}
-
 // uniMapCtryToLocale writes a terminated locale name for the given country code.
 func (m *Machine) uniMapCtryToLocale(p params) int {
     name := countryLocales[p[0]]
@@ -307,6 +232,29 @@ func (m *Machine) uniQueryLocaleInfo(p params) int {
     return m.localeBuffer(p[1], locale.conventions(), true)
 }
 
+// uniStrcoll compares two guest strings under the requested locale.
+func (m *Machine) uniStrcoll(p params) int {
+    locale := m.localeFor(p[0])
+
+    if locale == nil {
+        return ulsBadHandle
+    }
+
+    return m.collation(locale, true, p)
+}
+
+// uniStrxfrm returns the collation key length and writes the bounded key when
+// requested.
+func (m *Machine) uniStrxfrm(p params) int {
+    locale := m.localeFor(p[0])
+
+    if locale == nil {
+        return ulsBadHandle
+    }
+
+    return m.collation(locale, false, p)
+}
+
 // localeBuffer transfers a variable-length result to the caller. A UniLconv
 // uses guest pointers into the same allocation as its header.
 func (m *Machine) localeBuffer(out int, data []byte, info bool) int {
@@ -373,7 +321,9 @@ func (loc *guestLocale) conventions() []byte {
 
 // collation encodes each collation byte as a nonzero UCS-2 unit. Embedded
 // zero weights then compare correctly using UniStrncmp on transformed keys.
-func (m *Machine) collation(loc *guestLocale, api string, p params) int {
+func (m *Machine) collation(loc *guestLocale, compare bool, p params) int {
+    const maxUnits = 1 << wordBits // Bound intermediate collation tables per input string.
+
     if loc.collator == nil {
         tag := language.English
 
@@ -384,10 +334,10 @@ func (m *Machine) collation(loc *guestLocale, api string, p params) int {
         loc.collator = collate.New(tag)
     }
 
-    source := string(utf16.Decode(m.wideString(p[2], 65536)))
+    source := string(utf16.Decode(m.wideString(p[2], maxUnits)))
 
-    if api == "UniStrcoll" {
-        left := string(utf16.Decode(m.wideString(p[1], 65536)))
+    if compare {
+        left := string(utf16.Decode(m.wideString(p[1], maxUnits)))
 
         return loc.collator.CompareString(left, source)
     }
@@ -398,10 +348,10 @@ func (m *Machine) collation(loc *guestLocale, api string, p params) int {
 
     if p[3] > 0 && p[1] != 0 {
         length := min(len(key), p[3] - 1)
-        data := make([]byte, (length + 1) * 2)
+        data := make([]byte, (length + 1) * wordBytes)
 
         for i, value := range key[:length] {
-            le.PutUint16(data[2 * i:], uint16(value) + 1)
+            le.PutUint16(data[wordBytes * i:], uint16(value) + 1)
         }
 
         m.write(p[1], data)

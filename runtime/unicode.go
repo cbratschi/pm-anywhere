@@ -28,94 +28,6 @@ type unicodeState struct {
     fallback *guestLocale
 }
 
-// unicodeAPI handles LIBUNI and UCONV calls. All string lengths except
-// byte-side converter counts are measured in 16-bit guest code units.
-func (m *Machine) unicodeAPI(api string, p params) int {
-    ch := rune(p[1] & 65535)
-
-    var ok bool
-
-    switch api {
-        case "UniMapCpToUcsCp", "UniCreateUconvObject", "UniFreeUconvObject",
-            "UniUconvToUcs", "UniUconvFromUcs", "UniQueryUconvObject":
-            return m.converterAPI(api, p)
-
-        case "UniCreateLocaleObject", "UniFreeLocaleObject", "UniQueryLocaleInfo",
-            "UniQueryLocaleItem", "UniFreeLocaleInfo", "UniFreeMem",
-            "UniMapCtryToLocale", "UniStrcoll", "UniStrxfrm":
-            return m.localeAPI(api, p)
-
-        case "UniStrlen":
-            return len(m.wideString(p[0], 1 << 20))
-
-        case "UniStrncmp":
-            left := m.wideString(p[0], p[2])
-            right := m.wideString(p[1], p[2])
-
-            for i := range min(len(left), len(right)) {
-                if left[i] != right[i] {
-                    return int(left[i]) - int(right[i])
-                }
-            }
-
-            return len(left) - len(right)
-
-        case "UniQueryCharType":
-            return m.characterType(rune(p[0] & 65535))
-
-        case "UniTransLower":
-            return int(unicode.ToLower(ch))
-
-        case "UniTransUpper":
-            return int(unicode.ToUpper(ch))
-
-        case "UniTolower":
-            return int(unicode.ToLower(rune(p[0] & 65535)))
-
-        case "UniToupper":
-            return int(unicode.ToUpper(rune(p[0] & 65535)))
-
-        case "UniQueryXdigit":
-            ok = unicode.Is(unicode.Hex_Digit, ch)
-
-        case "UniQuerySpace":
-            ok = unicode.IsSpace(ch)
-
-        case "UniQueryPrint":
-            ok = unicode.IsPrint(ch)
-
-        case "UniQueryGraph":
-            ok = unicode.IsGraphic(ch) && !unicode.IsSpace(ch)
-
-        case "UniQueryCntrl":
-            ok = unicode.IsControl(ch)
-
-        case "UniQueryAlpha":
-            ok = unicode.IsLetter(ch)
-
-        case "UniQueryUpper":
-            ok = unicode.IsUpper(ch)
-
-        case "UniQueryPunct":
-            ok = unicode.IsPunct(ch) || unicode.IsSymbol(ch)
-
-        case "UniQueryLower":
-            ok = unicode.IsLower(ch)
-
-        case "UniQueryDigit":
-            ok = unicode.IsDigit(ch)
-
-        case "UniQueryAlnum":
-            ok = unicode.IsLetter(ch) || unicode.IsDigit(ch)
-    }
-
-    if ok {
-        return 1
-    }
-
-    return 0
-}
-
 // maxWideUnits bounds wide string scans in 16-bit units. Limiting a
 // guest string keeps an unterminated read from consuming the whole heap.
 const maxWideUnits = 1 << 20
@@ -234,7 +146,7 @@ func (m *Machine) wideString(address, limit int) []uint16 {
         return nil
     }
 
-    limit = min(limit, 1 << 20)
+    limit = min(limit, maxWideUnits)
     units := make([]uint16, 0, min(limit, 64))
 
     for len(units) < limit {
@@ -274,70 +186,6 @@ var singleBytePages = map[int]*charmap.Charmap{
     437:  charmap.CodePage437,
     850:  charmap.CodePage850,
     1252: charmap.Windows1252,
-}
-
-// converterAPI selects an immutable SBCS converter. Handles are the OS/2
-// code page numbers, so all users of the default CP850 table share it.
-func (m *Machine) converterAPI(api string, p params) int {
-    switch api {
-        case "UniMapCpToUcsCp":
-            cp := p[0]
-
-            if cp == 0 {
-                cp = 850
-            }
-
-            name := singleBytePages[cp]
-
-            if name == nil {
-                return ulsNoMatch
-            }
-
-            value := wideBytes(converterName(cp))
-
-            if len(value) > p[2] {
-                return ulsBufferFull
-            }
-
-            m.write(p[1], value)
-
-            return 0
-
-        case "UniCreateUconvObject":
-            name := strings.ToUpper(string(utf16.Decode(m.wideString(p[0], 128))))
-            name, _, _ = strings.Cut(name, "@")
-
-            if name == "" {
-                name = "IBM-850"
-            }
-
-            for cp := range singleBytePages {
-                if name == converterName(cp) {
-                    m.words(p[1], cp)
-
-                    return 0
-                }
-            }
-
-            return ulsNoMatch
-    }
-
-    table := singleBytePages[p[0]]
-
-    if table == nil {
-        return ulsBadObject
-    }
-
-    switch api {
-        case "UniFreeUconvObject":
-            return 0
-
-        case "UniQueryUconvObject":
-            return m.queryConverter(p)
-
-        default:
-            return m.convertString(table, p, api == "UniUconvFromUcs")
-    }
 }
 
 // uniMapCpToUcsCp maps a supported OEM code page or the default to its terminated

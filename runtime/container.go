@@ -49,7 +49,7 @@ func (m *Machine) freeContainerItem(c *containerView, address int) bool {
         }
 
         if block.remaining == 1 {
-            if m.memoryAPI("DosFreeMem", base, 0, 0) != 0 {
+            if m.freePages(base) != rcOK {
                 return false
             }
 

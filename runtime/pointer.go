@@ -130,7 +130,7 @@ func (m *Machine) controlPointer(h int) {
         return
     }
 
-    id := m.pmAPI("WinQueryWindowUShort", params{h, -1})
+    id := m.winQueryWindowUShort(params{h, qwsID})
     pointer := m.send(owner, wmControlPointer, id, systemPointerBase + sptrArrow)
 
     if m.pointerShape == 0 {
