@@ -106,12 +106,43 @@ function restyleClient(pane, view) {
     }
 }
 
+// The guest may resize a dialog without changing its window handle.
+let fittedDialog;
+
+/**
+ * Fits the frame around the guest's logical client, including the current
+ * theme's caption and borders. A theme change must not recenter a moved window.
+ * @param {HTMLElement} root Live frame or a suspended owner's copy.
+ * @param {object} view Fixed client as reported by PM.
+ * @param {boolean} center Whether this is the dialog's first appearance.
+ * @param {number} [depth] Suspended owner level, or zero for the live frame.
+ */
+function fitDialog(root, view, center, depth = 0) {
+    const area = root.querySelector('#client');
+
+    if (!root.offsetWidth || !root.offsetHeight) {
+        return;
+    }
+
+    const width = view.width + root.offsetWidth - area.clientWidth;
+    const height = view.height + root.offsetHeight - area.clientHeight;
+
+    if (desktop) {
+        notifyDesktop('fit', { width, height, center, depth });
+    } else if (!root.classList.contains('full')) {
+        root.style.width = width + 'px';
+        root.style.height = height + 'px';
+    }
+}
+
 // Paint the same guest text strips and control rectangles as the Tk host.
 // The PM procedure owns editing, hit testing and the mixer level meters.
 /**
  * Rebuilds the guest client area from PM drawing operations.
+ * @param {boolean} first Whether the frame or its decorations changed.
+ * @param {boolean} [restoring] Keep the saved origin after a dialog or style change.
  */
-function renderClient(first) {
+function renderClient(first, restoring = false) {
     const v = guest.canvas,
         pane = el('filePane'),
         status = el('fileStatus');
@@ -121,6 +152,10 @@ function renderClient(first) {
     pane.classList.toggle('pmEditable', !!v?.textInput);
 
     status.style.height = v ? v.statusHeight + 'px' : '';
+
+    if (!v?.dialog) {
+        fittedDialog = undefined;
+    }
 
     if (!v) {
         return renderFileBrowser();
@@ -133,16 +168,13 @@ function renderClient(first) {
     pane.hidden = false;
     status.hidden = !v.statusHeight;
 
-    if (first && v.dialog && (desktop || !frame.classList.contains('full'))) {
-        notifyDesktop('fit', {
-            width: v.width + frame.offsetWidth - client.clientWidth,
-            height: v.height + frame.offsetHeight - client.clientHeight,
-        });
+    if (
+        v.dialog &&
+        (first || fittedDialog?.width !== v.width || fittedDialog?.height !== v.height)
+    ) {
+        fitDialog(frame, v, first && !restoring);
 
-        frame.style.width =
-            Math.min(innerWidth, v.width + frame.offsetWidth - client.clientWidth) + 'px';
-        frame.style.height =
-            Math.min(innerHeight, v.height + frame.offsetHeight - client.clientHeight) + 'px';
+        fittedDialog = { width: v.width, height: v.height };
     }
 
     pane.replaceChildren(controlLayer(pane, v));

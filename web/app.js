@@ -107,7 +107,8 @@ let guest,
     drag,
     running = false;
 let menuSignature = '',
-    resizeFrame = 0;
+    resizeFrame = 0,
+    pendingResize = false;
 
 /**
  * Shows an application error without discarding the session.
@@ -394,7 +395,7 @@ function render(first, restoring = false) {
 
     menus();
     toolbar(first);
-    renderClient(first && !restoring);
+    renderClient(first, restoring);
     renderTool(guest.tool);
 
     if (guest.context && guest.context.handle !== menu?.context) {
@@ -514,6 +515,9 @@ function freezeOwner() {
 
     sheet.href = new URL(sheet.getAttribute('href'), document.baseURI).href;
     host.className = frameElement.parentElement.className + ' ownerView';
+
+    host.classList.toggle('fixedDialog', frame.classList.contains('fixedDialog'));
+
     host.style.cssText = frameElement.parentElement.style.cssText;
     host.inert = true;
     copy.style.width = '100%';
@@ -662,6 +666,10 @@ function send(...args) {
         return;
     }
 
+    if (pendingResize && !result.busy && !result.starting && !result.fileRequest) {
+        scheduleSize();
+    }
+
     if (result.unchanged) {
         if (result.imageCursor !== undefined && guest?.canvas) {
             guest.canvas.imageCursor = result.imageCursor;
@@ -798,6 +806,7 @@ function loadImage(action, name, data, member, input) {
     el('empty').hidden = true;
     frame.hidden = false;
     currentSize = '';
+    pendingResize = false;
     graphical = false;
 
     session++;
@@ -806,7 +815,9 @@ function loadImage(action, name, data, member, input) {
 
     const pending = send(action, name, data, member, ...input);
 
-    if (!guest?.starting) {
+    if (guest?.starting) {
+        notifyDesktop('starting');
+    } else {
         finishLoad();
     }
 
@@ -891,7 +902,10 @@ function applyClientSize() {
         return;
     }
 
-    if (guest?.busy) {
+    // Replay the final measurement after a CPU slice or file picker yields.
+    pendingResize = !!(guest?.busy || guest?.starting || guest?.fileRequest);
+
+    if (pendingResize) {
         if (guest.rect) {
             positionBitmap();
         }
@@ -1784,6 +1798,12 @@ function onDesktopMessage(event) {
                 touchKeyboard.toggle(false);
                 dismiss();
             } else {
+                if (data.restored && guest?.canvas?.dialog) {
+                    //hidden frames cannot measure a theme change until restored
+                    fitDialog(frame, guest.canvas, false);
+                    restyleOwners(el('stylePicker').value);
+                }
+
                 vpWindow?.focus();
             }
 

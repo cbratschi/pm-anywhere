@@ -95,7 +95,7 @@ function captionButtons(root, theme, full) {
 
 /**
  * Replicates a theme change on each visible owner of a modal dialog.
- * The desktop retains the same nodes, geometry and stacking order.
+ * Preserve the stacking order and refit each fixed client in place.
  * @param {string} theme Selected PM style.
  */
 function restyleOwners(theme) {
@@ -125,5 +125,9 @@ function restyleOwners(theme) {
         }
 
         restyleClient(root.querySelector('#filePane'), view.canvas);
+
+        if (view.canvas?.dialog) {
+            fitDialog(root, view.canvas, false, depth);
+        }
     }
 }
