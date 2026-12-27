@@ -107,13 +107,12 @@ func checkBrowserWindow() (err error) {
             v := m.Browser()
             label := v.ToolText[0]
 
-            if theme == "warp4" &&
-                call("image", "width", "warpCaption") != num(pixels(pmfont.Caption.Metrics().Width(m.Title()), dpi)) {
-                return fmt.Errorf("wrong Warp 4 title at %d dpi", dpi)
+            if err = w.checkBrowserText(label); err != nil {
+                return err
             }
 
-            if call("image", "width", "pmText0") != num(pixels(label.Font.Metrics().Width(label.Text), dpi)) {
-                return fmt.Errorf("wrong caption width at %d dpi", dpi)
+            if call(".paper.view", "find", "withtag", "disk") == "" {
+                return fmt.Errorf("missing circular preview background at %d dpi", dpi)
             }
 
             if err = m.EnterAddress("C:\\NOTES.TXT"); err != nil {
@@ -183,7 +182,482 @@ func checkBrowserWindow() (err error) {
         return err
     }
 
+    if call("tk", "windowingsystem") == "aqua" {
+        if err := w.checkMacBrowser(); err != nil {
+            return err
+        }
+    }
+
     return m.Quit()
+}
+
+// checkNavigation sends button events through Aqua's themed controls and
+// verifies that the LX guest actually moves through its own address history.
+func (w *window) checkNavigation(page string) error {
+    const (
+        back       = 102 // File Browser's Back and Forward command IDs.
+        forward    = 103
+        root       = "C:\\"
+        clickArrow = `
+set button ""
+foreach b [winfo children .tools] {
+    if {[string match .tools.b* $b] && [$b cget -command] eq [list post command $::testDirection]} {
+        set button $b
+        break
+    }
+}
+if {$button eq "" || [$button instate disabled]} {error "navigation button unavailable"}
+if {"disabled" ni [$button cget -image]} {error "missing disabled icon"}
+event generate $button <Enter> -x 7 -y 8
+set style [$button cget -style]
+if {![$button instate active] || [ttk::style lookup $style -relief [$button state]] ne "raised"} {
+    error "no hover on navigation button"
+}
+set ::pending {}
+event generate $button <ButtonPress-1> -x 7 -y 8
+event generate $button <ButtonRelease-1> -x 7 -y 8
+event generate $button <Leave>
+nextEvent 0
+`
+    )
+
+    for _, address := range []string{root, page} {
+        if err := w.guest.EnterAddress(address); err != nil {
+            return err
+        }
+    }
+
+    w.refresh()
+    call("update")
+
+    for _, step := range []struct {
+        command int
+        want    string
+    }{{back, root}, {forward, page}} {
+        call("set", "::testDirection", num(step.command))
+
+        event, err := evalScript(clickArrow)
+        if err != nil {
+            return err
+        }
+
+        if event != "command " + num(step.command) {
+            return fmt.Errorf("navigation delivered %q", event)
+        }
+
+        if err := w.dispatch(strings.Fields(event)); err != nil {
+            return err
+        }
+
+        w.refresh()
+        call("update")
+
+        if got := w.guest.Browser().Address; got != step.want {
+            return fmt.Errorf("navigation reached %q, expected %q", got, step.want)
+        }
+    }
+
+    return nil
+}
+
+// checkMacBrowser replays a compact CBXML form at two menu-selected scales.
+// Each escape must release the PM icon without disturbing a pending address.
+func (w *window) checkMacBrowser() error {
+    const (
+        page     = "about:settings(general)"
+        compact  = "950x485" // Window in points with the form extending below the client.
+        original = "Top"     // Toolbar positions provided by the guest form.
+        second   = "Bottom"
+    )
+
+    if err := w.checkNavigation(page); err != nil {
+        return err
+    }
+
+    w.refresh()
+    call("wm", "geometry", ".", compact)
+    call("update")
+
+    const testMenu = `
+if {[.menubar entrycget "PM Anywhere" -menu] ne $::hostMenu || $::hostMenu eq ".system"} {
+    error "Mac host operations missing from the menu bar"
+}
+.tools.address insert end "draft"
+focus -force .tools.address
+update
+set iconGeometry [winfo geometry .caption.icon]
+event generate .caption.icon <Enter>
+if {[.caption.icon cget -relief] ne "raised"} {error "no hover over the system icon"}
+event generate .caption.icon <Leave>
+if {[.caption.icon cget -relief] ne "flat"} {error "stale hover over the system icon"}
+foreach interaction {escape outside deactivate} {
+    iconPress
+    update
+    if {!$::pmMenu::count || ![winfo ismapped .pmMenu0]} {error "missing system menu"}
+    if {[grab current .] ne ""} {error "Mac menu captured the frame"}
+    if {[.caption.icon cget -relief] ne "sunken" || $::pmMenu::pointerTimer eq ""} {
+        error "menu opened without feedback or pointer tracking"
+    }
+    set rows .pmMenu0.rows
+    set center [expr {[winfo width $rows]/2}]
+    foreach command {minimize maximizeWindow} {
+        for {set i 0} {$i <= [.system index end]} {incr i} {
+            if {[.system type $i] ne "command" || [.system entrycget $i -command] ne $command} {continue}
+            set y [expr {[lindex $::pmMenu::bounds(0) $i]+$::pmMenu::rowHeight/2}]
+            event generate $rows <Motion> -x $center -y $y
+            if {$::pmMenu::selected(0) != $i || [$rows itemcget row$i -fill] ne $::blue} {
+                error "no hover highlight on $command"
+            }
+            break
+        }
+    }
+    event generate .caption.icon <Motion> -x 1 -y 1
+    if {$::pmMenu::selected(0) >= 0} {error "stale menu highlight outside the menu"}
+    if {$interaction eq "escape"} {
+        event generate .tools.address <KeyPress-Escape>
+    } elseif {$interaction eq "deactivate"} {
+        event generate . <Deactivate>
+    } else {
+        event generate .paper.view <ButtonPress-1> -x 500 -y 100
+        event generate .paper.view <ButtonRelease-1> -x 500 -y 100
+    }
+    update
+    if {$::pmMenu::count || [grab current .] ne "" || [winfo ismapped .pmMenu0] ||
+        $::pmMenu::pointerTimer ne "" || [.caption.icon cget -relief] ne "flat" ||
+        [winfo geometry .caption.icon] ne $iconGeometry || [.tools.address get] ne "${::browserAddress}draft"} {
+        error "system menu kept mouse capture or changed the draft after $interaction"
+    }
+}
+setBrowserAddress $::browserAddress
+proc invokeSystemRow {command} {
+    iconPress
+    update
+    for {set i 0} {$i <= [.system index end]} {incr i} {
+        if {[.system type $i] eq "command" && [.system entrycget $i -command] eq $command} {
+            set y [expr {[lindex $::pmMenu::bounds(0) $i] + $::pmMenu::rowHeight/2}]
+            event generate .pmMenu0.rows <ButtonPress-1> -x 18 -y $y
+            event generate .pmMenu0.rows <ButtonRelease-1> -x 18 -y $y
+            update
+            if {$::pmMenu::count || [grab current .] ne ""} {error "menu blocked after $command"}
+            return
+        }
+    }
+    error "missing system command $command"
+}
+`
+
+    if _, err := evalScript(testMenu); err != nil {
+        return err
+    }
+
+    w.updateScale()
+
+    if _, err := evalScript("invokeSystemRow maximizeWindow"); err != nil {
+        return err
+    }
+
+    if err := checkMonitorBounds(false); err != nil {
+        return err
+    }
+
+    if call("winfo", "ismapped", ".caption") != "1" || call("frameMaximized") != "1" {
+        return fmt.Errorf("maximized PM frame lost its caption")
+    }
+
+    if _, err := evalScript("invokeSystemRow restoreWindow"); err != nil {
+        return err
+    }
+
+    if call("frameMaximized") != "0" {
+        return fmt.Errorf("system menu did not restore the PM frame")
+    }
+
+    const (
+        standardDPI = logicalDPI
+        enlargedDPI = logicalDPI * 3 / 2 // 150 percent.
+    )
+
+    for _, target := range []struct {
+        label string
+        dpi   int
+    }{{"100 %", standardDPI}, {"150 %", enlargedDPI}} {
+        call("set", "::pending", "")
+        call(".menubar.pm.scale", "invoke", target.label)
+
+        change := call("nextEvent", "0")
+
+        if change != "scale" {
+            return fmt.Errorf("unexpected Mac scale action %q", change)
+        }
+
+        if err := w.dispatch([]string{change}); err != nil {
+            return err
+        }
+
+        w.refresh()
+        call("update")
+
+        if w.dpi != target.dpi {
+            return fmt.Errorf("scale %s produced %d dpi", target.label, w.dpi)
+        }
+
+        const alignment = `
+if {$::pmOutlines} {
+    set cells [.fileStatus find withtag outline]
+    if {[llength $cells] != 1 || ![string match "*Bratschi" [.fileStatus itemcget [lindex $cells 0] -text]]} {
+        error "fragmented status text"
+    }
+}
+canvas .strokeCheck
+paintMarks .strokeCheck 1 2 1 7 black 0 0 {} 2 3 1 7 black 0 0 {} 1 3 5 1 black 1 0 {} 1 4 5 1 black 1 0 {}
+foreach mark [.strokeCheck find all] {
+    lassign [.strokeCheck coords $mark] left top right bottom
+    if {$right-$left != [px 1] || ($mark > 2 && $bottom-$top != [px 1])} {
+        error "inconsistent width of PM rules and selection dots"
+    }
+}
+destroy .strokeCheck
+foreach widget {.tools .fileStatus} {
+    if {[winfo rootx $widget] != [winfo rootx .paper.view] ||
+        [winfo width $widget] != [winfo width .paper.view]} {
+        error "File Browser client and $widget have different horizontal bounds"
+    }
+}
+`
+
+        if _, err := evalScript(alignment); err != nil {
+            return err
+        }
+    }
+
+    //the harness has no outer event loop to consume the final configure event
+    width := number(call("winfo", "width", ".paper.view")) * logicalDPI / w.dpi
+    height := number(call("winfo", "height", ".paper.view")) * logicalDPI / w.dpi
+
+    if err := w.guest.Resize(width, height); err != nil {
+        return err
+    }
+
+    w.refresh()
+
+    bar := w.guest.Browser().Scroll
+
+    if bar.W <= 0 || bar.X + bar.W != width || bar.H != height {
+        return fmt.Errorf("misaligned PM scrollbar %+v in %dx%d", bar, width, height)
+    }
+
+    if err := w.guest.ToggleHistory(); err != nil {
+        return err
+    }
+
+    w.refresh()
+    call("update")
+    call("set", "::pending", "")
+
+    if call("winfo", "ismapped", ".pmPopup") != "1" {
+        return fmt.Errorf("history did not open")
+    }
+
+    //the test client point (520, 180) lies outside the open history list
+    for _, phase := range []string{"<ButtonPress-1>", "<ButtonRelease-1>"} {
+        call("event", "generate", ".paper.view", phase, "-x", "520", "-y", "180")
+    }
+
+    if event := call("nextEvent", "0"); event != "dismissPopup" {
+        return fmt.Errorf("outside click on history delivered %q", event)
+    }
+
+    if err := w.dispatch([]string{"dismissPopup"}); err != nil {
+        return err
+    }
+
+    w.refresh()
+    call("update")
+
+    if call("winfo", "ismapped", ".pmPopup") == "1" || w.guest.Browser().Address != page {
+        return fmt.Errorf("history remained visible or navigated after outside click")
+    }
+
+    if err := w.checkBrowserWheel(); err != nil {
+        return err
+    }
+
+    if err := w.guest.Scroll(true, true); err != nil {
+        return err
+    }
+
+    w.refresh()
+
+    for _, f := range w.guest.Browser().Fields {
+        if f.Text != original || len(f.Choices) < 2 || f.Choices[1] != second {
+            continue
+        }
+
+        if err := w.clickClient(f.X + f.W - 1, f.Y + f.H / 2); err != nil {
+            return err
+        }
+
+        if call("winfo", "exists", ".pmChoices.rows") != "1" {
+            return fmt.Errorf("missing PM toolbar position dropdown at %+v", f.ControlBox)
+        }
+
+        const outside = `
+foreach target {.paper.view .tools.address .fileStatus} {
+    set field $::choiceField
+    set initial [$field current]
+    event generate .pmChoices.rows <KeyPress-Down>
+    set ::pending {}
+    event generate $target <ButtonPress-1> -x 8 -y 6
+    event generate $target <ButtonRelease-1> -x 8 -y 6
+    update
+    if {[winfo exists .pmChoices] || [$field current] != $initial || [grab current .] ne ""} {
+        error "outside click on $target did not dismiss the list cleanly"
+    }
+    foreach item $::pending {
+        if {[lindex $item 0] in {click command field beginDrag}} {
+            error "outside click leaked through to $item"
+        }
+    }
+    openChoices $field
+}
+`
+
+        if _, err := evalScript(outside); err != nil {
+            return err
+        }
+
+        call("set", "::pending", "")
+        call("event", "generate", ".pmChoices.rows", "<KeyPress-Down>")
+        call("event", "generate", ".pmChoices.rows", "<KeyPress-Return>")
+        call("update")
+
+        if err := w.dispatchClientInput(); err != nil {
+            return err
+        }
+
+        for _, field := range w.guest.Browser().Fields {
+            if field.Handle == f.Handle && field.Text == second && call("grab", "current", ".") == "" {
+                return nil
+            }
+        }
+
+        return fmt.Errorf("toolbar position did not receive the confirmed dropdown selection")
+    }
+
+    return fmt.Errorf("missing CBXML toolbar position")
+}
+
+// checkBrowserWheel verifies that a real Tk 9 trackpad gesture on an entry
+// moves the form, then a wheel detent on the client returns to the same row.
+func (w *window) checkBrowserWheel() error {
+    const (
+        missingField = 0            // No matching editor handle.
+        touchDown    = "65504"      // Tk packs horizontal zero and signed vertical -32 in %D.
+        wheelUp      = "120"        // One positive mouse wheel detent.
+        home         = "about:help" // Initial text of the Home entry on the General page.
+    )
+
+    position := func() (int, int) {
+        for _, f := range w.guest.Browser().Fields {
+            if f.Text == home {
+                return f.Handle, f.Y
+            }
+        }
+
+        return missingField, 0
+    }
+
+    handle, start := position()
+
+    if handle == missingField {
+        return fmt.Errorf("missing Home entry for trackpad test")
+    }
+
+    events := []struct {
+        widget    string
+        kind      string
+        delta     string
+        direction string
+    }{{
+        widget:    ".paper.view.f" + num(handle),
+        kind:      "<TouchpadScroll>",
+        delta:     touchDown,
+        direction: "down",
+    }, {
+        widget:    ".paper.view",
+        kind:      "<MouseWheel>",
+        delta:     wheelUp,
+        direction: "up",
+    }}
+
+    for _, event := range events {
+        call("set", "::pending", "")
+        call("event", "generate", event.widget, event.kind, "-delta", event.delta)
+
+        action := strings.Fields(call("nextEvent", "0"))
+
+        if strings.Join(action, " ") != "scroll " + event.direction + " line" {
+            return fmt.Errorf("Tk %s produced %v", event.kind, action)
+        }
+
+        if err := w.dispatch(action); err != nil {
+            return err
+        }
+
+        w.refresh()
+
+        _, y := position()
+
+        if event.direction == "down" && y >= start || event.direction == "up" && y != start {
+            return fmt.Errorf("Tk %s moved Home from %d to %d", event.kind, start, y)
+        }
+    }
+
+    return nil
+}
+
+// checkBrowserText verifies the two host representations of PM text.
+// Aqua draws a native text item at each change of logical advance.
+func (w *window) checkBrowserText(label pm.TextRun) error {
+    title := w.guest.Title()
+    metrics := label.Font.Metrics()
+    aqua := call("tk", "windowingsystem") == "aqua"
+
+    if w.Theme == "warp4" {
+        if aqua && pmfont.Caption.Metrics().Source == "Workplace Sans" {
+            if call("set", "::outlineTitle") != "1" ||
+                call(".caption.title", "itemcget", "all", "-text") != title ||
+                call("font", "actual", "warpTitle", "-family") != "Workplace Sans" ||
+                call("font", "actual", "warpTitle", "-weight") != "bold" {
+                return fmt.Errorf("Warp 4 caption did not use bold Retina text")
+            }
+        } else if call("image", "width", "warpCaption") != num(pixels(pmfont.Caption.Metrics().Width(title), w.dpi)) {
+            return fmt.Errorf("wrong Warp 4 title at %d dpi", w.dpi)
+        }
+    }
+
+    if aqua && metrics.Source == "Workplace Sans" {
+        var text strings.Builder
+
+        for _, id := range strings.Fields(call(".tools.gpi", "find", "withtag", "outline")) {
+            x := pixels(label.Left() + metrics.Width(text.String()), w.dpi)
+            coords := strings.Fields(call(".tools.gpi", "coords", id))
+
+            if len(coords) == 0 || coords[0] != num(x) + ".0" {
+                return fmt.Errorf("toolbar text at %v, wanted x=%d", coords, x)
+            }
+
+            text.WriteString(call(".tools.gpi", "itemcget", id, "-text"))
+        }
+
+        if text.String() != label.Text {
+            return fmt.Errorf("toolbar label %q, wanted %q", text.String(), label.Text)
+        }
+    } else if call("image", "width", "pmText0") != num(pixels(metrics.Width(label.Text), w.dpi)) {
+        return fmt.Errorf("wrong caption width at %d dpi", w.dpi)
+    }
+
+    return nil
 }
 
 // sendPointer delivers a Tk event at logical guest coordinates. Pair a
@@ -201,14 +675,21 @@ func sendPointer(path, kind string, x, y, dpi int) {
 // gesture sends an event at guest coordinates and dispatches the expected PM
 // action. It returns an error if the event is missing, unexpected or fails.
 func (w *window) gesture(path, kind string, x, y int, name string) error {
-    //let Tk process queued X11 grab changes before the next synthetic click
+    //let Tk process window activation and any X11 grab changes first
     call("update")
+
+    //Aqua drops generated key events when the test window is in the background
+    if strings.HasPrefix(kind, "<KeyPress") && call("focus") == "" && call("tk", "windowingsystem") == "aqua" {
+        call("focus", "-force", path)
+        call("update")
+    }
+
     call("set", "::pending", "")
 
     sendPointer(path, kind, x, y, w.dpi)
 
     if call("set", "::pending") == "" {
-        return fmt.Errorf("no %s event from %s", name, path)
+        return fmt.Errorf("no %s event from %s for %s with focus %q", name, path, kind, call("focus"))
     }
 
     event := strings.Fields(call("nextEvent"))
@@ -415,11 +896,78 @@ func (w *window) checkTreeContext() error {
     return nil
 }
 
+// checkDefaultMenu clicks the two parts of File Browser's conditional Open
+// cascade. Only the label may invoke the framed default command directly.
+func (w *window) checkDefaultMenu() error {
+    const noDefault = 0 // No default command in the Open cascade.
+
+    view := w.guest.Browser()
+
+    for _, line := range view.Runs {
+        if line.Text != "NOTES.TXT" || line.X < view.TreeWidth + view.Split {
+            continue
+        }
+
+        x := line.X + line.Width() / 2
+        y := line.Y + line.Font.Metrics().Height() / 2
+
+        if err := w.gesture(".paper.view", "<Button-3>", x, y, "context"); err != nil {
+            return err
+        }
+
+        menu := w.guest.Context
+
+        if menu == nil || len(menu.Items) == 0 || menu.Items[0].DefaultID == noDefault {
+            return fmt.Errorf("missing conditional Open command")
+        }
+
+        w.showNotifications()
+        call("update", "idletasks")
+
+        const clicks = `
+set ::pending {}
+set c .pmMenu0.rows
+set child [.pmContext entrycget 0 -menu]
+if {[$c type defaultArrow0] ne "image" ||
+    [$c itemcget defaultArrow0 -image] ne "pm-cascade-1"} {error "missing framed arrow"}
+set x [expr {[winfo rootx $c]+[winfo width $c]-$::pmMenu::gutter/2}]
+set y [expr {[winfo rooty $c]+$::pmMenu::rowHeight/2}]
+pmMenu::pointer release $x $y
+update idletasks
+if {$::pmMenu::count != 2 || $::pending ne "" ||
+    [.pmMenu1.rows type defaultItem$::menuDefault($child)] ne "rectangle"} {
+    error "arrow failed to expand the default submenu"
+}
+pmMenu::key Escape
+pmMenu::pointer release [expr {[winfo rootx $c]+$::pmMenu::gutter}] $y
+update idletasks
+`
+
+        if _, err := evalScript(clicks); err != nil {
+            return err
+        }
+
+        if event := call("nextEvent", "0"); event != "command " + num(menu.Items[0].DefaultID) {
+            return fmt.Errorf("unexpected default selection %q", event)
+        }
+
+        call("set", "::pending", "")
+
+        return w.guest.DismissContext()
+    }
+
+    return fmt.Errorf("missing text document for the conditional menu")
+}
+
 // checkBrowserMouse checks that popup and toolbar changes preserve the frame.
 func (w *window) checkBrowserMouse() error {
     addr := call("winfo", "id", ".tools.address")
 
     if err := w.checkTreeContext(); err != nil {
+        return err
+    }
+
+    if err := w.checkDefaultMenu(); err != nil {
         return err
     }
 
@@ -577,7 +1125,13 @@ func (w *window) checkBookmarkEdit() error {
         }
 
         if call("focus") != editor {
-            return fmt.Errorf("the bookmark name entry did not receive focus")
+            return fmt.Errorf(
+                "bookmark editor %s missed focus, mapped=%s focus=%q pending=%q",
+                editor,
+                call("winfo", "ismapped", editor),
+                call("focus"),
+                call("set", "::pending"),
+            )
         }
 
         call(editor, "delete", firstPosition, "end")
