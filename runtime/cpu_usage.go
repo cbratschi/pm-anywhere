@@ -45,29 +45,42 @@ func (u *cpuUsage) counters(now time.Time) [4]int64 {
     return [4]int64{total, total - busy, busy, 0}
 }
 
+// cpuCounterBytes is the OS/2 CPUUTIL layout of four consecutive 64-bit
+// microsecond counters per virtual processor.
+const (
+    cpuValueBytes   = 2 * dwordBytes
+    cpuCounterBytes = 4 * cpuValueBytes
+)
+
+// writeCounters appends one CPUUTIL record to its assigned portion of the
+// caller's buffer. All processors share one clock and sampling instant.
+func (u cpuUsage) writeCounters(record []byte, now time.Time) {
+    for i, value := range u.counters(now) {
+        le.PutUint64(record[i * cpuValueBytes:], uint64(value))
+    }
+}
+
 // cpuCounters enables or reads the virtual CPU counters for DosPerfSysCall.
-// A child samples the same four 64-bit counters as its parent. Invalid
-// arguments return ERROR_INVALID_PARAMETER without a write.
+// Each processor contributes one CPUUTIL record. A child samples its parent.
+// Invalid arguments return ERROR_INVALID_PARAMETER without a write.
 func (m *Machine) cpuCounters(p params) int {
     const (
-        enable = 0x60
-        read   = 0x63
+        enable = 0x60 // Enable CPU accounting for the calling session.
+        read   = 0x63 // Read CPU utilization records for the calling session.
     )
 
     if p[2] != 0 || p[3] != 0 {
         return rcInvalidParameter
     }
 
-    if p[0] == enable && p[1] == 0 {
+    if p[0] == enable && p[1] == nullPointer {
         //accounting already runs for the entire session, including its children
-        return 0
+        return rcOK
     }
 
-    if p[0] != read || p[1] == 0 {
+    if p[0] != read || p[1] == nullPointer {
         return rcInvalidParameter
     }
-
-    var data [32]byte
 
     owner := m
 
@@ -75,11 +88,20 @@ func (m *Machine) cpuCounters(p params) int {
         owner = m.parent
     }
 
-    for i, v := range owner.usage.counters(time.Now()) {
-        le.PutUint64(data[i * 8:], uint64(v))
+    now := time.Now()
+    data := make([]byte, owner.processorCount() * cpuCounterBytes)
+
+    owner.usage.writeCounters(data, now)
+
+    if owner.parallel != nil {
+        for index, usage := range owner.parallel.extra {
+            usage.origin = owner.usage.origin
+
+            usage.writeCounters(data[(index + 1) * cpuCounterBytes:], now)
+        }
     }
 
-    m.write(p[1], data[:])
+    m.write(p[1], data)
 
-    return 0
+    return rcOK
 }

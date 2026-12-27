@@ -111,7 +111,6 @@ func (m *Machine) dosQuerySysInfo(p params) int {
         warpMinor         = 40             // Warp 4 minor version.
         timerInterval     = 160            // QSV_TIMER_INTERVAL in tenths of a millisecond.
         foregroundSession = 1              // The guest's own foreground session.
-        virtualCPUs       = 1              // One serialized guest processor.
         rootProcess       = 1              // Account for the owner of the child process slots.
     )
 
@@ -143,7 +142,7 @@ func (m *Machine) dosQuerySysInfo(p params) int {
         qsvMaxCompLength:       guestComponentBytes,
         qsvForegroundFSSession: foregroundSession,
         qsvForegroundProcess:   m.word(pib),
-        qsvNumProcessors:       virtualCPUs,
+        qsvNumProcessors:       m.processorCount(),
         qsvMaxProcesses:        rootProcess + len(m.toolsRunning),
         qsvVirtualAddressLimit: virtualAddressLimit >> mibShift,
     }
