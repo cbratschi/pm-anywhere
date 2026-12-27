@@ -11,7 +11,7 @@ func TestCaptionStates(t *testing.T) {
         for _, size := range []int{18, 24, 27, 36} {
             seen := map[string]bool{}
 
-            for _, kind := range []string{"min", "max", "restore", "close"} {
+            for _, kind := range []string{"min", "max", "restore", "close", ToolMenu} {
                 if theme == "warp3" && kind == "close" {
                     continue
                 }

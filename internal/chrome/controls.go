@@ -7,10 +7,82 @@ import (
     "image/draw"
 )
 
+// ToolMenu identifies the recessed triangle on a PM palette's system button.
+const ToolMenu = "system"
+
+// toolMenu draws the two edges of the PM drop arrow and its baseline. Each
+// row is a logical pixel mask, with highlights and shadows swapped on press.
+func toolMenu(theme string, size int, down bool) *image.NRGBA {
+    const (
+        highlight = 255 // White bevel on Warp and eComStation.
+        shadow    = 128 // CLR_DARKGRAY
+        warpFace  = 204
+        ecsFace   = 215
+    )
+
+    rows := [...]string{
+        "wwwwwwwwwww.",
+        "w.........ss",
+        ".w.......ss.",
+        "..w.....ss..",
+        "...w...ss...",
+        "....w.ss....",
+        ".....ws.....",
+        "............",
+        "............",
+        "wwwwwwwwwwws",
+        "wsssssssssss",
+    }
+    im := image.NewNRGBA(image.Rect(0, 0, size, size))
+    face := uint8(warpFace)
+    hi, lo := uint8(highlight), uint8(shadow)
+
+    if theme == "ecs" {
+        face = ecsFace
+    }
+
+    if down {
+        hi, lo = lo, hi
+    }
+
+    draw.Draw(im, im.Bounds(), image.NewUniform(color.Gray{Y: face}), image.Point{}, draw.Src)
+
+    const cell = 18 // Logical side length of the standard Warp title control.
+
+    edge := func(n int) int {
+        return (n * size + cell / 2) / cell
+    }
+    left, top := (cell - len(rows[0])) / 2, (cell - len(rows)) / 2
+
+    for y, row := range rows {
+        for x, pixel := range row {
+            if pixel == '.' {
+                continue
+            }
+
+            shade := hi
+
+            if pixel == 's' {
+                shade = lo
+            }
+
+            rect := image.Rect(edge(left + x), edge(top + y), edge(left + x + 1), edge(top + y + 1))
+
+            draw.Draw(im, rect, image.NewUniform(color.Gray{Y: shade}), image.Point{}, draw.Src)
+        }
+    }
+
+    return im
+}
+
 // Control draws the normal or pressed face at the host's physical pixel size.
 // Warp 3 has two boxed controls. Warp 4 and CandyBarZ use three bevels.
 // The caller omits the close button in Warp 3 mode.
 func Control(theme, kind string, size int, down bool) *image.NRGBA {
+    if kind == ToolMenu {
+        return toolMenu(theme, size, down)
+    }
+
     if theme == "ecs" {
         return ecsControl(kind, size, down)
     }
