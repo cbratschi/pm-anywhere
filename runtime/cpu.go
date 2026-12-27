@@ -79,6 +79,16 @@ const (
     tileMode           = 0             // 16-bit operands and byte granularity.
 )
 
+// aliasSelector returns a GDT offset shared by the LX loader and DosFlatToSel.
+// A guest never receives an alias overlapping a reserved descriptor.
+func aliasSelector(index int) int {
+    selector := firstAliasSelector + index * descriptorBytes
+
+    check(selector < aliasLimit, "out of selectors")
+
+    return selector
+}
+
 // processAreaBytes spans the descriptor table, both information blocks,
 // arguments, environment and the reserved runtime scratch pages.
 const (
@@ -90,6 +100,18 @@ const (
     noMustComplete   = 0     // No active DosEnterMustComplete sections.
     mainModule       = 1     // HMODULE reserved for the process executable.
 )
+
+// initializeThread writes the same TIB and TIB2 layout for main and worker
+// threads. The caller supplies the thread's guest stack extent and OS/2 ID.
+func (c *cpu) initializeThread(base, bottom, top, id int) {
+    const (
+        noVersion      = 0 // No secondary TIB version override.
+        initialOrdinal = 1 // The runtime exposes one current TIB per execution context.
+    )
+
+    c.words(base, endOfChain, bottom, top, base + tib2Offset, noVersion, initialOrdinal)
+    c.words(base + tib2Offset, id, normalPriority, threadVersion, noMustComplete)
+}
 
 // uc turns native emulator failures into faults caught at the machine boundary.
 func uc(rc int32) {
