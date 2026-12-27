@@ -7,13 +7,18 @@ import (
     "pmanywhere/internal/pmfont"
 )
 
+// testFontMetricsBytes is the size of the packed OS/2 FONTMETRICS fixture.
+const testFontMetricsBytes = 228
+
 // TestOpaqueTextRefresh replays a progress display that updates rows without
 // WinBeginPaint. Older text must disappear even after hundreds of refreshes.
 func TestOpaqueTextRefresh(t *testing.T) {
     const (
-        rect  = rasterPage
-        text  = rasterPage + 16
-        erase = 0x8000
+        rect            = rasterPage
+        text            = rasterPage + 16
+        previous        = "Old"
+        replacement     = "New"
+        transparentText = 0 // No DT_ERASERECT on the final draw.
     )
 
     m := newRasterMachine(t, 640, 457)
@@ -22,17 +27,20 @@ func TestOpaqueTextRefresh(t *testing.T) {
     m.sizes[other] = m.sizes[h]
 
     m.words(rect, 21, 381, 640, 400)
-    m.putText(text, "Old", 64)
-    m.pmAPI("WinDrawText", params{other, 3, text, rect, 6, -1, erase})
-    m.pmAPI("WinDrawText", params{h, 3, text, rect, 6, -1, erase})
+
+    n := m.putText(text, previous, len(previous) + 1)
+
+    m.winDrawText(params{other, n, text, rect, clrYellow, clrBlack, dtEraseRect})
+    m.winDrawText(params{h, n, text, rect, clrYellow, clrBlack, dtEraseRect})
 
     m.words(rect, 21, 400, 640, 419)
-    m.pmAPI("WinDrawText", params{h, 3, text, rect, 6, -1, erase})
+    m.winDrawText(params{h, n, text, rect, clrYellow, clrBlack, dtEraseRect})
     m.words(rect, 21, 381, 640, 400)
-    m.putText(text, "New", 64)
+
+    n = m.putText(text, replacement, len(replacement) + 1)
 
     for range 520 {
-        m.pmAPI("WinDrawText", params{h, 3, text, rect, 6, -1, erase})
+        m.winDrawText(params{h, n, text, rect, clrYellow, clrBlack, dtEraseRect})
     }
 
     if len(m.Labels) != 3 || m.Labels[0].Window != other ||
@@ -45,8 +53,8 @@ func TestOpaqueTextRefresh(t *testing.T) {
     }
 
     m.words(rect, 21, 381, 22, 400)
-    m.pmAPI("WinDrawText", params{h, 3, text, rect, 6, -1, erase})
-    m.pmAPI("WinDrawText", params{h, 3, text, rect, 6, -1, 0})
+    m.winDrawText(params{h, n, text, rect, clrYellow, clrBlack, dtEraseRect})
+    m.winDrawText(params{h, n, text, rect, clrYellow, clrBlack, transparentText})
 
     if len(m.Labels) != 5 {
         t.Fatal("partial or transparent repaint discarded an existing label")
@@ -68,21 +76,21 @@ func TestOpaqueTextClip(t *testing.T) {
 
     m.putText(text, "Old", 64)
     m.words(rect, 2, 4, 100, 28)
-    m.pmAPI("WinDrawText", args)
+    m.winDrawText(args)
     m.words(clip, 2, 4, 5, 28)
 
-    region := m.graphicsAPI("GpiCreateRegion", params{h, 1, clip})
+    region := m.gpiCreateRegion(params{h, 1, clip})
 
-    m.graphicsAPI("GpiSetClipRegion", params{h, region})
+    m.gpiSetClipRegion(params{h, region})
     m.putText(text, "New", 64)
-    m.pmAPI("WinDrawText", args)
+    m.winDrawText(args)
 
     if len(m.Labels) != 2 || len(m.marks[h]) != 2 || m.marks[h][1].W != 3 {
         t.Fatal("partially clipped repaint erased the whole row")
     }
 
     m.words(rect, 10, 40, 90, 60)
-    m.pmAPI("WinDrawText", args)
+    m.winDrawText(args)
 
     if len(m.Labels) != 2 || len(m.marks[h]) != 2 {
         t.Fatal("invisible repaint changed the client")
@@ -107,15 +115,20 @@ func TestPMTextMetrics(t *testing.T) {
 
     m := loadTest(t, "fbrowser.zip", "FBROWSER.EXE", "C:\\")
 
-    const ps = 600
-    const ptr = frameSWP
-    const dest = ptr + 256
+    const (
+        ps       = 600 // Scratch presentation space outside the client window.
+        ptr      = frameSWP
+        dest     = ptr + 256 // Leave space for FATTRS and text before the result.
+        fontSpec = "9.WarpSans"
+        monoFont = 1 // Guest logical IDs for the two fonts in this fixture.
+        boldFont = 2
+    )
 
     m.sizes[ps] = pair{300, 100}
 
-    m.putText(ptr, "9.WarpSans", 20)
-    m.pmAPI("WinSetPresParam", params{ps, 15, 11, ptr})
-    m.pmAPI("GpiQueryFontMetrics", params{ps, 228, dest})
+    m.putText(ptr, fontSpec, len(fontSpec) + 1)
+    m.winSetPresParam(params{ps, ppFontNameSize, len(fontSpec) + 1, ptr})
+    m.gpiQueryFontMetrics(params{ps, testFontMetricsBytes, dest})
 
     metrics := m.face(ps).Metrics()
 
@@ -132,7 +145,7 @@ func TestPMTextMetrics(t *testing.T) {
 
     n := m.putText(ptr, "Größer", 32)
 
-    m.pmAPI("GpiQueryTextBox", params{ps, n, ptr, 5, dest})
+    m.gpiQueryTextBox(params{ps, n, ptr, boxPoints, dest})
 
     if m.word(dest + 16) != metrics.Width("Größer") ||
         m.word(dest + 32) != m.word(dest + 16) ||
@@ -144,7 +157,7 @@ func TestPMTextMetrics(t *testing.T) {
 
     n = m.putText(ptr, "A~Wi", 32)
 
-    m.pmAPI("WinDrawText", params{ps, n, ptr, dest, 1, 0, 0x2000})
+    m.winDrawText(params{ps, n, ptr, dest, clrBlue, clrBackground, dtMnemonic})
 
     if len(m.marks[ps]) != 1 ||
         m.marks[ps][0].X != 10 + metrics.Width("A") ||
@@ -155,8 +168,8 @@ func TestPMTextMetrics(t *testing.T) {
 
     m.clearText(ps)
     m.words(dest, 50, 40)
-    m.pmAPI("GpiSetTextAlignment", params{ps, 3, 0x400})
-    m.pmAPI("GpiCharStringPosAt", params{ps, dest, 0, 0x200, n, ptr})
+    m.gpiSetTextAlignment(params{ps, textCenter, textBaseline})
+    m.gpiCharStringPosAt(params{ps, dest, nullPointer, textUnderscore, n, ptr})
 
     width := metrics.Width("A~Wi")
 
@@ -167,24 +180,24 @@ func TestPMTextMetrics(t *testing.T) {
         t.Fatal("centered underscore", got)
     }
 
-    m.words(ptr, 56 | 32 << 16, 0)
+    m.words(ptr, 56 | fattrSelBold << wordBits, 0)
     m.putText(ptr + 8, "WarpSans", 32)
-    m.pmAPI("GpiCreateLogFont", params{ps, 0, 2, ptr})
-    m.pmAPI("GpiSetCharSet", params{ps, 2})
-    m.pmAPI("GpiQueryFontMetrics", params{ps, 228, dest})
+    m.gpiCreateLogFont(params{ps, nullPointer, boldFont, ptr})
+    m.gpiSetCharSet(params{ps, boldFont})
+    m.gpiQueryFontMetrics(params{ps, testFontMetricsBytes, dest})
 
-    if !m.face(ps).Bold || m.face(ps).Metrics() == metrics || m.word(dest + 148) & 32 == 0 {
+    if !m.face(ps).Bold || m.face(ps).Metrics() == metrics || m.word(dest + 148) & fattrSelBold == 0 {
         t.Fatal("bold logical font")
     }
 
-    m.pmAPI("GpiSetCharSet", params{ps, 0})
-    m.words(ptr, 56 | 2 << 16, 0)
+    m.gpiSetCharSet(params{ps, defaultSetID})
+    m.words(ptr, 56 | fattrSelUnderscore << wordBits, 0)
     m.putText(ptr + 8, "Courier", 32)
-    m.pmAPI("GpiCreateLogFont", params{ps, 0, 1, ptr})
-    m.pmAPI("GpiSetCharSet", params{ps, 1})
+    m.gpiCreateLogFont(params{ps, nullPointer, monoFont, ptr})
+    m.gpiSetCharSet(params{ps, monoFont})
     m.words(dest, 9 << 16, 14 << 16)
-    m.pmAPI("GpiSetCharBox", params{ps, dest})
-    m.pmAPI("GpiQueryCharBox", params{ps, ptr})
+    m.gpiSetCharBox(params{ps, dest})
+    m.gpiQueryCharBox(params{ps, ptr})
 
     f := m.face(ps)
 
@@ -196,7 +209,7 @@ func TestPMTextMetrics(t *testing.T) {
         t.Fatal("logical font", f)
     }
 
-    m.pmAPI("GpiSetCharSet", params{ps, 0})
+    m.gpiSetCharSet(params{ps, defaultSetID})
 
     if m.face(ps).Metrics() != metrics {
         t.Fatal("default font not restored")
@@ -331,10 +344,13 @@ func TestMnemonicBaseline(t *testing.T) {
 // even when the host substitutes a scalable font for the screen strike.
 func TestFixedCellAttributes(t *testing.T) {
     const (
-        attrs   = rasterPage
-        metrics = attrs + 64
-        text    = metrics + 256
-        points  = text + 32
+        attrs            = rasterPage
+        fixedFont        = 1 // SysBench's logical System VIO font.
+        defaultPlacement = 0 // No per-character placement options.
+        sample           = "Wi m"
+        metrics          = attrs + 64
+        text             = metrics + 256
+        points           = text + 32
     )
 
     m := newRasterMachine(t, 320, 200)
@@ -343,12 +359,12 @@ func TestFixedCellAttributes(t *testing.T) {
     m.words(attrs, 56, 0)
     m.putText(attrs + 8, "System VIO", 32)
     m.words(attrs + 40, 850 << 16, 16, 8, 2 << 16)
-    m.putText(text, "Wi m", 32)
+    m.putText(text, sample, len(sample) + 1)
 
-    m.pmAPI("GpiCreateLogFont", params{ps, 0, 1, attrs})
-    m.pmAPI("GpiSetCharSet", params{ps, 1})
-    m.pmAPI("GpiQueryFontMetrics", params{ps, 228, metrics})
-    m.pmAPI("GpiQueryCharStringPos", params{ps, 0, 4, text, 0, points})
+    m.gpiCreateLogFont(params{ps, nullPointer, fixedFont, attrs})
+    m.gpiSetCharSet(params{ps, fixedFont})
+    m.gpiQueryFontMetrics(params{ps, testFontMetricsBytes, metrics})
+    m.gpiQueryCharStringPos(params{ps, defaultPlacement, len(sample), text, nullPointer, points})
 
     if m.word(metrics + 100) != 8 || m.word(metrics + 112) != 16 ||
         m.word(metrics + 76) + m.word(metrics + 80) != 16 {
@@ -372,7 +388,7 @@ func TestFixedCellAttributes(t *testing.T) {
     }
 
     m.words(points, 9 << 16, 15 << 16)
-    m.pmAPI("GpiSetCharBox", params{ps, points})
+    m.gpiSetCharBox(params{ps, points})
 
     if got := m.face(ps); got.Width() != 9 || got.Size() != 15 {
         t.Fatalf("character box did not override the cell: %+v", got)

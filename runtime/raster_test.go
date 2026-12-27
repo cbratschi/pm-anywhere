@@ -37,21 +37,21 @@ func TestRasterHalftone(t *testing.T) {
     dst := m.surface.image
 
     draw.Draw(dst, dst.Rect, image.Black, image.Point{}, draw.Src)
-    m.graphicsAPI("GpiSetPattern", params{h, 17})
-    m.graphicsAPI("GpiSetColor", params{h, 1})
-    m.graphicsAPI("GpiSetBackColor", params{h, -2})
+    m.gpiSetPattern(params{h, patSymHalftone})
+    m.gpiSetColor(params{h, clrBlue})
+    m.gpiSetBackColor(params{h, clrWhite})
     m.words(rasterPage, 1, 0)
-    m.graphicsAPI("GpiSetPatternRefPoint", params{h, rasterPage})
+    m.gpiSetPatternRefPoint(params{h, rasterPage})
 
-    m.graphicsAPI("GpiSetBackMix", params{h, 2})
+    m.gpiSetBackMix(params{h, mixOverpaint})
     m.words(rasterPage, -2, 1, 2, 4)
-    m.graphicsAPI("GpiMove", params{h, rasterPage})
-    m.graphicsAPI("GpiBox", params{h, 1, rasterPage + 8})
+    m.gpiMove(params{h, rasterPage})
+    m.gpiBox(params{h, drawFill, rasterPage + pointBytes})
 
-    m.graphicsAPI("GpiSetBackMix", params{h, 5})
+    m.gpiSetBackMix(params{h, backLeaveAlone})
     m.words(rasterPage, 7, 4, 3, 1)
-    m.graphicsAPI("GpiMove", params{h, rasterPage})
-    m.graphicsAPI("GpiBox", params{h, 1, rasterPage + 8})
+    m.gpiMove(params{h, rasterPage})
+    m.gpiBox(params{h, drawFill, rasterPage + pointBytes})
 
     for y := range 6 {
         for x := range 9 {
@@ -91,13 +91,13 @@ func TestRasterBitmapCopy(t *testing.T) {
 
     m.bitmaps[bitmap] = src
 
-    m.graphicsAPI("GpiSetBitmap", params{memory, bitmap})
+    m.gpiSetBitmap(params{memory, bitmap})
     dst.SetRGBA(1, 3, red)
     dst.SetRGBA(2, 2, blue)
 
     m.words(rasterPage, 0, 0, 2, 2, 1, 1)
 
-    if m.graphicsAPI("GpiBitBlt", params{memory, h, 3, rasterPage, 0xcc}) != 1 {
+    if m.gpiBitBlt(params{memory, h, copyPointCount, rasterPage, ropSourceCopy}) != pmTrue {
         t.Fatal("screen to bitmap copy failed")
     }
 
@@ -111,7 +111,7 @@ func TestRasterBitmapCopy(t *testing.T) {
     clear(dst.Pix)
     m.words(rasterPage, 3, 2, 5, 4, 0, 0)
 
-    if m.graphicsAPI("GpiBitBlt", params{h, memory, 3, rasterPage, 0xcc}) != 1 {
+    if m.gpiBitBlt(params{h, memory, copyPointCount, rasterPage, ropSourceCopy}) != pmTrue {
         t.Fatal("bitmap to screen copy failed")
     }
 
@@ -135,15 +135,15 @@ func TestRasterOverpaintEndpoint(t *testing.T) {
     blue := color.RGBA{B: 255, A: 255}
     m.bitmaps[bitmap] = dst
 
-    m.graphicsAPI("GpiSetBitmap", params{memory, bitmap})
-    m.graphicsAPI("GpiSetColor", params{h, 1})
-    m.graphicsAPI("GpiSetMix", params{h, 2})
+    m.gpiSetBitmap(params{memory, bitmap})
+    m.gpiSetColor(params{h, clrBlue})
+    m.gpiSetMix(params{h, mixOverpaint})
     m.words(rasterPage, 5, 0, 1, 4)
 
-    m.graphicsAPI("GpiMove", params{h, rasterPage})
-    m.graphicsAPI("GpiLine", params{h, rasterPage + 8})
+    m.gpiMove(params{h, rasterPage})
+    m.gpiLine(params{h, rasterPage + pointBytes})
     m.words(rasterPage, 0, 0, 6, 5, 0, 0)
-    m.graphicsAPI("GpiBitBlt", params{memory, h, 3, rasterPage, 0xcc})
+    m.gpiBitBlt(params{memory, h, copyPointCount, rasterPage, ropSourceCopy})
 
     for y := range dst.Rect.Dy() {
         for x := range dst.Rect.Dx() {
@@ -174,16 +174,16 @@ func TestRasterTextBackground(t *testing.T) {
     draw.Draw(dst, dst.Rect, image.Black, image.Point{}, draw.Src)
     m.words(rasterPage, 2, 64 - 3 - metrics.Ascent)
     m.write(rasterPage + 8, []byte(text))
-    m.graphicsAPI("GpiSetBackColor", params{h, -2})
-    m.graphicsAPI("GpiSetBackMix", params{h, 5})
-    m.graphicsAPI("GpiCharStringAt", args)
+    m.gpiSetBackColor(params{h, clrWhite})
+    m.gpiSetBackMix(params{h, backLeaveAlone})
+    m.gpiCharStringAt(args)
 
     if dst.RGBAAt(2, 3).R != 0 {
         t.Fatal("transparent text erased the background")
     }
 
-    m.graphicsAPI("GpiSetBackMix", params{h, 2})
-    m.graphicsAPI("GpiCharStringAt", args)
+    m.gpiSetBackMix(params{h, mixOverpaint})
+    m.gpiCharStringAt(args)
 
     cell := image.Rect(2, 3, 2 + metrics.Width(text), 3 + metrics.Height())
 
@@ -249,25 +249,25 @@ func TestRasterDiveDisplay(t *testing.T) {
     width, height := systemValue(20), systemValue(21)
     m := newRasterMachine(t, width + 1, height + 1)
 
-    if rc := m.diveAPI("DiveOpen", params{rasterPage, 0, rasterPage + 4}); rc != 0 {
+    if rc := m.diveOpen(params{rasterPage, pmFalse, rasterPage + dwordBytes}); rc != rcOK {
         t.Fatalf("DiveOpen returned %d", rc)
     }
 
     handle := m.word(rasterPage)
     video := m.word(rasterPage + 4)
 
-    if rc := m.diveAPI("DiveAcquireFrameBuffer", params{handle}); rc != 0 {
+    if rc := m.diveAcquireFrameBuffer(params{handle}); rc != rcOK {
         t.Fatalf("DiveAcquireFrameBuffer returned %d", rc)
     }
 
     m.write(video, []byte{0, 0, 255, 0})
     m.write(video + 4 * (width * height - 1), []byte{255, 0, 0, 1})
 
-    if rc := m.diveAPI("DiveDeacquireFrameBuffer", params{handle}); rc != 0 {
+    if rc := m.diveDeacquireFrameBuffer(params{handle}); rc != rcOK {
         t.Fatalf("DiveDeacquireFrameBuffer returned %d", rc)
     }
 
-    if rc := m.diveAPI("DiveClose", params{handle}); rc != 0 {
+    if rc := m.diveClose(params{handle}); rc != rcOK {
         t.Fatalf("DiveClose returned %d", rc)
     }
 
@@ -292,8 +292,8 @@ func TestRasterBackdrop(t *testing.T) {
     h := m.clientHWND
 
     m.words(rasterPage, 3, 1, 3, 5)
-    m.graphicsAPI("GpiMove", params{h, rasterPage})
-    m.graphicsAPI("GpiLine", params{h, rasterPage + 8})
+    m.gpiMove(params{h, rasterPage})
+    m.gpiLine(params{h, rasterPage + pointBytes})
 
     if got := m.surface.image.RGBAAt(0, 0); got != (color.RGBA{A: 255}) {
         t.Fatal("unexpected worker background", got)

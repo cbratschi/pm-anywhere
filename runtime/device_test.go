@@ -11,8 +11,9 @@ import (
 // high-bit-first indices, the core palette and a nonzero native image origin.
 func TestBitmapScanFormats(t *testing.T) {
     const (
-        info = rasterPage
-        data = rasterPage + 2048
+        bitmap = 60 // Off-screen source handle reused for both formats.
+        info   = rasterPage
+        data   = rasterPage + 2048
     )
 
     m := newAPIMachine(t)
@@ -24,9 +25,9 @@ func TestBitmapScanFormats(t *testing.T) {
     src.SetRGBA(6, 8, rasterColor(0x0000ff))
     src.SetRGBA(4, 7, rasterColor(0xffffff))
 
-    m.bitmaps[60] = src
+    m.bitmaps[bitmap] = src
 
-    m.graphicsAPI("GpiSetBitmap", params{h, 60})
+    m.gpiSetBitmap(params{h, bitmap})
     m.words(info, 64, 3, 2, 1 | 24 << 16)
     m.words(data + 12, 0xdeadbeef)
 
@@ -60,7 +61,7 @@ func TestBitmapScanFormats(t *testing.T) {
     pal := color.Palette{rasterColor(0x123456), rasterColor(0x654321)}
     indexed := image.NewPaletted(image.Rect(0, 0, 3, 1), pal)
     indexed.Pix[0], indexed.Pix[2] = 1, 1
-    m.bitmaps[60] = indexed
+    m.bitmaps[bitmap] = indexed
 
     m.words(info, 64, 3, 1, 1 | 4 << 16, 0)
 
@@ -83,12 +84,14 @@ func TestBitmapScanFormats(t *testing.T) {
 // of any printer queues, settings or hardcopy forms inside the sandbox.
 func TestDisplayDevice(t *testing.T) {
     const (
-        in  = rasterPage
-        out = rasterPage + 64
+        anchor = 1 // The same synthetic HAB is used for all driver calls.
+        in     = rasterPage
+        out    = rasterPage + 64
     )
 
     m := newAPIMachine(t)
-    dc := m.graphicsAPI("DevOpenDC", params{1, 8})
+
+    dc := m.devOpenDC(params{anchor, memoryDevice})
 
     if dc <= 0 || callOrdinal(t, m, "PMGPI.445", m.clientHWND, 14, out) == 0 ||
         m.word(out) != 1 || m.word(out + 4) != 24 || m.word(out + 48) != 0 ||
@@ -110,12 +113,12 @@ func TestDisplayDevice(t *testing.T) {
     m.write(in + 16, []byte("PRINTER\x00"))
 
     if callOrdinal(t, m, "PMGPI.608", dc, 0, 0, 0) != 0 ||
-        callOrdinal(t, m, "PMGPI.609", 1, 0, in, 0, 0, 2) != 0 ||
-        callOrdinal(t, m, "PMGPI.609", 1, 0, in + 16, 0, 0, 2) != -1 {
+        callOrdinal(t, m, "PMGPI.609", anchor, 0, in, 0, 0, 2) != 0 ||
+        callOrdinal(t, m, "PMGPI.609", anchor, 0, in + 16, 0, 0, 2) != -1 {
         t.Fatal("sandbox incorrectly advertised a hardcopy driver")
     }
 
-    m.graphicsAPI("DevCloseDC", params{dc})
+    m.devCloseDC(params{dc})
 
     if callOrdinal(t, m, "PMGPI.608", dc, 0, 0, 0) != -1 ||
         callOrdinal(t, m, "PMGPI.605", dc, 0, 4, in) != -1 {

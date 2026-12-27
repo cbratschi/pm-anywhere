@@ -22,14 +22,14 @@ func TestGraphicsBoundary(t *testing.T) {
     if callOrdinal(t, m, "PMGPI.564", h, out, 0, in) == 0 ||
         callOrdinal(t, m, "PMGPI.538", h, 9, out, 0) == 0 ||
         callOrdinal(t, m, "PMGPI.540", h, in + 8) == 0 ||
-        callOrdinal(t, m, "PMGPI.521", h, 2, 0) == 0 ||
-        callOrdinal(t, m, "PMGPI.521", h, 3, 1) == 0 {
+        callOrdinal(t, m, "PMGPI.521", h, displayControl, drawControlOff) == 0 ||
+        callOrdinal(t, m, "PMGPI.521", h, boundaryControl, drawControlOn) == 0 {
         t.Fatal("could not set up boundary measurement")
     }
 
     m.words(in, 1, 3, 10, 7)
-    m.graphicsAPI("GpiMove", params{h, in})
-    m.graphicsAPI("GpiBox", params{h, 1, in + 8})
+    m.gpiMove(params{h, in})
+    m.gpiBox(params{h, drawFill, in + pointBytes})
 
     if callOrdinal(t, m, "PMGPI.428", h, out) == 0 ||
         m.gpiRect(out) != image.Rect(3, 7, 12, 11) || m.surface.dirty {
@@ -42,10 +42,10 @@ func TestGraphicsBoundary(t *testing.T) {
         t.Fatal("empty boundary must have reversed limits")
     }
 
-    m.graphicsAPI("GpiSetColor", params{h, 2})
-    m.graphicsAPI("GpiSetDrawControl", params{h, 2, 1})
-    m.graphicsAPI("GpiMove", params{h, in})
-    m.graphicsAPI("GpiBox", params{h, 1, in + 8})
+    m.gpiSetColor(params{h, clrRed})
+    m.gpiSetDrawControl(params{h, displayControl, drawControlOn})
+    m.gpiMove(params{h, in})
+    m.gpiBox(params{h, drawFill, in + pointBytes})
 
     if m.surface.image.RGBAAt(6, 63 - 14) != rasterColor(0xff0000) ||
         m.surface.image.RGBAAt(5, 63 - 14).A != 0 {
@@ -66,28 +66,28 @@ func TestRegionCutout(t *testing.T) {
 
     m.words(in, 0, 0, 20, 20, 2, 2, 12, 12, 3, 3)
 
-    region := m.graphicsAPI("GpiCreateRegion", params{h, 1, in})
-    hole := m.graphicsAPI("GpiCreateRegion", params{h})
+    region := m.gpiCreateRegion(params{h, 1, in})
+    hole := m.gpiCreateRegion(params{h})
 
     if callOrdinal(t, m, "PMGPI.546", h, hole, 1, in + 16) == 0 ||
         callOrdinal(t, m, "PMGPI.407", h, hole, in + 32) == 0 ||
         m.regions[hole] != image.Rect(5, 5, 15, 15) ||
-        m.graphicsAPI("GpiCombineRegion", params{h, region, region, hole, 7}) != 3 {
+        m.gpiCombineRegion(params{h, region, region, hole, regionDifference}) != regionComplex {
         t.Fatal("in-place region subtraction failed")
     }
 
     m.words(in, 1, 4, 0, 3)
-    m.graphicsAPI("GpiQueryRegionRects", params{h, region, 0, in, out})
+    m.gpiQueryRegionRects(params{h, region, nullPointer, in, out})
 
     if m.word(in + 8) != 4 || m.gpiRect(out) != image.Rect(0, 0, 20, 5) {
         t.Fatal("region enumeration lost bands or direction")
     }
 
-    m.graphicsAPI("GpiSetClipRegion", params{h, region})
-    m.graphicsAPI("GpiSetColor", params{h, 4})
+    m.gpiSetClipRegion(params{h, region})
+    m.gpiSetColor(params{h, clrGreen})
     m.words(in, 0, 0, 30, 30)
-    m.graphicsAPI("GpiMove", params{h, in})
-    m.graphicsAPI("GpiBox", params{h, 1, in + 8})
+    m.gpiMove(params{h, in})
+    m.gpiBox(params{h, drawFill, in + pointBytes})
 
     dst := m.surface.image
 
@@ -104,17 +104,19 @@ func TestPathStrokeAndRegion(t *testing.T) {
     m := newAPIMachine(t)
     h := m.clientHWND
 
+    const triangleEdges = 3 // The starting point is consumed by GpiMove.
+
     m.words(rasterPage, 5, 5, 25, 5, 5, 25, 5, 5)
-    m.graphicsAPI("GpiSetColor", params{h, 2})
-    m.graphicsAPI("GpiBeginPath", params{h, 1})
-    m.graphicsAPI("GpiMove", params{h, rasterPage})
-    m.graphicsAPI("GpiPolyLine", params{h, 3, rasterPage + 8})
-    m.graphicsAPI("GpiEndPath", params{h})
+    m.gpiSetColor(params{h, clrRed})
+    m.gpiBeginPath(params{h, pathIdentifier})
+    m.gpiMove(params{h, rasterPage})
+    m.gpiPolyLine(params{h, triangleEdges, rasterPage + pointBytes})
+    m.gpiEndPath(params{h})
 
-    id := callOrdinal(t, m, "PMGPI.559", h, 1, 2)
+    id := callOrdinal(t, m, "PMGPI.559", h, pathIdentifier, pathWinding)
 
-    if id == 0 || m.regionType(id) != 3 || m.surface.dirty ||
-        callOrdinal(t, m, "PMGPI.554", h, 1, 0) == 0 {
+    if id == 0 || m.regionType(id) != regionComplex || m.surface.dirty ||
+        callOrdinal(t, m, "PMGPI.554", h, pathIdentifier) == 0 {
         t.Fatal("path bracket painted early or lost its geometry")
     }
 
@@ -125,7 +127,7 @@ func TestPathStrokeAndRegion(t *testing.T) {
         t.Fatal("stroke did not follow the triangle boundary")
     }
 
-    m.graphicsAPI("GpiPaintRegion", params{h, id})
+    m.gpiPaintRegion(params{h, id})
 
     if dst.RGBAAt(10, 63 - 10) != rasterColor(0xff0000) ||
         dst.RGBAAt(22, 63 - 22).A != 0 {
@@ -140,9 +142,9 @@ func TestArcPositions(t *testing.T) {
     h := m.clientHWND
     dst := m.surface.image
 
-    m.graphicsAPI("GpiSetColor", params{h, 1})
+    m.gpiSetColor(params{h, clrBlue})
     m.words(rasterPage, 5, 15, 15, 25, 25, 15, 15, 15)
-    m.graphicsAPI("GpiMove", params{h, rasterPage})
+    m.gpiMove(params{h, rasterPage})
 
     if callOrdinal(t, m, "PMGPI.412", h, rasterPage + 8) == 0 ||
         m.positions[h] != (pair{25, 15}) ||

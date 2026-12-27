@@ -112,13 +112,13 @@ func TestGraphicsSaveStack(t *testing.T) {
     m := newAPIMachine(t)
     h := m.clientHWND
 
-    m.graphicsAPI("GpiSetColor", params{h, 2})
+    m.gpiSetColor(params{h, clrRed})
 
     if callOrdinal(t, m, "PMGPI.501", h) != 1 {
         t.Fatal("initial save depth")
     }
 
-    m.graphicsAPI("GpiSetColor", params{h, 4})
+    m.gpiSetColor(params{h, clrGreen})
 
     if callOrdinal(t, m, "PMGPI.501", h) != 2 ||
         callOrdinal(t, m, "PMGPI.521", h, 3, 1) == 0 ||
@@ -126,7 +126,7 @@ func TestGraphicsSaveStack(t *testing.T) {
         t.Fatal("invalid restore should leave the stack unchanged")
     }
 
-    m.graphicsAPI("GpiSetColor", params{h, 7})
+    m.gpiSetColor(params{h, clrNeutral})
 
     if callOrdinal(t, m, "PMGPI.499", h, 0xffffffff) == 0 || m.inks[h] != 4 ||
         callOrdinal(t, m, "PMGPI.499", h, 1) == 0 || m.inks[h] != 2 ||
@@ -147,7 +147,7 @@ func TestAttributeBundles(t *testing.T) {
     m := newAPIMachine(t)
     h := m.clientHWND
 
-    m.graphicsAPI("GpiSetColor", params{h, 2})
+    m.gpiSetColor(params{h, clrRed})
     m.words(in, 4, 0, 0, 0, 3, 7 | 2 << 16)
     m.words(out, 0, 0xabcde)
 
@@ -172,7 +172,7 @@ func TestAttributeBundles(t *testing.T) {
 
     if callOrdinal(t, m, "PMGPI.508", h, 50, 8) == 0 ||
         callOrdinal(t, m, "PMGPI.508", h, 50, 8) != 0 ||
-        m.graphicsAPI("GpiQueryNumberSetIds", params{h}) != 1 {
+        m.gpiQueryNumberSetIds(params{h}) != 1 {
         t.Fatal("local bitmap identifier was lost or allowed a collision")
     }
 }
@@ -214,11 +214,17 @@ func TestPaletteAndColorTables(t *testing.T) {
         t.Fatal("palette metadata or release failed")
     }
 
+    //two sparse index and color pairs leave a gap between the entries
+    const (
+        tableStart = 0 // Ignored for LCOLF_INDRGB.
+        tableWords = 2 * colorPairWords
+    )
+
     m.words(in, 17, 0x112233, 20, 0xabcdef)
     m.words(out + 16, 0x123456)
 
-    if m.graphicsAPI("GpiCreateLogColorTable", params{h, 1, 1, 0, 4, in}) == 0 ||
-        callOrdinal(t, m, "PMGPI.593", h, 2, 16, 5, out) != 4 ||
+    if m.gpiCreateLogColorTable(params{h, resetColors, indexedRGB, tableStart, tableWords, in}) == pmFalse ||
+        callOrdinal(t, m, "PMGPI.593", h, queryIndexes, 16, tableWords + 1, out) != tableWords ||
         m.word(out) != 17 || m.word(out + 4) != 0x112233 ||
         m.word(out + 8) != 20 || m.word(out + 12) != 0xabcdef || m.word(out + 16) != 0x123456 {
         t.Fatal("incorrect sparse logical table")
