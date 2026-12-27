@@ -302,6 +302,98 @@ async function exerciseWindow({ app, steps, extended, second }) {
         }
     }
 
+    /**
+     * Confirms PMView drew a multicolor thumbnail above each file name. The sample
+     * covers the same interior as the offline dialog test, outside the timed step.
+     * @param {string} name Original BMP file name on the virtual drive.
+     */
+    function verifyThumbnail(name) {
+        // Logical pixels inside the tile, excluding the border and label.
+        const sampleWidth = 48;
+        const sampleHeight = 75;
+        const minimumColors = 16; // Reject blank tiles and plain selection backgrounds.
+        const { picture, runs } = guest.canvas;
+        const row = runs.find((item) => item[3] === name);
+        const layer = document.querySelector('#filePane > canvas:not(.gpi, .pmGlyphs)');
+
+        if (!picture || !row || !layer) {
+            throw Error('Missing File Open thumbnail for ' + name);
+        }
+
+        const x = row[0] - picture.x;
+        const y = row[1] - picture.y - sampleHeight;
+        const pixels = layer.getContext('2d').getImageData(x, y, sampleWidth, sampleHeight);
+        const colors = new Set(new Uint32Array(pixels.data.buffer));
+
+        if (colors.size < minimumColors) {
+            throw Error('Empty File Open thumbnail for ' + name);
+        }
+    }
+
+    /** Times two visits to PMView's File Open dialog and both returns to the image. */
+    async function fileDialog() {
+        const fileOpen = 1003; // PMView Pro 3.23 File > Open command.
+        const files = ['SPIRAL.BMP', 'JULIA.BMP'];
+        const original = image();
+        const title = guest.title;
+
+        /** Checks both the desktop bounds and the size acknowledged by the session. */
+        function settled(fixed) {
+            const size = client.clientWidth + 'x' + client.clientHeight + '@' + devicePixelRatio;
+            const host = frameElement.parentElement;
+
+            return (
+                host.classList.contains('fixedDialog') === fixed &&
+                currentSize === size &&
+                !pendingResize &&
+                !resizeFrame
+            );
+        }
+
+        /** Waits for both directory entries and the real Cancel button. */
+        function populated() {
+            const runs = guest.canvas?.runs;
+
+            return (
+                guest.modal &&
+                guest.title === 'File Open' &&
+                settled(true) &&
+                frameElement.ownerViews.has(guest.modalDepth) &&
+                runs &&
+                [...files, 'Cancel'].every((name) => runs.some((row) => row[3] === name))
+            );
+        }
+
+        /** Waits until the underlying document has its own input and final size. */
+        function documentReady() {
+            return (
+                !guest.modal &&
+                guest.title === title &&
+                !frameElement.ownerViews.size &&
+                settled(false)
+            );
+        }
+
+        for (const prefix of ['', 'repeat ']) {
+            await measure(prefix + 'file dialog', () => command(fileOpen), populated);
+
+            // Both samples start at File > Open. Older runtimes finish all
+            // thumbnails before handing the frame to the host.
+            if (guest.background) {
+                await until(() => populated() && !guest.background);
+            }
+
+            samples.push(bench.end(prefix + 'file thumbnails'));
+
+            for (const name of files) {
+                verifyThumbnail(name);
+            }
+
+            await measure(prefix + 'cancel file dialog', label('Cancel'), documentReady);
+            compare(original, 'cancel');
+        }
+    }
+
     /** Tests the PMView filter, verifies the palette and checks exact Undo. */
     async function filters() {
         const before = image();
@@ -484,6 +576,10 @@ async function exerciseWindow({ app, steps, extended, second }) {
             break;
 
         case 'pmview':
+            if (!second) {
+                await fileDialog();
+            }
+
             await filters();
             break;
 

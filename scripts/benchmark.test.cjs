@@ -115,6 +115,43 @@ function mouseDirections() {
     );
 }
 
+/** Keeps both file dialog visits and both returns to the document in the web sample. */
+function pmViewDialogs() {
+    const options = { host: 'web', app: 'pmview' };
+    const actions = [
+        'negative',
+        'undo',
+        'solarize dialog',
+        'solarize',
+        'undo solarize',
+        'repeat negative',
+    ];
+    const dialogs = [
+        'file dialog',
+        'file thumbnails',
+        'cancel file dialog',
+        'repeat file dialog',
+        'repeat file thumbnails',
+        'repeat cancel file dialog',
+    ];
+    const visits = dialogs.map((step) => ({ step, ms: 70 }));
+    const samples = [
+        { step: 'open', ms: 100, visible: 90 },
+        ...actions.map((step) => ({ step, ms: 70 })),
+        ...Array.from({ length: settings([]).steps }, () => ({ step: 'resize', ms: 10 })),
+        { step: 'repeat open', ms: 80, visible: 75 },
+    ];
+
+    assert.doesNotThrow(() => validate(options, [...samples, ...visits]));
+
+    for (const visit of visits) {
+        const remaining = visits.filter((row) => row !== visit);
+
+        assert.throws(() => validate(options, [...samples, ...remaining]), /Missing or duplicate/);
+        assert.throws(() => validate(options, [...samples, ...visits, visit]), /Missing or duplicate/);
+    }
+}
+
 /** Checks SysBench measurement names, units, totals and numeric results. */
 function originalScores() {
     const rows = [
@@ -157,4 +194,5 @@ test('report both median latency and a single missed frame', tailLatency);
 test('keep hosts separate and distinguish absent timers from zero', separateHosts);
 test('reject skipped interactions and incomplete resize sweeps', completeSweep);
 test('require both drag directions for a web mouse run', mouseDirections);
+test('check both PMView file dialog visits and cancellations', pmViewDialogs);
 test('require twelve SysBench subtests and both completed group totals', originalScores);

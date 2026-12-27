@@ -35,8 +35,10 @@ Use `--host native` for a Go and Tk run without Playwright. It builds a temporar
 | `fileBrowser` | Hover over NOTES.TXT and verify its name in the status area. |
 | `editor` | Type a character and find it in the rendered text. |
 | `mixomat` | Select Refresh and verify the Master control. The dialog has a fixed size. |
-| `pmview` | Invert the sample image and check every color channel. Undo must restore every pixel. Open Solarize, accept it, check the result changed and undo it. |
+| `pmview` | In the browser, time File Open through the usable list and through both completed thumbnails. Cancel, compare the restored document pixel by pixel and repeat. On both hosts, invert the sample image and check every color channel. Undo must restore every pixel. Open Solarize, accept it, check the result changed and undo it. |
 | `sysbench` | Accept the startup dialog, expand the results and scroll down 20 times. Each command must advance one result line. |
+
+For PMView in a browser, `file dialog` ends when the frame has settled, the guest lists JULIA.BMP and SPIRAL.BMP and Cancel is available. `file thumbnails` runs from the **same command** until the last runnable background worker hands control back. The runner verifies both multicolor tiles. These intervals overlap. Do not add them. `repeat file dialog` opens the dialog again in the same session. `repeat open` starts a second instance.
 
 Every resizable first instance completes 20 individual size changes. The client grows by 16 × 10 logical pixels at a time, then returns to its initial size. This measures the cost of each completed redraw. Use `--drag` to exercise the browser's actual corner grip in both directions as well. The benchmark drives the other actions at the adapter boundary using the application's own command IDs, coordinates and keyboard messages. Pixel checks run outside the timed operation.
 

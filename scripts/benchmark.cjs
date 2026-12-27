@@ -242,6 +242,18 @@ function validate(options, samples) {
     }
 
     if (app === 'pmview') {
+        if (host === 'web') {
+            const expectedVisits = 1; // Each label identifies one visit in this browser context.
+
+            for (const prefix of ['', 'repeat ']) {
+                for (const step of ['file dialog', 'file thumbnails', 'cancel file dialog']) {
+                    const name = prefix + step;
+
+                    assert.equal(count(name), expectedVisits, 'Missing or duplicate ' + name);
+                }
+            }
+        }
+
         if (host === 'web' && options.drag) {
             assert.equal(count('selection'), 1, 'Missing PMView selection');
         }
