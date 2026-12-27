@@ -319,6 +319,12 @@ func (w *window) checkControlEdit(field pm.FieldView) error {
     path := ".paper.view.f" + num(field.Handle)
     before := call("winfo", "geometry", path)
 
+    //a synthetic press cannot activate a background Aqua window
+    if call("tk", "windowingsystem") == "aqua" && call("focus") == "" {
+        call("focus", "-force", ".")
+        call("update")
+    }
+
     for _, event := range []string{"<ButtonPress-1>", "<ButtonRelease-1>"} {
         call("event", "generate", path, event, "-x", x, "-y", y)
         call("update")

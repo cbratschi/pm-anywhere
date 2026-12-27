@@ -115,6 +115,10 @@ func checkBrowserWindow() (err error) {
                 return fmt.Errorf("missing circular preview background at %d dpi", dpi)
             }
 
+            if err := w.checkFolderMotion(); err != nil {
+                return err
+            }
+
             if err = m.EnterAddress("C:\\NOTES.TXT"); err != nil {
                 return err
             }
@@ -513,9 +517,9 @@ foreach target {.paper.view .tools.address .fileStatus} {
     if {[winfo exists .pmChoices] || [$field current] != $initial || [grab current .] ne ""} {
         error "outside click on $target did not dismiss the list cleanly"
     }
-    foreach item $::pending {
-        if {[lindex $item 0] in {click command field beginDrag}} {
-            error "outside click leaked through to $item"
+    foreach pendingEvent $::pending {
+        if {[lindex $pendingEvent 0] in {click command field beginDrag}} {
+            error "outside click leaked through to $pendingEvent"
         }
     }
     openChoices $field
@@ -658,6 +662,107 @@ func (w *window) checkBrowserText(label pm.TextRun) error {
     }
 
     return nil
+}
+
+// checkFolderMotion holds the Tk pointer over the first tree folder through
+// a real guest timer tick. The photo must change, then return to its original
+// pixels when the pointer leaves the client.
+func (w *window) checkFolderMotion() error {
+    const pane = ".paper.view"
+
+    view := w.guest.Browser()
+
+    for _, icon := range view.Icons {
+        if icon.X >= view.TreeWidth || icon.Y < view.TreeTop {
+            continue
+        }
+
+        x, y := icon.X + icon.W / 2, icon.Y + icon.H / 2
+        left, top := num(pixels(x, w.dpi)), num(pixels(y, w.dpi))
+        photo := func() string {
+            for _, id := range strings.Fields(call(pane, "find", "overlapping", left, top, left, top)) {
+                if call(pane, "type", id) == "image" {
+                    name := call(pane, "itemcget", id, "-image")
+
+                    if strings.HasPrefix(name, "rowIcon") {
+                        return call(name, "data")
+                    }
+                }
+            }
+
+            return ""
+        }
+
+        session := nativeSession{documentWindow: documentWindow{window: w}}
+        original := photo()
+
+        //deliver the synthetic point before a real mouse move can replace it
+        call("set", "::pending", "")
+        call("unset", "-nocomplain", "::clientPoint")
+        sendPointer(pane, "<Motion>", x, y, w.dpi)
+        call("cancelClientMotion")
+
+        if call("info", "exists", "::clientPoint") != "1" {
+            return fmt.Errorf("missing folder motion binding at %d dpi", w.dpi)
+        }
+
+        move := strings.Fields("move " + call("set", "::clientPoint"))
+
+        if _, _, err := session.step(move, noSession); err != nil {
+            return err
+        }
+
+        if w.guest.Browser().HoverWindow != icon.Window {
+            return fmt.Errorf("folder did not request a timer at %v, %d dpi", move, w.dpi)
+        }
+
+        if err := session.waitForBrowserInput("pointerTimeout"); err != nil {
+            return err
+        }
+
+        moved := photo()
+
+        if original == "" || moved == "" || moved == original {
+            return fmt.Errorf("tree folder did not animate at %d dpi", w.dpi)
+        }
+
+        sendPointer(pane, "<Leave>", x, y, w.dpi)
+
+        if err := session.waitForBrowserInput("move"); err != nil {
+            return err
+        }
+
+        if photo() != original {
+            return fmt.Errorf("tree folder did not reset at %d dpi", w.dpi)
+        }
+
+        return nil
+    }
+
+    return fmt.Errorf("no tree folder at %d dpi", w.dpi)
+}
+
+// waitForBrowserInput services the Tk event loop until the requested input
+// arrives. Ignore unrelated window notifications and bound a missing timer.
+func (s *nativeSession) waitForBrowserInput(want string) error {
+    const timeout = "2000" // Milliseconds, allowing for a delayed CI event loop.
+
+    alarm := call("after", timeout, "post browserTestTimeout")
+    defer call("after", "cancel", alarm)
+
+    for {
+        event := strings.Fields(call("nextEvent"))
+
+        if event[0] == "browserTestTimeout" {
+            return fmt.Errorf("missing %s over tree folder", want)
+        }
+
+        if event[0] == want {
+            _, _, err := s.step(event, noSession)
+
+            return err
+        }
+    }
 }
 
 // sendPointer delivers a Tk event at logical guest coordinates. Pair a
@@ -922,7 +1027,9 @@ func (w *window) checkDefaultMenu() error {
         }
 
         w.showNotifications()
-        call("update", "idletasks")
+
+        //let the window manager finish mapping the reused popup before hit testing
+        call("update")
 
         const clicks = `
 set ::pending {}
@@ -930,13 +1037,17 @@ set c .pmMenu0.rows
 set child [.pmContext entrycget 0 -menu]
 if {[$c type defaultArrow0] ne "image" ||
     [$c itemcget defaultArrow0 -image] ne "pm-cascade-1"} {error "missing framed arrow"}
-set x [expr {[winfo rootx $c]+[winfo width $c]-$::pmMenu::gutter/2}]
-set y [expr {[winfo rooty $c]+$::pmMenu::rowHeight/2}]
+lassign [$c coords defaultArrow0] arrowX arrowY
+set x [expr {[winfo rootx $c]+int($arrowX-[$c canvasx 0])}]
+set y [expr {[winfo rooty $c]+int($arrowY-[$c canvasy 0])}]
+if {[pmMenu::hitAt $x $y] ne $c} {
+    error "framed arrow at $x,$y outside [winfo geometry $c], mapped=[winfo ismapped $c]"
+}
 pmMenu::pointer release $x $y
 update idletasks
 if {$::pmMenu::count != 2 || $::pending ne "" ||
     [.pmMenu1.rows type defaultItem$::menuDefault($child)] ne "rectangle"} {
-    error "arrow failed to expand the default submenu"
+    error "default submenu count=$::pmMenu::count, row=$::pmMenu::selected(0), pending=$::pending, grab=[grab current .]"
 }
 pmMenu::key Escape
 pmMenu::pointer release [expr {[winfo rootx $c]+$::pmMenu::gutter}] $y

@@ -644,6 +644,46 @@ async function checkBookmarkEdit(frame, link, edit) {
 }
 
 /**
+ * Compares the actual tree canvas before a folder hover, during a timer
+ * repaint and after leaving the pane. A changing timer alone is insufficient.
+ * @param {import('playwright').Frame} frame Active File Browser session.
+ */
+async function checkFolderHover(frame) {
+    /**
+     * Locates the folder by guest coordinates even after a canvas replacement.
+     * @param {{pixels: string, moving: boolean}} [expected] Optional comparison.
+     * @returns {object|boolean} Initial pixels and center, or a matching frame.
+     */
+    function folderImage(expected) {
+        const { icons, tree, treeTop } = guest.browser;
+        const [x, y, width, height] = icons.find(([left, top]) => left < tree && top >= treeTop);
+        const canvas = [...document.querySelectorAll('#filePane canvas')].find(
+            (item) => item.offsetLeft === x && item.offsetTop === y && item.onclick,
+        );
+
+        if (!canvas) {
+            return false;
+        }
+
+        const pixels = canvas.toDataURL();
+
+        if (expected) {
+            return (pixels !== expected.pixels) === expected.moving;
+        }
+
+        return { pixels, position: { x: x + width / 2, y: y + height / 2 } };
+    }
+
+    const original = await frame.evaluate(folderImage);
+
+    assert.ok(original, 'Missing tree folder canvas');
+    await frame.locator('#filePane').hover({ position: original.position });
+    await frame.waitForFunction(folderImage, { pixels: original.pixels, moving: true });
+    await frame.locator('#address').hover();
+    await frame.waitForFunction(folderImage, { pixels: original.pixels, moving: false });
+}
+
+/**
  * Opens a virtual document, follows the guest's Back command and tests settings.
  * @param {import('playwright').Page} page Offline desktop.
  * @param {import('playwright').Frame} frame Active File Browser session.
@@ -651,6 +691,7 @@ async function checkBookmarkEdit(frame, link, edit) {
 async function fileBrowser(page, frame) {
     const address = frame.locator('#address');
 
+    await checkFolderHover(frame);
     await fileSelection(page, frame);
     await checkBookmarkContext(frame);
     await address.fill('C:\\NOTES.TXT');
