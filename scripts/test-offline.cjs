@@ -1464,13 +1464,35 @@ function twoPageTIFF() {
 }
 
 /**
+ * Checks PMView's two fields without waiting for another guest repaint.
+ * A narrow owner must never truncate a wider dialog's control layer.
+ * @returns {boolean} Whether the backing canvas covers the complete dialog.
+ */
+function completeFileDialog() {
+    const v = guest.canvas;
+    const layer = document.querySelector('#filePane > canvas.gpi');
+    const logicalScale = 1;
+    const maximumScale = 4; // Match the control renderer's physical DPI limit.
+    const scale = Math.max(logicalScale, Math.min(devicePixelRatio, maximumScale));
+
+    return (
+        !!v?.dialog &&
+        !!layer &&
+        layer.width === Math.round(v.width * scale) &&
+        layer.height === Math.round(v.height * scale)
+    );
+}
+
+/**
  * Opens one of the fixture files by clicking PMView's own thumbnail label.
  * @param {import('playwright').Frame} frame Active PMView session.
  * @param {string} name File on the guest's virtual drive.
  */
 async function openPMViewImage(frame, name) {
     await choose(frame, 'File', /^Open/);
-    await frame.waitForFunction(() => guest.modal && !guest.busy);
+    await frame.waitForFunction(() => guest.modal && !guest.busy && !guest.background);
+
+    assert.ok(await frame.evaluate(completeFileDialog));
 
     if (name.endsWith('.TIF')) {
         // PMView retains the last directory until the user changes the filter.
@@ -1489,9 +1511,16 @@ async function openPMViewImage(frame, name) {
 
         await types.selectOption({ label: '<All Types>' });
         await frame.waitForFunction(
-            () => !guest.busy && guest.canvas.runs.some((row) => row[3] === 'SPIRAL.BMP'),
+            () =>
+                !guest.busy &&
+                !guest.background &&
+                guest.canvas.runs.some((row) => row[3] === 'SPIRAL.BMP'),
         );
-        assert.ok((await frame.evaluate(thumbnailColors, 'SPIRAL.BMP')) >= 16);
+
+        // Wait for the scanner as well as the labels before sampling a finished preview.
+        const minimumPreviewColors = 16;
+
+        assert.ok((await frame.evaluate(thumbnailColors, 'SPIRAL.BMP')) >= minimumPreviewColors);
     }
 
     await clickLabel(frame, name);
@@ -1627,7 +1656,7 @@ async function checkPMViewDialogs(frame) {
     for (let pass = 0; pass < 2; pass++) {
         for (const [heading, item, title, label] of commands) {
             await choose(frame, heading, item);
-            await frame.waitForFunction(() => guest.modal && !guest.busy);
+            await frame.waitForFunction(() => guest.modal && !guest.busy && !guest.background);
 
             assert.equal(await frame.evaluate(() => guest.title), title);
             assert.ok((await frame.evaluate(clientText)).includes(label), title);
@@ -1646,8 +1675,17 @@ async function checkPMViewDialogs(frame) {
             }
 
             if (title === 'File Open' || title === 'File Save') {
+                const minimumColors = 16; // A blank tile or selection highlight has fewer colors.
+                const labels = await frame.evaluate(clientText);
+
+                assert.ok(await frame.evaluate(completeFileDialog));
+
                 for (const name of ['SPIRAL.BMP', 'JULIA.BMP']) {
-                    assert.ok((await frame.evaluate(thumbnailColors, name)) >= 16, name);
+                    assert.deepEqual(
+                        labels.filter((text) => text === name),
+                        [name],
+                    );
+                    assert.ok((await frame.evaluate(thumbnailColors, name)) >= minimumColors, name);
                 }
             }
 
@@ -2130,6 +2168,59 @@ async function checkPMViewScreen(page, frame, original) {
 }
 
 /**
+ * Remembers the real browser pointer ID for an interrupted resize.
+ * @param {HTMLIFrameElement} host Window whose grip will receive the press.
+ */
+function rememberResizePointer(host) {
+    host.parentElement.addEventListener(
+        'gotpointercapture',
+        (event) => {
+            host.testGrip = event.target;
+            host.testPointer = event.pointerId;
+        },
+        { once: true },
+    );
+}
+
+/**
+ * Ends a drag without an ordinary mouse release. The following real release
+ * must leave the same final client size in place.
+ * @param {HTMLIFrameElement} host Window holding pointer capture.
+ * @param {string} reason Interruption to reproduce.
+ */
+function interruptResize(host, reason) {
+    const grip = host.testGrip;
+    const pointerId = host.testPointer;
+
+    delete host.testGrip;
+    delete host.testPointer;
+
+    if (!host.resizing || !grip?.hasPointerCapture(pointerId)) {
+        throw Error('Expected the desktop grip to hold pointer capture');
+    }
+
+    switch (reason) {
+        case 'blur':
+            window.dispatchEvent(new FocusEvent('blur'));
+
+            break;
+
+        case 'pointercancel':
+            grip.dispatchEvent(new PointerEvent(reason, { pointerId }));
+
+            break;
+
+        case 'lostpointercapture':
+            grip.releasePointerCapture(pointerId);
+
+            break;
+
+        default:
+            throw Error('Unknown resize interruption ' + reason);
+    }
+}
+
+/**
  * Drags the desktop resize grip while the image stays at its natural size.
  * A moved image window can retain its existing pixels across every step.
  * @param {import('playwright').Frame} frame Independent PMView session.
@@ -2137,20 +2228,39 @@ async function checkPMViewScreen(page, frame, original) {
 async function checkPMViewResize(frame) {
     const host = await frame.frameElement();
     const mouse = frame.page().mouse;
-
-    for (const [right, bottom, dx, dy] of [
+    // Pixel offsets hit the lower corner, right edge, bottom edge and corner again.
+    const gestures = [
         [14, 14, 125, 62],
-        [7, 70, 128, 0],
-        [70, 7, 0, 65],
-        [4, 4, -42, -45],
-    ]) {
+        [7, 70, 128, 0, 'pointercancel'],
+        [70, 7, 0, 65, 'blur'],
+        [4, 4, -42, -45, 'lostpointercapture'],
+    ];
+    const dragSteps = 5; // Give ResizeObserver several opportunities to fire.
+
+    for (const [right, bottom, dx, dy, interruption] of gestures) {
         const bounds = await host.boundingBox();
         const x = bounds.x + bounds.width - right;
         const y = bounds.y + bounds.height - bottom;
+        const initialSize = await frame.evaluate(() => currentSize);
+
+        if (interruption) {
+            await host.evaluate(rememberResizePointer);
+        }
 
         await mouse.move(x, y);
         await mouse.down();
-        await mouse.move(x + dx, y + dy, { steps: 5 });
+        await mouse.move(x + dx, y + dy, { steps: dragSteps });
+
+        assert.equal(await frame.evaluate(() => currentSize), initialSize);
+
+        if (interruption) {
+            await host.evaluate(interruptResize, interruption);
+            await mouse.move(x + dx, y + dy);
+            await frame.waitForFunction(hasGuestSize, [bounds.width + dx, bounds.height + dy]);
+
+            assert.equal(await host.evaluate((node) => node.resizing), false);
+        }
+
         await mouse.up();
         await frame.waitForFunction(hasGuestSize, [bounds.width + dx, bounds.height + dy]);
 
@@ -2207,10 +2317,17 @@ async function checkPMViewWindow(page, frame) {
     assert.ok(!(await second.evaluate(() => guest.title)).includes('.BMP'));
 
     await choose(second, 'File', /^Open/);
-    await second.waitForFunction(() => guest.modal && !guest.busy);
+    await second.waitForFunction(
+        () => guest.modal && !guest.busy && guest.canvas.runs.some((row) => row[3] === 'JULIA.BMP'),
+    );
+
+    assert.ok(await second.evaluate(completeFileDialog));
     await clickLabel(second, 'JULIA.BMP');
+    await second.waitForFunction(() => !guest.busy);
     await clickLabel(second, 'Open');
-    await second.waitForFunction(() => !guest.modal && guest.title.includes('JULIA.BMP'));
+    await second.waitForFunction(
+        () => !guest.modal && !guest.busy && !guest.background && guest.title.includes('JULIA.BMP'),
+    );
     await checkPMViewResize(second);
     await second.locator('#closeApp').click();
     await page.waitForFunction((n) => document.querySelectorAll('iframe').length === n, count);
@@ -2354,7 +2471,7 @@ async function pmview(page, frame) {
     assert.ok((await frame.evaluate(bitmap)) === original);
 
     await choose(frame, 'Color', 'Solarize');
-    await frame.waitForFunction(() => guest.modal);
+    await frame.waitForFunction(() => guest.modal && !guest.busy && !guest.background);
     assert.ok((await frame.evaluate(clientText)).includes('Darken'));
 
     await switchDialog(page);
@@ -2364,7 +2481,9 @@ async function pmview(page, frame) {
 
     assert.ok(dark !== original);
     await clickLabel(frame, 'Brighten');
-    await frame.waitForFunction(() => !guest.busy);
+
+    // The controls can respond before PMView publishes its new preview.
+    await frame.waitForFunction(() => !guest.busy && !guest.background);
 
     const bright = await previewBitmap(frame);
 

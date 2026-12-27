@@ -148,7 +148,10 @@ function pmViewDialogs() {
         const remaining = visits.filter((row) => row !== visit);
 
         assert.throws(() => validate(options, [...samples, ...remaining]), /Missing or duplicate/);
-        assert.throws(() => validate(options, [...samples, ...visits, visit]), /Missing or duplicate/);
+        assert.throws(
+            () => validate(options, [...samples, ...visits, visit]),
+            /Missing or duplicate/,
+        );
     }
 }
 
