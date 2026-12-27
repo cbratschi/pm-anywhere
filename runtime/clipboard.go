@@ -153,3 +153,160 @@ const (
     noClipFormat    = 0   // No further formats, or the start of enumeration.
     maxClipFormats  = 128 // Bound the number of payloads retained per session.
 )
+
+// accessible reports whether this guest thread owns the open clipboard.
+func (board *privateClipboard) accessible(thread int) bool {
+    return board.opened && board.thread == thread
+}
+
+// winQueryClipbrdOwner returns the window responsible for delayed clipboard data.
+func (m *Machine) winQueryClipbrdOwner(_ params) int {
+    board := &m.clipboard
+
+    return board.owner
+}
+
+// winOpenClipbrd opens the virtual clipboard exclusively for the current thread.
+func (m *Machine) winOpenClipbrd(_ params) int {
+    board := &m.clipboard
+
+    if board.opened {
+        return pmFalse
+    }
+
+    board.opened = true
+    board.thread = m.workerID
+
+    return pmTrue
+}
+
+// winQueryClipbrdFmtInfo optionally writes the registered format flags.
+func (m *Machine) winQueryClipbrdFmtInfo(p params) int {
+    board := &m.clipboard
+
+    entry, ok := board.formats[p[1]]
+
+    if !ok {
+        return pmFalse
+    }
+
+    if p[2] != nullPointer {
+        m.words(p[2], entry.flags)
+    }
+
+    return pmTrue
+}
+
+// winEnumClipbrdFmts returns the next registered format in insertion order.
+func (m *Machine) winEnumClipbrdFmts(p params) int {
+    board := &m.clipboard
+
+    previous := noClipFormat
+
+    for _, format := range board.order {
+        if previous == p[1] {
+            return format
+        }
+
+        previous = format
+    }
+
+    return noClipFormat
+}
+
+// winCloseClipbrd releases the opening thread's exclusive access.
+func (m *Machine) winCloseClipbrd(_ params) int {
+    board := &m.clipboard
+
+    if !board.accessible(m.workerID) {
+        return pmFalse
+    }
+
+    board.opened = false
+
+    return pmTrue
+}
+
+// winEmptyClipbrd notifies the previous owner and releases transferred data.
+func (m *Machine) winEmptyClipbrd(_ params) int {
+    board := &m.clipboard
+
+    if !board.accessible(m.workerID) {
+        return pmFalse
+    }
+
+    m.emptyClipboard()
+
+    return pmTrue
+}
+
+// winSetClipbrdOwner assigns a valid owner window or clears it.
+func (m *Machine) winSetClipbrdOwner(p params) int {
+    board := &m.clipboard
+
+    //a worker can register the owner between emptying the clipboard and
+    //reopening it to supply the image. Keep data access on the opening thread
+    if board.opened && board.thread != m.workerID {
+        return pmFalse
+    }
+
+    if p[1] != nullHandle && m.winIsWindow(params{nullHandle, p[1]}) == pmFalse {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    board.owner = p[1]
+
+    return pmTrue
+}
+
+// winSetClipbrdData registers a guest pointer, handle or delayed format.
+func (m *Machine) winSetClipbrdData(p params) int {
+    board := &m.clipboard
+
+    if !board.accessible(m.workerID) {
+        return pmFalse
+    }
+
+    if p[2] == noClipFormat || p[3] &^ cfiAllowed != 0 || p[3] & cfiStorage == cfiStorage ||
+        p[1] == nullHandle && board.owner == nullHandle {
+        return pmFalse
+    }
+
+    if board.formats == nil {
+        board.formats = make(map[int]clipboardItem)
+    }
+
+    if _, exists := board.formats[p[2]]; !exists {
+        if len(board.order) >= maxClipFormats {
+            return pmFalse
+        }
+
+        board.order = append(board.order, p[2])
+    }
+
+    board.formats[p[2]] = clipboardItem{data: p[1], flags: p[3]}
+
+    return pmTrue
+}
+
+// winQueryClipbrdData requests delayed rendering once and returns the resulting guest
+// handle.
+func (m *Machine) winQueryClipbrdData(p params) int {
+    board := &m.clipboard
+
+    if !board.accessible(m.workerID) {
+        return pmFalse
+    }
+
+    entry, exists := board.formats[p[1]]
+
+    if exists && entry.data == nullHandle && board.owner != nullHandle && !board.rendering {
+        board.rendering = true
+
+        m.send(board.owner, wmRenderFmt, p[1], 0)
+
+        board.rendering = false
+    }
+
+    return board.formats[p[1]].data
+}
