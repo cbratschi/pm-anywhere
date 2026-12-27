@@ -13,10 +13,37 @@ proc releaseControl {kind action x y} {
     if {$x>=0 && $x<[winfo width .caption.$kind] && $y>=0 && $y<[winfo height .caption.$kind]} { {*}$action }
 }
 
+# The window manager needs a managed frame to minimize. Remember the PM
+# bounds before Tk temporarily adds the native borders and caption.
 proc minimize {} {
+    if {[wm state .] eq "iconic"} {return}
+
     unset -nocomplain ::drag
+    set bounds [wm geometry .]
     wm overrideredirect . 0
     wm iconify .
+    set ::minimizedBounds $bounds
+}
+
+# Restore custom chrome before applying the saved geometry. A dialog's
+# current template and theme determine its size even after a hidden restyle.
+proc restoreMappedFrame {} {
+    if {!$::native && ![wm overrideredirect .]} {
+        wm overrideredirect . 1
+        post restored
+    }
+
+    if {![info exists ::minimizedBounds]} {return}
+
+    set bounds $::minimizedBounds
+    unset ::minimizedBounds
+
+    if {$::fixed} {
+        wm geometry . ""
+        regsub {^[0-9]+x[0-9]+} $bounds "" bounds
+    }
+
+    wm geometry . $bounds
 }
 
 proc maximizeWindow {} {
@@ -143,6 +170,7 @@ bind PmResize <B1-Motion> {
 }
 bind PmResize <ButtonRelease-1> {
     if {[info exists ::resizeDrag]} {
+        dragFrame %X %Y
         unset -nocomplain ::drag ::resizeDrag
         releaseResizeCursor
         break
@@ -162,6 +190,7 @@ proc makeEdges {} {
         frame $w -cursor $cursor -background $::face
         bind $w <ButtonPress-1> [list startDrag $edge %X %Y]
         bind $w <B1-Motion> {dragFrame %X %Y}
+        bind $w <ButtonRelease-1> {dragFrame %X %Y}
     }
 
     foreach widget {.paper .paper.view .edgee .edges .edgese} {
@@ -207,21 +236,25 @@ proc dragFrame {x y} {
     set dx [expr {$x-$x0}]
     set dy [expr {$y-$y0}]
     if {$edge eq "move"} {
-        incr left $dx
-        incr top $dy
-    } else {
-        if {[string first w $edge]>=0} {
-            set dx [expr {min($dx,$w-[px 285])}]
-            incr left $dx
-            incr w [expr {-$dx}]
-        }
-        if {[string first n $edge]>=0} {
-            set dy [expr {min($dy,$h-[px 165])}]
-            incr top $dy
-            incr h [expr {-$dy}]
-        }
-        if {[string first e $edge]>=0} {incr w $dx}
-        if {[string first s $edge]>=0} {incr h $dy}
+        # Position-only requests must not enlarge small fixed PM dialogs.
+        wm geometry . +[expr {$left+$dx}]+[expr {$top+$dy}]
+        return
     }
-    wm geometry . [expr {max([px 285],$w)}]x[expr {max([px 165],$h)}]+$left+$top
+
+    # File Browser reserves a minimum width for its original toolbar.
+    lassign [wm minsize .] minW minH
+    if {[string first w $edge]>=0} {
+        set dx [expr {min($dx,$w-$minW)}]
+        incr left $dx
+        incr w [expr {-$dx}]
+    }
+    if {[string first n $edge]>=0} {
+        set dy [expr {min($dy,$h-$minH)}]
+        incr top $dy
+        incr h [expr {-$dy}]
+    }
+    if {[string first e $edge]>=0} {incr w $dx}
+    if {[string first s $edge]>=0} {incr h $dy}
+
+    wm geometry . [expr {max($minW,$w)}]x[expr {max($minH,$h)}]+$left+$top
 }

@@ -19,9 +19,12 @@ proc px {value} {return [expr {round($value*$::scale)}]}
 proc setDensity {dpi} {
     set ::scale [expr {$dpi/96.0}]
     if {[winfo exists .paper.view]} {
-        .paper.view configure -width [px 640] -height [px 420]
         .tools configure -height [px 30]
-        wm minsize . [px 285] [px 165]
+
+        if {!$::fixed && !$::screen} {
+            .paper.view configure -width [px 640] -height [px 420]
+            wm minsize . [px 285] [px 165]
+        }
     }
 }
 
@@ -72,6 +75,15 @@ proc queueSize {w h} {
     }
 }
 
+# A configure event received during a CPU slice can be the last one.
+# Read the current surface again instead of replaying stale drag coordinates.
+proc measureClient {} {
+    if {$::fixed || ![winfo ismapped .paper.view]} {return}
+
+    set ::currentSize {}
+    queueSize [winfo width .paper.view] [winfo height .paper.view]
+}
+
 proc sendSize {} {
     set ::resizeTimer ""
     lassign $::queuedSize w h
@@ -95,8 +107,9 @@ proc buildWindow {} {
     set ::zoomed 0
     wm resizable . 1 1
     wm geometry . ""
-    unset -nocomplain ::workerGeometry ::home ::ownerBounds ::ownerOrigin ::restoreDialog
+    unset -nocomplain ::workerGeometry ::home ::ownerBounds ::ownerOrigin ::restoreDialog ::minimizedBounds
     set ::ownerLevel 0
+    set ::dialogID 0
     set ::fieldRects {}
     unset -nocomplain ::pendingText ::suspendedField
 
@@ -180,10 +193,7 @@ proc buildWindow {} {
         }
     }
     bind . <Map> {
-        if {"%W" eq "." && !$::native && ![wm overrideredirect .]} {
-            wm overrideredirect . 1
-            post restored
-        }
+        if {"%W" eq "."} {restoreMappedFrame}
     }
     bind . <FocusOut> {
         if {"%W" eq "." && "%d" ne "NotifyInferior"} {
@@ -313,8 +323,10 @@ proc finishControls {} {
     if {[winfo ismapped .] && ($::fixed || [info exists ::restoreDialog])} {
         if {[info exists ::restoreDialog]} {
             wm geometry . $::restoreDialog
-        } else {
+        } elseif {$::newDialog} {
             centerFrame
+        } else {
+            fitDialog
         }
 
         # Apply both the dialog and its restored owner before the Windows style refresh.
@@ -383,7 +395,9 @@ proc setNotice {message} {
 
 # Save explicit user bounds before a dialog or a guest full-screen request.
 # Dialog templates specify client pixels, independent of the owner's size.
-proc frameMode {fixed screen} {
+proc frameMode {fixed screen dialogID} {
+    set ::newDialog [expr {$fixed && $::dialogID != $dialogID}]
+    set ::dialogID $dialogID
     set ::frameScrollWidth 0
     set wasLocked [expr {$::fixed || $::screen}]
     set locked [expr {$fixed || $screen}]
@@ -417,6 +431,18 @@ proc frameMode {fixed screen} {
             wm geometry . ""
         }
     }
+}
+
+# Honor the guest's new size without moving a dialog the user positioned.
+proc fitDialog {} {
+    update idletasks
+    wm geometry . [winfo reqwidth .]x[winfo reqheight .]
+}
+
+# WinSetWindowPos can resize the client after WM_INITDLG has returned.
+proc resizeDialog {width height} {
+    .paper.view configure -width [px $width] -height [px $height]
+    fitDialog
 }
 
 # Center the first visible frame using its final minimum size and DPI.

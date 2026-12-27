@@ -57,6 +57,16 @@ func (w *window) renderClient() {
         return
     }
 
+    if content != nil && content.Dialog {
+        size := image.Pt(content.Width, content.Height)
+
+        if w.dialogSize != size {
+            w.dialogSize = size
+
+            call("resizeDialog", num(size.X), num(size.Y))
+        }
+    }
+
     photos := map[pm.IconRun]string{}
     icons := func(canvas string, src []pm.IconRun) {
         for _, icon := range src {

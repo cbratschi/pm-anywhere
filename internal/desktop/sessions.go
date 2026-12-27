@@ -154,6 +154,11 @@ func (s *nativeSession) step(event []string, id int) (*pm.SessionStart, bool, er
     }
 
     if m.Busy() && event[0] != "resume" {
+        if event[0] == "size" {
+            //Tk has already coalesced the event and will not repeat the final size
+            w.pendingSize = true
+        }
+
         if event[0] == "drag" && number(event[3]) != 0 {
             return nil, false, w.dispatch(event)
         }

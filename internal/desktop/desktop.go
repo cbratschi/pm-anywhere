@@ -68,6 +68,8 @@ type window struct {
     menuLabels   map[int]string // Installed captions, separate from the menu's check and enable bits.
     menuRevision uint64         // Last guest caption revision installed in the native menu.
     fixed        bool           // The current client uses the dimensions of a dialog template.
+    dialogSize   image.Point    // Last requested fixed client size in logical PM pixels.
+    pendingSize  bool           // Remeasure the live client when the guest finishes a busy slice.
     screen       bool           // The guest has removed the frame controls for full-screen display.
     frameID      int            // Guest frame currently represented by the native window.
     iconID       int            // Active PM icon resource, including changes on an existing frame.
@@ -379,7 +381,7 @@ func (w *window) controls() {
     w.fixed = content != nil && content.Dialog
     w.screen = w.guest.FullScreen()
 
-    call("frameMode", strconv.FormatBool(w.fixed), strconv.FormatBool(w.screen))
+    call("frameMode", strconv.FormatBool(w.fixed), strconv.FormatBool(w.screen), num(w.dialogID))
     w.updateIcon()
 
     if w.Theme != "native" {
@@ -418,6 +420,8 @@ func (w *window) controls() {
     w.toolbar()
 
     if content != nil {
+        w.dialogSize = image.Pt(content.Width, content.Height)
+
         call(
             "clientTools",
             strconv.FormatBool(content.Dialog),
@@ -764,6 +768,12 @@ func (w *window) refresh() {
     editor := w.showOwner()
 
     w.paintFrame()
+
+    if w.pendingSize && !m.Busy() {
+        w.pendingSize = false
+
+        call("measureClient")
+    }
 
     if host := w.dialogHost(); host != nil {
         host.present()

@@ -4,7 +4,14 @@ proc browserTools {drives add x y w h right extent labelX labelW} {
     wm minsize . [px [expr {min($extent+10,900)}]] [px 190]
     if {"browserFont" ni [font names]} {
         font create browserFont -family Arial
+    }
+
+    # A preceding PM dialog can leave the font or status bar in this interpreter.
+    if {![winfo exists .fileStatus]} {
         canvas .fileStatus -background $::face -height [px 20] -highlightthickness 0
+    }
+
+    if {![winfo exists .pmPopup]} {
         canvas .pmPopup -highlightthickness 0 -background $::face -takefocus 1
         foreach {key vk} {Escape 15 Up 22 Down 24 Return 30 KP_Enter 30} {
             bind .pmPopup <$key> "post popupKey $vk; break"

@@ -70,7 +70,10 @@ func checkClientWindow(archive, member string) (err error) {
             }
 
             w.refresh()
-            call("update", "idletasks")
+
+            if err := w.checkFixedClient(); err != nil {
+                return err
+            }
 
             if !m.Modal() || len(m.Canvas().Fields) != 1 {
                 return fmt.Errorf("lost the Mixomat notebook under %s", theme)
@@ -147,9 +150,78 @@ func checkClientWindow(archive, member string) (err error) {
             return fmt.Errorf("missing or incorrectly scaled Mixomat controls or labels")
         }
 
-        if call("wm", "resizable", ".") != "0 0" {
-            return fmt.Errorf("fixed-size mixer permits resizing")
+        if err := w.checkFixedClient(); err != nil {
+            return err
         }
+
+        bounds := call("wm", "geometry", ".")
+
+        //the mixer opens Settings on a button click
+        const (
+            settingsX = 426
+            settingsY = 318
+        )
+
+        if err := m.Click(settingsX, settingsY); err != nil {
+            return err
+        }
+
+        w.refresh()
+
+        if !m.Modal() {
+            return fmt.Errorf("the mixer did not reopen Settings")
+        }
+
+        if err := w.checkFixedClient(); err != nil {
+            return err
+        }
+
+        if err := m.Command(1); err != nil {
+            return err
+        }
+
+        w.refresh()
+        call("update", "idletasks")
+
+        if call("wm", "geometry", ".") != bounds {
+            return fmt.Errorf("Settings changed the mixer bounds from %s", bounds)
+        }
+
+        if call("tk", "windowingsystem") == "win32" {
+            return w.checkMixerRestore(bounds)
+        }
+
+        return w.checkFixedClient()
+    }
+
+    return nil
+}
+
+// checkMixerRestore checks the real mixer and title art across a Windows
+// minimize cycle. Changing the caption height must preserve the PM client.
+func (w *window) checkMixerRestore(bounds string) error {
+    for _, theme := range []string{"warp4", "ecs", "warp4"} {
+        call("minimize")
+        call("update")
+
+        if theme != w.Theme {
+            if err := w.selectTheme([]string{"theme", theme}); err != nil {
+                return err
+            }
+
+            w.refresh()
+        }
+
+        call("wm", "deiconify", ".")
+        call("update")
+
+        if err := w.checkFixedClient(); err != nil {
+            return err
+        }
+    }
+
+    if actual := call("wm", "geometry", "."); actual != bounds {
+        return fmt.Errorf("minimize and restore changed %s to %s", bounds, actual)
     }
 
     return nil
@@ -219,6 +291,37 @@ func (w *window) checkEditorDialogs() error {
             call("info", "exists", "::caretTimer") != "1" {
             return fmt.Errorf("editor caret did not resume after About")
         }
+    }
+
+    return nil
+}
+
+// checkFixedClient verifies both axes of the actual Tk surface against the
+// guest template and rejects a visible or enabled host resize grip.
+func (w *window) checkFixedClient() error {
+    //Tk delivers the new client bounds through the native Configure event
+    call("update")
+
+    view := w.guest.Canvas()
+    width := number(call("winfo", "width", ".paper.view"))
+    height := number(call("winfo", "height", ".paper.view"))
+
+    if view == nil || !view.Dialog ||
+        call("wm", "resizable", ".") != "0 0" ||
+        call("winfo", "ismapped", ".edgese") != "0" {
+        return fmt.Errorf("%s lost the fixed dialog frame", w.Theme)
+    }
+
+    if width != pixels(view.Width, w.dpi) || height != pixels(view.Height, w.dpi) {
+        return fmt.Errorf(
+            "%s client %dx%d does not match %dx%d PM pixels at %d dpi",
+            w.Theme,
+            width,
+            height,
+            view.Width,
+            view.Height,
+            w.dpi,
+        )
     }
 
     return nil
