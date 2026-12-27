@@ -362,3 +362,118 @@ const (
     paletteFlags      = dwordMask &^ rgbMask // Preserve entry flags during animation.
     paletteError      = -1                   // PAL_ERROR
 )
+
+// gpiCreatePalette copies a bounded array of packed guest colors into a new palette.
+func (m *Machine) gpiCreatePalette(p params) int {
+    if p[2] != paletteRGB ||
+        p[3] <= 0 || p[3] > maxPaletteEntries ||
+        p[4] == nullPointer ||
+        len(m.palettes) >= maxPalettes {
+        return nullHandle
+    }
+
+    entries := make([]int, p[3])
+    data := m.read(p[4], len(entries) * dwordBytes)
+
+    for i := range entries {
+        entries[i] = int(le.Uint32(data[i * dwordBytes:]))
+    }
+
+    id := m.next()
+    m.palettes[id] = entries
+
+    return id
+}
+
+// gpiSelectPalette selects an existing palette or the default and returns the
+// previous handle.
+func (m *Machine) gpiSelectPalette(p params) int {
+    if p[1] != nullHandle && m.palettes[p[1]] == nil {
+        return paletteError
+    }
+
+    s := m.space(p[0])
+    old := s.palette
+    s.palette = p[1]
+
+    return old
+}
+
+// gpiQueryPalette returns the selected palette handle.
+func (m *Machine) gpiQueryPalette(p params) int {
+    return m.space(p[0]).palette
+}
+
+// gpiDeletePalette releases a palette only if no active or saved space references it.
+func (m *Machine) gpiDeletePalette(p params) int {
+    if m.palettes[p[0]] == nil {
+        return pmFalse
+    }
+
+    for _, s := range m.spaces {
+        if s.palette == p[0] {
+            return pmFalse
+        }
+
+        for i := range s.saved {
+            if s.saved[i].palette == p[0] {
+                return pmFalse
+            }
+        }
+    }
+
+    delete(m.palettes, p[0])
+
+    return pmTrue
+}
+
+// gpiAnimatePalette changes reserved entries only and returns the remapped count.
+func (m *Machine) gpiAnimatePalette(p params) int {
+    return m.changePalette(p, true)
+}
+
+// gpiSetPaletteEntries replaces the requested range including its flags.
+func (m *Machine) gpiSetPaletteEntries(p params) int {
+    return m.changePalette(p, false)
+}
+
+// changePalette writes consecutive RGB entries. Animation preserves flags and skips
+// nonreserved entries.
+func (m *Machine) changePalette(p params, animate bool) int {
+    entries := m.palettes[p[0]]
+
+    if entries == nil || p[1] != paletteRGB || p[2] < 0 || p[3] < 0 ||
+        p[3] > len(entries) - p[2] || p[3] != 0 && p[4] == nullPointer {
+        if animate {
+            return paletteError
+        }
+
+        return pmFalse
+    }
+
+    data := m.read(p[4], p[3] * dwordBytes)
+    changed := 0
+
+    for i := range p[3] {
+        id := p[2] + i
+        value := int(le.Uint32(data[i * dwordBytes:]))
+
+        if animate {
+            if entries[id] & paletteReserved == 0 {
+                continue
+            }
+
+            value = entries[id] & paletteFlags | value & rgbMask
+        }
+
+        entries[id] = value
+
+        changed++
+    }
+
+    if animate {
+        return changed
+    }
+
+    return pmTrue
+}

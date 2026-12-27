@@ -434,6 +434,167 @@ const (
     regionComplex   = 3
 )
 
+// gpiCreateRegion constructs a region from disjoint guest rectangles.
+func (m *Machine) gpiCreateRegion(p params) int {
+    if len(m.regions) >= maxRegions {
+        return nullHandle
+    }
+
+    parts, ok := m.readRegion(p[1], p[2])
+
+    if !ok {
+        return nullHandle
+    }
+
+    id := m.next()
+
+    m.replaceRegion(id, parts)
+
+    return id
+}
+
+// gpiSetClipRegion writes the old clip and selects a new region, returning its
+// complexity.
+func (m *Machine) gpiSetClipRegion(p params) int {
+    h, id := p[0], p[1]
+
+    if id != nullHandle && m.regionType(id) == regionError {
+        return regionError
+    }
+
+    key := pair{h, psClipRegion}
+
+    if p[2] != nullPointer {
+        m.words(p[2], m.values[key])
+    }
+
+    m.values[key] = id
+
+    if id == nullHandle {
+        return regionRectangle
+    }
+
+    return m.regionType(id)
+}
+
+// gpiQueryClipRegion returns the selected clip handle.
+func (m *Machine) gpiQueryClipRegion(p params) int {
+    return m.values[pair{p[0], psClipRegion}]
+}
+
+// gpiSetRegion replaces a region after validating the entire guest rectangle array.
+func (m *Machine) gpiSetRegion(p params) int {
+    id := p[1]
+
+    if m.regionType(id) == regionError {
+        return regionError
+    }
+
+    parts, ok := m.readRegion(p[2], p[3])
+
+    if !ok {
+        return pmFalse
+    }
+
+    m.replaceRegion(id, parts)
+
+    return pmTrue
+}
+
+// gpiOffsetRegion translates a region only if every resulting rectangle fits the
+// device.
+func (m *Machine) gpiOffsetRegion(p params) int {
+    id := p[1]
+
+    if m.regionType(id) == regionError {
+        return regionError
+    }
+
+    if p[2] == nullPointer {
+        return pmFalse
+    }
+
+    vector := m.gpiPoint(p[2])
+    offset := image.Pt(vector[0], vector[1])
+    parts := slices.Clone(m.regionParts(id))
+
+    for i := range parts {
+        r := parts[i].Add(offset)
+
+        if !validDeviceRect(r) {
+            return pmFalse
+        }
+
+        parts[i] = r
+    }
+
+    m.replaceRegion(id, parts)
+
+    return pmTrue
+}
+
+// gpiCombineRegion applies the requested set operation and reports the new
+// complexity.
+func (m *Machine) gpiCombineRegion(p params) int {
+    id := p[1]
+
+    if m.regionType(id) == regionError {
+        return regionError
+    }
+
+    if m.regionType(p[2]) == regionError || p[4] != regionCopy && m.regionType(p[3]) == regionError {
+        return pmFalse
+    }
+
+    parts, ok := combineParts(m.regionParts(p[2]), m.regionParts(p[3]), p[4])
+
+    if !ok {
+        return pmFalse
+    }
+
+    return m.replaceRegion(id, parts)
+}
+
+// gpiQueryRegionRects enumerates the requested rectangles of a valid region.
+func (m *Machine) gpiQueryRegionRects(p params) int {
+    id := p[1]
+
+    if m.regionType(id) == regionError {
+        return regionError
+    }
+
+    return m.queryRegionRects(p)
+}
+
+// gpiDestroyRegion releases both the region bounds and any disjoint bands.
+func (m *Machine) gpiDestroyRegion(p params) int {
+    id := p[1]
+
+    if m.regionType(id) == regionError {
+        return regionError
+    }
+
+    delete(m.regions, id)
+    delete(m.bands, id)
+
+    return pmTrue
+}
+
+// gpiPaintRegion fills each part of a valid region.
+func (m *Machine) gpiPaintRegion(p params) int {
+    id := p[1]
+
+    if m.regionType(id) == regionError {
+        return regionError
+    }
+
+    for _, r := range m.regionParts(id) {
+        m.paintArea(p[0], r)
+    }
+
+    return pmTrue
+}
+
 // validDeviceRect rejects an offset that would wrap a signed OS/2 LONG.
 func validDeviceRect(r image.Rectangle) bool {
     return r.Min.X >= -1 << 31 && r.Min.Y >= -1 << 31 &&
