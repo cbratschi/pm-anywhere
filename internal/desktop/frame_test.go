@@ -49,6 +49,10 @@ func TestMain(m *testing.M) {
             }
 
             if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_CONTROLS"))
+            }
+
+            if frameErr == nil {
                 frameErr = checkClientWindow("edp101b2.zip", "EDITOR.EXE")
             }
 
@@ -286,24 +290,42 @@ if {$::pending ne "theme" || [.themeEntry get] ne "sample"} {
 destroy .themeEntry
 set ::pending {}
 set menu [.menubar entrycget "Fenster" -menu]
+if {[tk windowingsystem] eq "aqua"} {set menu [.menubar entrycget "PM Anywhere" -menu]}
 $menu invoke "OS/2 Warp 4"
 if {$::pending ne {{theme warp4}}} {error "failed to request Warp 4"}
 setTheme warp4 de Systemfenster Min Max Restore Close Fenster
 finishControls
 update
-if {![winfo ismapped .caption.title] || ![wm overrideredirect .]} {error "frame hidden"}
+if {![winfo ismapped .caption.title]} {error "frame hidden"}
+if {[tk windowingsystem] eq "aqua" && ![catch {wm attributes . -stylemask} style]} {
+    if {[wm overrideredirect .] || "titled" in $style} {
+        error "Warp needs a borderless, activatable Mac window"
+    }
+} elseif {![wm overrideredirect .]} {
+    error "native title bar still visible"
+}
 set ::pending {}
-set time 4800
+# Start a fresh double-click sequence, in milliseconds after earlier test events.
+set firstPress 4800
+set clickInterval 40
+set time $firstPress
 
 foreach phase {ButtonPress ButtonRelease ButtonPress ButtonRelease} {
     event generate .caption.icon <$phase-1> -time $time -x 6 -y 6
     update idletasks
 
-    if {$time == 4800 && ($::pmMenu::count != 1 || ![winfo ismapped .pmMenu0])} {
+    if {$time == $firstPress && ($::pmMenu::count != 1 || ![winfo ismapped .pmMenu0])} {
         error "system menu was not visible on the first press"
     }
+    if {$time == $firstPress && [tk windowingsystem] eq "aqua" &&
+        ([winfo toplevel .pmMenu0.rows] ne ".pmMenu0" ||
+        ![wm overrideredirect .pmMenu0] ||
+        [.pmMenu0.rows itemcget row0 -font] ne "warpFont" ||
+        [.pmMenu0.rows cget -background] ne $::face)} {
+        error "system menu did not use a separate undecorated PM surface"
+    }
 
-    incr time 40
+    incr time $clickInterval
 }
 
 if {$::pending ne "close" || $::pmMenu::count || [grab current .] ne ""} {
