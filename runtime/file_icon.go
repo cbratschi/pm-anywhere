@@ -8,56 +8,6 @@ import (
     "golang.org/x/image/draw"
 )
 
-// fileIconAPI decodes an OS/2 icon file, an LX resource or the object's
-// private ICONFILE setting. The guest can free the pointer after painting.
-func (m *Machine) fileIconAPI(api string, p params) int {
-    icons := m.services.fileIcons
-
-    if api == "WinFreeFileIcon" {
-        if icons[p[0]] == nil {
-            return 0
-        }
-
-        delete(icons, p[0])
-
-        return 1
-    }
-
-    if len(icons) >= 256 {
-        return 0
-    }
-
-    key := m.Drive.resolve(m.text(p[0]))
-
-    if !m.objectExists(key) {
-        return 0
-    }
-
-    for _, obj := range m.workplace {
-        if obj.path == key && obj.properties["ICONFILE"] != "" {
-            key = m.Drive.resolve(obj.properties["ICONFILE"])
-
-            break
-        }
-    }
-
-    art := m.loadIconFile(key)
-
-    if art == nil {
-        return 0
-    }
-
-    if icons == nil {
-        icons = make(map[int]*image.RGBA)
-        m.services.fileIcons = icons
-    }
-
-    handle := fileIconBase + m.next()
-    icons[handle] = art
-
-    return handle
-}
-
 // winFreeFileIcon releases a previously loaded private file icon.
 func (m *Machine) winFreeFileIcon(p params) int {
     icons := m.services.fileIcons

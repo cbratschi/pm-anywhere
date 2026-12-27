@@ -152,60 +152,6 @@ func (m *Machine) setSystemColors(p params) int {
     return 1
 }
 
-// presentationParameter stores local, binary presentation values. Font
-// strings also drive the text renderer. Removing a value restores inheritance.
-func (m *Machine) presentationParameter(api string, p params) int {
-    key := pair{p[0], p[1]}
-    values := m.windows.parameters
-
-    switch api {
-        case "WinQueryPresParam":
-            return m.queryParameter(p)
-
-        case "WinSetPresParam":
-            if p[2] == 0 || p[2] > 4096 || p[3] == 0 ||
-                len(values) >= 2048 && values[key] == nil {
-                return 0
-            }
-
-            data := m.read(p[3], p[2])
-
-            if bytes.Equal(values[key], data) {
-                return 1
-            }
-
-            if values == nil {
-                values = make(map[pair][]byte)
-                m.windows.parameters = values
-            }
-
-            values[key] = data
-
-            if p[1] == 15 {
-                m.setWindowFont(p[0], decode(bytes.TrimRight(data, "\x00")))
-            }
-
-        case "WinRemovePresParam":
-            _, font := m.fonts[pair{p[0], 0}]
-
-            if values[key] == nil && !(p[1] == 15 && font) {
-                return 0
-            }
-
-            delete(values, key)
-
-            if p[1] == 15 {
-                delete(m.fonts, pair{p[0], 0})
-            }
-    }
-
-    if m.procs[p[0]] != 0 && !m.destroying[p[0]] && len(m.queue) < 256 {
-        m.post(event{p[0], wmPresParamChanged, p[1], 0})
-    }
-
-    return 1
-}
-
 // ppFontNameSize identifies the PP_FONTNAMESIZE text parameter used by
 // the guest font resolver. Removing a local value restores inheritance.
 const ppFontNameSize = 15
