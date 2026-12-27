@@ -492,3 +492,189 @@ const (
 
 // onePoint is the POINTL count for move and single-line requests.
 const onePoint = 1
+
+// gpiSetCurrentPosition moves the pen without drawing.
+func (m *Machine) gpiSetCurrentPosition(p params) int {
+    m.vector(p[0], p[1], onePoint, false)
+
+    return pmTrue
+}
+
+// gpiMove sets the pen to the supplied world coordinate.
+func (m *Machine) gpiMove(p params) int {
+    return m.gpiSetCurrentPosition(p)
+}
+
+// gpiLine draws a segment and advances the pen, using a direct worker surface when
+// possible.
+func (m *Machine) gpiLine(p params) int {
+    if m.workerFrame && m.rasterStroke(p) {
+        return pmTrue
+    }
+
+    m.vector(p[0], p[1], onePoint, true)
+
+    return pmTrue
+}
+
+// gpiPolyLine draws the requested sequence of connected segments.
+func (m *Machine) gpiPolyLine(p params) int {
+    m.vector(p[0], p[2], p[1], true)
+
+    return pmTrue
+}
+
+// gpiBox draws a box, falling back to the transformed path for unsupported worker
+// modes.
+func (m *Machine) gpiBox(p params) int {
+    if m.workerFrame && m.rasterBox(p) {
+        return pmTrue
+    }
+
+    return m.drawBox(p)
+}
+
+// gpiQueryCurrentPosition writes the current presentation-space position.
+func (m *Machine) gpiQueryCurrentPosition(p params) int {
+    pos := m.positions[p[0]]
+
+    m.words(p[1], pos[0], pos[1])
+
+    return pmTrue
+}
+
+// gpiQueryPel samples a selected bitmap or the retained drawing at a device point.
+func (m *Machine) gpiQueryPel(p params) int {
+    point := m.gpiPoint(p[1])
+
+    if src := m.bitmaps[m.values[pair{p[0], psBitmap}]]; src != nil {
+        b := src.Bounds()
+
+        return packedRGB(src.At(b.Min.X + point[0], b.Max.Y - 1 - point[1]))
+    }
+
+    return m.markColor(p[0], point[0], point[1])
+}
+
+// gpiCharString validates the byte count and draws from the current position.
+func (m *Machine) gpiCharString(p params) int {
+    if p[1] < 0 || p[1] > maxGPITextBytes || p[1] != 0 && p[2] == nullPointer {
+        return gpiAltError
+    }
+
+    //a nil point selects the current position on both rendering paths
+    p[1], p[2], p[3] = nullPointer, p[1], p[2]
+
+    return m.gpiCharStringAt(p)
+}
+
+// gpiCharStringAt draws at a specified or current point and returns the byte count.
+func (m *Machine) gpiCharStringAt(p params) int {
+    if m.workerFrame && m.rasterText(p) {
+        return p[2]
+    }
+
+    m.drawText(p[0], p[1], p[2], p[3], false)
+
+    return p[2]
+}
+
+// gpiCharStringPosAt draws positioned text with the requested underscore and returns
+// its byte count.
+func (m *Machine) gpiCharStringPosAt(p params) int {
+    m.drawText(p[0], p[1], p[4], p[5], p[3] & textUnderscore != 0)
+
+    return p[4]
+}
+
+// gpiBitBlt copies pixels between device-coordinate presentation spaces.
+func (m *Machine) gpiBitBlt(p params) int {
+    if m.workerFrame && m.rasterCopy(p) {
+        return pmTrue
+    }
+
+    if m.buttonPaint != nil && p[0] == m.buttonPaint.handle && p[2] == copyPointCount {
+        return m.buttonBitBlt(p)
+    }
+
+    return m.bitmapBlit(p, false)
+}
+
+// gpiWCBitBlt handles icon planes or a world-coordinate bitmap transfer.
+func (m *Machine) gpiWCBitBlt(p params) int {
+    if _, icon := m.planes[p[1]]; icon ||
+        p[1] >> wordBits == resourceMaskTag || p[1] >> wordBits == resourceColorTag ||
+        p[1] >> wordBits == fileMaskTag || p[1] >> wordBits == fileColorTag {
+        m.copyIcon(p)
+
+        return pmTrue
+    }
+
+    return m.bitmapBlit(p, true)
+}
+
+// gpiSetBitmap selects a writable bitmap and returns the previous handle.
+func (m *Machine) gpiSetBitmap(p params) int {
+    if p[1] != nullHandle && m.bitmapTagged(p[1]) {
+        return gpiAltError
+    }
+
+    old := m.values[pair{p[0], psBitmap}]
+    m.values[pair{p[0], psBitmap}] = p[1]
+
+    return old
+}
+
+// gpiLoadBitmap loads an LX bitmap resource into the current guest.
+func (m *Machine) gpiLoadBitmap(p params) int {
+    return m.storeImage(m.Image.Resource(rtBitmap, p[2]))
+}
+
+// gpiCreateBitmap allocates a guest bitmap with optional initial scan lines.
+func (m *Machine) gpiCreateBitmap(p params) int {
+    const initialize = 0x0004 // CBM_INIT copies initial scan lines from guest memory.
+
+    if p[2] & initialize == 0 {
+        return m.bitmap(p[1], nullPointer, nullPointer)
+    }
+
+    return m.bitmap(p[1], p[3], p[4])
+}
+
+// gpiDeleteBitmap releases an untagged bitmap and its associated planes.
+func (m *Machine) gpiDeleteBitmap(p params) int {
+    if m.bitmapTagged(p[0]) {
+        return pmFalse
+    }
+
+    delete(m.bitmaps, p[0])
+    delete(m.bitmapDepths, p[0])
+    delete(m.planes, p[0])
+
+    return pmTrue
+}
+
+// gpiQueryDeviceBitmapFormats lists supported plane and bit-depth combinations.
+func (m *Machine) gpiQueryDeviceBitmapFormats(p params) int {
+    return m.deviceBitmapFormats(p[1], p[2])
+}
+
+// gpiQueryBitmapBits transfers selected bitmap rows into a caller-supplied buffer.
+func (m *Machine) gpiQueryBitmapBits(p params) int {
+    return m.queryBitmapBits(p)
+}
+
+// gpiSetBitmapId attaches a logical pattern identifier to a bitmap.
+func (m *Machine) gpiSetBitmapId(p params) int {
+    return m.setBitmapID(p[0], p[1], p[2])
+}
+
+// gpiQueryBitmapInfoHeader writes the full packed header of a guest bitmap.
+func (m *Machine) gpiQueryBitmapInfoHeader(p params) int {
+    return m.bitmapInfo(p[0], p[1], false)
+}
+
+// gpiQueryBitmapParameters writes the compatible short header of a guest bitmap.
+func (m *Machine) gpiQueryBitmapParameters(p params) int {
+    return m.bitmapInfo(p[0], p[1], true)
+}

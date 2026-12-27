@@ -271,6 +271,205 @@ const (
     rasterDPI       = 96   // The worker buffer uses one pixel per PM logical unit.
 )
 
+// rasterTarget selects the direct drawing destination for a worker frame.
+// Unsupported output falls back to the ordinary GPI method.
+func (m *Machine) rasterTarget(h int) *image.RGBA {
+    if !m.simpleRaster(h) {
+        return nil
+    }
+
+    s := m.sizes[m.clientHWND]
+
+    if s[0] < 1 || s[1] < 1 || s[0] > maxRasterWidth || s[1] > maxRasterHeight {
+        return nil
+    }
+
+    if m.surface == nil || m.surface.image.Rect.Size() != image.Pt(s[0], s[1]) {
+        screen := image.NewRGBA(image.Rect(0, 0, s[0], s[1]))
+
+        //unpainted display memory is opaque black on the reference eCS driver
+        draw.Draw(screen, screen.Rect, image.Black, image.Point{}, draw.Src)
+
+        m.surface = &rasterSurface{image: screen}
+    }
+
+    r := m.surface
+    dst := r.image
+
+    if h != m.clientHWND {
+        target := m.writableBitmap(h)
+
+        if target == nil {
+            return nil
+        }
+
+        dst = target
+    }
+
+    r.dirty = true
+
+    return dst
+}
+
+// rasterPoint reads a signed guest POINTL without allocating a temporary buffer.
+func (m *Machine) rasterPoint(addr int) image.Point {
+    return image.Pt(int(int32(m.word(addr))), int(int32(m.word(addr + dwordBytes))))
+}
+
+// rasterCopy copies an unscaled source rectangle when the worker can satisfy the
+// complete blit.
+func (m *Machine) rasterCopy(p params) bool {
+    h := p[0]
+    dst := m.rasterTarget(h)
+
+    if dst == nil {
+        return false
+    }
+
+    height := dst.Rect.Dy()
+
+    if p[2] != copyPointCount || p[4] != ropSourceCopy {
+        return false
+    }
+
+    var src image.Image = m.surface.image
+
+    if p[1] != m.clientHWND {
+        src = m.bitmaps[m.values[pair{p[1], psBitmap}]]
+    }
+
+    if src == nil {
+        return false
+    }
+
+    a := m.rasterPoint(p[3])
+    b := m.rasterPoint(p[3] + pointBytes)
+    c := m.rasterPoint(p[3] + 2 * pointBytes)
+    rect := image.Rect(a.X, height - b.Y, b.X, height - a.Y)
+    start := image.Pt(c.X, src.Bounds().Dy() - c.Y - rect.Dy())
+
+    draw.Draw(dst, rect, src, start, draw.Src)
+
+    return true
+}
+
+// rasterBox fills a worker rectangle with a solid or device-aligned halftone brush.
+func (m *Machine) rasterBox(p params) bool {
+    h := p[0]
+    dst := m.rasterTarget(h)
+
+    if dst == nil {
+        return false
+    }
+
+    rgb := m.resolveColor(h, m.primitiveInk(h, areaPrimitive))
+    ink := rasterColor(rgb)
+    height := dst.Rect.Dy()
+
+    if p[1] != drawFill {
+        return false
+    }
+
+    if s := m.spaces[h]; s != nil && s.attrs[areaPrimitive - 1].fields[areaSetField][0] != defaultSetID {
+        return false
+    }
+
+    a, b := m.positions[h], m.rasterPoint(p[2])
+    m.positions[h] = pair{b.X, b.Y}
+    rect := image.Rect(
+        min(a[0], b.X),
+        height - 1 - max(a[1], b.Y),
+        max(a[0], b.X) + 1,
+        height - min(a[1], b.Y),
+    ).Intersect(dst.Rect)
+
+    pattern := m.values[pair{h, psPattern}]
+
+    if pattern == patSymHalftone || (pattern > 0 && pattern < solidPattern) {
+        origin := image.Pt(m.values[pair{h, psPatternX}], m.values[pair{h, psPatternY}])
+        paper := rasterColor(pmColor(m.values[pair{h, psBackColor}]))
+        transparent := m.values[pair{h, psBackMix}] == backLeaveAlone
+
+        fillHalftone(dst, rect, origin, ink, paper, transparent)
+    } else {
+        draw.Draw(dst, rect, image.NewUniform(ink), image.Point{}, draw.Src)
+    }
+
+    return true
+}
+
+// rasterStroke draws one line and advances the worker's current position.
+func (m *Machine) rasterStroke(p params) bool {
+    h := p[0]
+    dst := m.rasterTarget(h)
+
+    if dst == nil {
+        return false
+    }
+
+    rgb := m.resolveColor(h, m.primitiveInk(h, linePrimitive))
+    ink := rasterColor(rgb)
+    height := dst.Rect.Dy()
+
+    a, b := m.positions[h], m.rasterPoint(p[1])
+    m.positions[h] = pair{b.X, b.Y}
+
+    start := image.Pt(a[0], height - 1 - a[1])
+    end := image.Pt(b.X, height - 1 - b.Y)
+    overpaint := m.values[pair{h, psMix}] == mixOverpaint
+
+    rasterLine(dst, start, end, ink, overpaint)
+
+    return true
+}
+
+// rasterText draws a bounded character run into a worker image and advances its pen.
+func (m *Machine) rasterText(p params) bool {
+    h := p[0]
+    dst := m.rasterTarget(h)
+
+    if dst == nil {
+        return false
+    }
+
+    rgb := m.resolveColor(h, m.primitiveInk(h, charPrimitive))
+    height := dst.Rect.Dy()
+
+    if p[2] > maxGPITextBytes {
+        return false
+    }
+
+    if p[2] == 0 {
+        return true
+    }
+
+    pos := m.positions[h]
+    at := image.Pt(pos[0], pos[1])
+
+    if p[1] != nullPointer {
+        at = m.rasterPoint(p[1])
+    }
+
+    face := m.gpiFace(h)
+    left, _ := face.Overhang()
+    text := decode(m.read(p[3], p[2]))
+    strip := m.surface.font.Draw(face, text, rgb, rasterDPI, dst.Rect.Dx())
+    start := image.Pt(at.X - left, height - at.Y - face.Metrics().Ascent)
+    rect := strip.Rect.Add(start)
+
+    if m.values[pair{h, psBackMix}] == mixOverpaint {
+        paper := rasterColor(pmColor(m.values[pair{h, psBackColor}]))
+
+        draw.Draw(dst, rect, image.NewUniform(paper), image.Point{}, draw.Src)
+    }
+
+    draw.Draw(dst, rect, strip, image.Point{}, draw.Over)
+
+    m.positions[h] = pair{at.X + face.Metrics().Width(text), at.Y}
+
+    return true
+}
+
 // rasterLine samples the nearest pixel on the major axis. Explicit overpaint
 // includes the last pixel of a nonempty stroke so a subsequent bitmap copy
 // retains both ends. A half-pixel tie goes to the larger coordinate in either
