@@ -37,15 +37,19 @@ extern int guestMapPage(uintptr_t, uint64_t);
 static bool missing_page(engine *h, int type, uint64_t addr, int size, int64_t value, void *data) {
     return guestMapPage((uintptr_t)h, addr) != 0;
 }
-// install_missing uses Unicorn's start > end rule to cover the entire guest.
+// Unicorn treats a start above the end as an unrestricted hook range.
+static const uint64_t all_start = 1;
+static const uint64_t all_end = 0;
+
+// install_missing registers one callback for all unmapped access types.
 static int install_missing(uintptr_t h, int kind) {
     size_t hook;
-    return p_hook_add((engine *)h, &hook, kind, (void *)missing_page, NULL, 1, 0);
+    return p_hook_add((engine *)h, &hook, kind, (void *)missing_page, NULL, all_start, all_end);
 }
 static int install_ports(uintptr_t h, int kind, int in, int out) {
     size_t hook;
-    int rc = p_hook_add((engine *)h, &hook, kind, (void *)input_port, NULL, 1, 0, in);
-    return rc ? rc : p_hook_add((engine *)h, &hook, kind, (void *)output_port, NULL, 1, 0, out);
+    int rc = p_hook_add((engine *)h, &hook, kind, (void *)input_port, NULL, all_start, all_end, in);
+    return rc ? rc : p_hook_add((engine *)h, &hook, kind, (void *)output_port, NULL, all_start, all_end, out);
 }
 static int (*p_emu_start)(engine *, uint64_t, uint64_t, uint64_t, size_t);
 static int (*p_context_alloc)(engine *, context **);

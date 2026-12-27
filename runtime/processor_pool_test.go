@@ -248,12 +248,13 @@ func TestProcessorConfiguration(t *testing.T) {
 // makes sure the write does not extend past the requested processor array.
 func TestProcessorCounters(t *testing.T) {
     const (
-        readCPU  = 0x63 // DosPerfSysCall reads CPU utilization.
-        buffer   = rasterPage
-        record   = 32     // OS/2 CPUUTIL contains four 64-bit fields, in microseconds.
-        sentinel = 0xa55a // Immediately beyond the caller's output buffer.
-        elapsed  = time.Second
-        busy     = elapsed / 4 // Give only the second CPU a completed compute interval.
+        noInterrupts = 0    // Virtual CPUUTIL reports no physical interrupt handling.
+        readCPU      = 0x63 // DosPerfSysCall reads CPU utilization.
+        buffer       = rasterPage
+        record       = 32     // OS/2 CPUUTIL contains four 64-bit fields, in microseconds.
+        sentinel     = 0xa55a // Immediately beyond the caller's output buffer.
+        elapsed      = time.Second
+        busy         = elapsed / 4 // Give only the second CPU a completed compute interval.
     )
 
     m := newCallbackMachine(t, []byte{nearReturn})
@@ -278,8 +279,17 @@ func TestProcessorCounters(t *testing.T) {
         active := le.Uint64(values[2 * cpuValueBytes:])
         interrupt := le.Uint64(values[3 * cpuValueBytes:])
 
-        if total != idle + active || interrupt != 0 || active != uint64(index) * uint64(busy.Microseconds()) {
-            t.Fatalf("CPU %d: total=%d, idle=%d, busy=%d, irq=%d", index, total, idle, active, interrupt)
+        if total != idle + active ||
+            interrupt != noInterrupts ||
+            active != uint64(index) * uint64(busy.Microseconds()) {
+            t.Fatalf(
+                "CPU %d: total=%d, idle=%d, busy=%d, irq=%d",
+                index,
+                total,
+                idle,
+                active,
+                interrupt,
+            )
         }
     }
 

@@ -84,7 +84,6 @@ const finalInstruction = 1
 func (lane *workerCPU) compute() {
     const (
         maxBurst  = 1_000_000 // Poll the shared wall deadline between long filters.
-        untilTrap = 0         // Unicorn stops at the next trap or instruction bound.
         countOnly = 0         // Bound execution by instructions without a timeout thread.
     )
 

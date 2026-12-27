@@ -22,6 +22,13 @@ const
     ProgressMsg = wm_User + 1;
     FinishMsg = wm_User + 2;
 
+    TitleRows = 2;
+    FooterRows = 1;
+    MarginDivisor = 10; { Inset each side by a tenth of the client width. }
+    BarDivisor = 2; { Each progress bar occupies half a row. }
+    NullTerminated = -1; { WinDrawText reads the trailing null. }
+    NoFillColor = 0; { Unused without dt_EraseRect. }
+
 type
     PJob = ^TJob;
     TJob = record
@@ -157,20 +164,21 @@ begin
     else
         Title := 'Computing. Click to test input';
 
-    Row := R.yTop div (JobCount + 3);
-    Margin := R.xRight div 10;
+    Row := R.yTop div (TitleRows + JobCount + FooterRows);
+    Margin := R.xRight div MarginDivisor;
     Line := R;
-    Line.yBottom := R.yTop - Row * 2;
-    WinDrawText(PS, -1, Title, Line, clr_White, 0, dt_Center or dt_VCenter);
+    Line.yBottom := R.yTop - Row * TitleRows;
+    WinDrawText(PS, NullTerminated, Title, Line, clr_White, NoFillColor,
+        dt_Center or dt_VCenter);
 
     for Index := 1 to JobCount do
     begin
         Bar.xLeft := Margin;
         Bar.xRight := R.xRight - Margin;
-        Bar.yTop := R.yTop - (Index + 1) * Row;
-        Bar.yBottom := Bar.yTop - Row div 2;
+        Bar.yTop := R.yTop - (TitleRows + Index - 1) * Row;
+        Bar.yBottom := Bar.yTop - Row div BarDivisor;
         WinFillRect(PS, Bar, clr_Blue);
-        Bar.xRight := Margin + (R.xRight - 2 * Margin) * Blocks[Index] div BlockCount;
+        Bar.xRight := Bar.xLeft + (Bar.xRight - Bar.xLeft) * Blocks[Index] div BlockCount;
         WinFillRect(PS, Bar, clr_Cyan);
     end;
 end;

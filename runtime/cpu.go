@@ -63,6 +63,7 @@ const (
 // or callback. Unicorn returns with EIP just beyond that byte.
 const (
     breakpointBytes = 1
+    untilTrap       = 0    // Run until a trap, a fault or the instruction bound in uc_emu_start.
     nearReturn      = 0xc3 // RET resumes a 32-bit caller.
 )
 

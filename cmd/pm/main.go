@@ -472,8 +472,10 @@ func start(o options) (int, error) {
     }
 
     if o.processors != nil {
+        const invalidConfiguration = 1 // Report a launcher error before the guest starts.
+
         if err := m.SetProcessors(*o.processors); err != nil {
-            return 1, err
+            return invalidConfiguration, err
         }
     }
 

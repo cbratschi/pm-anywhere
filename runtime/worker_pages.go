@@ -112,8 +112,8 @@ func (lane *workerCPU) mapPage(base int) bool {
     return true
 }
 
-// stillCurrent validates every page before publishing any output. An earlier
-// thread may have changed data that this one read without writing it.
+// stillCurrent validates every writable page, including pages this worker
+// only read. Read-only mappings cannot change while the process CPU is parked.
 func (lane *workerCPU) stillCurrent() bool {
     for _, saved := range lane.pages[:lane.used] {
         if !saved.writable {

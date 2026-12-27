@@ -864,7 +864,7 @@ func (m *Machine) execute() bool {
             size, probe = m.turnSize(count)
         }
 
-        rc := emuStart(m.handle, uint64(pc), 0, timeout, size)
+        rc := emuStart(m.handle, uint64(pc), untilTrap, timeout, size)
         ran = true
         pc = m.reg(ip)
         addr := pc - breakpointBytes

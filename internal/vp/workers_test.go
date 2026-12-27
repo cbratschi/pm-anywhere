@@ -29,6 +29,8 @@ const (
 func compileWorkers(t testing.TB, pack []byte, name string) []byte {
     t.Helper()
 
+    const compiled = 0 // Virtual Pascal returned a successful compilation.
+
     src, err := os.ReadFile("../../examples/pascal/" + name + ".PAS")
     if err != nil {
         t.Fatal(err)
@@ -36,7 +38,7 @@ func compileWorkers(t testing.TB, pack []byte, name string) []byte {
 
     result, err := Compile(pack, string(src))
 
-    if err != nil || result.Code != 0 || len(result.EXE) == 0 {
+    if err != nil || result.Code != compiled || len(result.EXE) == 0 {
         t.Fatal(err, result.Output)
     }
 
@@ -84,6 +86,8 @@ func runJobs(
 ) pm.ParallelStats {
     t.Helper()
 
+    const completed = 0 // The guest rejects missing processors and failed semaphore calls.
+
     m, err := pm.New("THREADS.EXE", exe, "")
     if err != nil {
         t.Fatal(err)
@@ -98,7 +102,7 @@ func runJobs(
         t.Fatal(err)
     }
 
-    if output := m.Console(); m.ExitCode != 0 || output != expected {
+    if output := m.Console(); m.ExitCode != completed || output != expected {
         t.Fatalf("exit %d\nwant %q\ngot %q", m.ExitCode, expected, output)
     }
 
