@@ -15,6 +15,7 @@ type ClientView struct {
     scroll             *ClientView     // Frame control drawn separately from the guest's GPI fills.
     grip               image.Rectangle // Logical strip available for the frame slider's ridges.
     Dialog             bool
+    Focus              int  // Focused control HWND for keyboard traversal, or zero outside a dialog.
     TextInput          bool // The guest created a caret in this client.
     Marks, StatusMarks []Mark
     paths              []controlPath // Vector outlines interleaved with the solid fills.
@@ -23,7 +24,8 @@ type ClientView struct {
     Picture            *Drawing // Image painted by a child of a program-built dialog.
     CaretStyle         int      // OS/2 CURSOR_* flags, including frame and flash.
     Caret              *Mark
-    Fields             []FieldView // Active entry fields and choices on the visible dialog page.
+    ScrollControls     []ControlBox // Visible WC_SCROLLBAR hit areas inside a dialog.
+    Fields             []FieldView  // Active entry fields and choices on the visible dialog page.
 }
 
 // usesCanvas includes owner-drawn PM clients without a caret or dialog.
@@ -41,7 +43,9 @@ func (m *Machine) usesCanvas() bool {
         return m.manualFrame && m.statusHandle() != 0
     }
 
-    if len(m.marks[m.clientHWND]) > 1 || m.verticalControl() != 0 {
+    marks := m.marks[m.clientHWND]
+
+    if len(marks) > 1 || len(marks) == 1 && marks[0].Disk || m.verticalControl() != nullHandle {
         return true
     }
 
@@ -135,6 +139,20 @@ func (m *Machine) Canvas() *ClientView {
         }
     }
 
+    if v.Dialog && m.focus != m.clientHWND {
+        v.Focus = m.controlTarget(m.focus)
+
+        for _, item := range m.dialogStops() {
+            if item.Handle == v.Focus {
+                if !isFieldClass(item.Class) && item.Class != wcMLE {
+                    v.focusRect(item)
+                }
+
+                break
+            }
+        }
+    }
+
     return v
 }
 
@@ -173,6 +191,33 @@ func (p *Presentation) statusMarks(status int) []Mark {
     return out
 }
 
+// controlTextColor preserves a guest's explicit RGB or indexed label color.
+// Modeless palettes use blue annotations and black editable values. Ordinary
+// dialog labels retain their system text color.
+func (p *Presentation) controlTextColor(c dialogItem, run *TextRun) {
+    const sysclrWindowStaticText = -26 // SYSCLR_WINDOWSTATICTEXT
+
+    run.Color = clrBlack
+
+    if p.Disabled[c.Handle] {
+        run.Color = clrDarkGray
+
+        return
+    }
+
+    if c.Class != wcStatic || c.Style & staticKindMask != ssText {
+        return
+    }
+
+    if rgb, ok := p.presentationColor(c.Handle, ppForegroundColor, ppForegroundColorIndex); ok {
+        run.resolved = rgb + 1
+    } else if rgb, ok := p.windows.colors[sysclrWindowStaticText]; ok {
+        run.resolved = rgb + 1
+    } else if p.floating != nullHandle && p.isDescendant(c.Handle, p.floating) {
+        run.Color = clrDarkBlue
+    }
+}
+
 // drawItem paints PM standard control classes. Subclassed controls keep
 // their own GPI surfaces, including fills made outside WM_PAINT.
 func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
@@ -193,7 +238,7 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
     raw := p.titles[c.Handle]
 
     if c.Class == wcSpinButton && raw == "" {
-        raw = p.titles[p.children[pair{c.Handle, 1}]]
+        raw = p.titles[p.children[pair{c.Handle, spinEntryID}]]
     }
 
     caption := strings.ReplaceAll(raw, "~", "")
@@ -261,8 +306,14 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
 
             return
 
-        case wcScrollbar: // WC_SCROLLBAR with a guest paint procedure
-            v.Marks = offsetMarks(v.Marks, p.marks[c.Handle], x, y)
+        case wcScrollbar:
+            if child := p.dialogBar(c); child.handle != nullHandle {
+                v.ScrollControls = append(v.ScrollControls, child.bounds)
+                v.ScrollDelay = max(v.ScrollDelay, child.bar.delay)
+                v.Marks = append(v.Marks, child.childMarks(face)...)
+            } else {
+                v.Marks = offsetMarks(v.Marks, p.marks[c.Handle], x, y)
+            }
 
             return
 
@@ -292,7 +343,15 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             }
 
             if kind >= ssFgndFrame && kind <= ssBkgndFrame {
-                ink := [...]int{0, 0x808080, face}[kind - ssFgndFrame]
+                ink := [...]int{pmColor(clrBlack), pmColor(clrDarkGray), face}[kind - ssFgndFrame]
+
+                if kind == ssFgndFrame {
+                    if rgb, ok := p.presentationColor(c.Handle, ppForegroundColor, ppForegroundColorIndex); ok {
+                        ink = rgb
+                    } else if p.floating != nullHandle && p.isDescendant(c.Handle, p.floating) {
+                        ink = pmColor(clrDarkGray)
+                    }
+                }
 
                 edge(x, y, w, h, ink, ink)
 
@@ -306,6 +365,17 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             }
 
             if kind == ssText {
+                //empty static controls can be solid handles on a tracking frame
+                if rgb, ok := p.presentationColor(c.Handle, ppBackgroundColor, ppBackgroundColorIndex); ok {
+                    fill(x, y, w, h, rgb)
+                }
+
+                if p.modal != nil && p.modal.font != nil && c.ID == didSample {
+                    p.drawFontSample(v, c, raw, font, x, y)
+
+                    return
+                }
+
                 if c.Style & dtWordBreak != 0 {
                     v.wrapStatic(c, caption, font, x, y)
 
@@ -315,7 +385,13 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                 font = fitStaticFont(font, caption, w, h)
                 metrics = font.Metrics()
                 tw, th = metrics.Width(caption), metrics.Height()
-                top = y + (h - th) / 2
+                top = y
+
+                if c.Style & dtVCenter != 0 {
+                    top += (h - th) / 2
+                } else if c.Style & dtBottom != 0 {
+                    top += h - th
+                }
 
                 if c.Style & dtCenter != 0 {
                     left += (w - tw) / 2
@@ -414,18 +490,30 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
 
             fill(x, y, w, h, light)
             edge(x, y, w, h, dark, light)
-            fill(x + w - 17, y + 1, 16, h - 2, face)
-            edge(x + w - 17, y + 1, 16, h - 2, light, dark)
+
+            arrowX, arrowY := x + w - spinArrowWidth - spinRim, y + spinRim
+            arrowHeight := h - 2 * spinRim
+
+            fill(arrowX, arrowY, spinArrowWidth, arrowHeight, face)
+            edge(arrowX, arrowY, spinArrowWidth, arrowHeight, light, dark)
 
             if c.Class == wcSpinButton {
-                v.spinArrows(x + w - 17, y + 1, 16, h - 2)
+                step := spinIdle
+
+                if p.pressed == c.Handle {
+                    step = p.spinStep
+                }
+
+                v.spinArrows(arrowX, arrowY, spinArrowWidth, arrowHeight, step)
             } else {
                 for i := range 4 {
                     fill(x + w - 13 + i, y + h / 2 - 2 + i, 7 - 2 * i, 1, 0)
                 }
             }
 
-            left += 4
+            const inputInset = 4 // Text padding inside the left edge, in PM pels.
+
+            left += inputInset
     }
 
     if c.Class == wcEntryField || c.Class == wcComboBox || c.Class == wcSpinButton ||
@@ -434,7 +522,7 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
 
         switch c.Class {
             case wcComboBox, wcSpinButton:
-                limit -= 18
+                limit -= spinArrowWidth + 2 * spinRim
 
             case wcEntryField:
                 limit -= 2
@@ -461,13 +549,24 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
         return
     }
 
-    color := -1
+    if c.Class == wcSpinButton {
+        //align the clipped value within the entry, excluding the arrow button
+        space := w - spinArrowWidth - metrics.Width(caption)
 
-    if p.Disabled[c.Handle] {
-        color = 8
+        switch c.Style & spinAlignmentMask {
+            case spbsJustCenter:
+                left = x + space / 2
+
+            case spbsJustRight:
+                left = x + space - (left - x)
+        }
     }
 
-    v.Runs = append(v.Runs, TextRun{Window: c.Handle, X: left, Y: top, Text: caption, Color: color, Font: font})
+    run := TextRun{Window: c.Handle, X: left, Y: top, Text: caption, Font: font}
+
+    p.controlTextColor(c, &run)
+
+    v.Runs = append(v.Runs, run)
 
     if before, after, ok := strings.Cut(raw, "~"); c.Class != wcEntryField &&
         len(caption) > len(before) &&
@@ -481,7 +580,7 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             top + th - metrics.Descent + max(1, metrics.Underline() - metrics.UnderlineSize()),
             metrics.Width(key),
             metrics.UnderlineSize(),
-            pmColor(color),
+            run.RGB(),
         )
     }
 }
@@ -567,8 +666,18 @@ func (v *ClientView) choiceButton(x, y, side, kind, state int, disabled bool) {
 }
 
 // spinArrows separates the PM increment and decrement areas diagonally.
-func (v *ClientView) spinArrows(x, y, w, h int) {
-    if h < 8 {
+func (v *ClientView) spinArrows(x, y, w, h, step int) {
+    const (
+        minHeight   = 8 // Avoid clipping the two small triangular glyphs.
+        arrowBase   = 6 // Distance from the nearest horizontal edge, in pixels.
+        arrowTip    = 2
+        center      = 5 // Inset from the nearest vertical edge.
+        radius      = 3 // Half the width of each triangle.
+        ink         = 0x000000
+        pressedFace = 0xaaaaaa
+    )
+
+    if h < minHeight {
         return
     }
 
@@ -588,6 +697,35 @@ func (v *ClientView) spinArrows(x, y, w, h int) {
         image.Pt(right + 2, top),
         image.Pt(left + 2, bottom),
     )
-    v.polygon(0, image.Pt(x + 2, y + 6), image.Pt(x + 5, y + 2), image.Pt(x + 8, y + 6))
-    v.polygon(0, image.Pt(x + w - 8, y + h - 6), image.Pt(x + w - 5, y + h - 2), image.Pt(x + w - 2, y + h - 6))
+
+    up, down := image.Pt(x + center, y), image.Pt(x + w - center, y + h)
+
+    switch step {
+        case spinUp:
+            v.polygon(pressedFace, image.Pt(left, top), image.Pt(right, top), image.Pt(left, bottom))
+            v.fillControl(x, y, w, spinRim, scrollShadow)
+            v.fillControl(x, y, spinRim, h, scrollShadow)
+
+            up = up.Add(image.Pt(spinRim, spinRim))
+
+        case spinDown:
+            v.polygon(pressedFace, image.Pt(right, top), image.Pt(right, bottom), image.Pt(left, bottom))
+            v.fillControl(x, bottom, w, spinRim, scrollHighlight)
+            v.fillControl(x + w - spinRim, y, spinRim, h, scrollHighlight)
+
+            down = down.Add(image.Pt(spinRim, spinRim))
+    }
+
+    v.polygon(
+        ink,
+        image.Pt(up.X - radius, up.Y + arrowBase),
+        image.Pt(up.X, up.Y + arrowTip),
+        image.Pt(up.X + radius, up.Y + arrowBase),
+    )
+    v.polygon(
+        ink,
+        image.Pt(down.X - radius, down.Y - arrowBase),
+        image.Pt(down.X, down.Y - arrowTip),
+        image.Pt(down.X + radius, down.Y - arrowBase),
+    )
 }
