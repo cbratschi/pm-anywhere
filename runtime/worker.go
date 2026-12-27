@@ -246,36 +246,66 @@ func (m *Machine) killWorker(id int) int {
     return rcInvalidTID // ERROR_INVALID_THREADID
 }
 
-// waitThread joins a specific guest thread. A cooperative caller retries
-// while its target runs. Polling callers receive ERROR_THREAD_NOT_TERMINATED.
+// threadWait and threadPoll are DCWW_WAIT and DCWW_NOWAIT for DosWaitThread.
+const (
+    threadWait = 0
+    threadPoll = 1
+)
+
+// hasWorker reports whether a thread is queued, blocked or temporarily
+// suspended while the main thread handles a synchronous message from it.
+func (m *Machine) hasWorker(id int) bool {
+    if m.workerTIB != nullPointer && m.workerID == mainThreadID &&
+        m.word(m.workerTIB + tib2Offset) == id {
+        return true
+    }
+
+    for _, list := range [][]worker{m.workers, m.blocked} {
+        for _, w := range list {
+            if w.id == id {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+// waitThread joins a specific guest thread. The owner dispatches runnable
+// peers while a worker can yield and retry its import. Polls never run guest
+// code. A blocked target with no runnable peer cannot complete this turn.
 func (m *Machine) waitThread(addr, option int) int {
-    if addr == 0 || option > 1 {
+    if addr == nullPointer || (option != threadWait && option != threadPoll) {
         return rcInvalidParameter
     }
 
     id := m.word(addr)
 
-    if id < 2 || id > m.nextTID + 1 || id == m.workerID {
+    if id <= pmThreadID || id > m.nextTID + pmThreadID || id == m.workerID {
         return rcInvalidTID
     }
 
-    for _, list := range [][]worker{m.workers, m.blocked} {
-        for _, target := range list {
-            if target.id != id {
-                continue
-            }
-
-            if option != 0 || m.workerID == 0 || !m.atThreadRoot() || len(m.workers) == 0 {
-                return rcThreadNotTerminated
-            }
-
-            m.preempted = true
-
-            return wait
+    for m.hasWorker(id) {
+        if option == threadPoll || len(m.workers) == 0 {
+            return rcThreadNotTerminated
         }
+
+        if m.workerID == mainThreadID {
+            m.runWaitingWorker()
+
+            continue
+        }
+
+        if !m.atThreadRoot() {
+            return rcThreadNotTerminated
+        }
+
+        m.preempted = true
+
+        return wait
     }
 
-    return 0
+    return rcOK
 }
 
 // releaseWorker cancels pending reads and frees a thread's saved registers
@@ -481,10 +511,10 @@ func (m *Machine) waitingForMessage() bool {
     return false
 }
 
-// runEventWorker lets an owner waiting inside WinSendMsg dispatch the thread
-// that can signal its event. The interrupted sender's CPU and guest stack must
-// survive the nested dispatch. Only the receiving PM thread can enter here.
-func (m *Machine) runEventWorker() {
+// runWaitingWorker runs a peer while the owner waits for a post or a thread
+// exit. During WinSendMsg the interrupted sender's CPU and guest stack must
+// survive this nested dispatch. Only the receiving PM thread can enter here.
+func (m *Machine) runWaitingWorker() {
     if m.workerTIB == nullPointer {
         m.runWorker()
 

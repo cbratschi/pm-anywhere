@@ -105,7 +105,7 @@ func (m *Machine) dosWaitEventSem(p params) int {
 
         //a worker can yield before the thread posting the event runs
         for len(m.workers) > 0 && time.Now().Before(until) {
-            m.runEventWorker()
+            m.runWaitingWorker()
 
             count = m.events[p[0]]
 

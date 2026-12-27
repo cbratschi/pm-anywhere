@@ -152,16 +152,9 @@ func (m *Machine) verifyThread(pid, tid int) int {
         return rcInvalidPID
     }
 
-    if tid == 1 || tid != 0 && tid == target.workerID {
-        return 0
-    }
-
-    for _, list := range [][]worker{target.workers, target.blocked} {
-        for _, w := range list {
-            if w.id == tid {
-                return 0
-            }
-        }
+    if tid == pmThreadID ||
+        tid != mainThreadID && (tid == target.workerID || target.hasWorker(tid)) {
+        return rcOK
     }
 
     return rcInvalidTID
