@@ -108,3 +108,75 @@ func TestDialogTextAndWindowBits(t *testing.T) {
         t.Fatal("missing item modified the output buffer")
     }
 }
+
+// TestDynamicImportAudit checks static reuse, late binding and repeated
+// observation. The library key, ordinal and expected message are guest fixtures.
+func TestDynamicImportAudit(t *testing.T) {
+    const (
+        lookup      = "DOSCALLS.321" // DosQueryProcAddr.
+        send        = "PMWIN.920"    // WinSendMsg.
+        sendOrdinal = 920
+        userMessage = 0x1001 // Private message with no registered recipient.
+        output      = rasterPage
+        messageKey  = "WinSendMsg 0x1001"
+        lookupKey   = "DosQueryProcAddr PMWIN.920 rc=0"
+    )
+
+    for _, reuse := range []bool{false, true} {
+        m := newAPIMachine(t)
+        m.Image.Imports = []string{lookup}
+
+        if reuse {
+            m.Image.Imports = append(m.Image.Imports, send)
+        }
+
+        m.bindImports(m.Image.Imports)
+
+        first := m.ObserveImports()
+        query := params{pmwinModule, sendOrdinal, nullPointer, output}
+
+        if code := m.imports[0].invoke(m, query); code != rcOK {
+            t.Fatalf("query failed with %d", code)
+        }
+
+        addr := m.word(output)
+        slot := m.importAt(addr)
+
+        if slot == nil || slot.name != "WinSendMsg" {
+            t.Fatalf("unexpected procedure at %#x", addr)
+        }
+
+        slot.invoke(m, params{nullHandle, userMessage})
+
+        if first.Messages[messageKey] != 1 ||
+            first.Lookups[lookupKey] != 1 ||
+            len(first.Imports) != len(m.Image.Imports) {
+            t.Fatalf("missing lookup or message: %+v", first)
+        }
+
+        if reuse {
+            if len(first.Dynamic) != 0 || first.Imports[1].Calls != 1 {
+                t.Fatal("duplicated a static import")
+            }
+        } else if len(first.Dynamic) != 1 ||
+            first.Dynamic[0].Key != send ||
+            first.Dynamic[0].Calls != 1 {
+            t.Fatal("lost dynamic import")
+        }
+
+        next := m.ObserveImports()
+
+        if code := m.imports[0].invoke(m, query); code != rcOK || m.word(output) != addr {
+            t.Fatal("the same procedure changed guest address")
+        }
+
+        m.importAt(addr).invoke(m, params{nullHandle, userMessage})
+
+        if next.Messages[messageKey] != 1 ||
+            first.Messages[messageKey] != 1 ||
+            next.Imports[0].Calls != 1 ||
+            first.Imports[0].Calls != 1 {
+            t.Fatal("observation leaked across runs")
+        }
+    }
+}
