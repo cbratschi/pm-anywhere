@@ -267,7 +267,20 @@ func loadToolkit(dir, ext string) error {
             return fmt.Errorf("locate Tk scripts: %w", err)
         }
 
-        _, err = evalWords("load", filepath.Join(dir, "libtcl9tk9.0" + ext), "Tk")
+        //Tk can create a child interpreter during package discovery. It does
+        //not inherit the primary interpreter's tcl_library variable.
+        const loadBundledTk = `library {
+    set saved [array get ::env TCL_LIBRARY]
+    try {
+        set ::env(TCL_LIBRARY) $::tcl_library
+        load $library Tk
+    } finally {
+        unset -nocomplain ::env(TCL_LIBRARY)
+        array set ::env $saved
+    }
+}`
+
+        _, err = evalWords("apply", loadBundledTk, filepath.Join(dir, "libtcl9tk9.0" + ext))
     }
 
     if err != nil {
