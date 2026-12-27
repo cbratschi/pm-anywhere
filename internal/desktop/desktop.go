@@ -399,6 +399,21 @@ func (w *window) updateIcon() {
     call(".caption.icon", "configure", "-image", "smallIcon")
 }
 
+// bindGuest directs file requests and presentation preferences to the
+// document receiving input, without recreating its controls.
+func (w *window) bindGuest() {
+    w.guest.SystemLanguage = w.Language
+    w.guest.StandardDialogs = w.Theme != "native"
+
+    if w.guest.StandardDialogs {
+        w.guest.Choose, w.guest.ChooseSave = nil, nil
+    } else {
+        w.guest.Choose, w.guest.ChooseSave = w.choose, w.chooseSave
+    }
+
+    w.guest.SetControlTheme(w.Theme)
+}
+
 // controls selects system captions and rebuilds the guest's menu and toolbar.
 func (w *window) controls() {
     w.frameID = w.guest.FrameHandle()
@@ -410,16 +425,7 @@ func (w *window) controls() {
     w.vectorText = call("set", "::pmOutlines") == "1"
     w.buttons = slices.Clone(w.guest.Buttons)
 
-    w.guest.SystemLanguage = w.Language
-    w.guest.StandardDialogs = w.Theme != "native"
-
-    if w.guest.StandardDialogs {
-        w.guest.Choose, w.guest.ChooseSave = nil, nil
-    } else {
-        w.guest.Choose, w.guest.ChooseSave = w.choose, w.chooseSave
-    }
-
-    w.guest.SetControlTheme(w.Theme)
+    w.bindGuest()
 
     content := w.guest.Canvas()
     w.fixed = content != nil && content.Dialog
@@ -481,9 +487,7 @@ func (w *window) controls() {
     }
 
     if w.guest.HasPreviousFrame() && !w.guest.Modal() {
-        for i, item := range w.guest.Frames() {
-            call("frameEntry", num(item.Handle), num(i + 1), item.Title)
-        }
+        w.frameMenu(w.guest.Frames())
     }
 
     call("finishControls")

@@ -337,6 +337,7 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel} {
     set ::language $lang
     . configure -menu {}
     destroy .system .menubar .toolSystem
+    unset -nocomplain ::frameListStart ::activeFrame
     foreach w [concat [winfo children .tools] [winfo children .bar]] { destroy $w }
     array unset ::item
     array unset ::itemState
@@ -583,6 +584,13 @@ proc centerFrame {} {
         scan $::ownerBounds($::ownerLevel) "%dx%d%d%d" ow oh ox oy
         set x [expr {$ox+($ow-$w)/2}]
         set y [expr {$oy+($oh-$h)/2}]
+    } elseif {[info exists ::documentAnchor]} {
+        # Keep the previous document's caption reachable when opening a peer.
+        scan $::documentAnchor "%dx%d%d%d" ow oh ox oy
+        unset ::documentAnchor
+        set step [expr {max([winfo reqheight .caption],[font metrics TkDefaultFont -linespace])}]
+        set x [expr {$ox+$step+$w <= $left+$width ? $ox+$step : $ox-$step}]
+        set y [expr {$oy+$step+$h <= $top+$height ? $oy+$step : $oy-$step}]
     }
     set x [expr {max($left,min($x,$left+$width-$w))}]
     set y [expr {max($top,min($y,$top+$height-$h))}]

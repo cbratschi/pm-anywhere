@@ -8,14 +8,15 @@ import (
     pm "pmanywhere/runtime"
 )
 
-// nativeSession owns the interpreter and the active PM frame of one process.
-// A modal dialog may temporarily replace the interpreter of the main frame.
+// nativeSession keeps one guest process and its open document windows together.
+// Only the active document receives guest events, including modal dialog input.
 type nativeSession struct {
-    window       *window
-    interp       uintptr
-    owned        bool // The initial interpreter and machine belong to Run's caller.
-    disconnect   func()
-    pendingTheme string // Apply a group change after a running CPU slice yields.
+    documentWindow
+    others       []documentWindow // Other live frames in this same PM process.
+    listed       []pm.FrameInfo   // Last document captions and handles shown in the menus.
+    cursor       int              // Next document queue to check for input.
+    owned        bool             // Run's caller retains the initial machine.
+    pendingTheme string           // Apply a group change after a running CPU slice yields.
 }
 
 // sessionGroup multiplexes independent guests on the startup OS thread.
@@ -38,30 +39,11 @@ func showApplication() {
 // open displays the first frame in the current Tcl interpreter. An owned
 // session also transfers responsibility for its machine and interpreter.
 func (g *sessionGroup) open(m *pm.Machine, opts Options, owned bool) {
-    w := &window{Options: opts, guest: m}
-    s := &nativeSession{
-        window: w,
-        interp: activeInterpreter(),
-        owned:  owned,
-    }
+    s := &nativeSession{owned: owned}
 
     g.sessions = append(g.sessions, s)
 
-    defer s.remember()
-
-    w.updateScale()
-
-    call("buildWindow")
-    w.controls()
-    w.refresh()
-
-    if w.dialogHost() == nil {
-        showApplication()
-    }
-
-    if m.InBrowser() {
-        s.disconnect = installMouseNavigation()
-    }
+    s.openDocument(m, opts, owned, "")
 }
 
 // remember tracks interpreter changes made by modal dialog transitions.
@@ -69,26 +51,19 @@ func (s *nativeSession) remember() {
     s.interp = activeInterpreter()
 }
 
-// close unwinds the active dialogs before releasing the original frame.
-// The initial Tcl interpreter remains available for the next Run or VP2.
+// close releases all document windows before closing a guest owned by this group.
 func (s *nativeSession) close() {
-    selectInterpreter(s.interp)
-
-    w := s.window
-    m := w.guest
-
-    if s.disconnect != nil {
-        s.disconnect()
-    }
+    m := s.window.guest
 
     m.Choose, m.ChooseSave = nil, nil
 
-    w.closeOwners(0)
-    w.surface.layer.close()
-    call("wm", "withdraw", ".")
+    s.closeDocument()
+
+    for _, other := range s.others {
+        other.closeDocument()
+    }
 
     if s.owned {
-        deleteInterpreter(activeInterpreter())
         m.Close()
     }
 }
@@ -103,13 +78,13 @@ func (g *sessionGroup) closeAll(original uintptr) {
     }
 }
 
-// next returns a queued event with its interpreter selected. The single
-// session path keeps the blocking Tcl wait. With multiple windows, process a
-// native event only after checking every queue, without polling a timer.
+// next returns a queued event with its interpreter selected. A single
+// session with one document can block in Tcl. With multiple windows, wait
+// for a native event only after checking every queue, without polling a timer.
 func (g *sessionGroup) next() (int, []string) {
     count := len(g.sessions)
 
-    if count == 1 {
+    if count == 1 && len(g.sessions[0].others) == 0 {
         selectInterpreter(g.sessions[0].interp)
 
         return 0, strings.Fields(call("nextEvent"))
@@ -120,9 +95,7 @@ func (g *sessionGroup) next() (int, []string) {
             index := g.cursor % count
             g.cursor = index + 1
 
-            selectInterpreter(g.sessions[index].interp)
-
-            if event := call("nextEvent", "0"); event != "" {
+            if event := g.sessions[index].nextDocumentEvent(); event != "" {
                 return index, strings.Fields(event)
             }
         }
@@ -131,8 +104,8 @@ func (g *sessionGroup) next() (int, []string) {
     }
 }
 
-// step dispatches one event to its own process and refreshes only its active
-// window. A close request may finish this session while others keep running.
+// step dispatches one event to its own process. Host preferences apply to
+// all documents. A close request may leave another document running.
 func (s *nativeSession) step(event []string, id int) (*pm.SessionStart, bool, error) {
     defer s.remember()
 
@@ -209,15 +182,24 @@ func (s *nativeSession) step(event []string, id int) (*pm.SessionStart, bool, er
     }
 
     if m.ExitCode < 0 {
+        setting := event[0]
+
         if s.pendingTheme != "" && !m.Busy() {
             if err := w.selectTheme([]string{"theme", s.pendingTheme}); err != nil {
                 return nil, false, err
             }
 
             s.pendingTheme = ""
+            setting = "theme"
         }
 
-        w.refresh()
+        if err := s.shareDocumentOptions(setting); err != nil {
+            return nil, false, err
+        }
+
+        if err := s.refreshDocument(); err != nil {
+            return nil, false, err
+        }
     }
 
     return request, m.ExitCode >= 0, nil

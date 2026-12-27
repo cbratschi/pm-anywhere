@@ -452,13 +452,22 @@ proc hidePopup {} {
     if {[focus] eq ".pmPopup"} {focus .tools.address}
 }
 
-# Standard PM frames share one host surface and remain selectable by handle.
+# Replace only the document list. The other system commands stay in place.
+proc clearFrameEntries {} {
+    if {[info exists ::frameListStart]} {
+        .system delete $::frameListStart end
+        unset ::frameListStart ::activeFrame
+    }
+}
+
+# Keep the system menu linked to the real PM handles, even for sibling windows.
 proc frameEntry {handle index title} {
     if {$index == 1} {
         set ::activeFrame $handle
-        .system insert end separator
+        set ::frameListStart [expr {[.system index end]+1}]
+        .system add separator
     }
-    .system insert end radiobutton -label "$index   $title" -variable ::activeFrame \
+    .system add radiobutton -label "$index   $title" -variable ::activeFrame \
         -value $handle -command [list post activateFrame $handle]
 }
 
