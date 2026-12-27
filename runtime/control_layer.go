@@ -30,11 +30,12 @@ func (v *ClientView) polygon(rgb int, points ...image.Point) {
 // the inexpensive rectangle path for clients without curves or slanted edges.
 // The allocation limit also applies to unusually large guest templates.
 func (v *ClientView) ControlLayer(dpi int) *image.RGBA {
-    if len(v.paths) == 0 || dpi < 96 || dpi > 384 {
+    if len(v.paths) == 0 || dpi < logicalDPI || dpi > maxControlDPI {
         return nil
     }
 
-    w, h := (v.Width * dpi + 48) / 96, (v.Height * dpi + 48) / 96
+    w := (v.Width * dpi + logicalDPI / 2) / logicalDPI
+    h := (v.Height * dpi + logicalDPI / 2) / logicalDPI
 
     if w < 1 || h < 1 || w > maxSurfaceAxis || h > maxSurfaceAxis || w * h > maxControlPixels {
         return nil
@@ -52,9 +53,7 @@ func (v *ClientView) ControlLayer(dpi int) *image.RGBA {
 // arrows sharp without allocating a full image of a scrolling document.
 // A client without a scrollbar or outside the surface limits returns nil.
 func (v *ClientView) ScrollLayer(dpi int) *image.RGBA {
-    const logicalDPI = 96 // Logical PM pixels per inch.
-
-    if v.scroll == nil || dpi < logicalDPI || dpi > 4 * logicalDPI ||
+    if v.scroll == nil || dpi < logicalDPI || dpi > maxControlDPI ||
         v.Width > maxSurfaceAxis || v.Height > maxSurfaceAxis {
         return nil
     }
@@ -80,7 +79,7 @@ func (v *ClientView) ScrollLayer(dpi int) *image.RGBA {
 func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
     paths := v.paths
     px := func(n int) int {
-        return int(math.Round(float64(n) * float64(dpi) / 96))
+        return int(math.Round(float64(n) * float64(dpi) / logicalDPI))
     }
 
     for i, mark := range v.Marks {
@@ -90,9 +89,71 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
             paths = paths[1:]
         }
 
+        if mark.arrow != noArrow {
+            path := controlPath{rgb: mark.RGB, points: mark.Triangle()}
+
+            path.paint(dst, dpi)
+
+            continue
+        }
+
+        if mark.Disk {
+            path := controlPath{
+                rgb:    mark.RGB,
+                points: []image.Point{image.Pt(mark.X, mark.Y), image.Pt(mark.X + mark.W, mark.Y + mark.H)},
+                arc:    filledDisk,
+            }
+
+            path.paint(dst, dpi)
+
+            continue
+        }
+
+        const hairline = 1 // A one-pel PM rule has uniform weight at every origin.
+
         bounds := image.Rect(px(mark.X), px(mark.Y), px(mark.X + mark.W), px(mark.Y + mark.H))
 
-        draw.Draw(dst, bounds, image.NewUniform(rasterColor(mark.RGB)), image.Point{}, draw.Src)
+        if mark.W == hairline {
+            bounds.Max.X = bounds.Min.X + px(hairline)
+        }
+
+        if mark.H == hairline {
+            bounds.Max.Y = bounds.Min.Y + px(hairline)
+        }
+
+        ink := image.NewUniform(rasterColor(mark.RGB))
+
+        if mark.Dotted {
+            //keep the PM dash and gap the same width at fractional scales
+            dot := px(hairline)
+            clipped := bounds.Intersect(dst.Bounds())
+            horizontal := mark.W >= mark.H
+            start, end := clipped.Min.X, clipped.Max.X
+            origin := bounds.Min.X
+
+            if !horizontal {
+                start, end = clipped.Min.Y, clipped.Max.Y
+                origin = bounds.Min.Y
+            }
+
+            period := 2 * dot
+
+            for at := start - (start - origin) % period; at < end; at += period {
+                part := clipped
+
+                if horizontal {
+                    part.Min.X, part.Max.X = at, min(at + dot, end)
+                } else {
+                    part.Min.Y, part.Max.Y = at, min(at + dot, end)
+                }
+
+                draw.Draw(dst, part, ink, image.Point{}, draw.Src)
+            }
+
+            continue
+        }
+
+        draw.Draw(dst, bounds, ink, image.Point{}, draw.Src)
     }
 
     for _, path := range paths {
@@ -160,7 +221,7 @@ func (v *ClientView) ControlMarks() []Mark {
 
 // bounds includes the partially covered edge pixels of a scaled outline.
 func (path controlPath) bounds(dpi int) image.Rectangle {
-    scale := float64(dpi) / 96
+    scale := float64(dpi) / logicalDPI
 
     var bounds image.Rectangle
 
@@ -203,6 +264,9 @@ func (path controlPath) paint(dst *image.RGBA, dpi int) {
     pen.Draw(dst, bounds, image.NewUniform(rasterColor(path.rgb)), image.Point{})
 }
 
+// filledDisk selects the complete circular fill in a rounded control path.
+const filledDisk = 3
+
 // radio draws a recessed circular rim and an optional selection dot.
 func (v *ClientView) radio(x, y, side, ink int, selected bool) {
     center := image.Pt(x + side / 2, y + side / 2)
@@ -218,7 +282,7 @@ func (v *ClientView) radio(x, y, side, ink int, selected bool) {
             before: len(v.Marks),
             rgb:    ink,
             points: []image.Point{center.Sub(image.Pt(3, 3)), center.Add(image.Pt(3, 3))},
-            arc:    3,
+            arc:    filledDisk,
         })
     }
 }
@@ -253,7 +317,7 @@ func (path controlPath) roundButton(pen *vector.Rasterizer, scale float32, origi
         }
     }
 
-    if path.arc == 3 {
+    if path.arc == filledDisk {
         return
     }
 

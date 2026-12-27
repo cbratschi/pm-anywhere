@@ -5,11 +5,15 @@ import (
     "slices"
 )
 
-// Mark is a GPI fill or axis-aligned line in top-left logical pixels. A
-// dotted line uses every second pixel. RGB is independent of host palettes.
+// Mark is a retained GPI primitive in top-left logical pixels. Dotted lines
+// use every second pixel. Disk fills the circle inside its inclusive PM bounds.
+// Scrollbar arrows retain three vertices via Triangle until device scaling.
+// RGB is independent of host palettes.
 type Mark struct {
     X, Y, W, H, RGB int
     Dotted          bool
+    Disk            bool
+    arrow           scrollDirection
 }
 
 // pmPalette holds the default GPI colors in CLR index order.
@@ -119,7 +123,8 @@ func (p *Presentation) mark(h, x1, y1, x2, y2, ink int, dotted bool) {
 
     // Subclassed controls often paint incremental updates with WinGetPS.
     // Drop fully covered rectangles to keep repeated changes bounded.
-    if len(p.dialogItems) > 0 && !dotted {
+    //a status strip also repaints individual cells without WM_PAINT
+    if !dotted && (len(p.dialogItems) > 0 || h != nullHandle && h == p.children[pair{p.frameHWND, statusID}]) {
         area := image.Rect(x1, y1, x2, y2)
 
         p.dropCoveredMarks(h, area)
@@ -149,7 +154,14 @@ func (p *Presentation) mark(h, x1, y1, x2, y2, ink int, dotted bool) {
         return
     }
 
-    p.marks[h] = append(p.marks[h], Mark{x1, size[1] - y2, x2 - x1, y2 - y1, rgb, dotted})
+    p.marks[h] = append(p.marks[h], Mark{
+        X:      x1,
+        Y:      size[1] - y2,
+        W:      x2 - x1,
+        H:      y2 - y1,
+        RGB:    rgb,
+        Dotted: dotted,
+    })
 
     p.markCount++
     p.paintSerial++
@@ -164,6 +176,15 @@ func (p *Presentation) markColor(h, x, y int) int {
         r := p.marks[h][i]
 
         if x >= r.X && y >= r.Y && x < r.X + r.W && y < r.Y + r.H {
+            if r.Disk {
+                radius := r.W / 2
+                dx, dy := x - r.X - radius, y - r.Y - radius
+
+                if dx * dx + dy * dy > radius * (radius + 1) {
+                    continue
+                }
+            }
+
             return r.RGB
         }
     }
@@ -253,39 +274,58 @@ func (m *Machine) toggleOutline(h int, bounds image.Rectangle, dx, dy int) {
     m.dragBorder = append(m.dragBorder[:0], outline...)
 }
 
+// WinDrawBorder uses the low DB_ROP bits for the raster operation and
+// independent DB_RAISED and DB_DEPRESSED flags for the two PM edge colors.
+const (
+    dbDestInvert = 0x0002
+    dbROP        = 0x0007
+    dbRaised     = 0x0400
+    dbDepressed  = 0x0800
+)
+
 // drawBorder draws the four inner strips requested by WinDrawBorder.
 // A captured inversion remains separate so repainting selected rows cannot erase it.
 func (m *Machine) drawBorder(p params) {
-    h, at := p[0], p[1]
+    h, at, flags := p[0], p[1], p[6]
 
-    if at == 0 {
+    if at == nullPointer {
         return
     }
 
-    l, b := int(int32(m.word(at))), int(int32(m.word(at + 4)))
-    r, t := int(int32(m.word(at + 8))), int(int32(m.word(at + 12)))
-    dx, dy := min(p[2], r - l), min(p[3], t - b)
+    rect := m.gpiRect(at)
+    l, b := rect.Min.X, rect.Min.Y
+    r, t := rect.Max.X, rect.Max.Y
+    dx, dy := min(p[2], rect.Dx()), min(p[3], rect.Dy())
 
-    if dx < 1 || dy < 1 {
+    if dx <= 0 || dy <= 0 {
         return
     }
 
-    rgb := pmColor(int(int32(p[4])))
+    ink := pmColor(int(int32(p[4])))
+    upper, lower := ink, ink
 
-    if p[6] & 7 == 2 {
-        if h != 0 && h == m.dragTarget {
-            m.toggleOutline(h, image.Rect(l, b, r, t), dx, dy)
+    switch {
+        case flags & dbROP == dbDestInvert:
+            if h != nullHandle && h == m.dragTarget {
+                m.toggleOutline(h, rect, dx, dy)
 
-            return
-        }
+                return
+            }
 
-        rgb = m.markColor(h, l, b) ^ 0xffffff
+            upper = m.markColor(h, l, b) ^ rgbMask
+            lower = upper
+
+        case flags & dbDepressed != 0:
+            upper, lower = scrollShadow, scrollHighlight
+
+        case flags & dbRaised != 0:
+            upper, lower = scrollHighlight, scrollShadow
     }
 
-    m.rectMark(h, l, b, r, b + dy, rgb)
-    m.rectMark(h, l, t - dy, r, t, rgb)
-    m.rectMark(h, l, b + dy, l + dx, t - dy, rgb)
-    m.rectMark(h, r - dx, b + dy, r, t - dy, rgb)
+    m.rectMark(h, l, b, r, b + dy, lower)
+    m.rectMark(h, l, t - dy, r, t, upper)
+    m.rectMark(h, l, b + dy, l + dx, t - dy, upper)
+    m.rectMark(h, r - dx, b + dy, r, t - dy, lower)
 }
 
 // vector advances the current point and records or draws line segments.

@@ -58,7 +58,10 @@ type BrowserView struct {
     Address                       string
     Caption, Field, Entry         ControlBox // PMApp label and editable address control.
     Status                        []string
-    TreeWidth, TreeTop            int // Left frame-control width and tree input origin.
+    TreeWidth, TreeTop            int        // Left frame-control width and tree input origin.
+    Scroll                        ControlBox // Live WC_SCROLLBAR in top-left client coordinates.
+    ScrollDelay                   int        // Repeat interval in milliseconds while pressed.
+    ScrollMarks                   []Mark     // Above the owner-drawn text and icons.
     Marks, ToolMarks, StatusMarks []Mark
     Outline                       []Mark // Clipped destination inversion above the repainted file list.
     StatusText, ToolText          []TextRun
@@ -110,6 +113,10 @@ func (m *Machine) Browser() *BrowserView {
     }
 
     view.Popup = m.popupView()
+    scroll := m.fileBar()
+    view.Scroll = scroll.bounds
+    view.ScrollDelay = scroll.bar.delay
+    view.ScrollMarks = scroll.childMarks(m.controlFace())
 
     if h := m.treeTip(); h != 0 && view.Popup == nil && m.Context == nil {
         view.Tip = m.popupLayer(h)
@@ -279,6 +286,22 @@ func (m *Machine) Browser() *BrowserView {
     view.Icons = append(view.Icons, treeIcons...)
 
     return view
+}
+
+// fileBar maps File Browser's document scrollbar to the visible pane. Text
+// viewers scroll vertically. A directory in column view scrolls horizontally.
+func (p *Presentation) fileBar() scrollTarget {
+    _, body := p.browserWindows()
+    pos, size := p.origins[body], p.sizes[body]
+    left := p.origins[p.clientHWND][0] + pos[0]
+    top := p.sizes[p.clientHWND][1] - pos[1] - size[1]
+    vertical := p.childBar(body, fileVScrollID, wmVScroll, left, top)
+
+    if vertical.handle != nullHandle {
+        return vertical
+    }
+
+    return p.childBar(body, fileHScrollID, wmHScroll, left, top)
 }
 
 // IconRun records one GPI copy in client coordinates. Source is the
@@ -582,34 +605,30 @@ func (m *Machine) Scroll(down, page bool) error {
             code = scrollLineDown
     }
 
-    if !m.InBrowser() {
-        if !m.ScrollableDialog() && m.children[pair{m.frameHWND, fidVertScroll}] == 0 {
-            return nil
+    if m.InBrowser() {
+        bar := m.fileBar()
+
+        if bar.handle != nullHandle {
+            m.post(event{bar.owner, bar.message, bar.id, code << wordBits})
+
+            return m.Run()
         }
 
+        return nil
+    }
+
+    if m.ScrollableDialog() || m.children[pair{m.frameHWND, fidVertScroll}] != nullHandle {
         m.post(event{m.clientHWND, wmVScroll, fidVertScroll, code << wordBits})
 
         return m.Run()
     }
 
-    _, body := m.browserWindows()
+    for _, item := range m.dialogItems {
+        if bar := m.dialogBar(item); bar.handle != nullHandle && !m.Disabled[bar.handle] {
+            m.post(event{bar.owner, bar.message, bar.id, code << wordBits})
 
-    for _, id := range []int{fileVScrollID, fileHScrollID} {
-        h := m.children[pair{body, id}]
-
-        if _, ok := m.scrollbars[h]; !ok || m.destroying[h] {
-            continue
+            return m.Run()
         }
-
-        msg := wmVScroll
-
-        if id == fileHScrollID {
-            msg = wmHScroll
-        }
-
-        m.post(event{body, msg, id, code << wordBits})
-
-        return m.Run()
     }
 
     return nil

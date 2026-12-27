@@ -159,8 +159,63 @@ func (m *Machine) gpiPartialArc(p params) int {
     return m.finishArc(h, points, ok, drawOutline, false)
 }
 
-// gpiFullArc draws a complete ellipse centered on the current position without moving
-// it.
+// retainDisk keeps the inclusive bounds of a solid circular GPI order for
+// host-resolution drawing. Transforms, clipping, paths and bitmap targets
+// still require the general contour pipeline.
+func (m *Machine) retainDisk(h, mode int, radius float64) bool {
+    const (
+        defaultLine = 0 // LINETYPE_DEFAULT
+        solidLine   = 7 // LINETYPE_SOLID
+        hairline    = 1 // One logical pel around the filled area.
+    )
+
+    if mode != drawOutlineFill || h != m.clientHWND || m.workerFrame ||
+        !m.simpleRaster(h) || m.values[pair{h, psBitmap}] != nullHandle ||
+        m.values[pair{h, psLineWidthGeom}] > hairline {
+        return false
+    }
+
+    s := m.space(h)
+    pattern := m.values[pair{h, psLineType}]
+    ink := m.primitiveInk(h, areaPrimitive)
+
+    if pattern != defaultLine && pattern != solidLine ||
+        s.attrs[areaPrimitive - 1].fields[areaSetField][0] != nullHandle ||
+        ink != m.primitiveInk(h, linePrimitive) ||
+        s.arc[0] != s.arc[1] || s.arc[2] != 0 || s.arc[3] != 0 || radius <= 0 {
+        return false
+    }
+
+    extent := math.Abs(float64(s.arc[0])) * radius
+    r := int(extent)
+    center, size := m.positions[h], m.sizes[h]
+    x, y := center[0] - r, center[1] - r
+    diameter := r * 2 + hairline
+
+    if extent > arcRadiusLimit || extent != float64(r) || r < hairline ||
+        size[0] > maxSurfaceAxis || size[1] > maxSurfaceAxis ||
+        x < 0 || y < 0 || x + diameter > size[0] || y + diameter > size[1] ||
+        len(m.marks[h]) >= maxWindowMarks || m.markCount >= maxSessionMarks {
+        return false
+    }
+
+    m.marks[h] = append(m.marks[h], Mark{
+        X:    x,
+        Y:    size[1] - y - diameter,
+        W:    diameter,
+        H:    diameter,
+        RGB:  m.resolveColor(h, ink),
+        Disk: true,
+    })
+
+    m.markCount++
+    m.paintSerial++
+
+    return true
+}
+
+// gpiFullArc draws a complete ellipse centered on the current position
+// without moving it. Solid circles remain vector primitives on both hosts.
 func (m *Machine) gpiFullArc(p params) int {
     h := p[0]
     s := m.space(h)
@@ -171,7 +226,13 @@ func (m *Machine) gpiFullArc(p params) int {
 
     const fullCircle = 2 * math.Pi // Complete sweep in radians.
 
-    points, ok := ellipsePoints(axes, fixedValue(p[2]), 0, fullCircle)
+    radius := fixedValue(p[2])
+
+    if m.retainDisk(h, p[1], radius) {
+        return pmTrue
+    }
+
+    points, ok := ellipsePoints(axes, radius, 0, fullCircle)
 
     return m.finishArc(h, points, ok, p[1], true)
 }

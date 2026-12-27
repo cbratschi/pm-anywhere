@@ -10,12 +10,13 @@ func TestAlternateLine(t *testing.T) {
         want           Mark
     }
 
+    //PM endpoints use a bottom-left origin, expected marks use the top-left of the test viewport
     cases := []strokeCase{
-        {16, 8, 27, 8, Mark{17, 31, 11, 1, 0, true}},
-        {28, 8, 17, 8, Mark{17, 31, 11, 1, 0, true}},
-        {17, 9, 17, 20, Mark{17, 19, 1, 11, 0, true}},
-        {17, 21, 17, 10, Mark{17, 19, 1, 11, 0, true}},
-        {-2, 10, 6, 10, Mark{1, 29, 5, 1, 0, true}},
+        {16, 8, 27, 8, Mark{X: 17, Y: 31, W: 11, H: 1, Dotted: true}},
+        {28, 8, 17, 8, Mark{X: 17, Y: 31, W: 11, H: 1, Dotted: true}},
+        {17, 9, 17, 20, Mark{X: 17, Y: 19, W: 1, H: 11, Dotted: true}},
+        {17, 21, 17, 10, Mark{X: 17, Y: 19, W: 1, H: 11, Dotted: true}},
+        {-2, 10, 6, 10, Mark{X: 1, Y: 29, W: 5, H: 1, Dotted: true}},
     }
 
     for _, tc := range cases {
