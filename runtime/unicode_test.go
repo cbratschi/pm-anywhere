@@ -33,8 +33,8 @@ func TestLocaleResults(t *testing.T) {
 
     info := m.word(out)
 
-    if m.word(m.word(info)) != ',' || m.word(m.word(info+4)) != '.' ||
-        m.word(m.word(info+8)) != 3 || m.word(info+40) != 0x20002 {
+    if m.word(m.word(info)) != ',' || m.word(m.word(info + 4)) != '.' ||
+        m.word(m.word(info + 8)) != 3 || m.word(info + 40) != 0x20002 {
         t.Fatal("incorrect decimal, grouping or fraction fields")
     }
 
@@ -88,15 +88,15 @@ func TestUnicodeOrdering(t *testing.T) {
     upper := callOrdinal(t, m, "LIBUNI.76", 'Ä')
     lower := callOrdinal(t, m, "LIBUNI.76", 'ä')
 
-    if m.word(upper)&0x301 != 0x301 || m.word(lower)&0x302 != 0x302 ||
+    if m.word(upper) & 0x301 != 0x301 || m.word(lower) & 0x302 != 0x302 ||
         callOrdinal(t, m, "LIBUNI.57", 0, 'Ä') != 'ä' ||
         callOrdinal(t, m, "LIBUNI.58", 0, 'ä') != 'Ä' {
         t.Fatal("wrong character class or case mapping")
     }
 
-    m.write(rasterPage+page-2, []byte{0, 0})
+    m.write(rasterPage + page - 2, []byte{0, 0})
 
-    if callOrdinal(t, m, "LIBUNI.40", rasterPage+page-2) != 0 {
+    if callOrdinal(t, m, "LIBUNI.40", rasterPage + page - 2) != 0 {
         t.Fatal("read beyond a page-ending NUL")
     }
 }
@@ -119,28 +119,28 @@ func TestUconvProgress(t *testing.T) {
     args := []int{850, slots, slots + 4, slots + 8, slots + 12, slots + 16}
 
     if callOrdinal(t, m, "UCONV.3", args...) != ulsBufferFull ||
-        m.word(slots) != in+2 || m.word(slots+4) != 1 ||
-        m.word(slots+8) != out+1 || m.word(slots+12) != 0 {
+        m.word(slots) != in + 2 || m.word(slots + 4) != 1 ||
+        m.word(slots + 8) != out + 1 || m.word(slots + 12) != 0 {
         t.Fatal("conversion did not stop at the end of the output")
     }
 
-    m.words(slots+12, 4)
+    m.words(slots + 12, 4)
 
     if callOrdinal(t, m, "UCONV.3", args...) != 0 ||
-        decode(m.read(out, 2)) != "ö?" || m.word(slots+16) != 1 {
+        decode(m.read(out, 2)) != "ö?" || m.word(slots + 16) != 1 {
         t.Fatal("resumed conversion did not account for the substitution")
     }
 
     m.words(slots, out, 2, in, 2, 0)
 
-    if callOrdinal(t, m, "UCONV.2", args...) != 0 || m.word(in) != '?'<<16|'ö' {
+    if callOrdinal(t, m, "UCONV.2", args...) != 0 || m.word(in) != '?' << 16 | 'ö' {
         t.Fatal("CP850 input did not map to two UCS-2 units")
     }
 
     if callOrdinal(t, m, "UCONV.7", 850, attr, 59) != ulsInvalid ||
-        callOrdinal(t, m, "UCONV.7", 850, attr, 60, attr+64, attr+320, attr+576) != 0 ||
-        m.word(attr+4) != 0x01010101 || m.word(attr+8)&65535 != 0x3100 ||
-        m.word(attr+64) != 0x01010101 || m.word(attr+320) != 0 {
+        callOrdinal(t, m, "UCONV.7", 850, attr, 60, attr + 64, attr + 320, attr + 576) != 0 ||
+        m.word(attr + 4) != 0x01010101 || m.word(attr + 8) & 65535 != 0x3100 ||
+        m.word(attr + 64) != 0x01010101 || m.word(attr + 320) != 0 {
         t.Fatal("unexpected SBCS converter attributes")
     }
 }

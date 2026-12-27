@@ -78,13 +78,13 @@ func TestDirectoryOperations(t *testing.T) {
 
     m.putText(src, folder, 256)
     m.putText(dst, copyName, 256)
-    m.words(attrs, 0, attrs+12, 0, 3)
+    m.words(attrs, 0, attrs + 12, 0, 3)
 
     if callOrdinal(t, m, "DOSCALLS.270", src, attrs) != 255 || d.dirs[folder] {
         t.Fatal("a malformed EA list left a new folder behind")
     }
 
-    m.words(attrs+12, 4)
+    m.words(attrs + 12, 4)
 
     if callOrdinal(t, m, "DOSCALLS.270", src, attrs) != 0 ||
         callOrdinal(t, m, "DOSCALLS.270", src, 0) != 5 ||
@@ -100,20 +100,20 @@ func TestDirectoryOperations(t *testing.T) {
 
     d.cwd['C'] = ""
 
-    if _, err := d.Put(folder+child, []byte("pixels")); err != nil {
+    if _, err := d.Put(folder + child, []byte("pixels")); err != nil {
         t.Fatal(err)
     }
 
     if callOrdinal(t, m, "DOSCALLS.226", src) != 5 ||
         callOrdinal(t, m, "DOSCALLS.258", src, dst, 0) != 0 ||
-        !d.dirs[copyName+"\\2026"] || string(d.files[copyName+child]) != "pixels" ||
+        !d.dirs[copyName + "\\2026"] || string(d.files[copyName + child]) != "pixels" ||
         !bytes.Equal(d.ea[folder], d.ea[copyName]) {
         t.Fatal("the directory copy lost a child or its parent's EA list")
     }
 
-    delete(d.files, copyName+child)
+    delete(d.files, copyName + child)
 
-    if d.removeDirectory(copyName+"\\2026") != 0 ||
+    if d.removeDirectory(copyName + "\\2026") != 0 ||
         callOrdinal(t, m, "DOSCALLS.226", dst) != 0 ||
         callOrdinal(t, m, "DOSCALLS.226", dst) != 3 || d.ea[copyName] != nil {
         t.Fatal("the empty copy or its attributes survived deletion")
@@ -147,7 +147,7 @@ func TestCopyBoundaries(t *testing.T) {
     }
 
     for len(d.files) < 127 {
-        d.files["C:\\"+strconv.Itoa(len(d.files))] = nil
+        d.files["C:\\" + strconv.Itoa(len(d.files))] = nil
     }
 
     if d.copyPath("D:\\PHOTOS", "C:\\OUT", 0) != 112 ||

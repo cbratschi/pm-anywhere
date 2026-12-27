@@ -40,7 +40,7 @@ func TestScrollMessages(t *testing.T) {
 
     if bar.first != -10 || bar.last != 120 || bar.position != -4 ||
         bar.visible != 20 || bar.total != 150 ||
-        bar.length != bar.track*bar.visible/bar.total {
+        bar.length != bar.track * bar.visible / bar.total {
         t.Fatal("invalid scroll units", bar)
     }
 }
@@ -52,7 +52,7 @@ func TestScrollFrame(t *testing.T) {
         width       = 628
         height      = 819
         barWidth    = 14
-        x           = width - barWidth/2
+        x           = width - barWidth / 2
         arrowCenter = 8  // Pixels from the nearest edge.
         line        = 16 // One row of SysBench results.
     )
@@ -67,12 +67,12 @@ func TestScrollFrame(t *testing.T) {
 
     bar := m.frameBar()
 
-    if bar.left != width-barWidth || bar.width != barWidth ||
+    if bar.left != width - barWidth || bar.width != barWidth ||
         bar.arrow != 17 || bar.length != 0 {
         t.Fatal("inactive scrollbar did not fit the reference frame", bar)
     }
 
-    if err := m.Click(x, height-arrowCenter); err != nil || m.frameBar().position != 0 {
+    if err := m.Click(x, height - arrowCenter); err != nil || m.frameBar().position != 0 {
         t.Fatal("inactive scrollbar moved", err)
     }
 
@@ -119,7 +119,7 @@ func TestScrollFrame(t *testing.T) {
         t.Fatal(err)
     }
 
-    if err := m.DragTo(width+1, 375, false); err != nil {
+    if err := m.DragTo(width + 1, 375, false); err != nil {
         t.Fatal(err)
     }
 
@@ -127,7 +127,7 @@ func TestScrollFrame(t *testing.T) {
         t.Fatal("lost the slider grab point", got)
     }
 
-    if err := m.DragTo(width+30, height+20, true); err != nil {
+    if err := m.DragTo(width + 30, height + 20, true); err != nil {
         t.Fatal(err)
     }
 
@@ -155,7 +155,7 @@ func TestScrollFrame(t *testing.T) {
     view := m.Canvas()
 
     for _, run := range view.Runs {
-        if run.Left()+run.Width() > view.Width-view.ScrollWidth {
+        if run.Left() + run.Width() > view.Width - view.ScrollWidth {
             t.Fatal("text intrudes on the scrollbar", run.Text)
         }
     }
@@ -179,7 +179,7 @@ func TestScrollGrip(t *testing.T) {
 
             bar := verticalBar{
                 width:  width,
-                height: first*2 + length + steps,
+                height: first * 2 + length + steps,
                 arrow:  first - 1,
                 track:  length + steps,
                 length: length,
@@ -192,8 +192,8 @@ func TestScrollGrip(t *testing.T) {
                 view.drawFrameBar(bar, face)
 
                 parts := view.scrollGrip(dpi)
-                start := ((bar.top+margin)*dpi + 48) / 96
-                end := ((bar.top+length-margin)*dpi + 48) / 96
+                start := ((bar.top + margin) * dpi + 48) / 96
+                end := ((bar.top + length - margin) * dpi + 48) / 96
 
                 if len(parts) == 0 || length == fullLength && len(parts) != 12 ||
                     previous != nil && len(parts) != len(previous) {
@@ -201,8 +201,8 @@ func TestScrollGrip(t *testing.T) {
                 }
 
                 for j, part := range parts {
-                    if part.Y < start || part.Y+part.H > end || part.H < 1 ||
-                        j%2 == 0 && part.RGB != 0 || j%2 == 1 && part.RGB != scrollHighlight {
+                    if part.Y < start || part.Y + part.H > end || part.H < 1 ||
+                        j % 2 == 0 && part.RGB != 0 || j % 2 == 1 && part.RGB != scrollHighlight {
                         t.Fatal("invalid slider band", dpi, length, part)
                     }
 
@@ -211,7 +211,7 @@ func TestScrollGrip(t *testing.T) {
                     }
 
                     for _, old := range previous {
-                        if old.Y < part.Y+part.H && part.Y < old.Y+old.H && old.RGB != part.RGB {
+                        if old.Y < part.Y + part.H && part.Y < old.Y + old.H && old.RGB != part.RGB {
                             t.Fatal("ridge changed polarity", dpi, length, old, part)
                         }
                     }
@@ -241,7 +241,7 @@ func TestScrollLayer(t *testing.T) {
         width:     strip,
         height:    height,
         arrow:     arrow,
-        track:     height - 2*(arrow+1),
+        track:     height - 2 * (arrow + 1),
         top:       52,
         length:    60,
     }
@@ -262,7 +262,7 @@ func TestScrollLayer(t *testing.T) {
         }
 
         px := func(n int) int {
-            return (n*dpi + 48) / 96
+            return (n * dpi + 48) / 96
         }
         bounds := image.Rect(px(bar.left), 0, px(width), px(height))
         picture := image.NewRGBA(image.Rect(0, 0, px(width), px(height)))
@@ -277,18 +277,18 @@ func TestScrollLayer(t *testing.T) {
             start := picture.PixOffset(bounds.Min.X, y)
 
             if !bytes.Equal(
-                picture.Pix[start:start+layer.Stride],
-                layer.Pix[y*layer.Stride:(y+1)*layer.Stride],
+                picture.Pix[start:start + layer.Stride],
+                layer.Pix[y * layer.Stride:(y + 1) * layer.Stride],
             ) {
                 t.Fatal("suspended owner and client differ", dpi, y)
             }
         }
 
-        for _, center := range []int{1 + arrow/2, height - 2 - arrow/2} {
+        for _, center := range []int{1 + arrow / 2, height - 2 - arrow / 2} {
             smooth := false
 
-            for y := px(center - 2); y < px(center+2); y++ {
-                for x := px(bar.left + 4); x < px(width-4); x++ {
+            for y := px(center - 2); y < px(center + 2); y++ {
+                for x := px(bar.left + 4); x < px(width - 4); x++ {
                     level := layer.RGBAAt(x, y).R
                     smooth = smooth || level > 0 && level < faceLevel
                 }
@@ -324,7 +324,7 @@ func TestScrollCapture(t *testing.T) {
     }
 
     bar := m.frameBar()
-    x, y := bar.left+bar.width/2, height-inset
+    x, y := bar.left + bar.width / 2, height - inset
 
     if err := m.BeginDrag(x, y, 0); err != nil {
         t.Fatal(err)
@@ -342,7 +342,7 @@ func TestScrollCapture(t *testing.T) {
 
     repeated := m.frameBar()
 
-    if repeated.delay <= 0 || repeated.delay >= held.delay || repeated.position != 2*line {
+    if repeated.delay <= 0 || repeated.delay >= held.delay || repeated.position != 2 * line {
         t.Fatal("held arrow did not repeat", repeated)
     }
 
@@ -354,7 +354,7 @@ func TestScrollCapture(t *testing.T) {
         t.Fatal(err)
     }
 
-    if away := m.frameBar(); away.delay != 0 || away.pressed != 0 || away.position != 2*line {
+    if away := m.frameBar(); away.delay != 0 || away.pressed != 0 || away.position != 2 * line {
         t.Fatal("arrow repeated outside the button", away)
     }
 
@@ -376,11 +376,11 @@ func TestScrollCapture(t *testing.T) {
 
     bar = m.frameBar()
 
-    if bar.position != 3*line || bar.pressed != 0 || bar.delay != 0 {
+    if bar.position != 3 * line || bar.pressed != 0 || bar.delay != 0 {
         t.Fatal("stale repeat or extra click on release", bar)
     }
 
-    y = bar.top + bar.length/2
+    y = bar.top + bar.length / 2
 
     if err := m.BeginDrag(x, y, 0); err != nil {
         t.Fatal(err)
@@ -412,7 +412,7 @@ func TestScrollCapture(t *testing.T) {
         t.Fatal(err)
     }
 
-    if got := m.frameBar(); got.position != bar.position+height || got.delay != 0 {
+    if got := m.frameBar(); got.position != bar.position + height || got.delay != 0 {
         t.Fatal("page repeat passed the original pointer", got)
     }
 }

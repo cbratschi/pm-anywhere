@@ -27,33 +27,33 @@ func TestBitmapScanFormats(t *testing.T) {
     m.bitmaps[60] = src
 
     m.graphicsAPI("GpiSetBitmap", params{h, 60})
-    m.words(info, 64, 3, 2, 1|24<<16)
-    m.words(data+12, 0xdeadbeef)
+    m.words(info, 64, 3, 2, 1 | 24 << 16)
+    m.words(data + 12, 0xdeadbeef)
 
     if callOrdinal(t, m, "PMGPI.599", h, 0, 1, data, info) != 1 ||
         !bytes.Equal(m.read(data, 12), []byte{0x56, 0x34, 0x12, 0, 0, 255, 255, 0, 0, 0, 0, 0}) ||
-        m.word(data+12) != 0xdeadbeef {
+        m.word(data + 12) != 0xdeadbeef {
         t.Fatalf("bottom row or padding changed %x", m.read(data, 16))
     }
 
-    m.words(info+12, 1|32<<16)
+    m.words(info + 12, 1 | 32 << 16)
 
     if callOrdinal(t, m, "PMGPI.599", h, 1, 4, data, info) != 1 || m.word(data) != 0xffffff {
         t.Fatal("partial scan did not stop at the top row")
     }
 
-    m.words(info+12, 1|16<<16)
+    m.words(info + 12, 1 | 16 << 16)
 
     if callOrdinal(t, m, "PMGPI.599", h, 0, 1, data, info) != 1 ||
-        m.word(data)>>16 != 0x7c00 || m.word(data+4) != 31 {
+        m.word(data) >> 16 != 0x7c00 || m.word(data + 4) != 31 {
         t.Fatal("packed RGB555 output lost a color component")
     }
 
-    m.words(info, 12, 3|2<<16, 1|1<<16)
+    m.words(info, 12, 3 | 2 << 16, 1 | 1 << 16)
 
     if callOrdinal(t, m, "PMGPI.599", h, 1, 1, data, info) != 1 ||
         m.word(data) != 0x80 ||
-        !bytes.Equal(m.read(info+12, 6), []byte{0, 0, 0, 255, 255, 255}) {
+        !bytes.Equal(m.read(info + 12, 6), []byte{0, 0, 0, 255, 255, 255}) {
         t.Fatal("one-bit transfer did not use the core RGB triples")
     }
 
@@ -62,14 +62,14 @@ func TestBitmapScanFormats(t *testing.T) {
     indexed.Pix[0], indexed.Pix[2] = 1, 1
     m.bitmaps[60] = indexed
 
-    m.words(info, 64, 3, 1, 1|4<<16, 0)
+    m.words(info, 64, 3, 1, 1 | 4 << 16, 0)
 
     if callOrdinal(t, m, "PMGPI.599", h, 0, 1, data, info) != 1 ||
-        m.word(data) != 0x1010 || m.word(info+68) != 0x654321 {
+        m.word(data) != 0x1010 || m.word(info + 68) != 0x654321 {
         t.Fatal("four-bit scan indices or RGB2 entries changed")
     }
 
-    m.words(info+12, 1|8<<16)
+    m.words(info + 12, 1 | 8 << 16)
 
     if callOrdinal(t, m, "PMGPI.599", h, 0, 1, data, info) != 1 ||
         m.word(data) != 0x10001 ||
@@ -91,7 +91,7 @@ func TestDisplayDevice(t *testing.T) {
     dc := m.graphicsAPI("DevOpenDC", params{1, 8})
 
     if dc <= 0 || callOrdinal(t, m, "PMGPI.445", m.clientHWND, 14, out) == 0 ||
-        m.word(out) != 1 || m.word(out+4) != 24 || m.word(out+48) != 0 ||
+        m.word(out) != 1 || m.word(out + 4) != 24 || m.word(out + 48) != 0 ||
         callOrdinal(t, m, "PMGPI.445", m.clientHWND, 3, out) != 0 {
         t.Fatal("device bitmap format count or depth was invalid")
     }
@@ -100,18 +100,18 @@ func TestDisplayDevice(t *testing.T) {
     m.words(out, 99, 99)
 
     if callOrdinal(t, m, "PMGPI.605", dc, 0, 4, in) != 1 ||
-        callOrdinal(t, m, "PMGPI.605", dc, 0, 4, in+8) != 0 ||
-        callOrdinal(t, m, "PMGPI.605", dc, 1, 0, 0, in+4, out) != 1 ||
-        m.gpiPoint(out) != (pair{}) || m.word(in+4) != 8 {
+        callOrdinal(t, m, "PMGPI.605", dc, 0, 4, in + 8) != 0 ||
+        callOrdinal(t, m, "PMGPI.605", dc, 1, 0, 0, in + 4, out) != 1 ||
+        m.gpiPoint(out) != (pair{}) || m.word(in + 4) != 8 {
         t.Fatal("escape support or device scaling is inconsistent")
     }
 
     m.write(in, []byte("DISPLAY\x00"))
-    m.write(in+16, []byte("PRINTER\x00"))
+    m.write(in + 16, []byte("PRINTER\x00"))
 
     if callOrdinal(t, m, "PMGPI.608", dc, 0, 0, 0) != 0 ||
         callOrdinal(t, m, "PMGPI.609", 1, 0, in, 0, 0, 2) != 0 ||
-        callOrdinal(t, m, "PMGPI.609", 1, 0, in+16, 0, 0, 2) != -1 {
+        callOrdinal(t, m, "PMGPI.609", 1, 0, in + 16, 0, 0, 2) != -1 {
         t.Fatal("sandbox incorrectly advertised a hardcopy driver")
     }
 

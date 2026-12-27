@@ -88,7 +88,7 @@ func TestConsecutiveWorkerSleeps(t *testing.T) {
     code := []byte{0xbb, 0, 0, 0, 0}
     sleep := []byte{0x6a, 1, 0xff, 0xd3, 0x83, 0xc4, 4}
 
-    le.PutUint32(code[1:], traps+2)
+    le.PutUint32(code[1:], traps + 2)
 
     for _, loop := range []bool{false, true} {
         body := append(code, sleep...)
@@ -143,7 +143,7 @@ func TestFrameStartupBudget(t *testing.T) {
         m.budget != frameCalls ||
         m.deadline.Before(start.Add(limits.action)) ||
         m.deadline.After(time.Now().Add(limits.action)) ||
-        m.jobEnd.Sub(m.deadline) != limits.total-limits.action {
+        m.jobEnd.Sub(m.deadline) != limits.total - limits.action {
         t.Fatalf("first frame received %d calls and %s", m.budget, m.deadline.Sub(start))
     }
 
@@ -156,7 +156,7 @@ func TestFrameStartupBudget(t *testing.T) {
 
     limited.attachFrame(21, 0)
 
-    if limited.deadline != limited.jobEnd || limited.budget != frameCalls+1 {
+    if limited.deadline != limited.jobEnd || limited.budget != frameCalls + 1 {
         t.Fatal("frame startup escaped its job or shortened a larger call allowance")
     }
 }
@@ -241,10 +241,10 @@ func TestBatchOutput(t *testing.T) {
         t.Fatal(err)
     }
 
-    if limits.total != 6*time.Minute ||
+    if limits.total != 6 * time.Minute ||
         m.deadline.Before(start.Add(time.Minute)) ||
         m.deadline.After(time.Now().Add(time.Minute)) ||
-        m.jobEnd.Sub(m.deadline) != limits.total-limits.action {
+        m.jobEnd.Sub(m.deadline) != limits.total - limits.action {
         t.Fatal("unexpected initial batch allowance")
     }
 
@@ -287,7 +287,7 @@ func TestOutputDeadline(t *testing.T) {
     m := &Machine{
         Presentation:  &Presentation{manualFrame: true},
         deadline:      now.Add(time.Second),
-        jobEnd:        now.Add(interval + 10*time.Second),
+        jobEnd:        now.Add(interval + 10 * time.Second),
         readAllowance: time.Minute,
         outputWait:    interval,
         budget:        27,
@@ -351,8 +351,8 @@ func TestScopeRefresh(t *testing.T) {
             marks := m.marks[m.clientHWND]
 
             if len(marks) != 2 || marks[1].W != 1440 || marks[1].H != 1 ||
-                marks[1].Dotted || m.paintSerial-before > 1500 {
-                t.Fatal("missing, truncated or duplicated scope trace", len(marks), m.paintSerial-before)
+                marks[1].Dotted || m.paintSerial - before > 1500 {
+                t.Fatal("missing, truncated or duplicated scope trace", len(marks), m.paintSerial - before)
             }
         }
     }

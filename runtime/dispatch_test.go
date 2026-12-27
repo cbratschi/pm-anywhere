@@ -40,7 +40,6 @@ func (names dispatchCases) record(node ast.Node) bool {
             }
 
             name, err := strconv.Unquote(literal.Value)
-
             if err != nil {
                 continue
             }
@@ -56,7 +55,6 @@ func (names dispatchCases) record(node ast.Node) bool {
 // An explicit case is necessary but cannot prove the behavior of the handler.
 func TestOrdinalDispatch(t *testing.T) {
     entries, err := os.ReadDir(".")
-
     if err != nil {
         t.Fatal(err)
     }
@@ -73,7 +71,6 @@ func TestOrdinalDispatch(t *testing.T) {
         }
 
         file, err := parser.ParseFile(positions, path, nil, parser.SkipObjectResolution)
-
         if err != nil {
             t.Fatal(err)
         }

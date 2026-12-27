@@ -24,9 +24,8 @@ func TestPMView(t *testing.T) {
 func checkPMView(t *testing.T, file string) {
     t.Helper()
 
-    m := loadTest(t, program.PMViewInstaller, "", "C:\\"+file)
+    m := loadTest(t, program.PMViewInstaller, "", "C:\\" + file)
     src, err := os.ReadFile("../apps/" + file)
-
     if err != nil {
         t.Fatal(err)
     }
@@ -85,9 +84,9 @@ func checkPMView(t *testing.T, file string) {
         nr, ng, nb, na := m.Drawing.Image.At(101, y).RGBA()
 
         if a != 0xffff || na != a ||
-            nr+r != 0xffff ||
-            ng+g != 0xffff ||
-            nb+b != 0xffff {
+            nr + r != 0xffff ||
+            ng + g != 0xffff ||
+            nb + b != 0xffff {
             t.Fatalf("unexpected negative at row %d", y)
         }
     }
@@ -196,8 +195,8 @@ func checkImagePosition(t *testing.T, m *Machine) {
         t.Fatal("missing image")
     }
 
-    dx := area[0] - d.W - 2*d.X
-    dy := area[1] - d.H - 2*d.Y
+    dx := area[0] - d.W - 2 * d.X
+    dy := area[1] - d.H - 2 * d.Y
 
     if dx < -1 || dx > 1 || dy < -1 || dy > 1 {
         t.Fatalf("image %dx%d at (%d,%d) in %v", d.W, d.H, d.X, d.Y, area)
@@ -250,7 +249,7 @@ func checkPMViewDialogs(t *testing.T, m *Machine) {
                     for _, item := range m.dialogItems {
                         if item.Handle == run.Window {
                             right := run.X + run.Font.Metrics().Width(label)
-                            found = run.X > item.X && right <= item.X+item.W
+                            found = run.X > item.X && right <= item.X + item.W
 
                             break
                         }
@@ -267,7 +266,7 @@ func checkPMViewDialogs(t *testing.T, m *Machine) {
             product, memory, boot := false, false, false
 
             for _, run := range v.Runs {
-                if run.X < 0 || run.Y < 0 || run.Y+run.Font.Metrics().Height() > v.Height {
+                if run.X < 0 || run.Y < 0 || run.Y + run.Font.Metrics().Height() > v.Height {
                     continue
                 }
 
@@ -290,7 +289,7 @@ func checkPMViewDialogs(t *testing.T, m *Machine) {
 
         for _, item := range m.dialogItems {
             if item.Class == 3 && m.titles[item.Handle] == "OK" {
-                x, y := item.X+item.W/2, v.Height-item.Y-item.H/2
+                x, y := item.X + item.W / 2, v.Height - item.Y - item.H / 2
 
                 if !m.PressButton(x, y) ||
                     m.pressed != item.Handle ||

@@ -70,8 +70,8 @@ func TestQueuedButtonRelease(t *testing.T) {
         parent     = 10 // Synthetic PM client handle.
         child      = 11 // Bitmap window to the right and below the client origin.
         flags      = kcShift << wordBits
-        at         = 8 | 6<<wordBits
-        childPoint = 0xfffc | 11<<wordBits // Signed coordinates (-4, 11).
+        at         = 8 | 6 << wordBits
+        childPoint = 0xfffc | 11 << wordBits // Signed coordinates (-4, 11).
     )
 
     m := &Machine{Presentation: newPresentation()}

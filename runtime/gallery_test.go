@@ -16,6 +16,7 @@ func TestGallery(t *testing.T) {
     if os.IsNotExist(err) {
         t.Skip("missing demo bitmap")
     }
+
     if err != nil {
         t.Fatal(err)
     }

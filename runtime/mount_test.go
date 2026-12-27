@@ -44,23 +44,24 @@ func TestFileBrowserMount(t *testing.T) {
 
     drive := treeRow("D:\\")
 
-    check(m.Click(drive.X+4, drive.Y+6))
+    check(m.Click(drive.X + 4, drive.Y + 6))
 
     if m.Browser().Address != "D:\\" {
         t.Fatal(m.Browser().Address)
     }
 
-    check(m.Click(18, drive.Y+6))
+    check(m.Click(18, drive.Y + 6))
 
     long := treeRow("A LONG DIRECTORY NAME FOR THE TREE")
 
     if long.Width() >= long.Font.Metrics().Width(long.Text) ||
-        long.Left()+long.Width() > view.TreeWidth ||
+        long.Left() + long.Width() > view.TreeWidth ||
         m.Browser().Tip != nil {
         t.Fatal("tree text escaped the control before hover")
     }
 
-    changed, err := m.MovePointer(long.X+4, long.Y+6)
+    changed, err := m.MovePointer(long.X + 4, long.Y + 6)
+
     check(err)
 
     tip := m.Browser().Tip
@@ -70,6 +71,7 @@ func TestFileBrowserMount(t *testing.T) {
     }
 
     changed, err = m.MovePointer(-1, -1)
+
     check(err)
 
     if !changed || m.Browser().Tip != nil {
@@ -78,12 +80,12 @@ func TestFileBrowserMount(t *testing.T) {
 
     sub := treeRow("MANUALS")
 
-    check(m.Click(sub.X+2, sub.Y+6))
+    check(m.Click(sub.X + 2, sub.Y + 6))
     browserLine(t, m, "NOTE.TXT")
 
     up := browserLine(t, m, "..")
 
-    check(m.Click(up.X+3, up.Y+6))
+    check(m.Click(up.X + 3, up.Y + 6))
 
     if m.Browser().Address != "D:\\" {
         t.Fatal("parent link", m.Browser().Address)
@@ -100,11 +102,11 @@ func TestFileBrowserMount(t *testing.T) {
 
     row := browserLine(t, m, "MANUALS")
 
-    check(m.Click(row.X+3, row.Y+6))
+    check(m.Click(row.X + 3, row.Y + 6))
 
     row = browserLine(t, m, "NOTE.TXT")
 
-    check(m.Click(row.X+3, row.Y+6))
+    check(m.Click(row.X + 3, row.Y + 6))
     browserLine(t, m, "Nested document")
     check(m.Command(102))
     browserLine(t, m, "NOTE.TXT")

@@ -19,7 +19,7 @@ func browserLine(t *testing.T, m *Machine, text string) TextRun {
     }
 
     for _, r := range view.Runs {
-        if r.Text == text && r.X >= view.TreeWidth+view.Split {
+        if r.Text == text && r.X >= view.TreeWidth + view.Split {
             return r
         }
     }
@@ -45,6 +45,7 @@ func TestFileBrowserNavigation(t *testing.T) {
         t.Helper()
 
         _, err := m.Drive.Put(name, []byte(text))
+
         ok(err)
     }
 
@@ -56,7 +57,7 @@ func TestFileBrowserNavigation(t *testing.T) {
         m.nextTID < 3 ||
         m.workerID != 0 ||
         len(m.workers) != 0 ||
-        m.word(tib+64) != 1 {
+        m.word(tib + 64) != 1 {
         t.Fatal("worker state after startup", m.nextTID, m.workerID, m.DeniedThreads)
     }
 
@@ -64,7 +65,7 @@ func TestFileBrowserNavigation(t *testing.T) {
 
     if view == nil ||
         strings.TrimSpace(view.Caption.Text) != "Address:" ||
-        view.Field.X != view.Caption.X+view.Caption.W ||
+        view.Field.X != view.Caption.X + view.Caption.W ||
         view.Field.W != 300 ||
         !m.Buttons[0].OwnerDraw {
         t.Fatal("guest address layout", view)
@@ -86,7 +87,7 @@ func TestFileBrowserNavigation(t *testing.T) {
 
     row := browserLine(t, m, "NOTES.TXT")
 
-    ok(m.Click(row.X+3, row.Y+6))
+    ok(m.Click(row.X + 3, row.Y + 6))
     browserLine(t, m, "Original guest text")
 
     if m.Browser().Address != "C:\\NOTES.TXT" {
@@ -133,7 +134,7 @@ func TestFileBrowserNavigation(t *testing.T) {
 
     row = browserLine(t, m, "FBROWSER.EXE")
 
-    ok(m.Click(row.X+1, row.Y+8))
+    ok(m.Click(row.X + 1, row.Y + 8))
 
     if len(m.TakeDialogs()) == 0 || m.Stopped() {
         t.Fatal("nested launch must leave this session usable")
@@ -222,7 +223,6 @@ func TestFileBrowserFrames(t *testing.T) {
     for _, closeFirst := range []bool{false, true} {
         m := loadTest(t, "fbrowser.zip", "FBROWSER.EXE", "C:\\")
         _, err := m.Drive.Put("NOTES.TXT", []byte("test"))
-
         if err != nil {
             t.Fatal(err)
         }
@@ -234,7 +234,7 @@ func TestFileBrowserFrames(t *testing.T) {
         first := m.FrameHandle()
         row := browserLine(t, m, "NOTES.TXT")
 
-        if err := m.ContextAt(row.X+3, row.Y+4); err != nil {
+        if err := m.ContextAt(row.X + 3, row.Y + 4); err != nil {
             t.Fatal(err)
         }
 
@@ -318,8 +318,7 @@ func TestFileBrowserHover(t *testing.T) {
 
     for _, name := range []string{"HELLO.XML", "NOTES.TXT", "HELLO.XML"} {
         row := browserLine(t, m, name)
-        changed, err := m.MovePointer(row.X+4, row.Y+6)
-
+        changed, err := m.MovePointer(row.X + 4, row.Y + 6)
         if err != nil {
             t.Fatal(err)
         }
@@ -327,7 +326,7 @@ func TestFileBrowserHover(t *testing.T) {
         v := m.Browser()
 
         if !changed ||
-            len(v.StatusText) != baseline+2 ||
+            len(v.StatusText) != baseline + 2 ||
             !strings.Contains(strings.Join(v.Status, " "), name) {
             t.Fatal("stale status text", v.Status)
         }
@@ -417,14 +416,14 @@ func TestFileBrowserSettings(t *testing.T) {
             t.Fatal("palette", c.cells)
         }
 
-        x := item.X + item.W*7/8
-        y := m.sizes[m.clientHWND][1] - item.Y - item.H + item.H/8
+        x := item.X + item.W * 7 / 8
+        y := m.sizes[m.clientHWND][1] - item.Y - item.H + item.H / 8
 
         if err := m.Click(x, y); err != nil {
             t.Fatal(err)
         }
 
-        if c.selection != 4<<16|1 {
+        if c.selection != 4 << 16 | 1 {
             t.Fatalf("selected cell %#x", c.selection)
         }
 
@@ -469,7 +468,7 @@ func TestFileBrowserCapture(t *testing.T) {
             t.Fatal(err)
         }
 
-        if err := m.DragTo(x+20, y, true); err != nil {
+        if err := m.DragTo(x + 20, y, true); err != nil {
             t.Fatal(err)
         }
     }
@@ -482,11 +481,11 @@ func TestFileBrowserCapture(t *testing.T) {
 
     row := browserLine(t, m, "NOTES.TXT")
 
-    if err := m.BeginDrag(row.X+164, row.Y+30, 0); err != nil {
+    if err := m.BeginDrag(row.X + 164, row.Y + 30, 0); err != nil {
         t.Fatal(err)
     }
 
-    if err := m.DragTo(row.X-29, row.Y-10, false); err != nil {
+    if err := m.DragTo(row.X - 29, row.Y - 10, false); err != nil {
         t.Fatal(err)
     }
 
@@ -496,7 +495,7 @@ func TestFileBrowserCapture(t *testing.T) {
 
     width := m.dragBorder[0].W
 
-    if err := m.DragTo(row.X+44, row.Y-10, false); err != nil {
+    if err := m.DragTo(row.X + 44, row.Y - 10, false); err != nil {
         t.Fatal(err)
     }
 
@@ -506,7 +505,7 @@ func TestFileBrowserCapture(t *testing.T) {
         t.Fatal("missing inversion on the smaller rectangle", outline)
     }
 
-    if err := m.DragTo(row.X+44, row.Y-10, false); err != nil {
+    if err := m.DragTo(row.X + 44, row.Y - 10, false); err != nil {
         t.Fatal(err)
     }
 
@@ -514,7 +513,7 @@ func TestFileBrowserCapture(t *testing.T) {
         t.Fatal("a duplicate move erased the selection")
     }
 
-    if err := m.DragTo(row.X+164, row.Y+30, false); err != nil {
+    if err := m.DragTo(row.X + 164, row.Y + 30, false); err != nil {
         t.Fatal(err)
     }
 
@@ -522,7 +521,7 @@ func TestFileBrowserCapture(t *testing.T) {
         t.Fatal("returning to the anchor left a stale border")
     }
 
-    if err := m.DragTo(row.X-29, row.Y-10, true); err != nil {
+    if err := m.DragTo(row.X - 29, row.Y - 10, true); err != nil {
         t.Fatal(err)
     }
 
@@ -555,7 +554,7 @@ func TestFileBrowserCapture(t *testing.T) {
         t.Fatal("wrong selected file icon", infoIcon, fileIcon)
     }
 
-    if err := m.ClickWithModifiers(row.X+3, row.Y+6, 8); err != nil {
+    if err := m.ClickWithModifiers(row.X + 3, row.Y + 6, 8); err != nil {
         t.Fatal(err)
     }
 
@@ -585,7 +584,7 @@ func TestFileStatusMenus(t *testing.T) {
     }
 
     for index, id := range []int{162, 164, 160} {
-        if err := m.ContextAt(fields[index].X+1, 417); err != nil {
+        if err := m.ContextAt(fields[index].X + 1, 417); err != nil {
             t.Fatal(err)
         }
 

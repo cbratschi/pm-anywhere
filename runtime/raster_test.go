@@ -58,14 +58,14 @@ func TestRasterHalftone(t *testing.T) {
             want := color.RGBA{A: 255}
 
             if y >= 1 && y <= 4 && x <= 7 {
-                if (x+y)%2 == 1 {
+                if (x + y) % 2 == 1 {
                     want.B = 255
                 } else if x <= 2 {
                     want = color.RGBA{255, 255, 255, 255}
                 }
             }
 
-            if got := dst.RGBAAt(x, 5-y); got != want {
+            if got := dst.RGBAAt(x, 5 - y); got != want {
                 t.Fatalf("GPI pixel (%d,%d) = %v, want %v", x, y, got, want)
             }
         }
@@ -149,7 +149,7 @@ func TestRasterOverpaintEndpoint(t *testing.T) {
         for x := range dst.Rect.Dx() {
             want := color.RGBA{}
 
-            if x == y+1 {
+            if x == y + 1 {
                 want = blue
             }
 
@@ -172,8 +172,8 @@ func TestRasterTextBackground(t *testing.T) {
     args := params{h, rasterPage, len(text), rasterPage + 8}
 
     draw.Draw(dst, dst.Rect, image.Black, image.Point{}, draw.Src)
-    m.words(rasterPage, 2, 64-3-metrics.Ascent)
-    m.write(rasterPage+8, []byte(text))
+    m.words(rasterPage, 2, 64 - 3 - metrics.Ascent)
+    m.write(rasterPage + 8, []byte(text))
     m.graphicsAPI("GpiSetBackColor", params{h, -2})
     m.graphicsAPI("GpiSetBackMix", params{h, 5})
     m.graphicsAPI("GpiCharStringAt", args)
@@ -185,7 +185,7 @@ func TestRasterTextBackground(t *testing.T) {
     m.graphicsAPI("GpiSetBackMix", params{h, 2})
     m.graphicsAPI("GpiCharStringAt", args)
 
-    cell := image.Rect(2, 3, 2+metrics.Width(text), 3+metrics.Height())
+    cell := image.Rect(2, 3, 2 + metrics.Width(text), 3 + metrics.Height())
 
     for y := range dst.Rect.Dy() {
         for x := range dst.Rect.Dx() {
@@ -247,7 +247,7 @@ func TestRasterLineRetrace(t *testing.T) {
 // corners without scaling past the video mode or exposing the padding byte.
 func TestRasterDiveDisplay(t *testing.T) {
     width, height := systemValue(20), systemValue(21)
-    m := newRasterMachine(t, width+1, height+1)
+    m := newRasterMachine(t, width + 1, height + 1)
 
     if rc := m.diveAPI("DiveOpen", params{rasterPage, 0, rasterPage + 4}); rc != 0 {
         t.Fatalf("DiveOpen returned %d", rc)
@@ -261,7 +261,7 @@ func TestRasterDiveDisplay(t *testing.T) {
     }
 
     m.write(video, []byte{0, 0, 255, 0})
-    m.write(video+4*(width*height-1), []byte{255, 0, 0, 1})
+    m.write(video + 4 * (width * height - 1), []byte{255, 0, 0, 1})
 
     if rc := m.diveAPI("DiveDeacquireFrameBuffer", params{handle}); rc != 0 {
         t.Fatalf("DiveDeacquireFrameBuffer returned %d", rc)
@@ -279,7 +279,7 @@ func TestRasterDiveDisplay(t *testing.T) {
     red := color.RGBA{R: 255, A: 255}
     blue := color.RGBA{B: 255, A: 255}
 
-    if frame.At(0, 0) != red || frame.At(width-1, height-1) != blue {
+    if frame.At(0, 0) != red || frame.At(width - 1, height - 1) != blue {
         t.Fatal("incorrect DIVE orientation, color channels or opacity")
     }
 }
@@ -358,12 +358,12 @@ func TestControlMarks(t *testing.T) {
     marks := view.ControlMarks()
 
     if layer != nil || len(marks) <= 2 ||
-        marks[0] != view.Marks[0] || marks[len(marks)-1] != view.Marks[1] {
+        marks[0] != view.Marks[0] || marks[len(marks) - 1] != view.Marks[1] {
         t.Fatal("missing fallback or incorrect control paint order")
     }
 
     for _, mark := range marks {
-        if mark.RGB == 0x123456 && mark.Y == 28 && mark.X <= 48 && mark.X+mark.W > 48 {
+        if mark.RGB == 0x123456 && mark.Y == 28 && mark.X <= 48 && mark.X + mark.W > 48 {
             return
         }
     }

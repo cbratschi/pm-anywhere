@@ -164,11 +164,11 @@ func TestBitmapRoundTrip(t *testing.T) {
     m := newAPIMachine(t)
 
     for _, tc := range cases {
-        m.words(header, 64, 3, 2, 1|tc.depth<<16, 0)
-        m.words(header+32, 2)
-        m.words(header+64, 0x102030, 0x4070a0, 0x12345678)
+        m.words(header, 64, 3, 2, 1 | tc.depth << 16, 0)
+        m.words(header + 32, 2)
+        m.words(header + 64, 0x102030, 0x4070a0, 0x12345678)
         m.write(input, tc.pixels)
-        m.words(output+len(tc.pixels), 0x01234567)
+        m.words(output + len(tc.pixels), 0x01234567)
 
         id := callOrdinal(t, m, "PMGPI.598", ps, header, 4, input, header)
 
@@ -179,23 +179,23 @@ func TestBitmapRoundTrip(t *testing.T) {
         m.words(paramsAt, 64)
 
         if callOrdinal(t, m, "PMGPI.601", id, paramsAt) != 1 ||
-            m.word(paramsAt+12)>>16 != tc.depth ||
+            m.word(paramsAt + 12) >> 16 != tc.depth ||
             callOrdinal(t, m, "PMGPI.573", id, paramsAt) != 1 ||
-            m.word(paramsAt+8)>>16 != tc.depth {
+            m.word(paramsAt + 8) >> 16 != tc.depth {
             t.Fatalf("guest lost the %d-bit bitmap format", tc.depth)
         }
 
-        m.words(header+64, 0, 0)
+        m.words(header + 64, 0, 0)
 
         if callOrdinal(t, m, "PMGPI.599", ps, 0, 2, output, header) != 2 ||
             !bytes.Equal(m.read(output, len(tc.pixels)), tc.pixels) ||
-            m.word(output+len(tc.pixels)) != 0x01234567 {
+            m.word(output + len(tc.pixels)) != 0x01234567 {
             t.Fatalf("%d-bit bitmap round trip changed pixels or exceeded the output buffer", tc.depth)
         }
 
-        if tc.depth <= 8 && (m.word(header+64) != 0x102030 ||
-            m.word(header+68) != 0x4070a0 ||
-            m.word(header+72) != 0x12345678) {
+        if tc.depth <= 8 && (m.word(header + 64) != 0x102030 ||
+            m.word(header + 68) != 0x4070a0 ||
+            m.word(header + 72) != 0x12345678) {
             t.Fatalf("%d-bit bitmap ignored the requested palette length", tc.depth)
         }
 
@@ -242,7 +242,7 @@ func TestBitmapTransfers(t *testing.T) {
         t.Fatal("mask copy failed")
     }
 
-    m.words(ptr+16, 0, 0, 2, 1)
+    m.words(ptr + 16, 0, 0, 2, 1)
 
     if callOrdinal(t, m, "PMGPI.355", target, memory, 4, ptr, 0xee, 2) != 1 ||
         m.markColor(target, 0, 0) != 0xa0b0c0 || m.markColor(target, 1, 0) != 0x0070c0 {
@@ -337,16 +337,16 @@ func TestTreeBitmapMetrics(t *testing.T) {
         m.words(header, 64, 0, 0, 0)
 
         if m.graphicsAPI("GpiQueryBitmapParameters", request) != 1 ||
-            m.word(header) != 12 || m.word(header+4) != 16|16<<16 ||
-            m.word(header+8) != 1|1<<16 {
+            m.word(header) != 12 || m.word(header + 4) != 16 | 16 << 16 ||
+            m.word(header + 8) != 1 | 1 << 16 {
             t.Fatalf("invalid core header for tree bitmap %d", id)
         }
 
         m.words(header, 64, 0, 0, 0)
 
         if m.graphicsAPI("GpiQueryBitmapInfoHeader", request) != 1 ||
-            m.word(header) != 64 || m.word(header+4) != 16 ||
-            m.word(header+8) != 16 || m.word(header+12) != 1|1<<16 {
+            m.word(header) != 64 || m.word(header + 4) != 16 ||
+            m.word(header + 8) != 16 || m.word(header + 12) != 1 | 1 << 16 {
             t.Fatalf("invalid extended header for tree bitmap %d", id)
         }
     }

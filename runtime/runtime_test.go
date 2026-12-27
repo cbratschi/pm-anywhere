@@ -20,7 +20,6 @@ func useTestEngine(t testing.TB) {
     }
 
     path, err := filepath.Abs("../release/unicorn.dll")
-
     if err != nil {
         t.Fatal(err)
     }
@@ -41,13 +40,11 @@ func loadTest(t testing.TB, archive, member, args string) *Machine {
     }
 
     name, data, err := program.Read(path, member)
-
     if err != nil {
         t.Fatal(err)
     }
 
     m, err := New(name, data, args)
-
     if err != nil {
         t.Fatal(err)
     }
@@ -84,7 +81,6 @@ func TestBitmap(t *testing.T) {
     }
 
     p, err := m.Drive.Put("image.bmp", m.Image.Resource(2, 100))
-
     if err != nil {
         t.Fatal(err)
     }
@@ -128,7 +124,6 @@ func TestBitmap(t *testing.T) {
 func TestXML(t *testing.T) {
     m := loadTest(t, "fbrowser.zip", "SDK/XMLCHECK.EXE", "TEST.XML")
     _, err := m.Drive.Put("test.xml", []byte("<?xml version=\"1.0\"?><hello>PM Anywhere</hello>"))
-
     if err != nil {
         t.Fatal(err)
     }
@@ -162,7 +157,7 @@ func TestFileBrowserStartup(t *testing.T) {
     }
 
     if m.DeniedThreads != 0 ||
-        m.Buttons[0].X != m.Browser().Field.X+m.Browser().Field.W+10 ||
+        m.Buttons[0].X != m.Browser().Field.X + m.Browser().Field.W + 10 ||
         m.Buttons[0].Y != 3 {
         t.Fatal("unexpected worker or toolbar state", m.DeniedThreads, m.Buttons)
     }

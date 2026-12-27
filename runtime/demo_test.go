@@ -13,13 +13,13 @@ func TestDemoLifecycle(t *testing.T) {
     if os.IsNotExist(err) {
         t.Skip("requires the local demo bitmap")
     }
+
     if err != nil {
         t.Fatal(err)
     }
 
     m := loadTest(t, "bitmap.zip", "", "C:\\SPIRAL.BMP")
     name, err := m.Drive.Put("SPIRAL.BMP", data)
-
     if err != nil {
         t.Fatal(err)
     }

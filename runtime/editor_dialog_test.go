@@ -27,7 +27,7 @@ func TestEditorReopenCalculator(t *testing.T) {
             m.Title() != "Calc" {
             t.Fatalf(
                 "launch %d: %q, exit %d, %s",
-                attempt+1,
+                attempt + 1,
                 m.Title(),
                 m.ExitCode,
                 m.Console(),
@@ -61,13 +61,13 @@ func TestEditorReopenCalculator(t *testing.T) {
             m.FrameHandle() != editor ||
             len(m.Frames()) != 1 ||
             len(m.TakeDialogs()) != 0 {
-            t.Fatalf("close %d did not return to the editor: %s", attempt+1, m.Console())
+            t.Fatalf("close %d did not return to the editor: %s", attempt + 1, m.Console())
         }
 
         if len(m.services.switches) != switches || len(m.tables) != tables {
             t.Errorf(
                 "close %d left %d switch entries and %d accelerator tables, want %d and %d",
-                attempt+1,
+                attempt + 1,
                 len(m.services.switches),
                 len(m.tables),
                 switches,
@@ -114,7 +114,7 @@ func TestEditorSearchAfterCalculator(t *testing.T) {
         view := m.Canvas()
 
         if view == nil || view.Caret == nil || len(view.Runs) != 2 ||
-            view.Caret.X != view.Runs[0].X+6*view.Caret.W {
+            view.Caret.X != view.Runs[0].X + 6 * view.Caret.W {
             t.Fatal("Find did not move the caret to the match")
         }
 
@@ -123,7 +123,7 @@ func TestEditorSearchAfterCalculator(t *testing.T) {
         view = m.Canvas()
 
         if view == nil || len(view.Runs) != 2 ||
-            view.Runs[0].Text != "Hello "+change[1]+"!" || view.Runs[1].Text != "Second line" {
+            view.Runs[0].Text != "Hello " + change[1] + "!" || view.Runs[1].Text != "Second line" {
             t.Fatal("Replace left stale text in the document")
         }
     }

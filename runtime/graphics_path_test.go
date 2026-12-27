@@ -17,11 +17,11 @@ func TestGraphicsBoundary(t *testing.T) {
     h := m.clientHWND
 
     m.words(in, 2, 4)
-    m.words(in+8, 0, 0, 128, 128)
+    m.words(in + 8, 0, 0, 128, 128)
 
     if callOrdinal(t, m, "PMGPI.564", h, out, 0, in) == 0 ||
         callOrdinal(t, m, "PMGPI.538", h, 9, out, 0) == 0 ||
-        callOrdinal(t, m, "PMGPI.540", h, in+8) == 0 ||
+        callOrdinal(t, m, "PMGPI.540", h, in + 8) == 0 ||
         callOrdinal(t, m, "PMGPI.521", h, 2, 0) == 0 ||
         callOrdinal(t, m, "PMGPI.521", h, 3, 1) == 0 {
         t.Fatal("could not set up boundary measurement")
@@ -47,8 +47,8 @@ func TestGraphicsBoundary(t *testing.T) {
     m.graphicsAPI("GpiMove", params{h, in})
     m.graphicsAPI("GpiBox", params{h, 1, in + 8})
 
-    if m.surface.image.RGBAAt(6, 63-14) != rasterColor(0xff0000) ||
-        m.surface.image.RGBAAt(5, 63-14).A != 0 {
+    if m.surface.image.RGBAAt(6, 63 - 14) != rasterColor(0xff0000) ||
+        m.surface.image.RGBAAt(5, 63 - 14).A != 0 {
         t.Fatal("viewport was not applied to the visible drawing")
     }
 }
@@ -69,8 +69,8 @@ func TestRegionCutout(t *testing.T) {
     region := m.graphicsAPI("GpiCreateRegion", params{h, 1, in})
     hole := m.graphicsAPI("GpiCreateRegion", params{h})
 
-    if callOrdinal(t, m, "PMGPI.546", h, hole, 1, in+16) == 0 ||
-        callOrdinal(t, m, "PMGPI.407", h, hole, in+32) == 0 ||
+    if callOrdinal(t, m, "PMGPI.546", h, hole, 1, in + 16) == 0 ||
+        callOrdinal(t, m, "PMGPI.407", h, hole, in + 32) == 0 ||
         m.regions[hole] != image.Rect(5, 5, 15, 15) ||
         m.graphicsAPI("GpiCombineRegion", params{h, region, region, hole, 7}) != 3 {
         t.Fatal("in-place region subtraction failed")
@@ -79,7 +79,7 @@ func TestRegionCutout(t *testing.T) {
     m.words(in, 1, 4, 0, 3)
     m.graphicsAPI("GpiQueryRegionRects", params{h, region, 0, in, out})
 
-    if m.word(in+8) != 4 || m.gpiRect(out) != image.Rect(0, 0, 20, 5) {
+    if m.word(in + 8) != 4 || m.gpiRect(out) != image.Rect(0, 0, 20, 5) {
         t.Fatal("region enumeration lost bands or direction")
     }
 
@@ -91,9 +91,9 @@ func TestRegionCutout(t *testing.T) {
 
     dst := m.surface.image
 
-    if dst.RGBAAt(10, 63-10).A != 0 || dst.RGBAAt(10, 63-22).A != 0 ||
-        dst.RGBAAt(4, 63-10) != rasterColor(0x00ff00) ||
-        dst.RGBAAt(15, 63-10) != rasterColor(0x00ff00) {
+    if dst.RGBAAt(10, 63 - 10).A != 0 || dst.RGBAAt(10, 63 - 22).A != 0 ||
+        dst.RGBAAt(4, 63 - 10) != rasterColor(0x00ff00) ||
+        dst.RGBAAt(15, 63 - 10) != rasterColor(0x00ff00) {
         t.Fatal("clipping painted a hole or lost an outer strip")
     }
 }
@@ -120,15 +120,15 @@ func TestPathStrokeAndRegion(t *testing.T) {
 
     dst := m.surface.image
 
-    if dst.RGBAAt(10, 63-5) != rasterColor(0xff0000) ||
-        dst.RGBAAt(10, 63-10).A != 0 {
+    if dst.RGBAAt(10, 63 - 5) != rasterColor(0xff0000) ||
+        dst.RGBAAt(10, 63 - 10).A != 0 {
         t.Fatal("stroke did not follow the triangle boundary")
     }
 
     m.graphicsAPI("GpiPaintRegion", params{h, id})
 
-    if dst.RGBAAt(10, 63-10) != rasterColor(0xff0000) ||
-        dst.RGBAAt(22, 63-22).A != 0 {
+    if dst.RGBAAt(10, 63 - 10) != rasterColor(0xff0000) ||
+        dst.RGBAAt(22, 63 - 22).A != 0 {
         t.Fatal("a triangular region became a bounding rectangle")
     }
 }
@@ -144,16 +144,16 @@ func TestArcPositions(t *testing.T) {
     m.words(rasterPage, 5, 15, 15, 25, 25, 15, 15, 15)
     m.graphicsAPI("GpiMove", params{h, rasterPage})
 
-    if callOrdinal(t, m, "PMGPI.412", h, rasterPage+8) == 0 ||
+    if callOrdinal(t, m, "PMGPI.412", h, rasterPage + 8) == 0 ||
         m.positions[h] != (pair{25, 15}) ||
-        dst.RGBAAt(15, 63-25) != rasterColor(0x0000ff) || dst.RGBAAt(15, 63-5).A != 0 {
+        dst.RGBAAt(15, 63 - 25) != rasterColor(0x0000ff) || dst.RGBAAt(15, 63 - 5).A != 0 {
         t.Fatal("three-point arc missed its intermediate or final point")
     }
 
-    if callOrdinal(t, m, "PMGPI.612", h, rasterPage+24, 6<<16, 0, -90<<16) == 0 ||
+    if callOrdinal(t, m, "PMGPI.612", h, rasterPage + 24, 6 << 16, 0, -90 << 16) == 0 ||
         m.positions[h] != (pair{15, 9}) ||
-        dst.RGBAAt(23, 63-15) != rasterColor(0x0000ff) ||
-        dst.RGBAAt(15, 63-9) != rasterColor(0x0000ff) {
+        dst.RGBAAt(23, 63 - 15) != rasterColor(0x0000ff) ||
+        dst.RGBAAt(15, 63 - 9) != rasterColor(0x0000ff) {
         t.Fatal("partial arc failed to connect, sweep clockwise or advance its endpoint")
     }
 }

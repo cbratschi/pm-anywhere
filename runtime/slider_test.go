@@ -78,25 +78,25 @@ func TestPMViewPaletteDrag(t *testing.T) {
     }
 
     layout := m.layoutSlider(red)
-    x := red.X + red.W/2
+    x := red.X + red.W / 2
     bottom := m.Canvas().Height - 1 - red.Y
 
-    m.PressButton(x, bottom-layout.low)
+    m.PressButton(x, bottom - layout.low)
 
-    if moved, err := m.TrackControl(x, bottom-layout.position(122)); err != nil || !moved {
+    if moved, err := m.TrackControl(x, bottom - layout.position(122)); err != nil || !moved {
         t.Fatalf("initial drag returned %v, %v", moved, err)
     }
 
     requireDialogLabel(t, m, "HTML color: 7A0000")
 
     //continue tracking outside the slider until the button is released
-    if moved, err := m.TrackControl(x, bottom-red.H-5); err != nil || !moved {
+    if moved, err := m.TrackControl(x, bottom - red.H - 5); err != nil || !moved {
         t.Fatalf("drag beyond the top returned %v, %v", moved, err)
     }
 
     requireDialogLabel(t, m, "HTML color: FF0000")
 
-    if err := m.Click(x, bottom-red.H-5); err != nil {
+    if err := m.Click(x, bottom - red.H - 5); err != nil {
         t.Fatal(err)
     }
 

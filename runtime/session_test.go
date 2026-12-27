@@ -44,29 +44,29 @@ func checkDetachedSession(t *testing.T, m *Machine, addr int) {
 
     m.term = &terminal{debugSession: true}
 
-    if m.debugDetached(addr) != 0 || m.word(addr+8) != 0 {
+    if m.debugDetached(addr) != 0 || m.word(addr + 8) != 0 {
         t.Fatal("connection failed")
     }
 
-    m.words(addr+8, 10)
+    m.words(addr + 8, 10)
 
-    if m.debugDetached(addr) != 0 || int32(m.word(addr+8)) != -8 || m.word(addr+32) != 1 {
+    if m.debugDetached(addr) != 0 || int32(m.word(addr + 8)) != -8 || m.word(addr + 32) != 1 {
         t.Fatal("missing main module")
     }
 
-    m.words(addr+8, 10)
+    m.words(addr + 8, 10)
 
-    if m.debugDetached(addr) != 0 || m.word(addr+8) != 0 {
+    if m.debugDetached(addr) != 0 || m.word(addr + 8) != 0 {
         t.Fatal("unexpected repeat module notification")
     }
 
-    m.words(addr+8, 22)
+    m.words(addr + 8, 22)
 
     if m.debugDetached(addr) != 5 {
         t.Fatal("permitted a memory read")
     }
 
-    m.words(addr, terminalPID+1, 0, 21)
+    m.words(addr, terminalPID + 1, 0, 21)
 
     if m.debugDetached(addr) != 5 {
         t.Fatal("accepted an unrelated process")
@@ -84,7 +84,7 @@ func checkDetachedSession(t *testing.T, m *Machine, addr int) {
 func checkVirtualMedia(t *testing.T, m *Machine, addr int) {
     t.Helper()
 
-    if m.physicalDisk(params{1, addr, 2}) != 0 || m.word(addr)&65535 != 0 {
+    if m.physicalDisk(params{1, addr, 2}) != 0 || m.word(addr) & 65535 != 0 {
         t.Fatal("ordinary session advertised physical disks")
     }
 
@@ -96,30 +96,30 @@ func checkVirtualMedia(t *testing.T, m *Machine, addr int) {
         t.Fatal("open virtual disk")
     }
 
-    handle := m.word(addr+4) & 65535
+    handle := m.word(addr + 4) & 65535
     read := params{handle, 9, 0x64, addr + 16, 13, 0, addr + 256, 512, addr + 8}
 
-    m.write(addr+16, []byte{0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2})
-    m.write(addr+256, bytes.Repeat([]byte{255}, 512))
+    m.write(addr + 16, []byte{0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2})
+    m.write(addr + 256, bytes.Repeat([]byte{255}, 512))
 
-    if m.deviceControl(read) != 0 || m.word(addr+8) != 512 ||
-        !bytes.Equal(m.read(addr+256, 512), make([]byte, 512)) {
+    if m.deviceControl(read) != 0 || m.word(addr + 8) != 512 ||
+        !bytes.Equal(m.read(addr + 256, 512), make([]byte, 512)) {
         t.Fatal("incomplete sector")
     }
 
-    m.write(addr+17, []byte{diskHeads, 0})
+    m.write(addr + 17, []byte{diskHeads, 0})
 
     if m.deviceControl(read) != 87 {
         t.Fatal("accepted a head outside the disk")
     }
 
-    m.write(addr+17, []byte{0, 0, 0, diskCylinders >> 8})
+    m.write(addr + 17, []byte{0, 0, 0, diskCylinders >> 8})
 
     if m.deviceControl(read) != 87 {
         t.Fatal("accepted a cylinder outside the disk")
     }
 
-    m.write(addr+17, []byte{0, 0, 0, 0})
+    m.write(addr + 17, []byte{0, 0, 0, 0})
 
     read[7] = 511
 
@@ -230,7 +230,7 @@ func checkChildResults(t *testing.T, m *Machine, addr int) {
     request[4] = second
 
     if m.waitTool(request) != 0 || m.word(addr) != 0 ||
-        m.word(addr+4) != 73 || m.word(addr+8) != second {
+        m.word(addr + 4) != 73 || m.word(addr + 8) != second {
         t.Fatal("wrong result for the second child")
     }
 
@@ -242,7 +242,7 @@ func checkChildResults(t *testing.T, m *Machine, addr int) {
     pending.ExitCode = 19
     request[4] = 0
 
-    if m.waitTool(request) != 0 || m.word(addr+4) != 19 || m.word(addr+8) != first {
+    if m.waitTool(request) != 0 || m.word(addr + 4) != 19 || m.word(addr + 8) != first {
         t.Fatal("wait for any child lost the first result")
     }
 }
@@ -255,9 +255,9 @@ func checkEntryTransfer(t *testing.T, m *Machine, addr int) {
 
     text := []byte("First\r\nSecond")
 
-    m.write(addr+64, text)
+    m.write(addr + 64, text)
     m.words(addr, 0, len(text))
-    m.multilineMessage(field, 0x1c2, addr+64, len(text))
+    m.multilineMessage(field, 0x1c2, addr + 64, len(text))
 
     if m.multilineMessage(field, 0x1c3, addr, len(text)) != len(text) ||
         m.multilineMessage(field, 0x1bd, 1, 0) != 7 {
@@ -265,10 +265,10 @@ func checkEntryTransfer(t *testing.T, m *Machine, addr int) {
     }
 
     m.words(addr, 0)
-    m.multilineMessage(field, 0x1c2, addr+128, len(text))
-    m.multilineMessage(field, 0x1c4, addr, addr+4)
+    m.multilineMessage(field, 0x1c2, addr + 128, len(text))
+    m.multilineMessage(field, 0x1c4, addr, addr + 4)
 
-    if !bytes.Equal(m.read(addr+128, len(text)), text) {
+    if !bytes.Equal(m.read(addr + 128, len(text)), text) {
         t.Fatal("MLE export changed the text")
     }
 }

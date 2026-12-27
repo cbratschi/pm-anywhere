@@ -53,16 +53,16 @@ func TestIndependentSession(t *testing.T) {
     for _, field := range []int{0, 4, 8, 16, 20, 24, 28, 32, 36, 40, 52, 56} {
         original := m.word(data + field)
 
-        m.words(data+field, 1)
+        m.words(data + field, 1)
 
         if m.dispatch("DosStartSession", p) != 5 || m.word(sid) != 0 || m.word(pid) != 0 {
             t.Fatalf("accepted unsupported STARTDATA field at offset %d", field)
         }
 
-        m.words(data+field, original)
+        m.words(data + field, original)
     }
 
-    m.words(data+28, 3<<16)
+    m.words(data + 28, 3 << 16)
 
     if m.dispatch("DosStartSession", p) != 0 || m.word(sid) != 42 || m.word(pid) != 42 {
         t.Fatal("missing independent session identifiers")
@@ -79,7 +79,6 @@ func TestPMViewNewSession(t *testing.T) {
     m, _ := pmViewPair(t)
     title := m.Title()
     original, err := m.Drive.CopyFile(m.Name)
-
     if err != nil {
         t.Fatal(err)
     }
@@ -115,11 +114,9 @@ func TestPMViewNewSession(t *testing.T) {
     }
 
     child, err := request.Open()
-
     if err != nil {
         t.Fatal(err)
     }
-
     defer child.Close()
 
     if err := child.Run(); err != nil {

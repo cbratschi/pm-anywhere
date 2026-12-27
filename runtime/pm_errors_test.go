@@ -50,7 +50,7 @@ func TestLargeFileCalls(t *testing.T) {
 
     handle := m.word(output)
 
-    if m.word(output+4) != 2 {
+    if m.word(output + 4) != 2 {
         t.Fatal("expected a new file")
     }
 
@@ -62,7 +62,7 @@ func TestLargeFileCalls(t *testing.T) {
         t.Fatalf("seek returned %d", rc)
     }
 
-    if m.word(output) != 9 || m.word(output+4) != 0 {
+    if m.word(output) != 9 || m.word(output + 4) != 0 {
         t.Fatal("incorrect 64-bit seek result")
     }
 
@@ -123,7 +123,7 @@ func TestExtendedFileStatus(t *testing.T) {
             t.Fatalf("directory query at level %d returned %d", level, rc)
         }
 
-        if expected != 36 || m.word(data+size) != expected {
+        if expected != 36 || m.word(data + size) != expected {
             t.Fatalf("inconsistent extended attribute size at level %d", level)
         }
     }
@@ -135,7 +135,7 @@ func TestPMErrorInfo(t *testing.T) {
     m := newRasterMachine(t, 16, 16)
     m.alloc = make(map[int]int)
 
-    m.set(sp, rasterPage+4096)
+    m.set(sp, rasterPage + 4096)
 
     if m.pmAPI("WinSetActiveWindow", params{1, 0x7777}) != 0 {
         t.Fatal("invalid window accepted")
@@ -150,7 +150,7 @@ func TestPMErrorInfo(t *testing.T) {
     m.workerID = 0
     address := m.pmAPI("WinGetErrorInfo", params{})
 
-    if address == 0 || m.word(address) != 20 || m.word(address+4)&65535 != 0x1001 {
+    if address == 0 || m.word(address) != 20 || m.word(address + 4) & 65535 != 0x1001 {
         t.Fatal("missing PMERR_INVALID_HWND details")
     }
 
@@ -185,11 +185,11 @@ func TestThreadStorage(t *testing.T) {
     m.words(tlsBase, 17)
     m.switchStorage(1, 0)
 
-    if m.word(tlsBase) != 42 || m.word(tlsBase+4) != 21 {
+    if m.word(tlsBase) != 42 || m.word(tlsBase + 4) != 21 {
         t.Fatal("worker overwrote owner data")
     }
 
-    if m.freeThreadMemory(tlsBase+4) == 0 || m.freeThreadMemory(tlsBase) != 0 {
+    if m.freeThreadMemory(tlsBase + 4) == 0 || m.freeThreadMemory(tlsBase) != 0 {
         t.Fatal("expected only the base address to free the allocation")
     }
 
@@ -229,8 +229,8 @@ func TestContainerRecordLifetime(t *testing.T) {
 
     m.words(ptr, first)
 
-    if m.containerMessage(h, 0x346, ptr, free|1) != 2 ||
-        len(c.parents) != 2 || m.word(second+16) != last {
+    if m.containerMessage(h, 0x346, ptr, free | 1) != 2 ||
+        len(c.parents) != 2 || m.word(second + 16) != last {
         t.Fatal("removing the first record invalidated its siblings")
     }
 
@@ -272,19 +272,19 @@ func TestContainerSiblings(t *testing.T) {
     m := &Machine{Presentation: newPresentation()}
     m.containers = map[int]*containerView{handle: view}
 
-    if m.containerMessage(handle, query, 30, order|0x10) != 10 ||
-        m.containerMessage(handle, query, 0, order|0x20) != 40 ||
-        m.containerMessage(handle, query, 10, order|0x100) != 40 ||
-        m.containerMessage(handle, query, 40, order|0x100) != 0 {
+    if m.containerMessage(handle, query, 30, order | 0x10) != 10 ||
+        m.containerMessage(handle, query, 0, order | 0x20) != 40 ||
+        m.containerMessage(handle, query, 10, order | 0x100) != 40 ||
+        m.containerMessage(handle, query, 40, order | 0x100) != 0 {
         t.Fatal("a root query included a descendant")
     }
 
-    if m.containerMessage(handle, query, 10, order|2) != 20 ||
-        m.containerMessage(handle, query, 10, order|4) != 50 ||
-        m.containerMessage(handle, query, 20, order|0x100) != 50 ||
-        m.containerMessage(handle, query, 50, order|0x80) != 20 ||
-        m.containerMessage(handle, query, 30, order|1) != 20 ||
-        m.containerMessage(handle, query, 30, order|0x100) != 0 {
+    if m.containerMessage(handle, query, 10, order | 2) != 20 ||
+        m.containerMessage(handle, query, 10, order | 4) != 50 ||
+        m.containerMessage(handle, query, 20, order | 0x100) != 50 ||
+        m.containerMessage(handle, query, 50, order | 0x80) != 20 ||
+        m.containerMessage(handle, query, 30, order | 1) != 20 ||
+        m.containerMessage(handle, query, 30, order | 0x100) != 0 {
         t.Fatal("a sibling query crossed a tree level")
     }
 }

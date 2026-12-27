@@ -8,7 +8,7 @@ func pressDialogButton(t *testing.T, m *Machine, id int) {
 
     for _, c := range m.dialogItems {
         if c.ID == id {
-            if err := m.Click(c.X+c.W/2, m.Canvas().Height-c.Y-c.H/2); err != nil {
+            if err := m.Click(c.X + c.W / 2, m.Canvas().Height - c.Y - c.H / 2); err != nil {
                 t.Fatal(err)
             }
 
@@ -125,9 +125,9 @@ func exerciseTabs(t *testing.T, m *Machine, book *notebook) {
 
         for page := 2; page <= len(book.pages); page++ {
             tabs, _ := m.bookLayout(item, book)
-            next := tabs[len(tabs)-1]
+            next := tabs[len(tabs) - 1]
 
-            if err := m.Click(next.x+next.w-5, m.Canvas().Height-next.y-next.h+5); err != nil {
+            if err := m.Click(next.x + next.w - 5, m.Canvas().Height - next.y - next.h + 5); err != nil {
                 t.Fatal(err)
             }
 
@@ -233,8 +233,8 @@ func checkNotebookThemes(t *testing.T, m *Machine, book *notebook) {
                 break
             }
 
-            x := arrow.x + arrow.w/2
-            y := initial.Height - arrow.y - arrow.h/2
+            x := arrow.x + arrow.w / 2
+            y := initial.Height - arrow.y - arrow.h / 2
 
             if err := m.Click(x, y); err != nil {
                 t.Fatal(err)
@@ -246,7 +246,7 @@ func checkNotebookThemes(t *testing.T, m *Machine, book *notebook) {
         }
 
         for i, page := range book.pages {
-            if page.style&64 != 0 && !seen[i+1] {
+            if page.style & 64 != 0 && !seen[i + 1] {
                 t.Fatalf("unreachable tab %q", page.tab)
             }
         }

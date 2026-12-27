@@ -19,7 +19,6 @@ func pmViewPair(t *testing.T) (*Machine, *Observations) {
 
     for _, name := range []string{"SPIRAL.BMP", "JULIA.BMP"} {
         data, err := os.ReadFile("../apps/" + name)
-
         if err != nil {
             t.Fatal(err)
         }
@@ -388,11 +387,11 @@ func checkPMViewHandleDrag(t *testing.T, m *Machine, x, y int, want string) {
         t.Fatal(err)
     }
 
-    if err := m.DragTo(x+24, y+16, false); err != nil {
+    if err := m.DragTo(x + 24, y + 16, false); err != nil {
         t.Fatal(err)
     }
 
-    if err := m.DragTo(x+24, y+16, true); err != nil {
+    if err := m.DragTo(x + 24, y + 16, true); err != nil {
         t.Fatal(err)
     }
 
@@ -485,7 +484,7 @@ func TestPMViewSecondaryFrames(t *testing.T) {
     for _, label := range []string{"JULIA.BMP", "Open"} {
         run := requireDialogLabel(t, m, label)
 
-        if err := m.Click(run.X+4, run.Y+6); err != nil {
+        if err := m.Click(run.X + 4, run.Y + 6); err != nil {
             t.Fatal(err)
         }
     }
@@ -585,11 +584,11 @@ func checkPMViewThumbnails(t *testing.T, m *Machine, picture *Drawing) {
 
     for _, label := range []string{"JULIA.BMP", "SPIRAL.BMP"} {
         run := requireDialogLabel(t, m, label)
-        middle := run.Left() + run.Width()/2 - picture.X
+        middle := run.Left() + run.Width() / 2 - picture.X
         colors := make(map[int]bool)
 
-        for y := run.Y - picture.Y - 75; y < run.Y-picture.Y; y++ {
-            for x := middle - 32; x < middle+32; x++ {
+        for y := run.Y - picture.Y - 75; y < run.Y - picture.Y; y++ {
+            for x := middle - 32; x < middle + 32; x++ {
                 pixel := picture.Image.At(x, y)
                 _, _, _, alpha := pixel.RGBA()
 
@@ -610,7 +609,7 @@ func clickPMViewLabel(t *testing.T, m *Machine, label string) {
     t.Helper()
 
     run := requireDialogLabel(t, m, label)
-    x, y := run.Left()+3, run.Y+4
+    x, y := run.Left() + 3, run.Y + 4
 
     m.PressButton(x, y)
 
@@ -624,7 +623,6 @@ func clickPMViewLabel(t *testing.T, m *Machine, label string) {
 func TestPMViewFolderTree(t *testing.T) {
     m, _ := pmViewPair(t)
     data, err := m.Drive.CopyFile("JULIA.BMP")
-
     if err != nil {
         t.Fatal(err)
     }
@@ -696,7 +694,7 @@ func expandPMViewRow(t *testing.T, m *Machine, label string) {
         }
 
         x := item.X + row.line.Min.X + 5
-        y := m.Canvas().Height - item.Y - item.H + row.line.Min.Y + row.line.Dy()/2
+        y := m.Canvas().Height - item.Y - item.H + row.line.Min.Y + row.line.Dy() / 2
 
         if err := m.Click(x, y); err != nil {
             t.Fatal(err)
@@ -754,7 +752,7 @@ func TestPMViewSaveCopy(t *testing.T) {
     source := pmViewBMPPixels(t, m, "C:\\SPIRAL.BMP")
     saved := pmViewBMPPixels(t, m, "C:\\NEWCOPY.BMP")
 
-    if len(source) != 640*420*3 || !bytes.Equal(source, saved) {
+    if len(source) != 640 * 420 * 3 || !bytes.Equal(source, saved) {
         t.Fatal("PMView changed the bitmap pixels when saving a copy")
     }
 }
@@ -824,7 +822,7 @@ func convertPMViewCopy(t *testing.T, m *Machine, format string) {
         }
 
         for index, choice := range field.Choices {
-            if !strings.HasPrefix(choice, strings.ToUpper(format)+" - ") {
+            if !strings.HasPrefix(choice, strings.ToUpper(format) + " - ") {
                 continue
             }
 
@@ -842,9 +840,9 @@ func convertPMViewCopy(t *testing.T, m *Machine, format string) {
         clickPMViewLabel(t, m, original)
     }
 
-    name := requireDialogLabel(t, m, "SPIRAL."+format)
+    name := requireDialogLabel(t, m, "SPIRAL." + format)
 
-    if err := m.SetField(name.Window, "COPY."+format, -1); err != nil {
+    if err := m.SetField(name.Window, "COPY." + format, -1); err != nil {
         t.Fatal(err)
     }
 
@@ -869,29 +867,27 @@ func checkPMViewPNG(t *testing.T, m *Machine, source []byte) {
     const width, height = 640, 420
 
     data, err := m.Drive.CopyFile("C:\\COPY.PNG")
-
     if err != nil {
         t.Fatal(err)
     }
 
     img, err := png.Decode(bytes.NewReader(data))
-
     if err != nil {
         t.Fatal(err)
     }
 
     if img.Bounds().Dx() != width || img.Bounds().Dy() != height ||
-        len(source) != width*height*3 {
+        len(source) != width * height * 3 {
         t.Fatal("unexpected conversion dimensions")
     }
 
     for y := range height {
         for x := range width {
-            offset := ((height-1-y)*width + x) * 3
+            offset := ((height - 1 - y) * width + x) * 3
             r, g, b, a := img.At(x, y).RGBA()
 
-            if byte(b>>8) != source[offset] || byte(g>>8) != source[offset+1] ||
-                byte(r>>8) != source[offset+2] || a != 0xffff {
+            if byte(b >> 8) != source[offset] || byte(g >> 8) != source[offset + 1] ||
+                byte(r >> 8) != source[offset + 2] || a != 0xffff {
                 t.Fatalf("PNG conversion changed the pixel at (%d, %d)", x, y)
             }
         }
@@ -904,7 +900,6 @@ func pmViewBMPPixels(t *testing.T, m *Machine, name string) []byte {
     t.Helper()
 
     data, err := m.Drive.CopyFile(name)
-
     if err != nil {
         t.Fatal(err)
     }
@@ -964,7 +959,7 @@ func checkPreferencePages(t *testing.T, m *Machine) {
                 t.Fatal(err)
             }
 
-            if book.active != i+1 || len(m.pages[page.window]) == 0 {
+            if book.active != i + 1 || len(m.pages[page.window]) == 0 {
                 t.Fatalf("empty or inactive notebook page %q", page.tab)
             }
 
@@ -990,7 +985,6 @@ func checkPreferencePages(t *testing.T, m *Machine) {
 func TestPMViewPicker(t *testing.T) {
     m := loadTest(t, program.PMViewInstaller, "", "C:\\SPIRAL.BMP")
     data, err := os.ReadFile("../apps/SPIRAL.BMP")
-
     if err != nil {
         t.Fatal(err)
     }

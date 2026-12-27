@@ -62,7 +62,6 @@ func TestEntryProtection(t *testing.T) {
 func TestPMViewFileOperations(t *testing.T) {
     m, _ := pmViewPair(t)
     source, err := m.Drive.CopyFile("SPIRAL.BMP")
-
     if err != nil {
         t.Fatal(err)
     }
@@ -85,7 +84,7 @@ func TestPMViewFileOperations(t *testing.T) {
 
     saved := pmViewBMPPixels(t, m, "SPIRAL.BMP")
 
-    if len(saved) != 640*420*3 || len(original) != len(saved) {
+    if len(saved) != 640 * 420 * 3 || len(original) != len(saved) {
         t.Fatalf("unexpected bitmap sizes %d and %d", len(original), len(saved))
     }
 
@@ -119,7 +118,7 @@ func TestPMViewFileOperations(t *testing.T) {
 func transferPMViewFile(t *testing.T, m *Machine, commandID int, folder string) {
     t.Helper()
 
-    if _, err := m.Drive.Put(folder+"/README.TXT", nil); err != nil {
+    if _, err := m.Drive.Put(folder + "/README.TXT", nil); err != nil {
         t.Fatal(err)
     }
 
@@ -144,7 +143,7 @@ func transferPMViewFile(t *testing.T, m *Machine, commandID int, folder string) 
         t.Fatalf("incorrect source or target protection in %q", m.Title())
     }
 
-    if err := m.SetField(target, "C:\\"+folder, -1); err != nil {
+    if err := m.SetField(target, "C:\\" + folder, -1); err != nil {
         t.Fatal(err)
     }
 

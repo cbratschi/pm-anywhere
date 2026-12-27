@@ -47,11 +47,11 @@ func TestEditor(t *testing.T) {
                 t.Fatal("open failed", m.Title(), v.Runs)
             }
 
-            if v.CaretStyle&6 != 4 {
+            if v.CaretStyle & 6 != 4 {
                 t.Fatalf("expected a solid blinking caret, got flags %#x", v.CaretStyle)
             }
 
-            if err := m.Click(v.Runs[1].X+2*v.Caret.W, v.Runs[1].Y+3); err != nil {
+            if err := m.Click(v.Runs[1].X + 2 * v.Caret.W, v.Runs[1].Y + 3); err != nil {
                 t.Fatal(err)
             }
 
@@ -165,7 +165,7 @@ func TestMixer(t *testing.T) {
 
         for _, c := range m.dialogItems {
             if c.ID == id {
-                if err := m.Click(c.X+offset, v.Height-1-c.Y-c.H/2); err != nil {
+                if err := m.Click(c.X + offset, v.Height - 1 - c.Y - c.H / 2); err != nil {
                     t.Fatal(err)
                 }
 
@@ -187,7 +187,7 @@ func TestMixer(t *testing.T) {
             t.Fatal("spin field exceeds its text row", height)
         }
 
-        if err := m.Click(item.X+4, v.Height-item.Y-height-1); err != nil {
+        if err := m.Click(item.X + 4, v.Height - item.Y - height - 1); err != nil {
             t.Fatal(err)
         }
 

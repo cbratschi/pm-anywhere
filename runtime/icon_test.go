@@ -16,9 +16,9 @@ func TestIconDepth(t *testing.T) {
         {4, 0, 13},
         {8, 14, 213},
     } {
-        mask := test.header + 58 + 3*(1<<test.depth)
+        mask := test.header + 58 + 3 * (1 << test.depth)
         pixels := mask + 256
-        file := make([]byte, pixels+32*32*test.depth/8)
+        file := make([]byte, pixels + 32 * 32 * test.depth / 8)
 
         if test.header != 0 {
             copy(file, "BA")
@@ -37,15 +37,15 @@ func TestIconDepth(t *testing.T) {
         le.PutUint16(raw[54:], 1)
         le.PutUint16(raw[56:], uint16(test.depth))
         copy(raw[61:], []byte{6, 5, 4})
-        copy(raw[58+3*int(test.index):], []byte{3, 2, 1})
+        copy(raw[58 + 3 * int(test.index):], []byte{3, 2, 1})
 
-        file[mask+128] = 0x20
+        file[mask + 128] = 0x20
 
         if test.depth == 4 {
-            file[pixels] = test.index<<4 | 1
+            file[pixels] = test.index << 4 | 1
         } else {
             file[pixels] = test.index
-            file[pixels+1] = 1
+            file[pixels + 1] = 1
         }
 
         source := Image{resources: map[resourceID][]byte{{1, 1}: file}}
@@ -59,7 +59,7 @@ func TestIconDepth(t *testing.T) {
             t.Fatalf("incorrect %d-bit icon pixels", test.depth)
         }
 
-        source.resources[resourceID{1, 1}] = file[:len(file)-1]
+        source.resources[resourceID{1, 1}] = file[:len(file) - 1]
 
         if source.Icon(1) != nil {
             t.Fatalf("accepted truncated %d-bit icon", test.depth)
@@ -77,13 +77,13 @@ func TestIconArray(t *testing.T) {
     const largeMask = pixels + 512
     const largePixels = largeMask + 640
 
-    file := make([]byte, largePixels+40*40)
+    file := make([]byte, largePixels + 40 * 40)
 
     putIconHeader(file, 32, 4, mask, pixels)
     le.PutUint32(file[6:], second)
     putIconHeader(file[second:], 40, 8, largeMask, largePixels)
-    le.PutUint32(file[second+6:], second)
-    copy(file[second+14+58:], []byte{3, 2, 1})
+    le.PutUint32(file[second + 6:], second)
+    copy(file[second + 14 + 58:], []byte{3, 2, 1})
 
     source := Image{resources: map[resourceID][]byte{{1, 1}: file}}
     large := source.Icon(1)
@@ -97,7 +97,7 @@ func TestIconArray(t *testing.T) {
         t.Fatal("incorrect application or pointer plane")
     }
 
-    source.resources[resourceID{1, 1}] = file[:len(file)-1]
+    source.resources[resourceID{1, 1}] = file[:len(file) - 1]
 
     if fallback := source.Icon(1); fallback == nil || fallback.Bounds().Dx() != 32 {
         t.Fatal("missing fallback for incomplete array member")
@@ -112,7 +112,7 @@ func putIconHeader(file []byte, side, depth, mask, pixels int) {
     copy(raw, "CI")
     le.PutUint32(raw[10:], uint32(mask))
     le.PutUint16(raw[18:], uint16(side))
-    le.PutUint16(raw[20:], uint16(2*side))
+    le.PutUint16(raw[20:], uint16(2 * side))
     copy(raw[32:], "CI")
     le.PutUint32(raw[42:], uint32(pixels))
     le.PutUint16(raw[50:], uint16(side))
@@ -153,7 +153,7 @@ func TestDialogIconIsolation(t *testing.T) {
     current := m.pmAPI("WinDefDlgProc", params{dialog, wmQueryIcon})
     parent := m.pmAPI("WinDefWindowProc", params{m.frameHWND, wmQueryIcon})
 
-    if current != 0 || m.IconID() != 0 || parent != resourcePointerBase+appIcon {
+    if current != 0 || m.IconID() != 0 || parent != resourcePointerBase + appIcon {
         t.Fatal("an explicit clear affected the wrong frame", current, parent)
     }
 

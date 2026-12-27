@@ -52,9 +52,9 @@ func TestWindowVisibility(t *testing.T) {
         t.Fatal("locked snapshot or ancestor clipping failed")
     }
 
-    if callOrdinal(t, m, "PMWIN.755", m.frameHWND, rasterPage+32, rasterPage) != 1 ||
-        m.word(rasterPage+32) != 3 || m.word(rasterPage+56) != m.frameHWND ||
-        m.word(rasterPage+40) <= 0 || m.word(rasterPage+36) <= 0 {
+    if callOrdinal(t, m, "PMWIN.755", m.frameHWND, rasterPage + 32, rasterPage) != 1 ||
+        m.word(rasterPage + 32) != 3 || m.word(rasterPage + 56) != m.frameHWND ||
+        m.word(rasterPage + 40) <= 0 || m.word(rasterPage + 36) <= 0 {
         t.Fatal("invalid minimized SWP")
     }
 }
@@ -137,13 +137,13 @@ func TestWindowParameters(t *testing.T) {
     }
 
     m.putText(rasterPage, "Picture", 64)
-    m.putText(rasterPage+64, "Zoom", 64)
+    m.putText(rasterPage + 64, "Zoom", 64)
 
     atomID := callOrdinal(t, m, "PMWIN.700", 1, rasterPage)
 
     if callOrdinal(t, m, "PMWIN.802", 1, atomID, out, 32) != 7 ||
         m.text(out) != "Picture" ||
-        callOrdinal(t, m, "PMWIN.708", 16, 850, 1, rasterPage, rasterPage+64, 0) != 2 ||
+        callOrdinal(t, m, "PMWIN.708", 16, 850, 1, rasterPage, rasterPage + 64, 0) != 2 ||
         callOrdinal(t, m, "PMWIN.779", 16, 0, 17, 4, out) != 3 ||
         m.text(out) != "Yes" {
         t.Fatal("comparison, atom or message table lookup failed")
@@ -157,10 +157,10 @@ func TestWindowParameters(t *testing.T) {
     }
 
     if callOrdinal(t, m, "PMWIN.938", m.frameHWND, 2, 4, rasterPage) != 1 ||
-        callOrdinal(t, m, "PMWIN.939", m.clientHWND, 2, 0, out, 4, out+4, 2) != 4 ||
-        m.word(out+4) != 0x224466 ||
+        callOrdinal(t, m, "PMWIN.939", m.clientHWND, 2, 0, out, 4, out + 4, 2) != 4 ||
+        m.word(out + 4) != 0x224466 ||
         callOrdinal(t, m, "PMWIN.940", m.frameHWND, 2) != 1 ||
-        callOrdinal(t, m, "PMWIN.939", m.clientHWND, 2, 0, out, 4, out+4, 2) != 0 {
+        callOrdinal(t, m, "PMWIN.939", m.clientHWND, 2, 0, out, 4, out + 4, 2) != 0 {
         t.Fatal("presentation inheritance or removal failed")
     }
 }
@@ -185,8 +185,8 @@ func TestTrackRectangle(t *testing.T) {
     }
 
     if callOrdinal(t, m, "PMWIN.890", m.clientHWND, 0, rasterPage) != 1 ||
-        m.word(rasterPage+24) != 14 || m.word(rasterPage+28) != 44 ||
-        m.word(rasterPage+36) != 64 || m.capture != 999 {
+        m.word(rasterPage + 24) != 14 || m.word(rasterPage + 28) != 44 ||
+        m.word(rasterPage + 36) != 64 || m.capture != 999 {
         t.Fatal("tracked rectangle did not snap to grid and boundary")
     }
 

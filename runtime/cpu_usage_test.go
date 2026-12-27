@@ -102,9 +102,9 @@ func TestVirtualCPUCounters(t *testing.T) {
 
     target := m.word(output)
 
-    m.words(output+32, 0xbadf00d)
+    m.words(output + 32, 0xbadf00d)
 
-    if m.invoke(target, 0x63, output, 0, 0) != 0 || m.word(output+32) != 0xbadf00d {
+    if m.invoke(target, 0x63, output, 0, 0) != 0 || m.word(output + 32) != 0xbadf00d {
         t.Fatal("invalid CPUUTIL block length")
     }
 
@@ -114,7 +114,7 @@ func TestVirtualCPUCounters(t *testing.T) {
     busy := le.Uint64(data[16:])
 
     if total < 7200000000 ||
-        total != idle+busy ||
+        total != idle + busy ||
         busy < 240000000 ||
         le.Uint64(data[24:]) != 0 {
         t.Fatal("invalid CPUUTIL fields", total, idle, busy)

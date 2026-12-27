@@ -20,7 +20,7 @@ func newAPIMachine(t *testing.T) *Machine {
     m.ExitCode = -1
 
     uc(memMap(m.handle, gdt, 0x9000, 3))
-    m.set(sp, rasterPage+page)
+    m.set(sp, rasterPage + page)
     m.words(pib, 1, 0, 1)
 
     return m
@@ -97,7 +97,7 @@ func TestNestedWorkerWait(t *testing.T) {
     m.setup(im, "TEST.EXE", "")
     t.Cleanup(m.Close)
 
-    result := m.invoke(traps+2, 8)
+    result := m.invoke(traps + 2, 8)
 
     if result != 0 || len(m.blocked) != 1 || m.blocked[0].event != 7 ||
         len(m.workers) != 0 || m.depth != 0 || m.workerDepth != 0 {
@@ -137,7 +137,7 @@ func interactiveLoop(t *testing.T, count int) *Machine {
     } else {
         //decrement ECX until zero, then return through the process exit stub
         m.set(cx, count)
-        m.set(sp, rasterPage+page-4)
+        m.set(sp, rasterPage + page - 4)
         m.words(m.reg(sp), traps)
         m.write(code, []byte{0x49, 0x75, 0xfd, 0xc3})
     }
@@ -384,12 +384,12 @@ func TestPrivateLibraryPath(t *testing.T) {
     m := newAPIMachine(t)
 
     m.putText(rasterPage, "C:\\LIB", 64)
-    m.putText(rasterPage+64, "%BEGINLIBPATH%;D:\\BIN", 64)
+    m.putText(rasterPage + 64, "%BEGINLIBPATH%;D:\\BIN", 64)
 
     if callOrdinal(t, m, "DOSCALLS.873", rasterPage, 1) != 0 ||
-        callOrdinal(t, m, "DOSCALLS.873", rasterPage+64, 2) != 0 ||
-        callOrdinal(t, m, "DOSCALLS.874", rasterPage+128, 2) != 0 ||
-        m.text(rasterPage+128) != "C:\\LIB;D:\\BIN" {
+        callOrdinal(t, m, "DOSCALLS.873", rasterPage + 64, 2) != 0 ||
+        callOrdinal(t, m, "DOSCALLS.874", rasterPage + 128, 2) != 0 ||
+        m.text(rasterPage + 128) != "C:\\LIB;D:\\BIN" {
         t.Fatal("extended library path did not round-trip")
     }
 
@@ -414,7 +414,7 @@ func TestMemoryQuery(t *testing.T) {
 
     base := m.word(rasterPage)
 
-    m.words(base+page, 999)
+    m.words(base + page, 999)
 
     if rc := m.dispatch("DosSetMem", params{base + page, page, pagDecommit}); rc != 0 {
         t.Fatalf("decommit returned %d", rc)
@@ -430,10 +430,10 @@ func TestMemoryQuery(t *testing.T) {
         address: base + page,
         access:  0,
     }, {
-        address: base + 2*page,
+        address: base + 2 * page,
         access:  0x13,
     }} {
-        m.words(count, 3*page)
+        m.words(count, 3 * page)
 
         if callOrdinal(t, m, "DOSCALLS.306", c.address, count, flags) != 0 ||
             m.word(count) != page || m.word(flags) != c.access {
@@ -441,7 +441,7 @@ func TestMemoryQuery(t *testing.T) {
         }
     }
 
-    if m.word(base+page) != 0 || m.dispatch("DosFreeMem", params{base}) != 0 ||
+    if m.word(base + page) != 0 || m.dispatch("DosFreeMem", params{base}) != 0 ||
         callOrdinal(t, m, "DOSCALLS.306", base, count, flags) != 0 ||
         m.word(flags) != pagFree {
         t.Fatal("released bytes or page attributes were retained")
@@ -495,13 +495,13 @@ func TestPipeAndQueueState(t *testing.T) {
     writer := m.word(out)
 
     if callOrdinal(t, m, "QUECALLS.14", writer, 88, 4, name, 2) != 0 ||
-        callOrdinal(t, m, "QUECALLS.14", writer, 99, 8, name+4, 9) != 0 ||
+        callOrdinal(t, m, "QUECALLS.14", writer, 99, 8, name + 4, 9) != 0 ||
         m.events[7] != 1 {
         t.Fatal("write or one-shot notification failed")
     }
 
     if callOrdinal(t, m, "QUECALLS.13", owner, out, count, ptr, id, 1, priority, 0) != 0 ||
-        m.word(out+4) != 99 || m.word(ptr) != name+4 || m.read(priority, 1)[0] != 9 {
+        m.word(out + 4) != 99 || m.word(ptr) != name + 4 || m.read(priority, 1)[0] != 9 {
         t.Fatal("the highest priority request was not first")
     }
 

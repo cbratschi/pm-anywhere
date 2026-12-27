@@ -94,7 +94,6 @@ func TestOpaqueTextClip(t *testing.T) {
 func TestPMTextMetrics(t *testing.T) {
     if path := os.Getenv("PMANYWHERE_TEST_FONT"); path != "" {
         data, err := os.ReadFile(path)
-
         if err != nil {
             t.Fatal(err)
         }
@@ -120,14 +119,14 @@ func TestPMTextMetrics(t *testing.T) {
 
     metrics := m.face(ps).Metrics()
 
-    if m.word(dest+112) != metrics.Height() ||
-        m.word(dest+188) != metrics.Underline() ||
-        m.word(dest+138)&65535 != 90 {
+    if m.word(dest + 112) != metrics.Height() ||
+        m.word(dest + 188) != metrics.Underline() ||
+        m.word(dest + 138) & 65535 != 90 {
         t.Fatal("packed FONTMETRICS")
     }
 
     if _, ok := metrics.Physical(); ok &&
-        (m.word(dest+72) != 7 || m.word(dest+100) != 4 || m.word(dest+104) != 14 || m.word(dest+188) != 2) {
+        (m.word(dest + 72) != 7 || m.word(dest + 100) != 4 || m.word(dest + 104) != 14 || m.word(dest + 188) != 2) {
         t.Fatal("original FOCA metrics")
     }
 
@@ -135,9 +134,9 @@ func TestPMTextMetrics(t *testing.T) {
 
     m.pmAPI("GpiQueryTextBox", params{ps, n, ptr, 5, dest})
 
-    if m.word(dest+16) != metrics.Width("Größer") ||
-        m.word(dest+32) != m.word(dest+16) ||
-        int32(m.word(dest+12)) != -int32(metrics.Descent) {
+    if m.word(dest + 16) != metrics.Width("Größer") ||
+        m.word(dest + 32) != m.word(dest + 16) ||
+        int32(m.word(dest + 12)) != -int32(metrics.Descent) {
         t.Fatal("CP850 text extent")
     }
 
@@ -148,7 +147,7 @@ func TestPMTextMetrics(t *testing.T) {
     m.pmAPI("WinDrawText", params{ps, n, ptr, dest, 1, 0, 0x2000})
 
     if len(m.marks[ps]) != 1 ||
-        m.marks[ps][0].X != 10+metrics.Width("A") ||
+        m.marks[ps][0].X != 10 + metrics.Width("A") ||
         m.marks[ps][0].W != metrics.Width("W") ||
         m.Labels[0].Text != "AWi" {
         t.Fatal("mnemonic", m.marks[ps], m.Labels)
@@ -162,28 +161,28 @@ func TestPMTextMetrics(t *testing.T) {
     width := metrics.Width("A~Wi")
 
     if got := m.marks[ps]; len(got) != 1 ||
-        got[0].X != 50-width/2 ||
+        got[0].X != 50 - width / 2 ||
         got[0].W != width ||
-        got[0].Y != 100-40+metrics.Underline()-1 {
+        got[0].Y != 100 - 40 + metrics.Underline() - 1 {
         t.Fatal("centered underscore", got)
     }
 
-    m.words(ptr, 56|32<<16, 0)
-    m.putText(ptr+8, "WarpSans", 32)
+    m.words(ptr, 56 | 32 << 16, 0)
+    m.putText(ptr + 8, "WarpSans", 32)
     m.pmAPI("GpiCreateLogFont", params{ps, 0, 2, ptr})
     m.pmAPI("GpiSetCharSet", params{ps, 2})
     m.pmAPI("GpiQueryFontMetrics", params{ps, 228, dest})
 
-    if !m.face(ps).Bold || m.face(ps).Metrics() == metrics || m.word(dest+148)&32 == 0 {
+    if !m.face(ps).Bold || m.face(ps).Metrics() == metrics || m.word(dest + 148) & 32 == 0 {
         t.Fatal("bold logical font")
     }
 
     m.pmAPI("GpiSetCharSet", params{ps, 0})
-    m.words(ptr, 56|2<<16, 0)
-    m.putText(ptr+8, "Courier", 32)
+    m.words(ptr, 56 | 2 << 16, 0)
+    m.putText(ptr + 8, "Courier", 32)
     m.pmAPI("GpiCreateLogFont", params{ps, 0, 1, ptr})
     m.pmAPI("GpiSetCharSet", params{ps, 1})
-    m.words(dest, 9<<16, 14<<16)
+    m.words(dest, 9 << 16, 14 << 16)
     m.pmAPI("GpiSetCharBox", params{ps, dest})
     m.pmAPI("GpiQueryCharBox", params{ps, ptr})
 
@@ -191,8 +190,8 @@ func TestPMTextMetrics(t *testing.T) {
 
     if !f.Underscore ||
         !f.Mono ||
-        m.word(ptr) != 9<<16 ||
-        m.word(ptr+4) != 14<<16 ||
+        m.word(ptr) != 9 << 16 ||
+        m.word(ptr + 4) != 14 << 16 ||
         m.face(client).Mono {
         t.Fatal("logical font", f)
     }
@@ -217,13 +216,14 @@ func TestGuestHistory(t *testing.T) {
     }
 
     _, err := m.Drive.Put("NOTES.TXT", []byte("History test"))
+
     ok(err)
 
     ok(m.Run())
 
     v := m.Browser()
 
-    if len(v.ToolText) != 1 || v.Entry.W >= v.Field.W || v.Entry.X != v.Field.X+2 {
+    if len(v.ToolText) != 1 || v.Entry.W >= v.Field.W || v.Entry.X != v.Field.X + 2 {
         t.Fatal("missing guest combo paint", v.ToolText, v.Entry)
     }
 
@@ -233,7 +233,7 @@ func TestGuestHistory(t *testing.T) {
 
     for _, mark := range v.ToolMarks {
         if mark.X == caption.X &&
-            mark.Y == caption.Y+metrics.Height() &&
+            mark.Y == caption.Y + metrics.Height() &&
             mark.W == metrics.Width(caption.Text) &&
             mark.H == 1 &&
             mark.RGB == caption.RGB() {
@@ -241,7 +241,7 @@ func TestGuestHistory(t *testing.T) {
         }
     }
 
-    if !found || v.Field.H != metrics.Height()+6 || v.Caption.W != metrics.Width(caption.Text)+7 {
+    if !found || v.Field.H != metrics.Height() + 6 || v.Caption.W != metrics.Width(caption.Text) + 7 {
         t.Fatal("caption and underline geometry", caption, v.Caption, v.Field)
     }
 
@@ -274,7 +274,7 @@ func TestGuestHistory(t *testing.T) {
 
     row := popup.Runs[1]
 
-    ok(m.PopupClick(row.X+2, row.Y+5))
+    ok(m.PopupClick(row.X + 2, row.Y + 5))
 
     if m.Browser().Popup != nil || m.Browser().Address != "C:\\" {
         t.Fatal("history pointer selection")
@@ -315,12 +315,12 @@ func TestMnemonicBaseline(t *testing.T) {
         })
 
         run := v.Runs[0]
-        stroke := v.Marks[len(v.Marks)-1]
+        stroke := v.Marks[len(v.Marks) - 1]
         metrics := run.Font.Metrics()
 
         if stroke.X != run.X ||
-            stroke.Y <= run.Y+metrics.Ascent ||
-            stroke.Y >= run.Y+metrics.Height() {
+            stroke.Y <= run.Y + metrics.Ascent ||
+            stroke.Y >= run.Y + metrics.Height() {
             t.Fatalf("misplaced mnemonic for %q at %v", title, stroke)
         }
     }
@@ -341,8 +341,8 @@ func TestFixedCellAttributes(t *testing.T) {
     ps := m.clientHWND
 
     m.words(attrs, 56, 0)
-    m.putText(attrs+8, "System VIO", 32)
-    m.words(attrs+40, 850<<16, 16, 8, 2<<16)
+    m.putText(attrs + 8, "System VIO", 32)
+    m.words(attrs + 40, 850 << 16, 16, 8, 2 << 16)
     m.putText(text, "Wi m", 32)
 
     m.pmAPI("GpiCreateLogFont", params{ps, 0, 1, attrs})
@@ -350,13 +350,13 @@ func TestFixedCellAttributes(t *testing.T) {
     m.pmAPI("GpiQueryFontMetrics", params{ps, 228, metrics})
     m.pmAPI("GpiQueryCharStringPos", params{ps, 0, 4, text, 0, points})
 
-    if m.word(metrics+100) != 8 || m.word(metrics+112) != 16 ||
-        m.word(metrics+76)+m.word(metrics+80) != 16 {
-        t.Fatalf("unexpected fixed cell %d x %d", m.word(metrics+100), m.word(metrics+112))
+    if m.word(metrics + 100) != 8 || m.word(metrics + 112) != 16 ||
+        m.word(metrics + 76) + m.word(metrics + 80) != 16 {
+        t.Fatalf("unexpected fixed cell %d x %d", m.word(metrics + 100), m.word(metrics + 112))
     }
 
     for i := range 5 {
-        if x := m.word(points + 8*i); x != 8*i {
+        if x := m.word(points + 8 * i); x != 8 * i {
             t.Fatalf("character %d starts at %d", i, x)
         }
     }
@@ -364,14 +364,14 @@ func TestFixedCellAttributes(t *testing.T) {
     match := m.word(metrics + 204)
     original := m.face(ps)
 
-    m.words(attrs+4, match)
-    m.words(attrs+44, 20, 10)
+    m.words(attrs + 4, match)
+    m.words(attrs + 44, 20, 10)
 
     if got := m.fontAttributes(attrs, 12); match == 0 || got != original {
         t.Fatalf("explicit font match changed from %+v to %+v", original, got)
     }
 
-    m.words(points, 9<<16, 15<<16)
+    m.words(points, 9 << 16, 15 << 16)
     m.pmAPI("GpiSetCharBox", params{ps, points})
 
     if got := m.face(ps); got.Width() != 9 || got.Size() != 15 {
@@ -388,8 +388,8 @@ func TestFixedCellSelection(t *testing.T) {
     inherited := logicalFace("Courier", 12)
 
     m.words(attrs, 56, 0)
-    m.putText(attrs+8, "Courier", 32)
-    m.words(attrs+44, 14, 9, 0)
+    m.putText(attrs + 8, "Courier", 32)
+    m.words(attrs + 44, 14, 9, 0)
 
     selected := m.fontAttributes(attrs, 12).Metrics()
 
@@ -397,20 +397,20 @@ func TestFixedCellSelection(t *testing.T) {
         t.Fatalf("substitute cell %d x %d", selected.Average, selected.Height())
     }
 
-    m.words(attrs+44, 0, 10)
+    m.words(attrs + 44, 0, 10)
 
     if f := m.fontAttributes(attrs, 12); f.Em != inherited.Em || f.Metrics().Average != 10 {
         t.Fatalf("width-only selection changed height: %+v", f)
     }
 
-    m.words(attrs+44, 20, 0)
+    m.words(attrs + 44, 20, 0)
 
     if f := m.fontAttributes(attrs, 12); f.Metrics().Height() != 20 || f.BoxWidth != 0 {
         t.Fatalf("height-only selection forced a width: %+v", f)
     }
 
     for _, use := range []int{4, 8} {
-        m.words(attrs+44, 16, 8, use<<16)
+        m.words(attrs + 44, 16, 8, use << 16)
 
         if f := m.fontAttributes(attrs, 12); f != inherited {
             t.Fatalf("outline flag %d used device dimensions: %+v", use, f)
@@ -418,15 +418,15 @@ func TestFixedCellSelection(t *testing.T) {
     }
 
     for _, invalid := range []int{-1, 0x7fffffff} {
-        m.words(attrs+44, invalid, 8, 0)
+        m.words(attrs + 44, invalid, 8, 0)
 
         if f := m.fontAttributes(attrs, 12); f != inherited {
             t.Fatalf("invalid cell changed font: %+v", f)
         }
     }
 
-    m.putText(attrs+8, "Helvetica", 32)
-    m.words(attrs+44, 18, 10, 0)
+    m.putText(attrs + 8, "Helvetica", 32)
+    m.words(attrs + 44, 18, 10, 0)
 
     if f := m.fontAttributes(attrs, 12); f != logicalFace("Helvetica", 12) {
         t.Fatalf("fixed cell applied to a proportional face: %+v", f)
@@ -435,7 +435,7 @@ func TestFixedCellSelection(t *testing.T) {
     const short = rasterPage + 4096 - 40
 
     m.words(short, 40, 0)
-    m.putText(short+8, "Courier", 32)
+    m.putText(short + 8, "Courier", 32)
 
     if f := m.fontAttributes(short, 12); f != inherited {
         t.Fatalf("short record changed font: %+v", f)

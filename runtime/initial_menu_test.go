@@ -161,7 +161,7 @@ func TestPMViewPasteSelection(t *testing.T) {
         t.Fatal(err)
     }
 
-    if err := m.DragTo(area.Max.X-1, area.Max.Y-1, true); err != nil {
+    if err := m.DragTo(area.Max.X - 1, area.Max.Y - 1, true); err != nil {
         t.Fatal(err)
     }
 
@@ -184,7 +184,7 @@ func TestPMViewPasteSelection(t *testing.T) {
 
     for y := range area.Dy() {
         for x := range area.Dx() {
-            r, g, b, a := original.At(offset.X+x, offset.Y+y).RGBA()
+            r, g, b, a := original.At(offset.X + x, offset.Y + y).RGBA()
             pr, pg, pb, pa := m.Drawing.Image.At(x, y).RGBA()
 
             if r != pr || g != pg || b != pb || a != pa {

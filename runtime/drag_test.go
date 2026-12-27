@@ -14,8 +14,8 @@ func TestDragDescriptors(t *testing.T) {
     info := callOrdinal(t, m, "PMDRAG.34", 2)
     transfer := callOrdinal(t, m, "PMDRAG.35", 2)
 
-    if m.word(info) != 92 || m.word(info+16) != 2 ||
-        m.word(transfer) != 28 || m.word(transfer+28) != 28 {
+    if m.word(info) != 92 || m.word(info + 16) != 2 ||
+        m.word(transfer) != 28 || m.word(transfer + 28) != 28 {
         t.Fatal("wrong item or transfer array layout")
     }
 
@@ -26,8 +26,8 @@ func TestDragDescriptors(t *testing.T) {
     m.words(item, m.clientHWND, 22, label)
 
     if callOrdinal(t, m, "PMDRAG.57", info, item, 36, 1) != 1 ||
-        callOrdinal(t, m, "PMDRAG.46", info, 1) != info+56 ||
-        callOrdinal(t, m, "PMDRAG.46", info, 2) != 0 || m.word(info+64) != label {
+        callOrdinal(t, m, "PMDRAG.46", info, 1) != info + 56 ||
+        callOrdinal(t, m, "PMDRAG.46", info, 2) != 0 || m.word(info + 64) != label {
         t.Fatal("wrong inline item pointer")
     }
 
@@ -36,8 +36,8 @@ func TestDragDescriptors(t *testing.T) {
         t.Fatal("string handle was released twice")
     }
 
-    if callOrdinal(t, m, "PMDRAG.42", m.clientHWND, 0x329, transfer+28, 7) != 1 ||
-        callOrdinal(t, m, "PMDRAG.42", m.clientHWND, 0x329, transfer+56, 8) != 0 ||
+    if callOrdinal(t, m, "PMDRAG.42", m.clientHWND, 0x329, transfer + 28, 7) != 1 ||
+        callOrdinal(t, m, "PMDRAG.42", m.clientHWND, 0x329, transfer + 56, 8) != 0 ||
         len(m.queue) != 1 || m.queue[0] != (event{m.clientHWND, 0x329, transfer + 28, 7}) {
         t.Fatal("asynchronous render request was lost or accepted an invalid pointer")
     }
@@ -50,7 +50,7 @@ func TestDragDescriptors(t *testing.T) {
         t.Fatal("synchronous transfer did not return the target result")
     }
 
-    if callOrdinal(t, m, "PMDRAG.40", transfer+28) != 0 ||
+    if callOrdinal(t, m, "PMDRAG.40", transfer + 28) != 0 ||
         callOrdinal(t, m, "PMDRAG.40", transfer) != 1 ||
         callOrdinal(t, m, "PMDRAG.39", info) != 1 || len(m.alloc) != 0 {
         t.Fatal("invalid transfer lifetime")

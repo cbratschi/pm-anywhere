@@ -8,7 +8,7 @@ import (
 // TestScreenFonts builds a resource-only LX with the first font straddling
 // a page boundary. The fixture contains no OS/2 system binaries.
 func TestScreenFonts(t *testing.T) {
-    b := make([]byte, 3*page)
+    b := make([]byte, 3 * page)
     put := func(off, n int) { le.PutUint32(b[off:], uint32(n)) }
     word := func(off, n int) { le.PutUint16(b[off:], uint16(n)) }
 
@@ -21,29 +21,28 @@ func TestScreenFonts(t *testing.T) {
     put(80, 232)
     put(84, 4)
     put(128, page)
-    put(192, 2*page)
+    put(192, 2 * page)
     put(204, 1)
     put(208, 2)
 
     for i := range 2 {
-        put(216+i*8, i*page)
-        word(220+i*8, page)
+        put(216 + i * 8, i * page)
+        word(220 + i * 8, page)
     }
 
     for i := range 4 {
-        p := 232 + i*14
+        p := 232 + i * 14
 
         word(p, 1000)
-        word(p+2, 300+i)
-        put(p+4, 2)
-        word(p+8, 1)
-        put(p+10, page-1+i*2)
+        word(p + 2, 300 + i)
+        put(p + 4, 2)
+        word(p + 8, 1)
+        put(p + 10, page - 1 + i * 2)
     }
 
-    copy(b[2*page-1:], "aabbccdd")
+    copy(b[2 * page - 1:], "aabbccdd")
 
     res, err := ScreenFonts(b)
-
     if err != nil {
         t.Fatal(err)
     }
@@ -54,7 +53,7 @@ func TestScreenFonts(t *testing.T) {
         }
     }
 
-    for _, invalid := range [][]byte{nil, b[:132], b[:2*page]} {
+    for _, invalid := range [][]byte{nil, b[:132], b[:2 * page]} {
         if _, err := ScreenFonts(invalid); err == nil {
             t.Fatal("accepted truncated resource")
         }

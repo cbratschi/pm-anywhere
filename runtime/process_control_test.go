@@ -42,7 +42,7 @@ func TestProcessBoundaries(t *testing.T) {
     m.words(base, 0xdecaf)
 
     if callOrdinal(t, child, "DOSCALLS.302", base, 3) != 0 || child.word(base) != 0xdecaf ||
-        callOrdinal(t, child, "DOSCALLS.302", base+page, 3) != 487 {
+        callOrdinal(t, child, "DOSCALLS.302", base + page, 3) != 487 {
         t.Fatal("incorrect shared memory attachment")
     }
 
@@ -115,20 +115,20 @@ func TestGuestExceptions(t *testing.T) {
     m.words(report, 0xe0000123, 0, 0, 0, 0)
 
     if callOrdinal(t, m, "DOSCALLS.356", report) != 0 ||
-        m.word(first+8) != 1 ||
-        m.word(second+8) != 0 {
+        m.word(first + 8) != 1 ||
+        m.word(second + 8) != 0 {
         t.Fatal("exception did not stop at the first handler")
     }
 
     if callOrdinal(t, m, "DOSCALLS.357", second, 0, report) != 0 ||
-        m.word(first+8) != 2 ||
+        m.word(first + 8) != 2 ||
         m.word(tib) != second ||
-        m.word(report+4)&2 == 0 {
+        m.word(report + 4) & 2 == 0 {
         t.Fatal("targeted unwind consumed the wrong registration")
     }
 
     if callOrdinal(t, m, "DOSCALLS.357", 0, 0, 0) != 0 ||
-        m.word(second+8) != 1 ||
+        m.word(second + 8) != 1 ||
         m.word(tib) != 0xffffffff {
         t.Fatal("exit unwind left a registration on the TIB")
     }
@@ -159,7 +159,7 @@ func TestFileAndPipeServices(t *testing.T) {
         callOrdinal(t, m, "DOSCALLS.253", name, 1) != 121 ||
         callOrdinal(t, m, "DOSCALLS.242", server) != 0 ||
         callOrdinal(t, m, "DOSCALLS.253", name, 1) != 0 ||
-        m.pipes[m.word(out+4)] != nil {
+        m.pipes[m.word(out + 4)] != nil {
         t.Fatal("disconnected pipe kept a client")
     }
 
@@ -169,7 +169,6 @@ func TestFileAndPipeServices(t *testing.T) {
     }
 
     key, err := m.Drive.Put("NOTES.TXT", nil)
-
     if err != nil {
         t.Fatal(err)
     }
@@ -185,15 +184,15 @@ func TestFileAndPipeServices(t *testing.T) {
     m.Drive.ea = map[string][]byte{key: list}
 
     if callOrdinal(t, m, "DOSCALLS.372", 1, name, 1, data, 32, out, 1) != 0 ||
-        m.word(out) != 2 || m.word(data) != 12 || m.word(data+12) != 0 ||
-        !bytes.Equal(m.read(data+20, 2), []byte{'B', 0}) {
+        m.word(out) != 2 || m.word(data) != 12 || m.word(data + 12) != 0 ||
+        !bytes.Equal(m.read(data + 20, 2), []byte{'B', 0}) {
         t.Fatal("bad DENA2 chain")
     }
 
     m.words(out, 1)
 
     if callOrdinal(t, m, "DOSCALLS.372", 1, name, 2, data, 10, out, 1) != 0 ||
-        m.word(out) != 1 || m.read(data+8, 1)[0] != 'B' {
+        m.word(out) != 1 || m.read(data + 8, 1)[0] != 'B' {
         t.Fatal("attribute enumeration did not resume at the requested entry")
     }
 }

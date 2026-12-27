@@ -61,15 +61,15 @@ func TestMasterVolume(t *testing.T) {
         t.Fatal("save guest volume")
     }
 
-    m.words(block+8, 0)
+    m.words(block + 8, 0)
 
     if callOrdinal(t, m, "MDM.1", 0, 25, 0x1002, block) != 0 ||
-        callOrdinal(t, m, "MDM.1", 0, 25, 0x5002, block) != 0 || m.word(block+4) != 40 ||
-        callOrdinal(t, m, "MDM.1", 0, 25, 0x9002, block) != 0 || m.word(block+4) != 0 {
+        callOrdinal(t, m, "MDM.1", 0, 25, 0x5002, block) != 0 || m.word(block + 4) != 40 ||
+        callOrdinal(t, m, "MDM.1", 0, 25, 0x9002, block) != 0 || m.word(block + 4) != 0 {
         t.Fatal("saved and muted guest volumes were confused")
     }
 
-    m.words(block+8, 101)
+    m.words(block + 8, 101)
 
     if callOrdinal(t, m, "MDM.1", 0, 25, 0x1002, block) != 5026 ||
         callOrdinal(t, m, "MDM.1", 1, 25, 0x1002, block) != 5001 ||
@@ -91,7 +91,7 @@ func TestSwitchEntries(t *testing.T) {
     first := m.frameHWND
 
     m.words(record, first)
-    m.putText(record+24, "Document", 64)
+    m.putText(record + 24, "Document", 64)
 
     handle := callOrdinal(t, m, "PMSHAPI.121", 16, record)
 
@@ -106,14 +106,14 @@ func TestSwitchEntries(t *testing.T) {
         t.Fatal("switch failed to restore the represented frame")
     }
 
-    m.putText(record+24, "Changed", 64)
+    m.putText(record + 24, "Changed", 64)
 
     if callOrdinal(t, m, "PMSHAPI.123", handle, record) != 0 ||
         callOrdinal(t, m, "PMSHAPI.124", handle, list) != 0 ||
-        m.text(list+24) != "Changed" ||
+        m.text(list + 24) != "Changed" ||
         callOrdinal(t, m, "PMSHAPI.126", 16, list, 104) != 1 ||
-        m.word(list+4) != handle ||
-        m.text(list+32) != "Changed" || m.word(list+20) != m.word(pib) {
+        m.word(list + 4) != handle ||
+        m.text(list + 32) != "Changed" || m.word(list + 20) != m.word(pib) {
         t.Fatal("switch list lost the application title or PID")
     }
 
@@ -214,14 +214,14 @@ func TestDDEConversation(t *testing.T) {
         t.Fatal("DDE callback or temporary conversation block")
     }
 
-    m.words(block, 1, 1<<16, 12|16<<16)
+    m.words(block, 1, 1 << 16, 12 | 16 << 16)
 
     if callOrdinal(t, m, "PMWIN.719", m.clientHWND, m.frameHWND, 0xa3, block, 2) == 0 ||
         len(m.queue) != 1 || m.queue[0] != (event{m.clientHWND, 0xa3, m.frameHWND, block}) {
         t.Fatal("DDE data message lost its sender or block")
     }
 
-    m.words(block+8, 2)
+    m.words(block + 8, 2)
 
     if callOrdinal(t, m, "PMWIN.719", m.clientHWND, m.frameHWND, 0xa3, block, 0) != 0 ||
         callOrdinal(t, m, "PMWIN.719", 12345, m.frameHWND, 0xa8, 0, 0) != 0 {
@@ -240,6 +240,7 @@ type fontDialogProbe struct {
 // choose tries an invalid point size before committing a bold italic font.
 func (p *fontDialogProbe) choose(err error) bool {
     m, t := p.m, p.t
+
     p.attempts++
 
     if err != nil || !m.Modal() || m.ModalOwner() != p.original || !m.FixedDialog() {
@@ -284,24 +285,24 @@ func TestScreenFontDialog(t *testing.T) {
     original := m.Presentation
 
     m.words(block, 168, m.clientHWND)
-    m.words(block+28, name, 9<<16, 0x81)
-    m.words(block+96, 56)
+    m.words(block + 28, name, 9 << 16, 0x81)
+    m.words(block + 96, 56)
     m.putText(name, "WarpSans", 32)
-    m.words(block+164, 32)
+    m.words(block + 164, 32)
 
     probe := fontDialogProbe{t: t, m: m, original: original}
     m.yieldUI = probe.choose
 
     handle := callOrdinal(t, m, "PMCTLS.2", 1, m.clientHWND, block)
-    font := m.fontAttributes(block+96, 12)
+    font := m.fontAttributes(block + 96, 12)
 
-    if handle == 0 || m.Presentation != original || m.word(block+72) != 1 ||
-        m.word(block+32) != 14<<16 || font.Name != "Courier" || !font.Bold ||
-        !font.Italic || font.Size() != 19 || m.word(block+152)&65535 != 140 {
+    if handle == 0 || m.Presentation != original || m.word(block + 72) != 1 ||
+        m.word(block + 32) != 14 << 16 || font.Name != "Courier" || !font.Bold ||
+        !font.Italic || font.Size() != 19 || m.word(block + 152) & 65535 != 140 {
         t.Fatal("incorrect FONTDLG output", handle, font)
     }
 
-    before := m.read(block+96, 56)
+    before := m.read(block + 96, 56)
     m.yieldUI = func(error) bool {
         m.post(event{m.clientHWND, closeMsg})
 
@@ -309,7 +310,7 @@ func TestScreenFontDialog(t *testing.T) {
     }
 
     if callOrdinal(t, m, "PMCTLS.2", 1, m.clientHWND, block) == 0 ||
-        m.word(block+72) != 2 || !bytes.Equal(m.read(block+96, 56), before) {
+        m.word(block + 72) != 2 || !bytes.Equal(m.read(block + 96, 56), before) {
         t.Fatal("cancel changed the selected font")
     }
 }

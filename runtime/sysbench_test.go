@@ -24,13 +24,11 @@ func loadSysbench(t *testing.T) *Machine {
 
     m := loadTest(t, "sysb095d.zip", "SYSBENCH.EXE", "")
     archive, err := program.ReadFile("../apps/sysb095d.zip")
-
     if err != nil {
         t.Fatal(err)
     }
 
     m.Tools, err = program.SysbenchFiles(m.Drive, archive)
-
     if err != nil {
         t.Fatal(err)
     }
@@ -199,7 +197,7 @@ func sysbenchPixels(t *testing.T, m *Machine, size pair) []byte {
 
     background := view.Marks[0]
 
-    if background.X != 0 || background.Y != 0 || background.W != view.Width-view.ScrollWidth ||
+    if background.X != 0 || background.Y != 0 || background.W != view.Width - view.ScrollWidth ||
         background.H != view.Height || background.RGB != 0 {
         t.Fatal("stale result clip", background, size)
     }
@@ -238,8 +236,8 @@ func TestSysbenchCounterHelper(t *testing.T) {
     run := params{0, 0, 0, 0, 0, result, name}
     rc := m.execGuest(run)
 
-    if rc != 0 || m.word(result) != 0 || m.word(result+4) != 0 {
-        t.Fatalf("initial sample failed with %d, result %d", rc, m.word(result+4))
+    if rc != 0 || m.word(result) != 0 || m.word(result + 4) != 0 {
+        t.Fatalf("initial sample failed with %d, result %d", rc, m.word(result + 4))
     }
 
     data, err := m.Drive.CopyFile("SBCPUSE.LOG")
@@ -267,7 +265,7 @@ func TestSysbenchCounterHelper(t *testing.T) {
         t.Fatal("synchronous execution changed a pending child result")
     }
 
-    if rc := m.waitChild(params{0, 0, result, 0, 2}); rc != 0 || m.word(result+4) != 73 {
+    if rc := m.waitChild(params{0, 0, result, 0, 2}); rc != 0 || m.word(result + 4) != 73 {
         t.Fatal("lost asynchronous exit status", rc)
     }
 
@@ -380,9 +378,9 @@ func checkSysbenchSign(t *testing.T, view *ClientView, x, y int, expanded bool) 
     right := view.Width - view.ScrollWidth
 
     //the left rule begins after the cell and the right bitmap covers its end
-    if packedRGB(pixels.At(26, y-2)) != 0 || packedRGB(pixels.At(27, y-2)) != 0x00ff00 ||
-        packedRGB(pixels.At(right-31, y-2)) != 0x00ff00 ||
-        packedRGB(pixels.At(right-30, y-2)) != 0 {
+    if packedRGB(pixels.At(26, y - 2)) != 0 || packedRGB(pixels.At(27, y - 2)) != 0x00ff00 ||
+        packedRGB(pixels.At(right - 31, y - 2)) != 0x00ff00 ||
+        packedRGB(pixels.At(right - 30, y - 2)) != 0 {
         t.Fatal("Graphics rule does not meet the tree bitmap margins")
     }
 
@@ -397,13 +395,13 @@ func checkSysbenchSign(t *testing.T, view *ClientView, x, y int, expanded bool) 
                 want = 0xffffff
             }
 
-            got := packedRGB(pixels.RGBAAt(x+dx, y+dy))
+            got := packedRGB(pixels.RGBAAt(x + dx, y + dy))
 
             if got != want {
                 t.Fatalf(
                     "tree sign at (%d, %d) is #%06x, want #%06x",
-                    x+dx,
-                    y+dy,
+                    x + dx,
+                    y + dy,
                     got,
                     want,
                 )
@@ -432,8 +430,8 @@ func checkSysbenchAbout(t *testing.T, m *Machine) {
     painted := false
 
     for _, mark := range view.Marks {
-        if mark.X >= origin[0] && mark.X < origin[0]+size[0] &&
-            mark.Y >= top && mark.Y < top+size[1] {
+        if mark.X >= origin[0] && mark.X < origin[0] + size[0] &&
+            mark.Y >= top && mark.Y < top + size[1] {
             painted = true
 
             break
@@ -452,7 +450,7 @@ func checkSysbenchAbout(t *testing.T, m *Machine) {
 
     for _, item := range m.dialogItems {
         if item.ID == 5361 {
-            if err := m.Click(item.X+3, m.Canvas().Height-item.Y-3); err != nil {
+            if err := m.Click(item.X + 3, m.Canvas().Height - item.Y - 3); err != nil {
                 t.Fatal(err)
             }
 

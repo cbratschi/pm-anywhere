@@ -155,7 +155,7 @@ func TestDriveHandles(t *testing.T) {
         t.Fatal(rc)
     }
 
-    if d.fits("C:\\BIG.BIN", maxFile+1) {
+    if d.fits("C:\\BIG.BIN", maxFile + 1) {
         t.Fatal("accepted oversized file")
     }
 }

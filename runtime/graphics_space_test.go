@@ -66,7 +66,7 @@ func TestWorldTransform(t *testing.T) {
     h := m.clientHWND
 
     m.words(center, 2, 2)
-    m.words(arg, 2<<16, 1<<16)
+    m.words(arg, 2 << 16, 1 << 16)
 
     if callOrdinal(t, m, "PMGPI.565", h, matrix, 0, arg, center) == 0 {
         t.Fatal("scale around a fixed center failed")
@@ -74,11 +74,11 @@ func TestWorldTransform(t *testing.T) {
 
     m.words(arg, 10, 5)
 
-    if callOrdinal(t, m, "PMGPI.566", h, matrix, 1, 90<<16, center) == 0 ||
+    if callOrdinal(t, m, "PMGPI.566", h, matrix, 1, 90 << 16, center) == 0 ||
         callOrdinal(t, m, "PMGPI.564", h, matrix, 1, arg) == 0 ||
         callOrdinal(t, m, "PMGPI.538", h, 9, matrix, 0) == 0 ||
         callOrdinal(t, m, "PMGPI.468", h, 9, out) == 0 ||
-        m.word(out+4) != 2<<16 || int32(m.word(out+12)) != -65536 {
+        m.word(out + 4) != 2 << 16 || int32(m.word(out + 12)) != -65536 {
         t.Fatal("incorrect signed matrix composition")
     }
 
@@ -87,12 +87,12 @@ func TestWorldTransform(t *testing.T) {
 
     if callOrdinal(t, m, "PMGPI.540", h, arg) == 0 ||
         callOrdinal(t, m, "PMGPI.364", h, 1, 5, 2, out) == 0 ||
-        m.gpiPoint(out) != (pair{27, 18}) || m.gpiPoint(out+8) != (pair{23, 6}) {
-        t.Fatalf("world to device returned %v and %v", m.gpiPoint(out), m.gpiPoint(out+8))
+        m.gpiPoint(out) != (pair{27, 18}) || m.gpiPoint(out + 8) != (pair{23, 6}) {
+        t.Fatalf("world to device returned %v and %v", m.gpiPoint(out), m.gpiPoint(out + 8))
     }
 
     if callOrdinal(t, m, "PMGPI.364", h, 5, 1, 2, out) == 0 ||
-        m.gpiPoint(out) != (pair{2, 2}) || m.gpiPoint(out+8) != (pair{-1, 4}) {
+        m.gpiPoint(out) != (pair{2, 2}) || m.gpiPoint(out + 8) != (pair{-1, 4}) {
         t.Fatal("inverse lost signed coordinates")
     }
 
@@ -100,7 +100,7 @@ func TestWorldTransform(t *testing.T) {
 
     if callOrdinal(t, m, "PMGPI.538", h, 1, arg, 0) == 0 ||
         callOrdinal(t, m, "PMGPI.364", h, 5, 1, 2, out) != 0 ||
-        m.gpiPoint(out+8) != (pair{-1, 4}) ||
+        m.gpiPoint(out + 8) != (pair{-1, 4}) ||
         callOrdinal(t, m, "PMGPI.364", h, 5, 4, 2, out) == 0 {
         t.Fatal("singular matrix corrupted points or blocked an unrelated conversion")
     }
@@ -148,13 +148,13 @@ func TestAttributeBundles(t *testing.T) {
     h := m.clientHWND
 
     m.graphicsAPI("GpiSetColor", params{h, 2})
-    m.words(in, 4, 0, 0, 0, 3, 7|2<<16)
+    m.words(in, 4, 0, 0, 0, 3, 7 | 2 << 16)
     m.words(out, 0, 0xabcde)
 
     if callOrdinal(t, m, "PMGPI.588", h, 1, 0xe1, 0, in) == 0 ||
         callOrdinal(t, m, "PMGPI.583", h, 1, 0xe1, out) != 0 ||
-        m.word(out) != 4 || m.word(out+4) != 0xabcde || m.word(out+16) != 3 ||
-        m.word(out+20) != 7|2<<16 || m.primitiveInk(h, charPrimitive) != 2 {
+        m.word(out) != 4 || m.word(out + 4) != 0xabcde || m.word(out + 16) != 3 ||
+        m.word(out + 20) != 7 | 2 << 16 || m.primitiveInk(h, charPrimitive) != 2 {
         t.Fatal("line bundle overwrote another field or primitive")
     }
 
@@ -162,7 +162,7 @@ func TestAttributeBundles(t *testing.T) {
 
     if callOrdinal(t, m, "PMGPI.514", h, in) == 0 ||
         callOrdinal(t, m, "PMGPI.583", h, 2, 0x100, out) != 0 ||
-        m.gpiPoint(out+32) != (pair{-3, 10}) ||
+        m.gpiPoint(out + 32) != (pair{-3, 10}) ||
         callOrdinal(t, m, "PMGPI.588", h, 2, 0x100, 0x100, 0) == 0 ||
         callOrdinal(t, m, "PMGPI.583", h, 2, 0x100, out) != 0x100 {
         t.Fatal("character shear or reset mask was lost")
@@ -202,30 +202,30 @@ func TestPaletteAndColorTables(t *testing.T) {
 
     if callOrdinal(t, m, "PMGPI.595", pal, 2, 0, 2, in) != 1 ||
         m.resolveColor(h, 0) != 0x118822 || m.resolveColor(h, 1) != 0x445566 ||
-        callOrdinal(t, m, "PMGPI.596", pal, 2, 1, 1, in+4) == 0 ||
+        callOrdinal(t, m, "PMGPI.596", pal, 2, 1, 1, in + 4) == 0 ||
         m.resolveColor(h, 1) != 0x992233 {
         t.Fatal("animation changed an unreserved color or lost a palette update")
     }
 
     if callOrdinal(t, m, "PMGPI.438", h, 4, out) == 0 ||
-        m.word(out) != 4 || m.word(out+8) != 1 ||
+        m.word(out) != 4 || m.word(out + 8) != 1 ||
         callOrdinal(t, m, "PMGPI.578", h, 0) != pal ||
         callOrdinal(t, m, "PMGPI.577", pal) == 0 {
         t.Fatal("palette metadata or release failed")
     }
 
     m.words(in, 17, 0x112233, 20, 0xabcdef)
-    m.words(out+16, 0x123456)
+    m.words(out + 16, 0x123456)
 
     if m.graphicsAPI("GpiCreateLogColorTable", params{h, 1, 1, 0, 4, in}) == 0 ||
         callOrdinal(t, m, "PMGPI.593", h, 2, 16, 5, out) != 4 ||
-        m.word(out) != 17 || m.word(out+4) != 0x112233 ||
-        m.word(out+8) != 20 || m.word(out+12) != 0xabcdef || m.word(out+16) != 0x123456 {
+        m.word(out) != 17 || m.word(out + 4) != 0x112233 ||
+        m.word(out + 8) != 20 || m.word(out + 12) != 0xabcdef || m.word(out + 16) != 0x123456 {
         t.Fatal("incorrect sparse logical table")
     }
 
     if callOrdinal(t, m, "PMGPI.480", h, 0, 0xfffffe, 4, out) != 2 ||
-        m.word(out) != 0xfffffe || m.word(out+4) != 0xffffff {
+        m.word(out) != 0xfffffe || m.word(out + 4) != 0xffffff {
         t.Fatal("real colors crossed the 24-bit display limit")
     }
 }
@@ -260,8 +260,8 @@ func TestCharacterShear(t *testing.T) {
 
     if face.Shear != 512 ||
         m.gpiPoint(box) != (pair{(metrics.Ascent + 1) / 2, metrics.Ascent}) ||
-        m.gpiPoint(box+32) != (pair{advance, 0}) ||
-        run.Left() != 1-(metrics.Descent+1)/2 ||
+        m.gpiPoint(box + 32) != (pair{advance, 0}) ||
+        run.Left() != 1 - (metrics.Descent + 1) / 2 ||
         run.Width() <= advance {
         t.Fatal("shear changed the text advance or clipped a margin")
     }
@@ -276,9 +276,9 @@ func TestCharacterShear(t *testing.T) {
     for y := range normal.Bounds().Dy() {
         for x := range normal.Bounds().Dx() {
             if pixel := normal.RGBAAt(x, y); pixel.A != 0 {
-                offset := 2*(1-run.Left()) + run.Font.Slant(2*metrics.Ascent-y)
+                offset := 2 * (1 - run.Left()) + run.Font.Slant(2 * metrics.Ascent - y)
 
-                if tilted.RGBAAt(x+offset, y) != pixel {
+                if tilted.RGBAAt(x + offset, y) != pixel {
                     t.Fatalf("ink at (%d,%d) did not follow the shear", x, y)
                 }
 

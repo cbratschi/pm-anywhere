@@ -24,7 +24,6 @@ func TestCPULibraryPath(t *testing.T) {
     }
 
     exe, err := os.Executable()
-
     if err != nil {
         t.Fatal(err)
     }
@@ -53,7 +52,6 @@ func TestCPULibraryPath(t *testing.T) {
 // Packaged tests use the adjacent engine without an environment override.
 func TestNativeCPU(t *testing.T) {
     path, err := cpuLibraryPath(os.Getenv("PMANYWHERE_UNICORN"))
-
     if err != nil {
         t.Fatal(err)
     }
@@ -72,7 +70,7 @@ func TestNativeCPU(t *testing.T) {
 
     defer c.Close()
 
-    uc(ctl(c.handle, 0x4400000d, 8<<20))
+    uc(ctl(c.handle, 0x4400000d, 8 << 20))
 
     const addr = 0x1000000
 
@@ -87,7 +85,7 @@ func TestNativeCPU(t *testing.T) {
     defer freeContext(ctx)
 
     uc(ctxSave(c.handle, ctx))
-    uc(emuStart(c.handle, addr, addr+1, 0, 1))
+    uc(emuStart(c.handle, addr, addr + 1, 0, 1))
 
     if c.reg(ax) != 42 {
         t.Fatal("unexpected EAX after execution")

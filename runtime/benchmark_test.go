@@ -17,6 +17,7 @@ func viewer(b *testing.B) (string, []byte) {
     if os.IsNotExist(err) {
         b.Skip("requires apps/bitmap.zip")
     }
+
     if err != nil {
         b.Fatal(err)
     }
@@ -32,7 +33,6 @@ func BenchmarkStartup(b *testing.B) {
 
     for b.Loop() {
         m, err := New(name, data, "")
-
         if err != nil {
             b.Fatal(err)
         }
@@ -67,7 +67,6 @@ func BenchmarkPMCommand(b *testing.B) {
 func BenchmarkBitmapResize(b *testing.B) {
     m := loadTest(b, "bitmap.zip", "", "")
     name, err := m.Drive.Put("image.bmp", m.Image.Resource(2, 100))
-
     if err != nil {
         b.Fatal(err)
     }

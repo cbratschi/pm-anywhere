@@ -27,14 +27,14 @@ func TestCurrentPointText(t *testing.T) {
 
         if callOrdinal(t, m, "PMGPI.358", h, 4, text) != 4 ||
             callOrdinal(t, m, "PMGPI.441", h, point) == 0 ||
-            m.word(point) <= 3 || m.word(point+4) != 20 {
-            t.Fatalf("worker=%v first current point %d,%d", worker, m.word(point), m.word(point+4))
+            m.word(point) <= 3 || m.word(point + 4) != 20 {
+            t.Fatalf("worker=%v first current point %d,%d", worker, m.word(point), m.word(point + 4))
         }
 
         next := m.word(point)
 
         if callOrdinal(t, m, "PMGPI.358", h, 4, text) != 4 ||
-            callOrdinal(t, m, "PMGPI.441", h, point) == 0 || m.word(point) != next*2-3 ||
+            callOrdinal(t, m, "PMGPI.441", h, point) == 0 || m.word(point) != next * 2 - 3 ||
             callOrdinal(t, m, "PMGPI.358", h, 4097, text) != -1 {
             t.Fatalf("worker=%v second current point %d", worker, m.word(point))
         }
@@ -191,10 +191,10 @@ func TestFileIconLifetime(t *testing.T) {
     )
 
     m := newAPIMachine(t)
-    data := make([]byte, pixels+512)
+    data := make([]byte, pixels + 512)
 
     putIconHeader(data, 32, 4, mask, pixels)
-    copy(data[14+58:], []byte{3, 2, 1})
+    copy(data[14 + 58:], []byte{3, 2, 1})
 
     if _, err := m.Drive.Put("LABEL.ICO", data); err != nil {
         t.Fatal(err)
