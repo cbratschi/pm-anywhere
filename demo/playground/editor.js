@@ -510,7 +510,7 @@ $('file').onchange = async (e) => {
     }
 
     if (file.size > sourceByteLimit) {
-        return status('File exceeds 256 KiB', 'Datei größer als 256 KiB', true);
+        return status('File exceeds 256 KiB', 'Datei grösser als 256 KiB', true);
     }
 
     if (
@@ -672,7 +672,7 @@ function ideResult(data) {
 
         $('note').textContent = text(
             'F2 copies MAIN.PAS back to the editor. Run EXE opens the last build and closes the IDE.',
-            'F2 kopiert MAIN.PAS in den Editor. EXE starten öffnet den letzten Build und schließt die IDE.',
+            'F2 kopiert MAIN.PAS in den Editor. EXE starten öffnet den letzten Build und schliesst die IDE.',
         );
     }
 

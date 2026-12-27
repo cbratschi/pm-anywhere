@@ -1,5 +1,8 @@
 'use strict';
 
+// Pointer Events assigns button zero to the primary click in a PM session.
+const primaryButton = 0;
+
 // Original IDs shared by the File Browser toolbar, shortcuts and mouse buttons.
 const fileCommands = Object.freeze({
     back: 102,
@@ -135,12 +138,36 @@ function marksLayer(target, marks, height = target.clientHeight, width = target.
     layer.style.height = layer.height / scale + 'px';
 
     const ctx = layer.getContext('2d');
-    const rect = (x, y, w, h) => ctx.fillRect(px(x), px(y), px(x + w) - px(x), px(y + h) - px(y));
+    const hairline = 1; // PM stroke width in logical pixels.
 
-    for (const [x, y, w, h, rgb, dots] of marks) {
+    /** Snap stroke weight independently of the origin at fractional zoom. */
+    function rect(x, y, w, h) {
+        const width = w === hairline ? px(hairline) : px(x + w) - px(x);
+        const height = h === hairline ? px(hairline) : px(y + h) - px(y);
+
+        ctx.fillRect(px(x), px(y), width, height);
+    }
+
+    for (const [x, y, w, h, rgb, dots, disk, triangle] of marks) {
         ctx.fillStyle = '#' + rgb.toString(16).padStart(6, '0');
 
-        if (dots) {
+        if (triangle) {
+            ctx.beginPath();
+
+            for (const [left, top] of triangle) {
+                ctx.lineTo(px(left), px(top));
+            }
+
+            ctx.closePath();
+            ctx.fill();
+        } else if (disk) {
+            const radius = (w * scale) / 2;
+            const fullCircle = 2 * Math.PI;
+
+            ctx.beginPath();
+            ctx.arc(x * scale + radius, y * scale + radius, radius, 0, fullCircle);
+            ctx.fill();
+        } else if (dots) {
             for (let i = 0; i < Math.max(w, h); i += 2) {
                 rect(x + (w > 1 ? i : 0), y + (h > 1 ? i : 0), 1, 1);
             }
@@ -265,7 +292,7 @@ function historyButton(b, tool) {
     b.onpointerdown = (e) => {
         opened = false;
 
-        if (e.button !== 0) {
+        if (e.button !== primaryButton) {
             return;
         }
 
@@ -607,7 +634,9 @@ function restoreEditor(saved, active) {
         return;
     }
 
-    const entry = field instanceof HTMLInputElement && field.defaultValue === saved.original;
+    const entry =
+        (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) &&
+        field.defaultValue === saved.original;
 
     if (entry && !field.readOnly && saved.value !== field.value) {
         field.value = saved.value;
@@ -624,6 +653,116 @@ function restoreEditor(saved, active) {
     }
 }
 
+// Keep the native selection model and keyboard navigation. Expanding the
+// list inside the client avoids a separate platform menu over PM chrome.
+const comboArrowWidth = 17; // Width of the PM arrow and its outer edge in logical pixels.
+const comboRowHeight = 16; // Logical line height including the selection margin.
+const maxComboRows = 10; // Keep long lists within a small client and scroll remaining rows.
+
+/**
+ * Opens a square, theme-colored list at the PM field's logical position.
+ * @param {HTMLSelectElement} node Selection surface above the PM control.
+ * @param {object} field Guest geometry, entries and current selection.
+ */
+function bindCombo(node, field) {
+    const border = 2; // One logical pixel at each edge of the list.
+    const minRows = 2; // HTML selects enter list mode only above one visible row.
+
+    node.setAttribute('aria-expanded', 'false');
+
+    /** Places the list above the field if its preferred height will not fit below. */
+    function open() {
+        if (node.size || !node.options.length) {
+            return;
+        }
+
+        const bottom = field.y + field.height;
+        const below = node.parentElement.clientHeight - bottom;
+        const room = Math.max(below, field.y);
+        const rows = Math.min(maxComboRows, node.options.length);
+        const height = Math.min(rows * comboRowHeight + border, room);
+
+        node.size = Math.max(minRows, rows);
+        node.style.top = (height <= below ? bottom : field.y - height) + 'px';
+        node.style.height = height + 'px';
+
+        node.classList.add('pmChoices');
+        node.setAttribute('aria-expanded', 'true');
+        node.focus({ preventScroll: true });
+
+        if (node.selectedIndex >= 0) {
+            node.scrollTop = Math.max(
+                0,
+                (node.selectedIndex + 1) * comboRowHeight - height + border,
+            );
+        }
+    }
+
+    /**
+     * Resolves a pending selection without modifying the guest on cancellation.
+     * @param {boolean} commit Whether the user confirmed the highlighted item.
+     */
+    function close(commit) {
+        if (!node.size) {
+            return;
+        }
+
+        node.removeAttribute('size');
+
+        node.style.top = field.y + 'px';
+        node.style.height = field.height + 'px';
+
+        node.classList.remove('pmChoices');
+        node.setAttribute('aria-expanded', 'false');
+
+        if (commit) {
+            node.onchange();
+        } else {
+            node.selectedIndex = field.selected;
+        }
+    }
+
+    /** Suppresses the platform chooser on the collapsed control only. */
+    node.onmousedown = (event) => {
+        if (!node.size && event.button === primaryButton) {
+            event.preventDefault();
+            open();
+        }
+    };
+
+    /** Commit only clicks on a row, leaving scrollbar presses to the list. */
+    node.onclick = (event) => {
+        if (event.target instanceof HTMLOptionElement) {
+            close(true);
+        }
+    };
+
+    node.onblur = () => close(false);
+
+    /** Use the list's own cursor keys and cancel unconfirmed navigation on Escape. */
+    node.onkeydown = (event) => {
+        event.stopPropagation();
+
+        if (
+            event.key === 'Escape' ||
+            event.key === 'F4' ||
+            event.key === 'Enter' ||
+            event.key === ' '
+        ) {
+            event.preventDefault();
+
+            if (node.size) {
+                close(event.key !== 'Escape');
+            } else if (event.key !== 'Escape') {
+                open();
+            }
+        } else if (!node.size && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+            event.preventDefault();
+            open();
+        }
+    };
+}
+
 // The guest supplies geometry, values, limits and list entries. The host
 // supplies the editing surface only while the underlying control is active.
 /**
@@ -634,8 +773,8 @@ function restoreEditor(saved, active) {
  * @param {object} field The current PM field snapshot.
  */
 function addFieldEditor(parent, field) {
-    const input = document.createElement('input');
-    const width = Math.max(1, field.width - (field.choices ? 17 : 0));
+    const input = document.createElement(field.multiline ? 'textarea' : 'input');
+    const width = Math.max(1, field.width - (field.choices ? comboArrowWidth : 0));
 
     input.className = 'pmField';
     input.dataset.handle = field.handle;
@@ -658,6 +797,20 @@ function addFieldEditor(parent, field) {
      * @param {KeyboardEvent} event Key pressed in the active entry field.
      */
     input.onkeydown = (event) => {
+        if (field.choices && (event.key === 'F4' || (event.altKey && event.key === 'ArrowDown'))) {
+            event.preventDefault();
+            event.stopPropagation();
+            input.previousElementSibling.dispatchEvent(new KeyboardEvent('keydown', { key: 'F4' }));
+
+            return;
+        }
+
+        if (field.multiline && event.key === 'Enter' && !event.ctrlKey) {
+            event.stopPropagation();
+
+            return;
+        }
+
         if (event.key === 'Escape') {
             input.value = field.text;
         }
@@ -733,7 +886,17 @@ function fieldLayer(parent, fields) {
         }
 
         node.selectedIndex = f.selected;
-        node.onchange = () => send('field', f.handle, node.value, node.selectedIndex);
+
+        /** Defer list navigation in a combo until the selected row is confirmed. */
+        node.onchange = () => {
+            if (f.list || !node.size) {
+                send('field', f.handle, node.value, node.selectedIndex);
+            }
+        };
+
+        if (!f.list) {
+            bindCombo(node, f);
+        }
 
         parent.append(node);
 
@@ -749,7 +912,7 @@ function fieldLayer(parent, fields) {
 function fileContext(e) {
     if (
         (!guest?.browser && (!guest?.canvas || guest.canvas.dialog)) ||
-        e.target.closest('input,select')
+        e.target.closest('input,select,textarea')
     ) {
         return;
     }
@@ -893,6 +1056,11 @@ function renderFileBrowser() {
     }
 
     display.append(selection);
+
+    if (view.scrollMarks?.length) {
+        display.append(marksLayer(pane, view.scrollMarks));
+    }
+
     pane.replaceChildren(display);
 
     if (view.tip) {
@@ -972,7 +1140,7 @@ async function folderEntries(files, translate) {
 
         if (file.size > guestFileBytes) {
             throw Error(
-                translate('Maximum file size is 16 MiB.', 'Maximale Dateigröße ist 16 MiB.'),
+                translate('Maximum file size is 16 MiB.', 'Maximale Dateigrösse ist 16 MiB.'),
             );
         }
 
@@ -1023,7 +1191,7 @@ async function mountFolder(files) {
 }
 
 /**
- * Gives a standard frame scrollbar first access to a mouse, pen or finger.
+ * Gives a standard frame or child scrollbar first access to a mouse, pen or finger.
  * The guest decides when and how often a held part repeats.
  * @param {HTMLElement} pane Persistent client surface shared by all frames.
  */
@@ -1033,7 +1201,7 @@ function bindFrameScroll(pane) {
 
     /** Arms one timer after the previous guest command has finished. */
     function schedule() {
-        const delay = guest?.canvas?.scrollDelay;
+        const delay = (guest?.browser ?? guest?.canvas)?.scrollDelay;
 
         if (!delay) {
             clearTimeout(held.timer);
@@ -1046,7 +1214,7 @@ function bindFrameScroll(pane) {
 
     /** Repeats an arrow or page only while the original frame is active. */
     function repeat() {
-        if (!held || held.session !== session || !guest?.canvas?.scrollDelay) {
+        if (!held || held.session !== session || !(guest?.browser ?? guest?.canvas)?.scrollDelay) {
             return;
         }
 
@@ -1064,7 +1232,7 @@ function bindFrameScroll(pane) {
      * @param {PointerEvent} event Primary press in the client.
      */
     function start(event) {
-        if (!event.isPrimary || event.button !== 0) {
+        if (!event.isPrimary || event.button !== primaryButton) {
             return;
         }
 
@@ -1072,15 +1240,34 @@ function bindFrameScroll(pane) {
 
         const view = guest?.canvas;
 
-        if (!view?.scrollWidth || view.dialog || guest.busy || menu) {
+        if (
+            (!guest?.browser?.scroll?.width && !view?.scrollWidth && !view?.scrollControls) ||
+            guest.busy ||
+            menu
+        ) {
             return;
         }
 
         const bounds = pane.getBoundingClientRect();
         const x = Math.floor(event.clientX - bounds.left);
         const y = Math.floor(event.clientY - bounds.top);
+        const child =
+            guest.browser?.scroll ??
+            view.scrollControls?.find(
+                (box) =>
+                    x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height,
+            );
 
-        if (x < view.width - view.scrollWidth || x >= view.width || y < 0 || y >= view.height) {
+        if (!child && !view.scrollWidth) {
+            return;
+        }
+
+        const left = child ? child.x : view.width - view.scrollWidth;
+        const top = child ? child.y : 0;
+        const width = child ? child.width : view.scrollWidth;
+        const height = child ? child.height : view.height;
+
+        if (x < left || x >= left + width || y < top || y >= top + height) {
             return;
         }
 
@@ -1289,9 +1476,9 @@ function bindFileBrowser() {
 
         if (
             !acceptsDrag(event) ||
-            event.button !== 0 ||
+            event.button !== primaryButton ||
             event.pointerType === 'touch' ||
-            event.target.closest('input,select') ||
+            event.target.closest('input,select,textarea') ||
             guest.browser?.popup
         ) {
             return;
@@ -1442,18 +1629,54 @@ function bindFileBrowser() {
         send('click', x, y, pointerFlags(e));
     };
 
-    document.addEventListener(
-        'pointerdown',
-        (e) => {
-            if (
-                guest?.browser?.popup &&
-                !e.target.closest('#pmPopup,.pmAncestor,#comboArrow,#toolbar .pmText')
-            ) {
-                send('dismissPopup');
+    let dismissing = false;
+
+    /**
+     * Close before the target starts a drag or moves focus. Some PM surfaces
+     * prevent the browser's default focus change, so blur alone is insufficient.
+     * @param {PointerEvent} event Pointer press in this guest window.
+     */
+    function dismissOnPress(event) {
+        const choice = pane.querySelector('select.pmChoices');
+
+        dismissing = false;
+
+        if (choice && !choice.contains(event.target)) {
+            choice.blur();
+        } else if (
+            guest?.browser?.popup &&
+            !event.target.closest('#pmPopup,.pmAncestor,#comboArrow,#toolbar .pmText')
+        ) {
+            send('dismissPopup');
+        } else {
+            return;
+        }
+
+        dismissing = true;
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }
+
+    /**
+     * Consume the rest of the dismissing gesture without activating the PM
+     * control underneath. Keyboard activation has no pointer click count.
+     * @param {MouseEvent} event Follow-up release or click.
+     */
+    function consumeDismissal(event) {
+        if (dismissing && (event.type === 'pointerup' || event.detail)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+
+            if (event.type !== 'pointerup') {
+                dismissing = false;
             }
-        },
-        true,
-    );
+        }
+    }
+
+    document.addEventListener('pointerdown', dismissOnPress, true);
+    document.addEventListener('pointerup', consumeDismissal, true);
+    document.addEventListener('click', consumeDismissal, true);
 
     /**
      * Routes navigation keys to guest popups and editable address controls.
@@ -1517,7 +1740,11 @@ function bindFileBrowser() {
      */
     function canScroll() {
         return (
-            guest?.browser || (guest?.canvas && (!guest.canvas.dialog || guest.canvas.scrollable))
+            guest?.browser ||
+            (guest?.canvas &&
+                (!guest.canvas.dialog ||
+                    guest.canvas.scrollable ||
+                    guest.canvas.scrollControls?.length))
         );
     }
 
@@ -1527,7 +1754,11 @@ function bindFileBrowser() {
          * Combines wheel events into a single guest scroll per animation frame.
          */
         (e) => {
-            if (!canScroll() || !e.deltaY || e.ctrlKey) {
+            const bar = guest?.browser?.scroll ?? guest?.canvas?.scrollControls?.[0];
+            const horizontal = bar?.width > bar?.height && Math.abs(e.deltaX) > Math.abs(e.deltaY);
+            const delta = horizontal ? e.deltaX : e.deltaY;
+
+            if (!canScroll() || !delta || e.ctrlKey || e.target.closest('select[size]')) {
                 return;
             }
 
@@ -1541,7 +1772,7 @@ function bindFileBrowser() {
                 wheelFrame = 0;
 
                 if (canScroll()) {
-                    send('scroll', e.deltaY > 0, false);
+                    send('scroll', delta > 0, false);
                 }
             });
         },

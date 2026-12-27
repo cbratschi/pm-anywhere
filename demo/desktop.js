@@ -664,7 +664,7 @@ function launch(key, { file, libraries, owner, handle, kit, start, family, progr
         report(
             local(
                 'Close a window before starting another program.',
-                'Bitte zuerst ein Fenster schließen.',
+                'Bitte zuerst ein Fenster schliessen.',
             ),
         );
 

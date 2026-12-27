@@ -213,7 +213,7 @@ function createVPLauncher() {
             report(
                 local(
                     'Storage unavailable. VP IDE will stay installed until this desktop closes.',
-                    'Speicher nicht verfügbar. Die VP IDE bleibt bis zum Schließen dieses Desktops installiert.',
+                    'Speicher nicht verfügbar. Die VP IDE bleibt bis zum Schliessen dieses Desktops installiert.',
                 ),
             );
         }

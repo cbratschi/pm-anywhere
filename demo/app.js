@@ -394,7 +394,8 @@ function render(first, restoring = false) {
 
     const fixed = !!guest.canvas?.dialog;
     const screen = !!guest.fullScreen;
-    const verticalBar = !!guest.canvas?.scrollWidth;
+    const bar = guest.browser?.scroll;
+    const verticalBar = !!guest.canvas?.scrollWidth || (bar?.width > 0 && bar.height > bar.width);
 
     if (
         frame.classList.contains('fixedDialog') !== fixed ||
@@ -1025,10 +1026,10 @@ function command(id) {
         return;
     }
 
-    if ((guest.canvas && id === pmFileSaveAs) || id === pmFileOpen || id === 'export') {
+    if (id === 'export') {
         selectedCommand = id;
 
-        return showFilePicker(id === pmFileSaveAs);
+        return showFilePicker(false);
     }
 
     send(desktop ? 'desktopCommand' : 'command', id);
@@ -1172,7 +1173,11 @@ async function openFile(file, asInput = false, libraries = []) {
                 return message('PM Anywhere', result);
             }
 
-            send('command', pmFileOpen, result.path);
+            if (result.selected) {
+                send('snapshot');
+            } else if (!guest.modal) {
+                send('command', pmFileOpen, result.path);
+            }
 
             return;
         }
@@ -1271,7 +1276,7 @@ function zoom() {
  */
 function startTitleDrag(event) {
     if (
-        event.button !== 0 ||
+        event.button !== primaryButton ||
         !event.isPrimary ||
         drag ||
         frame.classList.contains('full') ||
@@ -1509,7 +1514,10 @@ function dismissOutsideMenu(event) {
         return;
     }
 
-    if (event.button === 0 && el('filePane').contains(event.target)) {
+    if (
+        event.button === primaryButton &&
+        (el('filePane').contains(event.target) || event.target.closest('.pmTool'))
+    ) {
         menuPointer = event.pointerId;
 
         event.preventDefault();
@@ -1530,7 +1538,7 @@ function finishMenuPointer(event) {
     }
 
     if (event.type === 'click') {
-        if (!event.detail || !el('filePane').contains(event.target)) {
+        if (!event.detail) {
             return;
         }
 
