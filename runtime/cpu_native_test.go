@@ -124,3 +124,50 @@ func TestNativeSlices(t *testing.T) {
         t.Fatalf("helper limits %d us, %d instructions", timeout, count)
     }
 }
+
+// TestNativeCountResume checks that a slice can end inside an already linked
+// loop. The final branch uses the flags saved across the second boundary and
+// must reach the import trap exactly once.
+func TestNativeCountResume(t *testing.T) {
+    const (
+        iterations        = 3         // Complete the loop on the third DEC.
+        started           = 2         // The first slice ends after INC in the second trip.
+        remaining         = 2         // Only the first trip has decremented ECX.
+        exhausted         = 0         // DEC sets ZF when no iterations remain.
+        slice             = 4         // One trip plus one instruction splits a different pair on each turn.
+        nextDEC           = traps + 1 // Byte after INC EAX in the fixture below.
+        nextJNZ           = traps + 2 // Byte after DEC ECX.
+        finalInstructions = 2         // JNZ falls through to INT3.
+        noTimeout         = 0         // Use the instruction limit as the only stop condition.
+    )
+
+    m := newAPIMachine(t)
+    code := []byte{
+        0x40,       // INC EAX
+        0x49,       // DEC ECX
+        0x75, 0xfc, // JNZ back to INC
+        0xcc, // INT3
+    }
+
+    uc(memMap(m.handle, traps, page, trapPermissions))
+    m.write(traps, code)
+    m.set(cx, iterations)
+
+    uc(emuStart(m.handle, traps, untilTrap, noTimeout, slice))
+
+    if m.reg(ip) != nextDEC || m.reg(ax) != started || m.reg(cx) != remaining {
+        t.Fatalf("first stop at %#x with EAX=%d ECX=%d", m.reg(ip), m.reg(ax), m.reg(cx))
+    }
+
+    uc(emuStart(m.handle, nextDEC, untilTrap, noTimeout, slice))
+
+    if m.reg(ip) != nextJNZ || m.reg(ax) != iterations || m.reg(cx) != exhausted {
+        t.Fatalf("second stop at %#x with EAX=%d ECX=%d", m.reg(ip), m.reg(ax), m.reg(cx))
+    }
+
+    rc := emuStart(m.handle, nextJNZ, untilTrap, noTimeout, finalInstructions)
+
+    if rc != ucException || m.reg(ip) != traps + len(code) {
+        t.Fatalf("expected INT3, got status %d at %#x", rc, m.reg(ip))
+    }
+}

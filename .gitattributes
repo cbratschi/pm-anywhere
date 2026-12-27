@@ -12,6 +12,8 @@ go.sum text eol=lf
 LICENSE text eol=lf
 *.tcl text eol=lf
 *.ps1 text eol=lf
+*.cmake text eol=lf
+*.patch text eol=lf
 *.sh text eol=lf
 *.cmd text eol=crlf
 *.png binary

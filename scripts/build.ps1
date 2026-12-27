@@ -8,9 +8,7 @@ $oldCgo = $env:CGO_ENABLED
 Push-Location -LiteralPath $root
 
 try {
-    if (!(Test-Path -LiteralPath "$root\release\unicorn.dll")) {
-        throw 'Build the guest CPU first with .\scripts\build-unicorn.ps1'
-    }
+    & "$PSScriptRoot\build-unicorn.ps1" -IfNeeded
 
     & "$PSScriptRoot\build-tk.ps1"
 

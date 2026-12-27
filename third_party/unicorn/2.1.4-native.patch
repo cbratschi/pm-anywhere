@@ -1,0 +1,225 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -89,4 +89,8 @@
+ set(UNICORN_ARCH "x86;arm;aarch64;riscv;mips;sparc;m68k;ppc;s390x;tricore" CACHE STRING "Enabled unicorn architectures")
+ option(UNICORN_TRACER "Trace unicorn execution" OFF)
++option(UNICORN_X86_BLOCK_COUNT "Meter x86 execution by translation block" OFF)
++if(UNICORN_X86_BLOCK_COUNT)
++    add_compile_options(-DUNICORN_X86_BLOCK_COUNT)
++endif()
+
+ foreach(ARCH_LOOP ${UNICORN_ARCH})
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -369,4 +369,8 @@
+     size_t emu_counter; // current counter of uc_emu_start()
+     size_t emu_count;   // save counter of uc_emu_start()
++#ifdef UNICORN_X86_BLOCK_COUNT
++    // Active uc_emu_start frame, or NULL for uncounted and traced execution.
++    size_t *block_budget;
++#endif
+
+     int size_recur_mem; // size for mem access when in a recursive call
+--- a/qemu/accel/tcg/tcg-runtime.c
++++ b/qemu/accel/tcg/tcg-runtime.c
+@@ -166,23 +166,64 @@
+ }
+
+-void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
++static void exit_requested(uc_engine *uc, uintptr_t pc)
++{
++    /* Match cpu_tb_exec when a requested stop bypasses its normal return. */
++    if (uc->nested_level == 1) {
++        // Only the outermost uc_emu_start unlocks the JIT for writing.
++        tb_exec_unlock(uc);
++    }
++    uc->cpu->tcg_exit_req = 0;
++
++    if (uc->skip_sync_pc_on_exit) {
++        uc->skip_sync_pc_on_exit = false;
++        cpu_loop_exit(uc->cpu);
++    } else {
++        cpu_loop_exit_restore(uc->cpu, pc);
++    }
++}
++
++void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot)
++{
+     uc_engine *uc = p;
+
+     if (cpu_loop_exit_requested(uc->cpu) && !in_delay_slot) {
+-        // There are stil something we have to before exiting to be compatible with previous behaviors
+-
+-        // from cpu_tb_exec
+-        if (uc->nested_level == 1) {
+-            // Only unlock (allow writing to JIT area) if we are the outmost uc_emu_start
+-            tb_exec_unlock(uc);
++        exit_requested(uc, GETPC());
++    }
++}
++
++#if defined(UNICORN_X86_BLOCK_COUNT) && defined(TARGET_I386)
++/* Re-enter the dispatcher at this TB's start, including its segment base. */
++static void split_or_stop(uc_engine *uc, TranslationBlock *tb, size_t left)
++{
++    CPUState *cpu = uc->cpu;
++
++    CPU_GET_CLASS(cpu)->synchronize_from_tb(cpu, tb);
++    if (left && tb->icount) {
++        /* The remainder is smaller than a TB, so it fits CF_COUNT_MASK.
++         * Retry the same PC with a shorter translation. */
++        cpu->cflags_next_tb = curr_cflags() | (uint32_t)left;
++    } else {
++        uc_emu_stop(uc);
++    }
++    cpu->tcg_exit_req = 0;
++    cpu_loop_exit_noexc(cpu);
++}
++
++/* Direct jumps bypass the dispatcher, but still reach this prologue. */
++void HELPER(check_x86_block)(void *opaque, void *block)
++{
++    uc_engine *uc = opaque;
++    TranslationBlock *tb = block;
++    size_t *left = uc->block_budget;
++
++    if (unlikely(cpu_loop_exit_requested(uc->cpu))) {
++        exit_requested(uc, GETPC());
++    }
++    if (left) {
++        if (unlikely(!tb->icount || *left < tb->icount)) {
++            split_or_stop(uc, tb, *left);
+         }
+-        uc->cpu->tcg_exit_req = 0;
+-
+-        if (uc->skip_sync_pc_on_exit) {
+-            uc->skip_sync_pc_on_exit = false;
+-            cpu_loop_exit(uc->cpu);
+-        } else {
+-            cpu_loop_exit_restore(uc->cpu, GETPC());
+-        }
+-    }
+-}
+\ No newline at end of file
++        *left -= tb->icount;
++    }
++}
++#endif
+--- a/qemu/accel/tcg/tcg-runtime.h
++++ b/qemu/accel/tcg/tcg-runtime.h
+@@ -261,3 +261,6 @@
+ DEF_HELPER_FLAGS_5(gvec_bitsel, TCG_CALL_NO_RWG, void, ptr, ptr, ptr, ptr, i32)
+
+-DEF_HELPER_2(check_exit_request, void, ptr, i32)
+\ No newline at end of file
++#if defined(UNICORN_X86_BLOCK_COUNT) && defined(TARGET_I386)
++DEF_HELPER_2(check_x86_block, void, ptr, ptr)
++#endif
++DEF_HELPER_2(check_exit_request, void, ptr, i32)
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -996,5 +996,5 @@
+     }
+
+-    return VirtualAlloc(NULL, size, MEM_RESERVE, PAGE_EXECUTE_READWRITE);
++    return VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+ }
+ void free_code_gen_buffer(struct uc_struct *uc)
+--- a/qemu/include/exec/gen-icount.h
++++ b/qemu/include/exec/gen-icount.h
+@@ -34,4 +34,10 @@
+ {
+     TCGv_ptr puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
++#if defined(UNICORN_X86_BLOCK_COUNT) && defined(TARGET_I386)
++    /* Include direct jumps and translations cached before a counted run. */
++    TCGv_ptr block = tcg_const_ptr(tcg_ctx, tb);
++    gen_helper_check_x86_block(tcg_ctx, puc, block);
++    tcg_temp_free_ptr(tcg_ctx, block);
++#else
+     TCGv_i32 tmp = tcg_const_i32(tcg_ctx, 0);
+     // Unicorn:
+@@ -43,4 +49,5 @@
+     gen_helper_check_exit_request(tcg_ctx, puc, tmp);
+     tcg_temp_free_i32(tcg_ctx, tmp);
++#endif
+     tcg_temp_free_ptr(tcg_ctx, puc);
+ }
+--- a/uc.c
++++ b/uc.c
+@@ -1041,4 +1041,38 @@
+ }
+
++#ifdef UNICORN_X86_BLOCK_COUNT
++/* An early exit or a callback that redirects the PC can leave part of a
++ * charged TB unexecuted. Use the instruction hook for those configurations. */
++static bool can_count_blocks(uc_engine *uc)
++{
++    const uint32_t mutable_code = UC_PROT_WRITE | UC_PROT_EXEC;
++    unsigned int i;
++
++    if (uc->arch != UC_ARCH_X86) {
++        return false;
++    }
++    for (i = 0; i < UC_HOOK_MAX; ++i) {
++        /* PM Anywhere's isolated CPUs map their private pages on demand.
++         * These callbacks never run guest code or change its registers. */
++        if (i == UC_HOOK_MEM_READ_UNMAPPED_IDX ||
++            i == UC_HOOK_MEM_WRITE_UNMAPPED_IDX ||
++            i == UC_HOOK_MEM_FETCH_UNMAPPED_IDX) {
++            continue;
++        }
++        if (uc->hook[i].head) {
++            return false;
++        }
++    }
++    for (i = 0; i < uc->mapped_block_count; ++i) {
++        const MemoryRegion *mr = uc->mapped_blocks[i];
++
++        if (!mr->ram || (mr->perms & mutable_code) == mutable_code) {
++            return false;
++        }
++    }
++    return true;
++}
++#endif
++
+ static void hook_count_cb(struct uc_struct *uc, uint64_t address, uint32_t size,
+                           void *user_data)
+@@ -1190,4 +1224,12 @@
+     uc->stop_request = false;
+
++#ifdef UNICORN_X86_BLOCK_COUNT
++    size_t remaining = 0;
++    if (count && can_count_blocks(uc)) {
++        remaining = count;
++        count = 0;
++    }
++#endif
++
+     uc->emu_count = count;
+     // remove count hook if counting isn't necessary
+@@ -1205,4 +1247,10 @@
+         // so instead of appending, we must insert the hook at the begin
+         // of the hook list
++#ifdef UNICORN_X86_BLOCK_COUNT
++        /* This release predates automatic invalidation in uc_hook_add. */
++        if (uc->arch == UC_ARCH_X86) {
++            uc->tb_flush(uc);
++        }
++#endif
+         uc->hook_insert = 1;
+         err = uc_hook_add(uc, &uc->count_hook, UC_HOOK_CODE, hook_count_cb,
+@@ -1226,5 +1274,13 @@
+     }
+
++#ifdef UNICORN_X86_BLOCK_COUNT
++    // A callback may start another emulation on this engine.
++    size_t *outer_budget = uc->block_budget;
++    uc->block_budget = remaining ? &remaining : NULL;
++#endif
+     uc->vm_start(uc);
++#ifdef UNICORN_X86_BLOCK_COUNT
++    uc->block_budget = outer_budget;
++#endif
+
+     uc->nested_level--;
