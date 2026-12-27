@@ -13,6 +13,13 @@ set workerTimer ""
 set currentSize {640 420}
 set scale 1.0
 set densityTimer ""
+set pmOutlines [expr {[tk windowingsystem] eq "aqua" && "Workplace Sans" in [font families]}]
+# Mac windows start at 150% in logical points. Retina then scales to pixels.
+set pmPercent 150
+# The default 9-point PM face has a 12-pel em on a 96 dpi display.
+set pmFontEm 12
+set pmFamily [expr {$pmOutlines ? "Workplace Sans" : "Arial"}]
+set outlineTitle 0
 
 proc px {value} {return [expr {round($value*$::scale)}]}
 
@@ -24,6 +31,27 @@ proc documentMinimum {{extent 0} {browser 0}} {
     set width [expr {max(285,min($extent+$toolbarInsets,$toolbarLimit))}]
     set height [expr {$browser ? 190 : 165}]
     wm minsize . [px $width] [px $height]
+}
+
+# Preserve the visible PM client dimensions on a user-requested scale change.
+proc beginScale {} {
+    unset -nocomplain ::scaleClient
+    if {!$::fixed && !$::screen && ![frameMaximized] && [winfo ismapped .paper.view]} {
+        set ::scaleClient [list [expr {round([winfo width .paper.view]/$::scale)}] \
+            [expr {round([winfo height .paper.view]/$::scale)}]]
+    }
+}
+
+proc finishScale {} {
+    if {[info exists ::scaleClient]} {
+        lassign $::scaleClient width height
+        unset ::scaleClient
+        .paper.view configure -width [px $width] -height [px $height]
+        update idletasks
+        wm geometry . [winfo reqwidth .]x[winfo reqheight .]
+    } elseif {$::fixed && !$::screen} {
+        fitDialog
+    }
 }
 
 proc setDensity {dpi} {
@@ -38,18 +66,29 @@ proc setDensity {dpi} {
     }
 }
 
-# Keep the icon as the grab owner while the system menu is visible.
-# Tk can then recognize a second press on the same widget immediately.
-proc iconPress {} {
-    set icon .caption.icon
-    set x [winfo rootx $icon]
-    set y [expr {[winfo rooty $icon]+[winfo height $icon]}]
-    pmMenu::systemAt $x $y $icon
+# Keep the caption button recessed while its system menu is open. Hover
+# only changes its bevel, leaving the title and client geometry untouched.
+proc iconHover {relief {icon .caption.icon}} {
+    if {$::pmMenu::target ne $icon} {
+        $icon configure -relief $relief
+    }
 }
 
-proc iconClose {} {
+# Anchor the menu to the icon so a second press can close the frame.
+proc iconPress {{icon .caption.icon}} {
+    set menu [expr {$icon eq ".pmTool.bar.icon" ? ".toolSystem" : ".system"}]
+    set x [winfo rootx $icon]
+    set y [expr {[winfo rooty $icon]+[winfo height $icon]}]
+    pmMenu::systemAt $x $y $icon $menu
+}
+
+proc iconClose {{icon .caption.icon}} {
     pmMenu::close
-    post close
+    if {$icon eq ".pmTool.bar.icon"} {
+        post toolClose $::toolHandle
+    } else {
+        post close
+    }
 }
 
 proc post {args} {
@@ -128,7 +167,7 @@ proc buildWindow {} {
     set ::pending {}
     set ::currentSize {}
     cancelClientMotion
-    armScroll 0
+    armScroll 0 0 0 0 0
     unset -nocomplain ::imageMotion ::resizeOwner ::resizeDrag ::drag ::dragOrigin ::dragLast ::dialogPress
     if {[winfo exists .caption]} {
         foreach child [winfo children .] {
@@ -141,15 +180,18 @@ proc buildWindow {} {
     documentMinimum
     wm protocol . WM_DELETE_WINDOW {post close}
     . configure -background $face -padx 0 -pady 0
-    font create warpFont -family Arial -size -13 -weight bold
-    font create warpTitle -family Arial -size -13 -weight bold
+    font create warpFont -family $::pmFamily -size -13 -weight bold
+    font create warpTitle -family $::pmFamily -size -13 -weight bold
+    font create browserFont -family $::pmFamily -size -[px $::pmFontEm]
 
     frame .caption -background $face -height 19
-    label .caption.icon -background $face -borderwidth 0 -padx 0 -pady 0 -highlightthickness 0
+    label .caption.icon -background $face -borderwidth 1 -padx 0 -pady 0 -highlightthickness 0
     image create photo appIcon
     image create photo smallIcon
     .caption.icon configure -text "\u25c6" -font warpFont -foreground $blue
-    pack .caption.icon -side left -padx 1
+    pack .caption.icon -side left
+    bind .caption.icon <Enter> {iconHover raised}
+    bind .caption.icon <Leave> {iconHover flat}
     bind .caption.icon <Button-1> {iconPress}
     bind .caption.icon <Double-Button-1> {iconClose; break}
     bind .caption.icon <Button-3> {iconPress}
@@ -174,7 +216,8 @@ proc buildWindow {} {
     bind .caption.title <Double-Button-1> {toggleZoom; break}
     bind .caption.title <Button-3> {pmMenu::systemAt %X %Y}
 
-    frame .bar -background $face
+    canvas .bar -width 1 -height 1 -highlightthickness 0 -borderwidth 0 -background $face
+    bind .bar <Configure> {pmMenu::layoutBar %w}
     frame .tools -background $face -height [px 30] -relief raised -borderwidth 1
     pack propagate .tools 0
     frame .paper -borderwidth 1 -relief sunken -background $face
@@ -196,6 +239,14 @@ proc buildWindow {} {
         break
     }
     bind . <Alt-F4> {post close}
+    bind . <Alt-KeyPress> {
+        if {[pmMenu::shortcut %K]} {break}
+        clientKey %K %A %s
+    }
+    bind . <F10> {
+        if {[pmMenu::shortcut F10]} {break}
+        clientKey %K %A %s
+    }
     bind . <Configure> {
         if {"%W" eq "."} {
             after cancel $::densityTimer
@@ -204,6 +255,11 @@ proc buildWindow {} {
     }
     bind . <Map> {
         if {"%W" eq "."} {restoreMappedFrame}
+    }
+    if {[tk windowingsystem] eq "aqua"} {
+        bind . <Deactivate> {
+            if {"%W" eq "."} {pmMenu::close; dismissDropDown}
+        }
     }
     bind . <FocusOut> {
         if {"%W" eq "." && "%d" ne "NotifyInferior"} {
@@ -222,7 +278,7 @@ proc buildWindow {} {
 
         paintTitle
     }
-    bind .paper.view <MouseWheel> {post scroll [expr {%D<0 ? "down" : "up"}] line}
+    bindClientWheel .paper.view
     bind . <Button-3> {if {"%W" eq ".paper.view"} {pmMenu::systemAt %X %Y}}
     makeEdges
 }
@@ -257,6 +313,7 @@ proc endRestyle {} {
 
 proc setTheme {theme lang host minimize maximize restore close windowLabel} {
     pmMenu::close
+    closeChoices
     unset -nocomplain ::drag ::menuDefault
     set ::windowLabel $windowLabel
     set ::refocus [expr {[winfo ismapped .] && ![info exists ::restyleFocus]}]
@@ -275,43 +332,75 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel} {
     foreach region {. .caption .bar .fileStatus .pmPopup} {
         if {[winfo exists $region]} {$region configure -background $::face}
     }
+    if {$theme eq "warp4"} {.bar configure -background $::pmMenu::actionFace}
     set ::native $native
     set ::language $lang
     . configure -menu {}
-    destroy .system .menubar
+    destroy .system .menubar .toolSystem
     foreach w [concat [winfo children .tools] [winfo children .bar]] { destroy $w }
     array unset ::item
     array unset ::itemState
+    set ::pmMenu::separate {}
     menu .system -tearoff 0
     .system add command -label $restore -command restoreWindow
     .system add command -label $minimize -command minimize
     .system add command -label $maximize -command maximizeWindow
     .system add separator
+    set ::hostMenu .system
+    set ::hostOffset 4
+    if {[tk windowingsystem] eq "aqua"} {
+        # Keep window operations on the PM icon. Mac host commands belong
+        # to the application menu bar, also when no guest menu was loaded.
+        menu .menubar -tearoff 0
+        set ::hostMenu [menu .menubar.pm -tearoff 0]
+        set ::hostOffset 0
+        .menubar add cascade -label "PM Anywhere" -menu $::hostMenu
+    }
     set ::themeCheck $theme
     foreach {id caption} [list warp4 "OS/2 Warp 4" warp3 "OS/2 Warp 3" candybarz CandyBarZ ecs eComStation native $host] {
-        .system add radiobutton -label $caption -variable ::themeCheck -value $id -command [list post theme $id]
+        $::hostMenu add radiobutton -label $caption -variable ::themeCheck -value $id -command [list post theme $id]
     }
-    .system add separator
+    $::hostMenu add separator
+    if {[tk windowingsystem] eq "aqua"} {
+        menu $::hostMenu.scale -tearoff 0
+        foreach percent {100 125 150 175 200} {
+            $::hostMenu.scale add radiobutton -label "$percent %" -variable ::pmPercent \
+                -value $percent -command {post scale}
+        }
+        $::hostMenu add cascade -label [expr {$lang eq "de" ? "Skalierung" : "Scale"}] -menu $::hostMenu.scale
+        $::hostMenu add separator
+    }
     foreach {id caption} {en English de Deutsch} {
-        .system add radiobutton -label $caption -variable ::language -value $id -command [list post language $id]
+        $::hostMenu add radiobutton -label $caption -variable ::language -value $id -command [list post language $id]
     }
-    .system add separator
+    if {$::hostMenu eq ".system"} {.system add separator}
     .system add command -label $close -accelerator Alt+F4 -command {post close}
+
+    # A fixed modeless frame moves and closes independently of the document.
+    menu .toolSystem -tearoff 0
+    .toolSystem add command -label [expr {$lang eq "de" ? "Verschieben" : "Move"}] \
+        -underline 0 -command startToolMove
+    .toolSystem add separator
+    .toolSystem add command -label $close -underline 0 -accelerator Alt+F4 -command {post toolClose $::toolHandle}
 
     pack forget .caption .bar .tools .paper
     set borderless [expr {!$native || $::screen}]
 
-    if {[wm state .] ne "iconic" && [wm overrideredirect .] != $borderless} {
-        wm overrideredirect . $borderless
+    if {[wm state .] ne "iconic"} {
+        setFrameBorderless $borderless
     }
     if {$native} {
-        menu .menubar -tearoff 0
+        if {![winfo exists .menubar]} {menu .menubar -tearoff 0}
         . configure -borderwidth 0 -relief flat
         .tools configure -background [ttk::style lookup TFrame -background] -borderwidth 0
     } else {
         . configure -borderwidth [px 4] -relief raised
         .tools configure -background $::face -borderwidth 1
         pack .caption .bar -fill x
+        if {[tk windowingsystem] eq "aqua"} {
+            pmButtonStyles
+            . configure -menu .menubar
+        }
     }
     applyChrome
     layoutEdges
@@ -331,6 +420,8 @@ proc finishControls {} {
             .menubar add cascade -label "PM Anywhere" -menu .menubar.system
         }
         . configure -menu .menubar
+    } else {
+        pmMenu::layoutBar [winfo width .bar]
     }
     if {$::refocus && [focus] eq ""} {focus .}
     if {[llength [winfo children .tools]]} {pack .tools -fill x}
@@ -365,7 +456,9 @@ proc finishControls {} {
         bind . <KeyPress> {clientKey %K %A %s}
         bind . <Escape> {post key 0 15 0}
     } else {
-        .paper configure -borderwidth 1
+        # File Browser paints its own recessed client. Its toolbar, client
+        # and status strip all share the same PM origin and right edge.
+        .paper configure -borderwidth [expr {[winfo exists .tools.address] ? 0 : 1}]
 
         if {[info exists ::resumeBounds]} {
             restoreDocumentBounds
@@ -422,9 +515,10 @@ proc setNotice {message} {
 # Save explicit user bounds before a dialog or a guest full-screen request.
 # Dialog templates specify client pixels, independent of the owner's size.
 proc frameMode {fixed screen dialogID} {
+    if {$fixed && [info exists ::popupHandle]} {hidePopup}
     set ::newDialog [expr {$fixed && $::dialogID != $dialogID}]
     set ::dialogID $dialogID
-    set ::frameScrollWidth 0
+    unset -nocomplain ::scrollBox
     set wasLocked [expr {$::fixed || $::screen}]
     set locked [expr {$fixed || $screen}]
     set ::fixed $fixed
@@ -560,10 +654,52 @@ proc transientWindow {window} {
     wm transient $window .
 }
 
+# Preserve the pointer offset for both title drags and the Move command.
+proc toolOffset {x y} {
+    set ::toolDX [expr {$x-[winfo rootx .pmTool]}]
+    set ::toolDY [expr {$y-[winfo rooty .pmTool]}]
+}
+
+proc moveTool {x y} {
+    set left [expr {max(0,min($x-$::toolDX,[winfo screenwidth .]-[winfo width .pmTool]))}]
+    set top [expr {max(0,min($y-$::toolDY,[winfo screenheight .]-[winfo height .pmTool.bar]))}]
+    wm geometry .pmTool +$left+$top
+}
+
+# Reuse menu tracking without a nested event loop or a global pointer grab.
+proc startToolMove {} {
+    pmMenu::track .pmTool.bar.name
+    set ::toolStart [wm geometry .pmTool]
+    .pmTool.bar.name configure -cursor fleur
+    set ::pmMenu::lastPointer [winfo pointerxy .]
+    toolOffset {*}$::pmMenu::lastPointer
+    pmMenu::watchPointer
+}
+
+proc moveToolKey {key} {
+    set step [px 1]
+    switch -- $key {
+        Escape {
+            wm geometry .pmTool $::toolStart
+            pmMenu::close
+            return
+        }
+        Return - KP_Enter - space {pmMenu::close; return}
+        Left {incr ::toolDX $step}
+        Right {incr ::toolDX -$step}
+        Up {incr ::toolDY $step}
+        Down {incr ::toolDY -$step}
+        default {return}
+    }
+    moveTool {*}[winfo pointerxy .]
+}
+
 # A modeless guest window follows its owner without entering a dialog loop.
 proc hideTool {} {
     if {[info exists ::toolHandle]} {
+        if {[string match .pmTool.* $::pmMenu::target]} {pmMenu::close}
         if {[winfo exists .pmTool]} {wm withdraw .pmTool}
+        unset -nocomplain ::toolPress
         unset ::toolHandle
     }
 }
@@ -574,8 +710,20 @@ proc showTool {handle title data} {
         wm withdraw .pmTool
         transientWindow .pmTool
         wm overrideredirect .pmTool 1
+        if {[tk windowingsystem] eq "aqua"} {
+            # A square floating palette keeps the full PM client visible.
+            wm attributes .pmTool -transparent 1
+            bind .pmTool <ButtonRelease-1> {pmMenu::returnPointer %W}
+        }
         wm protocol .pmTool WM_DELETE_WINDOW {post toolClose $::toolHandle}
         frame .pmTool.bar
+        label .pmTool.bar.icon -borderwidth 1 -padx 0 -pady 0 -highlightthickness 0
+        pack .pmTool.bar.icon -side left
+        bind .pmTool.bar.icon <Enter> {iconHover raised %W}
+        bind .pmTool.bar.icon <Leave> {iconHover flat %W}
+        bind .pmTool.bar.icon <Button-1> {iconPress %W}
+        bind .pmTool.bar.icon <Double-Button-1> {iconClose %W; break}
+        bind .pmTool.bar.icon <Button-3> {iconPress %W}
         label .pmTool.bar.name -anchor w -foreground white -font warpTitle -padx [px 4] -relief sunken -borderwidth 1
         button .pmTool.bar.close -text "×" -takefocus 0 -borderwidth 0 -padx 0 -pady 0 \
             -command {post toolClose $::toolHandle}
@@ -585,19 +733,29 @@ proc showTool {handle title data} {
         image create photo toolClient
         label .pmTool.view -image toolClient -borderwidth 0 -highlightthickness 0
         pack .pmTool.view
-        bind .pmTool.bar.name <ButtonPress-1> {
-            set ::toolDX [expr {%X-[winfo rootx .pmTool]}]
-            set ::toolDY [expr {%Y-[winfo rooty .pmTool]}]
+        bind .pmTool.bar.name <Button-3> {pmMenu::systemAt %X %Y .pmTool.bar.icon .toolSystem}
+        bind .pmTool.bar.name <ButtonPress-1> {toolOffset %X %Y}
+        bind .pmTool.bar.name <B1-Motion> {moveTool %X %Y}
+        bind .pmTool.view <ButtonPress-1> {
+            set ::toolPress $::toolHandle
+            post toolPress $::toolHandle [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
         }
-        bind .pmTool.bar.name <B1-Motion> {
-            wm geometry .pmTool +[expr {%X-$::toolDX}]+[expr {%Y-$::toolDY}]
+        bind .pmTool.view <B1-Motion> {
+            if {[info exists ::toolPress] && $::toolPress == $::toolHandle} {
+                post trackButton [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
+            }
         }
         bind .pmTool.view <ButtonRelease-1> {
-            post toolClick $::toolHandle [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
+            if {[info exists ::toolPress] && $::toolPress == $::toolHandle} {
+                post toolClick $::toolHandle [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
+            }
+            unset -nocomplain ::toolPress
         }
     }
     toolClient configure -data $data -format png
     .pmTool configure -background $::face
+    .pmTool.bar configure -background $::face
+    .pmTool.bar.icon configure -background $::face -image pm-system-0
     .pmTool.bar.name configure -text $title -background $::blue
     if {[info exists ::controlSize] && !$::native} {
         .pmTool.bar.close configure -image pm-close-0
@@ -646,12 +804,16 @@ proc topMenu {index caption right} {
     } else {
         set b .bar.b$index
         set m $b.menu
-        menubutton $b -text $text -underline $key -menu $m -font warpFont \
-            -padx [px 7] -pady [px 2] -borderwidth 1 -background $::face \
+        # Only the popup model needs a Tk menu. Aqua draws a native selector
+        # on menubutton widgets even when their relief and bindings are flat.
+        label $b -text $text -underline $key -font warpFont -takefocus 0 \
+            -padx [px 7] -pady [px 2] -borderwidth 1 -highlightthickness 0 \
+            -relief flat -foreground black -background [.bar cget -background] \
             -activebackground $::blue -activeforeground white
         menu $m -tearoff 0 -background $::face -font warpFont -activebackground $::blue -activeforeground white
         bindtags $b [list $b PmTrack . all]
-        pack $b -side [expr {$right ? "right" : "left"}]
+        pmMenu::underlineHeading $b
+        if {$right} {lappend ::pmMenu::separate $b}
     }
     return $m
 }
@@ -757,14 +919,46 @@ proc toolbarSize {height extent browser} {
     if {!$::fixed && !$::screen} {documentMinimum $extent $browser}
 }
 
-proc toolbarButton {handle command x y width height data text flat painted} {
+# Aqua draws a white bezel even on a flat classic button. Use Tk's generic
+# border and label elements, keeping the standard keyboard and mouse bindings.
+proc pmButtonStyles {} {
+    if {"PM.border" ni [ttk::style element names]} {
+        ttk::style element create PM.fill from default fill
+        ttk::style element create PM.border from default border
+        ttk::style element create PM.label from default label
+    }
+    foreach {kind relief width} {Push raised 2 Flat flat 1 Painted flat 0} {
+        set style PM$kind.TButton
+        ttk::style layout $style {PM.fill -sticky nswe -children {
+            PM.border -sticky nswe -children {PM.label -sticky nswe}
+        }}
+        ttk::style configure $style -font browserFont -anchor center -background $::face \
+            -foreground black -padding 0 -relief $relief -borderwidth [px $width]
+        if {$kind ne "Painted"} {
+            ttk::style map $style -relief [list disabled $relief pressed sunken active raised] \
+                -background [list disabled $::face pressed #bbbbbb active #dddddd] \
+                -foreground {disabled #777777}
+        }
+    }
+}
+
+proc toolbarButton {handle command x y width height data muted text flat painted} {
     set b .tools.b$handle
     set img img$handle
     if {[lsearch -exact [image names] $img] < 0} {
         image create photo $img
     }
     if {$data ne ""} {$img configure -data $data -format png} else {set img ""}
-    if {$painted} {
+    if {!$::native && [tk windowingsystem] eq "aqua"} {
+        if {$muted ne ""} {
+            set gray disabled$handle
+            if {$gray ni [image names]} {image create photo $gray}
+            $gray configure -data $muted -format png
+            set img [list $img disabled $gray]
+        }
+        set kind [expr {$painted ? "Painted" : ($flat ? "Flat" : "Push")}]
+        ttk::button $b -style PM$kind.TButton -image $img -text $text -command [list post command $command]
+    } elseif {$painted} {
         button $b -image $img -command [list post command $command] -padx 0 -pady 0 \
             -borderwidth 0 -highlightthickness 0 -relief flat
     } elseif {$::native} {
@@ -773,7 +967,7 @@ proc toolbarButton {handle command x y width height data text flat painted} {
         button $b -image $img -text $text -font warpFont -padx 0 -pady 0 -command [list post command $command] -background $::face \
             -activebackground #dddddd -borderwidth 2 -highlightthickness 0 -relief raised
     }
-    if {$flat && !$::native && !$painted} {
+    if {$flat && !$::native && !$painted && [winfo class $b] eq "Button"} {
         $b configure -relief flat -overrelief raised -borderwidth 1 -font warpFont -background $::face -activebackground $::face
     }
     if {$flat && !$painted && $command in {102 103}} {
@@ -839,19 +1033,21 @@ proc chooseFile {title import open cancel args} {
 
 # Use the guest's logical client dimensions for a fixed DLGTEMPLATE.
 proc clientTools {dialog width height status scrollWidth} {
-    set ::frameScrollWidth $scrollWidth
+    set ::scrollBox [list [expr {$width-$scrollWidth}] 0 $scrollWidth $height]
     if {[winfo exists .fileStatus]} {pack forget .fileStatus}
     bind . <KeyPress> {}
     bind . <Escape> {}
     bind . <Return> {}
+    bind . <Tab> {}
+    bind . <Shift-Tab> {}
+    catch {bind . <ISO_Left_Tab> {}}
     if {$dialog} {
-        if {"browserFont" ni [font names]} {
-            font create browserFont -family Arial -size -[px 12]
-        }
+        bindDialogTab . 0
+        font configure browserFont -size -[px $::pmFontEm]
         bind . <KeyPress> {dialogKey %K %A %s}
         bind . <Escape> {post key 0 15 0}
         bind . <Return> {post key 0 8 0}
-        pack forget .bar
+        if {![llength [winfo children .bar]]} {pack forget .bar}
         .paper.view configure -width [px $width] -height [px $height] -background $::face
     } else {
         .paper.view configure -background white
@@ -872,10 +1068,20 @@ proc clientTools {dialog width height status scrollWidth} {
                 update idletasks
             }
 
+            if {[overScroll [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]]} {
+                browserPress %X %Y %s
+                break
+            }
             set ::dialogPress 1
             post press [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
         }
-        bind .paper.view <B1-Motion> {post trackButton [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]}
+        bind .paper.view <B1-Motion> {
+            if {[info exists ::dragOrigin]} {
+                browserDrag %X %Y 0
+            } else {
+                post trackButton [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
+            }
+        }
     } else {
         bind .paper.view <ButtonPress-1> {browserPress %X %Y %s}
         bind .paper.view <B1-Motion> {browserDrag %X %Y 0}

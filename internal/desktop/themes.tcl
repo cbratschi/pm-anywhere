@@ -6,10 +6,14 @@ proc applyChrome {} {
     set weight bold
     if {$::theme eq "ecs"} {set weight normal}
     font configure warpFont -weight $weight -size [expr {-[px 13]}]
+    if {$::pmOutlines && $::theme eq "warp4"} {
+        font configure warpFont -weight normal -size -[px $::pmFontEm]
+    }
     set size [px 18]
     if {$::theme eq "ecs"} {set size $::controlSize}
     .caption configure -height [expr {$size+1}]
     font configure warpTitle -size [expr {$::theme eq "ecs" ? -round($size*0.6) : -[px 13]}]
+    if {$::pmOutlines && $::theme eq "warp4"} {font configure warpTitle -size -[px $::pmFontEm]}
     foreach kind {max min close} {
         .caption.$kind configure -width $size -height $size
     }
@@ -88,7 +92,7 @@ proc paintTitle {} {
         ecs {set color [expr {$::active ? "#353692" : "#838385"}]}
     }
     $c configure -background $color
-    if {$::theme eq "warp4" && "warpCaption" in [image names]} {
+    if {$::theme eq "warp4" && !$::outlineTitle && "warpCaption" in [image names]} {
         $c create image [px 7] [expr {$h/2}] -anchor w -image warpCaption
         return
     }

@@ -13,6 +13,28 @@ proc releaseControl {kind action x y} {
     if {$x>=0 && $x<[winfo width .caption.$kind] && $y>=0 && $y<[winfo height .caption.$kind]} { {*}$action }
 }
 
+# Return whether the main window changed decorations. On Aqua, override
+# redirect prevents the window from becoming the keyboard and mouse target.
+# Hide just the title bar there and leave the document managed by AppKit.
+proc setFrameBorderless {borderless} {
+    if {[tk windowingsystem] eq "aqua" && ![catch {wm attributes . -stylemask} style]} {
+        if {("titled" ni $style) == $borderless} {return 0}
+        if {$borderless} {
+            set style [lsearch -all -inline -exact -not $style titled]
+        } else {
+            lappend style titled
+        }
+        wm attributes . -stylemask $style
+        # The style switch fixes a new window at Tk's placeholder height.
+        # Let its PM controls request the first size before centering it.
+        if {[wm state .] eq "withdrawn"} {wm geometry . ""}
+    } else {
+        if {[wm overrideredirect .] == $borderless} {return 0}
+        wm overrideredirect . $borderless
+    }
+    return 1
+}
+
 # The window manager needs a managed frame to minimize. Remember the PM
 # bounds before Tk temporarily adds the native borders and caption.
 proc minimize {} {
@@ -26,7 +48,7 @@ proc minimize {} {
 
     set bounds [wm geometry .]
     if {$::zoomed} {set bounds $::normalSize}
-    wm overrideredirect . 0
+    setFrameBorderless 0
     wm iconify .
     set ::minimizedBounds [list $bounds $::zoomed]
 }
@@ -47,8 +69,7 @@ proc restoreMappedFrame {} {
         set maximized 1
     }
 
-    if {(!$::native || $::screen) && ![wm overrideredirect .]} {
-        wm overrideredirect . 1
+    if {(!$::native || $::screen) && [setFrameBorderless 1]} {
         post restored
     }
 
@@ -191,14 +212,10 @@ proc resizeZone {x y} {
     set edgeGrip [px 8]
 
     # Keep the full PM scrollbar clickable inside the extended grip.
-    if {[info exists ::frameScrollWidth] && $::frameScrollWidth > 0 && $right <= $cornerGrip} {
-        set clientRight [expr {[winfo rootx .paper.view]+[winfo width .paper.view]}]
-        set clientTop [winfo rooty .paper.view]
-
-        if {$x >= $clientRight-[px $::frameScrollWidth] && $x < $clientRight &&
-            $y >= $clientTop && $y < $clientTop+[winfo height .paper.view]} {
-            return {}
-        }
+    if {$right <= $cornerGrip || $bottom <= $cornerGrip} {
+        set sx [expr {floor(($x-[winfo rootx .paper.view])/$::scale)}]
+        set sy [expr {floor(($y-[winfo rooty .paper.view])/$::scale)}]
+        if {[overScroll $sx $sy]} {return {}}
     }
 
     if {$right <= $cornerGrip && $bottom <= $cornerGrip} {return se}
