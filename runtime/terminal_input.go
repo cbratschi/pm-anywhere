@@ -186,6 +186,34 @@ const (
     noQueuedKey    = 0             // The session has no character or scan code.
 )
 
+// writeKeyInfo writes the same KBDKEYINFO bytes that a monitor receives.
+func (m *Machine) writeKeyInfo(out, key int) {
+    packet := keyInfo(key)
+
+    m.write(out, packet[:])
+}
+
+// keyInfo converts one packed terminal key to a guest KBDKEYINFO. An
+// empty queue yields a zeroed record without FINAL_CHAR_IN.
+func keyInfo(key int) [kbdKeyBytes]byte {
+    const (
+        statusOffset   = 2    // KBDKEYINFO.fbStatus follows chChar and chScan.
+        stateOffset    = 4    // KBDKEYINFO.fsState, low byte.
+        finalCharacter = 0x40 // FINAL_CHAR_IN
+    )
+
+    var packet [kbdKeyBytes]byte
+
+    if key != noQueuedKey {
+        le.PutUint16(packet[:], uint16(key))
+
+        packet[statusOffset] = finalCharacter
+        packet[stateOffset] = byte(key >> wordBits)
+    }
+
+    return packet
+}
+
 // mouseHandle identifies the one private mouse per terminal. The mask
 // admits motion and changes to any of the three virtual buttons.
 const (
@@ -207,6 +235,11 @@ const (
     mouseColumnOffset = mouseRowOffset + wordBytes
     mouseEventBytes   = mouseColumnOffset + wordBytes
 )
+
+// validMouse checks the Pascal HMOU consumed by a device operation.
+func (device *terminal) validMouse(handle int) bool {
+    return device.mouseOpen && handle == mouseHandle
+}
 
 // inputMonitor records a guest's registered KBD$ or MOUSE$ monitor. No
 // terminal outside this machine can supply input to either buffer.
