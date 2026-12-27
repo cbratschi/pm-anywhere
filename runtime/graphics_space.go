@@ -41,7 +41,7 @@ type graphicsSpace struct {
     device   int
     options  int
     size     pair
-    controls [6]int
+    controls [lastDrawControl + 1]int
     boundary image.Rectangle
     saved    []savedSpace
     path     graphicsPath
@@ -50,7 +50,7 @@ type graphicsSpace struct {
 // defaultSpace uses the associated device's pel dimensions for an implicit PS.
 func defaultSpace(device int, size pair) *graphicsSpace {
     if size[0] <= 0 || size[1] <= 0 {
-        size = pair{deviceCaps[4], deviceCaps[5]}
+        size = pair{deviceCaps[capWidth], deviceCaps[capHeight]}
     }
 
     return &graphicsSpace{
@@ -60,9 +60,9 @@ func defaultSpace(device int, size pair) *graphicsSpace {
             arc:   [4]int{1, 1, 0, 0},
         },
         device:   device,
-        options:  0x208,
+        options:  longFormat | pagePixels,
         size:     size,
-        controls: [6]int{2: 1},
+        controls: [lastDrawControl + 1]int{displayControl: drawControlOn},
     }
 }
 
@@ -74,7 +74,7 @@ func (p *Presentation) space(h int) *graphicsSpace {
 
     s := defaultSpace(h, p.sizes[h])
 
-    if len(p.spaces) < 2048 {
+    if len(p.spaces) < maxPresentationSpaces {
         p.spaces[h] = s
     }
 
@@ -110,25 +110,34 @@ const (
 )
 
 // unitPixels returns display pixels per OS/2 presentation page unit.
+// A zero scale identifies an unsupported unit.
 func unitPixels(units int) float64 {
+    const (
+        lowMetricPerMeter  = 10_000  // Tenths of a millimeter.
+        highMetricPerMeter = 100_000 // Hundredths of a millimeter.
+        lowEnglishPerInch  = 100     // Hundredths of an inch.
+        highEnglishPerInch = 1000    // Thousandths of an inch.
+        twipsPerInch       = 1440    // Twentieths of a typographic point.
+    )
+
     switch units {
-        case 0, 4, 8:
+        case pageDefault, pageArbitrary, pagePixels:
             return 1
 
-        case 12:
-            return float64(deviceCaps[8]) / 10000
+        case pageLowMetric:
+            return float64(deviceCaps[capResolution]) / lowMetricPerMeter
 
-        case 16:
-            return float64(deviceCaps[8]) / 100000
+        case pageHighMetric:
+            return float64(deviceCaps[capResolution]) / highMetricPerMeter
 
-        case 20:
-            return float64(deviceCaps[37]) / 100
+        case pageLowEnglish:
+            return float64(deviceCaps[capFontResolution]) / lowEnglishPerInch
 
-        case 24:
-            return float64(deviceCaps[37]) / 1000
+        case pageHighEnglish:
+            return float64(deviceCaps[capFontResolution]) / highEnglishPerInch
 
-        case 28:
-            return float64(deviceCaps[37]) / 1440
+        case pageTwips:
+            return float64(deviceCaps[capFontResolution]) / twipsPerInch
     }
 
     return 0
@@ -137,35 +146,35 @@ func unitPixels(units int) float64 {
 // configureSpace sets the page dimensions and initializes the default viewport.
 // PS_NORESET keeps the current attributes when changing an existing page.
 func (m *Machine) configureSpace(h, at, flags int, create bool) int {
-    units, format := flags & 0xfc, flags & 0xf00
+    units, format := flags & pageUnitMask, flags & formatMask
     scale := unitPixels(units)
 
-    if scale == 0 || format > 0x200 || flags & 3 != 0 {
-        return 0
+    if scale == 0 || format > longFormat || flags & reservedOptions != 0 {
+        return pmFalse
     }
 
     var size pair
 
-    if at != 0 {
+    if at != nullPointer {
         size = m.gpiPoint(at)
     }
 
     if size[0] < 0 || size[1] < 0 {
-        return 0
+        return pmFalse
     }
 
-    if units == 0 {
-        units = 8
+    if units == pageDefault {
+        units = pagePixels
     }
 
-    if format == 0 {
-        format = 0x200
+    if format == defaultFormat {
+        format = longFormat
     }
 
     deviceSize := m.sizes[h]
 
     if deviceSize[0] <= 0 || deviceSize[1] <= 0 {
-        deviceSize = pair{deviceCaps[4], deviceCaps[5]}
+        deviceSize = pair{deviceCaps[capWidth], deviceCaps[capHeight]}
     }
 
     for i := range size {
@@ -176,13 +185,13 @@ func (m *Machine) configureSpace(h, at, flags int, create bool) int {
 
     s := m.space(h)
 
-    if !create && flags & 0x8000 == 0 {
+    if !create && flags & preserveAttributes == 0 {
         m.clearDrawingAttributes(h)
 
         *s = *defaultSpace(s.device, deviceSize)
     }
 
-    s.options = s.options & 0x7000 | units | format
+    s.options = s.options & spaceOptions | units | format
     s.size = size
     s.view = image.Rect(
         0,
@@ -195,7 +204,7 @@ func (m *Machine) configureSpace(h, at, flags int, create bool) int {
         s.view = image.Rect(0, 0, deviceSize[0], deviceSize[1])
     }
 
-    return 1
+    return pmTrue
 }
 
 // clearDrawingAttributes releases per-PS drawing values without disturbing
@@ -727,11 +736,11 @@ func (p *Presentation) outputPoint(h int, point pair) (pair, bool) {
         return pair{}, false
     }
 
-    if s.controls[3] != 0 {
+    if s.controls[boundaryControl] != drawControlOff {
         s.boundary = s.boundary.Union(image.Rect(model[0], model[1], model[0] + 1, model[1] + 1))
     }
 
-    if s.controls[2] == 0 {
+    if s.controls[displayControl] == drawControlOff {
         return pair{}, false
     }
 

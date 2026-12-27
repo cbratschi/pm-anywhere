@@ -1,6 +1,9 @@
 package pm
 
-import "slices"
+import (
+    "math"
+    "slices"
+)
 
 // logicalColors records a PS color table. A negative entry denotes an
 // unpopulated index. A nil slice selects the standard PM color table.
@@ -11,7 +14,7 @@ type logicalColors struct {
 }
 
 // maxLogicalColors caps sparse guest color tables on the virtual display.
-const maxLogicalColors = 65536
+const maxLogicalColors = 1 << wordBits
 
 // defaultColorTable and the other LCOLF_* values identify a logical color
 // table's encoding. The PALETTE format is returned only for a selected palette.
@@ -51,15 +54,15 @@ const (
 func (p *Presentation) colorEntries(h int) ([]int, int, int) {
     if s := p.spaces[h]; s != nil {
         if pal := p.palettes[s.palette]; pal != nil {
-            return pal, 4, 0
+            return pal, selectedPalette, noColorOptions
         }
 
-        if s.colors.entries != nil || s.colors.format == 3 {
+        if s.colors.entries != nil || s.colors.format == directRGB {
             return s.colors.entries, s.colors.format, s.colors.options
         }
     }
 
-    return pmPalette[:], p.values[pair{h, psColorFormat}], 0
+    return pmPalette[:], p.values[pair{h, psColorFormat}], noColorOptions
 }
 
 // resolveColor converts a PM index to RGB, preserving literal colors in RGB mode.
@@ -70,7 +73,7 @@ func (p *Presentation) resolveColor(h, index int) int {
 
     entries, format, _ := p.colorEntries(h)
 
-    if format == 3 {
+    if format == directRGB {
         return index & rgbMask
     }
 
@@ -84,16 +87,24 @@ func (p *Presentation) resolveColor(h, index int) int {
 // closestIndex finds the nearest defined RGB color. Exact matches keep the
 // first matching index, including duplicate entries in a logical palette.
 func closestIndex(entries []int, rgb int) int {
-    best, distance := -254, 3 * 256 * 256
+    //start beyond the largest squared distance of any two RGB colors
+    const (
+        rgbChannels  = 3
+        channelRange = 1 << byteBits
+        greenOffset  = byteBits
+        redOffset    = 2 * byteBits
+    )
+
+    best, distance := noColorIndex, rgbChannels * channelRange * channelRange
 
     for i, value := range entries {
         if value < 0 {
             continue
         }
 
-        r := (value >> 16 & 255) - (rgb >> 16 & 255)
-        g := (value >> 8 & 255) - (rgb >> 8 & 255)
-        b := (value & 255) - (rgb & 255)
+        r := (value >> redOffset & byteMask) - (rgb >> redOffset & byteMask)
+        g := (value >> greenOffset & byteMask) - (rgb >> greenOffset & byteMask)
+        b := (value & byteMask) - (rgb & byteMask)
         delta := r * r + g * g + b * b
 
         if delta < distance {
@@ -113,30 +124,30 @@ func closestIndex(entries []int, rgb int) int {
 func (m *Machine) loadColors(p params) int {
     h, flags, format, start, count, addr := p[0], p[1], p[2], p[3], p[4], p[5]
 
-    if format < 0 || format > 3 || flags &^ 31 != 0 ||
-        count < 0 || count > 2 * maxLogicalColors || count > 0 && addr == 0 {
-        return 0
+    if format < defaultColorTable || format > directRGB || flags &^ colorLoadOptions != 0 ||
+        count < 0 || count > colorPairWords * maxLogicalColors || count > 0 && addr == nullPointer {
+        return pmFalse
     }
 
-    table := logicalColors{format: format, options: flags &^ 1}
+    table := logicalColors{format: format, options: flags &^ resetColors}
 
-    if format == 1 || format == 2 {
-        if format == 1 && count % 2 != 0 ||
-            format == 2 && (start < 0 || start > maxLogicalColors - count) {
-            return 0
+    if format == indexedRGB || format == paletteRGB {
+        if format == indexedRGB && count % colorPairWords != 0 ||
+            format == paletteRGB && (start < 0 || start > maxLogicalColors - count) {
+            return pmFalse
         }
 
-        data := m.read(addr, count * 4)
+        data := m.read(addr, count * dwordBytes)
         end := start + count
 
-        if format == 1 {
+        if format == indexedRGB {
             end = 0
 
-            for i := 0; i < len(data); i += 8 {
+            for i := 0; i < len(data); i += colorPairWords * dwordBytes {
                 id := int(le.Uint32(data[i:]))
 
                 if id >= maxLogicalColors {
-                    return 0
+                    return pmFalse
                 }
 
                 end = max(end, id + 1)
@@ -145,42 +156,44 @@ func (m *Machine) loadColors(p params) int {
 
         old, prior, _ := m.colorEntries(h)
 
-        if flags & 1 != 0 || prior == 3 || prior == 4 {
+        if flags & resetColors != 0 || prior == directRGB || prior == selectedPalette {
             old = pmPalette[:]
         }
 
         table.entries = slices.Clone(old)
 
         for len(table.entries) < end {
-            table.entries = append(table.entries, -1)
+            table.entries = append(table.entries, unloadedColor)
         }
 
         for i := 0; i < count; i++ {
             id := start + i
 
-            if format == 1 {
-                id = int(le.Uint32(data[i * 4:]))
+            if format == indexedRGB {
+                id = int(le.Uint32(data[i * dwordBytes:]))
 
                 i++
             }
 
-            table.entries[id] = int(le.Uint32(data[i * 4:])) & rgbMask
+            table.entries[id] = int(le.Uint32(data[i * dwordBytes:])) & rgbMask
         }
     }
 
     s := m.space(h)
     s.colors = table
-    s.palette = 0
+    s.palette = nullHandle
     m.values[pair{h, psColorFormat}] = format
 
-    return 1
+    return pmTrue
 }
 
 // colorData returns the table format, lowest and highest defined indexes and
 // creation flags in QCD order. The count is in LONGs, not bytes.
 func (m *Machine) colorData(p params) int {
-    if p[1] < 1 || p[1] > 4 || p[2] == 0 {
-        return 0
+    const colorDataWords = 4 // QCD_LCT_FORMAT through QCD_LCT_OPTIONS, in LONGs.
+
+    if p[1] <= 0 || p[1] > colorDataWords || p[2] == nullPointer {
+        return pmFalse
     }
 
     entries, format, flags := m.colorEntries(p[0])
@@ -190,15 +203,15 @@ func (m *Machine) colorData(p params) int {
         low++
     }
 
-    if format == 3 {
-        low, high = 0, 0xffffff
+    if format == directRGB {
+        low, high = 0, rgbMask
     }
 
-    data := [...]int{format, low, high, flags}
+    data := [colorDataWords]int{format, low, high, flags}
 
     m.words(p[2], data[:p[1]]...)
 
-    return 1
+    return pmTrue
 }
 
 // queryColors enumerates logical entries or a bounded slice of the virtual
@@ -206,24 +219,24 @@ func (m *Machine) colorData(p params) int {
 func (m *Machine) queryColors(real bool, p params) int {
     flags, start, count := p[1], p[2], p[3]
 
-    if flags &^ 3 != 0 || start < 0 || start > 0x7fffffff ||
-        count < 0 || count > 2 * maxLogicalColors || count > 0 && p[4] == 0 {
-        return -1
+    if flags &^ (queryRealized | queryIndexes) != 0 || start < 0 || start > math.MaxInt32 ||
+        count < 0 || count > colorPairWords * maxLogicalColors || count > 0 && p[4] == nullPointer {
+        return gpiAltError
     }
 
     table, format, _ := m.colorEntries(p[0])
     limit := len(table)
 
     if real {
-        limit = deviceCaps[14]
-    } else if format == 3 {
-        return -2
+        limit = deviceCaps[capColors]
+    } else if format == directRGB {
+        return colorTableRGB
     }
 
-    indexed := flags & 2 != 0
+    indexed := flags & queryIndexes != 0
 
     if indexed {
-        count &^= 1
+        count -= count % colorPairWords
     }
 
     result := make([]int, 0, count)

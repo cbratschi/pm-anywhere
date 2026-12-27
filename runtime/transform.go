@@ -427,8 +427,8 @@ func (m *Machine) gpiPoint(at int) pair {
 
 // gpiRect reads a RECTL without interchanging invalid or reversed bounds.
 func (m *Machine) gpiRect(at int) image.Rectangle {
-    data := m.read(at, 16)
-    a, b := pointPair(data), pointPair(data[8:])
+    data := m.read(at, rectBytes)
+    a, b := pointPair(data), pointPair(data[pointBytes:])
 
     return image.Rectangle{Min: image.Pt(a[0], a[1]), Max: image.Pt(b[0], b[1])}
 }

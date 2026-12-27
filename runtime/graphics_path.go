@@ -164,7 +164,7 @@ func (m *Machine) outputContours(h int, contours [][]pair, fill, stroke bool, op
         return 0
     }
 
-    if s.controls[3] != 0 {
+    if s.controls[boundaryControl] != drawControlOff {
         for _, contour := range contours {
             for _, vertex := range contour {
                 m.outputPoint(h, vertex)
@@ -172,7 +172,7 @@ func (m *Machine) outputContours(h int, contours [][]pair, fill, stroke bool, op
         }
     }
 
-    if s.controls[2] == 0 {
+    if s.controls[displayControl] == drawControlOff {
         return 1
     }
 
