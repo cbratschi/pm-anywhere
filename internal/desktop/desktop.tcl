@@ -233,7 +233,13 @@ proc beginRestyle {} {
     set ::restyleFocus [focus]
     set ::restylePosition {}
     if {[winfo ismapped .] && [wm state .] eq "normal" && ![frameMaximized] && !$::screen} {
-        set ::restylePosition +[winfo x .]+[winfo y .]
+        # On X11, winfo y includes the native menu above the client.
+        # Keep the window manager's signed offsets when replacing that menu.
+        if {$::native && [tk windowingsystem] eq "x11"} {
+            set ::restylePosition [regsub {^[0-9]+x[0-9]+} [wm geometry .] {}]
+        } else {
+            set ::restylePosition +[winfo x .]+[winfo y .]
+        }
     }
 }
 

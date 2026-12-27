@@ -106,6 +106,12 @@ func checkClientWindow(archive, member string) (err error) {
             return err
         }
 
+        //X11 may clear keyboard focus as the toolbar resize replaces the frame
+        if call("tk", "windowingsystem") == "x11" && call("focus") == "" {
+            call("focus", "-force", ".")
+            call("update")
+        }
+
         call("event", "generate", ".", "<KeyPress-a>")
     } else {
         call("event", "generate", ".paper.view", "<ButtonPress-1>", "-x", "210", "-y", "12")
