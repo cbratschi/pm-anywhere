@@ -47,7 +47,7 @@ func kitBytes(kit []byte) js.Value {
 
 // bytesFrom copies a user-selected file out of a browser Uint8Array.
 func bytesFrom(value js.Value) []byte {
-    if value.Length() > 16<<20 {
+    if value.Length() > 16 << 20 {
         panic("file larger than 16 MiB")
     }
 
@@ -61,7 +61,6 @@ func bytesFrom(value js.Value) []byte {
 // terminalView collects the original VIO runs, cursor and exit status for the worker.
 func terminalView() (map[string]any, error) {
     cells, cursor, err := guest.TerminalScreen()
-
     if err != nil {
         return nil, err
     }
@@ -159,7 +158,6 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
             view, err := terminalView()
-
             if err != nil {
                 return err.Error()
             }
@@ -193,12 +191,11 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
         case "compile":
-            if args[1].Length() > 8<<20 || args[2].Length() > vp.MaxSource {
+            if args[1].Length() > 8 << 20 || args[2].Length() > vp.MaxSource {
                 return "compiler input exceeds limit"
             }
 
             r, e := vp.Compile(bytesFrom(args[1]), string(bytesFrom(args[2])))
-
             if e != nil {
                 return fmt.Sprintf("%s\n%v", r.Output, e)
             }
@@ -315,7 +312,6 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "members":
             data := bytesFrom(args[1])
             archive, e := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-
             if e != nil {
                 return e.Error()
             }
@@ -340,7 +336,6 @@ func action(_ js.Value, args []js.Value) (result any) {
             lastBitmap, lastPreview = nil, nil
             archive := bytesFrom(args[2])
             name, data, e := program.Decode(args[1].String(), archive, args[3].String())
-
             if e != nil {
                 return e.Error()
             }
@@ -356,16 +351,15 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
             libraries, e := program.ArchiveLibraries(archive, args[3].String())
-
             if e != nil {
                 return e.Error()
             }
 
-            for i := 4; i+1 < len(args); i += 2 {
+            for i := 4; i + 1 < len(args); i += 2 {
                 file := args[i].String()
 
                 if strings.HasSuffix(strings.ToUpper(file), ".DLL") {
-                    if err := libraries.Add(file, bytesFrom(args[i+1])); err != nil {
+                    if err := libraries.Add(file, bytesFrom(args[i + 1])); err != nil {
                         return err.Error()
                     }
                 } else if line == "" {
@@ -378,7 +372,6 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
             guest, err = pm.NewWithLibraries(name, data, line, libraries)
-
             if err != nil {
                 return err.Error()
             }
@@ -393,7 +386,6 @@ func action(_ js.Value, args []js.Value) (result any) {
 
             if name == "SYSBENCH.EXE" {
                 guest.Tools, err = program.SysbenchFiles(guest.Drive, archive)
-
                 if err != nil {
                     return err.Error()
                 }
@@ -402,7 +394,6 @@ func action(_ js.Value, args []js.Value) (result any) {
             if len(args) == 7 && args[4].String() == "GALLERY.BMP" {
                 first, second := bytesFrom(args[5]), bytesFrom(args[6])
                 gallery, e := program.BitmapArray(first, second)
-
                 if e != nil {
                     return e.Error()
                 }
@@ -425,12 +416,12 @@ func action(_ js.Value, args []js.Value) (result any) {
                     }
                 }
 
-                for i := 4; i+1 < len(args); i += 2 {
+                for i := 4; i + 1 < len(args); i += 2 {
                     if libraries[strings.ToUpper(args[i].String())] != nil {
                         continue
                     }
 
-                    if _, err = guest.Drive.Put(args[i].String(), bytesFrom(args[i+1])); err != nil {
+                    if _, err = guest.Drive.Put(args[i].String(), bytesFrom(args[i + 1])); err != nil {
                         return err.Error()
                     }
                 }
@@ -442,7 +433,6 @@ func action(_ js.Value, args []js.Value) (result any) {
 
         case "export":
             b, e := guest.Drive.CopyFile(args[1].String())
-
             if e != nil {
                 return e.Error()
             }
@@ -478,7 +468,6 @@ func action(_ js.Value, args []js.Value) (result any) {
 
         case "desktopCommand":
             start, err := guest.SessionCommand(args[1].Int(), nextSessionID)
-
             if err != nil {
                 return err.Error()
             }
@@ -487,6 +476,7 @@ func action(_ js.Value, args []js.Value) (result any) {
 
             if start != nil {
                 nextSessionID++
+
                 result["newSession"] = sessionView(start)
             }
 
@@ -659,7 +649,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                 name, data := row.Index(0).String(), row.Index(1)
                 total += data.Length()
 
-                if total > 32<<20 {
+                if total > 32 << 20 {
                     return "Folder exceeds the 32 MiB session limit."
                 }
 
@@ -680,7 +670,6 @@ func action(_ js.Value, args []js.Value) (result any) {
 
         case "import":
             path, e := guest.Drive.Put(args[1].String(), bytesFrom(args[2]))
-
             if e != nil {
                 return e.Error()
             }

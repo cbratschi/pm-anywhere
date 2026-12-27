@@ -94,7 +94,7 @@ func main() {
             return fmt.Errorf("expected D=folder with an available letter D through Z")
         }
 
-        o.mounts = append(o.mounts, letter+"="+folder)
+        o.mounts = append(o.mounts, letter + "=" + folder)
 
         return nil
     })
@@ -274,7 +274,6 @@ func start(o options) (int, error) {
 
     if o.fileBrowser {
         exe, err := os.Executable()
-
         if err != nil {
             return 1, err
         }
@@ -294,7 +293,6 @@ func start(o options) (int, error) {
 
     if o.path == "" {
         exe, err := os.Executable()
-
         if err != nil {
             return 1, err
         }
@@ -327,14 +325,12 @@ func start(o options) (int, error) {
     }
 
     name, data, err := program.Decode(filepath.Base(o.path), archive, o.member)
-
     if err != nil {
         return 1, err
     }
 
     if o.inspect && !o.apis {
         im, err := pm.Load(data)
-
         if err != nil {
             return 1, err
         }
@@ -352,7 +348,6 @@ func start(o options) (int, error) {
     }
 
     libraries, err := program.ArchiveLibraries(archive, o.member)
-
     if err != nil {
         return 1, err
     }
@@ -367,7 +362,6 @@ func start(o options) (int, error) {
         }
 
         content, err := program.ReadFile(file)
-
         if err != nil {
             return 1, err
         }
@@ -385,7 +379,6 @@ func start(o options) (int, error) {
 
     if o.apis || o.audit != nil && !o.headless {
         imports, err := pm.StaticImports(data, libraries)
-
         if err != nil {
             return 1, err
         }
@@ -414,11 +407,9 @@ func start(o options) (int, error) {
     }
 
     m, err := pm.NewWithLibraries(name, data, o.guestArgs, libraries)
-
     if err != nil {
         return 1, err
     }
-
     defer m.Close()
 
     if strings.EqualFold(filepath.Base(o.path), program.PMViewInstaller) {
@@ -445,7 +436,6 @@ func start(o options) (int, error) {
 
     if name == "SYSBENCH.EXE" {
         m.Tools, err = program.SysbenchFiles(m.Drive, archive)
-
         if err != nil {
             return 1, err
         }
@@ -460,7 +450,6 @@ func start(o options) (int, error) {
     for _, spec := range o.mounts {
         letter, folder, _ := strings.Cut(spec, "=")
         entries, err := program.Snapshot(folder)
-
         if err != nil {
             return 1, err
         }
@@ -486,7 +475,6 @@ func start(o options) (int, error) {
         }
 
         printed, err = answerPrompts(m, os.Stdin, os.Stdout)
-
         if err != nil {
             return 1, err
         }
@@ -510,7 +498,7 @@ func start(o options) (int, error) {
                 fmt.Println(view.Address)
 
                 for _, line := range view.Runs {
-                    if line.X >= view.TreeWidth+view.Split {
+                    if line.X >= view.TreeWidth + view.Split {
                         fmt.Println(line.Text)
                     }
                 }
@@ -554,13 +542,11 @@ func exportCopy(d *pm.Drive, spec string) error {
     }
 
     data, err := d.CopyFile(name)
-
     if err != nil {
         return err
     }
 
-    f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-
+    f, err := os.OpenFile(path, os.O_WRONLY | os.O_CREATE | os.O_EXCL, 0600)
     if err != nil {
         return err
     }

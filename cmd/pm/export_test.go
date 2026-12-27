@@ -17,23 +17,22 @@ func TestExportCopy(t *testing.T) {
 
     target := filepath.Join(t.TempDir(), "mail.mbox")
 
-    if err := exportCopy(d, "C:\\MISSING="+target); err == nil {
+    if err := exportCopy(d, "C:\\MISSING=" + target); err == nil {
         t.Fatal("missing source")
     }
 
     data, err := d.CopyFile("INBOX")
-
     if err != nil {
         t.Fatal(err)
     }
 
     data[0] = 'X'
 
-    if err = exportCopy(d, "C:\\INBOX="+target); err != nil {
+    if err = exportCopy(d, "C:\\INBOX=" + target); err != nil {
         t.Fatal(err)
     }
 
-    if err = exportCopy(d, "C:\\INBOX="+target); !os.IsExist(err) {
+    if err = exportCopy(d, "C:\\INBOX=" + target); !os.IsExist(err) {
         t.Fatalf("overwrite: %v", err)
     }
 

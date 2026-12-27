@@ -18,7 +18,6 @@ func SysbenchFiles(dst Destination, archive []byte) (map[string][]byte, error) {
     }
 
     z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
-
     if err != nil {
         return nil, err
     }
@@ -47,13 +46,11 @@ func SysbenchFiles(dst Destination, archive []byte) (map[string][]byte, error) {
         seen[name] = true
 
         data, err := readSysbenchMember(member, limit)
-
         if err != nil {
             return nil, err
         }
 
         path, err := dst.Put(name, data)
-
         if err != nil {
             return nil, err
         }
@@ -69,15 +66,12 @@ func SysbenchFiles(dst Destination, archive []byte) (map[string][]byte, error) {
 // readSysbenchMember checks the expanded byte limit and reports ZIP read errors.
 func readSysbenchMember(member *zip.File, limit int64) ([]byte, error) {
     f, err := member.Open()
-
     if err != nil {
         return nil, err
     }
-
     defer f.Close()
 
-    data, err := io.ReadAll(io.LimitReader(f, limit+1))
-
+    data, err := io.ReadAll(io.LimitReader(f, limit + 1))
     if err != nil {
         return nil, err
     }

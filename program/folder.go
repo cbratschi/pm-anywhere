@@ -12,11 +12,9 @@ import (
 // skip symlinks and devices, and confine reads to this root even on renames.
 func Snapshot(folder string) (map[string][]byte, error) {
     root, err := os.OpenRoot(folder)
-
     if err != nil {
         return nil, err
     }
-
     defer root.Close()
 
     entries := make(map[string][]byte)
@@ -35,7 +33,7 @@ func Snapshot(folder string) (map[string][]byte, error) {
         }
 
         if item.IsDir() {
-            entries[rel+"/"] = nil
+            entries[rel + "/"] = nil
 
             return nil
         }
@@ -47,27 +45,23 @@ func Snapshot(folder string) (map[string][]byte, error) {
         }
 
         f, err := root.Open(rel)
-
         if err != nil {
             return err
         }
-
         defer f.Close()
 
         info, err := f.Stat()
-
         if err != nil {
             return err
         }
 
-        limit := int64(min(maxFile, 2*maxFile-total))
+        limit := int64(min(maxFile, 2 * maxFile - total))
 
         if !info.Mode().IsRegular() || info.Size() > limit {
             return fmt.Errorf("cannot mount %q (regular files up to 16 MiB each and 32 MiB total)", rel)
         }
 
-        data, err := io.ReadAll(io.LimitReader(f, limit+1))
-
+        data, err := io.ReadAll(io.LimitReader(f, limit + 1))
         if err != nil {
             return err
         }
@@ -81,7 +75,6 @@ func Snapshot(folder string) (map[string][]byte, error) {
 
         return nil
     })
-
     if err != nil {
         return nil, err
     }

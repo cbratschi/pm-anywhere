@@ -23,8 +23,8 @@ func TestRelativeCPUPaths(t *testing.T) {
     }
 
     for i := range count {
-        start := 1 + i*len(path)
-        slot := module[start : start+len(path)]
+        start := 1 + i * len(path)
+        slot := module[start : start + len(path)]
 
         if string(bytes.TrimRight(slot, "\x00")) != expected {
             t.Fatalf("changed source name or offset at slot %d", i)

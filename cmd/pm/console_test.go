@@ -24,7 +24,6 @@ func TestConsolePrompts(t *testing.T) {
 
     if runtime.GOOS == "windows" && os.Getenv("PMANYWHERE_UNICORN") == "" {
         path, err := filepath.Abs("../../release/unicorn.dll")
-
         if err != nil {
             t.Fatal(err)
         }
@@ -33,17 +32,14 @@ func TestConsolePrompts(t *testing.T) {
     }
 
     name, data, err := program.Read(archive, "")
-
     if err != nil {
         t.Fatal(err)
     }
 
     m, err := pm.New(name, data, "")
-
     if err != nil {
         t.Fatal(err)
     }
-
     defer m.Close()
 
     for _, file := range []string{"ONE.MSG", "TWO.MSG"} {

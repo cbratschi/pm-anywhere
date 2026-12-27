@@ -11,16 +11,14 @@ import (
 func TestLocalServer(t *testing.T) {
     dir := t.TempDir()
 
-    if err := os.WriteFile(dir+"/index.html", []byte("PM Anywhere"), 0600); err != nil {
+    if err := os.WriteFile(dir + "/index.html", []byte("PM Anywhere"), 0600); err != nil {
         t.Fatal(err)
     }
 
     root, err := os.OpenRoot(dir)
-
     if err != nil {
         t.Fatal(err)
     }
-
     defer root.Close()
 
     h := handler(root, "127.0.0.1:8888", demoSet{}, nil)
@@ -72,11 +70,9 @@ func TestLauncherAssets(t *testing.T) {
 // a browser. A static build and the forced fallback have no font endpoint.
 func TestLocalFont(t *testing.T) {
     root, err := os.OpenRoot(t.TempDir())
-
     if err != nil {
         t.Fatal(err)
     }
-
     defer root.Close()
 
     const host = "127.0.0.1:8888"
@@ -91,7 +87,7 @@ func TestLocalFont(t *testing.T) {
         {"font", "1", "same-origin", 200},
     } {
         h := handler(root, host, demoSet{}, []byte(tc.font))
-        r := httptest.NewRequest("GET", "http://"+host+"/local/fonts", nil)
+        r := httptest.NewRequest("GET", "http://" + host + "/local/fonts", nil)
 
         r.Header.Set("X-PM-Font", tc.header)
         r.Header.Set("Sec-Fetch-Site", tc.site)
@@ -122,7 +118,7 @@ func TestLocalCompiler(t *testing.T) {
         {"GET", "example.org", "same-origin", "1", 403},
         {"POST", "127.0.0.1:8888", "same-origin", "1", 403},
     } {
-        r := httptest.NewRequest(tc.method, "http://"+tc.host+"/local/vp", nil)
+        r := httptest.NewRequest(tc.method, "http://" + tc.host + "/local/vp", nil)
 
         r.Header.Set("Sec-Fetch-Site", tc.site)
         r.Header.Set("X-PM-Compiler", tc.header)
@@ -149,7 +145,7 @@ func TestIDEInstallation(t *testing.T) {
         pack: []byte("test kit"),
     }
     manifest := httptest.NewRecorder()
-    request := httptest.NewRequest("GET", "http://"+host+"/demos/index.json", nil)
+    request := httptest.NewRequest("GET", "http://" + host + "/demos/index.json", nil)
 
     h.ServeHTTP(manifest, request)
 
@@ -184,7 +180,7 @@ func TestIDEInstallation(t *testing.T) {
         {"POST", "http://" + host, "same-origin", "", 403},
         {"GET", "http://" + host, "same-origin", "install", 404},
     } {
-        req := httptest.NewRequest(test.method, "http://"+host+"/local/vp", nil)
+        req := httptest.NewRequest(test.method, "http://" + host + "/local/vp", nil)
         response := httptest.NewRecorder()
 
         req.Header.Set("Origin", test.origin)
@@ -245,7 +241,7 @@ func TestTrialHandler(t *testing.T) {
             t.Errorf("%s (%s) returned %d", tc.url, tc.site, response.Code)
         }
 
-        if tc.url == base+"/local/pmview.hlp" &&
+        if tc.url == base + "/local/pmview.hlp" &&
             (response.Body.String() == "private book") != (tc.status == 200) {
             t.Error("unexpected help library response")
         }

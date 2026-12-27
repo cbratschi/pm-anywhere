@@ -114,7 +114,7 @@ func (b *paintBatch) strip(r pm.TextRun) any {
     metrics := r.Font.Metrics()
     width, height := min(8192, r.Width()), metrics.Height()
 
-    if width < 1 || width*height > b.budget {
+    if width < 1 || width * height > b.budget {
         return nil
     }
 
@@ -315,7 +315,7 @@ func view(first bool) map[string]any {
     batch := paintBatch{dpi: 96, budget: 512 * 1024}
 
     if ratio := js.Global().Get("devicePixelRatio"); ratio.Type() == js.TypeNumber {
-        batch.dpi = min(384, max(96, int(ratio.Float()*96+0.5)))
+        batch.dpi = min(384, max(96, int(ratio.Float() * 96 + 0.5)))
     }
 
     if view := guest.Browser(); view != nil {

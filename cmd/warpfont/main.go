@@ -26,7 +26,6 @@ func main() {
 
     if *out == "" {
         path, err := pmfont.CachePath()
-
         if err != nil {
             log.Fatal(err)
         }
@@ -44,17 +43,14 @@ func main() {
 // importFonts validates the whole family before replacing an older cache.
 func importFonts(path, dest string) error {
     f, err := os.Open(path)
-
     if err != nil {
         return err
     }
-
     defer f.Close()
 
     const limit = 16 << 20
 
-    raw, err := io.ReadAll(io.LimitReader(f, limit+1))
-
+    raw, err := io.ReadAll(io.LimitReader(f, limit + 1))
     if err != nil {
         return err
     }
@@ -64,13 +60,11 @@ func importFonts(path, dest string) error {
     }
 
     resources, err := pm.ScreenFonts(raw)
-
     if err != nil {
         return err
     }
 
     data, err := pmfont.EncodeWarpSans(resources)
-
     if err != nil {
         return err
     }
@@ -86,11 +80,9 @@ func importFonts(path, dest string) error {
     }
 
     temp, err := os.CreateTemp(dir, ".warp-*")
-
     if err != nil {
         return err
     }
-
     defer os.Remove(temp.Name())
 
     _, err = temp.Write(data)

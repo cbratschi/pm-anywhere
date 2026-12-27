@@ -46,7 +46,7 @@ func TestDownloadDiscovery(t *testing.T) {
         {"GET", host, "/icons/pmview.png", ""},
         {"GET", host, "/icons/sysbench.png", ""},
     } {
-        request := httptest.NewRequest(tc.method, "http://"+tc.host+tc.path, nil)
+        request := httptest.NewRequest(tc.method, "http://" + tc.host + tc.path, nil)
         response := httptest.NewRecorder()
 
         handler.ServeHTTP(response, request)
@@ -119,7 +119,7 @@ func TestDownloadRequests(t *testing.T) {
             continue
         }
 
-        if source.calls != previous+1 ||
+        if source.calls != previous + 1 ||
             response.Body.String() != tc.name ||
             response.Header().Get("Content-Type") != "application/octet-stream" ||
             response.Header().Get("Cross-Origin-Resource-Policy") != "same-origin" {
@@ -139,7 +139,7 @@ func TestDownloadFailure(t *testing.T) {
         host: host,
         load: source.load,
     }
-    request := httptest.NewRequest("GET", "http://"+host+"/local/download/pmview", nil)
+    request := httptest.NewRequest("GET", "http://" + host + "/local/download/pmview", nil)
     response := httptest.NewRecorder()
 
     request.Header.Set("X-PM-Download", "1")

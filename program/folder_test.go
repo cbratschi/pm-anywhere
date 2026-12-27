@@ -33,7 +33,6 @@ func TestSnapshot(t *testing.T) {
     }
 
     data, err := Snapshot(root)
-
     if err != nil {
         t.Fatal(err)
     }

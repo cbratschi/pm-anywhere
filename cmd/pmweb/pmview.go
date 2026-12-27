@@ -16,7 +16,6 @@ import (
 // or modified installer disables this launcher without blocking other apps.
 func withPMView(next http.Handler, host, path string) http.Handler {
     archive, err := program.ReadFile(path)
-
     if err != nil {
         if !os.IsNotExist(err) {
             log.Println("PMView unavailable", err)
@@ -26,7 +25,6 @@ func withPMView(next http.Handler, host, path string) http.Handler {
     }
 
     _, data, err := program.Decode(program.PMViewInstaller, archive, "")
-
     if err != nil {
         log.Println("PMView unavailable", err)
 
@@ -34,7 +32,6 @@ func withPMView(next http.Handler, host, path string) http.Handler {
     }
 
     tips, err := program.PMViewTips(archive)
-
     if err != nil {
         log.Println("PMView tips unavailable", err)
 
@@ -42,7 +39,6 @@ func withPMView(next http.Handler, host, path string) http.Handler {
     }
 
     help, err := program.PMViewHelp(archive)
-
     if err != nil {
         log.Println("PMView help unavailable", err)
 
@@ -50,7 +46,6 @@ func withPMView(next http.Handler, host, path string) http.Handler {
     }
 
     source, err := pm.Load(data)
-
     if err != nil {
         log.Println("PMView unavailable", err)
 
@@ -104,7 +99,7 @@ func (h trialHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
             origin := r.Header.Get("Origin")
 
             if r.Header.Get("X-PM-Guest") != "PMView" ||
-                (origin != "" && origin != "http://"+h.host) {
+                (origin != "" && origin != "http://" + h.host) {
                 http.Error(w, "Forbidden", http.StatusForbidden)
 
                 return

@@ -23,7 +23,7 @@ func sessionBytes(data []byte) js.Value {
 // sessionView makes a separate desktop launch from the authorized program
 // image and its private inputs. Only original DLLs can supply linked code.
 func sessionView(start *pm.SessionStart) map[string]any {
-    inputs := make([]any, 0, 2*(len(start.Libraries)+len(start.Files)))
+    inputs := make([]any, 0, 2 * (len(start.Libraries) + len(start.Files)))
 
     for _, group := range []map[string][]byte{start.Libraries, start.Files} {
         for name, data := range group {

@@ -18,15 +18,12 @@ const maxFile = 16 << 20
 // ReadFile reads a bounded regular file for import into a private drive.
 func ReadFile(path string) ([]byte, error) {
     f, err := os.Open(path)
-
     if err != nil {
         return nil, err
     }
-
     defer f.Close()
 
     st, err := f.Stat()
-
     if err != nil {
         return nil, err
     }
@@ -35,7 +32,7 @@ func ReadFile(path string) ([]byte, error) {
         return nil, fmt.Errorf("expected a regular file up to 16 MiB")
     }
 
-    b, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+    b, err := io.ReadAll(io.LimitReader(f, maxFile + 1))
 
     if len(b) > maxFile {
         return nil, fmt.Errorf("file too large")
@@ -62,7 +59,6 @@ func DataRoot(exe string) string {
 // Read accepts a raw executable or a ZIP file with one selected executable.
 func Read(path, member string) (string, []byte, error) {
     b, err := ReadFile(path)
-
     if err != nil {
         return "", nil, err
     }
@@ -80,7 +76,6 @@ func Decode(name string, b []byte, member string) (string, []byte, error) {
 
     if strings.EqualFold(name, PMViewInstaller) {
         data, err := pmViewTrial(b)
-
         if err != nil {
             return "", nil, err
         }
@@ -90,7 +85,6 @@ func Decode(name string, b []byte, member string) (string, []byte, error) {
 
     if bytes.HasPrefix(b, []byte("PK")) {
         z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-
         if err != nil {
             return "", nil, err
         }
@@ -120,15 +114,12 @@ func Decode(name string, b []byte, member string) (string, []byte, error) {
         }
 
         r, err := found.Open()
-
         if err != nil {
             return "", nil, err
         }
-
         defer r.Close()
 
-        b, err = io.ReadAll(io.LimitReader(r, maxFile+1))
-
+        b, err = io.ReadAll(io.LimitReader(r, maxFile + 1))
         if err != nil {
             return "", nil, err
         }

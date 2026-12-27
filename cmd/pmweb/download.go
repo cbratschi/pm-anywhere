@@ -48,7 +48,7 @@ func (h downloadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
     if r.Host != h.host ||
         r.Method != http.MethodGet ||
-        len(origin) > 1 || len(origin) == 1 && origin[0] != "http://"+h.host ||
+        len(origin) > 1 || len(origin) == 1 && origin[0] != "http://" + h.host ||
         len(sites) != 1 || sites[0] != "same-origin" ||
         len(requested) != 1 || requested[0] != "1" {
         http.Error(w, "Forbidden", http.StatusForbidden)

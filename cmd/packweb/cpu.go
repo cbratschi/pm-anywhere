@@ -81,7 +81,7 @@ func limitBlocks(module []byte) error {
     base := bytes.Index(module, []byte(clamp))
 
     for _, at := range []int{3, 17, 22} {
-        module[base+at], module[base+at+1] = 0x90, 0x00
+        module[base + at], module[base + at + 1] = 0x90, 0x00
     }
 
     return nil
@@ -99,7 +99,7 @@ func countBlocks(module []byte) error {
     }
 
     offset := bytes.Index(module, []byte(hook))
-    module[offset+1] = 8
+    module[offset + 1] = 8
 
     return nil
 }
@@ -120,7 +120,7 @@ func relativeCPUPaths(module []byte) error {
             return fmt.Errorf("missing Unicorn source path")
         }
 
-        path, _, terminated := bytes.Cut(module[start+1:], []byte{0})
+        path, _, terminated := bytes.Cut(module[start + 1:], []byte{0})
         _, relative, found := bytes.Cut(path, []byte("/unicorn.js/"))
 
         if !terminated || !found || !bytes.HasPrefix(relative, []byte("unicorn/qemu/")) {
@@ -132,7 +132,7 @@ func relativeCPUPaths(module []byte) error {
         clear(path[size:])
 
         //adjacent strings share the delimiter used in the next search
-        module = module[start+1+len(path):]
+        module = module[start + 1 + len(path):]
     }
 
     if bytes.Contains(module, []byte(home)) {

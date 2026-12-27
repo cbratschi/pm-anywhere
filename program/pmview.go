@@ -53,13 +53,13 @@ func trialAsset(archive []byte, name string, size int) ([]byte, error) {
         return nil, fmt.Errorf("unexpected %s", PMViewInstaller)
     }
 
-    offset := bytes.Index(archive, []byte(name+"\x00"))
+    offset := bytes.Index(archive, []byte(name + "\x00"))
 
-    if offset < 0 || offset+265 >= len(archive) {
+    if offset < 0 || offset + 265 >= len(archive) {
         return nil, fmt.Errorf("missing %s", name)
     }
 
-    source := bzip2.NewReader(bytes.NewReader(archive[offset+265:]))
+    source := bzip2.NewReader(bytes.NewReader(archive[offset + 265:]))
     data, err := io.ReadAll(io.LimitReader(source, int64(size)))
 
     if err != nil || len(data) != size {
@@ -101,13 +101,12 @@ func pmViewTrial(archive []byte) ([]byte, error) {
     //the pinned WarpIN record stores a 265-byte name field before the bzip2 stream
     start := bytes.Index(archive, []byte("PMView.exe\x00"))
 
-    if start < 0 || start+265 >= len(archive) {
+    if start < 0 || start + 265 >= len(archive) {
         return nil, fmt.Errorf("missing PMView executable")
     }
 
-    source := bzip2.NewReader(bytes.NewReader(archive[start+265:]))
+    source := bzip2.NewReader(bytes.NewReader(archive[start + 265:]))
     data, err := io.ReadAll(io.LimitReader(source, programBytes))
-
     if err != nil {
         return nil, fmt.Errorf("read PMVIEW.EXE: %w", err)
     }

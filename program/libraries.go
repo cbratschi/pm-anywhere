@@ -59,7 +59,6 @@ func ArchiveLibraries(archive []byte, member string) (Libraries, error) {
     }
 
     z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
-
     if err != nil {
         return nil, err
     }
@@ -95,7 +94,6 @@ func ArchiveLibraries(archive []byte, member string) (Libraries, error) {
         }
 
         data, err := readLibrary(f, remaining)
-
         if err != nil {
             return nil, err
         }
@@ -113,12 +111,10 @@ func ArchiveLibraries(archive []byte, member string) (Libraries, error) {
 // readLibrary verifies an application module's ZIP checksum before linking.
 func readLibrary(f *zip.File, limit int) ([]byte, error) {
     r, err := f.Open()
-
     if err != nil {
         return nil, err
     }
-
     defer r.Close()
 
-    return io.ReadAll(io.LimitReader(r, int64(limit)+1))
+    return io.ReadAll(io.LimitReader(r, int64(limit) + 1))
 }

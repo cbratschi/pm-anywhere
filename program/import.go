@@ -12,7 +12,6 @@ type Destination interface {
 // Import only accepts a host-selected path, never a path obtained from a guest.
 func Import(dst Destination, path string) (string, error) {
     data, err := ReadFile(path)
-
     if err != nil {
         return "", err
     }

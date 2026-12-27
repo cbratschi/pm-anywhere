@@ -41,7 +41,6 @@ func main() {
 // run exports a new file only after a successful compiler exit.
 func run() error {
     exe, err := os.Executable()
-
     if err != nil {
         return err
     }
@@ -74,7 +73,6 @@ func run() error {
         }
 
         b, err := vp.LocalKit(*prepare, *pmapp, *includeIDE)
-
         if err != nil {
             return err
         }
@@ -97,7 +95,6 @@ func run() error {
     }
 
     data, err := program.ReadFile(source)
-
     if err != nil {
         return err
     }
@@ -130,11 +127,9 @@ func run() error {
 
     if *ide {
         m, err := vp.OpenIDE(kit, string(data))
-
         if err != nil {
             return err
         }
-
         defer m.Close()
 
         if err = desktop.RunTerminal(m); err != nil {
@@ -143,7 +138,6 @@ func run() error {
 
         if *saveSource != "" {
             b, err := m.Drive.CopyFile("MAIN.PAS")
-
             if err != nil {
                 return err
             }
@@ -158,7 +152,6 @@ func run() error {
         }
 
         b, err := m.Drive.CopyFile("MAIN.EXE")
-
         if err != nil {
             return err
         }
@@ -183,8 +176,7 @@ func run() error {
 
 // save never accepts a guest-chosen path or overwrites a host file.
 func save(path string, data []byte) error {
-    f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-
+    f, err := os.OpenFile(path, os.O_CREATE | os.O_EXCL | os.O_WRONLY, 0600)
     if err != nil {
         return err
     }
