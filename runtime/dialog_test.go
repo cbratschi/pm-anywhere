@@ -256,3 +256,74 @@ func checkNotebookThemes(t *testing.T, m *Machine, book *notebook) {
 
     t.Fatal("missing Mixomat notebook")
 }
+
+// TestDialogGeometry verifies that moving a child leaves its size intact,
+// including the local coordinates of controls nested inside another window.
+func TestDialogGeometry(t *testing.T) {
+    const (
+        groupHandle  = 520
+        buttonHandle = 521
+    )
+
+    m := &Machine{Presentation: newPresentation()}
+    m.parents[groupHandle] = m.clientHWND
+    m.parents[buttonHandle] = groupHandle
+    m.origins[groupHandle] = pair{10, 8}
+    m.sizes[buttonHandle] = pair{24, 14}
+    m.dialogItems = []dialogItem{{
+        Handle: buttonHandle,
+        Class:  wcButton,
+        Style:  wsVisible,
+        W:      24,
+        H:      14,
+    }}
+
+    m.setWindowPosition(params{buttonHandle, 0, 12, 20, 0, 0, swpMove})
+
+    item := m.dialogItems[0]
+
+    if item.X != 22 || item.Y != 28 || item.W != 24 || item.H != 14 {
+        t.Fatalf("incorrect move-only dialog bounds: %+v", item)
+    }
+
+    m.setWindowPosition(params{buttonHandle, 0, 0, 0, 30, 16, swpSize})
+
+    item = m.dialogItems[0]
+
+    if item.X != 22 || item.Y != 28 || item.W != 30 || item.H != 16 {
+        t.Fatalf("incorrect size-only dialog bounds: %+v", item)
+    }
+
+    m.setWindowPosition(params{m.clientHWND, 0, 0, 0, 220, 140, swpSize})
+
+    if m.sizes[m.frameHWND] != (pair{220, 140}) ||
+        m.sizes[m.clientHWND] != m.sizes[m.frameHWND] {
+        t.Fatal("the template frame did not follow its client")
+    }
+}
+
+// TestNotebookPreservesDocument checks that a program-built dialog can
+// grow for its notebook without resizing the suspended document's frame.
+func TestNotebookPreservesDocument(t *testing.T) {
+    const (
+        dialogHandle = 520
+        bookHandle   = 521
+        pageHandle   = 522
+    )
+
+    p := newPresentation()
+    original := p.sizes[p.frameHWND]
+    p.modal = &modalDialog{frame: dialogHandle}
+    p.clientHWND = dialogHandle
+    p.sizes[dialogHandle] = pair{140, 100}
+    p.sizes[pageHandle] = pair{180, 120}
+    item := dialogItem{Handle: bookHandle, W: 100, H: 60}
+    book := &notebook{pages: []bookPage{{window: pageHandle, tab: "Settings"}}}
+
+    p.sizeBook(&item, book)
+
+    if p.sizes[dialogHandle][0] < p.sizes[pageHandle][0] ||
+        p.sizes[p.frameHWND] != original {
+        t.Fatalf("dialog %v changed document %v", p.sizes[dialogHandle], p.sizes[p.frameHWND])
+    }
+}

@@ -235,7 +235,7 @@ func (p *Presentation) sizeBook(item *dialogItem, book *notebook) {
     size[0] = min(maxSurfaceAxis, size[0]+item.W-book.original[0])
     size[1] = min(maxSurfaceAxis, size[1]+item.H-book.original[1])
     p.sizes[item.Handle] = pair{item.W, item.H}
-    p.sizes[p.clientHWND], p.sizes[p.frameHWND] = size, size
+    p.setDialogSize(size)
 }
 
 // bookTab describes the painted and clickable bounds of a tab or navigation control.

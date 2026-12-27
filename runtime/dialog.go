@@ -20,6 +20,16 @@ func (p *Presentation) FixedDialog() bool {
     return len(p.dialogItems) != 0
 }
 
+// setDialogSize updates the client and any frame owned by its template.
+// A program-built dialog shares the document's frame table while WinProcessDlg runs.
+func (p *Presentation) setDialogSize(size pair) {
+    p.sizes[p.clientHWND] = size
+
+    if p.modal == nil || p.modal.frame == 0 {
+        p.sizes[p.frameHWND] = size
+    }
+}
+
 // loadDialog creates a top-level dialog or a child page. All controls are
 // addressable through WinWindowFromID before WM_INITDLG runs.
 func (m *Machine) loadDialog(p params) int {

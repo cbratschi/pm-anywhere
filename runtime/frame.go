@@ -35,6 +35,51 @@ func (p *Presentation) PointerHidden() bool {
     return p.pointerHidden
 }
 
+// positionDialogControl keeps the rectangles used by PM paint and hit testing
+// in sync with WinSetWindowPos, including moves that omit SWP_SIZE.
+func (m *Machine) positionDialogControl(p params) {
+    handle := p[0]
+    resized := p[6]&swpSize != 0 &&
+        p[4] > 0 && p[4] <= maxSurfaceAxis &&
+        p[5] > 0 && p[5] <= maxSurfaceAxis
+
+    if handle == m.clientHWND {
+        if resized {
+            m.setDialogSize(pair{p[4], p[5]})
+        }
+
+        return
+    }
+
+    items := m.dialogItems
+    parent := m.clientHWND
+
+    if page := m.parents[handle]; m.pages[page] != nil {
+        items = m.pages[page]
+        parent = page
+    }
+
+    for i := range items {
+        item := &items[i]
+
+        if item.Handle != handle {
+            continue
+        }
+
+        if p[6]&swpMove != 0 {
+            pos, origin := m.origin(handle), m.origin(parent)
+
+            item.X, item.Y = pos[0]-origin[0], pos[1]-origin[1]
+        }
+
+        if resized {
+            item.W, item.H = p[4], p[5]
+        }
+
+        return
+    }
+}
+
 // setWindowPosition applies SWP flags before reporting size and position changes to PMApp.
 func (m *Machine) setWindowPosition(p params) {
     beforeSize, beforePos := m.sizes[p[0]], m.origins[p[0]]
@@ -68,23 +113,9 @@ func (m *Machine) setWindowPosition(p params) {
         }
     }
 
-    if len(m.dialogItems) > 0 && p[6]&swpSize != 0 &&
-        p[4] > 0 && p[4] <= maxSurfaceAxis && p[5] > 0 && p[5] <= maxSurfaceAxis {
-        //a fixed dialog can resize itself and its child controls during WM_INITDLG
-        if p[0] == m.clientHWND {
-            m.sizes[p[0]] = pair{p[4], p[5]}
-        }
-
-        for i := range m.dialogItems {
-            item := &m.dialogItems[i]
-
-            if item.Handle == p[0] {
-                item.W, item.H = p[4], p[5]
-                item.X, item.Y = m.origins[p[0]][0], m.origins[p[0]][1]
-
-                break
-            }
-        }
+    //a fixed dialog can resize itself and its child controls during WM_INITDLG
+    if m.FixedDialog() && p[6]&(swpMove|swpSize) != 0 {
+        m.positionDialogControl(p)
     }
 
     if m.manualFrame && p[0] == m.frameHWND && p[6]&swpSize != 0 {
