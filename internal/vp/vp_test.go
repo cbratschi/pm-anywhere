@@ -27,7 +27,7 @@ func TestCompilerInputs(t *testing.T) {
 
 // testDistribution reads the original installation media and selects the
 // local CPU library for native tests in a Windows source checkout.
-func testDistribution(t *testing.T) []byte {
+func testDistribution(t testing.TB) []byte {
     t.Helper()
 
     if runtime.GOOS == "windows" && os.Getenv("PMANYWHERE_UNICORN") == "" {
@@ -48,7 +48,7 @@ func testDistribution(t *testing.T) []byte {
 }
 
 // testInstallation builds the compiler kit directly from the shipped distribution.
-func testInstallation(t *testing.T) []byte {
+func testInstallation(t testing.TB) []byte {
     t.Helper()
 
     archive := testDistribution(t)
