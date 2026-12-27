@@ -481,7 +481,12 @@ the resulting program. An inactive batch still stops after one minute
 without initial output.
 
 These tests check compatibility under load. Linux ARM64 still needs
-testing on hardware. Both macOS builds need execution on a Mac.
+testing on hardware.
+
+On Apple silicon, the native source build was tested at 150% scale with
+[PM Controls](#pm-controls-on-macos-and-webassembly), File Browser and
+PMView Pro. Checks included dismissing menus and dialogs and returning
+input to the owner window. An Intel Mac still needs an interactive check.
 
 ## Offline application checks
 
