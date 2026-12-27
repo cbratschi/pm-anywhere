@@ -981,8 +981,12 @@ function applyClientSize() {
 
     // The desktop acknowledges the final frame after a drag or modal restore.
     // Sending the dialog's old size to its owner would trigger two full repaints.
-    if (desktop && (frameElement.resizing || frameElement.ownerViews.size > guest.modalDepth)) {
-        return;
+    if (desktop) {
+        const moving = frameElement.resizing && !frameElement.resizeSettled;
+
+        if (moving || frameElement.ownerViews.size > guest.modalDepth) {
+            return;
+        }
     }
 
     // Replay the final measurement after a CPU slice or file picker yields.

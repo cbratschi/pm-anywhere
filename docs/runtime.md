@@ -101,7 +101,7 @@ A guest still has one CPU in the browser. The [Wasm bridge](../web/wasm.js) bind
 
 When an original application uses a secondary PM frame, its message loop can be ready for the next click while a worker is still computing. [The frame scheduler](../runtime/frame_work.go) saves a worker at a safe boundary, restores the UI thread and gives input priority. PMView can then show the file names while it decodes thumbnails. A synchronous callback still has to finish before the host replaces the previous frame. Each turn shares the same deadline and call budget. The browser can service a message between turns. It cannot interrupt an x86 call already in progress.
 
-The desktop moves the frame during a resize drag. It sends the final client size on release, cancellation or focus loss. When a dialog closes, the host measures the restored owner and avoids forwarding the temporary dialog geometry. The application still determines the pixels after a resize.
+The desktop moves the frame during a resize drag. It sends the client size when the pointer pauses for 120 ms, on release, on cancellation or on focus loss. When a dialog closes, the host measures the restored owner and avoids forwarding the temporary dialog geometry. The application still determines the pixels after a resize.
 
 On the first PMView launch, an [unpack worker](../web/unpack.js) checks the trial archive and prepares its files while the session starts. The open desktop reuses that result for the same archive in memory. Each guest receives its own files and private drive. If the worker cannot start, the session can verify and unpack the original installer itself. See the [measurements](performance.md) for the difference between first launch, repeat launch and file scanning.
 

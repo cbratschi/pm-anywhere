@@ -488,8 +488,10 @@ function resizeGrip(task, edge) {
     const { node } = task;
     const grip = document.createElement('div');
     const direction = resizeDirections[edge];
+    const pauseMS = 120; // Let a held grip settle for several display frames before repainting.
 
     let drag = null;
+    let pauseTimer;
 
     grip.className = 'resizeGrip ' + edge;
 
@@ -521,8 +523,19 @@ function resizeGrip(task, edge) {
     }
 
     /**
-     * Moves the frame immediately. The guest can keep its last painted client
-     * until release without sending a synchronous WM_SIZE for every move.
+     * Requests a guest repaint when the pointer stops but the grip stays down.
+     * Continuous motion keeps the previous pixels without a WM_SIZE per move.
+     */
+    function settle() {
+        if (drag && node.isConnected) {
+            task.frame.resizeSettled = true;
+
+            sendTo(task, 'measureClient');
+        }
+    }
+
+    /**
+     * Moves the frame immediately and restarts the stationary pointer timer.
      * @param {PointerEvent} event Current or final position in CSS pixels.
      */
     function resize(event) {
@@ -553,6 +566,10 @@ function resizeGrip(task, edge) {
         }
 
         rememberDrag(node, drag);
+        clearTimeout(pauseTimer);
+
+        task.frame.resizeSettled = false;
+        pauseTimer = setTimeout(settle, pauseMS);
     }
 
     /**
@@ -574,8 +591,11 @@ function resizeGrip(task, edge) {
 
         const { id } = drag;
 
+        clearTimeout(pauseTimer);
+
         drag = null;
         task.frame.resizing = false;
+        task.frame.resizeSettled = false;
 
         window.removeEventListener('blur', finish);
 
