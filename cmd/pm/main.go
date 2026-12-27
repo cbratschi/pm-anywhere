@@ -30,6 +30,7 @@ type options struct {
     fileBrowser, stdin              bool
     audit                           *assessment
     commands, example               string
+    processors                      *int // Optional override for independent native worker threads.
 }
 
 // main pins Tk to the startup thread, handles a Windows launch request
@@ -63,6 +64,17 @@ func main() {
         false,
         "start File Browser with sample files and the SDK tree",
     )
+
+    o.processors = flag.Int(
+        "cpus",
+        pm.SingleProcessor,
+        fmt.Sprintf(
+            "guest processors for native worker threads (%d to %d)",
+            pm.SingleProcessor,
+            pm.MaxProcessors,
+        ),
+    )
+
     flag.BoolVar(&o.headless, "headless", false, "stop a PM application at its first idle state")
     flag.BoolVar(&o.inspect, "inspect", false, "print LX metadata without starting the CPU")
 
@@ -455,6 +467,12 @@ func start(o options) (int, error) {
         }
 
         if err := m.Drive.Mount(letter, entries); err != nil {
+            return 1, err
+        }
+    }
+
+    if o.processors != nil {
+        if err := m.SetProcessors(*o.processors); err != nil {
             return 1, err
         }
     }
