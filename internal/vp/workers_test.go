@@ -24,14 +24,14 @@ const (
     expectedSum   = 438575873 // Signed 32-bit sum from the original eight jobs.
 )
 
-// compileWorkers builds the guest once with the shipped OS/2 compiler. Reuse
-// the exact same LX file across processor counts and exclude compilation time.
-func compileWorkers(t testing.TB, pack []byte, name string) []byte {
+// compileExample builds a project-relative Pascal sample with the shipped
+// OS/2 compiler. The returned LX image can be reused across test runs.
+func compileExample(t testing.TB, pack []byte, path string) []byte {
     t.Helper()
 
     const compiled = 0 // Virtual Pascal returned a successful compilation.
 
-    src, err := os.ReadFile("../../examples/pascal/" + name + ".PAS")
+    src, err := os.ReadFile("../../" + path)
     if err != nil {
         t.Fatal(err)
     }
@@ -123,7 +123,7 @@ func runJobs(
 // reference. Scheduling and the number of physical cores vary on CI hosts.
 func TestVirtualPascalThreads(t *testing.T) {
     pack := testInstallation(t)
-    exe := compileWorkers(t, pack, "THREADS")
+    exe := compileExample(t, pack, "examples/pascal/THREADS.PAS")
 
     for _, cpus := range []int{pm.SingleProcessor, jobCount / 2, jobCount} {
         expected := expectedJobs(cpus)
@@ -153,7 +153,7 @@ func checkWorkerWindow(t *testing.T, pack []byte) {
         responded     = "Click received while computing"
     )
 
-    exe := compileWorkers(t, pack, "PMTHREAD")
+    exe := compileExample(t, pack, "examples/pascal/PMTHREAD.PAS")
     m, err := pm.New("PMTHREAD.EXE", exe, "")
     if err != nil {
         t.Fatal(err)
@@ -224,7 +224,7 @@ func checkWorkerWindow(t *testing.T, pack []byte) {
 // shutdown. Overlap counts accepted engine calls whose wall times intersect,
 // including any host scheduling delays. It does not measure host CPU time.
 func BenchmarkVirtualPascalThreads(b *testing.B) {
-    exe := compileWorkers(b, testInstallation(b), "THREADS")
+    exe := compileExample(b, testInstallation(b), "examples/pascal/THREADS.PAS")
 
     for cpus := pm.SingleProcessor; cpus <= jobCount; cpus *= 2 {
         b.Run(fmt.Sprintf("cpus=%d", cpus), benchmarkJobs(exe, cpus))
