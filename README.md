@@ -144,6 +144,8 @@ When you drag the sun, you’re using code I wrote in the ’90s. I called my Pa
 
 To try the original text-mode IDE, choose **VP IDE**. Press **F2** to save, **F9** to build, **Ctrl+F9** to run and **Alt+X** to exit. VP2 can ask to save changes before it closes. The debugger session is a stub. Breakpoints and single stepping are unavailable. The [Pascal guide](docs/pascal.md) walks through the complete example.
 
+**Test the standard PM controls.** In a current source build, run `sh examples/run.sh controls` on macOS or Linux, or open `examples\Controls.cmd` on Windows. In the offline playground, select **PM Controls · Dialogs** and click **Run**. [Try the menus, notebook styles and standard dialogs](docs/pascal.md#pm-controls-10). The launchers compile the [Pascal source](web/demos/pascal/CONTROLS.PAS) for each run.
+
 **Try two more Pascal examples in a native build from source.** In [PMTHREAD.PAS](examples/pascal/PMTHREAD.PAS), a PMApp window keeps taking input while four workers calculate in parallel. Click again while the bars are moving, then resize the window. The [command-line version](examples/pascal/THREADS.PAS) lets you compare one, two, four and eight processors with the same executable. [Build and run both examples](docs/performance.md#run-the-same-os2-program-on-multiple-cpus). The `-cpus` option was added after 1.0.
 
 ## Choose a package
@@ -175,6 +177,8 @@ Use these commands from the extracted Windows package, with options before the p
 .\PMAnywhere.exe -member FBROWSER.EXE -mount "D=C:\Pictures" .\fbrowser.zip
 .\pm.exe -inspect .\APP.EXE
 ```
+
+In a current Mac source build, use **PM Anywhere** in the macOS menu bar for display scale, frame style, language and file import. The initial scale is 150%. The themed frame keeps the guest menus and the OS/2 system icon inside the window. The published 1.0 archives predate these changes.
 
 The default frame recreates Warp 4. Choose Warp 3, CandyBarZ, eComStation or host decorations from the [system menu](docs/guide.md#frame-styles). To return from host decorations on Windows, press **Ctrl+Shift+T** or click the title bar icon and select **PM Anywhere – OS/2 Warp 4**. Switch the host controls between English and German. The application keeps its own language and resources.
 

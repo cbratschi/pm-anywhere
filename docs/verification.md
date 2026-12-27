@@ -45,6 +45,43 @@ other dimension unchanged. Maximized and fixed frames have no resize areas.
   tests. Pixel-level parity for every theme, drag sequence, context menu,
   font and display scale has not been established.
 
+### PM Controls on macOS and WebAssembly
+
+Build [PM Controls](pascal.md#pm-controls-10) from the current source.
+The [native controls test](../internal/desktop/controls_test.go) runs on the
+main Tk thread with `PMANYWHERE_UI_TEST=1` and `PMANYWHERE_TEST_CONTROLS`
+set to the absolute path of a freshly compiled private `CONTROLS.EXE`.
+Use `go test -count=1 ./internal/desktop -run '^TestWindowTransitions$'`.
+The broader suite uses the optional PMView and SysBench fixtures documented
+below. Keep all generated test programs and the trial out of public packages.
+
+At 150%, give an entry focus, choose a disabled item, toggle the check mark,
+open Help, then open the Message submenu. Dismiss each dialog and click the
+push button. On Aqua the popup can take over mouse delivery while keyboard
+focus stays on the editor. Verify both forms of input after each close.
+Repeat on the Selection Info icon with Esc and clicks in both windows. The
+[offline check](../scripts/test-offline.cjs) exercises the browser variant
+with `node scripts/test-offline.cjs demo --pascal`. The reference for the
+menu rules, conditional cascade and selection palette is the original
+English PMView Pro 3.23 help artwork.
+
+### Pending comparison in an OS/2 VM — File Browser year fields
+
+Use the original File Browser 1.01 and its `FBCHOOK.DLL` on virtual drive
+`C:`. Open `about:filesettings(C:\FBCHOOK.DLL)` and record a screenshot of
+**File Edit**. Include **Creation**, **Last Access** and **Last Write**.
+Note the OS/2 release, system font, screen DPI and client size. Check the
+four-digit Year field against the Second field below it, the right edge of
+each group and the outer frame. Repeat after resizing the window.
+
+In PM Anywhere, the guest requests a 40-pixel field for IDs 112, 122 and
+132. With a 128-pixel tree, each field spans x = 325 through 364 and each
+inner group spans x = 139 through 356 in unscaled client coordinates.
+The fields extend 8 pixels past the group and 2 past the outer frame. The
+same overlap is visible at 150%. The original CBXML uses four characters
+for Year and two for Second. Leave the guest coordinates intact until a
+comparison with the original OS/2 session establishes the expected layout.
+
 ## PMView Pro 3.23
 
 The [runtime test](../runtime/secondary_frame_test.go) checks the pointer

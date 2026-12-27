@@ -32,6 +32,19 @@ Extract the whole native package. On Windows, double-click **PMAnywhereWeb.exe**
 
 The PowerShell examples below assume a [source build](../README.md#build-from-source) with Windows executables in `release\`. In an extracted native package, omit `release\`. On Linux and macOS, use [the shell launcher](../examples/run.sh) from the package root.
 
+### Clipboard and keyboard
+
+A program can copy and paste between windows in the same PM session. Each
+independent launch has its own clipboard on both the native and browser
+desktop. To transfer text through the host clipboard, use copy and paste
+in an editable host text field where the platform provides it. PM menu
+commands operate on the guest clipboard.
+
+In a PM dialog, use Tab and Shift+Tab to move between enabled controls.
+Enter or Space activates a focused push button. In Help, Tab selects a link
+and Enter follows it. Use the mouse wheel or a two-finger gesture to scroll
+long pages, including File Browser directories and settings.
+
 ### Work with windows and files
 
 - Each launch gets its own Wasm runtime, CPU and in-memory drive. The desktop supports up to eight independently launched sessions, subject to available memory. Files and folder snapshots stay in the browser. The local server supplies static assets and an optional screen font.
@@ -224,6 +237,14 @@ DupeFinder and PMM2NS request read/write handles. Import their inputs into virtu
 | [ecs](ecs.png) | eComStation 1.2 style with smooth, DPI-scaled metallic buttons |
 | native | Host decorations, menu and themed toolbar buttons |
 
+In a current macOS source build, open **PM Anywhere** in the top menu bar
+to change the scale, window style or language, or to import a file. Scale
+starts at 150% and can be set from 100% to 200%. In the OS/2 themes the
+window icon opens the system menu. The application keeps its own menus in
+the window. Select the caption of a conditional cascade to run its default
+command or the framed arrow to open its submenu. Press Esc to dismiss one
+level. The Help heading sits at the right edge of the action bar.
+
 A system-menu style applies to the windows, dialogs and child sessions
 opened by that launch. Other launches keep their own styles. On the web
 desktop, the style selector in the desktop bar changes every open application.
@@ -270,4 +291,4 @@ The importer reads four 9-point bitmap resources, regular and bold at 96 and 120
 
 `pm.exe -font-info` shows the selected family. The local web launcher prints its selection and the browser console reports the family actually loaded. Only the loopback launcher offers the validated cache to its page. The build never copies it into `web`. Use `-workplace` on any launcher to force the bundled font for one run.
 
-Both hosts use the same measurements for guest text, including trailing spaces and underlines. The Warp 4 title uses the bold face. The guest sees a 96 dpi display. Both hosts use antialiased Workplace Sans outlines at the selected display scale while preserving imported bitmap advances and baselines. Editable fields, toolkit menus and dialogs, and other frame styles still use host fonts. Other proportional requests can use Go Regular and monospaced requests use Go Mono. See [text measurement](runtime.md#text-measurement-and-popup-windows) for the supported character boxes.
+Both hosts use the same measurements for guest text, including trailing spaces and underlines. The Warp 4 title uses the bold face. The guest sees a 96 dpi display. Both hosts use antialiased Workplace Sans outlines at the selected display scale while preserving imported bitmap advances and baselines. On macOS, the themed frame uses process-local outlines for common PM fonts on Retina displays. The standard font dialog lists physical families and styles from the bundled fonts, explicit session fonts and supported Mac system fonts. The browser lists bundled and session fonts. Other proportional requests can use Go Regular and monospaced requests use Go Mono. See [text measurement](runtime.md#text-measurement-and-popup-windows) for the supported character boxes.

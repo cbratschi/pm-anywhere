@@ -23,7 +23,32 @@ The browser starts **Afterglow**. Click or tap to place the sun. Drag it with th
 | [COAST.PAS](../web/demos/pascal/COAST.PAS) | Resize the PM frame, move the sun and edit the RGB palette. The program draws GPI strips from bottom-left PM coordinates. |
 | [LIFE.PAS](../web/demos/pascal/LIFE.PAS) | Toggle cells, then click Next generation or Reset. The Pascal program maintains the board and handles hit testing. |
 | [HELLO.PAS](../web/demos/pascal/HELLO.PAS) | Click the client to alternate English and German greetings. PMApp handles the paint and mouse messages. |
+| [CONTROLS.PAS](../web/demos/pascal/CONTROLS.PAS) | Test PM controls, menus and standard dialogs. The status line reports the guest's response. |
 | [CONSOLE.PAS](../web/demos/pascal/CONSOLE.PAS) | Edit the string and see the text emitted by the generated executable. |
+
+## PM Controls 1.0
+
+Choose **PM Controls · Dialogs** in the current offline playground and press
+**Run**. From a current source build on macOS or Linux, run
+`sh examples/run.sh controls`. On Windows, run `examples\Controls.cmd`.
+The launchers compile a private temporary LX executable from
+[CONTROLS.PAS](../web/demos/pascal/CONTROLS.PAS) and remove it on exit.
+Keep the source file with the launcher when testing an extracted package.
+
+1. Edit **Entry field** and press Enter. Try the editable combo and the
+   selection-only drop-down list. Click outside an open list to dismiss it.
+2. Use Tab and Shift+Tab to navigate. Check the dotted focus rectangle on
+   the push button. Press the spin arrows, drag the slider and scroll bar,
+   and click **Document** in the container. Check the selection in the
+   status line.
+3. Change **Notebook style** and select each page. The active tab moves in
+   front of its neighbors. Test the page-turn corner where present.
+4. In **Menu tests**, toggle **Check mark**, try the disabled entry and
+   follow **Submenu**. Click **Default action** to execute the first
+   command or its framed arrow to choose a command yourself.
+5. Open **Open**, **Save as**, **Font** and **Message**. Check the font
+   preview, cancel a dialog with Esc and try another control. The main
+   window should keep its size and position.
 
 ## Afterglow from source to a running PM window
 

@@ -4,7 +4,7 @@ The public Go package lives at `pmanywhere/runtime` and its package name is `pm`
 
 ## Preserve the guest interface
 
-Implement PM and GPI calls and render the controls, text, layout and artwork requested by the executable. Keep application commands in guest code. Do not add host actions to the guest toolbar, menu bar or client area. Put PM Anywhere features such as drive mounting and imports in the host system menu. Test changes with the original binary on both hosts.
+Implement PM and GPI calls and render the controls, text, layout and artwork requested by the executable. Keep application commands in guest code. Do not add host actions to the guest toolbar, menu bar or client area. Put PM Anywhere features such as drive mounting and imports in the host system menu or the macOS **PM Anywhere** menu. Test changes with the original binary on both hosts.
 
 ## Starting a program
 
@@ -172,13 +172,38 @@ File Browser creates a custom combo containing a `WC_ENTRYFIELD`. Its window pro
 
 For a right-click in Bookmarks, both hosts pass the menu handle and the position within the scrolled menu to `PopupContextAt`. The runtime converts that point to PM coordinates, delivers the secondary button events, and processes any resulting focus changes before sending `WM_CONTEXTMENU`. File Browser builds the context menu and handles its commands. Escape returns to the parent menu. Standard PM popup menu handling remains incomplete.
 
+### Guest clipboard and menu tracking
+
+Each [PM clipboard](../runtime/clipboard.go) belongs to one machine. Its
+windows and threads can exchange OS/2 data in formats the application
+supports. Separate native launches and separate WebAssembly instances keep
+independent clipboards. Paste into a host-backed text field can use the
+platform's editing bindings. That action leaves the PM clipboard separate
+from the host clipboard.
+
+The [menu model](../runtime/context.go) accepts both compiled resources and
+guest-created `WC_MENU` windows. `MM_INSERTITEM` links cascades by handle.
+The [desktop](../internal/desktop/menus.tcl) and [web](../web/menus.js)
+present checked, disabled and default items using the guest's commands.
+A conditional cascade executes its default when the caption is selected.
+Its arrow opens the submenu. On Aqua, clicks in a non-key popup can change
+Tk's native mouse target while the editor retains keyboard focus. The
+release handler reasserts the editor before dispatching the command.
+
 ## Dialogs, keyboard input and hardware
 
 `Machine.Key` converts the host character to CP850, looks up the frame's accelerator table and dispatches a command or WM_CHAR. A client that explicitly assigns its frame as owner can send File commands to the frame while the editor receives typing. `Machine.Canvas` combines the client's own GPI output, caret and status bar. Hosts can provide `ChooseSave` for FDS_SAVEAS_DIALOG and use `Drive.CopyFile` for an explicit copy out of virtual C:.
 
 Some programs build dialogs at run time. File Browser's Bookmark editor calls `WinCreateStdWindow` with `FCF_DLGBORDER` and creates each control separately. The runtime subtracts frame and title dimensions before the guest lays out the client. It retains each label by handle because static labels can share a control ID. `WinProcessDlg` suspends the owner while the client handles commands. `WinDismissDlg` returns the result to the guest, which destroys its own frame.
 
-The top-level modeless dialog loader reads DLGTEMPLATE records, creates the child handles, then delivers WM_INITDLG. Subclassed scroll bars receive PM button events and paint their own level meters. Standard controls use the same logical rectangles and text in both hosts. Dialog geometry uses a fixed two pixels per dialog unit. Nested notebooks and complete dialog navigation remain open.
+The top-level modeless dialog loader reads DLGTEMPLATE records, creates the child handles, then delivers WM_INITDLG. Subclassed scroll bars receive PM button events and paint their own level meters. Standard controls use the same logical rectangles and text in both hosts. Dialog geometry uses a fixed two pixels per dialog unit. [Tab traversal](../runtime/dialog_focus.go) follows visible, enabled PM tab stops and the current notebook page in either direction. A focused push button has a dotted outline. Help retains Tab and Shift+Tab for its own links and Enter follows the selected topic. Nested notebooks remain incomplete.
+
+The themed hosts use the shared [file](../runtime/file_dialog.go),
+[font](../runtime/font_dialog.go) and [message](../runtime/message_box.go)
+dialogs. The file dialog sees only the virtual drive and explicitly imported
+files. The font picker loads the chosen physical face for the preview and
+returns a reusable PM font match. On macOS the picker also indexes supported
+system fonts locally. No system font files enter the web package.
 
 ### Paint clipping
 
@@ -198,7 +223,7 @@ A document frame gets one taskbar button. An owned dialog uses a tool window, wi
 
 ### Control rendering
 
-Fixed PM dialog templates control their own client dimensions. On Windows a modal dialog has its own [Tk interpreter and owned top-level window](../internal/desktop/dialog_windows.go). The disabled owner remains visible at the same position. Dismissing the dialog releases the child and reactivates the immediate owner. Fixed frames retain their resize policy. The portable adapter preserves owner bounds and client images. A modeless window can have an independent frame on the web desktop.
+Fixed PM dialog templates control their own client dimensions. On Windows a modal dialog has its own [Tk interpreter and owned top-level window](../internal/desktop/dialog_windows.go). On macOS a separate [Aqua interpreter and child window](../internal/desktop/dialog_darwin.go) preserve the owner and its editors while the child is active. The disabled owner remains visible at the same position. Dismissing the dialog releases the child and reactivates the immediate owner. Fixed frames retain their resize policy. The portable adapter preserves owner bounds and client images. A modeless window can have an independent frame on the web desktop.
 
 [Control outlines](../runtime/control_layer.go) share the paint order of ordinary GPI fills. The runtime samples curves and slanted edges at the host DPI. Text runs and hit testing retain PM units. The bitmap loader also decodes OS/2 BCA_RLE24 resources, including the Editor+ About logo.
 
@@ -224,7 +249,7 @@ while the same part is engaged. The guest updates the range after each
 command. Leaving the arrow, reaching a limit or paging up to the pointer
 stops repetition. Releasing the button ends the gesture with `SB_ENDSCROLL`.
 
-[Notebook layout](../runtime/notebook.go) follows the style bits in the compiled dialog. In Warp 4, `BKS_TABBEDDIALOG` selects a [single strip of overlapping tabs](../runtime/tabs.go). The strip reserves space for both font weights. Its arrows scroll by section without selecting a page. The folded corner turns pages through the guest's page selection notifications. The [original Mixomat Settings window](https://bratschi.net/mixomat/settings.gif) shows the reference design. Warp 3 uses the older side tabs. CandyBarZ and eComStation use the Warp 4 notebook, with the lighter dialog background in eComStation. Host mode leaves the OS/2 client intact.
+[Notebook layout](../runtime/notebook.go) follows the style bits in the compiled dialog. In Warp 4, `BKS_TABBEDDIALOG` selects a [single strip of overlapping tabs](../runtime/tabs.go). The strip reserves space for both font weights. All tabs keep the same shape and the active tab paints last. Its arrows scroll by section without selecting a page. The folded corner turns pages through the guest's page selection notifications. The [original Mixomat Settings window](https://bratschi.net/mixomat/settings.gif) shows the reference design. Warp 3 uses the older side tabs. CandyBarZ and eComStation use the Warp 4 notebook, with the lighter dialog background in eComStation. Host mode leaves the OS/2 client intact.
 
 The shared painter handles PM buttons, checkboxes, radio buttons, spin buttons, static labels, group frames, field borders and value sets. Text entry, list interaction, combo popups and host file pickers still involve browser or Tk widgets. Their focus feedback, fonts and scroll bars can vary by platform. Guest-drawn controls such as Mixomat's meters keep their original drawing commands.
 

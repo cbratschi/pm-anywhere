@@ -14,7 +14,7 @@ Extract the entire package and keep its folders together. You can start with the
 | Linux x64 or Arm64 | Run `./pmweb`. | Run `sh examples/run.sh files`. |
 | Intel Mac or Apple silicon | Run `./pmweb`. | Run `sh examples/run.sh files`. |
 
-Run commands from the extracted folder. Linux requires a glibc desktop with X11 or XWayland and font libraries. The 1.0 Mac releases target macOS 26.0 or later. They have no Apple Developer ID signature or notarization and still need testing on a Mac.
+Run commands from the extracted folder. Linux requires a glibc desktop with X11 or XWayland and font libraries. The 1.0 Mac releases target macOS 26.0 or later. They have no Apple Developer ID signature or notarization. Native UI checks on Apple silicon cover the current source build. The Intel build and the published archives need separate verification.
 
 Leave the local server running while you use the browser desktop. **Bitmap Viewer** opens with a spiral. Click the right arrow for the Julia set. Choose **Start → File Browser** and expand `C:\`. The little **+** still calls my original OS/2 code.
 
@@ -27,6 +27,9 @@ In **Start → Editor+**, edit a copy of `NOTES.TXT`. In **Start → Mixomat**, 
 | Editor+ | `EditorPlus.cmd` | `sh examples/run.sh editor` |
 | Mixomat | `Mixomat.cmd` | `sh examples/run.sh mixomat` |
 | Virtual Pascal IDE | `VirtualPascal.cmd` | `sh examples/run.sh vp` |
+| PM Controls 1.0, after the original 1.0 release | `Controls.cmd` | `sh examples/run.sh controls` |
+
+The **PM Controls** launcher uses the included compiler to build a temporary executable. Try **Menu tests → Default action**, then click the framed arrow to pick the other command. Select **Help → How to test menus** to open the standard message box.
 
 ## Try PMView Pro or SysBench
 
