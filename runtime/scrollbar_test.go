@@ -45,6 +45,47 @@ func TestScrollMessages(t *testing.T) {
     }
 }
 
+// TestSubclassedScrollBar distinguishes a PMApp control using the system
+// range from a custom-painted level meter with its own click procedure.
+func TestSubclassedScrollBar(t *testing.T) {
+    const (
+        controlID  = 122     // Horizontal scrollbar in the PM Controls sample.
+        subclass   = 0x10000 // Stand-in guest procedure, never invoked by the layout check.
+        width      = 176     // Sample track width in PM pixels.
+        height     = 16      // Sample track height in PM pixels.
+        first      = 0       // Lower end of the inclusive sample range.
+        last       = 100     // Upper end of the inclusive sample range.
+        page       = 10      // Overshoot the final position by one page.
+        emptyParam = 0       // SBM_SETPOS does not read MPARAM2.
+    )
+
+    m := &Machine{Presentation: newPresentation()}
+    h := m.next()
+    item := dialogItem{Handle: h, ID: controlID, Class: wcScrollbar, Style: wsVisible}
+    m.children[pair{m.clientHWND, controlID}] = h
+    m.parents[h] = m.clientHWND
+    m.sizes[h] = pair{width, height}
+    m.procs[h] = subclass
+    m.scrollbars[h] = scrollbar{}
+
+    if m.dialogBar(item).handle != nullHandle {
+        t.Fatal("intercepted input on a custom scrollbar without a PM range")
+    }
+
+    m.send(h, sbmSetScrollbar, first, first | last << wordBits)
+    m.send(h, sbmSetPos, last + page, emptyParam)
+
+    if bar := m.dialogBar(item); bar.handle != h || bar.message != wmHScroll || bar.bar.position != last {
+        t.Fatal("standard scrollbar lost its range or orientation", bar)
+    }
+
+    m.marks[h] = []Mark{{W: width, H: height}}
+
+    if m.dialogBar(item).handle != nullHandle {
+        t.Fatal("replaced the guest's own level meter")
+    }
+}
+
 // TestScrollFrame uses the client size of the eCS reference. It checks the
 // inactive shaft, both arrows, page clicks, slider capture and clipped text.
 func TestScrollFrame(t *testing.T) {

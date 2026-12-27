@@ -28,6 +28,7 @@ const sbsVert = 1
 type scrollbar struct {
     position, first, last int
     visible, total        int
+    configured            bool // SBM_SETSCROLLBAR supplied the standard control's range.
 }
 
 // scrollMessage handles the WC_SCROLLBAR state messages for a frame or
@@ -35,6 +36,7 @@ type scrollbar struct {
 func (m *Machine) scrollMessage(hwnd, msg, a, b int, bar scrollbar) int {
     switch msg {
         case sbmSetScrollbar: // SBM_SETSCROLLBAR
+            bar.configured = true
             bar.first, bar.last = int(int16(b)), int(int16(b >> wordBits))
             requested := int(int16(a))
             bar.position = max(bar.first, min(bar.last, requested))
@@ -56,6 +58,10 @@ func (m *Machine) scrollMessage(hwnd, msg, a, b int, bar scrollbar) int {
 
         case sbmSetPos: // SBM_SETPOS
             bar.position = int(int16(a))
+
+            if bar.configured {
+                bar.position = max(bar.first, min(bar.last, bar.position))
+            }
 
         case sbmQueryPos: // SBM_QUERYPOS
             return bar.position & wordMask
@@ -265,13 +271,19 @@ func (target scrollTarget) childMarks(face int) []Mark {
     return marks
 }
 
-// dialogBar resolves an ordinary child scrollbar. A subclass keeps its own
-// painting and input procedure, including custom scroll commands.
+// dialogBar resolves a standard child scrollbar, including subclasses that
+// use the system range and painting. A custom-painted control keeps its
+// own marks and handles its input through the guest procedure.
 func (p *Presentation) dialogBar(item dialogItem) scrollTarget {
     const clientOrigin = 0 // The PM dialog already uses client-relative coordinates.
 
     if item.Class != wcScrollbar || item.Style & wsVisible == 0 ||
-        p.procs[item.Handle] != nullPointer || p.parents[item.Handle] != p.clientHWND {
+        p.parents[item.Handle] != p.clientHWND {
+        return scrollTarget{}
+    }
+
+    if p.procs[item.Handle] != nullPointer &&
+        (!p.scrollbars[item.Handle].configured || len(p.marks[item.Handle]) != 0) {
         return scrollTarget{}
     }
 
