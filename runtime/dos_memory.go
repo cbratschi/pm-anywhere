@@ -1,5 +1,7 @@
 package pm
 
+import "sort"
+
 // maxGuestBlocks and the heap limits cap guest allocations independent of
 // the host. No allocation receives execute permission from a DOS flag.
 const (
@@ -11,3 +13,152 @@ const (
     objGettable        = 0x100           // OBJ_GETTABLE
     objGiveable        = 0x200           // OBJ_GIVEABLE
 )
+
+// dosGetNamedSharedMem resolves a process-local name and writes its flat address.
+func (m *Machine) dosGetNamedSharedMem(p params) int {
+    addr := m.shared[m.text(p[1])]
+
+    if addr == nullPointer {
+        return rcFileNotFound
+    }
+
+    m.words(p[0], addr)
+
+    return rcOK
+}
+
+// allocatePages maps a page-aligned guest heap block and writes the address. Shared
+// blocks avoid existing parent allocations.
+func (m *Machine) allocatePages(address, n int, shared bool) int {
+    size := (n + page - 1) & -page
+
+    if size == 0 || len(m.alloc) >= maxGuestBlocks {
+        return rcNotEnoughMemory
+    }
+
+    start := heap
+    keys := make([]int, 0, len(m.alloc))
+
+    for k := range m.alloc {
+        keys = append(keys, k)
+    }
+
+    if shared && m.parent != nil {
+        for k := range m.parent.alloc {
+            keys = append(keys, k)
+        }
+    }
+
+    sort.Ints(keys)
+
+    for _, k := range keys {
+        if k - start >= size {
+            break
+        }
+
+        end := k + m.alloc[k]
+
+        if shared && m.parent != nil {
+            end = max(end, k + m.parent.alloc[k])
+        }
+
+        start = max(start, end)
+    }
+
+    if start + size > heap + heapBytes || size > maxAllocationBytes {
+        return rcNotEnoughMemory
+    }
+
+    uc(memMap(m.handle, uint64(start), uintptr(size), heapPermissions))
+
+    m.alloc[start] = size
+
+    m.words(address, start)
+
+    return rcOK
+}
+
+// dosFreeMem unmaps an exact guest allocation and releases associated per-process
+// state.
+func (m *Machine) dosFreeMem(p params) int {
+    return m.freePages(p[0])
+}
+
+// freePages releases a mapped guest heap block and its aliases. Internal PM buffers
+// and DOS allocations follow the same cleanup path.
+func (m *Machine) freePages(address int) int {
+    size := m.alloc[address]
+
+    if size == 0 {
+        return rcInvalidAddress
+    }
+
+    uc(memUnmap(m.handle, uint64(address), uintptr(size)))
+    delete(m.alloc, address)
+    delete(m.process.pages, address)
+    delete(m.process.gettable, address)
+    delete(m.nls.blocks, address)
+    delete(m.drag.blocks, address)
+
+    if m.nls.types == address {
+        m.nls.types = nullPointer
+    }
+
+    delete(m.pmErrors.blocks, address)
+    delete(m.giveable, address)
+
+    for k, v := range m.shared {
+        if v == address {
+            delete(m.shared, k)
+        }
+    }
+
+    return rcOK
+}
+
+// dosQueryMem reports a contiguous guest range with matching virtual page attributes.
+func (m *Machine) dosQueryMem(p params) int {
+    return m.queryMemory(p)
+}
+
+// dosGetSharedMem attaches an eligible parent block with the requested access.
+func (m *Machine) dosGetSharedMem(p params) int {
+    return m.getShared(p[0], p[1])
+}
+
+// dosGiveSharedMem grants an eligible process access to an allocated block.
+func (m *Machine) dosGiveSharedMem(p params) int {
+    return m.giveShared(p)
+}
+
+// dosSetMem changes virtual page attributes or decommits a range.
+func (m *Machine) dosSetMem(p params) int {
+    return m.setMemory(p)
+}
+
+// dosAllocThreadLocalMemory reserves per-thread words and writes the guest address.
+func (m *Machine) dosAllocThreadLocalMemory(p params) int {
+    return m.threadMemory(p[0], p[1])
+}
+
+// dosFreeThreadLocalMemory releases a previously allocated thread slot.
+func (m *Machine) dosFreeThreadLocalMemory(p params) int {
+    return m.freeThreadMemory(p[0])
+}
+
+// dosSelToFlat translates the packed selector and offset in EAX.
+func (m *Machine) dosSelToFlat(_ params) int {
+    a := m.reg(ax)
+
+    if a == nullPointer {
+        return nullPointer
+    }
+
+    return m.segment(a >> wordBits) + a & wordMask
+}
+
+// dosFlatToSel converts the flat EAX address into a tiled far pointer or Pascal call
+// stub.
+func (m *Machine) dosFlatToSel(_ params) int {
+    return m.flatToSel(m.reg(ax))
+}

@@ -1162,3 +1162,150 @@ func (m *Machine) openSemaphore(api string, p params) int {
 
     return 0
 }
+
+// dosLoadModule resolves a virtual system module or explicitly supplied LX library
+// without a host search.
+func (m *Machine) dosLoadModule(p params) int {
+    name := strings.ToUpper(m.text(p[2]))
+
+    if !strings.HasSuffix(name, ".DLL") {
+        name += ".DLL"
+    }
+
+    if p[3] == nullPointer {
+        return rcInvalidParameter
+    }
+
+    for handle, module := range systemModules {
+        if name == module + ".DLL" || name == "C:\\OS2\\DLL\\" + module + ".DLL" {
+            m.words(p[3], handle)
+
+            return rcOK
+        }
+    }
+
+    for _, lib := range m.Image.libraries {
+        if name == lib.name || "C:\\" + name == lib.name {
+            m.words(p[3], lib.handle)
+
+            return rcOK
+        }
+    }
+
+    //a PMWP probe requires shell associations beyond the static object APIs
+    return rcModuleNotFound
+}
+
+// dosQueryModuleName copies a system or guest module path to the caller's buffer.
+func (m *Machine) dosQueryModuleName(p params) int {
+    name := m.Name
+
+    if module := systemModules[p[0]]; module != "" {
+        name = "C:\\OS2\\DLL\\" + module + ".DLL"
+    } else if p[0] >= firstDLLHandle {
+        if p[0] - firstDLLHandle >= len(m.Image.libraries) {
+            return rcInvalidHandle
+        }
+
+        name = m.Image.libraries[p[0] - firstDLLHandle].name
+    }
+
+    m.putText(p[2], name, p[1])
+
+    return rcOK
+}
+
+// dosFreeModule checks the handle and keeps prelinked modules pinned until exit.
+func (m *Machine) dosFreeModule(p params) int {
+    if systemModules[p[0]] != "" {
+        return rcOK
+    }
+
+    // Prelinked modules are pinned until the process exits.
+    if p[0] < firstDLLHandle || p[0] - firstDLLHandle >= len(m.Image.libraries) {
+        return rcInvalidHandle
+    }
+
+    return rcOK
+}
+
+// dosQueryProcAddr returns a bound system trap or the exact address of a guest DLL
+// export.
+func (m *Machine) dosQueryProcAddr(p params) int {
+    if p[3] == nullPointer {
+        return rcInvalidParameter
+    }
+
+    if systemModules[p[0]] != "" {
+        return m.systemProcedure(p)
+    }
+
+    if p[0] < firstDLLHandle || p[0] - firstDLLHandle >= len(m.Image.libraries) {
+        return rcInvalidHandle
+    }
+
+    lib := m.Image.libraries[p[0] - firstDLLHandle].image
+    ord := p[1]
+
+    if ord == lookupByName {
+        ord = lib.names[m.text(p[2])]
+    }
+
+    address := lib.export(ord)
+
+    if address == nullPointer {
+        return rcProcNotFound
+    }
+
+    m.words(p[3], address)
+
+    return rcOK
+}
+
+// dosQueryProcType distinguishes 16-bit and 32-bit guest exports without allocating a
+// new trap.
+func (m *Machine) dosQueryProcType(p params) int {
+    return m.queryProcType(p)
+}
+
+// dosQueryAppType writes the executable type from the loaded image.
+func (m *Machine) dosQueryAppType(p params) int {
+    m.words(p[1], m.Image.kind)
+
+    return rcOK
+}
+
+// dosGetResource writes the mapped address of a typed LX resource.
+func (m *Machine) dosGetResource(p params) int {
+    key := resourceID{p[1], p[2]}
+    addr, ok := m.Image.resourceAddr[key]
+
+    if !ok {
+        return rcResourceNotFound
+    }
+
+    m.words(p[3], addr)
+
+    return rcOK
+}
+
+// dosQueryResourceSize returns the byte length of a mapped LX resource.
+func (m *Machine) dosQueryResourceSize(p params) int {
+    key := resourceID{p[1], p[2]}
+    _, ok := m.Image.resourceAddr[key]
+
+    if !ok {
+        return rcResourceNotFound
+    }
+
+    m.words(p[3], len(m.Image.resources[key]))
+
+    return rcOK
+}
+
+// dosFreeResource keeps mapped LX resource pages alive for the lifetime of the
+// process.
+func (m *Machine) dosFreeResource(_ params) int {
+    // Resources are backed by mapped LX pages for the process lifetime.
+    return rcOK
+}
