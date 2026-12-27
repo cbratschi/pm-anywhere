@@ -198,16 +198,17 @@ func (l *linker) decode(data []byte, dll bool) *Image {
 
         //resource-only objects may leave their load address to the loader
         if base == 0 && flags & 8 != 0 && flags & 4 == 0 {
-            base = max(65536, l.nextBase)
+            base = max(tileBytes, l.nextBase)
         } else {
             base += bias
         }
 
         size := (length + page - 1) & -page
-        l.nextBase = max(l.nextBase, (base + size + 65535) & -65536)
+        l.nextBase = max(l.nextBase, (base + size + wordMask) & -tileBytes)
 
         check(size > 0 && count * page <= size, "invalid LX object size")
-        check(base >= 65536 && base % page == 0 && base + size <= 32 << 20, "invalid LX object base")
+        //the application image must end before the reserved descriptor table
+        check(base >= tileBytes && base % page == 0 && base + size <= gdt, "invalid LX object base")
 
         for _, o := range im.objects {
             check(base + size <= o.addr || base >= o.addr + len(o.data), "overlapping objects")
@@ -392,12 +393,12 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
 
                     if mode == 3 {
                         if im.aliases[base] == 0 {
-                            im.aliases[base] = 32 + len(im.aliases) * 8
+                            im.aliases[base] = aliasSelector(len(im.aliases))
                         }
 
-                        check(disp <= 65535, "far offset too large")
+                        check(disp <= wordMask, "far offset too large")
 
-                        target = im.aliases[base] << 16 | disp
+                        target = im.aliases[base] << wordBits | disp
                     }
 
                 case 1, 2:

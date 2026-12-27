@@ -143,15 +143,17 @@ func TestDriveHandles(t *testing.T) {
 
     m := Machine{Drive: d}
 
-    if rc := m.fileAPI("DosSetFileSize", handle, 1, 0, 0); rc != 5 {
+    const truncatedSize = 1 // The read-only file must reject a one-byte length.
+
+    if rc := m.dosSetFileSize(params{handle, truncatedSize}); rc != rcAccessDenied {
         t.Fatal(rc)
     }
 
-    if rc := m.fileAPI("DosClose", handle, 0, 0, 0); rc != 0 {
+    if rc := m.dosClose(params{handle}); rc != rcOK {
         t.Fatal(rc)
     }
 
-    if rc := m.fileAPI("DosClose", handle, 0, 0, 0); rc != 6 {
+    if rc := m.dosClose(params{handle}); rc != rcInvalidHandle {
         t.Fatal(rc)
     }
 

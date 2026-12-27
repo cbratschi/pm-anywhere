@@ -2,9 +2,9 @@ package pm
 
 import (
     "fmt"
+    iofs "io/fs"
     "strings"
     "unicode"
-    iofs "io/fs"
 
     "golang.org/x/text/encoding/charmap"
 )
@@ -132,7 +132,7 @@ func (d *Drive) disk(number int) byte {
     }
 
     if number < 3 || number > 26 || d.mask & (1 << (number - 1)) == 0 {
-        return 0
+        return unmountedDrive
     }
 
     return byte(number - 1) + 'A'

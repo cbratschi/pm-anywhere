@@ -23,6 +23,7 @@ const (
     cdRate   = 8 << 20  // Bytes per second transferred by the optical drive.
     portRate = 64 << 20 // Bytes per second on the programmed I/O bus.
 
+    opticalDisk   = 4 // One-based number of D: when no user volume occupies it.
     cdManager     = 0x610
     cdDrive       = 0x611
     cdSectors     = 320000
@@ -199,8 +200,10 @@ func (m *Machine) physicalDisk(p params) int {
 // openDevice reserves the virtual CD manager and a direct-access D: handle
 // only while no user snapshot occupies D:. Other opens go to the guest drive.
 func (m *Machine) openDevice(name string, mode int) int {
-    if m.media == nil || m.Drive.disk(4) != 0 || mode & 3 != 0 {
-        return 0
+    if m.media == nil ||
+        m.Drive.disk(opticalDisk) != unmountedDrive ||
+        mode & fileAccessBits != openAccessReadOnly {
+        return nullHandle
     }
 
     switch strings.ToUpper(name) {
@@ -210,7 +213,7 @@ func (m *Machine) openDevice(name string, mode int) int {
             return cdManager
 
         case "D:":
-            if mode & 0x8000 != 0 {
+            if mode & openDASD != 0 {
                 m.media.optical = true
                 m.media.offset = 0
 
@@ -218,7 +221,7 @@ func (m *Machine) openDevice(name string, mode int) int {
             }
     }
 
-    return 0
+    return nullHandle
 }
 
 // deviceControl answers the disk geometry, track read and CD identification
