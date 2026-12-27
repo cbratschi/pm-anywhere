@@ -134,16 +134,20 @@ const (
     fsSizeBorder      = 0x0800 // FS_SIZEBORDER
 )
 
+// msActionBar identifies the WC_MENU child serving as the frame's FID_MENU.
+const msActionBar = 0x0001 // MS_ACTIONBAR
+
 // miaChecked and miaDisabled are the current menu state, independent of the item type.
 const (
     miaChecked  = 0x2000 // MIA_CHECKED
     miaDisabled = 0x4000 // MIA_DISABLED
 )
 
-// misSeparator and misSubmenu identify special entries in a PM menu resource.
+// misSeparator and related flags identify special entries in a PM menu resource.
 const (
-    misSeparator = 4  // MIS_SEPARATOR
-    misSubmenu   = 16 // MIS_SUBMENU
+    misSeparator       = 4      // MIS_SEPARATOR
+    misSubmenu         = 16     // MIS_SUBMENU
+    misButtonSeparator = 0x0200 // MIS_BUTTONSEPARATOR places a separate item at the right.
 )
 
 // qwlStyle is the unsigned representation of QWL_STYLE (-2) at the 32-bit guest boundary.
@@ -190,6 +194,7 @@ const (
 const (
     vkBackspace = 5  // VK_BACKSPACE
     vkTab       = 6  // VK_TAB
+    vkBackTab   = 7  // VK_BACKTAB
     vkNewline   = 8  // VK_NEWLINE
     vkShift     = 9  // VK_SHIFT
     vkAlt       = 11 // VK_ALT

@@ -2,6 +2,13 @@ package pm
 
 import "math"
 
+// logicalDPI defines the guest display. Limit host control surfaces to four
+// times the guest density on each axis to bound raster memory.
+const (
+    logicalDPI    = 96
+    maxControlDPI = 4 * logicalDPI
+)
+
 // maxSurfaceAxis bounds a single logical dimension or drawing span, in pixels.
 // Area limits cap temporary storage separately so a valid width cannot exhaust the renderer.
 const (
@@ -44,16 +51,17 @@ const (
 // maxFrameButtons and the other UI bounds limit storage for guest controls.
 // The toolbar dimensions and offsets are in logical pixels.
 const (
-    maxFrameButtons   = 128 // Number of toolbar buttons per frame.
-    maxButtonWidth    = 512 // Width of a single toolbar button.
-    maxButtonHeight   = 256 // Height of a single toolbar button.
-    maxButtonBottom   = 128 // Distance of a button from the toolbar baseline.
-    maxDialogChildren = 512 // Children in one dialog template.
-    maxWindowPointers = 256 // Custom mouse pointers per session.
-    maxWindowLabels   = 512 // Retained WinDrawText labels.
-    maxBookPages      = 256 // Notebook pages per control.
-    maxTabWidth       = 512 // Requested tab width in logical pixels.
-    maxTabHeight      = 128 // Requested tab height in logical pixels.
+    maxFrameButtons   = 128  // Number of toolbar buttons per frame.
+    maxButtonWidth    = 512  // Width of a single toolbar button.
+    maxButtonHeight   = 256  // Height of a single toolbar button.
+    maxButtonBottom   = 128  // Distance of a button from the toolbar baseline.
+    maxDialogChildren = 512  // Children in one dialog template.
+    maxMappedPoints   = 4096 // Bound the work of one PM coordinate conversion.
+    maxWindowPointers = 256  // Custom mouse pointers per session.
+    maxWindowLabels   = 512  // Retained WinDrawText labels.
+    maxBookPages      = 256  // Notebook pages per control.
+    maxTabWidth       = 512  // Requested tab width in logical pixels.
+    maxTabHeight      = 128  // Requested tab height in logical pixels.
 )
 
 // maxContainerItems bounds record and field arrays in one container.

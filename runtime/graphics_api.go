@@ -25,6 +25,8 @@ const (
     clrGreen      = 4  // CLR_GREEN.
     clrYellow     = 6  // CLR_YELLOW.
     clrNeutral    = 7  // CLR_NEUTRAL.
+    clrDarkGray   = 8  // CLR_DARKGRAY.
+    clrDarkBlue   = 9  // CLR_DARKBLUE.
 )
 
 // textCenter and related flags are OS/2 character alignment and draw options.

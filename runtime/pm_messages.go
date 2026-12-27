@@ -149,6 +149,8 @@ const (
     spbnDownArrow = 0x20b // SPBN_DOWNARROW
     spbnEndSpin   = 0x20c // SPBN_ENDSPIN
     spbnChange    = 0x20d // SPBN_CHANGE
+    spbnSetFocus  = 0x20e // SPBN_SETFOCUS
+    spbnKillFocus = 0x20f // SPBN_KILLFOCUS
 )
 
 // cmAllocDetailFieldInfo starts the container message range dispatched by the runtime.

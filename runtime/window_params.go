@@ -152,9 +152,33 @@ func (m *Machine) setSystemColors(p params) int {
     return 1
 }
 
-// ppFontNameSize identifies the PP_FONTNAMESIZE text parameter used by
-// the guest font resolver. Removing a local value restores inheritance.
-const ppFontNameSize = 15
+// ppForegroundColor and related PM presentation parameters apply to a
+// window and its descendants until a more local setting replaces them.
+const (
+    ppForegroundColor      = 1  // PP_FOREGROUNDCOLOR, a packed LONG RGB.
+    ppForegroundColorIndex = 2  // PP_FOREGROUNDCOLORINDEX
+    ppBackgroundColor      = 3  // PP_BACKGROUNDCOLOR, a packed LONG RGB.
+    ppBackgroundColorIndex = 4  // PP_BACKGROUNDCOLORINDEX
+    ppFontNameSize         = 15 // PP_FONTNAMESIZE
+)
+
+// presentationColor looks up a color pair in WinQueryPresParam order.
+// A local index beats an inherited RGB. An explicit black is a valid value.
+func (p *Presentation) presentationColor(hwnd, direct, indexed int) (int, bool) {
+    for depth := 0; hwnd != nullHandle && depth < maxWindowDepth; depth++ {
+        if data := p.windows.parameters[pair{hwnd, direct}]; len(data) == dwordBytes {
+            return int(le.Uint32(data)) & rgbMask, true
+        }
+
+        if data := p.windows.parameters[pair{hwnd, indexed}]; len(data) == dwordBytes {
+            return p.systemColor(int(int32(le.Uint32(data)))), true
+        }
+
+        hwnd = p.parents[hwnd]
+    }
+
+    return 0, false
+}
 
 // winQueryPresParam retrieves the first matching presentation parameter with optional
 // inheritance.

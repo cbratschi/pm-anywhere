@@ -12,6 +12,7 @@ const (
     bsAutoCheckbox    = 2     // BS_AUTOCHECKBOX
     bsRadioButton     = 3     // BS_RADIOBUTTON
     bsAutoRadioButton = 4     // BS_AUTORADIOBUTTON
+    bsAuto3State      = 6     // BS_AUTO3STATE
     bsHelp            = 0x100 // BS_HELP
 )
 
@@ -26,6 +27,9 @@ const (
 const (
     bnClicked = 1 // BN_CLICKED
 )
+
+// litNone is LIT_NONE before a row has been selected in a list or combo.
+const litNone = -1
 
 // lnSelect reports a list box selection change to its owner.
 const (
@@ -44,6 +48,15 @@ const (
     ssBkgndFrame   = 10 // SS_BKGNDFRAME
 )
 
+// spbsJustLeft and related SPBS flags align the editable part of a spin
+// button. SPBS_JUSTDEFAULT has the same left alignment as SPBS_JUSTLEFT.
+const (
+    spbsJustLeft      = 0x08                         // SPBS_JUSTLEFT
+    spbsJustRight     = 0x04                         // SPBS_JUSTRIGHT
+    spbsJustCenter    = spbsJustLeft | spbsJustRight // SPBS_JUSTCENTER
+    spinAlignmentMask = spbsJustCenter
+)
+
 // cbsSimple and related styles select editable and list-only combo boxes.
 // cbsCompatible requests the legacy selection behavior.
 const (
@@ -55,7 +68,8 @@ const (
 
 // mlsWordWrap fits an MLE to its visible text width.
 const (
-    mlsWordWrap = 1 // MLS_WORDWRAP
+    mlsWordWrap = 1    // MLS_WORDWRAP
+    mlsReadOnly = 0x10 // MLS_READONLY
 )
 
 // slsVertical and related flags describe the slider axis, scale and interaction.
@@ -70,9 +84,11 @@ const (
     slsPrimaryScale2 = 0x400 // SLS_PRIMARYSCALE2
 )
 
-// bksMajorTabBottom and bksTabbedDialog affect notebook layout.
+// Notebook style bits select the tab strip and binding without changing pages.
 const (
+    bksMajorTabLeft   = 0x20  // BKS_MAJORTABLEFT
     bksMajorTabBottom = 0x80  // BKS_MAJORTABBOTTOM
+    bksSpiralBind     = 0x400 // BKS_SPIRALBIND
     bksTabbedDialog   = 0x800 // BKS_TABBEDDIALOG
 )
 
@@ -117,6 +133,7 @@ const (
 const (
     fattrSelItalic     = 1  // FATTR_SEL_ITALIC
     fattrSelUnderscore = 2  // FATTR_SEL_UNDERSCORE
+    fattrSelStrikeout  = 16 // FATTR_SEL_STRIKEOUT
     fattrSelBold       = 32 // FATTR_SEL_BOLD
 )
 
