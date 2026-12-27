@@ -178,6 +178,7 @@ class PMKeyboard {
         }
 
         const de = document.documentElement.lang === 'de';
+        const swiss = /-CH\b/i.test(navigator.language);
         const spoken = {
             letters: de ? 'Buchstaben' : 'Letters',
             numbers: de ? 'Zahlen' : 'Numbers',
@@ -212,9 +213,9 @@ class PMKeyboard {
                 : de
                   ? 'Oben'
                   : 'Top',
-            close: de ? 'Schließen' : 'Hide',
+            close: de ? 'Schliessen' : 'Hide',
             Escape: 'Esc',
-            Control: de ? 'Strg' : 'Ctrl',
+            Control: de && !swiss ? 'Strg' : 'Ctrl',
             Shift: '⇧',
             Backspace: '⌫',
             Enter: '↵',
@@ -231,7 +232,7 @@ class PMKeyboard {
             PageDown: de ? 'Bild ↓' : 'PgDn',
         };
         const letters = de
-            ? ['qwertzuiopü', 'asdfghjklöä', 'yxcvbnmß,.']
+            ? ['qwertzuiopü', 'asdfghjklöä', swiss ? 'yxcvbnm,.-' : 'yxcvbnmß,.']
             : ['qwertyuiop', 'asdfghjkl', 'zxcvbnm,.'];
         const rows = [[...keyboardLayouts, 'move', 'close']];
 

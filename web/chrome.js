@@ -65,7 +65,7 @@ function drawCaption() {
  */
 function captionButtons(root, theme, full) {
     const controls = [
-        ['closeApp', 'close', local('Close', 'Schließen')],
+        ['closeApp', 'close', local('Close', 'Schliessen')],
         ['minimize', 'min', local('Minimize', 'Minimieren')],
         [
             'maximize',
