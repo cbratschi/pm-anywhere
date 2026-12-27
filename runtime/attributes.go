@@ -28,10 +28,10 @@ var bundleOffsets = [...][]int{
 // bundleValue decodes a USHORT, LONG, POINTL or SIZEF from the caller's buffer.
 func bundleValue(field []byte) pair {
     switch len(field) {
-        case 2:
+        case wordBytes:
             return pair{int(le.Uint16(field))}
 
-        case 4:
+        case dwordBytes:
             return pair{int(int32(le.Uint32(field)))}
 
         default:
@@ -41,7 +41,7 @@ func bundleValue(field []byte) pair {
 
 // putBundleValue leaves neighboring fields and reserved bytes unchanged.
 func putBundleValue(field []byte, value pair) {
-    if len(field) == 2 {
+    if len(field) == wordBytes {
         le.PutUint16(field, uint16(value[0]))
 
         return
@@ -49,17 +49,15 @@ func putBundleValue(field []byte, value pair) {
 
     le.PutUint32(field, uint32(value[0]))
 
-    if len(field) == 8 {
-        le.PutUint32(field[4:], uint32(value[1]))
+    if len(field) == pointBytes {
+        le.PutUint32(field[dwordBytes:], uint32(value[1]))
     }
 }
 
 // setPrimitive updates one primitive or all primitives for a common attribute.
 // The legacy scalar values are also used by the fast path for worker drawing.
 func (p *Presentation) setPrimitive(h, kind, field int, value pair, reset bool) {
-    s := p.space(h)
-
-    if kind == 0 {
+    if kind == allPrimitives {
         for k := linePrimitive; k <= imagePrimitive; k++ {
             p.setPrimitive(h, k, field, value, reset)
         }
@@ -67,6 +65,7 @@ func (p *Presentation) setPrimitive(h, kind, field int, value pair, reset bool) 
         return
     }
 
+    s := p.space(h)
     bundle := &s.attrs[kind - 1]
 
     if reset {
@@ -78,23 +77,23 @@ func (p *Presentation) setPrimitive(h, kind, field int, value pair, reset bool) 
 
     bundle.fields[field] = value
 
-    if field < 4 {
+    if field <= backMixField {
         if kind == linePrimitive {
             switch field {
-                case 0:
+                case colorField:
                     if reset {
                         delete(p.inks, h)
                     } else {
                         p.inks[h] = value[0]
                     }
 
-                case 1:
+                case backColorField:
                     p.values[pair{h, psBackColor}] = value[0]
 
-                case 2:
+                case mixField:
                     p.values[pair{h, psMix}] = value[0]
 
-                case 3:
+                case backMixField:
                     p.values[pair{h, psBackMix}] = value[0]
             }
         }
@@ -104,24 +103,33 @@ func (p *Presentation) setPrimitive(h, kind, field int, value pair, reset bool) 
 
     switch kind {
         case linePrimitive:
-            keys := [...]int{0, psLineWidthGeom, psLineType, psLineEnd, psLineJoin}
+            const noScalar = 0 // Cosmetic width is stored only in the line bundle.
 
-            if key := keys[field - 4]; key != 0 {
+            keys := [...]int{noScalar, psLineWidthGeom, psLineType, psLineEnd, psLineJoin}
+
+            if key := keys[field - lineWidthField]; key != noScalar {
                 p.values[pair{h, key}] = value[0]
             }
 
         case charPrimitive:
             switch field {
-                case 4:
+                case charSetField:
                     p.values[pair{h, psCharSet}] = value[0]
 
-                case 6:
+                case charBoxField:
+                    const (
+                        fractionBits = wordBits                // OS/2 FIXED has a 16-bit fraction.
+                        rounding     = 1 << (fractionBits - 1) // Round to the nearest pixel.
+                        minEm        = 6                       // Smallest legible logical cell height.
+                        maxEm        = 48                      // Bound glyph rasterization at large guest sizes.
+                    )
+
                     f := p.face(h)
-                    em := (value[1] + 0x8000) >> 16
+                    em := (value[1] + rounding) >> fractionBits
 
                     if em > 0 || reset {
-                        f.Em = min(48, max(6, em))
-                        f.BoxWidth = (value[0] + 0x8000) >> 16
+                        f.Em = min(maxEm, max(minEm, em))
+                        f.BoxWidth = (value[0] + rounding) >> fractionBits
 
                         if reset {
                             f.Em, f.BoxWidth = 0, 0
@@ -130,24 +138,23 @@ func (p *Presentation) setPrimitive(h, kind, field int, value pair, reset bool) 
                         p.fonts[pair{h, p.values[pair{h, psCharSet}]}] = f
                     }
 
-                case 7:
-                    p.values[pair{h, psVerticalText}] = 0
+                case charAngleField:
+                    vertical := value[0] == 0 && value[1] > 0
+                    p.values[pair{h, psVerticalText}] = guestBool(vertical)
 
-                    if value[0] == 0 && value[1] > 0 {
-                        p.values[pair{h, psVerticalText}] = 1
-                    }
+                case charAlignmentField:
+                    const verticalMask = byteMask << byteBits // TA_* vertical alignment byte.
 
-                case 10:
-                    p.values[pair{h, psTextAlignX}] = value[0] & 255
-                    p.values[pair{h, psTextAlignY}] = value[0] & 0xff00
+                    p.values[pair{h, psTextAlignX}] = value[0] & byteMask
+                    p.values[pair{h, psTextAlignY}] = value[0] & verticalMask
             }
 
         case areaPrimitive:
             switch field {
-                case 5:
+                case areaPatternField:
                     p.values[pair{h, psPattern}] = value[0]
 
-                case 6:
+                case areaReferenceField:
                     p.values[pair{h, psPatternX}] = value[0]
                     p.values[pair{h, psPatternY}] = value[1]
             }
@@ -159,8 +166,8 @@ func (p *Presentation) primitiveInk(h, kind int) int {
     if s := p.spaces[h]; s != nil {
         b := &s.attrs[kind - 1]
 
-        if b.mask & 1 != 0 {
-            return b.fields[0][0]
+        if b.mask & (1 << colorField) != 0 {
+            return b.fields[colorField][0]
         }
 
         if s.attrs[0].mask & 1 != 0 {
