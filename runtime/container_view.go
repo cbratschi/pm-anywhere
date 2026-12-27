@@ -1,16 +1,30 @@
 package pm
 
+// Record positions and flags use the packed 32-bit RECORDCORE layout.
+const (
+    recordFlagsOffset  = dwordBytes // flRecordAttr follows cb.
+    recordLabelOffset  = 20         // pszIcon used in a plain text view.
+    containerRowGap    = 4          // Vertical space between simple text rows, in pixels.
+    containerInset     = 2          // Inset inside the detail view bevel.
+    containerSelection = 0x000080   // Dark blue PM selection background.
+    caDetailViewTitles = 0x8000     // CA_DETAILSVIEWTITLES
+)
+
 // refreshContainer copies visible string fields while the guest owns the
 // records. The host can repaint without dereferencing guest memory.
 func (m *Machine) refreshContainer(view *containerView) {
     view.headings = nil
     view.rows = nil
+    view.rowRecords = nil
+    view.rowFlags = nil
     view.dirty = true
 
     if view.attributes & 8 == 0 {
         for _, record := range view.records[:min(len(view.records), 128)] {
-            if label := m.text(m.word(record + 20)); label != "" {
+            if label := m.text(m.word(record + recordLabelOffset)); label != "" {
                 view.rows = append(view.rows, []string{label})
+                view.rowRecords = append(view.rowRecords, record)
+                view.rowFlags = append(view.rowFlags, m.word(record + recordFlagsOffset))
             }
         }
 
@@ -45,7 +59,36 @@ func (m *Machine) refreshContainer(view *containerView) {
         }
 
         view.rows = append(view.rows, row)
+        view.rowRecords = append(view.rowRecords, record)
+        view.rowFlags = append(view.rowFlags, m.word(record + recordFlagsOffset))
     }
+}
+
+// rowLayout shares the first text baseline offset and row pitch between
+// hit testing and painting. Column headings are never selectable records.
+func (c *containerView) rowLayout(height int) (int, int) {
+    if len(c.headings) == 0 {
+        return containerRowGap, height + containerRowGap
+    }
+
+    first := containerInset
+
+    if c.attributes & caDetailViewTitles != 0 {
+        first += height + containerInset
+    }
+
+    return first, height
+}
+
+// recordInk paints selection behind an entire row or one detail cell.
+func (c *containerView) recordInk(v *ClientView, row, x, y, width, height int) int {
+    if row >= len(c.rowFlags) || c.rowFlags[row] & craSelected == 0 {
+        return clrBlack
+    }
+
+    v.fillControl(x, y, width, height, containerSelection)
+
+    return clrWhite
 }
 
 // drawContainer paints a detail view with its column titles, split point
@@ -68,10 +111,11 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
 
     font := p.face(item.Handle)
     height := font.Metrics().Height()
+    first, pitch := view.rowLayout(height)
 
     if len(view.headings) == 0 {
         for i, row := range view.rows {
-            line := y + 4 + i * (height + 4)
+            line := y + first + i * pitch
 
             if line + height > y + item.H {
                 break
@@ -82,7 +126,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
                 X:         x + 6,
                 Y:         line,
                 Text:      row[0],
-                Color:     -1,
+                Color:     view.recordInk(v, i, x + containerInset, line, item.W - 2 * containerInset, height),
                 Font:      font,
                 clipWidth: max(1, item.W - 10),
             })
@@ -91,13 +135,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
         return
     }
 
-    titles := view.attributes & 0x8000 != 0
-    top := y + 2
-
-    if titles {
-        top += height + 2
-    }
-
+    titles := view.attributes & caDetailViewTitles != 0
     left := x + 1
 
     for column, caption := range view.headings {
@@ -135,7 +173,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
         }
 
         for i, row := range view.rows {
-            line := top + i * height
+            line := y + first + i * pitch
 
             if line + height > y + item.H {
                 break
@@ -146,7 +184,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
                 X:         left + 3,
                 Y:         line,
                 Text:      row[column],
-                Color:     -1,
+                Color:     view.recordInk(v, i, left, line, width, height),
                 Font:      cellFont,
                 clipWidth: max(1, width - 6),
             })

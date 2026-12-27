@@ -11,6 +11,8 @@ type containerView struct {
     fields     []int
     headings   []string
     rows       [][]string // Snapshotted guest strings in record order.
+    rowRecords []int      // Guest record for each displayed row, omitting blank records.
+    rowFlags   []int      // Emphasis snapshot for painting without reading the guest.
     records    []int
     attributes int
     split      int

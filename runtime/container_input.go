@@ -5,6 +5,35 @@ import (
     "slices"
 )
 
+// clickRecord selects one visible text or detail row. CM_SETRECORDEMPHASIS
+// updates the original record before its owner receives CN_EMPHASIS.
+func (m *Machine) clickRecord(item dialogItem, view *containerView, y int) error {
+    const (
+        emphasis    = craSelected | craCursored
+        craDisabled = 0x1000 // CRA_DISABLED in RECORDCORE.flRecordAttr.
+    )
+
+    height := m.face(item.Handle).Metrics().Height()
+    first, pitch := view.rowLayout(height)
+
+    if y < first || pitch <= 0 {
+        return nil
+    }
+
+    row := (y - first) / pitch
+
+    if row >= len(view.rowRecords) || first + row * pitch + height > item.H ||
+        view.rowFlags[row] & (craDisabled | craFiltered) != 0 {
+        return nil
+    }
+
+    m.focus = item.Handle
+
+    m.post(event{item.Handle, cmSetRecordEmphasis, view.rowRecords[row], emphasis << wordBits | pmTrue})
+
+    return m.Run()
+}
+
 // clickTree routes a click through the container's own message queue.
 // Expansion and cursor changes can cause a directory reload in the owner.
 func (m *Machine) clickTree(h int, c *containerView, x, y int) error {
@@ -133,9 +162,16 @@ func (m *Machine) setRecordEmphasis(h int, c *containerView, record, options int
         c.dirty = true
         ptr := frameSWP + frameScratchSize + notificationStride * m.depth
 
-        m.words(record + 4, next)
+        const cnEmphasis = 108 // CN_EMPHASIS
+
+        m.words(record + recordFlagsOffset, next)
+
+        for i, address := range c.rowRecords {
+            c.rowFlags[i] = m.word(address + recordFlagsOffset)
+        }
+
         m.words(ptr, h, record, next ^ old)
-        m.notifyContainer(h, 108, ptr)
+        m.notifyContainer(h, cnEmphasis, ptr)
     }
 
     return 1
