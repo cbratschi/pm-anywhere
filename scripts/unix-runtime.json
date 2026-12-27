@@ -1,9 +1,5 @@
 {
     "darwin-amd64": {
-        "unicorn": {
-            "url": "https://files.pythonhosted.org/packages/c8/a7/92b47771e2107a201632a199cec91e8a81ee8a071ca6b7e7d600d8c61ac9/unicorn-2.1.4-cp37-abi3-macosx_10_9_x86_64.whl",
-            "sha256": "2a6f738fab5fabffa56af1e7bbf16ea1e91466c342f8dc64f125bd70f36c6b80"
-        },
         "libtcl": {
             "url": "https://conda.anaconda.org/conda-forge/osx-64/libtcl-9.0.4-ha6c374e_2.conda",
             "sha256": "61f77e655b106a7a08bb9881679ee7e083af4546a4edd63e16120dd5d4748b34"
@@ -22,10 +18,6 @@
         }
     },
     "darwin-arm64": {
-        "unicorn": {
-            "url": "https://files.pythonhosted.org/packages/6c/ae/4943c6f8524d729ec7d5e69df6407ea05d710fe77471d91cecf3fc64eb57/unicorn-2.1.4-cp37-abi3-macosx_11_0_arm64.whl",
-            "sha256": "d6c93e0f60328d8f4a1792af3f834137a28050fcc2305f2ec01efe8558a9844e"
-        },
         "libtcl": {
             "url": "https://conda.anaconda.org/conda-forge/osx-arm64/libtcl-9.0.4-hbeba79b_2.conda",
             "sha256": "f756e815640d1b33554cdd2dfacf875936d1896e9e5c991a28d3f8db18a1f0f9"
@@ -44,10 +36,6 @@
         }
     },
     "linux-amd64": {
-        "unicorn": {
-            "url": "https://files.pythonhosted.org/packages/e7/df/ded5e3684c2d7600b30cc8a7530277b8cb36644a1a9d34cade7ebb45604c/unicorn-2.1.4-cp37-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-            "sha256": "9d6e6dea140560de4ebd8446661f7ef84a357d428c14a3ef09dacd306ec8c239"
-        },
         "libtcl": {
             "url": "https://conda.anaconda.org/conda-forge/linux-64/libtcl-9.0.4-h590fa25_2.conda",
             "sha256": "161f59263faf7260926e47ec1e07f699247c0ba8f028645681c8d0ac2b9cdafb"
@@ -70,10 +58,6 @@
         }
     },
     "linux-arm64": {
-        "unicorn": {
-            "url": "https://files.pythonhosted.org/packages/33/9f/32d41eb942221bcf4417cdc65537fc8b3bbbd6079d6c161e621f1dd4e94a/unicorn-2.1.4-cp37-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
-            "sha256": "bd1fb0c9af5f57e356d8a96928b4fe045b2e18f308ef23b481d5f970008aa722"
-        },
         "libtcl": {
             "url": "https://conda.anaconda.org/conda-forge/linux-aarch64/libtcl-9.0.4-hf03c496_2.conda",
             "sha256": "664416611b457e0d61b12d3de6c9c286b72c835115b1460b6ca17bb090fa4b31"

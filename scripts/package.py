@@ -11,12 +11,13 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from native_cpu import SOURCE, VERSION, native_cpu
 from offline import offline_files
 from release_checks import (
     ARCHIVES, DESKTOP_APPS, PUBLIC_MANIFEST, SAMPLES, VP_SHA256,
     check_archive, check_binary, check_offline, check_source_name,
 )
-from unix_runtime import runtime_files
+from unix_runtime import PREFIX, runtime_files
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +38,7 @@ STATIC = (
     'vendor/go-fonts.txt', 'vendor/go-license.txt', 'vendor/workplace-sans.txt',
 )
 WINDOWS = (
-    'PMAnywhere.exe', 'PMAnywhereWeb.exe', 'pm.exe', 'vpc.exe', 'VPIDE.exe', 'unicorn.dll',
+    'PMAnywhere.exe', 'PMAnywhereWeb.exe', 'pm.exe', 'vpc.exe', 'VPIDE.exe',
     'tk/libtk9.0.3.zip', 'tk/tcl_library.zip', 'tk/tcl90.dll', 'tk/tcl9tk90.dll',
     'tk/libtommath.dll', 'tk/zlib1.dll', 'tk/distribution-license.txt',
 )
@@ -46,10 +47,7 @@ LAUNCHERS = (
     'PMView', 'SoundBlasterCheck', 'Sysbench', 'VirtualPascal', 'VPAfterglow', 'WebDesktop',
 )
 ENGINES = {
-    'unicorn-2.1.4.zip': (
-        'https://codeload.github.com/unicorn-engine/unicorn/zip/refs/tags/2.1.4',
-        '787a4b46ad5df58f1eec11343c55b163779df32dbe9e7d9d0f99967f34a1ff79',
-    ),
+    f'unicorn-{VERSION}.zip': (SOURCE['url'], SOURCE['sha256']),
     'unicorn-js-2.1.4.zip': (
         'https://codeload.github.com/AlexAltea/unicorn.js/zip/560284c59c11c8d6c94d537f4354339f069ddcdf',
         '413e92a6a5d74cf6c7e869ba5fef2a3c631af40ee76ad2979868abe8b4f817fb',
@@ -213,7 +211,9 @@ def make_zip(name, files):
 def make_unix(target, files):
     """Preserve executable permissions when packaging Unix programs on Windows."""
     path = PACKAGES / f'pm-anywhere-{target}.tar.gz'
-    tools = {name: BUILD / 'hosts' / target / name for name in ('pm', 'pmweb', 'vpc')}
+    host = BUILD / 'hosts' / target
+    tools = {name: host / name for name in ('pm', 'pmweb', 'vpc')}
+    engine = {PREFIX + name: file for name, file in native_cpu(target, host).items()}
 
     for name, binary in tools.items():
         check_binary(f'{target}/{name}', binary.read_bytes())
@@ -221,7 +221,7 @@ def make_unix(target, files):
     with tempfile.TemporaryDirectory() as temp, tarfile.open(path, 'w:gz', compresslevel=5) as archive:
         libraries = runtime_files(target, BUILD / 'sources' / 'unix', Path(temp))
 
-        for key, file in (files | tools | libraries).items():
+        for key, file in (files | tools | engine | libraries).items():
             info = archive.gettarinfo(str(file), arcname=key)
             info.mode = 0o755 if key in tools or key == 'examples/run.sh' else 0o644
             info.uid = info.gid = 0
@@ -286,8 +286,10 @@ def main():
         windows = {name: BUILD / name for name in WINDOWS}
 
         for name, binary in windows.items():
-            if name.endswith('.exe') or name == 'unicorn.dll':
+            if name.endswith('.exe'):
                 check_binary(name, binary.read_bytes())
+
+        windows.update(native_cpu('windows-amd64', BUILD))
 
         for name in LAUNCHERS:
             key = f'examples/{name}.cmd'

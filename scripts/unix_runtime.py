@@ -1,4 +1,4 @@
-"""Stage checksum-pinned runtime libraries without installing Python wheels or Conda."""
+"""Stage checksum-pinned Tcl/Tk libraries without installing Conda."""
 
 import hashlib
 import io
@@ -103,7 +103,6 @@ def runtime_files(target, cache, destination):
 
     inputs = json.loads(LOCK.read_text(encoding='utf-8'))[target]
     darwin = target.startswith('darwin-')
-    cpu = 'libunicorn.2.dylib' if darwin else 'libunicorn.so.2'
     names = libraries(darwin)
     files = {}
 
@@ -121,17 +120,13 @@ def runtime_files(target, cache, destination):
     for component, entry in inputs.items():
         package = download(entry, cache)
 
-        if component == 'unicorn':
-            with zipfile.ZipFile(package) as wheel:
-                save(cpu, wheel.read('unicorn/lib/' + cpu))
-        else:
-            for key, contents in conda_files(package, component, names):
-                save(key, contents)
+        for key, contents in conda_files(package, component, names):
+            save(key, contents)
 
     save('sources.json', (json.dumps(inputs, indent=4) + '\n').encode())
 
     required = [
-        cpu, *names.values(), 'tcl9.0/init.tcl', 'tk9.0/tk.tcl', 'tk9.0/ttk/ttk.tcl',
+        *names.values(), 'tcl9.0/init.tcl', 'tk9.0/tk.tcl', 'tk9.0/ttk/ttk.tcl',
         'licenses/libtcl/license.terms', 'licenses/tk/license.terms',
         'licenses/libtommath/LICENSE', 'licenses/libzlib/LICENSE',
     ]

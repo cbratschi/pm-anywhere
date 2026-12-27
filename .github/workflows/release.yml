@@ -41,6 +41,20 @@ jobs:
           # Keep build output out of the working tree status for all three Go binaries.
           mkdir -p release/out
 
+          cmake "-DPM_TARGET=$TARGET" "-DPM_OUTPUT=$PWD/release/out" -P scripts/build-unicorn.cmake
+
+          # Exercise the actual library on matching hosts, including Apple Silicon.
+          if [ "$(go env GOHOSTARCH)" = "$GOARCH" ]; then
+              engine=libunicorn.so.2
+
+              if [ "$GOOS" = darwin ]; then
+                  engine=libunicorn.2.dylib
+              fi
+
+              export PMANYWHERE_UNICORN="$PWD/release/out/$engine"
+              go test -count=1 ./runtime -run '^TestNative(CPU|Slices|CountResume)$'
+          fi
+
           for tool in pm pmweb vpc; do
               go build -trimpath -ldflags "$flags" -tags netgo,osusergo -o "release/out/$tool" "./cmd/$tool"
           done

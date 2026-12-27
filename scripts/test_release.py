@@ -7,7 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import native_cpu
 import package
+import unix_runtime
 from offline import OPTIONAL_DOWNLOADS, offline_page
 from release_checks import (
     ARCHIVES, DESKTOP_APPS, OFFLINE_PREFIX, PUBLIC_MANIFEST,
@@ -17,6 +19,72 @@ from release_checks import (
 
 class ReleaseChecks(unittest.TestCase):
     """Keep the public archive, demo and upload directory independent of the build host."""
+
+    def test_native_engine(self):
+        """Catch stale binaries, archives, patches and recipes before an upload."""
+        target = 'linux-amd64'
+        name = 'libunicorn.so.2'
+
+        # Minimal ELF64 identification and an x86-64 shared object header.
+        data = bytes.fromhex('7f454c46 02010100 00000000 00000000 03003e00')
+
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            library = folder / name
+            record = folder / native_cpu.RECORD
+            library.write_bytes(data)
+
+            build = {
+                'target': target,
+                'library': name,
+                'version': native_cpu.VERSION,
+                'source_sha256': native_cpu.SOURCE['sha256'],
+                'patch_sha256': package.digest(native_cpu.PATCH),
+                'recipe_sha256': package.digest(native_cpu.RECIPE),
+                'library_sha256': package.digest(library),
+            }
+
+            record.write_text(json.dumps(build), encoding='utf-8')
+
+            self.assertEqual(native_cpu.native_cpu(target, folder), {name: library, record.name: record})
+
+            for key in build:
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    record.write_text(json.dumps(build | {key: 'stale'}), encoding='utf-8')
+                    native_cpu.native_cpu(target, folder)
+
+            record.write_text(json.dumps(build), encoding='utf-8')
+            library.write_bytes(data + b'changed')
+
+            with self.assertRaises(ValueError):
+                native_cpu.native_cpu(target, folder)
+
+    def test_native_architectures(self):
+        """An incorrect cross compiler must not produce a mislabeled release."""
+        # Each fixture contains just the header bytes needed to identify the host.
+        pe = b'MZ'.ljust(60, b'\0') + bytes.fromhex('40000000 50450000 6486')
+        headers = {
+            'windows-amd64': pe,
+            'linux-amd64': bytes.fromhex('7f454c46 02010100 00000000 00000000 03003e00'),
+            'linux-arm64': bytes.fromhex('7f454c46 02010100 00000000 00000000 0300b700'),
+            'darwin-amd64': bytes.fromhex('cffaedfe 07000001'),
+            'darwin-arm64': bytes.fromhex('cffaedfe 0c000001'),
+        }
+
+        for target in headers:
+            for actual, data in headers.items():
+                with self.subTest(target=target, actual=actual):
+                    self.assertEqual(native_cpu.matches_host(target, data), target == actual)
+
+    def test_unix_libraries(self):
+        """Keep stock CPU wheels out of the Tcl/Tk dependency set."""
+        dependencies = json.loads(unix_runtime.LOCK.read_text(encoding='utf-8'))
+
+        self.assertEqual(set(dependencies), set(package.TARGETS))
+
+        for target, inputs in dependencies.items():
+            with self.subTest(target=target):
+                self.assertNotIn('unicorn', inputs)
 
     def test_profiles(self):
         """Reject absolute paths in diagnostics and debug data without echoing the path."""
@@ -107,13 +175,25 @@ class ReleaseChecks(unittest.TestCase):
             assets[name] = base64.b64encode(data).decode('ascii')
 
         expected = set(assets)
-        demo = dict(session='', preview='', worker='', files=assets, ide=False)
+        demo = dict(session='', preview='', worker='', unpack='worker()', files=assets, ide=False)
 
         def encoded():
             """Encode the same assignment as the standalone file generator."""
             return (OFFLINE_PREFIX + json.dumps(demo) + ';\n').encode('utf-8')
 
         check_offline(encoded(), expected)
+
+        unpack = demo.pop('unpack')
+
+        with self.assertRaises(ValueError):
+            check_offline(encoded(), expected)
+
+        demo['unpack'] = ''
+
+        with self.assertRaises(ValueError):
+            check_offline(encoded(), expected)
+
+        demo['unpack'] = unpack
         sample = DESKTOP_APPS['editor']
         original = assets.pop(sample)
 
