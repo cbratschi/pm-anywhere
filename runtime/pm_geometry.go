@@ -1,0 +1,108 @@
+package pm
+
+import "image"
+
+// winCalcFrameRect leaves the guest rectangle unchanged because seamless hosts
+// reserve chrome outside it.
+func (m *Machine) winCalcFrameRect(_ params) int {
+    return pmTrue
+}
+
+// winQueryTaskSizePos writes default client dimensions for a task without saved
+// placement.
+func (m *Machine) winQueryTaskSizePos(p params) int {
+    m.writeInitialPosition(p[2], nullHandle, defaultClientWidth, defaultClientHeight)
+
+    return pmFalse
+}
+
+// winPtInRect tests a signed POINTL against a rectangle with exclusive upper and
+// right edges.
+func (m *Machine) winPtInRect(p params) int {
+    point := m.gpiPoint(p[2])
+    rect := m.gpiRect(p[1])
+
+    return guestBool(image.Pt(point[0], point[1]).In(rect))
+}
+
+// winGetMaxPosition writes the screen bounds as the maximized window position.
+func (m *Machine) winGetMaxPosition(p params) int {
+    width := systemValue(svCxScreen)
+    height := systemValue(svCyScreen)
+
+    m.writeInitialPosition(p[1], p[0], width, height)
+
+    return pmTrue
+}
+
+// winQueryWindowRect writes the complete window geometry in local coordinates.
+func (m *Machine) winQueryWindowRect(p params) int {
+    view := m.messageFrame(p[0])
+
+    m.putGPIRect(p[1], view.clientRect(p[0]))
+
+    return pmTrue
+}
+
+// winQueryWindowPos writes a packed SWP in the coordinate system of the owning frame.
+func (m *Machine) winQueryWindowPos(p params) int {
+    const (
+        noChanges = 0 // SWP.fl has no pending position flags on a query.
+        reserved  = 0 // SWP.ulReserved1 and SWP.ulReserved2 must be clear.
+    )
+
+    view := m.messageFrame(p[0])
+    s := view.sizes[p[0]]
+    pos := view.origins[p[0]]
+
+    if p[0] == hwndDesktop {
+        s = pair{systemValue(svCxScreen), systemValue(svCyScreen)}
+    } else if p[0] == view.frameHWND {
+        s, pos = view.frameBounds()
+    }
+
+    //SWP stores cy before cx and y before x, followed by hwndInsertBehind and hwnd
+    m.words(
+        p[1],
+        noChanges,
+        s[1],
+        s[0],
+        pos[1],
+        pos[0],
+        nullHandle,
+        p[0],
+        reserved,
+        reserved,
+    )
+
+    return pmTrue
+}
+
+// winSetWindowPos applies the requested movement, size and visibility flags.
+func (m *Machine) winSetWindowPos(p params) int {
+    m.setWindowPosition(p)
+
+    return pmTrue
+}
+
+// winSetMultWindowPos applies a guest array of window position changes.
+func (m *Machine) winSetMultWindowPos(p params) int {
+    return m.positionWindows(p)
+}
+
+// winMapWindowPoints translates points between two guest coordinate systems.
+func (m *Machine) winMapWindowPoints(p params) int {
+    return m.mapPoints(p)
+}
+
+// winTrackRect starts the supported guest rectangle tracking interaction.
+func (m *Machine) winTrackRect(p params) int {
+    return m.trackRectangle(p[0], p[2])
+}
+
+// winSetRectEmpty writes an empty RECTL.
+func (m *Machine) winSetRectEmpty(p params) int {
+    m.words(p[1], 0, 0, 0, 0)
+
+    return pmTrue
+}
