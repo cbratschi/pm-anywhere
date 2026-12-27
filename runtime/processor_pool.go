@@ -103,6 +103,11 @@ func (lane *workerCPU) compute() {
     remaining := lane.thread.turn.remaining
     count := min(remaining - finalInstruction, maxBurst)
 
+    if lane.machine.AsyncWorkers {
+        //limit the interval between opportunities to service the PM queue
+        count = min(count, frameInstructions)
+    }
+
     lane.start = time.Now()
 
     rc := emuStart(lane.handle, uint64(lane.entry), untilTrap, countOnly, count)

@@ -488,7 +488,8 @@ func (m *Machine) sendWindowMessage(p params) int {
 }
 
 // nextMessage fills a guest QMSG. WinPeekMsg can inspect without removing
-// the event. An empty blocking queue yields to the host without spinning.
+// the event. An empty blocking queue yields to the host without spinning
+// and lets native owners process pending input between parallel workers.
 func (m *Machine) nextMessage(p params, blocking bool) int {
     qmsg, flags := p[1], p[5]
 
@@ -509,6 +510,10 @@ func (m *Machine) nextMessage(p params, blocking bool) int {
     if len(m.queue) == 0 {
         if !blocking {
             return pmFalse
+        }
+
+        if m.parallel != nil && m.AsyncWorkers {
+            m.yieldWorkers()
         }
 
         return wait

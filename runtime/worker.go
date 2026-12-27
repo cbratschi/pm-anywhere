@@ -2,6 +2,7 @@ package pm
 
 import (
     "fmt"
+    "math"
     "time"
 )
 
@@ -73,11 +74,17 @@ type worker struct {
     wake                  time.Time // DosSleep deadline. Resumption returns NO_ERROR.
 }
 
-// WakeDelay returns the next sleeping worker's delay in milliseconds or
-// zero if no host timer is needed. A pending wake never blocks user input.
+// WakeDelay returns the delay in milliseconds before the next worker turn.
+// Zero means no timer is needed. Pending wakes never block host input.
 func (m *Machine) WakeDelay() int {
+    const nextTurn = 1 // A millisecond lets already queued input run first.
+
     if m.stopped || m.Busy() || m.Modal() {
         return 0
+    }
+
+    if m.parallel != nil && m.parallel.pending {
+        return nextTurn
     }
 
     var next time.Time
@@ -94,7 +101,7 @@ func (m *Machine) WakeDelay() int {
 
     remaining := (time.Until(next) + time.Millisecond - 1) / time.Millisecond
 
-    return min(0x7fffffff, max(1, int(remaining)))
+    return min(math.MaxInt32, max(nextTurn, int(remaining)))
 }
 
 // resumeSleepers makes expired DosSleep calls runnable. A synchronous

@@ -53,6 +53,7 @@ type computeTurn struct {
 // goroutine publishes writes and invokes guest API handlers.
 type processorGroup struct {
     critical int  // DosEnterCritSec nesting while a guest thread has exclusive execution.
+    pending  bool // A native owner returned to the host with ready background threads.
     current  computeTurn
     extra    []cpuUsage
     stats    ParallelStats
@@ -94,6 +95,7 @@ func (m *Machine) SetProcessors(count int) error {
 const (
     probeInstructions      = 2 * 1024             // Small enough to distribute repeated arithmetic bursts.
     frameProbeInstructions = 64 * 1024            // Keep ordinary PM layout and paint loops on the owner CPU.
+    inputSlice             = 8 * time.Millisecond // Leave part of a 60 Hz display interval for host input and drawing.
 )
 
 // canShareCPU keeps a guest inside its critical section or recursive mutex
@@ -140,4 +142,19 @@ func (m *Machine) turnSize(count uintptr) (uintptr, bool) {
     }
 
     return count, false
+}
+
+// yieldWorkers lets the native host service input between compute groups.
+// Only an empty owner queue can yield. A synchronous sender or a modal
+// callback must return to its caller before a host event can run.
+func (m *Machine) yieldWorkers() {
+    if len(m.workers) == 0 ||
+        m.frameHWND == nullHandle || m.modal != nil || m.depth != 0 ||
+        m.workerID != mainThreadID || m.workerTIB != nullPointer || m.pump.driving {
+        return
+    }
+
+    if time.Now().After(m.sliceEnd) {
+        m.parallel.pending = true
+    }
 }

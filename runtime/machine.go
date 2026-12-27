@@ -82,6 +82,7 @@ type Machine struct {
     AsyncFiles   bool // Yield WinFileDlg to a host that cannot block while picking a path.
     AsyncStartup bool // Yield between startup calls until the host can display the first view.
     AsyncFrames  bool // Keep manual PM frames interactive while their workers run.
+    AsyncWorkers bool // Native host schedules WakeDelay between parallel turns after startup.
     pump         framePump
     fileRequest  string // Pending virtual picker mode, empty when idle.
     fileReply    string // Path passed back to the suspended WinFileDlg call.
@@ -447,7 +448,10 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
     }
 
     if m.BackgroundReady() {
-        m.pump.work = activeFrame
+        if m.pump.work == waitingFrame {
+            m.pump.work = activeFrame
+        }
+
         m.sliceEnd = now.Add(hostSlice)
     } else if !m.computing {
         m.extended = false
@@ -465,6 +469,14 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
         m.budget = calls
         m.instructions = instructions
         m.sliceEnd = now.Add(hostSlice)
+    }
+
+    if m.parallel != nil {
+        m.parallel.pending = false
+
+        if m.AsyncWorkers {
+            m.sliceEnd = now.Add(inputSlice)
+        }
     }
 
     if !m.canOpenModal && !m.AsyncStartup && len(m.Tools) == 0 {
@@ -603,6 +615,10 @@ func (m *Machine) runSlice() (err error) {
 
                 continue
             }
+        }
+
+        if m.parallel != nil && m.parallel.pending {
+            break
         }
 
         if len(m.workers) == 0 {

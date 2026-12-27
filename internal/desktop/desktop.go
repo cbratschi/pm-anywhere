@@ -147,6 +147,9 @@ func Run(m *pm.Machine, opts Options) (err error) {
 
     defer group.closeAll(activeInterpreter())
 
+    //the initial frame is ready and the native event loop can now schedule worker wakes
+    m.AsyncWorkers = true
+
     group.open(m, opts, false)
 
     return group.run()

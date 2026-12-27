@@ -32,10 +32,11 @@ func (m *Machine) FramePending() bool {
     return m.computing && m.pump.incomplete
 }
 
-// BackgroundReady reports whether the host should schedule another worker
-// turn. User input can run first. Both paths resume the same execution budget.
+// BackgroundReady reports pending frame or native worker turns. Hosts can
+// deliver input first. Either path resumes the existing execution budget.
 func (m *Machine) BackgroundReady() bool {
-    return !m.stopped && !m.computing && m.pump.work == waitingFrame
+    return !m.stopped && !m.computing &&
+        (m.pump.work == waitingFrame || m.parallel != nil && m.parallel.pending)
 }
 
 // WakeWorker runs a ready PM job or expired sleep. It reports whether the
