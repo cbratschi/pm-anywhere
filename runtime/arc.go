@@ -168,3 +168,101 @@ const (
 
 // radiansPerDegree converts an OS/2 angle in degrees to Go trigonometric units.
 const radiansPerDegree = math.Pi / 180
+
+// gpiSetArcParams stores the four ellipse axes, substituting a unit circle for the
+// default vector.
+func (m *Machine) gpiSetArcParams(p params) int {
+    if p[1] == nullPointer {
+        return pmFalse
+    }
+
+    first, last := m.gpiPoint(p[1]), m.gpiPoint(p[1] + pointBytes)
+    params := [4]int{first[0], first[1], last[0], last[1]}
+
+    if params == ([4]int{}) {
+        params = [4]int{1, 1}
+    }
+
+    m.space(p[0]).arc = params
+
+    return pmTrue
+}
+
+// gpiSetDefArcParams uses the same private ellipse axes for default arc requests.
+func (m *Machine) gpiSetDefArcParams(p params) int {
+    return m.gpiSetArcParams(p)
+}
+
+// gpiPointArc draws through the supplied middle and end points and advances the pen.
+func (m *Machine) gpiPointArc(p params) int {
+    h := p[0]
+    s := m.space(h)
+    current := m.positions[h]
+
+    if p[1] == nullPointer {
+        return pmFalse
+    }
+
+    middle, end := m.gpiPoint(p[1]), m.gpiPoint(p[1] + pointBytes)
+    points, ok := threePointArc(s.arcAxes(), current, middle, end)
+
+    return m.finishArc(h, points, ok, drawOutline, false)
+}
+
+// gpiPartialArc joins the current position to an elliptic arc and advances the pen.
+func (m *Machine) gpiPartialArc(p params) int {
+    h := p[0]
+    s := m.space(h)
+    current := m.positions[h]
+
+    if p[1] == nullPointer {
+        return pmFalse
+    }
+
+    axes := s.arcAxes()
+    center := m.gpiPoint(p[1])
+    axes.dx, axes.dy = float64(center[0]), float64(center[1])
+    start, sweep := fixedValue(p[3]) * radiansPerDegree, fixedValue(p[4]) * radiansPerDegree
+    points, ok := ellipsePoints(axes, fixedValue(p[2]), start, sweep)
+
+    if ok && current != points[0] {
+        points = append([]pair{current}, points...)
+    }
+
+    return m.finishArc(h, points, ok, drawOutline, false)
+}
+
+// gpiFullArc draws a complete ellipse centered on the current position without moving
+// it.
+func (m *Machine) gpiFullArc(p params) int {
+    h := p[0]
+    s := m.space(h)
+    current := m.positions[h]
+
+    axes := s.arcAxes()
+    axes.dx, axes.dy = float64(current[0]), float64(current[1])
+
+    const fullCircle = 2 * math.Pi // Complete sweep in radians.
+
+    points, ok := ellipsePoints(axes, fixedValue(p[2]), 0, fullCircle)
+
+    return m.finishArc(h, points, ok, p[1], true)
+}
+
+// finishArc records or draws sampled points. Only partial and three-point arcs
+// advance the current world position.
+func (m *Machine) finishArc(h int, points []pair, valid bool, mode int, closed bool) int {
+    if !valid || mode < drawFill || mode > drawOutlineFill || len(points) == 0 {
+        return pmFalse
+    }
+
+    if !closed {
+        m.positions[h] = points[len(points) - 1]
+    }
+
+    if path := &m.space(h).path; path.open {
+        return path.add(points, closed)
+    }
+
+    return m.outputContours(h, [][]pair{points}, mode != drawOutline, mode != drawFill, 0)
+}

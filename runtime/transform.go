@@ -198,6 +198,101 @@ const (
     matrixPreempt = 2 // TRANSFORM_PREEMPT
 )
 
+// transformInput reads the existing matrix only for composition requests.
+// The caller's output pointer must be valid even when replacing a matrix.
+func (m *Machine) transformInput(out, mode int) (affine, bool) {
+    if out == nullPointer || mode > matrixPreempt {
+        return affine{}, false
+    }
+
+    if mode == matrixReplace {
+        return identityTransform, true
+    }
+
+    return m.readMatrix(out, matrixEntries)
+}
+
+// gpiTranslate composes an integer displacement into the caller's matrix.
+func (m *Machine) gpiTranslate(p params) int {
+    current, ok := m.transformInput(p[1], p[2])
+
+    if !ok {
+        return pmFalse
+    }
+
+    next := identityTransform
+
+    if p[3] == nullPointer {
+        return pmFalse
+    }
+
+    move := m.gpiPoint(p[3])
+    next.dx, next.dy = float64(move[0]), float64(move[1])
+
+    return m.writeTransform(current, next, p[1], p[2], nullPointer)
+}
+
+// gpiScale scales the caller's matrix around an optional fixed center.
+func (m *Machine) gpiScale(p params) int {
+    current, ok := m.transformInput(p[1], p[2])
+
+    if !ok {
+        return pmFalse
+    }
+
+    next := identityTransform
+
+    if p[3] == nullPointer {
+        return pmFalse
+    }
+
+    next.xx, next.yy = fixedValue(m.word(p[3])), fixedValue(m.word(p[3] + dwordBytes))
+
+    return m.writeTransform(current, next, p[1], p[2], p[4])
+}
+
+// gpiRotate rotates the caller's matrix by a fixed-point angle in degrees.
+func (m *Machine) gpiRotate(p params) int {
+    current, ok := m.transformInput(p[1], p[2])
+
+    if !ok {
+        return pmFalse
+    }
+
+    next := identityTransform
+
+    sin, cos := math.Sincos(fixedValue(p[3]) * radiansPerDegree)
+    next.xx, next.xy, next.yx, next.yy = cos, sin, -sin, cos
+
+    return m.writeTransform(current, next, p[1], p[2], p[4])
+}
+
+// writeTransform combines and validates a caller's matrix without installing it on a
+// presentation space. A nonnull center remains fixed.
+func (m *Machine) writeTransform(current, next affine, out, mode, centerAddr int) int {
+    if centerAddr != nullPointer {
+        center := m.gpiPoint(centerAddr)
+        x, y := float64(center[0]), float64(center[1])
+        next.dx, next.dy = x - x * next.xx - y * next.yx, y - x * next.xy - y * next.yy
+    }
+
+    result, ok := combineTransform(current, next, mode)
+
+    if !ok {
+        return pmFalse
+    }
+
+    words, valid := result.matrixWords()
+
+    if !valid {
+        return pmFalse
+    }
+
+    m.words(out, words[:]...)
+
+    return pmTrue
+}
+
 // modelTransform reads or changes the world-to-model mapping of a PS.
 func (m *Machine) modelTransform(set bool, p params) int {
     s := m.space(p[0])

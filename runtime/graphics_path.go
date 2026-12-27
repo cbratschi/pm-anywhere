@@ -287,3 +287,92 @@ const (
     pathExclude    = 0x08
     pathOptions    = pathWinding | pathExclude
 )
+
+// ready reports whether an operation can consume the recorded path.
+func (path *graphicsPath) ready(id, options int) bool {
+    return !path.open && path.id == pathIdentifier && id == pathIdentifier && options &^ pathOptions == 0
+}
+
+// gpiBeginPath begins recording vertices without drawing them.
+func (m *Machine) gpiBeginPath(p params) int {
+    path := &m.space(p[0]).path
+
+    if p[1] != pathIdentifier || path.open {
+        return pmFalse
+    }
+
+    *path = graphicsPath{id: pathIdentifier, open: true}
+
+    return pmTrue
+}
+
+// gpiEndPath closes a path bracket and retains its recorded vertices.
+func (m *Machine) gpiEndPath(p params) int {
+    path := &m.space(p[0]).path
+
+    if !path.open {
+        return pmFalse
+    }
+
+    path.open = false
+
+    return pmTrue
+}
+
+// gpiStrokePath outlines the recorded contours without filling their interiors.
+func (m *Machine) gpiStrokePath(p params) int {
+    path := &m.space(p[0]).path
+
+    if !path.ready(p[1], p[2]) {
+        return pmFalse
+    }
+
+    if p[2] != 0 {
+        return pmFalse
+    }
+
+    return m.outputContours(p[0], path.contours, false, true, 0)
+}
+
+// gpiFillPath fills the recorded contours using the requested rule.
+func (m *Machine) gpiFillPath(p params) int {
+    path := &m.space(p[0]).path
+
+    if !path.ready(p[1], p[2]) {
+        return pmFalse
+    }
+
+    return m.outputContours(p[0], path.contours, true, false, p[2])
+}
+
+// gpiPathToRegion transforms a completed path into an independent device region.
+func (m *Machine) gpiPathToRegion(p params) int {
+    s := m.space(p[0])
+    path := &s.path
+
+    if !path.ready(p[1], p[2]) {
+        return nullHandle
+    }
+
+    if len(m.regions) >= maxRegions {
+        return nullHandle
+    }
+
+    mapped, ok := s.deviceContours(path.contours)
+
+    if !ok {
+        return nullHandle
+    }
+
+    parts, valid := contourRegion(mapped, p[2] & pathWinding != 0)
+
+    if !valid {
+        return nullHandle
+    }
+
+    id := m.next()
+
+    m.replaceRegion(id, parts)
+
+    return id
+}
