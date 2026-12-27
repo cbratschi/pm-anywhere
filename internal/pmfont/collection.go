@@ -36,7 +36,9 @@ var active atomic.Pointer[fontSet]
 // spaces. Both family and full face names can appear in an OS/2 FATTRS.
 type userFace struct {
     family, full string
+    style        string // Font's own subfamily label, including nonstandard weights.
     bold, italic bool
+    fixedPitch   bool // True for monospaced faces, including collections without a post flag.
     font         *sfnt.Font
     screen       *Metrics
     sizes        sync.Map // [em, horizontal em] -> *Metrics
@@ -113,45 +115,100 @@ func (s *fontSet) add(data []byte) error {
             return fmt.Errorf("font face %d: %w", i, err)
         }
 
-        name := func(id sfnt.NameID) string {
-            text, _ := f.Name(&buf, id)
-
-            return strings.TrimSpace(text)
-        }
-
-        family, style := name(sfnt.NameIDFamily), name(sfnt.NameIDSubfamily)
-
-        if family == "" {
-            family = name(sfnt.NameIDTypographicFamily)
-        }
-
-        full := name(sfnt.NameIDFull)
-
-        if family == "" {
-            family = full
-        }
-
-        if family == "" || len(family) > 256 || len(full) > 512 || f.UnitsPerEm() == 0 {
-            return fmt.Errorf("invalid font identity or em size")
-        }
-
-        if full == "" {
-            full = family
-        }
-
-        style = strings.ToLower(style)
-        face := &userFace{
-            family: family,
-            full:   full,
-            font:   f,
-            bold:   strings.Contains(style, "bold") || strings.Contains(style, "black"),
-            italic: strings.Contains(style, "italic") || strings.Contains(style, "oblique"),
+        face, err := outlineIdentity(f, &buf)
+        if err != nil {
+            return err
         }
 
         s.faces = append(s.faces, face)
     }
 
     return nil
+}
+
+// outlineIdentity decodes the family and style without retaining the reader
+// outside the returned face. This also supports on-demand catalog entries.
+func outlineIdentity(f *sfnt.Font, buf *sfnt.Buffer) (*userFace, error) {
+    const (
+        maxFamily = 256           // Limit metadata from a selected file, in UTF-8 bytes.
+        maxFull   = 2 * maxFamily // Full names may contain family and style.
+    )
+
+    name := func(id sfnt.NameID) string {
+        text, _ := f.Name(buf, id)
+
+        return strings.TrimSpace(text)
+    }
+
+    family, style := name(sfnt.NameIDFamily), name(sfnt.NameIDSubfamily)
+
+    if family == "" {
+        family = name(sfnt.NameIDTypographicFamily)
+    }
+
+    full := name(sfnt.NameIDFull)
+
+    if family == "" {
+        family = full
+    }
+
+    if family == "" || len(family) > maxFamily || len(style) > maxFamily ||
+        len(full) > maxFull || f.UnitsPerEm() == 0 {
+        return nil, fmt.Errorf("invalid font identity or em size")
+    }
+
+    if full == "" {
+        full = family
+    }
+
+    traits := strings.ToLower(style)
+    face := &userFace{
+        style:      style,
+        family:     family,
+        full:       full,
+        font:       f,
+        fixedPitch: isMonospaced(f, buf),
+        bold:       strings.Contains(traits, "bold") || strings.Contains(traits, "black"),
+        italic:     strings.Contains(traits, "italic") || strings.Contains(traits, "oblique"),
+    }
+
+    return face, nil
+}
+
+// missingGlyph is the OpenType .notdef glyph index.
+const missingGlyph sfnt.GlyphIndex = 0
+
+// isMonospaced also recognizes system fonts such as macOS Courier that do
+// not set isFixedPitch. Compare unhinted advances of contrasting glyphs so
+// rounding at small point sizes cannot make proportional faces look fixed.
+func isMonospaced(face *sfnt.Font, buf *sfnt.Buffer) bool {
+    const sample = "iW.09" // Narrow and wide letters, punctuation and digits.
+
+    if post := face.PostTable(); post != nil && post.IsFixedPitch {
+        return true
+    }
+
+    em := fixed.I(int(face.UnitsPerEm()))
+
+    var width fixed.Int26_6
+
+    for i, letter := range sample {
+        glyph, err := face.GlyphIndex(buf, letter)
+
+        if err != nil || glyph == missingGlyph {
+            return false
+        }
+
+        advance, err := face.GlyphAdvance(buf, glyph, em, font.HintingNone)
+
+        if err != nil || advance <= 0 || i > 0 && advance != width {
+            return false
+        }
+
+        width = advance
+    }
+
+    return true
 }
 
 // match maps the PM default to the first selected family. For named
@@ -224,6 +281,7 @@ func (u *userFace) metrics(f Face) *Metrics {
     fm, _ := u.font.Metrics(nil, fixed.I(em), font.HintingFull)
     m := &Metrics{
         Source:  u.full,
+        Fixed:   u.fixedPitch,
         Ascent:  min(2 * em, max(1, fm.Ascent.Ceil())),
         Descent: min(em, max(1, fm.Descent.Ceil())),
         Bold:    u.bold,
@@ -235,7 +293,6 @@ func (u *userFace) metrics(f Face) *Metrics {
 
     if post := u.font.PostTable(); post != nil {
         units := int(u.font.UnitsPerEm())
-        m.Fixed = post.IsFixedPitch
         m.underline = min(m.Descent, max(1, (-int(post.UnderlinePosition) * em + units / 2) / units))
         m.thickness = min(m.Descent, max(1, (int(post.UnderlineThickness) * em + units / 2) / units))
     }

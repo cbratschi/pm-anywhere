@@ -1,6 +1,7 @@
 package pmfont
 
 import (
+    "bytes"
     _ "embed"
     "encoding/binary"
     "sync"
@@ -33,6 +34,16 @@ type embeddedFace struct {
 var workplace = [...]embeddedFace{
     {normalTTF, sync.OnceValue(func() *sfnt.Font { return parse(normalTTF) })},
     {boldTTF, sync.OnceValue(func() *sfnt.Font { return parse(boldTTF) })},
+}
+
+// WorkplaceSans returns a copy of the bundled font for process-local display
+// registration. Never pass guest or privately selected font files to the host.
+func WorkplaceSans(bold bool) []byte {
+    if bold {
+        return bytes.Clone(boldTTF)
+    }
+
+    return bytes.Clone(normalTTF)
 }
 
 // screen reads only the known EBLC index format 1 and EBDT image format 2

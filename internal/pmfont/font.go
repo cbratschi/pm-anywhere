@@ -24,12 +24,13 @@ type Face struct {
     Name       string
     Em         int
     Mono       bool
-    Vertical   bool // Upright PM baseline rotated a quarter turn counterclockwise.
-    Italic     bool // FATTR_SEL_ITALIC in the selected font.
-    Bold       bool // FATTR_SEL_BOLD or a bold face name.
-    BoxWidth   int  // GpiSetCharBox width. Zero requests a square em.
-    Shear      int  // Horizontal displacement per 1024 vertical pixels, relative to the baseline.
-    Underscore bool // FATTR_SEL_UNDERSCORE in the selected logical font.
+    Vertical   bool      // Upright PM baseline rotated a quarter turn counterclockwise.
+    Italic     bool      // FATTR_SEL_ITALIC in the selected font.
+    Bold       bool      // FATTR_SEL_BOLD or a bold face name.
+    BoxWidth   int       // GpiSetCharBox width. Zero requests a square em.
+    Shear      int       // Horizontal displacement per 1024 vertical pixels, relative to the baseline.
+    Underscore bool      // FATTR_SEL_UNDERSCORE in the selected logical font.
+    selected   *userFace // Exact outline or strike chosen by the standard font dialog.
 }
 
 // Default requests 9 point WarpSans on the logical 96 dpi display.
@@ -136,7 +137,17 @@ func (f Face) Size() int {
         return Default.Em
     }
 
-    return min(48, max(6, f.Em))
+    const (
+        minimumEm  = 6                  // Smallest readable PM character box, in logical pixels.
+        tableEm    = len(tables[0]) - 1 // Logical aliases use the fixed table cache.
+        selectedEm = 192                // Up to 144 points at the virtual 96 DPI display.
+    )
+
+    if f.selected != nil {
+        return min(selectedEm, max(minimumEm, f.Em))
+    }
+
+    return min(tableEm, max(minimumEm, f.Em))
 }
 
 // Width returns the horizontal dimension of the PM character box.
@@ -148,17 +159,32 @@ func (f Face) Width() int {
     return min(48, max(6, f.BoxWidth))
 }
 
-// HorizontalEm retains the historical width adjustment for Go Regular only.
+// HorizontalEm honors explicit square Helv cells in GPI width queries and
+// when drawing their labels. Narrowing small Helvetica status text loses
+// strokes at fractional DPI. Other Go Regular substitutions retain the
+// historical five-sixths width adjustment, rounded to the nearest pixel.
 func (f Face) HorizontalEm() int {
-    if i, _ := f.resolve(); i != proportionalFace {
+    const (
+        substituteWidth = 5
+        originalWidth   = 6
+    )
+
+    if i, _ := f.resolve(); f.selected != nil || i != proportionalFace ||
+        strings.EqualFold(f.Name, "Helv") && f.BoxWidth > 0 && f.BoxWidth == f.Em ||
+        strings.EqualFold(f.Name, "Helvetica") && f.Width() < Default.Size() {
         return f.Width()
     }
 
-    return (5 * f.Width() + 3) / 6
+    return (substituteWidth * f.Width() + originalWidth / 2) / originalWidth
 }
 
 // Metrics returns an immutable, lazily built table shared by both hosts.
+// A selected physical font retains its exact face across PM match lookups.
 func (f Face) Metrics() *Metrics {
+    if f.selected != nil {
+        return f.selected.metrics(f)
+    }
+
     i, warp := f.resolve()
     em := f.Size()
     useStrikes := i >= workplaceRegular && f.Width() == em && (em == 12 || em == 15)
