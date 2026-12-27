@@ -219,7 +219,7 @@ See the [compatibility table](docs/compatibility.md) for specific versions and t
 
 **Use trusted binaries.** The emulator, file readers and toolkit share the host process. The compatibility sandbox provides no hardened OS-level security boundary. Use a disposable VM for unknown software.
 
-**After 1.0.** I’ll start performance work by measuring startup time, input latency and rendering speed. I’d also like to add persistent [extended attributes](docs/runtime.md#virtual-file-metadata) and direct audio. Extended attributes currently last for one session. The virtual mixer has no physical sound output or recording. The browser can still play short alerts such as `WinAlarm`.
+**After 1.0.** I use the [responsiveness benchmark](docs/performance.md) to measure how long it takes to open a program, resize its window and work with an image. I’d also like to add persistent [extended attributes](docs/runtime.md#virtual-file-metadata) and direct audio. Extended attributes currently last for one session. The virtual mixer has no physical sound output or recording. The browser can still play short alerts such as `WinAlarm`.
 
 ## Build from source
 
