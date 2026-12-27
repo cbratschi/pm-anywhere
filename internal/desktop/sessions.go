@@ -51,8 +51,6 @@ func (g *sessionGroup) open(m *pm.Machine, opts Options, owned bool) {
 
     w.updateScale()
 
-    m.Choose, m.ChooseSave = w.choose, w.chooseSave
-
     call("buildWindow")
     w.controls()
     w.refresh()

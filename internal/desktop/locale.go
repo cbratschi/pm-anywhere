@@ -35,7 +35,7 @@ var translations = map[string]map[string]string{
         "Minimize":                        "Minimieren",
         "Maximize":                        "Maximieren",
         "Restore":                         "Wiederherstellen",
-        "Close":                           "Schließen",
+        "Close":                           "Schliessen",
     },
 }
 

@@ -483,6 +483,9 @@ func start(o options) (int, error) {
         return o.audit.exercise(m, o.commands)
     }
 
+    m.StandardDialogs = !o.headless && o.Theme != "native"
+    m.SystemLanguage = o.Language
+
     if err := m.Run(); err != nil {
         return 1, err
     }

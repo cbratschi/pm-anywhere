@@ -2,7 +2,7 @@ package desktop
 
 import "pmanywhere/internal/chrome"
 
-// prepareCaption caches one set of shared caption controls at monitor DPI.
+// prepareCaption caches caption controls and menu arrows at monitor DPI.
 func prepareCaption(theme string, dpi int) {
     size := pixels(18, dpi)
 
@@ -14,7 +14,12 @@ func prepareCaption(theme string, dpi int) {
         return
     }
 
-    for _, kind := range []string{"close", "min", "max", "restore"} {
+    arrowSize := pixels(chrome.MenuCell, dpi)
+
+    call("controlPhoto", "cascade", "0", photo(chrome.MenuArrow(arrowSize, false)))
+    call("controlPhoto", "cascade", "1", photo(chrome.MenuArrow(arrowSize, true)))
+
+    for _, kind := range []string{"close", "min", "max", "restore", chrome.ToolMenu} {
         for state := range 2 {
             call("controlPhoto", kind, num(state), photo(chrome.Control(theme, kind, size, state == 1)))
         }

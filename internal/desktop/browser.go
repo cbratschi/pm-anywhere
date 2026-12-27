@@ -19,6 +19,72 @@ type stripKey struct {
     ink, dpi, width int
 }
 
+// outlineFamily keeps clipping, transformed glyphs and private fonts on the
+// portable painter. On Aqua an ordinary photo has just one pixel per point.
+func (w *window) outlineFamily(key stripKey) string {
+    f := key.font
+
+    if !w.vectorText || f.Italic || f.Vertical || f.Shear != 0 || f.Width() != f.Size() {
+        return ""
+    }
+
+    metrics := f.Metrics()
+
+    if metrics.Width(key.text) > key.width || strings.ContainsAny(key.text, "\r\n\t\x00") {
+        return ""
+    }
+
+    switch metrics.Source {
+        case "Workplace Sans", "Go Mono":
+            return metrics.Source
+
+        case "Go Regular":
+            return "Go"
+
+        default:
+            return ""
+    }
+}
+
+// outlineText passes PM character advances separately from the literal guest
+// string so Core Text rounding cannot accumulate along a line.
+func outlineText(canvas string, x, y int, tag, family string, key stripKey) {
+    metrics := key.font.Metrics()
+    weight := "normal"
+
+    if metrics.Bold {
+        weight = "bold"
+    }
+
+    var advances strings.Builder
+
+    for _, r := range key.text {
+        advances.WriteString(num(metrics.Width(string(r))))
+        advances.WriteByte(' ')
+    }
+
+    call(
+        "browserText",
+        canvas,
+        num(x),
+        num(y + metrics.Ascent),
+        tag,
+        family,
+        num(key.font.HorizontalEm()),
+        weight,
+        fmt.Sprintf("#%06x", key.ink),
+        key.text,
+        advances.String(),
+    )
+}
+
+// textStrip caches a PM raster under the Tk image name for the current frame.
+func (w *window) textStrip(name string, key stripKey) {
+    art := w.painter.Draw(key.font, key.text, key.ink, key.dpi, key.width)
+
+    call("image", "create", "photo", name, "-data", photo(art), "-format", "png")
+}
+
 // paintOutline inverts the underlying fills in paint order. The last
 // intersecting fill determines the stroke color on each selected row.
 func paintOutline(view *pm.BrowserView) {
@@ -109,27 +175,6 @@ func (w *window) renderClient() {
 
             budget -= area
             key := stripKey{r.Font, r.Text, r.RGB(), w.dpi, width}
-            name := "pmText" + num(count)
-
-            if count == len(w.strips) {
-                w.strips = append(w.strips, stripKey{})
-            }
-
-            if w.strips[count] != key {
-                call(
-                    "image",
-                    "create",
-                    "photo",
-                    name,
-                    "-data",
-                    photo(w.painter.Draw(key.font, key.text, key.ink, key.dpi, width)),
-                    "-format",
-                    "png",
-                )
-
-                w.strips[count] = key
-            }
-
             x := r.Left()
             tag := "text"
 
@@ -140,6 +185,24 @@ func (w *window) renderClient() {
                 if treeLink || fileLink {
                     tag = "link"
                 }
+            }
+
+            if family := w.outlineFamily(key); family != "" {
+                outlineText(canvas, x, r.Y, tag, family, key)
+
+                continue
+            }
+
+            name := "pmText" + num(count)
+
+            if count == len(w.strips) {
+                w.strips = append(w.strips, stripKey{})
+            }
+
+            if w.strips[count] != key {
+                w.textStrip(name, key)
+
+                w.strips[count] = key
             }
 
             call("browserIcon", canvas, num(x), num(r.Y), name, tag)
@@ -153,7 +216,16 @@ func (w *window) renderClient() {
     if content != nil {
         fields = content.Fields
 
-        call("armScroll", num(content.ScrollDelay), num(content.Width - content.ScrollWidth))
+        areas := []string{
+            "armScroll", num(content.ScrollDelay),
+            num(content.Width - content.ScrollWidth), "0", num(content.ScrollWidth), num(content.Height),
+        }
+
+        for _, box := range content.ScrollControls {
+            areas = append(areas, num(box.X), num(box.Y), num(box.W), num(box.H))
+        }
+
+        call(areas...)
         call(".paper.view", "delete", "guest")
 
         if layer := content.ControlLayer(w.dpi); layer != nil {
@@ -217,6 +289,14 @@ func (w *window) renderClient() {
         }
     } else {
         call("browserPaint", view.Address)
+        call(
+            "armScroll",
+            num(view.ScrollDelay),
+            num(view.Scroll.X),
+            num(view.Scroll.Y),
+            num(view.Scroll.W),
+            num(view.Scroll.H),
+        )
         call("browserCursor", w.guest.ResizeCursor())
         call("pointerTimer", num(view.HoverWindow), num(view.HoverSerial), num(view.HoverDelay))
 
@@ -267,6 +347,7 @@ func (w *window) renderClient() {
         icons(".paper.view", view.Icons)
         stringsAt(".paper.view", view.Runs)
         paintOutline(view)
+        paintMarks(".paper.view", view.ScrollMarks)
 
         if tip := view.Tip; tip != nil {
             marks := make([]pm.Mark, len(tip.Marks))
@@ -299,12 +380,17 @@ func (w *window) renderClient() {
             strconv.FormatBool(content != nil && content.Dialog),
             strconv.FormatBool(f.Editable),
             strconv.FormatBool(f.ReadOnly),
+            strconv.FormatBool(f.Multiline),
         }
 
         call(append(args, f.Choices...)...)
     }
 
     call("finishFields")
+
+    if content != nil && content.Dialog {
+        call("finishTab", num(content.Focus))
+    }
 
     for i := count; i < len(w.strips); i++ {
         call("image", "delete", "pmText" + num(i))
@@ -326,23 +412,26 @@ func (w *window) enterAddress(path string) error {
     return err
 }
 
-// importDocument makes one user-selected copy and asks the guest to enumerate
-// its root again. Existing entries, history and selection remain guest-owned.
+// importDocument copies the selected file to the virtual drive. File Browser
+// enumerates the root again and keeps its own history and selection. Other
+// programs can select the copy in an open file dialog without confirming it.
 func (w *window) importDocument() error {
     view := w.guest.Browser()
-
-    if view == nil {
-        return nil
-    }
-
     path := call("tk_getOpenFile", "-parent", ".")
 
     if path == "" {
         return nil
     }
 
-    if _, err := program.Import(w.guest.Drive, path); err != nil {
+    name, err := program.Import(w.guest.Drive, path)
+    if err != nil {
         Alert(err.Error())
+
+        return nil
+    }
+
+    if view == nil {
+        w.guest.SelectImportedFile(name)
 
         return nil
     }
@@ -409,10 +498,21 @@ func (w *window) chooseDrive() error {
 
 // paintMarks batches a window's retained GPI primitives into a single Tcl call.
 func paintMarks(canvas string, marks []pm.Mark) {
-    args := make([]string, 0, 2 + 6 * len(marks))
+    const (
+        prefix = 2 // Procedure and canvas path.
+        fields = 8 // Geometry, ink, dotted line, circular fill and triangle vertices.
+    )
+
+    args := make([]string, 0, prefix + fields * len(marks))
     args = append(args, "paintMarks", canvas)
 
     for _, r := range marks {
+        var vertices []string
+
+        for _, point := range r.Triangle() {
+            vertices = append(vertices, num(point.X), num(point.Y))
+        }
+
         args = append(
             args,
             num(r.X),
@@ -421,6 +521,8 @@ func paintMarks(canvas string, marks []pm.Mark) {
             num(r.H),
             fmt.Sprintf("#%06x", r.RGB),
             strconv.FormatBool(r.Dotted),
+            strconv.FormatBool(r.Disk),
+            strings.Join(vertices, " "),
         )
     }
 

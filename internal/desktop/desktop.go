@@ -58,6 +58,7 @@ type window struct {
     Options
     guest        *pm.Machine
     painter      pmfont.Painter
+    vectorText   bool     // Aqua renders outlines at the display's backing scale.
     caption      stripKey // Repaint the Warp 4 title only after text or DPI changes.
     strips       []stripKey
     popups       []popupImage // Retained guest pixels at each visible menu depth.
@@ -77,14 +78,20 @@ type window struct {
     dpi          int            // Device pixels per logical inch on the current monitor.
 }
 
+// dockIconActive keeps per-frame WM_SETICON updates out of the macOS Dock.
+var dockIconActive bool
+
 // initialize starts Tcl/Tk once and loads the embedded host scripts.
 // Normalize CRLF so Tcl continuation lines work with Windows checkouts.
 var initialize = sync.OnceValue(func() error {
     enableDPI()
+    registerDisplayFonts()
 
     if err := initTk(); err != nil {
         return err
     }
+
+    dockIconActive = installDockIcon()
 
     return loadWindowScripts()
 })
@@ -172,6 +179,15 @@ func (w *window) dispatch(event []string) error {
             if w.dialogHost() == nil {
                 activateWindow()
             }
+
+        case "scale":
+            call("beginScale")
+
+            if w.updateScale() {
+                w.controls()
+            }
+
+            call("finishScale")
 
         case "density":
             if w.dialogHost() == nil {
@@ -281,6 +297,13 @@ func (w *window) dispatch(event []string) error {
         case "popupKey":
             return w.guest.PopupKey(number(event[1]))
 
+        case "dialogTab":
+            if err := w.guest.TabDialog(number(event[1]), number(event[2]) != 0); err != nil {
+                return err
+            }
+
+            call("set", "::tabMove", "1")
+
         case "key":
             return w.guest.Key(rune(number(event[1])), number(event[2]), number(event[3]))
 
@@ -309,6 +332,9 @@ func (w *window) dispatch(event []string) error {
 
         case "import":
             return w.importDocument()
+
+        case "toolPress":
+            w.guest.PressTool(number(event[1]), number(event[2]), number(event[3]))
 
         case "toolClick":
             return w.guest.ClickTool(number(event[1]), number(event[2]), number(event[3]))
@@ -344,15 +370,18 @@ func (w *window) updateIcon() {
         root = owner
     }
 
-    id := root.IconID()
+    id := root.FrameIconID()
     im := w.guest.Image.Icon(id)
 
     if im != nil {
         call("appIcon", "configure", "-data", photo(im), "-format", "png")
-        call("wm", "iconphoto", ".", "appIcon")
+
+        if !dockIconActive {
+            call("wm", "iconphoto", ".", "appIcon")
+        }
     }
 
-    w.iconID = w.guest.IconID()
+    w.iconID = w.guest.FrameIconID()
 
     if w.iconID != id {
         im = w.guest.Image.Icon(w.iconID)
@@ -378,9 +407,17 @@ func (w *window) controls() {
     w.menuIDs = w.menuIDs[:0]
     w.menuLabels = make(map[int]string)
     w.popups = nil
+    w.vectorText = call("set", "::pmOutlines") == "1"
     w.buttons = slices.Clone(w.guest.Buttons)
 
     w.guest.SystemLanguage = w.Language
+    w.guest.StandardDialogs = w.Theme != "native"
+
+    if w.guest.StandardDialogs {
+        w.guest.Choose, w.guest.ChooseSave = nil, nil
+    } else {
+        w.guest.Choose, w.guest.ChooseSave = w.choose, w.chooseSave
+    }
 
     w.guest.SetControlTheme(w.Theme)
 
@@ -418,13 +455,17 @@ func (w *window) controls() {
             "topMenu",
             num(i),
             label(menu.Label),
-            strconv.FormatBool(menu.Label == "~Help"),
+            strconv.FormatBool(menu.RightAligned()),
         )
 
         w.fillMenu(name, menu.Children, label)
     }
 
     w.toolbar()
+
+    if w.guest.StandardDialogs && !w.guest.InBrowser() {
+        call("hostImport", w.label("Import…"))
+    }
 
     if content != nil {
         w.dialogSize = image.Pt(content.Width, content.Height)
@@ -457,6 +498,8 @@ func (w *window) controls() {
 // toolbar lays out the original PM buttons and reserves enough frame
 // width for the last one, including controls created after startup.
 func (w *window) toolbar() {
+    const labelRGB = 0x000000 // Black text on an owner-drawn toolbar button.
+
     height := w.guest.ToolbarHeight()
     view := w.guest.Browser()
     extent := 0
@@ -475,9 +518,18 @@ func (w *window) toolbar() {
         }
 
         art := buttonImage(data, w.dpi)
+        muted := ""
+
+        if data != nil && w.Theme != "native" && call("tk", "windowingsystem") == "aqua" {
+            muted = buttonImage(disabledIcon(data), w.dpi)
+        }
 
         if button.Label != "" && button.OwnerDraw {
-            art = photo(w.painter.Draw(pmfont.Default, button.Label, 0, w.dpi, button.W))
+            if w.vectorText && w.Theme != "native" && pmfont.Default.Metrics().Source == "Workplace Sans" {
+                art = ""
+            } else {
+                art = photo(w.painter.Draw(pmfont.Default, button.Label, labelRGB, w.dpi, button.W))
+            }
         }
 
         call(
@@ -489,6 +541,7 @@ func (w *window) toolbar() {
             num(button.W),
             num(button.H),
             art,
+            muted,
             button.Label,
             strconv.FormatBool(button.OwnerDraw),
             strconv.FormatBool(button.Face != nil),
@@ -805,7 +858,7 @@ func (w *window) paintFrame() {
         w.fixed != m.FixedDialog() ||
         w.screen != m.FullScreen() {
         w.controls()
-    } else if w.iconID != m.IconID() {
+    } else if w.iconID != m.FrameIconID() {
         w.updateIcon()
     }
 
@@ -833,12 +886,20 @@ func (w *window) paintFrame() {
     title := m.Title()
 
     if w.Theme == "warp4" {
-        key := stripKey{font: pmfont.Caption, text: title, ink: 0xffffff, dpi: w.dpi}
+        const (
+            captionInk = 0xffffff // White Warp 4 title text.
+            titleLimit = 4096     // Clip excessively long titles in logical PM pixels.
+        )
+
+        key := stripKey{pmfont.Caption, title, captionInk, w.dpi, titleLimit}
 
         if w.caption != key {
-            art := w.painter.Draw(key.font, title, key.ink, key.dpi, 4096)
-
-            call("image", "create", "photo", "warpCaption", "-data", photo(art), "-format", "png")
+            if w.outlineFamily(key) != "" {
+                call("set", "::outlineTitle", "1")
+            } else {
+                call("set", "::outlineTitle", "0")
+                w.textStrip("warpCaption", key)
+            }
 
             w.caption = key
 

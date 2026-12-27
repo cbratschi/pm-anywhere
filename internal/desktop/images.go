@@ -4,7 +4,9 @@ import (
     "bytes"
     "encoding/base64"
     "image"
+    "image/color"
     "image/png"
+    "math"
 
     "golang.org/x/image/draw"
 
@@ -123,6 +125,32 @@ func photo(im image.Image) string {
     }
 
     return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// disabledIcon uses the web toolbar's grayscale and reduced opacity for
+// unavailable commands. Keep the original resource and its mask intact.
+func disabledIcon(src image.Image) image.Image {
+    const (
+        opacity = 45 // Percent of the original alpha.
+        whole   = 100
+    )
+
+    bounds := src.Bounds()
+    dst := image.NewNRGBA(bounds)
+
+    for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+        for x := bounds.Min.X; x < bounds.Max.X; x++ {
+            pixel := color.NRGBAModel.Convert(src.At(x, y)).(color.NRGBA)
+            alpha := uint8(int(pixel.A) * opacity / whole)
+
+            pixel.A = math.MaxUint8
+            gray := color.GrayModel.Convert(pixel).(color.Gray).Y
+
+            dst.SetNRGBA(x, y, color.NRGBA{R: gray, G: gray, B: gray, A: alpha})
+        }
+    }
+
+    return dst
 }
 
 // buttonImage scales the same decoded resource used in the browser.
