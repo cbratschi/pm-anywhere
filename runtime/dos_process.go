@@ -1,5 +1,260 @@
 package pm
 
+import "time"
+
 // mainThreadID is the runtime's internal ID for the initial thread.
 // OS/2-visible TIDs are stored separately in guest information blocks.
 const mainThreadID = 0
+
+// currentTIB returns the active worker's information block or the main TIB.
+func (m *Machine) currentTIB() int {
+    if m.workerID != mainThreadID {
+        return m.workerTIB
+    }
+
+    return tib
+}
+
+// dosGetInfoBlocks writes the current thread and process block addresses to guest
+// memory.
+func (m *Machine) dosGetInfoBlocks(p params) int {
+    m.words(p[0], m.currentTIB())
+    m.words(p[1], pib)
+
+    return rcOK
+}
+
+// dosSetPriority updates the guest TIB2 priority without changing the host scheduler.
+func (m *Machine) dosSetPriority(p params) int {
+    const (
+        threadScope    = 2                       // PRTYS_THREAD
+        callingThread  = 0                       // The virtual scheduler supports only the caller.
+        relative       = 0                       // PRTYC_NOCHANGE
+        maxClass       = 4                       // PRTYC_FOREGROUNDSERVER
+        maxDelta       = 31                      // Maximum absolute OS/2 priority adjustment.
+        priorityOffset = tib2Offset + dwordBytes // tib2_ulpri follows the thread ID.
+    )
+
+    if p[0] != threadScope || p[3] != callingThread || p[1] > maxClass {
+        return rcInvalidParameter
+    }
+
+    addr := m.currentTIB() + priorityOffset
+    class, delta := p[1], int(int32(p[2]))
+
+    if delta < -maxDelta || delta > maxDelta {
+        return rcInvalidParameter
+    }
+
+    if class == relative {
+        old := m.word(addr)
+        class = old >> byteBits
+        delta += int(int8(old))
+    }
+
+    m.words(addr, class << byteBits | (min(maxDelta, max(-maxDelta, delta)) & byteMask))
+
+    return rcOK
+}
+
+// dosAcknowledgeSignalException clears the pending bit for an accepted guest signal.
+func (m *Machine) dosAcknowledgeSignalException(p params) int {
+    const (
+        interrupt   = 1 // XCPT_SIGNAL_INTR
+        killProcess = 3 // XCPT_SIGNAL_KILLPROC
+        breakSignal = 4 // XCPT_SIGNAL_BREAK
+    )
+
+    signal := p[0]
+
+    if signal != interrupt && signal != killProcess && signal != breakSignal {
+        return rcInvalidSignal
+    }
+
+    m.process.pendingSignals &^= 1 << signal
+
+    return rcOK
+}
+
+// dosSetExceptionHandler pushes a handler record onto the active TIB chain.
+func (m *Machine) dosSetExceptionHandler(p params) int {
+    head := m.currentTIB()
+
+    m.words(p[0], m.word(head))
+    m.words(head, p[0])
+
+    return rcOK
+}
+
+// dosUnsetExceptionHandler removes the top exception record, rejecting an
+// out-of-order removal.
+func (m *Machine) dosUnsetExceptionHandler(p params) int {
+    head := m.currentTIB()
+
+    if m.word(head) != p[0] {
+        return rcInvalidParameter
+    }
+
+    m.words(head, m.word(p[0]))
+
+    return rcOK
+}
+
+// dosRaiseException delivers a guest software exception to registered handlers.
+func (m *Machine) dosRaiseException(p params) int {
+    return m.handleException(p, false)
+}
+
+// dosUnwindException unwinds registered guest handlers through the target record.
+func (m *Machine) dosUnwindException(p params) int {
+    return m.handleException(p, true)
+}
+
+// dosExitList reports that termination callbacks are unavailable after the virtual
+// process is released.
+func (m *Machine) dosExitList(_ params) int {
+    return rcInvalidFunction
+}
+
+// dosExit terminates the current worker or exits the guest with the supplied code.
+func (m *Machine) dosExit(p params) int {
+    const exitThread = 0 // EXIT_THREAD
+
+    if p[0] == exitThread && m.workerID != mainThreadID {
+        panic(workerExit{})
+    }
+
+    m.ExitCode = p[1]
+
+    panic(exited{})
+}
+
+// dosSleep yields a worker or polls the terminal without blocking the host event
+// loop.
+func (m *Machine) dosSleep(p params) int {
+    const (
+        yieldOnly  = 0 // DosSleep(0) yields to runnable peers.
+        shortDelay = 1 // One millisecond, eligible for a bounded cooperative yield.
+    )
+
+    if m.workerID != mainThreadID && m.atThreadRoot() {
+        if p[0] != yieldOnly && m.parent == nil && len(m.Tools) == 0 && m.term == nil {
+            //loaders can yield repeatedly while waiting for their peers
+            //give the other threads a turn before reporting an idle window
+            if p[0] == shortDelay && m.shortYields > 0 {
+                m.shortYields--
+
+                return wait
+            }
+
+            m.waitUntil = time.Now().Add(time.Duration(uint32(p[0])) * time.Millisecond)
+
+            return wait
+        }
+
+        if len(m.workers) > 0 {
+            return wait
+        }
+    }
+
+    if m.workerID == mainThreadID &&
+        m.workerTIB == nullPointer &&
+        len(m.blocked) > 0 &&
+        p[0] != yieldOnly {
+        //a callback can wait for a drawing thread to acknowledge a pause
+        if m.resumeSleepers(time.Now(), time.Duration(uint32(p[0])) * time.Millisecond) {
+            m.runWorker()
+        }
+    }
+
+    if m.term != nil {
+        if m.term.polls <= 0 {
+            return wait
+        }
+
+        m.term.polls--
+    }
+
+    return rcOK
+}
+
+// dosSuspendThread pauses the selected guest thread.
+func (m *Machine) dosSuspendThread(p params) int {
+    return m.suspendWorker(p[0])
+}
+
+// dosVerifyPidTid checks a guest process and thread identifier pair.
+func (m *Machine) dosVerifyPidTid(p params) int {
+    return m.verifyThread(p[0], p[1])
+}
+
+// dosSetSignalExceptionFocus returns the requested process-local signal focus.
+func (m *Machine) dosSetSignalExceptionFocus(p params) int {
+    m.words(p[1], p[0])
+
+    return rcOK
+}
+
+// dosKillProcess terminates a child or the current process within the guest tree.
+func (m *Machine) dosKillProcess(p params) int {
+    return m.killProcess(p[0], p[1])
+}
+
+// dosWaitThread waits cooperatively for a guest thread to finish.
+func (m *Machine) dosWaitThread(p params) int {
+    return m.waitThread(p[0], p[1])
+}
+
+// dosKillThread terminates the selected guest worker.
+func (m *Machine) dosKillThread(p params) int {
+    return m.killWorker(p[0])
+}
+
+// dosResumeThread returns a suspended worker to the runnable queue.
+func (m *Machine) dosResumeThread(p params) int {
+    return m.resumeWorker(p[0])
+}
+
+// dosCreateThread schedules a new guest worker with its own stack.
+func (m *Machine) dosCreateThread(p params) int {
+    return m.enqueueWorker(p)
+}
+
+// dosSelectSession accepts only the detached guest debugger session.
+func (m *Machine) dosSelectSession(p params) int {
+    if m.term == nil || !m.term.debugSession || p[0] != terminalPID {
+        return rcAccessDenied
+    }
+
+    return rcOK
+}
+
+// dosDebug services the virtual debugger lifecycle request.
+func (m *Machine) dosDebug(p params) int {
+    return m.debugDetached(p[0])
+}
+
+// dosStartSession starts a child from explicitly available virtual session data.
+func (m *Machine) dosStartSession(p params) int {
+    return m.startSession(p)
+}
+
+// dosExecPgm invokes an available guest tool inside its own process.
+func (m *Machine) dosExecPgm(p params) int {
+    return m.execGuest(p)
+}
+
+// dosWaitChild collects completion status from an eligible child.
+func (m *Machine) dosWaitChild(p params) int {
+    return m.waitChild(p)
+}
+
+// dosEnterCritSec acknowledges entry under the serialized virtual scheduler.
+func (m *Machine) dosEnterCritSec(_ params) int {
+    return rcOK
+}
+
+// dosExitCritSec acknowledges exit under the serialized virtual scheduler.
+func (m *Machine) dosExitCritSec(_ params) int {
+    return rcOK
+}
