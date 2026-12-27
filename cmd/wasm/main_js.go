@@ -310,9 +310,21 @@ func action(_ js.Value, args []js.Value) (result any) {
 
         case "chrome":
             theme, size := args[1].String(), max(12, min(120, args[2].Int()))
-            art := map[string]any{}
 
-            for _, kind := range []string{"min", "max", "restore", "close"} {
+            const ecsCaption = 24 // eComStation caption buttons are larger than the PM menu cell.
+
+            arrowSize := size
+
+            if theme == "ecs" {
+                arrowSize = (size * chrome.MenuCell + ecsCaption / 2) / ecsCaption
+            }
+
+            art := map[string]any{
+                "cascade":     pixels(chrome.MenuArrow(arrowSize, false)),
+                "conditional": pixels(chrome.MenuArrow(arrowSize, true)),
+            }
+
+            for _, kind := range []string{"min", "max", "restore", "close", chrome.ToolMenu} {
                 art[kind] = []any{
                     pixels(chrome.Control(theme, kind, size, false)),
                     pixels(chrome.Control(theme, kind, size, true)),
@@ -389,6 +401,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
             guest.AsyncFiles = true
+            guest.StandardDialogs = true
 
             if strings.EqualFold(args[1].String(), program.PMViewInstaller) {
                 if err := program.PMViewFiles(guest.Drive, archive); err != nil {
@@ -558,6 +571,11 @@ func action(_ js.Value, args []js.Value) (result any) {
                 return map[string]any{"warning": err.Error()}
             }
 
+        case "toolPress":
+            if !guest.PressTool(args[1].Int(), args[2].Int(), args[3].Int()) {
+                return map[string]any{"unchanged": true}
+            }
+
         case "toolClick":
             err = guest.ClickTool(args[1].Int(), args[2].Int(), args[3].Int())
 
@@ -638,6 +656,9 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "popupKey":
             err = guest.PopupKey(args[1].Int())
 
+        case "dialogTab":
+            err = guest.TabDialog(args[1].Int(), args[2].Bool())
+
         case "key":
             err = guest.Key(rune(args[1].Int()), args[2].Int(), args[3].Int())
 
@@ -702,7 +723,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                 return e.Error()
             }
 
-            return map[string]any{"path": path}
+            return map[string]any{"path": path, "selected": guest.SelectImportedFile(path)}
 
         case "quit":
             if guest.Busy() {

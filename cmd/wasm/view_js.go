@@ -71,12 +71,13 @@ func menus(items []pm.Menu) []any {
     for _, item := range items {
         enabled, checked := guest.MenuState(item.ID)
         out = append(out, map[string]any{
-            "id":        item.ID,
-            "label":     item.Label,
-            "enabled":   enabled,
-            "checked":   checked,
-            "children":  menus(item.Children),
-            "defaultID": item.DefaultID,
+            "id":           item.ID,
+            "label":        item.Label,
+            "enabled":      enabled,
+            "checked":      checked,
+            "children":     menus(item.Children),
+            "defaultID":    item.DefaultID,
+            "rightAligned": item.RightAligned(),
         })
     }
 
@@ -88,7 +89,19 @@ func marks(src []pm.Mark) []any {
     out := make([]any, 0, len(src))
 
     for _, r := range src {
-        out = append(out, []any{r.X, r.Y, r.W, r.H, r.RGB, r.Dotted})
+        row := []any{r.X, r.Y, r.W, r.H, r.RGB, r.Dotted, r.Disk}
+
+        if triangle := r.Triangle(); triangle != nil {
+            var vertices []any
+
+            for _, point := range triangle {
+                vertices = append(vertices, []any{point.X, point.Y})
+            }
+
+            row = append(row, vertices)
+        }
+
+        out = append(out, row)
     }
 
     return out
@@ -179,6 +192,7 @@ func fields(src []pm.FieldView) []any {
         data := box(f.ControlBox)
         data["handle"], data["limit"], data["selected"] = f.Handle, f.Limit, f.Selected
         data["readOnly"] = f.ReadOnly
+        data["multiline"] = f.Multiline
 
         if f.Choices != nil {
             choices := make([]any, len(f.Choices))
@@ -205,6 +219,7 @@ func (batch *paintBatch) client(c *pm.ClientView) map[string]any {
         "width":        c.Width,
         "height":       c.Height,
         "dialog":       c.Dialog,
+        "focus":        c.Focus,
         "scrollable":   guest.ScrollableDialog(),
         "scrollWidth":  c.ScrollWidth,
         "scrollDelay":  c.ScrollDelay,
@@ -214,6 +229,16 @@ func (batch *paintBatch) client(c *pm.ClientView) map[string]any {
         "statusHeight": c.StatusHeight,
         "statusMarks":  marks(c.StatusMarks),
         "statusText":   batch.textRuns(c.StatusText),
+    }
+
+    if len(c.ScrollControls) > 0 {
+        areas := make([]any, len(c.ScrollControls))
+
+        for i, control := range c.ScrollControls {
+            areas[i] = box(control)
+        }
+
+        data["scrollControls"] = areas
     }
 
     if guest.TracksImagePointer() {
@@ -304,8 +329,8 @@ func view(first bool) map[string]any {
         "calls":         guest.Calls,
     }
 
-    if first || paintedIcon != guest.IconID() {
-        paintedIcon = guest.IconID()
+    if first || paintedIcon != guest.FrameIconID() {
+        paintedIcon = guest.FrameIconID()
         result["icon"] = nil
 
         if icon := guest.Image.Icon(paintedIcon); icon != nil {
@@ -354,6 +379,9 @@ func view(first bool) map[string]any {
             "tree":        view.TreeWidth,
             "cursor":      guest.ResizeCursor(),
             "treeTop":     view.TreeTop,
+            "scroll":      box(view.Scroll),
+            "scrollDelay": view.ScrollDelay,
+            "scrollMarks": marks(view.ScrollMarks),
 
             "marks":       marks(view.Marks),
             "outline":     marks(view.Outline),
