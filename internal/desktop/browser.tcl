@@ -1,10 +1,14 @@
 # PMApp supplies a toolbar, a status bar and an owner-drawn browser pane.
 # Keep the address in its own entry so paths containing spaces remain literal.
-proc browserTools {drives add x y w h right labelX labelW} {
-    if {"browserFont" ni [font names]} {
-        font create browserFont -family Arial
-    }
 
+# Import copies a host-selected document into the private drive. It does
+# not issue an application command or dismiss a pending PM file dialog.
+proc hostImport {caption} {
+    $::hostMenu insert $::hostOffset separator
+    $::hostMenu insert $::hostOffset command -label $caption -command {post import}
+}
+
+proc browserTools {drives add x y w h right labelX labelW} {
     # A preceding PM dialog can leave the font or status bar in this interpreter.
     if {![winfo exists .fileStatus]} {
         canvas .fileStatus -background $::face -height [px 20] -highlightthickness 0
@@ -20,13 +24,6 @@ proc browserTools {drives add x y w h right labelX labelW} {
 
             bind .pmPopup <$key> "post popupKey $vk; break"
         }
-
-        bind . <ButtonPress-1> {
-            if {[winfo exists .pmPopup] && [winfo ismapped .pmPopup] &&
-                ![string match .pmParent* "%W"] && "%W" ni {.pmPopup .tools.gpi .paper.view}} {
-                post dismissPopup
-            }
-        }
     }
     # Layout changes can add PM buttons without recreating the frame.
     if {[winfo exists .tools.address]} {
@@ -34,7 +31,7 @@ proc browserTools {drives add x y w h right labelX labelW} {
         set ::dropRegion [list [px [expr {$x+$w}]] [px $y] [px $right] [px [expr {$y+$h}]]]
         return
     }
-    font configure browserFont -size -[px 12]
+    font configure browserFont -size -[px $::pmFontEm]
     .paper.view configure -background $::face
     enableResizeZone .fileStatus
     .fileStatus configure -height [px 20]
@@ -44,9 +41,9 @@ proc browserTools {drives add x y w h right labelX labelW} {
     pack forget .fileStatus
     pack .fileStatus -side bottom -fill x
     # Host-only actions belong to the system menu. Leave the app toolbar intact.
-    .system insert 4 command -label $drives -command {post drives}
-    .system insert 5 command -label $add -command {post import}
-    .system insert 6 separator
+    $::hostMenu insert $::hostOffset separator
+    $::hostMenu insert $::hostOffset command -label $add -command {post import}
+    $::hostMenu insert $::hostOffset command -label $drives -command {post drives}
     # Only WC_ENTRYFIELD is editable. Its parent paints the frame and arrow.
     entry .tools.address -font browserFont -relief flat -highlightthickness 0 -borderwidth 0 -background white
     set ::dropRegion [list [px [expr {$x+$w}]] [px $y] [px $right] [px [expr {$y+$h}]]]
@@ -83,9 +80,6 @@ proc browserTools {drives add x y w h right labelX labelW} {
     bind . <F5> {post command 105; break}
     bind . <Prior> {post scroll up page; break}
     bind . <Next> {post scroll down page; break}
-    bind .paper.view <MouseWheel> {post scroll [expr {%D<0 ? "down" : "up"}] line}
-    bind .paper.view <Button-4> {post scroll up line}
-    bind .paper.view <Button-5> {post scroll down line}
     bindClientMotion
     bind .fileStatus <Button-3> {
         post context [expr {int(%x/$::scale)}] [expr {int((%Y-[winfo rooty .paper.view])/$::scale)}]
@@ -101,6 +95,7 @@ proc browserTools {drives add x y w h right labelX labelW} {
     }
     bind .paper.view <ButtonRelease-1> {
         if {[browserDrag %X %Y 1]} {break}
+        if {[activateEditor %x %y]} {break}
         focus .paper.view
         set flags [expr {(%s & 1 ? 8 : 0) | (%s & 4 ? 16 : 0) | (%s & 0x20008 ? 32 : 0)}]
         post click [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}] $flags
@@ -132,12 +127,64 @@ proc bindClientMotion {} {
     }
 }
 
+# Tk 9 sends high-resolution trackpad motion separately from mouse wheels.
+# Entry fields sit above the client. Route vertical gestures there as well,
+# leaving list boxes to scroll their own rows with Tk's standard bindings.
+proc bindClientWheel {widget} {
+    bind $widget <MouseWheel> {clientWheel %D; break}
+    if {[llength [info commands ::tk::PreciseScrollDeltas]]} {
+        bind $widget <TouchpadScroll> {clientTouchpad %D; break}
+    }
+    if {[tk windowingsystem] eq "x11"} {
+        bind $widget <Button-4> {clientWheel 1; break}
+        bind $widget <Button-5> {clientWheel -1; break}
+    }
+}
+
+# Coalesce a queued direction while the guest is still painting. A physical
+# wheel detent is one PM line whether the host sends 1 or 120 units.
+proc clientWheel {delta} {
+    if {!$delta} {return}
+    set direction [expr {$delta < 0 ? "down" : "up"}]
+    set action [list scroll $direction line]
+    if {[lindex $::pending end] ne $action} {post {*}$action}
+}
+
+# Convert precise device motion to PM line commands. Count an initial flick
+# immediately, then accumulate short deltas over roughly one text line.
+proc clientTouchpad {packed} {
+    lassign [tk::PreciseScrollDeltas $packed] dx dy
+    set delta $dy
+    if {[info exists ::scrollBox]} {
+        foreach {left top width height} $::scrollBox {
+            if {$width > $height && abs($dx) > abs($dy)} {set delta $dx}
+        }
+    }
+    if {!$delta} {return}
+    set now [clock milliseconds]
+    # A pause of 160 ms separates flicks while keeping successive touchpad
+    # updates together. Each further line spans 14 logical PM pixels.
+    set gestureGap 160
+    set line [px 14]
+    if {![info exists ::wheelLast] || $now-$::wheelLast > $gestureGap ||
+        ($delta > 0) != ($::wheelDelta > 0)} {
+        set ::wheelDistance 0
+        clientWheel $delta
+    } else {
+        incr ::wheelDistance [expr {abs($delta)}]
+        if {$::wheelDistance >= $line} {
+            set ::wheelDistance [expr {$::wheelDistance % $line}]
+            clientWheel $delta
+        }
+    }
+    set ::wheelLast $now
+    set ::wheelDelta $delta
+}
+
 # Keep at most one timer per captured arrow or shaft. The runtime decides
 # when to pause a repeat, including when the slider reaches the pointer.
-proc armScroll {delay {left {}}} {
-    if {$left ne ""} {
-        set ::frameScrollLeft $left
-    }
+proc armScroll {delay args} {
+    if {[llength $args]} {set ::scrollBox $args}
     if {$delay > 0 && [info exists ::dragOrigin] && $::dragging} {
         if {![info exists ::scrollTask]} {
             set ::scrollTask [after $delay {unset ::scrollTask; post repeatScroll}]
@@ -146,6 +193,16 @@ proc armScroll {delay {left {}}} {
         after cancel $::scrollTask
         unset ::scrollTask
     }
+}
+
+# The file pane can have a horizontal or a vertical PM child. It need
+# not reach either edge of the surrounding frame.
+proc overScroll {x y} {
+    if {![info exists ::scrollBox]} {return 0}
+    foreach {left top width height} $::scrollBox {
+        if {$x >= $left && $x < $left+$width && $y >= $top && $y < $top+$height} {return 1}
+    }
+    return 0
 }
 
 # A menu or a focus change can take the release away from the client.
@@ -178,8 +235,7 @@ proc browserPress {x y state} {
     lassign $::dragOrigin sx sy
     set ::dragLast [list $sx $sy]
 
-    if {[info exists ::frameScrollWidth] && $::frameScrollWidth > 0 &&
-        [info exists ::frameScrollLeft] && $sx >= $::frameScrollLeft && $sy >= 0} {
+    if {[overScroll $sx $sy]} {
         set ::dragging 1
         post beginDrag {*}$::dragOrigin
     }
@@ -240,18 +296,32 @@ proc browserPaint {path} {
 
 # One vector transfer per canvas. PM colours and extents are already resolved.
 proc paintMarks {c args} {
-    foreach {x y w h ink dots} $args {
+    # Scale a single PM pel once per batch to avoid alternating rule weights.
+    set hairline 1
+    set stroke [px $hairline]
+    foreach {x y w h ink dots disk triangle} $args {
         set x1 [px $x]
         set y1 [px $y]
         set x2 [px [expr {$x+$w}]]
         set y2 [px [expr {$y+$h}]]
-        if {$dots} {
-            # Tk dash lengths are physical pixels. Round each PM dot on
-            # the same logical grid as its expansion box at fractional DPI.
+        # Thin PM rules are strokes. Their weight must not depend on
+        # whether the start coordinate is odd at 150 percent.
+        if {$w == $hairline} {set x2 [expr {$x1+$stroke}]}
+        if {$h == $hairline} {set y2 [expr {$y1+$stroke}]}
+        if {$triangle ne ""} {
+            set vertices [lmap n $triangle {px $n}]
+            $c create polygon {*}$vertices -fill $ink -outline {} -tags {guest arrow}
+        } elseif {$disk} {
+            $c create oval $x1 $y1 $x2 $y2 -fill $ink -outline {} -tags {guest disk}
+        } elseif {$dots} {
+            # Position dots on the PM grid and keep a constant device weight.
             for {set i 0} {$i < max($w,$h)} {incr i 2} {
                 set dx [expr {$x+($w>1 ? $i : 0)}]
                 set dy [expr {$y+($h>1 ? $i : 0)}]
-                $c create rectangle [px $dx] [px $dy] [px [expr {$dx+1}]] [px [expr {$dy+1}]] -fill $ink -outline {} -tags guest
+                set left [px $dx]
+                set top [px $dy]
+                $c create rectangle $left $top [expr {$left+$stroke}] [expr {$top+$stroke}] \
+                    -fill $ink -outline {} -tags guest
             }
         } else {
             $c create rectangle $x1 $y1 $x2 $y2 -fill $ink -outline {} -tags guest
@@ -367,7 +437,10 @@ proc placePopup {count handle serial delay} {
         set ::popupSerial $serial
         if {$serial} {set ::popupTimer [after $delay [list post popupTimeout $handle $serial]]}
     }
-    if {$opening} {focus .pmPopup}
+    if {$opening} {
+        watchDropDown .
+        focus .pmPopup
+    }
 }
 
 proc hidePopup {} {
@@ -394,6 +467,7 @@ proc beginContext {handle} {
     if {[info exists ::contextHandle] && $::contextHandle == $handle} {return 0}
     set ::contextHandle $handle
     destroy .pmContext
+    array unset ::menuDefault .pmContext*
     array unset ::itemState
     menu .pmContext -tearoff 0
     return 1
@@ -417,13 +491,230 @@ proc showContext {x y handle} {
     }
 }
 
+# Keep the PM combo chrome on the canvas. The active editor covers only
+# its text, and the list stays in the PM frame even on Aqua.
+proc comboStyle {field} {
+    if {$::native} {
+        $field configure -style TCombobox
+        bindtags $field [list $field TCombobox . all]
+        foreach key {Down F4} {bind $field <$key> {}}
+        return
+    }
+
+    if {"PM.field" ni [ttk::style element names]} {
+        ttk::style element create PM.field from default field
+        ttk::style layout PM.TCombobox {
+            PM.field -sticky nswe -children {Combobox.textarea -sticky nswe}
+        }
+    }
+    ttk::style configure PM.TCombobox -fieldbackground white -foreground black \
+        -borderwidth 0 -selectbackground $::blue -selectforeground white
+    $field configure -style PM.TCombobox
+    bindtags $field [list $field TEntry . all]
+    foreach key {Down F4} {bind $field <$key> {openChoices %W; break}}
+}
+
+# Intercept presses before widget and class bindings. An Aqua grab can
+# leave a sibling entry or canvas handling the release of an outside click.
+proc watchDropDown {widget} {
+    set tags [bindtags $widget]
+    if {"PmDropDown" ni $tags} {bindtags $widget [linsert $tags 0 PmDropDown]}
+    foreach child [winfo children $widget] {
+        if {[winfo toplevel $child] eq "." && [winfo ismapped $child] &&
+            ![string match .pmChoices* $child] && ![string match .pmParent* $child] &&
+            $child ne ".pmPopup"} {
+            watchDropDown $child
+        }
+    }
+}
+
+# Suppress both halves of the dismissing click. A new press also clears
+# stale state if the previous release went to a different application.
+proc dismissDropDown {} {
+    if {[info exists ::choiceField]} {
+        closeChoices
+        return 1
+    }
+    if {[info exists ::popupHandle] && [winfo ismapped .pmPopup] && !$::pmMenu::count} {
+        post dismissPopup
+        return 1
+    }
+    return 0
+}
+
+bind PmDropDown <ButtonPress> {
+    unset -nocomplain ::dismissPress
+    if {[dismissDropDown]} {
+        set ::dismissPress [list %W %b]
+        break
+    }
+}
+bind PmDropDown <ButtonRelease> {
+    if {[info exists ::dismissPress] && $::dismissPress eq [list %W %b]} {
+        unset ::dismissPress
+        break
+    }
+}
+
+# Outside clicks, Escape and theme changes discard an unconfirmed row.
+proc closeChoices {{commit 0}} {
+    if {![info exists ::choiceField]} {return}
+    set field $::choiceField
+    unset ::choiceField
+    set row [.pmChoices.rows curselection]
+    destroy .pmChoices
+    if {![winfo exists $field]} {return}
+
+    if {$commit && $row ne ""} {
+        $field current $row
+        event generate $field <<ComboboxSelected>>
+    } elseif {[winfo ismapped $field]} {
+        focus $field
+    } else {
+        focus .paper.view
+    }
+}
+
+# The guest owns the item order and selection. A list can open above its
+# field near the bottom of the client, including after a PM scale change.
+proc openChoices {field} {
+    closeChoices
+    set items [$field cget -values]
+    if {![llength $items]} {return}
+    lassign [dict get $::fieldRects $field] left top width height
+    set left [expr {$left+[winfo x .paper.view]+[winfo x .paper]}]
+    set top [expr {$top+[winfo y .paper.view]+[winfo y .paper]}]
+    set rowHeight [expr {[font metrics browserFont -linespace]+1}]
+    set below [expr {[winfo height .]-$top-$height}]
+    # A ten-row popup keeps long font lists scrollable within the owner.
+    # Reserve two screen pixels per edge for the inset list border.
+    set maxRows 10
+    set edge 2
+    set rows [expr {max(1,min($maxRows,[llength $items],(max($below,$top)-2*$edge)/$rowHeight))}]
+    set ::choiceField $field
+    frame .pmChoices -background black -borderwidth 1 -relief flat
+    set list .pmChoices.rows
+    listbox $list -font browserFont -exportselection 0 -highlightthickness 0 \
+        -borderwidth 0 -height $rows -background white -foreground black \
+        -selectbackground $::blue -selectforeground white -selectborderwidth 0 -activestyle none
+    $list insert end {*}$items
+    if {$rows < [llength $items]} {
+        pmListScroll .pmChoices.bar $list
+        pack .pmChoices.bar -side right -fill y
+    }
+    pack $list -fill both -expand 1
+    set h [expr {[winfo reqheight $list]+$edge}]
+    set y [expr {$h <= $below ? $top+$height : $top-$h}]
+    place .pmChoices -bordermode outside -x $left -y $y -width $width -height $h
+    raise .pmChoices
+    update idletasks
+
+    set index [expr {max(0,[$field current])}]
+    $list selection set $index
+    $list activate $index
+    $list see $index
+    bind .pmChoices <ButtonPress> {if {"%W" eq ".pmChoices"} {closeChoices; break}}
+    bind $list <Motion> {
+        set row [%W nearest %y]
+        %W selection clear 0 end
+        %W selection set $row
+        %W activate $row
+    }
+    bind $list <ButtonRelease-1> {
+        closeChoices [pmMenu::contains %W %X %Y]
+        break
+    }
+    foreach key {Return KP_Enter} {bind $list <$key> {closeChoices 1; break}}
+    foreach key {Escape F4 Tab} {bind $list <$key> {closeChoices; break}}
+    if {$::fixed && [regexp {^\.paper\.view\.f([0-9]+)$} $field -> id]} {
+        bindDialogTab $list $id
+    }
+    bindtags $list [list $list Listbox]
+    watchDropDown .
+    focus $list
+}
+
+# Use the platform-independent Tk elements to avoid overlay scrollbars.
+proc pmListScroll {bar list} {
+    # Scale the list arrow inside its bevel with the surrounding PM form.
+    set arrowSize [px 15]
+    if {"PM.trough" ni [ttk::style element names]} {
+        foreach part {trough uparrow downarrow thumb} {
+            ttk::style element create PM.$part from default $part
+        }
+        ttk::style layout PM.Vertical.TScrollbar {
+            PM.trough -sticky nswe -children {
+                PM.uparrow -side top -sticky we
+                PM.downarrow -side bottom -sticky we
+                PM.thumb -sticky nswe
+            }
+        }
+    }
+    ttk::style configure PM.Vertical.TScrollbar -background $::face -troughcolor #bbbbbb \
+        -arrowcolor black -arrowsize $arrowSize -borderwidth 1 -relief raised
+    ttk::scrollbar $bar -style PM.Vertical.TScrollbar -command [list $list yview]
+    $list configure -yscrollcommand [list $bar set]
+}
+
+# Route Tab through the guest order even when the native editor has focus.
+# On X11 the shifted key can be a distinct keysym.
+proc bindDialogTab {widget id} {
+    bind $widget <Tab> "dialogTab $id 0; break"
+    bind $widget <Shift-Tab> "dialogTab $id 1; break"
+    catch {bind $widget <ISO_Left_Tab> "dialogTab $id 1; break"}
+}
+
+# Queue the current draft ahead of traversal. The PM owner may repaint the
+# current control before the destination editor has been placed.
+proc dialogTab {id reverse} {
+    closeChoices
+    set field .paper.view.f$id
+    if {$id && [focus] eq $field} {
+        focus .
+        finishEditor $field $id
+    }
+    post dialogTab $id $reverse
+}
+
+# Only a user traversal moves host focus. Ordinary repaints keep a live draft.
+proc finishTab {id} {
+    if {![info exists ::tabMove]} {return}
+    unset ::tabMove
+    set field .paper.view.f$id
+    if {$field ni $::formFields} {
+        focus .
+        return
+    }
+    if {[dict exists $::fieldRects $field]} {
+        placeEditor $field
+        raise $field
+        update idletasks
+    }
+    focus $field
+    if {[winfo class $field] in {Entry TCombobox}} {
+        $field selection range 0 end
+        $field icursor end
+    }
+}
+
 # Retain edit widgets and focus across guest paints. Only numeric handles
 # are put on the event queue. Go reads the text using literal Tcl arguments.
-proc browserField {id x y w h text selected combo listboxMode painted editable readOnly args} {
+proc browserField {id x y w h text selected combo listboxMode painted editable readOnly multiline args} {
     set field .paper.view.f$id
+    if {$combo && !$::native} {set painted 1}
     lappend ::formFields $field
     if {![winfo exists $field]} {
-        if {$listboxMode} {
+        if {$multiline} {
+            # Logical PM insets keep glyphs clear of the entry bevel.
+            set textInsetX [px 2]
+            set textInsetY [px 1]
+            text $field -font browserFont -relief flat -borderwidth 0 -highlightthickness 0 \
+                -background white -foreground black -wrap word -undo 1 -padx $textInsetX -pady $textInsetY \
+                -selectbackground $::blue -selectforeground white
+            bindtags $field [list $field Text all]
+            bind $field <Control-Return> {focus .; break}
+            bind $field <Tab> {focus .; break}
+        } elseif {$listboxMode} {
             listbox $field -font browserFont -exportselection 0 -highlightthickness 0 -borderwidth 1
             bind $field <<ListboxSelect>> [list chooseRow $field $id]
         } elseif {$combo} {
@@ -433,17 +724,26 @@ proc browserField {id x y w h text selected combo listboxMode painted editable r
             entry $field -font browserFont -relief sunken -borderwidth 1 -highlightthickness 0 -readonlybackground white
         }
 
+        if {!$listboxMode && !$multiline} {bindClientWheel $field}
         if {$painted && !$listboxMode} {
             bind $field <FocusOut> [list after idle [list finishEditor $field $id]]
             bind $field <Escape> {cancelEditor %W; break}
-            bind $field <Return> {focus .; break}
+            if {!$multiline} {bind $field <Return> {focus .; break}}
         } elseif {!$combo} {
             bind $field <FocusOut> [list post field $id -1]
             bind $field <Return> [list post field $id -1]
         }
     }
 
-    if {$listboxMode} {
+    if {$painted} {bindDialogTab $field $id}
+
+    if {$multiline} {
+        if {[focus] ne $field && [editorText $field] ne $text} {
+            $field replace 1.0 end $text
+            $field edit reset
+            $field mark set insert 1.0
+        }
+    } elseif {$listboxMode} {
         $field configure -relief sunken -background white -foreground black \
             -selectbackground $::blue -selectforeground white -selectborderwidth 0 -activestyle dotbox
         if {[$field get 0 end] ne $args} {
@@ -456,6 +756,7 @@ proc browserField {id x y w h text selected combo listboxMode painted editable r
             $field see $selected
         }
     } elseif {$combo} {
+        comboStyle $field
         $field configure -values $args -state [expr {$editable && !$readOnly ? "normal" : "readonly"}]
         if {$readOnly || [focus] ne $field} {
             if {$selected >= 0 && $selected < [llength $args] && [lindex $args $selected] eq $text} {
@@ -477,15 +778,48 @@ proc browserField {id x y w h text selected combo listboxMode painted editable r
     if {$painted && !$listboxMode} {
         dict set ::fieldRects $field [list [px $x] [px $y] [px $w] [px $h] $combo $editable $text]
 
-        if {[focus] ne $field && ![winfo ismapped $field]} {
+        # Keep one editing surface on the PM interior in both focus states.
+        if {!$::native && !$combo} {
+            $field configure -borderwidth 0 -relief flat -highlightthickness 0 \
+                -selectbackground $::blue -selectforeground white
+            placeEditor $field
             return
         }
+
+        if {[focus] ne $field && ![winfo ismapped $field]} {return}
+        placeEditor $field
+        return
     }
 
+    if {$combo && !$::native} {set w [expr {$w-$::comboArrowWidth}]}
     place $field -x [px $x] -y [px $y] -width [px $w] -height [px $h]
 }
 
-# PM paints the idle control. Map a native editor only during an interaction.
+# Match the raised arrow and its outer edge in the PM control painter.
+set comboArrowWidth 17
+
+# Read plain text without the trailing newline that a Tk text widget owns.
+proc editorText {field} {
+    if {[winfo class $field] eq "Text"} {return [$field get 1.0 end-1c]}
+    return [$field get]
+}
+
+# Preserve the guest's one-pel frame. Scale the far edge independently
+# so focus, refresh and dialog restoration share exactly the same bounds.
+proc placeEditor {field} {
+    lassign [dict get $::fieldRects $field] x y width height combo
+    if {!$::native} {
+        set rim [px 1]
+        if {$combo} {incr width -[px $::comboArrowWidth]}
+        incr x $rim
+        incr y $rim
+        incr width -[expr {2*$rim}]
+        incr height -[expr {2*$rim}]
+    }
+    place $field -x $x -y $y -width [expr {max(1,$width)}] -height [expr {max(1,$height)}]
+}
+
+# Map an idle combo's editor on demand. The arrow remains part of the PM control.
 proc activateEditor {x y} {
     if {![info exists ::fieldRects]} {return 0}
 
@@ -498,12 +832,22 @@ proc activateEditor {x y} {
 
         if {![winfo exists $field]} {continue}
 
-        place $field -x $left -y $top -width $width -height $height
+        set arrow [px $::comboArrowWidth]
+        if {$combo && !$::native} {
+            if {!$editable || $x >= $left+$width-$arrow} {
+                openChoices $field
+                return 1
+            }
+            incr width -$arrow
+        }
+        placeEditor $field
         raise $field
         update idletasks
         focus $field
 
-        if {$combo && (!$editable || $x >= $left+$width-[px 17])} {
+        if {[winfo class $field] eq "Text"} {
+            $field mark set insert @[expr {$x-$left}],[expr {$y-$top}]
+        } elseif {$combo && $::native && (!$editable || $x >= $left+$width-$arrow)} {
             ttk::combobox::Post $field
         } else {
             $field icursor @[expr {$x-$left}]
@@ -529,6 +873,11 @@ proc suspendEditor {} {
     lassign [dict get $::fieldRects $field] x y w h combo editable original
     set first -1
     set last -1
+
+    if {[winfo class $field] eq "Text"} {
+        set ::suspendedField $field
+        return [list $field $original [editorText $field] [$field index insert] {*}[$field tag ranges sel]]
+    }
 
     if {[$field selection present]} {
         set first [$field index sel.first]
@@ -556,12 +905,20 @@ proc restoreEditor {state} {
         return
     }
 
+    if {[winfo class $field] eq "Text"} {
+        if {[editorText $field] ne $draft} {$field replace 1.0 end $draft}
+        $field mark set insert $cursor
+        if {$first ne ""} {$field tag add sel $first $last}
+        focus $field
+        return
+    }
+
     if {[$field get] ne $draft && [$field cget -state] eq "normal"} {
         $field delete 0 end
         $field insert 0 $draft
     }
 
-    place $field -x $x -y $y -width $w -height $h
+    placeEditor $field
     raise $field
 
     # X11 cannot focus a newly reconstructed editor before Tk maps it.
@@ -581,24 +938,25 @@ proc restoreEditor {state} {
 # Closing a popup returns focus to its editor. Keep typed text until the
 # user commits it or explicitly cancels it with Escape.
 proc finishEditor {field id} {
+    if {[info exists ::choiceField] && $::choiceField eq $field} {return}
     if {[info exists ::suspendedField] && $::suspendedField eq $field} {return}
     if {![winfo exists $field] || ![dict exists $::fieldRects $field]} {return}
-    if {[focus] eq $field || [string match "$field.*" [focus]]} {return}
+    if {[focus] eq $field || [string match "$field.*" [focus]] || [info exists ::pendingText($field)]} {return}
 
     lassign [dict get $::fieldRects $field] x y w h combo editable text
 
-    if {[winfo ismapped $field] && (!$combo || $editable) && [$field get] ne $text} {
-        set ::pendingText($field) [$field get]
+    if {[winfo ismapped $field] && (!$combo || $editable) && [editorText $field] ne $text} {
+        set ::pendingText($field) [editorText $field]
         post field $id -1
     }
 
-    place forget $field
+    if {$combo || $::native} {place forget $field}
 }
 
 # An earlier click may repaint the form before its edit notification arrives.
 # Keep the committed value separate from the widget's next displayed value.
 proc takeFieldText {field} {
-    if {![info exists ::pendingText($field)]} {return [$field get]}
+    if {![info exists ::pendingText($field)]} {return [editorText $field]}
 
     set value $::pendingText($field)
     unset ::pendingText($field)
@@ -611,14 +969,17 @@ proc cancelEditor {field} {
 
     lassign [dict get $::fieldRects $field] x y w h combo editable text
 
-    if {$combo} {
+    if {[winfo class $field] eq "Text"} {
+        $field replace 1.0 end $text
+        $field edit reset
+    } elseif {$combo} {
         $field set $text
     } else {
         $field delete 0 end
         $field insert 0 $text
     }
 
-    place forget $field
+    if {$combo || $::native} {place forget $field}
     focus .
 }
 
@@ -637,6 +998,7 @@ proc chooseField {field id} {
 }
 
 proc finishFields {} {
+    if {[info exists ::choiceField] && $::choiceField ni $::formFields} {closeChoices}
     foreach w [winfo children .paper.view] {
         if {[string match .paper.view.f* $w] && $w ni $::formFields} {
             unset -nocomplain ::pendingText($w)
@@ -652,6 +1014,56 @@ proc finishFields {} {
 
 proc browserIcon {canvas x y name tag} {
     $canvas create image [px $x] [px $y] -image $name -anchor nw -tags [list guest $tag]
+}
+
+# Draw ordinary PM strings at Aqua's backing resolution. End a span whenever
+# the host advance differs so the next character starts at the PM coordinate.
+proc browserText {canvas x baseline tag family size weight ink text advances} {
+    # The family, em and weight come from the bounded PM font table.
+    # Reuse each named font and its CP850 advances across directory repaints.
+    set size [px $size]
+    set font pm-$family-$size-$weight
+    if {![info exists ::pmAscent($font)]} {
+        font create $font -family $family -size -$size -weight $weight
+        set ::pmAscent($font) [font metrics $font -ascent]
+    }
+    set y [expr {[px $baseline] - $::pmAscent($font)}]
+    set start [px $x]
+    set tags [list guest $tag outline]
+    # PM supplies an origin for each status cell and dialog label. Let
+    # Core Text shape a complete caption when it fits the guest strip.
+    # Links, text grids and the toolbar retain exact PM character origins.
+    set label [expr {$canvas eq ".paper.view" && $::fixed && $tag eq "text" && $family eq "Workplace Sans"}]
+    if {$label} {
+        set end [px [expr {$x + [tcl::mathop::+ {*}$advances]}]]
+    }
+    if {$canvas eq ".fileStatus" || ($label && $start + [font measure $font $text] <= $end)} {
+        $canvas create text $start $y -anchor nw -font $font -fill $ink -text $text -tags $tags
+        return
+    }
+    set span ""
+    set width 0
+    foreach character [split $text ""] advance $advances {
+        append span $character
+        incr x $advance
+        if {![info exists ::pmAdvance($font,$character)]} {
+            set ::pmAdvance($font,$character) [font measure $font $character]
+        }
+        incr width $::pmAdvance($font,$character)
+        # Wider captions still need a PM width correction. Let a narrow
+        # letter share its spare space with the next letter in the word.
+        set next [px $x]
+        if {$label && $character ne " " && $start+$width < $next} {continue}
+        if {$start+$width != $next} {
+            $canvas create text $start $y -anchor nw -font $font -fill $ink -text $span -tags $tags
+            set start $next
+            set width 0
+            set span ""
+        }
+    }
+    if {$span ne ""} {
+        $canvas create text $start $y -anchor nw -font $font -fill $ink -text $span -tags $tags
+    }
 }
 
 # Keep the session drive and all mounted roots available for switching.
