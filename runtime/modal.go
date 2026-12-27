@@ -240,6 +240,29 @@ func (m *Machine) locateItems(frame int, items []dialogItem) {
     }
 }
 
+// standardDialogFrame recognizes a secondary WinCreateStdWindow with a dialog
+// border. It has a separate client, unlike a WinLoadDlg template or WC_FRAME
+// created directly with WinCreateWindow.
+func (p *Presentation) standardDialogFrame() bool {
+    return p.previous != nil && !p.manualFrame && !p.workerFrame &&
+        p.frameFlags & fcfDlgBorder != 0
+}
+
+// processStandardDialog runs WinProcessDlg on the frame while controls send
+// WM_COMMAND to their client. The caller destroys the frame after dismissal.
+func (m *Machine) processStandardDialog() int {
+    m.positionDialogItems(m.clientHWND)
+
+    dialog := &modalDialog{result: didCancel}
+    m.modal = dialog
+
+    result := m.dialogLoop(m.frameHWND, dialog)
+
+    m.modal = nil
+
+    return result
+}
+
 // processFrame dispatches a program-built dialog without destroying it.
 // The guest owns the frame and its child controls after WinProcessDlg returns.
 func (m *Machine) processFrame(hwnd int, modeless bool) int {

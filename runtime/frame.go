@@ -1,27 +1,55 @@
 package pm
 
-// frameBounds adds the outer border, title and menu to the host area.
-// The standard vertical scrollbar is already inside that area.
-func (p *Presentation) frameBounds() (pair, pair) {
-    s, pos := p.sizes[p.frameHWND], p.origins[p.frameHWND]
+// frameTrim returns the border on each side and the total header height in
+// guest pixels. A vertical scrollbar already occupies space inside the client.
+func (p *Presentation) frameTrim() (pair, int) {
+    var border pair
+    var header int
 
     if p.frameFlags & fcfSizeBorder != 0 {
-        bx, by := systemValue(svCxSizeBorder), systemValue(svCySizeBorder)
-        s[0] += 2 * bx
-        s[1] += 2 * by
-        pos[0] -= bx
-        pos[1] -= by
+        border = pair{systemValue(svCxSizeBorder), systemValue(svCySizeBorder)}
+    } else if p.frameFlags & fcfDlgBorder != 0 {
+        border = pair{systemValue(svCxDlgFrame), systemValue(svCyDlgFrame)}
     }
 
     if p.frameFlags & fcfTitleBar != 0 {
-        s[1] += systemValue(svCyTitleBar)
+        header += systemValue(svCyTitleBar)
     }
 
     if p.frameFlags & fcfMenu != 0 {
-        s[1] += systemValue(svCyMenu) + systemValue(svCyBorder)
+        header += systemValue(svCyMenu) + systemValue(svCyBorder)
     }
 
-    return s, pos
+    return border, header
+}
+
+// frameBounds expands the host client to the outer bounds reported to OS/2.
+func (p *Presentation) frameBounds() (pair, pair) {
+    size, pos := p.sizes[p.frameHWND], p.origins[p.frameHWND]
+    border, header := p.frameTrim()
+
+    size[0] += 2 * border[0]
+    size[1] += 2 * border[1] + header
+    pos[0] -= border[0]
+    pos[1] -= border[1]
+
+    return size, pos
+}
+
+// sizeDialogFrame converts an outer WinSetWindowPos request to the client
+// dimensions queried while the guest lays out the dialog's child windows.
+func (p *Presentation) sizeDialogFrame(width, height int) {
+    border, header := p.frameTrim()
+    width -= 2 * border[0]
+    height -= 2 * border[1] + header
+
+    if width <= 0 || width > maxSurfaceAxis || height <= 0 || height > maxSurfaceAxis {
+        return
+    }
+
+    if p.sizes[p.frameHWND] != (pair{width, height}) {
+        p.resize(width, height)
+    }
 }
 
 // FullScreen reports whether a guest has detached its title bar and
@@ -134,6 +162,10 @@ func (m *Machine) setWindowPosition(p params) {
 
             m.resize(p[4], p[5])
         }
+    }
+
+    if p[0] == m.frameHWND && p[6] & swpSize != 0 && m.standardDialogFrame() {
+        m.sizeDialogFrame(p[4], p[5])
     }
 
     if m.workerFrame && p[0] == m.frameHWND && p[6] & swpSize != 0 &&
