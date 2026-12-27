@@ -28,11 +28,15 @@ const pmVirtualKeys = Object.freeze({
 });
 
 // File Browser popups use VK_ENTER from the keypad. Text clients use VK_NEWLINE.
+const pmKeypadEnter = 30;
 const popupKeys = Object.freeze({
     Escape: pmVirtualKeys.Escape,
+    ' ': pmVirtualKeys[' '],
+    ArrowLeft: pmVirtualKeys.ArrowLeft,
     ArrowUp: pmVirtualKeys.ArrowUp,
+    ArrowRight: pmVirtualKeys.ArrowRight,
     ArrowDown: pmVirtualKeys.ArrowDown,
-    Enter: 30,
+    Enter: pmKeypadEnter,
 });
 
 /**

@@ -223,6 +223,8 @@ async function fileSelection(page, frame) {
     );
     const [x, y] = notes;
 
+    await checkSelectionDrag(frame, box, x, y);
+
     for (const [left, top] of [notes, xml]) {
         await page.mouse.move(box.x + left + 4, box.y + top + 5);
         await frame.waitForFunction(
@@ -230,21 +232,6 @@ async function fileSelection(page, frame) {
             left === x && top === y ? 'NOTES.TXT' : 'HELLO.XML',
         );
     }
-
-    await page.mouse.move(box.x + x + 164, box.y + y + 30);
-    await page.mouse.down();
-    await page.mouse.move(box.x + x - 29, box.y + y - 10);
-    await frame.waitForFunction(() => guest.browser.outline.length === 4);
-
-    const width = await frame.evaluate(() => guest.browser.outline[0][2]);
-
-    await page.mouse.move(box.x + x + 44, box.y + y - 10);
-    await frame.waitForFunction(
-        (previous) => guest.browser.outline.length === 4 && guest.browser.outline[0][2] < previous,
-        width,
-    );
-    await page.mouse.up();
-    await frame.waitForFunction(() => guest.browser.outline.length === 0);
 
     await pane.click({ button: 'right', position: { x: xml[0] + 3, y: xml[1] + 5 } });
     await frame.locator('.popup .conditional').first().waitFor();
@@ -255,6 +242,82 @@ async function fileSelection(page, frame) {
     await frame.locator('.popup .conditional:focus').waitFor();
     await page.keyboard.press('Escape');
     await frame.locator('.popup').waitFor({ state: 'hidden' });
+}
+
+/**
+ * Drags across the NOTES.TXT row and back. Compare the composited pixels
+ * because a change in browser scaling can leave the guest canvas intact.
+ * @param {import('playwright').Frame} frame File Browser window.
+ * @param {{x: number, y: number, height: number}} box File pane bounds in page coordinates.
+ * @param {number} x Left of the filename in logical client pixels.
+ * @param {number} y Top of the filename in logical client pixels.
+ */
+async function checkSelectionDrag(frame, box, x, y) {
+    const page = frame.page();
+    // The sample has blank space below and to the right of the filename.
+    // Drag past its icon, then back over the text. Offsets are logical pixels.
+    const startX = box.x + x + 164;
+    const startY = box.y + y + 30;
+    const top = box.y + y - 10;
+    const blank = box.x + x + 111;
+    const left = box.x + x - 29;
+    const inside = box.x + x + 44;
+    // File Browser draws one inverted stroke for each side of the rectangle.
+    const sides = 4;
+    // Allow two logical pixels on each side for fractional device rounding.
+    const margin = 2;
+    // The tree, information panel and icons should stay unchanged while the
+    // rectangle is over blank space. The guest updates the panel over a file.
+    const icons = {
+        x: box.x,
+        y: box.y,
+        width: x,
+        height: box.height,
+    };
+    const edge = {
+        x: startX - margin,
+        y: box.y + y,
+        width: margin * 2,
+        height: Math.floor((startY - top) / 2),
+    };
+
+    await page.mouse.move(startX, startY);
+
+    const before = await page.screenshot({ clip: icons });
+    const clear = await page.screenshot({ clip: edge });
+
+    await page.mouse.down();
+    await page.mouse.move(blank, top);
+    await frame.waitForFunction((count) => guest.browser.outline.length === count, sides);
+
+    const narrow = await frame.evaluate(() => guest.browser.outline[0][2]);
+
+    assert.ok(before.equals(await page.screenshot({ clip: icons })), 'drag changed nearby icons');
+    assert.ok(!clear.equals(await page.screenshot({ clip: edge })), 'selection edge is invisible');
+
+    await page.mouse.move(left, top);
+    await frame.waitForFunction(
+        ([count, previous]) =>
+            guest.browser.outline.length === count && guest.browser.outline[0][2] > previous,
+        [sides, narrow],
+    );
+
+    const width = await frame.evaluate(() => guest.browser.outline[0][2]);
+
+    await page.mouse.move(inside, top);
+    await frame.waitForFunction(
+        ([count, previous]) =>
+            guest.browser.outline.length === count && guest.browser.outline[0][2] < previous,
+        [sides, width],
+    );
+
+    assert.ok(!clear.equals(await page.screenshot({ clip: edge })), 'selection edge disappeared');
+
+    await page.mouse.up();
+    await frame.waitForFunction(() => guest.browser.outline.length === 0);
+
+    assert.ok(clear.equals(await page.screenshot({ clip: edge })), 'selection edge remained');
+    assert.ok(before.equals(await page.screenshot({ clip: icons })), 'release changed icons');
 }
 
 /**
@@ -389,6 +452,180 @@ async function goBack(frame) {
 }
 
 /**
+ * Opens an original bookmark's context menu twice and checks the first paint
+ * before moving over it. Escape should return focus to the underlying menu.
+ * @param {import('playwright').Frame} frame Active File Browser session.
+ */
+async function checkBookmarkContext(frame) {
+    const address = frame.locator('#toolbar .pmText[aria-haspopup="menu"]').first();
+    const popup = frame.locator('#pmPopup');
+    const link = popup.locator('.pmText[aria-label="My Homepage"]');
+    const edit = popup.locator('.pmText[aria-label="Edit..."]');
+
+    await address.click();
+    await link.waitFor();
+
+    const owner = await popup.getAttribute('data-handle');
+
+    for (const attempt of ['initial', 'reopened']) {
+        // The painted label has pointer-events disabled. Its layer owns the click.
+        await link.click({ button: 'right', force: true });
+        await edit.waitFor();
+
+        assert.notEqual(await popup.getAttribute('data-handle'), owner, attempt);
+        assert.equal(await frame.locator('.pmAncestor').getAttribute('data-handle'), owner);
+        assert.ok(await popup.locator('canvas.gpi').isVisible(), attempt);
+
+        await popup.press('Escape');
+        await link.waitFor();
+
+        assert.equal(await popup.getAttribute('data-handle'), owner, attempt);
+        assert.equal(await frame.locator('.pmAncestor').count(), 0);
+    }
+
+    await checkBookmarkKeys(frame);
+
+    const height = await popup.evaluate((layer) => layer.scrollHeight);
+
+    await popup.press('Escape');
+    await popup.waitFor({ state: 'detached' });
+    await checkBookmarkScroll(frame, height);
+
+    await address.click();
+    await link.waitFor();
+
+    assert.equal(await popup.getAttribute('data-handle'), owner);
+    assert.ok(await popup.locator('canvas.gpi').evaluate(hasBookmarkInk), 'blank reopened menu');
+
+    await checkBookmarkEdit(frame, link, edit);
+    await popup.press('Escape');
+    await popup.waitFor({ state: 'detached' });
+}
+
+/**
+ * Navigates the guest's Settings submenu after a bookmark context menu closes.
+ * Left must restore the selected parent row so Right and Space can reopen it.
+ * @param {import('playwright').Frame} frame Active File Browser session.
+ */
+async function checkBookmarkKeys(frame) {
+    const popup = frame.locator('#pmPopup');
+    const settings = popup.locator('.pmText[aria-label="Settings"]');
+    const general = popup.locator('.pmText[aria-label="General"]');
+    const keyboard = frame.page().keyboard;
+
+    // Painted text is transparent to pointer events. Hover its position on the menu.
+    await settings.hover({ force: true });
+    await general.waitFor();
+
+    for (const key of ['ArrowRight', 'Space']) {
+        await keyboard.press('ArrowLeft');
+        await settings.waitFor();
+
+        assert.equal(await settings.getAttribute('aria-selected'), 'true');
+
+        await keyboard.press(key);
+        await general.waitFor();
+    }
+
+    await keyboard.press('ArrowLeft');
+    await settings.waitFor();
+}
+
+/**
+ * Checks the same bookmark at a nonzero offset. Shrinking the desktop to
+ * the menu height leaves the taskbar's height unavailable to the popup.
+ * @param {import('playwright').Frame} frame Active File Browser session.
+ * @param {number} height Unclipped guest menu height in logical pixels.
+ */
+async function checkBookmarkScroll(frame, height) {
+    const page = frame.page();
+    const viewport = page.viewportSize();
+    const host = await frame.frameElement();
+    const original = await host.boundingBox();
+    const address = frame.locator('#toolbar .pmText[aria-haspopup="menu"]').first();
+    const popup = frame.locator('#pmPopup');
+    const parent = frame.locator('.pmAncestor');
+    const link = popup.locator('.pmText[aria-label="My Homepage"]');
+    const scrollOffset = (layer) => layer.scrollTop;
+
+    await page.setViewportSize({ width: viewport.width, height });
+    await frame.waitForFunction((menuHeight) => innerHeight < menuHeight && !guest.busy, height);
+    await address.click();
+    await link.waitFor();
+    await popup.dispatchEvent('wheel', { deltaY: height });
+
+    const offset = await popup.evaluate(scrollOffset);
+
+    assert.ok(offset > 0, 'short desktop did not scroll the menu');
+
+    await link.click({ button: 'right', force: true });
+    await popup.locator('.pmText[aria-label="Edit..."]').waitFor();
+
+    assert.equal(await parent.evaluate(scrollOffset), offset);
+
+    await popup.press('Escape');
+    await link.waitFor();
+
+    assert.equal(await popup.evaluate(scrollOffset), offset);
+
+    await popup.press('Escape');
+    await popup.waitFor({ state: 'detached' });
+    await page.setViewportSize(viewport);
+    await frame.waitForFunction(hasGuestSize, [original.width, original.height]);
+}
+
+/**
+ * Detects a uniform popup before any hover can trigger a second paint.
+ * @param {HTMLCanvasElement} canvas Retained menu surface in the guest frame.
+ * @returns {boolean} Whether at least one pixel differs from the first pixel.
+ */
+function hasBookmarkInk(canvas) {
+    const context = canvas.getContext('2d');
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    const colors = new Uint32Array(pixels.data.buffer);
+
+    return colors.some((color) => color !== colors[0]);
+}
+
+/**
+ * Exercises the guest's Bookmark dialog. Cancel must leave the original label
+ * in place and OK must rename the link in this disposable session.
+ * @param {import('playwright').Frame} frame Active File Browser session.
+ * @param {import('playwright').Locator} link Original bookmark in the parent menu.
+ * @param {import('playwright').Locator} edit Edit command in the guest context menu.
+ */
+async function checkBookmarkEdit(frame, link, edit) {
+    const fields = frame.locator('#filePane input.pmField');
+    const name = fields.first();
+    const captions = ['Name:', 'Link:', 'Description:'];
+    const renamed = 'Local Bookmark';
+
+    for (const command of ['Cancel', 'Ok']) {
+        await link.click({ button: 'right', force: true });
+        await edit.click({ force: true });
+        await name.waitFor();
+
+        assert.equal(await fields.count(), captions.length);
+        assert.equal(await name.inputValue(), 'My ~Homepage');
+
+        const visible = await frame.evaluate(clientText);
+
+        for (const caption of captions) {
+            assert.ok(
+                visible.some((text) => text.trim() === caption),
+                caption,
+            );
+        }
+
+        await name.fill(renamed);
+        await clickLabel(frame, command);
+        await fields.first().waitFor({ state: 'detached' });
+    }
+
+    await frame.locator('#pmPopup .pmText[aria-label="' + renamed + '"]').waitFor();
+}
+
+/**
  * Opens a virtual document, follows the guest's Back command and tests settings.
  * @param {import('playwright').Page} page Offline desktop.
  * @param {import('playwright').Frame} frame Active File Browser session.
@@ -397,6 +634,7 @@ async function fileBrowser(page, frame) {
     const address = frame.locator('#address');
 
     await fileSelection(page, frame);
+    await checkBookmarkContext(frame);
     await address.fill('C:\\NOTES.TXT');
     await address.press('Enter');
     await frame.waitForFunction(() =>
