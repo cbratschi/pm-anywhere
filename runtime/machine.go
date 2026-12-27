@@ -367,6 +367,35 @@ func (m *Machine) RunBatch() error {
     return m.run(batchLimits(), 180000, 30000000)
 }
 
+// RunBatchWithEvents runs a synchronous batch on the caller's thread. Between
+// CPU slices it lets the host service its own events without reentering the
+// guest. The original execution limits cover all slices, including time spent
+// in poll. A nil poll uses RunBatch directly. Both paths return guest errors.
+func (m *Machine) RunBatchWithEvents(poll func()) error {
+    if poll == nil {
+        return m.RunBatch()
+    }
+
+    previous := m.AsyncStartup
+    m.AsyncStartup = true
+
+    defer func() {
+        m.AsyncStartup = previous
+    }()
+
+    for {
+        if err := m.RunBatch(); err != nil {
+            return err
+        }
+
+        if !m.Busy() {
+            return nil
+        }
+
+        poll()
+    }
+}
+
 // Busy reports whether an explicitly enabled guest job yielded for a repaint.
 // The host must resume it with Run or cancel the session with Close.
 func (m *Machine) Busy() bool {

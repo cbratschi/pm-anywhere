@@ -116,7 +116,13 @@ func run() error {
         }
     }
 
-    kit, err := vp.LocalKit(*pack, *pmapp, *ide)
+    var kit []byte
+
+    if *ide {
+        kit, err = vp.LocalIDEKit(*pack, *pmapp)
+    } else {
+        kit, err = vp.LocalKit(*pack, *pmapp, false)
+    }
 
     if err != nil {
         return fmt.Errorf("Virtual Pascal: %w", err)

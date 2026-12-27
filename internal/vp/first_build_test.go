@@ -114,6 +114,11 @@ func TestFirstMake(t *testing.T) {
         }
     }
 
+    polls := 0
+    m.Child.Poll = func() {
+        polls++
+    }
+
     for range 2 {
         if err := m.TerminalKey(vio.Key("F9", 0)); err != nil {
             t.Fatal(err)
@@ -126,6 +131,10 @@ func TestFirstMake(t *testing.T) {
                 text,
             )
         }
+    }
+
+    if polls == 0 {
+        t.Fatal("the compiler did not service any host events")
     }
 
     units.check(t)

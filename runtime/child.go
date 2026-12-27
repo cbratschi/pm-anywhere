@@ -23,6 +23,7 @@ type ChildProgram struct {
     Image     []byte
     Libraries map[string][]byte
     Prepare   func(*Drive) error // Optional host setup before the first authorized child launch.
+    Poll      func()             // Optional host event pump while the parent waits. Must not reenter the guest.
 }
 
 // prepareChild suspends the caller's action timer for the authorized
@@ -132,7 +133,7 @@ func (m *Machine) execGuest(p params) int {
 
     child.words(pib, 2, 1)
 
-    err = child.RunBatch()
+    err = child.RunBatchWithEvents(tool.Poll)
 
     if m.stopped {
         panic(exited{})

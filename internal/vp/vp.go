@@ -262,6 +262,7 @@ func OpenIDEWithEvents(pack []byte, source string, events IDEEvents) (*pm.Machin
             files:   files,
             pending: pending,
             events:  events,
+            tool:    m.Child,
         }
         m.Child.Prepare = build.install
         files = map[string][]byte{

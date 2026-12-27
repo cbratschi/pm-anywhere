@@ -178,7 +178,7 @@ func buildUnits(
     ide bool,
     unitBuilt func(string, int),
 ) ([]byte, error) {
-    if err := compileUnits(files, source, unitBuilt); err != nil {
+    if err := compileUnits(files, source, unitBuilt, nil); err != nil {
         return nil, err
     }
 
@@ -188,7 +188,13 @@ func buildUnits(
 // compileUnits runs the original VPC Make pass on private inputs. It adds
 // generated libraries and interfaces to files, excluding the build program.
 // An optional observer receives completed unit names from this compiler only.
-func compileUnits(files map[string][]byte, source fs.FS, unitBuilt func(string, int)) error {
+// A native IDE can process host window events between compiler slices.
+func compileUnits(
+    files map[string][]byte,
+    source fs.FS,
+    unitBuilt func(string, int),
+    poll func(),
+) error {
     if err := addFramework(files, source); err != nil {
         return err
     }
@@ -216,7 +222,7 @@ func compileUnits(files map[string][]byte, source fs.FS, unitBuilt func(string, 
         m.Drive.OutputClosed = progress.outputClosed
     }
 
-    if err = m.RunBatch(); err != nil {
+    if err = m.RunBatchWithEvents(poll); err != nil {
         return err
     }
 
@@ -269,6 +275,7 @@ type firstBuild struct {
     files   map[string][]byte
     pending map[string][]byte // Original solid streams needed only to compile the units.
     events  IDEEvents
+    tool    *pm.ChildProgram // The IDE host attaches the event pump after opening the editor.
 }
 
 // install prepares the PMApp and system units once, then returns a private
@@ -283,7 +290,13 @@ func (b firstBuild) install(drive *pm.Drive) error {
         }
     }
 
-    if err := compileUnits(b.files, nil, b.events.UnitBuilt); err != nil {
+    var poll func()
+
+    if b.tool != nil {
+        poll = b.tool.Poll
+    }
+
+    if err := compileUnits(b.files, nil, b.events.UnitBuilt, poll); err != nil {
         return fmt.Errorf("preparing Virtual Pascal units: %w", err)
     }
 

@@ -15,6 +15,19 @@ import (
 // distribution. A source override selects a development checkout of PMApp.
 // The caller decides whether to save the result or keep it in memory.
 func LocalKit(path, framework string, ide bool) ([]byte, error) {
+    return localTools(path, framework, ide, false)
+}
+
+// LocalIDEKit returns a kit or the bundled distribution for OpenIDE. The
+// distribution defers unit setup until the IDE can display compiler status.
+// Loading errors are returned before the editor starts.
+func LocalIDEKit(path, framework string) ([]byte, error) {
+    return localTools(path, framework, true, true)
+}
+
+// localTools reads the requested kit or builds it from local media. Only
+// OpenIDE can verify and use an original distribution with deferred setup.
+func localTools(path, framework string, ide, deferUnits bool) ([]byte, error) {
     var source fs.FS
 
     if framework != "" {
@@ -35,6 +48,10 @@ func LocalKit(path, framework string, ide bool) ([]byte, error) {
 
     if err != nil {
         return nil, err
+    }
+
+    if deferUnits && source == nil && len(data) == DistributionSize {
+        return data, nil
     }
 
     if source != nil ||
