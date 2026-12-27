@@ -4,7 +4,7 @@
     "scripts": {
         "benchmark": "node scripts/benchmark.cjs",
         "format:web": "node scripts/format-web.cjs --write",
-        "check:web": "node --test scripts/benchmark.test.cjs scripts/format-web.test.cjs scripts/sysbench.test.cjs && node scripts/format-web.cjs"
+        "check:web": "node --test scripts/benchmark.test.cjs scripts/format-web.test.cjs scripts/sysbench.test.cjs scripts/wasm.test.cjs && node scripts/format-web.cjs"
     },
     "devDependencies": {
         "prettier": "3.5.3"

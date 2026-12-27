@@ -1,0 +1,166 @@
+/**
+ * @file Exercises the Wasm CPU imports and per-desktop trial cache without loading a guest.
+ */
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+/**
+ * Runs the browser adapter in a fresh global scope with explicit host capabilities.
+ * @param {string} name Script in the web directory.
+ * @param {object} globals Mock browser or CPU functions.
+ * @returns {object} Script globals available to this test.
+ */
+function script(name, globals) {
+    const source = fs.readFileSync(path.join(__dirname, '../web', name), 'utf8');
+    const context = vm.createContext({ Uint8Array, ...globals });
+
+    vm.runInContext(source, context, { filename: name });
+
+    return context;
+}
+
+/** Verifies heap growth, fault handling, register width and engine replacement. */
+async function typedImports() {
+    const success = 0; // UC_ERR_OK.
+    const readFault = 6; // UC_ERR_READ_UNMAPPED.
+    const initialPages = 1;
+    const additionalPages = 1;
+    const handle = 7;
+    const register = 19; // UC_X86_REG_EAX.
+    const address = 0xe0000000n; // High unsigned x86 address passed as an i64.
+    const pointer = 32; // Scratch slice in the mock Go heap.
+    const highBit = 0x80000000;
+    const instructionCount = 4096;
+    const until = 0n; // Stop at the next import or instruction limit.
+    const timeout = 0n; // Instruction count bounds this CPU turn.
+    const data = Uint8Array.of(0x80, 0x42, 0xfe);
+    const memory = new WebAssembly.Memory({ initial: initialPages });
+    const engine = new WebAssembly.Memory({ initial: initialPages });
+    const instance = { exports: { mem: memory } };
+
+    let bridge;
+    let status = success;
+
+    const host = script('wasm.js', {
+        WebAssembly: {
+            /** Supplies both forms of WebAssembly.instantiate's result. */
+            instantiate(source, imports) {
+                bridge = imports.pmcpu;
+
+                return source instanceof Uint8Array ? { instance } : instance;
+            },
+        },
+        pmCPU: {
+            pmTransfer: () => new Uint8Array(engine.buffer),
+            pmRead: () => status,
+            pmWrite: () => status,
+            pmReadRegister: () => highBit,
+            /** Checks that register writes preserve every input bit. */
+            pmWriteRegister(cpu, id, word) {
+                assert.deepEqual([cpu, id, word], [handle, register, highBit]);
+
+                return success;
+            },
+        },
+        /** Checks argument widths across the emulator entry point. */
+        pmEmulate(...args) {
+            assert.deepEqual(args, [handle, address, until, timeout, instructionCount]);
+
+            return success;
+        },
+    });
+
+    for (const source of [{}, new Uint8Array()]) {
+        const loaded = await host.instantiatePM({ importObject: {} }, source);
+
+        assert.equal(loaded, instance);
+    }
+
+    const bytes = () => new Uint8Array(memory.buffer, pointer, data.length);
+
+    bytes().set(data);
+
+    assert.equal(bridge.writeMemory(handle, address, pointer, data.length), success);
+    assert.deepEqual(host.pmCPU.pmTransfer().slice(0, data.length), data);
+
+    memory.grow(additionalPages);
+    engine.grow(additionalPages);
+    host.pmCPU.pmTransfer().set(data.slice().reverse());
+
+    status = readFault;
+
+    assert.equal(bridge.readMemory(handle, address, pointer, data.length), readFault);
+    assert.deepEqual(bytes(), data);
+
+    status = success;
+
+    assert.equal(bridge.readMemory(handle, address, pointer, data.length), success);
+    assert.deepEqual(bytes(), data.slice().reverse());
+    assert.equal(bridge.readRegister(handle, register), highBit);
+    assert.equal(bridge.writeRegister(handle, register, highBit), success);
+    assert.equal(bridge.run(handle, address, until, timeout, instructionCount), success);
+
+    const replacementWord = 0xabcdef01;
+
+    host.pmCPU = { pmReadRegister: () => replacementWord };
+
+    assert.equal(bridge.readRegister(handle, register), replacementWord);
+}
+
+/** Shares verification across launches and retries failed or incomplete responses. */
+async function trialCache() {
+    const original = Uint8Array.of(0x4d, 0x5a);
+    const files = {
+        program: original.slice(),
+        tips: Uint8Array.of(0x54),
+        help: Uint8Array.of(0x48),
+    };
+    const responses = [{ error: 'failed' }, { program: files.program }, files, files];
+    const issued = [];
+    const stopped = [];
+
+    /** Provides a worker that reports one response and records cleanup. */
+    function pmUnpacker() {
+        return {
+            /** Records the installer without detaching the shared source. */
+            postMessage({ archive }) {
+                issued.push(archive);
+                this.onmessage({ data: responses.shift() });
+            },
+            /** Records worker disposal on both success and failure. */
+            terminate() {
+                stopped.push(this);
+            },
+        };
+    }
+
+    const host = script('downloads.js', {
+        byId: () => ({}),
+        compiledModule: async () => ({}),
+        clearTimeout,
+        setTimeout,
+        pmUnpacker,
+    });
+    const { prepareTrial } = host.createDownloads();
+
+    assert.equal(await prepareTrial(original), null);
+    assert.equal(await prepareTrial(original), null);
+
+    const first = prepareTrial(original);
+
+    assert.equal(prepareTrial(original), first);
+    assert.equal(await first, files);
+    assert.equal(prepareTrial(original), first);
+    assert.equal(await prepareTrial(original.slice()), files);
+    assert.equal(responses.length, 0);
+    assert.equal(stopped.length, issued.length);
+    assert.equal(new Set(stopped).size, issued.length);
+}
+
+test('Wasm transfers follow live memory and engine changes', typedImports);
+test('A desktop reuses successful extractions and retries failures', trialCache);
