@@ -122,6 +122,166 @@ const (
     diveScreen      = 1              // One directly accessible display plane.
 )
 
+// diveGeometry returns the logical screen dimensions and guest byte count.
+func diveGeometry() (width, height, size int) {
+    width, height = systemValue(svCxScreen), systemValue(svCyScreen)
+
+    return width, height, width * height * divePixelBytes
+}
+
+// diveQueryCaps reports a linear BGR4 plane and bounds the optional format list by
+// the guest buffer.
+func (m *Machine) diveQueryCaps(p params) int {
+    const (
+        capacityOffset      = 48 // DIVE_CAPS.ulFormatLength
+        formatsOffset       = 52 // DIVE_CAPS.pFormatData
+        capsBytes           = formatsOffset + dwordBytes
+        linear              = 1 // The framebuffer is directly accessible.
+        unbanked            = 0 // It does not require bank switching.
+        formatsPerDirection = 1 // BGR4 only.
+    )
+
+    out := p[0]
+
+    if out == nullPointer || m.word(out) < capsBytes {
+        return diveBufferTooSmall
+    }
+
+    if p[1] > diveScreen {
+        return diveInvalidPlane
+    }
+
+    width, height, size := diveGeometry()
+    capacity, formats := m.word(out + capacityOffset), m.word(out + formatsOffset)
+
+    m.words(
+        out + dwordBytes,
+        diveScreen,
+        linear,
+        unbanked,
+        divePixelBytes * byteBits,
+        width,
+        height,
+        width * divePixelBytes,
+        diveBGR4,
+        size,
+        formatsPerDirection,
+        formatsPerDirection,
+        diveFormatBytes,
+    )
+
+    if formats != nullPointer {
+        if capacity < diveFormatBytes {
+            return diveBufferTooSmall
+        }
+
+        m.words(formats, diveBGR4, diveBGR4)
+    }
+
+    return rcOK
+}
+
+// diveOpen maps and seeds a single private framebuffer, returning its handle and
+// optional guest base.
+func (m *Machine) diveOpen(p params) int {
+    const (
+        screenAccess       = 0 // Reject nonzero off-screen-only requests.
+        displayPermissions = 3 // Read and write, without execute permission.
+    )
+
+    width, height, size := diveGeometry()
+    d := &m.display
+
+    if d.handle != nullHandle {
+        return diveAlreadyOpen
+    }
+
+    if p[0] == nullPointer || p[1] != screenAccess {
+        return diveInvalidOpen
+    }
+
+    uc(memMap(m.handle, diveBase, uintptr(size), displayPermissions))
+
+    m.seedVideo(width, height)
+
+    d.handle = m.next()
+
+    m.words(p[0], d.handle)
+
+    if p[2] != nullPointer {
+        m.words(p[2], diveBase)
+    }
+
+    return rcOK
+}
+
+// diveAcquireFrameBuffer grants exclusive guest access until the matching release.
+func (m *Machine) diveAcquireFrameBuffer(p params) int {
+    d := &m.display
+
+    if d.handle == nullHandle || d.handle != p[0] {
+        return diveInvalidInstance
+    }
+
+    if d.acquired {
+        return diveAlreadyAcquired
+    }
+
+    d.acquired = true
+
+    return rcOK
+}
+
+// diveDeacquireFrameBuffer presents completed framebuffer writes and ends
+// acquisition.
+func (m *Machine) diveDeacquireFrameBuffer(p params) int {
+    d := &m.display
+
+    if d.handle == nullHandle || d.handle != p[0] {
+        return diveInvalidInstance
+    }
+
+    if !d.acquired {
+        return diveNotAcquired
+    }
+
+    d.nextFrame = time.Time{}
+
+    m.presentVideo()
+
+    d.acquired = false
+
+    return rcOK
+}
+
+// diveSwitchBank reports that a linear framebuffer does not support bank switching.
+func (m *Machine) diveSwitchBank(p params) int {
+    d := &m.display
+
+    if d.handle == nullHandle || d.handle != p[0] {
+        return diveInvalidInstance
+    }
+
+    return diveBankUnavailable
+}
+
+// diveClose unmaps the screen and releases its instance.
+func (m *Machine) diveClose(p params) int {
+    d := &m.display
+
+    if d.handle == nullHandle || d.handle != p[0] {
+        return diveInvalidInstance
+    }
+
+    _, _, size := diveGeometry()
+
+    uc(memUnmap(m.handle, diveBase, uintptr(size)))
+
+    *d = diveDisplay{}
+
+    return rcOK
+}
+
 // seedVideo initializes the DIVE screen from the guest desktop. A direct
 // reader can transform existing PM pixels without capturing the host screen.
 func (m *Machine) seedVideo(w, h int) {
