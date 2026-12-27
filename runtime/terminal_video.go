@@ -134,6 +134,175 @@ func (m *Machine) videoCall(api string, a farArgs) int {
     return 0
 }
 
+// vioGetBuf returns the private text buffer as a far address and byte count.
+func (m *Machine) vioGetBuf(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    length := m.popPointer(&a)
+    address := m.popPointer(&a)
+
+    m.words(address, m.tilePointer(video))
+    m.putShort(length, textBytes)
+
+    return rcOK
+}
+
+// vioShowBuf checks that a visible byte range fits the virtual page.
+func (m *Machine) vioShowBuf(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    count := a.popWord()
+    start := a.popWord()
+
+    //the mapped buffer is already visible at the next host yield
+    if start + count > textBytes {
+        return rcVIOInvalidLength
+    }
+
+    return rcOK
+}
+
+// vioGetCurType copies the packed VIOCURSORINFO to guest memory.
+func (m *Machine) vioGetCurType(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    data := m.console.cursorType
+
+    m.write(m.popPointer(&a), data[:])
+
+    return rcOK
+}
+
+// vioSetCurType changes the cursor shape and visibility from VIOCURSORINFO.
+func (m *Machine) vioSetCurType(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    const (
+        visibilityOffset = 3 * wordBytes // attr follows yStart, cEnd and cx.
+        invisible        = 0xffff        // VIO uses all bits set to suppress the cursor.
+    )
+
+    data := m.read(m.popPointer(&a), len(m.console.cursorType))
+    m.console.hidden = le.Uint16(data[visibilityOffset:]) == invisible
+
+    copy(m.console.cursorType[:], data)
+
+    return rcOK
+}
+
+// vioGetCurPos writes the cursor column and row as separate guest words.
+func (m *Machine) vioGetCurPos(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    pos := max(firstCell, m.console.cursor)
+
+    m.putShort(m.popPointer(&a), pos % textColumns)
+    m.putShort(m.popPointer(&a), pos / textColumns)
+
+    return rcOK
+}
+
+// vioSetCurPos moves the cursor to a valid zero-based text cell.
+func (m *Machine) vioSetCurPos(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    col := a.popWord()
+    row := a.popWord()
+
+    if row >= textRows {
+        return rcVIORow
+    }
+
+    if col >= textColumns {
+        return rcVIOCol
+    }
+
+    m.console.cursor = row * textColumns + col
+
+    return rcOK
+}
+
+// vioPopUp saves the display, clearing it for an opaque popup only.
+func (m *Machine) vioPopUp(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    const (
+        popupWait   = 0x01 // Popup wait option.
+        transparent = 0x02 // Preserve visible cells behind the popup.
+    )
+
+    device := m.console
+
+    if device.popup != nil {
+        return rcVIOExistingPopup
+    }
+
+    flags := le.Uint16(m.read(m.popPointer(&a), wordBytes))
+
+    if flags &^ (popupWait | transparent) != 0 {
+        return rcVIOInvalidMask
+    }
+
+    device.savedCursor = device.cursor
+    device.popup = m.read(video, textBytes)
+
+    if flags & transparent == 0 {
+        device.cursor = firstCell
+
+        m.resetVideo()
+    }
+
+    return rcOK
+}
+
+// vioEndPopUp restores the saved text page and cursor position.
+func (m *Machine) vioEndPopUp(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    device := m.console
+
+    if device.popup == nil {
+        return rcVIONoPopup
+    }
+
+    m.write(video, device.popup)
+
+    device.popup = nil
+    device.cursor = device.savedCursor
+
+    return rcOK
+}
+
+// vioWrtTTY writes a byte stream using the terminal control characters.
+func (m *Machine) vioWrtTTY(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    count := a.popWord()
+    data := m.read(m.popPointer(&a), count)
+
+    m.videoTTY(data)
+
+    return rcOK
+}
+
 // videoInfo respects the caller's structure length and never publishes a
 // host pointer. A VIO font request reads glyphs from the bundled fixed face.
 func (m *Machine) videoInfo(api string, a farArgs) int {
@@ -367,6 +536,156 @@ func (m *Machine) scrollVideo(a farArgs) int {
     m.write(video, page)
 
     return 0
+}
+
+// videoRun locates a contiguous run without wrapping beyond the last row.
+// The available count is in cells, independent of the caller's byte count.
+func videoRun(row, col int) (addr, left, code int) {
+    if row >= textRows {
+        return nullPointer, 0, rcVIORow
+    }
+
+    if col >= textColumns {
+        return nullPointer, 0, rcVIOCol
+    }
+
+    offset := row * textColumns + col
+
+    return video + offset * cellBytes, textCells - offset, rcOK
+}
+
+// vioReadCellStr copies whole character and attribute pairs and reports bytes read.
+func (m *Machine) vioReadCellStr(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    col := a.popWord()
+    row := a.popWord()
+    addr, left, code := videoRun(row, col)
+
+    if code != rcOK {
+        return code
+    }
+
+    length := m.popPointer(&a)
+    capacity := int(le.Uint16(m.read(length, wordBytes)))
+    count := min(left, capacity / cellBytes) * cellBytes
+
+    m.write(m.popPointer(&a), m.read(addr, count))
+    m.putShort(length, count)
+
+    return rcOK
+}
+
+// vioWrtNAttr changes only the attribute of each cell in the requested run.
+func (m *Machine) vioWrtNAttr(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    col := a.popWord()
+    row := a.popWord()
+    addr, left, code := videoRun(row, col)
+
+    if code != rcOK {
+        return code
+    }
+
+    count := min(left, a.popWord())
+    cells := m.read(addr, count * cellBytes)
+    attr := m.read(m.popPointer(&a), 1)[0]
+
+    for i := range count {
+        cells[i * cellBytes + cellAttribute] = attr
+    }
+
+    m.write(addr, cells)
+
+    return rcOK
+}
+
+// vioWrtCharStrAtt writes text with one attribute, mirroring redirected output.
+func (m *Machine) vioWrtCharStrAtt(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    attribute := m.popPointer(&a)
+    col := a.popWord()
+    row := a.popWord()
+    addr, left, code := videoRun(row, col)
+
+    if code != rcOK {
+        return code
+    }
+
+    count := min(left, a.popWord())
+    cells := m.read(addr, count * cellBytes)
+    text := m.read(m.popPointer(&a), count)
+    attr := m.read(attribute, 1)[0]
+
+    for i, ch := range text {
+        cells[i * cellBytes], cells[i * cellBytes + cellAttribute] = ch, attr
+    }
+
+    if m.term == nil {
+        if len(m.outputBytes) > 0 && (row != m.row || col == 0) {
+            m.output([]byte{'\n'})
+        }
+
+        m.row = row
+
+        m.output(text)
+    }
+
+    m.write(addr, cells)
+
+    return rcOK
+}
+
+// vioScrollUp scrolls an inclusive cell rectangle, filling vacated rows.
+func (m *Machine) vioScrollUp(a farArgs) int {
+    if a.popWord() != vioHandle {
+        return rcVIOInvalidHandle
+    }
+
+    const clearArea = 0 // A zero line count requests a full clear.
+
+    fillAddress := m.popPointer(&a)
+    lines := a.popWord()
+    right := min(textColumns - 1, a.popWord())
+    bottom := min(textRows - 1, a.popWord())
+    left := a.popWord()
+    top := a.popWord()
+
+    if left > right || top > bottom {
+        return rcVIOInvalidParams
+    }
+
+    if lines == clearArea {
+        lines = bottom - top + 1
+    }
+
+    fill := m.read(fillAddress, cellBytes)
+    page := m.read(video, textBytes)
+
+    for row := top; row <= bottom; row++ {
+        for col := left; col <= right; col++ {
+            index := cellBytes * (row * textColumns + col)
+            source := fill
+
+            if row + lines <= bottom {
+                source = page[index + cellBytes * lines * textColumns:]
+            }
+
+            page[index], page[index + cellAttribute] = source[0], source[1]
+        }
+    }
+
+    m.write(video, page)
+
+    return rcOK
 }
 
 // videoTTY interprets common teletype controls on the screen and preserves
