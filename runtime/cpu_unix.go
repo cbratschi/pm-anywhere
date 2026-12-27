@@ -6,6 +6,7 @@ package pm
 #cgo linux LDFLAGS: -ldl
 #include <dlfcn.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -31,6 +32,16 @@ static void output_port(engine *h, uint32_t port, int size, uint32_t value, void
     guestOUT((uintptr_t)h, port, size, value);
 }
 static int (*p_hook_add)(engine *, size_t *, int, void *, void *, uint64_t, uint64_t, ...);
+extern int guestMapPage(uintptr_t, uint64_t);
+// missing_page asks the current CPU for one authorized page and retries the access.
+static bool missing_page(engine *h, int type, uint64_t addr, int size, int64_t value, void *data) {
+    return guestMapPage((uintptr_t)h, addr) != 0;
+}
+// install_missing uses Unicorn's start > end rule to cover the entire guest.
+static int install_missing(uintptr_t h, int kind) {
+    size_t hook;
+    return p_hook_add((engine *)h, &hook, kind, (void *)missing_page, NULL, 1, 0);
+}
 static int install_ports(uintptr_t h, int kind, int in, int out) {
     size_t hook;
     int rc = p_hook_add((engine *)h, &hook, kind, (void *)input_port, NULL, 1, 0, in);
@@ -123,6 +134,10 @@ func loadCPU(path string) {
 
     if C.load_unicorn(name, &message[0], C.size_t(len(message))) == 0 {
         panic(fmt.Errorf("load Unicorn %q: %s", path, C.GoString(&message[0])))
+    }
+
+    installPageHandler = func(handle uintptr) int32 {
+        return int32(C.install_missing(C.uintptr_t(handle), hookMissingPages))
     }
 
     installPorts = func(h uintptr) int32 { return int32(C.install_ports(C.uintptr_t(h), hookInsn, insnIn, insnOut)) }

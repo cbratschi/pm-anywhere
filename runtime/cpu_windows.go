@@ -7,6 +7,12 @@ import (
     "unsafe"
 )
 
+// missingPage accepts the six arguments of Unicorn's 64-bit memory hook.
+// Permissions come from the guest mapping, independent of the fault type.
+func missingPage(handle, _, address, _, _, _ uintptr) uintptr {
+    return supplyPage(handle, address)
+}
+
 // loadCPU binds the 64-bit Windows ABI using the standard library. The DLL
 // stays loaded while the process owns the function addresses. Unicorn
 // returns uc_err directly, independently of the Windows last-error value.
@@ -43,6 +49,30 @@ func loadCPU(path string) {
     // original memory live and stable for the duration of each foreign call.
     hook := resolve("hook_add")
     input, output := syscall.NewCallback(portIn), syscall.NewCallback(portOut)
+    missing := syscall.NewCallback(missingPage)
+    installPageHandler = func(handle uintptr) int32 {
+        const (
+            noUserData = 0 // Resolve the processor by its Unicorn handle.
+            allStart   = 1 // Unicorn treats start > end as an unrestricted range.
+            allEnd     = 0
+        )
+
+        var hookID uintptr
+
+        rc, _, _ := syscall.SyscallN(
+            hook,
+            handle,
+            uintptr(unsafe.Pointer(&hookID)),
+            hookMissingPages,
+            missing,
+            noUserData,
+            allStart,
+            allEnd,
+        )
+
+        return int32(rc)
+    }
+
     installPorts = func(h uintptr) int32 {
         var id uintptr
 
