@@ -240,10 +240,9 @@ The standard build includes the four prepared programs. Use `-Demo` only for pri
 
 ### Native desktop on Windows x64
 
-Use a Visual Studio x64 developer shell with C++ build tools and CMake on `PATH`. The first command builds Unicorn 2.1.4 with the x86 guest backend. Run it once per checkout.
+Use a Visual Studio x64 developer shell with C++ build tools, Git and CMake 3.21 or later on `PATH`. The build checks the [native CPU](third_party/unicorn/README.md) and rebuilds it when the source pin, patch, build recipe or DLL changes.
 
 ```powershell
-.\scripts\build-unicorn.ps1
 .\scripts\build.ps1
 .\release\PMAnywhere.exe -file-browser
 ```
@@ -258,15 +257,23 @@ The build script also runs [build-tk.ps1](scripts/build-tk.ps1). It checks the p
 
 ### Native desktop on Linux and macOS
 
-Install a C compiler, the Tcl/Tk 8.6 or 9 runtime, and Unicorn 2.1.4. Build from the repository root.
+For a source build, install a C compiler, Make, Git, CMake 3.21 or later, `pkg-config` and Tcl/Tk 8.6 or 9. Packages built from this revision include the same [patched Unicorn 2.1.4](third_party/unicorn/README.md) on every native host. The published 1.0 packages use the earlier engine.
 
 ```sh
-mkdir -p release
-CGO_ENABLED=1 go build -o release/pm ./cmd/pm
+target="$(go env GOOS)-$(go env GOARCH)"
+cmake "-DPM_TARGET=$target" -P scripts/build-unicorn.cmake
+
+case "$(go env GOOS)" in
+    linux) cpu=libunicorn.so.2 ;;
+    darwin) cpu=libunicorn.2.dylib ;;
+esac
+
+export PMANYWHERE_UNICORN="$PWD/release/hosts/$target/$cpu"
+CGO_ENABLED=1 go build -trimpath -o release/pm ./cmd/pm
 ./release/pm ./web/demos/pascal/COAST.EXE
 ```
 
-The Unix loader looks for `libunicorn.so.2` or `libunicorn.2.dylib`. Set `PMANYWHERE_UNICORN` to an absolute library path if needed. On Unix, disabling cgo leaves inspection, font conversion and web builds available. Running native guests needs cgo. Windows x64 has been tested interactively. The [verification record](docs/verification.md#distribution) distinguishes tested packages from cross-builds.
+The [native CPU](docs/runtime.md#native-instruction-limits) keeps the standard Unicorn 2 interface. You can also select a stock library with `PMANYWHERE_UNICORN` and an absolute path. On Unix, disabling cgo leaves inspection, font conversion and web builds available. Running native guests needs cgo. Windows x64 has been tested interactively. The [verification record](docs/verification.md#distribution) distinguishes tested packages from cross-builds.
 
 ## Development
 

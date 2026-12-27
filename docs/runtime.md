@@ -312,6 +312,18 @@ font resource readers.
 5. For a 16-bit Pascal import, use [segmented.go](../runtime/segmented.go). Record the number of argument bytes popped by the far return. Read the packed words through `farArgs` in stack order. A far pointer occupies two words.
 6. Add an independent test for the guest result and an error path. The [dispatch tests](../runtime/dispatch_test.go) check that the registered names select the intended methods. The [segmented tests](../runtime/segmented_test.go) also check the instruction bytes and stack cleanup. Run the original program on Windows and in WebAssembly to verify the interaction.
 
+## Native instruction limits
+
+An OS/2 program can run a long calculation without calling a single OS/2 API. I still need to get control back at a predictable instruction boundary. On the native host, PM Anywhere passes that limit to `uc_emu_start`. Stock Unicorn 2.1.4 normally installs a callback for each instruction in a counted run.
+
+The [native build](../third_party/unicorn/README.md) charges the number of x86 instructions in each translated block as it starts. That includes direct jumps to cached blocks. If a block would cross the limit, the engine returns to its dispatcher at the same guest address and translates a shorter block for the remaining instructions. A subsequent call can resume with the same registers, flags and segment base. There is no change to the application's LX code, the OS/2 API bridge, or the instruction budget.
+
+For example, a loop with four instructions and a limit of six runs one full iteration and two instructions of the next. A budget of six blocks would run much farther. The [resume test](../runtime/cpu_native_test.go) checks two partial iterations followed by an OS/2 import trap.
+
+Writable executable pages, memory-mapped I/O and tracing callbacks use Unicorn's instruction hook. PM Anywhere's isolated worker CPUs may still page in guest memory through their three missing-page callbacks. These callbacks install a private page without modifying the saved instruction pointer. Each CPU has its own budget. Timeout-only helpers retain their separate time limit.
+
+The [browser](#webassembly-cpu) uses the pinned Unicorn.js build and its own block limit. The native patch has no effect on that build.
+
 ## Native dependency
 
 [The native CPU bridge](../runtime/cpu_native.go) validates the library path and resolves all Unicorn functions once before the first guest starts. On 64-bit Windows it uses `syscall.SyscallN`. On Unix it uses cgo, `dlopen` and typed C calls. The C wrapper passes the cache size to the variadic `uc_ctl` as a 32-bit value. Guest pointers stay in emulated memory. A foreign call can read or write the host buffer only for the duration of that call.

@@ -13,22 +13,27 @@ later, and the tools in the [build instructions](../README.md#build-from-source)
 The packager reads project sources from the current commit and adds the
 selected Go dependencies from `go mod vendor`. Rebuild after source changes.
 
-1. On Windows run `scripts/build-unicorn.ps1`, `scripts/build.ps1` and
-   `scripts/build-web.ps1`. The Windows executables, Unicorn and Tk live in
+1. On Windows run `scripts/build.ps1` and `scripts/build-web.ps1`.
+   The Windows executables, Unicorn and Tk live in
    `release/`. Use the default web build for the public desktop.
 2. For each Linux and macOS combination of amd64 and arm64, compile
    `./cmd/pm`, `./cmd/pmweb` and `./cmd/vpc` with cgo enabled for the
    target. Use `-trimpath` and `-ldflags "-s -w"`. On Linux, pass
    `-ldflags "-s -w -extldflags=-s"` to strip debug paths from the external
    C linker as well. Place the resulting `pm`, `pmweb` and `vpc` under
-   `release/hosts/<goos>-<goarch>/`. The [workflow](../.github/workflows/release.yml)
-   includes build commands for each combination.
+   `release/hosts/<goos>-<goarch>/`. On the corresponding build host, run
+   `cmake -DPM_TARGET=<goos>-<goarch> -P scripts/build-unicorn.cmake` with
+   the same `CC`. Keep the resulting library and `unicorn-build.json` together
+   with those three launchers. The [workflow](../.github/workflows/release.yml)
+   uploads these five files per target to the packaging job.
 3. Run `python scripts/package.py` from the project root. To prepare only
    the static site and both web archives after the web build, use `--web-only`
    in a separate clean build directory. The packager downloads and verifies
    two pinned source ZIPs once. They may also be supplied offline under
    `release/sources/` as `unicorn-2.1.4.zip` and `unicorn-js-2.1.4.zip`.
-   Native packaging also verifies the wheel and Conda archive hashes in
+   Native packaging checks the CPU architecture, [engine source](../third_party/unicorn/native.json),
+   [patch](../third_party/unicorn/2.1.4-native.patch), build recipe and binary
+   against the per-host build record. It verifies the GUI archive hashes in
    [unix-runtime.json](../scripts/unix-runtime.json). For an offline rebuild,
    place those files under `release/sources/unix/` using their URL basenames.
    [The packager](../scripts/unix_runtime.py) reads zstd archives with Python
