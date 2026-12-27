@@ -11,7 +11,7 @@ import (
     "golang.org/x/text/encoding/charmap"
 )
 
-// Run is a contiguous span with common VGA foreground and background colours.
+// Run is a contiguous span with common VGA foreground and background colors.
 type Run struct{ Text, Fore, Back string }
 
 // palette maps the 16 VGA text colors to host RGB strings.
