@@ -37,14 +37,14 @@ func (m *Machine) desktopChild(h int) int {
     s := m.sizes[h]
 
     if h == m.frameHWND ||
-        m.parents[h] != 1 ||
+        m.parents[h] != hwndDesktop ||
         m.destroying[h] ||
-        m.procs[h] == 0 ||
-        s[0] < 1 ||
+        m.procs[h] == nullPointer ||
+        s[0] <= 0 ||
         s[0] > maxSurfaceAxis ||
-        s[1] < 1 ||
+        s[1] <= 0 ||
         s[1] > maxSurfaceAxis {
-        return 0
+        return nullHandle
     }
 
     return h
@@ -54,7 +54,7 @@ func (m *Machine) desktopChild(h int) int {
 func (m *Machine) popupView() *PopupView {
     h := m.popupWindow()
 
-    if h == 0 {
+    if h == nullHandle {
         return nil
     }
 
@@ -62,18 +62,15 @@ func (m *Machine) popupView() *PopupView {
 
     var parents []int
 
-    for other, proc := range m.procs {
-        if other < h &&
-            proc == m.procs[h] &&
-            m.desktopChild(other) != 0 &&
-            len(m.marks[other]) > 0 {
+    for other := range m.procs {
+        if m.popupAncestor(other, h) {
             parents = append(parents, other)
         }
     }
 
     sort.Ints(parents)
 
-    for _, p := range parents[max(0, len(parents) - 8):] {
+    for _, p := range parents[max(0, len(parents) - maxPopupParents):] {
         v.Parents = append(v.Parents, m.popupLayer(p))
     }
 
@@ -129,14 +126,14 @@ func (m *Machine) Bookmarks() error {
         return nil
     }
 
-    if m.popupWindow() != 0 {
-        return m.PopupKey(vkEsc)
+    if m.popupWindow() != nullHandle {
+        return m.DismissPopup()
     }
 
     bar := m.children[pair{m.frameHWND, toolbarID}]
-    h := m.children[pair{bar, 100}]
+    h := m.children[pair{bar, addressCaptionID}]
 
-    if h == 0 {
+    if h == nullHandle {
         return nil
     }
 
@@ -156,36 +153,80 @@ func (m *Machine) ButtonMenu(handle int) error {
     return nil
 }
 
-// popupTarget accepts the focused popup and its visible ancestors so PMApp
+// popupAncestor recognizes an older, visible level of the same guest menu.
+// The host paints and routes input to the same set of desktop children.
+func (m *Machine) popupAncestor(h, active int) bool {
+    return h < active &&
+        m.procs[h] == m.procs[active] &&
+        m.desktopChild(h) != nullHandle &&
+        len(m.marks[h]) > 0
+}
+
+// popupTarget accepts the focused popup and visible ancestors so the guest
 // can switch cascades without forcing the user to dismiss a submenu first.
 func (m *Machine) popupTarget(h int) bool {
     active := m.popupWindow()
 
-    if active == 0 || h == 0 || h > active {
-        return false
+    return active != nullHandle &&
+        h != nullHandle &&
+        (h == active || m.popupAncestor(h, active))
+}
+
+// popupPoint maps a top-left host position into bottom-up popup coordinates
+// and updates the desktop pointer for WinQueryPointerPos. Reject stale input
+// before changing pointer state.
+func (m *Machine) popupPoint(h, x, y int) (int, bool) {
+    size := m.sizes[h]
+
+    if !m.popupTarget(h) || x < 0 || y < 0 || x >= size[0] || y >= size[1] {
+        return 0, false
     }
 
-    return h == active ||
-        m.desktopChild(h) != 0 && m.procs[h] == m.procs[active] && len(m.marks[h]) > 0
+    origin := m.origin(h)
+    localY := size[1] - 1 - y
+    m.pointer = pair{origin[0] + x, origin[1] + localY}
+
+    return x | localY << wordBits, true
+}
+
+// PopupContextAt delivers a secondary click to the guest popup under the
+// pointer. The window procedure decides whether to create a context menu.
+// Coordinates include any scrolled rows. Guest execution errors propagate.
+func (m *Machine) PopupContextAt(h, x, y int) error {
+    point, ok := m.popupPoint(h, x, y)
+
+    if !ok {
+        return nil
+    }
+
+    m.post(event{h, wmButton2Down, point})
+    m.post(event{h, wmButton2Up, point})
+
+    //drain focus changes from a closing submenu before opening its replacement
+    if err := m.Run(); err != nil {
+        return err
+    }
+
+    if !m.popupTarget(h) {
+        return nil
+    }
+
+    m.post(event{h, wmContextMenu, point, pmTrue})
+
+    return m.Run()
 }
 
 // PopupMove lets PMApp highlight a row and start or cancel its own timer.
 func (m *Machine) PopupMove(h, x, y int) error {
-    if !m.popupTarget(h) ||
-        x < 0 ||
-        y < 0 ||
-        x >= m.sizes[h][0] ||
-        y >= m.sizes[h][1] {
+    point, ok := m.popupPoint(h, x, y)
+
+    if !ok {
         return nil
     }
 
     before := m.paintSerial
 
-    origin := m.origin(h)
-    localY := m.sizes[h][1] - 1 - y
-    m.pointer = pair{origin[0] + x, origin[1] + localY}
-
-    m.post(event{h, wmMouseMove, x | localY << wordBits})
+    m.post(event{h, wmMouseMove, point})
 
     if err := m.Run(); err != nil {
         return err
@@ -221,8 +262,8 @@ func (m *Machine) ToggleHistory() error {
         return nil
     }
 
-    if m.popupWindow() != 0 {
-        return m.PopupKey(vkEsc)
+    if m.popupWindow() != nullHandle {
+        return m.DismissPopup()
     }
 
     entry, _ := m.browserWindows()
@@ -255,31 +296,53 @@ func (m *Machine) PopupClickAt(h, x, y int) error {
     }
 
     if x < 0 || x >= m.sizes[h][0] || y < 0 || y >= m.sizes[h][1] {
-        return m.PopupKey(vkEsc)
+        return m.DismissPopup()
     }
 
     return m.press(h, x, m.sizes[h][1] - 1 - y)
 }
 
-// PopupKey forwards an OS/2 virtual key. Repaint a still-open window to
-// replace partial highlighting without accumulating old text or icon planes.
-func (m *Machine) PopupKey(vk int) error {
-    h := m.popupWindow()
-
-    if h == 0 {
+// DismissPopup moves focus back to the entry field after an outside click
+// or navigation. WM_FOCUSCHANGE releases the guest's combo button. Restoring
+// focus also lets the same popup receive a fresh paint when it reopens.
+func (m *Machine) DismissPopup() error {
+    if m.popupWindow() == nullHandle {
         return nil
     }
 
-    // On dismissal return focus to the entry. PMApp frees its window
-    // history on WM_FOCUSCHANGE. A bare VK_ESC only hides it and leaves
-    // the combo button pressed.
-    if vk == vkEsc {
-        entry, _ := m.browserWindows()
+    entry, _ := m.browserWindows()
 
-        m.post(event{h, wmFocusChange, entry, 0})
-    } else {
-        m.post(event{h, wmChar, kcVirtualKey, (vk & wordMask) << wordBits})
+    m.winFocusChange(params{hwndDesktop, entry})
+
+    return m.Run()
+}
+
+// PopupKey forwards a virtual key to the focused menu. A nested window
+// receives Escape itself so the guest can return focus to its parent.
+func (m *Machine) PopupKey(vk int) error {
+    h := m.popupWindow()
+
+    if h == nullHandle {
+        return nil
     }
+
+    if vk == vkEsc {
+        nested := false
+
+        for other := range m.procs {
+            if m.popupAncestor(other, h) {
+                nested = true
+
+                break
+            }
+        }
+
+        if !nested {
+            return m.DismissPopup()
+        }
+    }
+
+    m.post(event{h, wmChar, kcVirtualKey, (vk & wordMask) << wordBits})
 
     if err := m.Run(); err != nil {
         return err

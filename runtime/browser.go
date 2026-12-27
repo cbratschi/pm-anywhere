@@ -12,13 +12,14 @@ import (
 // These IDs are defined by PMApp and File Browser's FBWINDOW.PAS. Resolve
 // HWNDs through their parents on every request because controls can be rebuilt.
 const (
-    toolbarID     = 10
-    statusID      = 11
-    addressID     = 101
-    entryID       = 100
-    filePaneID    = 0xffffffff
-    fileHScrollID = 200 // Horizontal bar in column mode.
-    fileVScrollID = 201 // Vertical bar in the document pane.
+    toolbarID        = 10
+    statusID         = 11
+    addressCaptionID = 100 // Clickable Address label on the main toolbar.
+    addressID        = 101
+    entryID          = 100
+    filePaneID       = 0xffffffff
+    fileHScrollID    = 200 // Horizontal bar in column mode.
+    fileVScrollID    = 201 // Vertical bar in the document pane.
 )
 
 // ControlBox describes a PM child relative to its parent. The lower-left
@@ -95,7 +96,7 @@ func (m *Machine) Browser() *BrowserView {
     status := m.children[pair{m.frameHWND, statusID}]
     view := &BrowserView{Address: m.titles[entry], Split: m.origins[body][0]}
     bar := m.children[pair{m.frameHWND, toolbarID}]
-    view.Caption, view.Field = m.controlBox(bar, 100), m.controlBox(bar, addressID)
+    view.Caption, view.Field = m.controlBox(bar, addressCaptionID), m.controlBox(bar, addressID)
     width, height := m.sizes[m.clientHWND][0], m.sizes[m.clientHWND][1]
     panel, title, tree := m.treeWindows()
     left := m.origins[m.clientHWND][0]
@@ -121,7 +122,7 @@ func (m *Machine) Browser() *BrowserView {
     }
 
     combo := m.parents[entry]
-    caption := m.children[pair{bar, 100}]
+    caption := m.children[pair{bar, addressCaptionID}]
     view.Entry = m.controlBox(combo, entryID)
     view.Entry.X += view.Field.X
     view.Entry.Y += view.Field.Y
@@ -290,8 +291,8 @@ type IconRun struct {
     X, Y, W, H       int
 }
 
-// copyIcon follows PMApp's three raster passes on a memory PS. The colour
-// handle identifies both the mask and colour planes in the same RT_POINTER.
+// copyIcon follows PMApp's three raster passes on a memory PS. The color
+// handle identifies both the mask and color planes in the same RT_POINTER.
 // Defer their decoding until the guest copies the composition to a window.
 func (m *Machine) copyIcon(p params) {
     if p[2] != 4 {
@@ -372,7 +373,7 @@ func (m *Machine) ClickWithModifiers(x, y, modifiers int) error {
     }
 
     if m.popupWindow() != 0 {
-        return m.PopupKey(vkEsc)
+        return m.DismissPopup()
     }
 
     if hit, err := m.clickControl(x, y); hit {
