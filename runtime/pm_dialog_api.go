@@ -107,9 +107,33 @@ func (m *Machine) winSetDlgItemText(p params) int {
     return pmTrue
 }
 
-// winMapDlgPoints returns the number of points already in logical coordinates.
+// winMapDlgPoints converts signed POINTL coordinates in place using the
+// same system cell as DLGTEMPLATE. A false flag converts pixels back to
+// dialog units. CBXML uses both directions when laying out dynamic forms.
 func (m *Machine) winMapDlgPoints(p params) int {
-    return p[2]
+    address, count := p[1], p[2]
+    toPixels := p[3] != pmFalse
+
+    if count < 0 || count > maxMappedPoints || count > 0 && address == nullPointer {
+        return pmFalse
+    }
+
+    for i := range count {
+        at := address + i * pointBytes
+        point := m.gpiPoint(at)
+
+        for axis, value := range point {
+            if toPixels {
+                point[axis] = value * pixelsPerDialogUnit
+            } else {
+                point[axis] = value / pixelsPerDialogUnit
+            }
+        }
+
+        m.words(at, point[0], point[1])
+    }
+
+    return pmTrue
 }
 
 // winFontDlg runs the session's virtual font chooser.
@@ -125,55 +149,51 @@ func (m *Machine) winDefFileDlgProc(p params) int {
 // winFileDlg runs the guest file chooser and writes the selected virtual path and
 // result.
 func (m *Machine) winFileDlg(p params) int {
-    const (
-        flagsOffset  = 4      // FILEDLG.fl
-        resultOffset = 12     // FILEDLG.lReturn
-        pathOffset   = 52     // FILEDLG.szFullFile
-        saveAs       = 0x0200 // FDS_SAVEAS_DIALOG
-    )
-
     dialog := p[2]
-    path := m.pick(m.word(dialog + flagsOffset) & saveAs != 0)
+    save := m.word(dialog + fileFlagsOffset) & fdsSaveAsDialog != 0
+
+    if m.canShowDialog() && m.Choose == nil && (!save || m.ChooseSave == nil) {
+        return m.chooseDocument(dialog, save)
+    }
+
+    path := m.pick(save)
 
     if path == "" {
-        m.words(dialog + resultOffset, didCancel)
+        m.words(dialog + fileResultOffset, didCancel)
 
         return pmTrue
     }
 
-    m.words(dialog + resultOffset, didOK)
-    m.putText(dialog + pathOffset, path, guestPathBytes)
+    m.words(dialog + fileResultOffset, didOK)
+    m.putText(dialog + filePathOffset, path, guestPathBytes)
 
     return pmTrue
 }
 
-// winMessageBox queues a virtual notification and chooses a safe response when
-// confirmation is unavailable.
+// winMessageBox waits for an explicit guest button in an interactive PM frame.
+// Headless and noninteractive callers receive a notification and a safe result.
 func (m *Machine) winMessageBox(p params) int {
-    const (
-        maxNotifications = 8    // Limit unacknowledged host notifications.
-        buttons          = 0x0f // Message box button group in the style word.
-        okCancel         = 1    // MB_OKCANCEL
-        yesNo            = 4    // MB_YESNO
-        yesNoCancel      = 5    // MB_YESNOCANCEL
-        chooseOK         = 1    // MBID_OK
-        chooseCancel     = 2    // MBID_CANCEL
-        chooseNo         = 7    // MBID_NO
-    )
+    const maxNotifications = 8 // Limit unacknowledged host notifications.
+
+    message := Dialog{m.text(p[3]), m.text(p[2])}
+
+    if m.canShowDialog() {
+        return m.showMessage(message, p[5])
+    }
 
     check(len(m.dialogs) < maxNotifications, "dialog limit")
 
-    m.dialogs = append(m.dialogs, Dialog{m.text(p[3]), m.text(p[2])})
+    m.dialogs = append(m.dialogs, message)
 
     //the asynchronous host notification cannot authorize a destructive choice
-    switch p[5] & buttons {
-        case okCancel, yesNoCancel:
-            return chooseCancel
+    switch p[5] & mbGroupMask {
+        case mbOKCancel, mbYesNoCancel:
+            return mbIDCancel
 
-        case yesNo:
-            return chooseNo
+        case mbYesNo:
+            return mbIDNo
 
         default:
-            return chooseOK
+            return mbIDOK
     }
 }

@@ -103,7 +103,7 @@ func (m *Machine) mapPoints(p params) int {
     a, b := m.origin(p[0]), m.origin(p[1])
     dx, dy := a[0] - b[0], a[1] - b[1]
 
-    check(p[3] <= 4096, "oversized point array")
+    check(p[3] <= maxMappedPoints, "oversized point array")
 
     for i := range p[3] {
         at := p[2] + i * 8
@@ -236,15 +236,15 @@ func (m *Machine) standardWindow(p params) int {
     return m.frameHWND
 }
 
-// childWindow creates a PM control or a registered child window. PMApp's
-// bitmap buttons encode their command ID as the control ID minus 0x2000.
+// childWindow creates a PM control or a registered child window. A WC_MENU
+// can supply a frame action bar without an RT_MENU resource. PMApp's bitmap
+// buttons encode their command ID as the control ID minus 0x2000.
 func (m *Machine) childWindow(p params) int {
     const (
         buttonCommandOffset = 0x2000 // Added to command IDs by PMApp.
         frameDataSize       = 10     // Size of the packed FRAMECDATA in bytes.
         sliderDataSize      = 12     // The two scales must fit in SLDCDATA.
         valueSetDataSize    = 8      // Header followed by the grid dimensions.
-        noListSelection     = -1     // LIT_NONE, before the user selects a row.
     )
 
     parent, class, caption := p[0], p[1], p[2]
@@ -254,6 +254,10 @@ func (m *Machine) childWindow(p params) int {
 
     if class >= systemClassPrefix {
         classID = class & wordMask
+    }
+
+    if classID == wcMenu && len(m.loadedMenus) >= maxLoadedMenus {
+        return nullHandle
     }
 
     if m.parents == nil {
@@ -268,6 +272,20 @@ func (m *Machine) childWindow(p params) int {
     m.titles[handle] = title
     m.values[pair{handle, qwlStyle}] = p[3]
 
+    if classID == wcMenu {
+        m.systemClasses[handle] = wcMenu
+        m.owners[handle] = p[8]
+        m.loadedMenus[handle] = nil
+
+        if parent == m.frameHWND && id == fidMenu && p[3] & msActionBar != 0 {
+            m.menuHWND = handle
+            m.frameFlags |= fcfMenu
+            m.Menu = nil
+        }
+
+        return handle
+    }
+
     if classID == wcFrame && parent == hwndDesktop &&
         !m.manualFrame && m.procs[m.clientHWND] == 0 {
         m.attachFrame(handle, p[11])
@@ -276,7 +294,13 @@ func (m *Machine) childWindow(p params) int {
         m.createFrameControls(handle, m.word(p[11] + 2))
     }
 
-    if m.manualFrame {
+    field := isFieldClass(classID)
+    paneControl := field || classID == wcButton || classID == wcStatic || classID == wcValueSet
+    dialogControl := paneControl || classID == wcSlider || classID == wcSpinButton ||
+        classID == wcNotebook || classID == wcContainer || classID == wcMLE || classID == wcScrollbar
+    inDialog := dialogControl && parent == m.clientHWND && m.standardDialogFrame()
+
+    if m.manualFrame || inDialog {
         m.owners[handle] = p[8]
 
         if classID == wcSlider && p[11] != 0 && m.word(p[11]) >= sliderDataSize {
@@ -298,16 +322,16 @@ func (m *Machine) childWindow(p params) int {
             //the spin button owns an entry field with ID 1
             entry := m.next()
 
-            m.children[pair{handle, 1}] = entry
+            m.children[pair{handle, spinEntryID}] = entry
             m.parents[entry] = handle
             m.owners[entry] = handle
             m.systemClasses[entry] = wcEntryField
             m.controls[entry] = &standardControl{
                 owner:     handle,
-                selection: noListSelection,
+                selection: litNone,
                 dialogItem: dialogItem{
                     Handle: entry,
-                    ID:     1,
+                    ID:     spinEntryID,
                     Class:  wcEntryField,
                 },
             }
@@ -328,9 +352,9 @@ func (m *Machine) childWindow(p params) int {
         }
     }
 
-    field := isFieldClass(classID)
-    paneControl := field || classID == wcButton || classID == wcStatic || classID == wcValueSet
-    inDialog := paneControl && parent == m.clientHWND && m.standardDialogFrame()
+    if classID == wcScrollbar {
+        m.scrollbars[handle] = scrollbar{}
+    }
 
     if inDialog || paneControl && m.inFilePane(parent) || field && m.manualFrame {
         owner := p[8]
@@ -349,6 +373,8 @@ func (m *Machine) childWindow(p params) int {
         if inDialog {
             //static labels often share a 16-bit ID, so preserve each handle in creation order
             item.ID &= wordMask
+            item.X, item.Y = m.origins[handle][0], m.origins[handle][1]
+            item.W, item.H = width, height
             m.systemClasses[handle] = classID
             m.owners[handle] = owner
             m.dialogItems = append(m.dialogItems, item)
@@ -356,7 +382,7 @@ func (m *Machine) childWindow(p params) int {
 
         m.controls[handle] = &standardControl{
             owner:      owner,
-            selection:  noListSelection,
+            selection:  litNone,
             dialogItem: item,
         }
 
@@ -367,10 +393,6 @@ func (m *Machine) childWindow(p params) int {
         m.Disabled[handle] = p[3] & wsDisabled != 0
 
         return handle
-    }
-
-    if classID == wcScrollbar {
-        m.scrollbars[handle] = scrollbar{}
     }
 
     if classID == wcButton {
