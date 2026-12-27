@@ -3,6 +3,11 @@
 // One program can load this many guest DLLs from the same selection.
 const guestLibraryLimit = 32;
 
+// Reserve both PM frame edges and the trailing toolbar margin. Match the
+// native adapter's upper bound for applications that lay out very wide bars.
+const toolbarInsets = 14;
+const toolbarLimit = 900;
+
 const sessionMode = window.frameElement?.pmMode || location.hash;
 const ideFrame = sessionMode === '#vp' && parent !== window;
 const desktop = (sessionMode === '#desktop' && parent !== window) || ideFrame;
@@ -11,6 +16,7 @@ let vpWindow;
 let lastCaption;
 let pendingStyle = false;
 let displaySize = '0x0';
+let toolbarWidth = 0;
 let alarmAudio;
 
 /**
@@ -92,8 +98,8 @@ const label = (text) => {
     return (translateMenu ? words[name] : name).replace('~', '');
 };
 
-// Each suspended modal loop owns at most one focused editor in this session.
-const suspendedEditors = new Map();
+// Each suspended PM frame owns its zoom state and any uncommitted editor text.
+const suspendedFrames = new Map();
 
 let hasDemo = false,
     cpuModule,
@@ -153,7 +159,7 @@ function status() {
  * Releases the current guest and clears its presentation state.
  */
 function endSession() {
-    suspendedEditors.clear();
+    suspendedFrames.clear();
     notifyDesktop('close');
     pointerTimer(null);
     renderPopup(null);
@@ -239,10 +245,20 @@ function toolbar(first) {
 
     bar.style.height = guest.toolbarHeight + 'px';
 
-    const extent = Math.max(...guest.buttons.map((b) => b.x + b.width), 640);
+    const extent = Math.max(...guest.buttons.map((b) => b.x + b.width), 0);
+    const minimum =
+        extent && guest.toolbarHeight ? Math.min(extent + toolbarInsets, toolbarLimit) : 0;
 
-    if (guest.browser && !frame.classList.contains('full') && (first || extent > bar.clientWidth)) {
-        frame.style.width = Math.min(extent + 14, innerWidth) + 'px';
+    if (minimum !== toolbarWidth) {
+        toolbarWidth = minimum;
+
+        if (desktop) {
+            notifyDesktop('toolbar', { width: minimum });
+        } else if (minimum) {
+            frame.style.minWidth = 'min(' + minimum + 'px, 100%)';
+        } else {
+            frame.style.removeProperty('min-width');
+        }
     }
 
     for (const tool of guest.buttons) {
@@ -508,6 +524,7 @@ function reconcileFrame(result) {
  */
 function freezeOwner() {
     const host = parent.document.createElement('div');
+    const surface = parent.document.createElement('div');
     const shadow = host.attachShadow({ mode: 'open' });
     const sheet = document.querySelector('link[rel="stylesheet"]').cloneNode();
     const copy = frame.cloneNode(true);
@@ -520,6 +537,13 @@ function freezeOwner() {
 
     host.style.cssText = frameElement.parentElement.style.cssText;
     host.inert = true;
+
+    //scale the same outer surface as the live iframe, outside the PM frame's size limits
+    surface.setAttribute('part', 'surface');
+
+    surface.style.position = 'absolute';
+    surface.style.inset = '0';
+
     copy.style.width = '100%';
     copy.style.height = '100%';
     copy.style.inset = '0';
@@ -538,7 +562,8 @@ function freezeOwner() {
         select.selectedIndex = selects[i].selectedIndex;
     }
 
-    shadow.append(sheet, copy);
+    surface.append(copy);
+    shadow.append(sheet, surface);
 
     return host;
 }
@@ -713,14 +738,21 @@ function send(...args) {
 
         currentSize = '';
 
+        drag = null;
+
         if (depth > previousDepth) {
             const editor = suspendEditor();
+            const full = frame.classList.contains('full');
 
-            if (editor) {
-                suspendedEditors.set(previousDepth, editor);
-            }
-
+            suspendedFrames.set(previousDepth, { editor, full });
             suspendOwner(depth, editor);
+
+            //a new dialog has its own title bar, even over a maximized owner
+            if (desktop) {
+                frame.classList.remove('full');
+            }
+        } else if (desktop && depth < previousDepth) {
+            frame.classList.toggle('full', !!suspendedFrames.get(depth)?.full);
         }
 
         if (depth !== previousDepth) {
@@ -757,10 +789,10 @@ function send(...args) {
             );
 
             if (depth < previousDepth) {
-                const editor = suspendedEditors.get(depth);
+                const editor = suspendedFrames.get(depth)?.editor;
 
                 for (let level = depth; level < previousDepth; level++) {
-                    suspendedEditors.delete(level);
+                    suspendedFrames.delete(level);
                 }
 
                 restoreEditor(editor, true);
@@ -799,7 +831,7 @@ function load(name, data, member = '', ...input) {
  * @returns {unknown} Result of the initial guest command.
  */
 function loadImage(action, name, data, member, input) {
-    suspendedEditors.clear();
+    suspendedFrames.clear();
     dismiss();
 
     el('restore').hidden = true;
@@ -1178,43 +1210,90 @@ function zoom() {
     drawCaption();
 }
 
-el('title').ondblclick = zoom;
-el('title').onpointerdown = (e) => {
-    if (e.button !== 0 || frame.classList.contains('full')) {
+/**
+ * Saves the grab point once so rounding and clamping cannot accumulate.
+ * @param {PointerEvent} event Initial title bar press.
+ */
+function startTitleDrag(event) {
+    if (
+        event.button !== 0 ||
+        !event.isPrimary ||
+        drag ||
+        frame.classList.contains('full') ||
+        frame.classList.contains('guestScreen')
+    ) {
         return;
     }
 
-    drag = desktop
-        ? [e.screenX, e.screenY]
-        : [e.clientX - frame.offsetLeft, e.clientY - frame.offsetTop];
+    drag = {
+        id: event.pointerId,
+        x: desktop ? event.clientX : event.clientX - frame.offsetLeft,
+        y: desktop ? event.clientY : event.clientY - frame.offsetTop,
+    };
 
-    e.target.setPointerCapture(e.pointerId);
-};
+    event.currentTarget.setPointerCapture(event.pointerId);
+}
+
 /**
- * Tracks a captured title bar drag across the desktop.
+ * Places the same point of the title bar under the pointer on each event.
+ * Convert from the moving iframe to desktop pixels, including the scale
+ * of an oversized dialog. Some browsers withhold screen coordinates.
+ * @param {PointerEvent} event Motion or final release of the captured pointer.
  */
-el('title').onpointermove = (e) => {
-    if (!drag) {
+function moveTitle(event) {
+    if (event.pointerId !== drag?.id) {
         return;
     }
 
     if (desktop) {
-        notifyDesktop('move', { dx: e.screenX - drag[0], dy: e.screenY - drag[1] });
+        const bounds = frameElement.getBoundingClientRect();
+        const position = frameElement.parentElement.style;
 
-        drag = [e.screenX, e.screenY];
+        notifyDesktop('move', {
+            first: !drag.sent,
+            last: event.type === 'pointerup',
+            left:
+                parseFloat(position.left) + ((event.clientX - drag.x) * bounds.width) / innerWidth,
+            top:
+                parseFloat(position.top) + ((event.clientY - drag.y) * bounds.height) / innerHeight,
+        });
+
+        drag.sent = true;
 
         return;
     }
 
+    const workspace = el('workspace');
+    const left = event.clientX - drag.x;
+    const top = event.clientY - drag.y;
+
     frame.style.left =
-        Math.max(
-            0,
-            Math.min(el('workspace').clientWidth - frame.offsetWidth, e.clientX - drag[0]),
-        ) + 'px';
-    frame.style.top =
-        Math.max(0, Math.min(el('workspace').clientHeight - 30, e.clientY - drag[1])) + 'px';
-};
-el('title').onlostpointercapture = () => (drag = null);
+        Math.max(0, Math.min(workspace.clientWidth - frame.offsetWidth, left)) + 'px';
+    frame.style.top = Math.max(0, Math.min(workspace.clientHeight - 30, top)) + 'px';
+}
+
+/**
+ * Ends only the active drag. A canceled pointer has no final position.
+ * @param {PointerEvent} event Release, cancel or capture change.
+ */
+function finishTitleDrag(event) {
+    if (event.pointerId !== drag?.id) {
+        return;
+    }
+
+    if (event.type === 'pointerup') {
+        moveTitle(event);
+    }
+
+    drag = null;
+}
+
+el('title').ondblclick = zoom;
+el('title').onpointerdown = startTitleDrag;
+el('title').onpointermove = moveTitle;
+el('title').onpointerup = finishTitleDrag;
+el('title').onpointercancel = finishTitleDrag;
+el('title').onlostpointercapture = finishTitleDrag;
 el('maximize').onclick = zoom;
 el('minimize').onclick = () => {
     if (desktop) {
