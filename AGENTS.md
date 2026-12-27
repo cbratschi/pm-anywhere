@@ -22,13 +22,43 @@ and `npm run check:web` as applicable. Document optional test fixtures that
 were unavailable. A public web package uses an explicit file list. Never
 upload the working web directory or publish as a side effect of building.
 
+## No magic numbers
+
+Apply this rule to new and changed hand-written code, including tests.
+
+- Give every number that carries domain meaning a descriptive name. This
+  includes return codes, flags, masks, shifts, IDs, structure sizes, byte
+  offsets, limits, dimensions, timeouts, rates, conversion factors and
+  sentinel values. Apply the same rule to numeric case labels and to zero,
+  one or minus one when they represent a special value.
+- Reuse an existing constant for the same concept. Keep distinct meanings
+  separate even when the values happen to match. Prefer typed constants,
+  enums, standard library definitions and derived expressions. Define a
+  constant in the narrowest useful scope and group related values.
+- Document the meaning, units, origin or external identifier, and any
+  compatibility constraint. Explain why a chosen limit or delay is needed.
+  Avoid names that only spell out the number or its storage type.
+- Keep self-explanatory arithmetic, loop and positional indexes literal.
+  Keep exact data in fixtures and numeric definitions in a documented
+  format or protocol catalog. Explain any non-obvious test input or
+  expected result. Keep independent expected values independent.
+- During review, inspect changed code for unexplained numeric literals,
+  including hexadecimal and negative values. Verify that named replacements
+  preserve widths, signs, units, rounding and boundary behavior.
+
+For OS/2 APIs, use the published symbol and guest width where known.
+Keep module ordinals together with the exported name and callable in the
+registry. Use the named handler for an internal call. Document packed
+fields and decode raw arguments at the ABI boundary. Never use host
+pointer sizes to infer an OS/2 structure layout.
+
 ## Go formatting and review
 
 Apply these rules to new and changed hand-written Go code, including tests.
 Read the applicable project instructions and nearby hand-written examples first.
 Keep changes scoped to the task. Preserve behavior, unrelated edits and Git staging.
-Use native Go formatting as the baseline. The four-space indentation and
-switch layout below take precedence over the indentation produced by gofmt.
+Use native Go formatting as the baseline. The four-space indentation, switch
+layout and binary operator spacing below take precedence over gofmt.
 
 ### Layout
 
@@ -51,17 +81,21 @@ switch layout below take precedence over the indentation produced by gofmt.
   next independent step, including any comment that introduces that step.
 - Separate a group of local constants from neighboring statements with one
   blank line. Keep consecutive constants together.
-- Leave one blank line between an assignment and its guard, even for a
-  simple `if err != nil`. Leave one blank line between a local `var` declaration
-  and a short variable declaration. Leave one blank line before a `defer`
-  or group of consecutive `defer` statements, including after a guard or a
-  callback assignment. Keep comments with the step they introduce.
+- Keep a simple `if err != nil` directly below its call. Leave one blank line
+  between an assignment and a compound check such as
+  `if err != nil || decode(data) != want`. Keep the check's comments with it.
+  Keep resource acquisition, its guard and the matching `defer` together.
   Separate the next step with a blank line. In tests, separate setup,
   execution and verification where distinct.
 - Use one statement per line and expand control-flow bodies onto separate
   lines. Short initializers in `if`, `switch` and `for` are fine. Keep a clear
   `switch` for discrete cases. Use named functions for substantial callbacks
   and named types for complex inputs. Simple predicates can stay inline.
+- Leave a space on both sides of a binary operator, including in arguments,
+  assignments, indexes and nested expressions. Write `pos[0] - origin[0]`,
+  `items[i + 1]` and `offset + row * stride`. Keep unary operators attached
+  to their operand, as in `-delta`, `*ptr` and `&value`. Preserve comments,
+  literal data and line breaks. Apply this spacing after the native formatter.
 - Wrap for readability. Avoid arbitrary column limits. Break long conditions
   at logical boundaries with `&&` or `||` at the end of the preceding line.
   When wrapping chained calls, leave the dot on the preceding line.
@@ -112,7 +146,6 @@ cases := []testCase{{
 // It trims whitespace and skips blank lines and comments.
 func readLabels(path string) ([]string, error) {
     data, err := os.ReadFile(path)
-
     if err != nil {
         return nil, err
     }
@@ -140,7 +173,7 @@ func readLabels(path string) ([]string, error) {
 ### Before handover
 
 1. Inspect `gofmt -d` on explicit changed Go paths, including new files.
-   Expect indentation differences for spaces and switch clauses. Verify that
+   Expect differences in indentation and binary operator spacing. Verify that
    applying the project layout to gofmt output reproduces the final files.
    Correct other task-owned differences and recheck. Preserve unrelated formatting.
    Leave vendor and generated output untouched. Fix generated formatting

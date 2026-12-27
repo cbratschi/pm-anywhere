@@ -44,7 +44,6 @@ func run() {
 
     for range 2 {
         result, err := layout(source)
-
         if err != nil {
             t.Fatal(err)
         }
@@ -77,7 +76,6 @@ func TestLayout(t *testing.T) {
         "}\n"
 
     first, err := layout([]byte(input))
-
     if err != nil {
         t.Fatal(err)
     }
@@ -87,7 +85,6 @@ func TestLayout(t *testing.T) {
     }
 
     second, err := layout(first)
-
     if err != nil {
         t.Fatal(err)
     }
@@ -106,6 +103,7 @@ func check() {
     const file = "notes.txt"
     const want = "sample"
     original := []byte(want)
+
     err := m.put(file, original)
     if err != nil {
         return
@@ -134,8 +132,8 @@ func check() {
     const want = "sample"
 
     original := []byte(want)
-    err := m.put(file, original)
 
+    err := m.put(file, original)
     if err != nil {
         return
     }
@@ -157,7 +155,6 @@ func check() {
 
     for _, input := range []string{source, want} {
         got, err := layout([]byte(input))
-
         if err != nil {
             t.Fatal(err)
         }
@@ -184,7 +181,6 @@ func TestFormatFile(t *testing.T) {
     }
 
     got, err := os.ReadFile(path)
-
     if err != nil {
         t.Fatal(err)
     }
@@ -209,5 +205,169 @@ func TestFormatFile(t *testing.T) {
 
     if changed, err := formatFile(path, true); err != nil || changed {
         t.Fatalf("generated file was reformatted: %t, %v", changed, err)
+    }
+}
+
+// TestBinarySpacing checks nested expressions, mixed unary and binary operators,
+// continued expressions, and text that looks like Go code inside literal data.
+func TestBinarySpacing(t *testing.T) {
+    const source = `package example
+
+func place() {
+    x, y = pos[0]-origin[0], pos[1]-origin[1]
+    draw(items[i+1], offset+row*stride, -delta, *ptr, &value, flags&^mask)
+    print(a+b/c%d, a- -b, a* *ptr, 1e-4, word<<shift|bit, a&b, a^b)
+    //x-y
+    show("a+b", '×', ` + "`i-j\nraw+x`" + `, grösse+δ)
+    draw(offset+ //stride
+        row*stride)
+}
+`
+    const want = `package example
+
+func place() {
+    x, y = pos[0] - origin[0], pos[1] - origin[1]
+
+    draw(items[i + 1], offset + row * stride, -delta, *ptr, &value, flags &^ mask)
+    print(a + b / c % d, a - -b, a * *ptr, 1e-4, word << shift | bit, a & b, a ^ b)
+    //x-y
+    show("a+b", '×', ` + "`i-j\nraw+x`" + `, grösse + δ)
+    draw(offset + //stride
+        row * stride)
+}
+`
+
+    for _, input := range []string{source, want} {
+        got, err := layout([]byte(input))
+        if err != nil {
+            t.Fatal(err)
+        }
+
+        if string(got) != want {
+            t.Fatalf("got\n%s\nwant\n%s", got, want)
+        }
+    }
+}
+
+// TestAcquisitionGroup keeps an error check and its resource cleanup next to
+// the acquisition without changing the spacing before an independent step.
+func TestAcquisitionGroup(t *testing.T) {
+    const source = `package example
+
+func read() {
+    f, err := open()
+
+    if err != nil {
+        return
+    }
+
+    defer f.Close()
+
+    data, err := load(f)
+    if err != nil || len(data) == 0 {
+        return
+    }
+}
+`
+    const want = `package example
+
+func read() {
+    f, err := open()
+    if err != nil {
+        return
+    }
+    defer f.Close()
+
+    data, err := load(f)
+
+    if err != nil || len(data) == 0 {
+        return
+    }
+}
+`
+
+    for _, input := range []string{source, want} {
+        got, err := layout([]byte(input))
+        if err != nil {
+            t.Fatal(err)
+        }
+
+        if string(got) != want {
+            t.Fatalf("got\n%s\nwant\n%s", got, want)
+        }
+    }
+}
+
+// TestStepBoundaries distinguishes nil pointer checks from error guards,
+// keeps deferred cleanup with its acquisition and respects attached comments.
+func TestStepBoundaries(t *testing.T) {
+    const source = `package example
+
+func openView() {
+    file, openErr := open()
+
+    if openErr != nil {
+        return
+    }
+
+    defer file.Close()
+    //next step
+    buffer := acquire()
+
+    defer buffer.Release()
+    view := lookup()
+    if view != nil {
+        draw(view)
+    }
+    //preserve this comment after the guard
+    for _, item := range items {
+        draw(item)
+    }
+    finish()
+    result = buffer.Bytes()
+    return
+}
+`
+    const want = `package example
+
+func openView() {
+    file, openErr := open()
+    if openErr != nil {
+        return
+    }
+    defer file.Close()
+
+    //next step
+    buffer := acquire()
+    defer buffer.Release()
+
+    view := lookup()
+
+    if view != nil {
+        draw(view)
+    }
+
+    //preserve this comment after the guard
+    for _, item := range items {
+        draw(item)
+    }
+
+    finish()
+
+    result = buffer.Bytes()
+
+    return
+}
+`
+
+    for _, input := range []string{source, want} {
+        got, err := layout([]byte(input))
+        if err != nil {
+            t.Fatal(err)
+        }
+
+        if string(got) != want {
+            t.Fatalf("got\n%s\nwant\n%s", got, want)
+        }
     }
 }

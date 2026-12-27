@@ -3,7 +3,8 @@
 Contributions are welcome when they follow the [project rules](AGENTS.md).
 Read the [architecture notes](docs/runtime.md) and [compatibility table](docs/compatibility.md)
 before changing the runtime. Browser contributions also follow the
-[web rules](web/AGENTS.md).
+[web rules](web/AGENTS.md). Follow the [no magic numbers rule](AGENTS.md#no-magic-numbers)
+for code and tests. Name and document guest constants, units and limits.
 
 ## Bug reports
 
