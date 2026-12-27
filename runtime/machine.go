@@ -28,6 +28,7 @@ const (
     batchCallLimit          = 180_000               // Compiler pass or child-process turn.
     batchInstructions       = 30_000_000            // Longer uninterrupted CLI computations.
     hostSlice               = 45 * time.Millisecond // Return control during startup or background work.
+    frameInstructions       = 262_144               // Bound guest work between interactive host polls.
 )
 
 // Machine owns one guest and its private drive. Use it from one goroutine.
@@ -67,7 +68,7 @@ type Machine struct {
     Name          string // Canonical guest path of the executable.
     Calls         int    // OS/2 import calls observed since startup.
     LastAPI       string // Most recently dispatched call, for fault diagnostics.
-    DeniedThreads int    // Requests outside the cooperative worker limits.
+    DeniedThreads int    // Requests outside the guest worker limits.
     ExitCode      int    // -1 while running or faulted, otherwise the guest exit status.
 
     // Trace receives API names and the first five raw stack words when set.
@@ -110,6 +111,7 @@ type Machine struct {
 
     sound         soundBlaster
     releasePorts  func()
+    parallel      *processorGroup // Nil for the standard single-processor guest.
     workers       []worker
     blocked       []worker // Suspended or waiting for a semaphore.
     pmErrors      pmErrorState
@@ -246,6 +248,10 @@ func (m *Machine) Close() {
     }
 
     defer m.cpu.Close()
+
+    if m.parallel != nil {
+        m.parallel.pool.close()
+    }
 
     for _, list := range [][]worker{m.workers, m.blocked} {
         for _, w := range list {
@@ -560,6 +566,10 @@ func (m *Machine) runSlice() (err error) {
     }()
 
     if !m.initialized {
+        if m.parallel != nil && len(m.Tools) > 0 {
+            return fmt.Errorf("child tools require a single guest processor")
+        }
+
         m.initialized = true
 
         if len(m.Tools) > 0 {
@@ -683,7 +693,6 @@ func (m *Machine) arguments() (p params) {
 func (m *Machine) execute() bool {
     const (
         cooperativeInstructions = 1_000_000              // Bound UI polling latency during concurrent work.
-        frameInstructions       = 262_144                // Poll between short Wasm blocks during image conversion.
         filterInstructions      = 64_000_000             // Initial allowance for long native image filters.
         encodingInstructions    = 8_000_000              // Limit later encoding passes between host polls.
         transferInstructions    = 65_536                 // Short turns while threads compete for a device.
@@ -747,6 +756,8 @@ func (m *Machine) execute() bool {
     pc := m.reg(ip)
     started := time.Now()
     ran := false
+    parallel := m.parallel != nil && m.workerID != mainThreadID && m.atThreadRoot() &&
+        !cooperative && !m.AsyncStartup && m.parent == nil && len(m.Tools) == 0
 
     for {
         now := time.Now()
@@ -771,7 +782,9 @@ func (m *Machine) execute() bool {
             m.sliceEnd = now.Add(hostSlice)
         }
 
-        m.budget--
+        if !parallel || m.parallel.current.remaining == 0 {
+            m.budget--
+        }
 
         reading := m.media != nil && len(m.media.ready) != 0
 
@@ -828,10 +841,27 @@ func (m *Machine) execute() bool {
             continue
         }
 
-        rc := emuStart(m.handle, uint64(pc), 0, timeout, count)
+        size := count
+        probe := false
+
+        if parallel {
+            size, probe = m.turnSize(count)
+        }
+
+        rc := emuStart(m.handle, uint64(pc), 0, timeout, size)
         ran = true
         pc = m.reg(ip)
         addr := pc - breakpointBytes
+
+        if probe && rc == ucSuccess && pc != nullPointer {
+            m.parallel.current = computeTurn{
+                remaining: count - size,
+                eligible:  true,
+            }
+            m.preempted = true
+
+            return false
+        }
 
         //a translation block may end before the next PM call
         if rc == ucSuccess && pc != nullPointer && (cooperative || interactive) {

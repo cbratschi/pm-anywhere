@@ -7,6 +7,7 @@ const virtualAddressLimit = 512 << 20
 // OS/2 memory query flags describe the guest view of each 4 KiB page.
 // The CPU backend always keeps the private heap non-executable.
 const (
+    pagGuard    = 0x08 // PAG_GUARD needs the process CPU to handle a first access.
     pagCommit   = 0x10
     pagDecommit = 0x20
     pagDefault  = 0x400

@@ -212,7 +212,7 @@ func (m *Machine) dosKillProcess(p params) int {
     return m.killProcess(p[0], p[1])
 }
 
-// dosWaitThread waits cooperatively for a guest thread to finish.
+// dosWaitThread waits for or polls a guest thread without blocking its runnable peers.
 func (m *Machine) dosWaitThread(p params) int {
     return m.waitThread(p[0], p[1])
 }
@@ -261,12 +261,21 @@ func (m *Machine) dosWaitChild(p params) int {
     return m.waitChild(p)
 }
 
-// dosEnterCritSec acknowledges entry under the serialized virtual scheduler.
+// dosEnterCritSec keeps an exclusive region on the process CPU until the
+// last matching exit. Serial sessions already execute one thread at a time.
 func (m *Machine) dosEnterCritSec(_ params) int {
+    if m.parallel != nil {
+        m.parallel.critical++
+    }
+
     return rcOK
 }
 
-// dosExitCritSec acknowledges exit under the serialized virtual scheduler.
+// dosExitCritSec restores parallel eligibility after the outermost exit.
 func (m *Machine) dosExitCritSec(_ params) int {
+    if m.parallel != nil && m.parallel.critical > 0 {
+        m.parallel.critical--
+    }
+
     return rcOK
 }

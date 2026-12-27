@@ -64,6 +64,8 @@ type worker struct {
     id, entry, arg, stack int
     base                  int // Zero before the first dispatch.
     ctx                   uintptr
+    turn                  computeTurn   // Remaining x86 allowance after an interrupted compute burst.
+    serialAt              int           // Resume this thread on the process CPU at a known conflicting instruction.
     queue                 *Presentation // PM queue whose next message resumes this thread.
     suspended             bool
     event                 int       // Nonzero while waiting for an event semaphore.
@@ -379,9 +381,13 @@ func (m *Machine) atThreadRoot() bool {
     return m.depth == m.workerDepth
 }
 
-// runWorker saves the main thread and runs one bounded task until exit or
-// an indefinite event wait. No host thread is started.
+// runWorker dispatches independent native compute turns together if possible.
+// All API calls, waits and fallback execution use the saved process CPU.
 func (m *Machine) runWorker() {
+    if m.parallel != nil && m.parallel.pool.advance(m) {
+        return
+    }
+
     w := m.workers[0]
     m.workers = m.workers[1:]
 
@@ -414,6 +420,11 @@ func (m *Machine) runWorker() {
     yielded := false
 
     m.switchStorage(0, w.id)
+
+    if m.parallel != nil {
+        m.parallel.current = w.turn
+        w.turn = computeTurn{}
+    }
 
     m.workerID = w.id
     m.workerDepth = m.depth
@@ -454,6 +465,15 @@ func (m *Machine) runWorker() {
 
     if m.preempted {
         m.preempted = false
+
+        if m.parallel != nil {
+            w.turn = m.parallel.current
+            m.parallel.current = computeTurn{}
+
+            if w.turn.eligible && w.serialAt != nullPointer && w.serialAt == m.reg(ip) {
+                w.turn.eligible = false
+            }
+        }
 
         uc(ctxSave(m.handle, w.ctx))
 
