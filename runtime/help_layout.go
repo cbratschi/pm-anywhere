@@ -204,9 +204,11 @@ func (p *helpPage) figure(book *ipf.Book, span ipf.Span, remaining int) int {
 // paint maps the current page to the PM client. All captions, text, images
 // and hit regions use the same logical coordinates on both host adapters.
 func (w *helpWindow) paint() {
-    limit := max(0, w.page.height - (helpBottom - helpTop))
+    limit := max(0, w.page.height - helpViewHeight)
     top := min(max(0, w.current.top), limit)
     w.current.top = top
+
+    w.updateBar(limit)
 
     for _, button := range w.dialogItems {
         switch button.ID {
@@ -222,16 +224,16 @@ func (w *helpWindow) paint() {
     }
 
     w.marks[w.clientHWND] = []Mark{{
-        X:   helpLeft - 7,
-        Y:   helpTop - 7,
-        W:   helpRight - helpLeft + 14,
-        H:   helpBottom - helpTop + 14,
+        X:   helpLeft - helpEdge,
+        Y:   helpTop - helpEdge,
+        W:   helpRight - helpLeft + 2 * helpEdge,
+        H:   helpViewHeight + 2 * helpEdge,
         RGB: 0x777777,
     }, {
-        X:   helpLeft - 6,
-        Y:   helpTop - 6,
-        W:   helpRight - helpLeft + 12,
-        H:   helpBottom - helpTop + 12,
+        X:   helpLeft - helpPadding,
+        Y:   helpTop - helpPadding,
+        W:   helpRight - helpLeft + 2 * helpPadding,
+        H:   helpViewHeight + 2 * helpPadding,
         RGB: 0xffffff,
     }}
 

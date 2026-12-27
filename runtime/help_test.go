@@ -112,6 +112,91 @@ func requireHelpPage(t *testing.T, m *Machine, depth int, title string) {
     }
 }
 
+// TestPMViewHelpScroll exercises the content bar separately from the page
+// buttons and keeps the reading position when returning from another topic.
+func TestPMViewHelpScroll(t *testing.T) {
+    const (
+        contents    = 1129 // PMView Help > Contents.
+        noModifiers = 0    // Plain primary button.
+        oneBar      = 1    // The scrollbar belongs only to the article.
+        top         = 0    // Offset of the first line.
+    )
+
+    m, _ := pmViewPair(t)
+
+    pmViewBook(t, m)
+
+    if err := m.Command(contents); err != nil {
+        t.Fatal(err)
+    }
+
+    view := m.Canvas()
+    handle := m.children[pair{m.clientHWND, fidVertScroll}]
+    bar := m.scrollbars[handle]
+
+    if len(view.ScrollControls) != oneBar || bar.position != top || bar.last <= top {
+        t.Fatal("missing scrollable help directory", view.ScrollControls, bar)
+    }
+
+    box := view.ScrollControls[0]
+    x := box.X + box.W / 2
+    down := box.Y + box.H - systemValue(svCyVScrollArrow) / 2
+
+    if box.X <= helpRight || box.X + box.W > view.Width || box.Y + box.H >= helpHeight {
+        t.Fatal("bar overlaps the article or exceeds its bounds", box)
+    }
+
+    if err := m.Click(x, down); err != nil {
+        t.Fatal(err)
+    }
+
+    afterClick := m.scrollbars[handle].position
+
+    if afterClick <= top {
+        t.Fatal("down arrow did not advance the article")
+    }
+
+    if err := m.Scroll(true, true); err != nil {
+        t.Fatal(err)
+    }
+
+    afterWheel := m.scrollbars[handle].position
+
+    if afterWheel <= afterClick {
+        t.Fatal("wheel did not update the slider")
+    }
+
+    clickPMViewLabel(t, m, "Index")
+    clickPMViewLabel(t, m, "Previous")
+
+    if m.scrollbars[handle].position != afterWheel {
+        t.Fatal("Previous lost the reading position")
+    }
+
+    target := m.childBar(m.clientHWND, fidVertScroll, wmVScroll, 0, 0)
+    y := box.Y + target.bar.top + target.bar.length / 2
+
+    if err := m.BeginDrag(x, y, noModifiers); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := m.DragTo(x, down, false); err != nil {
+        t.Fatal(err)
+    }
+
+    if m.scrollbars[handle].position != bar.last {
+        t.Fatal("live scrollbar did not reach the end of the directory")
+    }
+
+    if err := m.DragTo(x, down, true); err != nil {
+        t.Fatal(err)
+    }
+
+    if m.thumbDrag != nil || m.scrollbars[handle].position != bar.last {
+        t.Fatal("slider release lost the last page")
+    }
+}
+
 // TestPMViewHelp follows mouse and keyboard links, pages through a table,
 // returns to the owner's document and checks localized system help.
 func TestPMViewHelp(t *testing.T) {

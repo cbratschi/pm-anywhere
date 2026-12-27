@@ -2,6 +2,7 @@ package pm
 
 import (
     "image"
+    "math"
     "slices"
     "strings"
 
@@ -19,14 +20,20 @@ const (
 
 // Help window coordinates use logical 96 DPI pixels, like dialog resources.
 const (
-    helpWidth  = 600
-    helpHeight = 404
-    helpLeft   = 16
-    helpTop    = 36
-    helpRight  = helpWidth - helpLeft
-    helpBottom = helpHeight - 52
-    helpLine   = 18
-    helpStep   = helpBottom - helpTop - helpLine
+    helpWidth      = 600
+    helpHeight     = 404
+    helpLeft       = 16
+    helpTop        = 36
+    helpRight      = helpWidth - helpLeft - verticalScrollWidth
+    helpPadding    = 6 // White paper between the article and the one-pel border.
+    helpRim        = 1
+    helpEdge       = helpPadding + helpRim
+    helpFooter     = 52 // Button row and the paper margin beneath the article.
+    helpBottom     = helpHeight - helpFooter
+    helpLine       = 18
+    helpViewHeight = helpBottom - helpTop
+    helpStep       = helpViewHeight - helpLine
+    helpWheelStep  = 2 * helpLine // Keep the reader's original two-line wheel increment.
 )
 
 // Help window command IDs are private to its own presentation.
@@ -54,6 +61,7 @@ type helpWindow struct {
     current   helpPosition
     previous  []helpPosition
     focusLink int // Zero-based link index, or -1 before keyboard navigation.
+    bar       int // WC_SCROLLBAR child belonging to this reader.
 }
 
 // showHelp runs the Help Manager on the same event loop as other PM dialogs.
@@ -78,6 +86,7 @@ func (m *Machine) showHelp(title string, book *ipf.Book, topic int) int {
     m.modal = &modalDialog{
         system:     w.message,
         scrollable: true,
+        handlesTab: true,
     }
 
     for _, h := range []int{m.frameHWND, m.clientHWND} {
@@ -89,6 +98,18 @@ func (m *Machine) showHelp(title string, book *ipf.Book, topic int) int {
     m.parents[m.clientHWND] = m.frameHWND
 
     w.buttons()
+
+    w.bar = w.addSystemControl(
+        fidVertScroll,
+        wcScrollbar,
+        sbsVert,
+        "",
+        helpRight + helpEdge,
+        helpHeight - helpBottom - helpEdge,
+        verticalScrollWidth,
+        helpViewHeight + 2 * helpEdge,
+    )
+
     w.paint()
     m.processDialog(m.clientHWND, m.modal)
 
@@ -126,7 +147,7 @@ func (w *helpWindow) buttons() {
         text: w.local("Page ~down", "Bild a~b"),
     }, {
         id:   helpClose,
-        text: w.local("C~lose", "~Schließen"),
+        text: w.local("C~lose", "~Schliessen"),
     }}
 
     for i, label := range labels {
@@ -221,7 +242,7 @@ func (w *helpWindow) instructions(page *helpPage) {
         ),
         w.local(
             "Choose Previous to return to the last topic. Press Esc to close Help.",
-            "Zurück öffnet das letzte Thema. Esc schließt die Hilfe.",
+            "Zurück öffnet das letzte Thema. Esc schliesst die Hilfe.",
         ),
     }
 
@@ -254,6 +275,31 @@ func (w *helpWindow) back() {
     if last >= 0 && w.open(w.previous[last]) {
         w.previous = w.previous[:last]
     }
+}
+
+// scrollUnits converts a reader position to or from the signed 16-bit PM
+// slider range. Use wide multiplication for books with long topic lists.
+func scrollUnits(position, from, to int) int {
+    if from <= 0 {
+        return 0
+    }
+
+    clipped := min(max(position, 0), from)
+
+    return int((int64(clipped) * int64(to) + int64(from) / 2) / int64(from))
+}
+
+// updateBar synchronizes the slider with a link, key, wheel or drag. Keeping
+// the bar in place on short articles avoids reflow when following a link.
+func (w *helpWindow) updateBar(limit int) {
+    last := min(limit, math.MaxInt16)
+    w.scrollbars[w.bar] = scrollbar{
+        position: scrollUnits(w.current.top, limit, last),
+        last:     last,
+        visible:  helpViewHeight,
+        total:    w.page.height,
+    }
+    w.Disabled[w.bar] = limit == 0
 }
 
 // message handles clicks, PM keyboard input and scrolling without passing
@@ -308,17 +354,26 @@ func (w *helpWindow) message(msg event) {
 
         case wmVScroll: // WM_VSCROLL
             switch msg[3] >> wordBits & wordMask {
-                case 1:
-                    w.current.top -= 2 * helpLine
+                case scrollLineUp:
+                    w.current.top -= helpWheelStep
 
-                case 2:
-                    w.current.top += 2 * helpLine
+                case scrollLineDown:
+                    w.current.top += helpWheelStep
 
-                case 3:
+                case scrollPageUp:
                     w.current.top -= helpStep
 
-                case 4:
+                case scrollPageDown:
                     w.current.top += helpStep
+
+                case scrollTrack, scrollPosition:
+                    bar := w.scrollbars[w.bar]
+                    position := int(int16(msg[3]))
+
+                    w.current.top = scrollUnits(position, bar.last, max(0, bar.total - bar.visible))
+
+                default:
+                    return
             }
 
         case wmChar: // WM_CHAR
