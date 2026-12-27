@@ -37,6 +37,60 @@ const (
     heap   = 0x3000000
 )
 
+// ucArchX86 and the associated control and error codes follow Unicorn 2.
+// Keep the translation cache small enough to run several guest processes.
+const (
+    ucArchX86        = 4          // UC_ARCH_X86.
+    ucMode32         = 4          // UC_MODE_32.
+    ucSetCacheSize   = 0x4400000d // UC_CTL_WRITE(UC_CTL_TCG_BUFFER_SIZE, 1).
+    translationBytes = 8 << 20    // Per-engine translation buffer in bytes.
+    ucSuccess        = 0          // UC_ERR_OK.
+    ucException      = 21         // UC_ERR_EXCEPTION, including import traps.
+)
+
+// readAccess, writeAccess and executeAccess are the shared low permission
+// bits in LX object flags, Unicorn mappings and OS/2 page queries.
+const (
+    readAccess = 1 << iota
+    writeAccess
+    executeAccess
+    objectAccessMask = readAccess | writeAccess | executeAccess
+    dataPermissions  = readAccess | writeAccess
+    trapPermissions  = readAccess | executeAccess
+)
+
+// descriptorBytes is the size of one x86 GDT entry. The null selector
+// occupies the first entry. Static and dynamic aliases share the remaining
+// lower table. The upper half is reserved for fixed system selectors.
+const (
+    descriptorBytes    = 8
+    flatCodeSelector   = descriptorBytes
+    flatDataSelector   = flatCodeSelector + descriptorBytes
+    threadInfoSelector = flatDataSelector + descriptorBytes
+    firstAliasSelector = threadInfoSelector + descriptorBytes
+    gdtBytes           = tib - gdt
+    aliasLimit         = gdtBytes / 2
+    tileBytes          = 1 << wordBits // Maximum span of a 16-bit offset.
+    tileSelectorShift  = 13            // Tile base divided by 64 KiB, then scaled by eight.
+    readableCode       = 0x9b          // Present, accessed, readable executable segment.
+    writableData       = 0x93          // Present, accessed, writable data segment.
+    readOnlyData       = 0x91          // Read-only global information segment.
+    flatMode           = 0xcf          // 32-bit operand size, page granularity and full limit.
+    tileMode           = 0             // 16-bit operands and byte granularity.
+)
+
+// processAreaBytes spans the descriptor table, both information blocks,
+// arguments, environment and the reserved runtime scratch pages.
+const (
+    processAreaBytes = 9 * page
+    tib2Offset       = 64    // TIB2 follows the runtime's reserved TIB area.
+    threadVersion    = 1     // tib2_version for this session.
+    normalPriority   = 0x200 // PRTYC_REGULAR with no delta.
+    endOfChain       = -1    // End of the guest exception registration chain.
+    noMustComplete   = 0     // No active DosEnterMustComplete sections.
+    mainModule       = 1     // HMODULE reserved for the process executable.
+)
+
 // uc turns native emulator failures into faults caught at the machine boundary.
 func uc(rc int32) {
     if rc != 0 {

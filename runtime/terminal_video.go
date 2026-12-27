@@ -217,6 +217,19 @@ func (m *Machine) videoInfo(api string, a farArgs) int {
     return 0
 }
 
+// vioInfoHeader is the length and first option word common to VIO queries.
+const vioInfoHeader = 2 * wordBytes
+
+// modeTypeOffset and the following fields form the shared VIOMODEINFO
+// prefix used by VioGetMode and VioSetMode. The two byte flags precede col.
+const (
+    modeTypeOffset    = wordBytes
+    modeColorOffset   = modeTypeOffset + 1
+    modeColumnsOffset = modeColorOffset + 1
+    modeRowsOffset    = modeColumnsOffset + wordBytes
+    modePrefix        = modeRowsOffset + wordBytes
+)
+
 // terminalFont caches one read-only copy of the screen font across VIO sessions.
 var terminalFont = sync.OnceValue(rasterizeTerminalFont)
 

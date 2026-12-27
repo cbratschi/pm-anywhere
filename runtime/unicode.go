@@ -116,6 +116,10 @@ func (m *Machine) unicodeAPI(api string, p params) int {
     return 0
 }
 
+// maxWideUnits bounds wide string scans in 16-bit units. Limiting a
+// guest string keeps an unterminated read from consuming the whole heap.
+const maxWideUnits = 1 << 20
+
 // wideString reads an optionally terminated guest string up to limit units.
 // Stop on the first zero without probing an unmapped page past the terminator.
 func (m *Machine) wideString(address, limit int) []uint16 {

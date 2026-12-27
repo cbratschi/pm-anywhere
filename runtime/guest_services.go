@@ -151,3 +151,17 @@ func (m *Machine) rexxFunction(api string, p params) int {
 
     return 0
 }
+
+// rexxDuplicate and related SAA registration codes describe the private
+// function table. DLL names are guest strings, never host search targets.
+const (
+    rexxDuplicate   = 10
+    rexxFull        = 20
+    rexxMissing     = 30
+    rexxBadModule   = 40
+    rexxBadExport   = 50
+    rexxBadName     = 70
+    rexxNameBytes   = 250 // Maximum external function name in bytes.
+    rexxSlots       = 256 // Bound registrations in a single guest.
+    rexxExportBytes = 255 // LX length-prefixed export.
+)

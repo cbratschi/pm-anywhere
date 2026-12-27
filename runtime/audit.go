@@ -84,6 +84,10 @@ func (m *Machine) ObserveImports() *Observations {
     return stats
 }
 
+// maxAuditEvents caps distinct guest-controlled labels in each map while
+// allowing repeated messages and lookups to keep counting after saturation.
+const maxAuditEvents = 4096
+
 // count bounds guest-controlled cardinality while retaining existing counters.
 func (stats *Observations) count(events map[string]uint64, key string) {
     if len(events) >= 4096 && events[key] == 0 {

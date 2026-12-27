@@ -395,3 +395,6 @@ func (m *Machine) opticalIO(api string, p params) int {
 
     return 0
 }
+
+// opticalBytes is the total addressable size of the read-only CD in bytes.
+const opticalBytes = cdSectors * cdSectorBytes

@@ -1055,6 +1055,9 @@ func (m *Machine) memoryAPI(api string, address, sizeOrName, sharedSize int) int
 // dosModule is the virtual handle used to resolve DOSCALLS procedures.
 const dosModule = 0xff04
 
+// lookupByName is the ordinal sentinel for named OS/2 procedure queries.
+const lookupByName = 0
+
 // systemModules is the allowlist for dynamic OS/2 module probes. Handles
 // are stable within the virtual process and never identify host libraries.
 var systemModules = map[int]string{

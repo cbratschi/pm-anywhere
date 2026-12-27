@@ -212,3 +212,19 @@ func (m *Machine) pipeAPI(api string, p params) int {
 
     return 0
 }
+
+// maxPipeHandles bounds active redirections in one guest session.
+// Keep pipe data independent of the regular file quota and host pipes.
+const (
+    maxPipeHandles = 16
+    maxPipeBytes   = 1 << 20 // Buffered bytes per stream with no active reader.
+)
+
+// pipeInstanceMask and the other NP_* masks separate the instance count,
+// transfer mode and blocking behavior in an OS/2 named pipe state word.
+const (
+    pipeInstanceMask = 0x00ff // NP_ICOUNT
+    pipeReadMessage  = 0x0100 // NP_READMODE_MESSAGE
+    pipeTypeMessage  = 0x0400 // NP_TYPE_MESSAGE
+    pipeNoWait       = 0x8000 // NP_NOWAIT
+)

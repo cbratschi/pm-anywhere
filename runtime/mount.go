@@ -2,9 +2,9 @@ package pm
 
 import (
     "fmt"
-    iofs "io/fs"
     "strings"
     "unicode"
+    iofs "io/fs"
 
     "golang.org/x/text/encoding/charmap"
 )
@@ -121,6 +121,9 @@ func (d *Drive) Mount(letter string, entries map[string][]byte) error {
 
     return nil
 }
+
+// unmountedDrive is the missing drive letter returned by disk for unavailable volumes.
+const unmountedDrive byte = 0
 
 // disk resolves the one-based DOS drive number. Zero means the default drive.
 func (d *Drive) disk(number int) byte {

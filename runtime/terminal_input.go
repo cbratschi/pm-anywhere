@@ -170,6 +170,44 @@ func (m *Machine) mouseCall(api string, a farArgs) int {
     return 0
 }
 
+// kbdStatusBytes is the KBDINFO size. The keyboard wait flag has the
+// opposite meaning from the mouse wait flag in the 16-bit APIs.
+const (
+    kbdStatusBytes = 10
+    kbdKeyBytes    = 10            // KBDKEYINFO including its time field.
+    echoOn         = 0x01          // KEYBOARD_ECHO_ON.
+    echoOff        = 0x02          // KEYBOARD_ECHO_OFF.
+    binaryInput    = 0x04          // KEYBOARD_BINARY_MODE.
+    asciiInput     = 0x08          // KEYBOARD_ASCII_MODE.
+    maskOffset     = wordBytes     // KBDINFO.fsMask follows cb.
+    enterOffset    = 2 * wordBytes // KBDINFO.chTurnAround follows fsMask.
+    kbdWait        = 0             // IO_WAIT
+    kbdNoWait      = 1             // IO_NOWAIT
+    noQueuedKey    = 0             // The session has no character or scan code.
+)
+
+// mouseHandle identifies the one private mouse per terminal. The mask
+// admits motion and changes to any of the three virtual buttons.
+const (
+    mouseHandle     = 1
+    mouseMotion     = 0x01 // MOUSE_MOTION without a pressed button.
+    mouseLeftDown   = 0x04 // MOUSE_BN1_DOWN.
+    mouseRightDown  = 0x10 // MOUSE_BN2_DOWN.
+    mouseMiddleDown = 0x40 // MOUSE_BN3_DOWN.
+    mouseEventMask  = 0x7f
+    mouseButtons    = 3
+    mouseQueueSize  = 1 // The terminal retains only the newest event.
+)
+
+// mouseTimeOffset and the following offsets describe packed MOUEVENTINFO.
+// The timestamp is a ULONG in milliseconds. Row and column are USHORTs.
+const (
+    mouseTimeOffset   = wordBytes
+    mouseRowOffset    = mouseTimeOffset + dwordBytes
+    mouseColumnOffset = mouseRowOffset + wordBytes
+    mouseEventBytes   = mouseColumnOffset + wordBytes
+)
+
 // inputMonitor records a guest's registered KBD$ or MOUSE$ monitor. No
 // terminal outside this machine can supply input to either buffer.
 type inputMonitor struct {
@@ -265,6 +303,15 @@ func (m *Machine) monitorCall(api string, a farArgs) int {
 
     return 0
 }
+
+// monitorHandle identifies the session's only local device monitor.
+const monitorHandle = 1
+
+// monitorWait and monitorNoWait select blocking or immediate DosMonRead behavior.
+const (
+    monitorWait   = 0 // Wait for the next packet when a terminal is attached.
+    monitorNoWait = 1 // Return immediately if the monitor is empty.
+)
 
 // notifyMonitor queues a copy of the latest terminal input between the
 // monitor and device flag words. Reading the terminal event is independent.

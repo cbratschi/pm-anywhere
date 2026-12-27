@@ -74,6 +74,9 @@ func link(data []byte, files map[string][]byte) (im *Image, err error) {
     return im, nil
 }
 
+// firstDLLHandle follows the executable's reserved process module handle.
+const firstDLLHandle = mainModule + 1
+
 // resolve binds a DLL ordinal directly to emulated code. System APIs use
 // two-byte import stubs, with a single slot per symbol across all modules.
 func (l *linker) resolve(module, key string, ord int) int {

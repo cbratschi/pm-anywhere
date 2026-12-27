@@ -9,6 +9,27 @@ import (
     "time"
 )
 
+// maxChildProcesses reserves a bounded set of executable contexts until
+// DosWaitChild collects each result. maxCallbackDepth limits recursive PM
+// calls, each of which owns a saved CPU context.
+const (
+    maxChildProcesses = 4
+    maxCallbackDepth  = 20
+    initialFileLimit  = 20 // OS/2 initial per-process open-file allowance.
+    exitPending       = -1 // No guest exit code is available yet.
+)
+
+// interactiveCallLimit and related budgets limit work in a single host turn.
+// An instruction slice bounds uninterrupted emulation between host polls.
+// A call budget covers the entire action, including nested guest callbacks.
+const (
+    interactiveCallLimit    = 12_000                // Ordinary input without an active timer.
+    interactiveInstructions = 3_000_000             // Enough for a normal PM callback.
+    batchCallLimit          = 180_000               // Compiler pass or child-process turn.
+    batchInstructions       = 30_000_000            // Longer uninterrupted CLI computations.
+    hostSlice               = 45 * time.Millisecond // Return control during startup or background work.
+)
+
 // Machine owns one guest and its private drive. Use it from one goroutine.
 // A host can set Trace and Choose before calling Run, then deliver UI events
 // until ExitCode becomes non-negative. System language affects host-supplied
@@ -268,6 +289,9 @@ func (m *Machine) api(addr int) string {
 
     return m.imports[(addr - traps) / 2 - 1]
 }
+
+// traceArgumentCount is the historical prefix of the OS/2 stack shown in a trace.
+const traceArgumentCount = 5
 
 // wait retries a blocking import after the next input event or polling slice.
 const wait = -2
@@ -621,6 +645,10 @@ func (m *Machine) invoke(proc int, args ...int) int {
 
     return m.reg(ax)
 }
+
+// maxArgumentWords covers WinCreateWindow, the widest flat call supported
+// by this ABI. Each guest parameter occupies one ULONG on the x86 stack.
+const maxArgumentWords = 12
 
 // params contains up to twelve 32-bit OS/2 arguments in declaration order.
 // Pointers stay in the guest address space until explicitly read or written.
