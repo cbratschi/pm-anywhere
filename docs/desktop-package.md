@@ -1,4 +1,4 @@
-# PM Anywhere 1.0
+# PM Anywhere 1.1
 
 I wanted to see the OS/2 programs I remember from the ’90s running on the computers we use today. I started with my own applications because I know how they should behave. This package runs their original, unmodified OS/2 executables.
 
@@ -14,7 +14,9 @@ Extract the entire package and keep its folders together. You can start with the
 | Linux x64 or Arm64 | Run `./pmweb`. | Run `sh examples/run.sh files`. |
 | Intel Mac or Apple silicon | Run `./pmweb`. | Run `sh examples/run.sh files`. |
 
-Run commands from the extracted folder. Linux requires a glibc desktop with X11 or XWayland and font libraries. The 1.0 Mac releases target macOS 26.0 or later. They have no Apple Developer ID signature or notarization. Native UI checks on Apple silicon cover the current source build. The Intel build and the published archives need separate verification.
+Run commands from the extracted folder. Linux requires a glibc desktop with X11 or XWayland and font libraries.
+
+On macOS, open **PM Anywhere** in the Mac menu bar to change the display scale, frame style or language, or to import a file. The initial scale is 150%. With an OS/2 frame, click the icon at the top left of the window to open the guest system menu. The application menus stay inside the window.
 
 Leave the local server running while you use the browser desktop. **Bitmap Viewer** opens with a spiral. Click the right arrow for the Julia set. Choose **Start → File Browser** and expand `C:\`. The little **+** still calls my original OS/2 code.
 
@@ -27,7 +29,7 @@ In **Start → Editor+**, edit a copy of `NOTES.TXT`. In **Start → Mixomat**, 
 | Editor+ | `EditorPlus.cmd` | `sh examples/run.sh editor` |
 | Mixomat | `Mixomat.cmd` | `sh examples/run.sh mixomat` |
 | Virtual Pascal IDE | `VirtualPascal.cmd` | `sh examples/run.sh vp` |
-| PM Controls 1.0, after the original 1.0 release | `Controls.cmd` | `sh examples/run.sh controls` |
+| PM Controls 1.0 | `Controls.cmd` | `sh examples/run.sh controls` |
 
 The **PM Controls** launcher uses the included compiler to build a temporary executable. Try **Menu tests → Default action**, then click the framed arrow to pick the other command. Select **Help → How to test menus** to open the standard message box.
 
