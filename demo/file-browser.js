@@ -20,6 +20,13 @@ const addressLimit = 230;
 const historyDelayMS = 500;
 const bookmarkIntervalMS = 80;
 
+// Match the native popup's edge zone and wheel increment in logical pixels.
+const bookmarkEdge = 12;
+const bookmarkStep = 8;
+
+// OS/2 SYSCLR_MENUHILITE identifies the selected menu text in a GPI run.
+const menuHighlight = -45;
+
 // Ignore slight pointer movement within a click, in logical client pixels.
 const mouseDragThreshold = 3;
 
@@ -296,6 +303,7 @@ function pointerTimer(view) {
 
 /**
  * Tracks movement over an open guest popup.
+ * @param {PointerEvent} e Position inside the visible part of the menu layer.
  */
 function movePopup(e) {
     if (e.pointerType === 'touch') {
@@ -304,9 +312,18 @@ function movePopup(e) {
 
     const layer = e.currentTarget;
     const handle = Number(layer.dataset.handle);
-    const x = Math.floor(e.offsetX),
-        y = Math.floor(e.offsetY);
-    const direction = y < 12 ? -1 : y > layer.clientHeight - 12 ? 1 : 0;
+    const x = Math.floor(e.offsetX);
+    const y = Math.floor(e.offsetY);
+    //keep the current offset unless the pointer enters an edge zone
+    const stationary = 0;
+
+    let step = stationary;
+
+    if (y < bookmarkEdge) {
+        step = -bookmarkStep;
+    } else if (y > layer.clientHeight - bookmarkEdge) {
+        step = bookmarkStep;
+    }
 
     clearTimeout(edgeTimer);
 
@@ -332,11 +349,11 @@ function movePopup(e) {
             });
         }
 
-        if (direction && layer.scrollHeight > layer.clientHeight) {
+        if (step !== stationary && layer.scrollHeight > layer.clientHeight) {
             edgeTimer = setTimeout(() => {
                 const old = layer.scrollTop;
 
-                layer.scrollTop += direction * 8;
+                layer.scrollTop += step;
 
                 if (layer.scrollTop !== old) {
                     track();
@@ -349,9 +366,33 @@ function movePopup(e) {
 }
 
 /**
- * Paints the guest menu and its current selection.
+ * Routes either button to the original guest window in scrolled popup coordinates.
+ * @param {MouseEvent} event A click or context menu request on the active or parent layer.
  */
-function paintPopup(layer, view) {
+function pressPopup(event) {
+    const layer = event.currentTarget;
+    const handle = Number(layer.dataset.handle);
+    const action = event.type === 'contextmenu' ? 'popupContextAt' : 'popupClickAt';
+    const x = Math.floor(event.offsetX);
+    const y = Math.floor(event.offsetY + layer.scrollTop);
+
+    event.preventDefault();
+    event.stopPropagation();
+    cancelAnimationFrame(hoverFrame);
+    clearTimeout(edgeTimer);
+
+    if (layer.isConnected && guest?.browser?.popup) {
+        send(action, handle, x, y);
+    }
+}
+
+/**
+ * Paints one menu and restores its scroll offset when the guest changes focus.
+ * @param {HTMLElement} layer Active popup or one of its visible ancestors.
+ * @param {object} view Original menu geometry, drawing commands, and text.
+ * @param {Map<number, number>} offsets Scroll positions in logical pixels by guest HWND.
+ */
+function paintPopup(layer, view, offsets) {
     const top = Math.max(
         0,
         Math.min(client.offsetTop + client.clientTop + view.y, frame.clientHeight - view.height),
@@ -360,7 +401,12 @@ function paintPopup(layer, view) {
         0,
         Math.min(client.offsetLeft + client.clientLeft + view.x, frame.clientWidth - view.width),
     );
-    const scroll = Number(layer.dataset.handle) === view.handle ? layer.scrollTop : 0;
+    // New handles start at the top. A reused DOM layer can now own a different HWND.
+    const topOfMenu = 0;
+
+    if (Number(layer.dataset.handle) !== view.handle) {
+        delete layer.dataset.point;
+    }
 
     layer.dataset.handle = String(view.handle);
 
@@ -374,7 +420,7 @@ function paintPopup(layer, view) {
     iconLayer(layer, view.icons);
     textLayer(layer, view.runs);
 
-    layer.scrollTop = scroll;
+    layer.scrollTop = offsets.get(view.handle) ?? topOfMenu;
     layer.onpointermove = movePopup;
     layer.onpointerleave = () => clearTimeout(edgeTimer);
     layer.onwheel = (event) => {
@@ -382,13 +428,14 @@ function paintPopup(layer, view) {
 
         layer.scrollTop += event.deltaY;
     };
-    layer.onclick = (event) =>
-        send('popupClickAt', view.handle, event.offsetX, event.offsetY + layer.scrollTop);
-    layer.oncontextmenu = (event) => event.preventDefault();
+    layer.onclick = pressPopup;
+    layer.oncontextmenu = pressPopup;
 }
 
 /**
- * Synchronizes visible popup layers with the guest's menu state.
+ * Keeps parent menus mapped while a submenu has focus. A guest menu may
+ * move between the keyboard layer and a parent layer without losing its row.
+ * @param {object|null} view Focused guest popup with its ancestors, or null on dismissal.
  */
 function renderPopup(view) {
     const previous = el('pmPopup');
@@ -408,21 +455,41 @@ function renderPopup(view) {
         }
     }
 
-    for (const old of frame.querySelectorAll('.pmAncestor')) {
-        old.remove();
+    if (!view && !previous) {
+        return;
     }
 
+    const ancestors = frame.querySelectorAll('.pmAncestor');
+
     if (!view) {
-        if (previous?.contains(document.activeElement)) {
+        for (const layer of ancestors) {
+            layer.remove();
+        }
+
+        if (previous.contains(document.activeElement)) {
             el('address')?.focus({ preventScroll: true });
         }
 
-        previous?.remove();
+        previous.remove();
 
         return;
     }
 
+    const offsets = new Map();
+    const parents = view.parents || [];
     const popup = previous || document.createElement('div');
+
+    if (previous) {
+        offsets.set(Number(previous.dataset.handle), previous.scrollTop);
+    }
+
+    for (const [depth, layer] of ancestors.entries()) {
+        offsets.set(Number(layer.dataset.handle), layer.scrollTop);
+
+        if (depth >= parents.length) {
+            layer.remove();
+        }
+    }
 
     if (!previous) {
         popup.id = 'pmPopup';
@@ -433,21 +500,24 @@ function renderPopup(view) {
         popup.focus({ preventScroll: true });
     }
 
-    for (const parent of view.parents || []) {
-        const layer = document.createElement('div');
+    for (const [depth, parent] of parents.entries()) {
+        const layer = ancestors[depth] || document.createElement('div');
 
-        layer.className = 'pmAncestor';
+        if (!ancestors[depth]) {
+            layer.className = 'pmAncestor';
 
-        popup.before(layer);
-        paintPopup(layer, parent);
+            popup.before(layer);
+        }
+
+        paintPopup(layer, parent, offsets);
     }
 
     popup.setAttribute('aria-label', view.text);
-    paintPopup(popup, view);
+    paintPopup(popup, view, offsets);
 
     for (const [i, node] of popup.querySelectorAll('.pmText').entries()) {
         node.setAttribute('role', 'option');
-        node.setAttribute('aria-selected', String(view.runs[i][2] === -45));
+        node.setAttribute('aria-selected', String(view.runs[i][2] === menuHighlight));
     }
 }
 
@@ -706,7 +776,7 @@ function mouseNavigation(e) {
     dismiss();
 
     if (guest.browser.popup) {
-        send('popupKey', pmVirtualKeys.Escape);
+        send('dismissPopup');
     }
 
     command(id);
@@ -791,15 +861,22 @@ function renderFileBrowser() {
     });
     fieldLayer(display, view.fields);
 
+    //keep the same compositing boundary at fractional scale, including between drags
+    const selection = document.createElement('div');
+
+    Object.assign(selection.style, {
+        position: 'absolute',
+        inset: '0',
+        pointerEvents: 'none',
+        mixBlendMode: 'difference',
+    });
+
     if (view.outline.length) {
         //white difference inverts every underlying pixel, including glyphs and icons
-        const outline = marksLayer(pane, view.outline);
-
-        outline.style.mixBlendMode = 'difference';
-
-        display.append(outline);
+        selection.append(marksLayer(pane, view.outline));
     }
 
+    display.append(selection);
     pane.replaceChildren(display);
 
     if (view.tip) {
@@ -1356,7 +1433,7 @@ function bindFileBrowser() {
                 guest?.browser?.popup &&
                 !e.target.closest('#pmPopup,.pmAncestor,#comboArrow,#toolbar .pmText')
             ) {
-                send('popupKey', pmVirtualKeys.Escape);
+                send('dismissPopup');
             }
         },
         true,
@@ -1383,7 +1460,7 @@ function bindFileBrowser() {
                 e.preventDefault();
                 send('popupKey', vk);
             } else if (e.key === 'Tab') {
-                send('popupKey', pmVirtualKeys.Escape);
+                send('dismissPopup');
             }
 
             return;

@@ -43,9 +43,10 @@ async function verifiedArchive(program, bytes) {
  * Reads a response with a strict upper bound even if it omits Content-Length.
  * @param {Response} response Archive returned by a fixed source.
  * @param {number} size Exact byte count for this version.
+ * @param {LaunchProgress} [progress] Optional network transfer indicator.
  * @returns {Promise<Uint8Array>} A complete archive ready for verification.
  */
-async function readArchive(response, size) {
+async function readArchive(response, size, progress) {
     if (!response.ok || !response.body) {
         throw Error('Download unavailable');
     }
@@ -70,6 +71,8 @@ async function readArchive(response, size) {
             bytes.set(value, offset);
 
             offset += value.length;
+
+            progress?.update('downloading', offset, size);
         }
     } finally {
         await reader.cancel();
@@ -160,9 +163,10 @@ function createDownloads() {
      * can deny storage, so the open desktop keeps an in-memory copy too.
      * @param {object} program Verified program descriptor.
      * @param {Uint8Array} [bytes] Verified contents to remember.
+     * @param {LaunchProgress} [progress] Launch waiting for the cache check.
      * @returns {Promise<Uint8Array|undefined>} Verified bytes on a cache hit.
      */
-    async function cache(program, bytes) {
+    async function cache(program, bytes, progress) {
         if (location.protocol === 'file:') {
             return;
         }
@@ -180,6 +184,8 @@ function createDownloads() {
 
             if (item) {
                 const saved = await readArchive(item, program.bytes);
+
+                progress?.update('verifying');
 
                 if (await verifiedArchive(program, saved)) {
                     return saved;
@@ -217,8 +223,9 @@ function createDownloads() {
      * Saves the verified archive for repeat launches and starts the original app.
      * @param {string} key Desktop catalog ID.
      * @param {Uint8Array} bytes Unchanged original archive.
+     * @param {LaunchProgress} [progress] Transfer indicator handed to the session.
      */
-    function start(key, bytes) {
+    function start(key, bytes, progress) {
         available.set(key, bytes);
         refreshLabels();
 
@@ -226,7 +233,7 @@ function createDownloads() {
             dialog.close();
         }
 
-        launch(key, { kit: bytes });
+        launch(key, { kit: bytes, progress });
     }
 
     /**
@@ -286,14 +293,15 @@ function createDownloads() {
         }
 
         const program = optionalPrograms[key];
+        const progress = new LaunchProgress(catalog[key]);
 
         pending.add(key);
 
         try {
-            const saved = await cache(program);
+            const saved = await cache(program, undefined, progress);
 
             if (saved) {
-                start(key, saved);
+                start(key, saved, progress);
 
                 return;
             }
@@ -304,7 +312,7 @@ function createDownloads() {
                 return;
             }
 
-            report(local('Downloading ', 'Lade ') + program.name + '…');
+            progress.update('downloading', 0, program.bytes);
 
             const response = await fetch(loopback ? 'local/download/' + key : program.mirror, {
                 mode: loopback ? 'same-origin' : 'cors',
@@ -315,7 +323,9 @@ function createDownloads() {
                 cache: 'no-store',
                 signal: AbortSignal.timeout(timeoutMS),
             });
-            const bytes = await readArchive(response, program.bytes);
+            const bytes = await readArchive(response, program.bytes, progress);
+
+            progress.update('verifying');
 
             if (!(await verifiedArchive(program, bytes))) {
                 choose(key, true);
@@ -323,12 +333,16 @@ function createDownloads() {
                 return;
             }
 
-            start(key, bytes);
+            start(key, bytes, progress);
             await cache(program, bytes);
         } catch {
             choose(key, true);
         } finally {
             pending.delete(key);
+
+            if (!available.has(key)) {
+                progress.finish();
+            }
         }
     }
 

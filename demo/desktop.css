@@ -149,10 +149,12 @@ button img[src="logo.svg"] {
     overflow: hidden;
 }
 .window {
+    --frame-inset: 4px;
+    --corner-grip: 18px;
     position: absolute;
     width: min(650px, 100%);
     height: min(507px, 100%);
-    min-width: min(294px, 100%);
+    min-width: min(max(294px, var(--toolbar-width, 0px)), 100%);
     min-height: min(180px, 100%);
     max-width: 100%;
     max-height: 100%;
@@ -168,9 +170,14 @@ button img[src="logo.svg"] {
     width: min(850px, 100%);
     height: min(552px, 100%);
 }
+/* Keep PM dialog units intact even when the screen is smaller than the template. */
 .window.fixedDialog {
     min-width: 0;
     min-height: 0;
+    max-width: none;
+    max-height: none;
+    transform-origin: top left;
+    transform: scale(var(--dialog-scale, 1));
 }
 .window.guestScreen,
 .window.full {
@@ -186,33 +193,71 @@ button img[src="logo.svg"] {
 }
 .resizeGrip {
     position: absolute;
-    right: 0;
-    bottom: 0;
     touch-action: none;
 }
+.resizeGrip.corner,
+.resizeGrip.bottomLeft,
+.resizeGrip.topLeft,
+.resizeGrip.topRight {
+    width: var(--corner-grip);
+    height: var(--corner-grip);
+}
 .resizeGrip.corner {
-    width: 18px;
-    height: 18px;
+    right: 0;
+    bottom: 0;
     cursor: nwse-resize;
 }
-.resizeGrip.right {
-    top: 24px;
-    bottom: 18px;
-    width: 8px;
+.resizeGrip.right,
+.resizeGrip.left {
+    top: var(--corner-grip);
+    bottom: var(--corner-grip);
     cursor: ew-resize;
 }
-.resizeGrip.bottom {
+.resizeGrip.right {
+    right: 0;
+    width: 8px;
+}
+.resizeGrip.left {
     left: 0;
-    right: 18px;
-    height: 8px;
+    width: var(--frame-inset);
+}
+.resizeGrip.bottom,
+.resizeGrip.top {
+    left: var(--corner-grip);
+    right: var(--corner-grip);
     cursor: ns-resize;
 }
-/* Keep the corner grab area on both sides of a PM scrollbar. Only the
-   outer frame may intercept a press beside the down arrow or slider. */
-.window.verticalBar {
-    --frame-inset: 4px;
+.resizeGrip.bottom {
+    bottom: 0;
+    height: 8px;
 }
-
+.resizeGrip.top {
+    top: 0;
+    height: var(--frame-inset);
+}
+/* Limit upper corners to the frame around the title bar buttons. */
+.resizeGrip.topLeft {
+    top: 0;
+    left: 0;
+    cursor: nwse-resize;
+    clip-path: polygon(0 0, 100% 0, 100% var(--frame-inset), var(--frame-inset) var(--frame-inset), var(--frame-inset) 100%, 0 100%);
+}
+.resizeGrip.topRight {
+    --inner: calc(100% - var(--frame-inset));
+    top: 0;
+    right: 0;
+    cursor: nesw-resize;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, var(--inner) 100%, var(--inner) var(--frame-inset), 0 var(--frame-inset));
+}
+.resizeGrip.bottomLeft {
+    left: 0;
+    bottom: 0;
+    cursor: nesw-resize;
+}
+/* Keep the frame scrollbar clickable all the way to the down arrow. */
+.window.verticalBar > .resizeGrip.bottom {
+    height: var(--frame-inset);
+}
 .window.verticalBar > .resizeGrip.right {
     width: var(--frame-inset);
 }
@@ -230,6 +275,14 @@ iframe {
     width: 100%;
     height: 100%;
     border: none;
+}
+/* Keep the frame grips in desktop coordinates while fitting a wide PM toolbar. */
+.window.compact > iframe,
+.window.compact::part(surface) {
+    transform-origin: top left;
+    transform: scale(var(--surface-scale));
+    width: calc(100% / var(--surface-scale));
+    height: calc(100% / var(--surface-scale));
 }
 #shortcuts {
     display: flex;
@@ -352,6 +405,35 @@ hr {
 }
 #downloadError {
     color: #730000;
+}
+/* Host launch feedback never intercepts a click on another running task. */
+#launches {
+    position: fixed;
+    right: 12px;
+    bottom: 12px;
+    width: min(320px, 100% - 24px);
+    display: grid;
+    gap: 6px;
+    z-index: 1;
+    pointer-events: none;
+}
+#launches section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    background: var(--face);
+    padding: 10px;
+    box-shadow: var(--raised), 3px 4px #00253f58;
+    font-variant-numeric: tabular-nums;
+}
+#launches [role="status"] {
+    overflow-wrap: anywhere;
+}
+#launches progress {
+    grid-column: 1 / -1;
+    accent-color: var(--accent);
+    width: 100%;
+    height: 14px;
 }
 #notice {
     position: absolute;

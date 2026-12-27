@@ -12,6 +12,8 @@ const workspace = byId('workspace');
 const stylePicker = byId('stylePicker');
 const language = byId('language');
 const sessions = new Map();
+// A smaller workspace can move a window temporarily without changing its restore point.
+const windowPositions = new WeakMap();
 // Older loopback launchers only serve assets known to their build.
 // Keep installed applications usable if they omit the optional download host.
 const downloads = typeof createDownloads === 'function' ? createDownloads() : null;
@@ -147,30 +149,39 @@ function updateOwners(task, depth) {
         frame.ownerViews.delete(state.depth);
         state.view?.remove();
         node.classList.toggle('full', state.full);
+        node.classList.toggle('fixedDialog', state.fixed);
+        windowPositions.delete(node);
         Object.assign(node.style, state.bounds);
+
+        if (!state.full) {
+            placeWindow(node);
+        }
     }
 
     if (depth <= (owners.at(-1)?.depth || 0)) {
         return;
     }
 
-    const { left, top, width, height } = node.style;
+    const bounds = windowBounds(node);
     const view = frame.ownerViews.get(depth);
 
     owners.push({
         depth,
         view,
-        bounds: { left, top, width, height },
+        bounds,
+        fixed: node.classList.contains('fixedDialog'),
         full: node.classList.contains('full'),
     });
+    windowPositions.delete(node);
     node.classList.remove('full');
 
     if (view) {
         view.hidden = node.hidden;
 
         // The owner may have sent its initial size after the frame was cloned.
-        Object.assign(view.style, { left, top, width, height });
+        Object.assign(view.style, bounds);
         node.before(view);
+        placeWindow(view);
 
         view.style.zIndex = String(++nextLayer);
         node.style.zIndex = String(++nextLayer);
@@ -192,7 +203,7 @@ function setActive(task, focus = true) {
         other.node.classList.toggle('inactive', !selected);
 
         if (other.ready) {
-            sendTo(other, 'active', { selected });
+            sendTo(other, 'active', { selected, restored: selected && other.node.hidden });
         }
     }
 
@@ -207,7 +218,14 @@ function setActive(task, focus = true) {
         }
     }
 
+    const wasHidden = task.node.hidden;
+
     task.node.hidden = false;
+
+    if (wasHidden) {
+        fitTask(task);
+    }
+
     task.node.style.zIndex = String(++nextLayer);
 
     if (focus) {
@@ -261,6 +279,7 @@ function dispose(task) {
         view?.remove();
     }
 
+    task.progress?.finish();
     task.frame.ownerViews.clear();
     sessions.delete(task.frame.contentWindow);
 
@@ -283,30 +302,187 @@ function dispose(task) {
 }
 
 /**
- * Places a window on physical pixel boundaries to keep text sharp.
- * @param {object} task Desktop task to move.
- * @param {number} left Horizontal offset in CSS pixels.
- * @param {number} top Vertical offset in CSS pixels.
+ * Fits oversized dialogs as a unit. Resizable frames keep their grips
+ * outside the scaled surface when the desktop is narrower than the toolbar.
+ * The guest still receives pointer events in its original coordinates.
+ * @param {HTMLElement} node Live session or frozen owner.
  */
-function setPosition(task, left, top) {
-    const { node } = task;
-    const snap = (n) => Math.round(n * devicePixelRatio) / devicePixelRatio;
+function fitWorkspace(node) {
+    const fixed = node.classList.contains('fixedDialog');
+    const toolbar = parseFloat(node.style.getPropertyValue('--toolbar-width'));
+    const compact = !fixed && toolbar > workspace.clientWidth;
 
-    node.style.left =
-        snap(Math.max(0, Math.min(workspace.clientWidth - node.offsetWidth, left))) + 'px';
-    node.style.top =
-        snap(Math.max(0, Math.min(workspace.clientHeight - node.offsetHeight, top))) + 'px';
+    node.classList.toggle('compact', compact);
+
+    if (compact) {
+        node.style.setProperty('--surface-scale', String(workspace.clientWidth / toolbar));
+    }
+
+    if (!fixed) {
+        return;
+    }
+
+    const scale = Math.min(
+        1,
+        workspace.clientWidth / node.offsetWidth,
+        workspace.clientHeight / node.offsetHeight,
+    );
+
+    node.style.setProperty('--dialog-scale', String(scale));
 }
 
 /**
- * Captures a resize drag above the guest iframe without changing its layout.
+ * Saves the normal position even when the workspace temporarily clips it.
+ * @param {HTMLElement} node Live session or suspended owner.
+ * @returns {object} CSS bounds to apply when restoring this window.
+ */
+function windowBounds(node) {
+    const { left, top } = windowPositions.get(node) || node.style;
+    const { width, height } = node.style;
+
+    return { left, top, width, height };
+}
+
+/**
+ * Places a window on physical pixel boundaries, accounting for any scaling.
+ * Explicit moves commit a new position. Automatic layout keeps the last one.
+ * @param {HTMLElement} node Live session or suspended owner to position.
+ * @param {number} [left] Requested horizontal offset in CSS pixels.
+ * @param {number} [top] Requested vertical offset in CSS pixels.
+ */
+function placeWindow(node, left, top) {
+    if (node.hidden || node.matches('.guestScreen, .workerDisplay')) {
+        return;
+    }
+
+    fitWorkspace(node);
+
+    if (node.classList.contains('full')) {
+        return;
+    }
+
+    const origin = windowBounds(node);
+    const { width, height } = node.getBoundingClientRect();
+    const snap = (n) => Math.round(n * devicePixelRatio) / devicePixelRatio;
+    const x = left ?? parseFloat(origin.left);
+    const y = top ?? parseFloat(origin.top);
+
+    node.style.left = snap(Math.max(0, Math.min(workspace.clientWidth - width, x))) + 'px';
+    node.style.top = snap(Math.max(0, Math.min(workspace.clientHeight - height, y))) + 'px';
+
+    if (left !== undefined) {
+        windowPositions.set(node, { left: node.style.left, top: node.style.top });
+    } else if (!windowPositions.has(node)) {
+        windowPositions.set(node, { left: origin.left, top: origin.top });
+    }
+}
+
+/**
+ * Captures both the visible bounds and the user's preferred window size
+ * before a drag. The two may differ on a small desktop.
+ * @param {HTMLElement} node Window being moved or resized.
+ * @returns {object} Starting position and size in desktop pixels and CSS bounds.
+ */
+function dragBounds(node) {
+    return {
+        left: parseFloat(node.style.left),
+        top: parseFloat(node.style.top),
+        width: node.offsetWidth,
+        height: node.offsetHeight,
+        normal: windowBounds(node),
+    };
+}
+
+/**
+ * Keeps the preferred position along axes that returned to their starting
+ * point. Clicking a constrained title or edge must leave Restore unchanged.
+ * @param {HTMLElement} node Window being moved or resized.
+ * @param {object} start Visible and preferred bounds at pointer down.
+ */
+function rememberDrag(node, start) {
+    const { left, top } = node.style;
+
+    windowPositions.set(node, {
+        left: parseFloat(left) === start.left ? start.normal.left : left,
+        top: parseFloat(top) === start.top ? start.normal.top : top,
+    });
+}
+
+/**
+ * Applies a measured PM dialog size. Keep the same bounds on the frozen
+ * owner and the live frame that replaces it when the modal loop returns.
+ * @param {object} task Desktop session.
+ * @param {object} data Outer size, optional owner depth and centering policy.
+ */
+function fitWindow(task, data) {
+    const state = data.depth && task.owners.find((item) => item.depth === data.depth);
+    const node = data.depth ? state?.view : task.node;
+
+    if (!node || !(data.width > 0 && data.height > 0)) {
+        return;
+    }
+
+    node.style.width = data.width + 'px';
+    node.style.height = data.height + 'px';
+
+    if (data.center === false || state) {
+        placeWindow(node);
+    } else {
+        fitWorkspace(node);
+
+        const owner = task.owners.at(-1)?.view || workspace;
+        const box = owner.getBoundingClientRect();
+        const target = node.getBoundingClientRect();
+        const area = workspace.getBoundingClientRect();
+
+        placeWindow(
+            node,
+            box.left - area.left + (box.width - target.width) / 2,
+            box.top - area.top + (box.height - target.height) / 2,
+        );
+    }
+
+    if (state) {
+        state.bounds = windowBounds(node);
+    }
+}
+
+/**
+ * Keeps visible frames inside the available area after a workspace resize.
+ * @param {object} task Session with any number of suspended owners.
+ */
+function fitTask(task) {
+    placeWindow(task.node);
+
+    for (const { view } of task.owners) {
+        if (view) {
+            placeWindow(view);
+        }
+    }
+}
+
+// Each grip shares the same drag logic. Compass letters select the moving edges.
+const resizeDirections = {
+    corner: 'se',
+    right: 'e',
+    bottom: 's',
+    top: 'n',
+    left: 'w',
+    topLeft: 'nw',
+    topRight: 'ne',
+    bottomLeft: 'sw',
+};
+
+/**
+ * Captures a resize drag outside the guest's input queue.
  * @param {object} task Desktop session whose outer size changes.
- * @param {'right'|'bottom'|'corner'} edge Border that owns the gesture.
+ * @param {string} edge Border that owns the gesture.
  * @returns {HTMLElement} Transparent hit area in the window frame.
  */
 function resizeGrip(task, edge) {
     const { node } = task;
     const grip = document.createElement('div');
+    const direction = resizeDirections[edge];
 
     let drag = null;
 
@@ -329,8 +505,7 @@ function resizeGrip(task, edge) {
             id: event.pointerId,
             x: event.clientX,
             y: event.clientY,
-            width: node.offsetWidth,
-            height: node.offsetHeight,
+            ...dragBounds(node),
         };
     }
 
@@ -343,26 +518,59 @@ function resizeGrip(task, edge) {
             return;
         }
 
-        const width = drag.width + event.clientX - drag.x;
-        const height = drag.height + event.clientY - drag.y;
+        const dx = Math.round(event.clientX - drag.x);
+        const dy = Math.round(event.clientY - drag.y);
+        const right = drag.left + drag.width;
+        const bottom = drag.top + drag.height;
 
-        if (edge !== 'bottom') {
+        // Read the actual CSS minimum after layout to keep the opposite edge still.
+        if (direction.includes('w')) {
+            node.style.width = Math.max(0, Math.min(drag.width - dx, right)) + 'px';
+            node.style.left = Math.max(0, right - node.offsetWidth) + 'px';
+        } else if (direction.includes('e')) {
             node.style.width =
-                Math.max(0, Math.min(width, workspace.clientWidth - node.offsetLeft)) + 'px';
+                Math.max(0, Math.min(drag.width + dx, workspace.clientWidth - drag.left)) + 'px';
         }
 
-        if (edge !== 'right') {
+        if (direction.includes('n')) {
+            node.style.height = Math.max(0, Math.min(drag.height - dy, bottom)) + 'px';
+            node.style.top = Math.max(0, bottom - node.offsetHeight) + 'px';
+        } else if (direction.includes('s')) {
             node.style.height =
-                Math.max(0, Math.min(height, workspace.clientHeight - node.offsetTop)) + 'px';
+                Math.max(0, Math.min(drag.height + dy, workspace.clientHeight - drag.top)) + 'px';
         }
+
+        rememberDrag(node, drag);
+    }
+
+    /**
+     * Restores the original CSS size for unchanged axes, including canceled drags.
+     * @param {PointerEvent} event Release, cancellation or loss of pointer capture.
+     */
+    function finish(event) {
+        if (drag?.id !== event.pointerId) {
+            return;
+        }
+
+        if (node.offsetWidth === drag.width) {
+            node.style.width = drag.normal.width;
+        }
+
+        if (node.offsetHeight === drag.height) {
+            node.style.height = drag.normal.height;
+        }
+
+        drag = null;
     }
 
     grip.onpointerdown = begin;
     grip.onpointermove = resize;
-    grip.onpointerup = resize;
-    grip.onlostpointercapture = () => {
-        drag = null;
+    grip.onpointerup = (event) => {
+        resize(event);
+        finish(event);
     };
+    grip.onlostpointercapture = finish;
+    grip.onpointercancel = finish;
 
     return grip;
 }
@@ -398,15 +606,16 @@ function taskButton(name, key) {
  * Opens a desktop frame for a program or a secondary guest window.
  * An independent DosStartSession request gets its own CPU and drive.
  * @param {string|null} key Catalog program or null for a selected file.
- * @param {object} [options] User files, an IDE kit, a session snapshot or a frame owner.
+ * @param {object} [options] Guest files, existing launch progress or a frame owner.
  */
-function launch(key, { file, libraries, owner, handle, kit, start, family } = {}) {
+function launch(key, { file, libraries, owner, handle, kit, start, family, progress } = {}) {
     closeMenus();
 
     byId('notice').hidden = true;
 
     //each independent launch reserves a separate CPU and Go heap
     if (!owner && new Set([...sessions.values()].map((task) => task.engine)).size >= 8) {
+        progress?.finish();
         report(
             local(
                 'Close a window before starting another program.',
@@ -436,7 +645,10 @@ function launch(key, { file, libraries, owner, handle, kit, start, family } = {}
         start,
         owners: [],
         ready: false,
+        progress: owner ? null : progress || new LaunchProgress(name),
     };
+
+    task.progress?.update('loading');
 
     frame.ownerViews = new Map();
     frame.engine = engine;
@@ -454,18 +666,18 @@ function launch(key, { file, libraries, owner, handle, kit, start, family } = {}
 
     pmSession(frame, key === 'vpIDE' ? 'session.html#vp' : 'session.html#desktop');
 
-    node.append(
-        frame,
-        resizeGrip(task, 'corner'),
-        resizeGrip(task, 'right'),
-        resizeGrip(task, 'bottom'),
-    );
+    node.append(frame);
+
+    for (const edge of Object.keys(resizeDirections)) {
+        node.append(resizeGrip(task, edge));
+    }
+
     workspace.append(node);
 
     const offset = (sessions.size % 6) * 26;
 
-    setPosition(
-        task,
+    placeWindow(
+        node,
         (workspace.clientWidth - node.offsetWidth) / 2 + offset,
         (workspace.clientHeight - node.offsetHeight) / 2 + offset,
     );
@@ -588,6 +800,10 @@ function presentTask(task) {
         return;
     }
 
+    task.progress?.finish();
+
+    task.progress = null;
+
     node.classList.remove('starting');
     button.removeAttribute('aria-busy');
 
@@ -623,6 +839,10 @@ function onSessionMessage(event) {
 
             task.ready = true;
 
+            task.progress?.update(
+                task.kit || /\.zip$/i.test(task.file?.name) ? 'unpacking' : 'starting',
+            );
+
             // A cached session from an earlier deployment has no first-paint signal.
             if (!data.deferred) {
                 presentTask(task);
@@ -646,6 +866,11 @@ function onSessionMessage(event) {
             task.start = null;
             task.file = null;
             task.libraries = null;
+
+            break;
+
+        case 'starting':
+            task.progress?.update('starting');
 
             break;
 
@@ -705,11 +930,34 @@ function onSessionMessage(event) {
             button.lastChild.textContent = data.title;
             button.title = frame.title = data.title;
 
+            if (data.compiling === true) {
+                button.setAttribute('aria-busy', 'true');
+            } else if (data.compiling === false) {
+                button.removeAttribute('aria-busy');
+            }
+
             break;
 
         case 'move':
             if (!node.classList.contains('full')) {
-                setPosition(task, node.offsetLeft + data.dx, node.offsetTop + data.dy);
+                if (data.first) {
+                    task.moveStart = dragBounds(node);
+                }
+
+                //a cached session may still report motion relative to the last event
+                placeWindow(
+                    node,
+                    data.left ?? parseFloat(node.style.left) + data.dx,
+                    data.top ?? parseFloat(node.style.top) + data.dy,
+                );
+
+                if (task.moveStart) {
+                    rememberDrag(node, task.moveStart);
+                }
+
+                if (data.last) {
+                    task.moveStart = null;
+                }
             }
 
             break;
@@ -723,6 +971,17 @@ function onSessionMessage(event) {
             node.classList.toggle('fixedDialog', data.fixed);
             node.classList.toggle('guestScreen', data.screen);
             node.classList.toggle('verticalBar', data.verticalBar);
+
+            if (!data.fixed && !data.screen) {
+                placeWindow(node);
+            }
+
+            break;
+
+        case 'toolbar':
+            node.style.setProperty('--toolbar-width', data.width + 'px');
+            placeWindow(node);
+
             break;
 
         case 'display':
@@ -730,33 +989,19 @@ function onSessionMessage(event) {
 
             node.style.setProperty('--display-width', data.width + 'px');
             node.style.setProperty('--display-height', data.height + 'px');
+            placeWindow(node);
 
             break;
 
         case 'fit':
-            node.style.width = data.width + 'px';
-            node.style.height = data.height + 'px';
-
-            const owner = task.owners.at(-1)?.view;
-
-            if (owner) {
-                setPosition(
-                    task,
-                    owner.offsetLeft + (owner.offsetWidth - node.offsetWidth) / 2,
-                    owner.offsetTop + (owner.offsetHeight - node.offsetHeight) / 2,
-                );
-            } else {
-                setPosition(
-                    task,
-                    (workspace.clientWidth - node.offsetWidth) / 2,
-                    (workspace.clientHeight - node.offsetHeight) / 2,
-                );
-            }
+            fitWindow(task, data);
 
             break;
 
         case 'maximize':
             node.classList.toggle('full', data.full);
+            placeWindow(node);
+
             break;
 
         case 'minimize':
@@ -936,15 +1181,18 @@ window.addEventListener('pointerdown', (event) => {
         closeMenus();
     }
 });
-window.addEventListener('resize', () => {
-    closeMenus();
+window.addEventListener('resize', closeMenus);
 
+/** Refit dialogs even when the launcher changes the workspace without resizing the page. */
+function fitDesktop() {
     for (const task of sessions.values()) {
-        if (!task.node.hidden && !task.node.classList.contains('full')) {
-            setPosition(task, task.node.offsetLeft, task.node.offsetTop);
+        if (!task.node.hidden) {
+            fitTask(task);
         }
     }
-});
+}
+
+new ResizeObserver(fitDesktop).observe(workspace);
 
 window.ondragover = (event) => event.preventDefault();
 window.ondrop = (event) => {

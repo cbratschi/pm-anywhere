@@ -13,6 +13,30 @@ const vioCtrl = 4;
 const vioAlt = 8;
 const vioQueueLimit = 128;
 
+/**
+ * Allocates one opaque background pixel per VIO cell. A single scaled surface
+ * avoids seams between separately rounded text spans at fractional zoom.
+ * @returns {HTMLCanvasElement} The shared backdrop for one terminal.
+ */
+function vioBackdrop() {
+    const canvas = document.createElement('canvas');
+
+    canvas.width = vioColumns;
+    canvas.height = vioRows;
+
+    canvas.setAttribute('aria-hidden', 'true');
+    Object.assign(canvas.style, {
+        position: 'absolute',
+        inset: '0',
+        width: '100%',
+        height: '100%',
+        imageRendering: 'pixelated',
+        pointerEvents: 'none',
+    });
+
+    return canvas;
+}
+
 // Draw VP2's VIO color runs identically on the desktop and in the playground.
 /**
  * Positions colored text runs on an 80 by 25 character grid.
@@ -20,6 +44,8 @@ const vioQueueLimit = 128;
  * @param {Array<[string,string,string]>} runs Text, foreground and background in screen order.
  */
 function paintVIO(screen, runs) {
+    const backdrop = screen.querySelector('canvas') || vioBackdrop();
+    const colors = backdrop.getContext('2d', { alpha: false });
     const fragment = document.createDocumentFragment();
 
     //position each run on the VGA grid even if a box glyph uses a fallback font
@@ -31,9 +57,12 @@ function paintVIO(screen, runs) {
         const newline = value.endsWith('\n');
         const length = value.length - Number(newline);
 
+        colors.fillStyle = back;
+
+        colors.fillRect(column, row, length, 1);
+
         span.textContent = value;
         span.style.color = fore;
-        span.style.backgroundColor = back;
         span.style.position = 'absolute';
         span.style.left = (column * 100) / vioColumns + '%';
         span.style.top = row * vioRowPercent + '%';
@@ -52,7 +81,7 @@ function paintVIO(screen, runs) {
         }
     }
 
-    screen.replaceChildren(fragment);
+    screen.replaceChildren(backdrop, fragment);
 }
 
 // Preserve host shortcuts and composition while passing OS/2 shift flags to VP2.
