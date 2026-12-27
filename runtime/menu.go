@@ -1,6 +1,29 @@
 package pm
 
-import "bytes"
+import (
+    "bytes"
+    "strings"
+)
+
+// maxMenuItems limits both resource and program-built PM menus per level.
+const maxMenuItems = 256
+
+// RightAligned reports whether a PM action bar entry belongs at the right
+// edge. Keep the Help cascade there even when the resource only specifies
+// MIS_SUBMENU. Its mnemonic and the host's language can vary independently.
+func (item Menu) RightAligned() bool {
+    if item.style & misButtonSeparator != 0 {
+        return true
+    }
+
+    if item.style & misSubmenu == 0 && len(item.Children) == 0 {
+        return false
+    }
+
+    name := strings.TrimSpace(strings.ReplaceAll(item.Label, "~", ""))
+
+    return strings.EqualFold(name, "Help") || strings.EqualFold(name, "Hilfe")
+}
 
 // parseMenu decodes nested RT_MENU records, retaining command IDs and mnemonic
 // markers. Each submenu has its own inclusive length and item count.
@@ -25,7 +48,7 @@ func parseMenu(r *reader, depth int) []Menu {
         }
     }
 
-    check(count <= 256, "too many menu items")
+    check(count <= maxMenuItems, "too many menu items")
 
     var items []Menu
 

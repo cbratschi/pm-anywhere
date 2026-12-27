@@ -6,6 +6,54 @@ import (
     "testing"
 )
 
+// TestPMViewActionBar checks the Help alignment and startup deletions in
+// both the initial frame snapshot and the live Edit submenu.
+func TestPMViewActionBar(t *testing.T) {
+    const (
+        editMenu = 1216 // PMView's Edit submenu.
+        crop     = 1044 // Last remaining command in the English OS/2 trial.
+        editRows = 8    // Seven commands and a separator after Undo Enabled.
+    )
+
+    m, _ := pmViewPair(t)
+
+    if len(m.Menu) == 0 || m.Menu[len(m.Menu) - 1].Label != "~Help" {
+        t.Fatal("missing Help cascade")
+    }
+
+    for i, item := range m.Menu {
+        if item.RightAligned() != (i == len(m.Menu) - 1) {
+            t.Fatalf("wrong action bar alignment for %q", item.Label)
+        }
+    }
+
+    path := submenuPath(m.Menu, editMenu)
+
+    if len(path) == 0 || len(path[0].Children) != editRows {
+        t.Fatal("the Edit menu still includes removed rows")
+    }
+
+    initial := path[0].Children
+    live, err := m.TrackSubmenu(editMenu, true)
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    if len(live) != len(initial) || initial[len(initial) - 1].ID != crop {
+        t.Fatal("Edit must end at Crop", initial)
+    }
+
+    for i, item := range live {
+        if item.ID != initial[i].ID || item.Label == "" && item.style & misSeparator == 0 {
+            t.Fatalf("stale menu row %d, %+v", i, item)
+        }
+    }
+
+    if _, err := m.TrackSubmenu(editMenu, false); err != nil {
+        t.Fatal(err)
+    }
+}
+
 // TestPMViewInitialSelection queries the original View > Show cascade
 // before the first drag. Its checked option controls future selections.
 // No tool should open until the image has a marked rectangle.

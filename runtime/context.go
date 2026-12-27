@@ -60,6 +60,140 @@ func (m *Machine) refreshMenuHandles(items []Menu) {
     }
 }
 
+// replaceMenuItems publishes a changed slice header to both the MENUITEM
+// tree and its HWND. A shorter submenu must not expose the cleared tail of
+// its former backing array as extra separators on the next host snapshot.
+func (m *Machine) replaceMenuItems(h int, items []Menu) {
+    frameMenu := &m.Menu
+
+    if m.modal != nil && m.modal.owner != nil {
+        frameMenu = &m.modal.owner.Menu
+    }
+
+    if _, loaded := m.loadedMenus[h]; loaded || h != m.menuHWND {
+        m.loadedMenus[h] = items
+    }
+
+    if h == m.menuHWND {
+        *frameMenu = items
+    }
+
+    m.syncMenu(*frameMenu)
+}
+
+// mitError is the signed MIT_ERROR result of an unsuccessful MM_INSERTITEM.
+const mitError = -1
+
+// insertMenuItem decodes the 16-byte OS/2 MENUITEM at the guest boundary.
+// Attach a program-built submenu by its existing HWND, preserving its checked
+// and disabled commands. Return the new position or MIT_ERROR on failure.
+func (m *Machine) insertMenuItem(h int, items []Menu, address, text int) int {
+    const (
+        itemFlags   = 4  // afAttribute and id share the second ULONG.
+        childOffset = 8  // hwndSubMenu is a 32-bit OS/2 window handle.
+        dataOffset  = 12 // hItem is the final ULONG.
+        appendItem  = -1 // MIT_END in iPosition.
+    )
+
+    if address == nullPointer || len(items) >= maxMenuItems {
+        return mitError
+    }
+
+    header := m.word(address)
+    pos := int(int16(header))
+
+    if pos == appendItem {
+        pos = len(items)
+    }
+
+    if pos < 0 || pos > len(items) {
+        return mitError
+    }
+
+    flags := m.word(address + itemFlags)
+    item := Menu{
+        ID:         flags >> wordBits,
+        style:      header >> wordBits,
+        attributes: flags & wordMask,
+        data:       m.word(address + dataOffset),
+    }
+
+    if item.style & misSeparator == 0 {
+        item.Label = m.text(text)
+    }
+
+    if item.style & misSubmenu != 0 {
+        child := m.word(address + childOffset)
+
+        if !m.canAttachMenu(h, child) {
+            return mitError
+        }
+
+        item.submenu = child
+        item.Children = m.loadedMenus[child]
+        item.DefaultID = m.defaults[child]
+        m.parents[child] = h
+    }
+
+    if h == m.menuHWND || m.isDescendant(h, m.menuHWND) {
+        m.indexMenuAttributes(item)
+    }
+
+    m.replaceMenuItems(h, slices.Insert(items, pos, item))
+
+    return pos
+}
+
+// canAttachMenu keeps menu handles in a tree. An ancestor or a second
+// link to a live branch would make recursive updates or destruction unsafe.
+func (m *Machine) canAttachMenu(parent, child int) bool {
+    if _, ok := m.loadedMenus[child]; !ok ||
+        child == m.menuHWND || child == parent || m.isDescendant(parent, child) {
+        return false
+    }
+
+    //a menu chain can exceed the general window ancestry limit
+    incoming := make(map[int]int)
+
+    for owner, menu := range m.loadedMenus {
+        for _, item := range menu {
+            if item.submenu == child {
+                return false
+            }
+
+            if item.submenu != nullHandle {
+                incoming[item.submenu] = owner
+            }
+        }
+    }
+
+    for range maxLoadedMenus {
+        parent = incoming[parent]
+
+        if parent == nullHandle {
+            return true
+        }
+
+        if parent == child {
+            return false
+        }
+    }
+
+    return false
+}
+
+// indexMenuAttributes publishes the initial state of a newly attached
+// cascade for MenuState, including children built before the action bar.
+func (p *Presentation) indexMenuAttributes(item Menu) {
+    if item.style & misSeparator == 0 {
+        p.attributes[item.ID] = item.attributes
+    }
+
+    for _, child := range item.Children {
+        p.indexMenuAttributes(child)
+    }
+}
+
 // menuMessage implements PM menu queries and updates for frame menus and popups.
 // Queries return the same cascade handle used by the native and browser hosts.
 func (m *Machine) menuMessage(h, msg, a, b int) int {
@@ -80,7 +214,9 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
         case mmSetDefaultItemID:
             m.defaults[h] = a & wordMask
 
-            return 1
+            m.syncMenu(m.Menu)
+
+            return pmTrue
 
         case mmSetItem:
             if b == 0 {
@@ -119,33 +255,8 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
         case mmQueryItemCount:
             return len(items)
 
-        case mmInsertItem: // MM_INSERTITEM, packed MENUITEM followed by a text pointer.
-            if a == 0 || len(items) >= 256 {
-                return -1
-            }
-
-            pos := int(int16(m.word(a)))
-
-            if pos < 0 {
-                pos = len(items)
-            }
-
-            if pos > len(items) {
-                return -1
-            }
-
-            item := Menu{
-                ID:         m.word(a + 4) >> wordBits,
-                Label:      m.text(b),
-                style:      m.word(a) >> wordBits,
-                attributes: m.word(a + 4) & wordMask,
-                data:       m.word(a + 12),
-            }
-            m.loadedMenus[h] = slices.Insert(items, pos, item)
-
-            m.syncMenu(m.Menu)
-
-            return pos
+        case mmInsertItem:
+            return m.insertMenuItem(h, items, a, b)
 
         case mmItemIDFromPosition:
             if i := a & wordMask; i < len(items) {
@@ -180,7 +291,7 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
                 m.refreshMenuHandles(items)
             }
 
-            m.loadedMenus[h] = items
+            m.replaceMenuItems(h, items)
 
         case mmQueryItem: // MM_QUERYITEM
             if b == 0 {
@@ -368,7 +479,7 @@ func (m *Machine) releaseMenu(h int) {
     delete(m.defaults, h)
 }
 
-// syncMenu reconnects slices grown by MM_INSERTITEM through submenu handles.
+// syncMenu reconnects resized branches and their default commands through submenu handles.
 func (m *Machine) syncMenu(items []Menu) {
     for i := range items {
         item := &items[i]
