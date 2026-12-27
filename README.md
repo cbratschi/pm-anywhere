@@ -112,13 +112,13 @@ Drag the sun in Afterglow. The [Pascal source](web/demos/pascal/COAST.PAS) captu
 
 [![Afterglow receives WM_MOUSEMOVE, invalidates the view and paints with WinFillRect. The guest calls PMWIN ordinal 743, the Go handler reads the rectangle and the host presents the result.](docs/paint-path.svg)](docs/paint-path.svg)
 
-**Inside the call.** The [LX loader](runtime/lx.go) has already resolved the program’s imports. When the CPU reaches an import stub, the [dispatcher](runtime/machine.go) looks up its entry. For [`PMWIN.743`](runtime/ordinals.go), the [`WinFillRect` handler](runtime/pmwin.go) reads four coordinates from guest memory, applies the clip and paints the destination. The guest resumes with the result. The host can present many rectangles together.
+**Inside the call.** The [LX linker](runtime/link.go) resolves the program’s imports when the session starts. When the guest calls [`PMWIN.743`](runtime/ordinals.go), the CPU reaches a stub in guest memory. PM Anywhere uses the stub’s address to [select the bound Go method](runtime/imports.go). [`WinFillRect`](runtime/pm_paint.go) reads four coordinates from guest memory, applies the clip, and fills the rectangle. The guest resumes with the result. The host can present many rectangles together.
 
 | For a closer look | What to follow |
 | --- | --- |
 | [Loading EXEs and DLLs](docs/runtime.md#execution-path) | The loader maps LX pages, applies relocations and links application DLLs by name or ordinal. System imports resolve to Go handlers. |
 | [32-bit programs calling 16-bit APIs](runtime/segmented.go) | The VP2 editor uses segmented pointers for text, keyboard and mouse calls. The bridge handles 35 VIO, KBD, MOU and monitor calls. |
-| [Dispatch and graphics](docs/runtime.md#import-dispatch-and-graphics-workers) | Frequent imports bind to Go handlers once. The guest sees addresses in its own memory. Worker surfaces and DIVE use virtual graphics memory. |
+| [Dispatch and graphics](docs/runtime.md#import-dispatch-and-graphics-workers) | The runtime binds system calls once per program. The guest sees only its own addresses. Worker surfaces and DIVE use virtual graphics memory. |
 | [Sessions](docs/runtime.md#independent-pm-sessions) | Two windows can share one process. Starting another instance creates a new CPU context and drive. |
 | [Adding an API](docs/runtime.md#adding-support-for-an-api) | Trace the first missing call, implement it in the shared runtime and verify the guest’s behavior on both hosts. |
 
@@ -285,7 +285,7 @@ Contributions are welcome. Please follow the [contribution guide](CONTRIBUTING.m
 
 ### Go formatting
 
-Use four spaces per level. Indent `case` and `default` one level inside a switch and their statements one level further. The project formatter runs Go's standard formatter first, then applies this layout. Set your editor to use spaces for Go and disable automatic `gofmt` on save if it restores tabs.
+Use four spaces per level. Indent `case` and `default` one level inside a switch and their statements one level further. The project formatter runs Go's standard formatter first, then applies this layout and spaces binary operators even inside expressions such as `pos[0] - origin[0]`. Set your editor to use spaces for Go and disable automatic `gofmt` on save if it restores tabs.
 
 From the repository root, run `go run ./cmd/pmfmt -w` to format hand-written Go files or `go run ./cmd/pmfmt` to check them without writing. Append individual paths to limit either command, for example `go run ./cmd/pmfmt -w runtime/gpi.go`.
 

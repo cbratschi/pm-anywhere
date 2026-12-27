@@ -69,13 +69,17 @@ Later input starts with a three-second allowance. An event that opens a new page
 | [runtime/lx.go](../runtime/lx.go) | Validate LX objects, resources, page maps, iterated pages, entry bundles, named imports and ordinal relocations |
 | [runtime/exepack.go](../runtime/exepack.go) | Expand one compressed page, including overlapping backreferences |
 | [runtime/cpu.go](../runtime/cpu.go) | Construct x86 descriptors and build OS/2 startup memory |
-| [runtime/machine.go](../runtime/machine.go) | Execute guest code, dispatch calls and save nested procedure state |
+| [runtime/link.go](../runtime/link.go) | Link guest DLLs and assign guest addresses to unresolved system references |
+| [runtime/ordinals.go](../runtime/ordinals.go) and [imports.go](../runtime/imports.go) | Register each 32-bit system export, bind it once, and validate the guest trap address |
+| [runtime/machine.go](../runtime/machine.go) | Execute guest code, call the selected adapter, and save nested procedure state |
 | [runtime/worker.go](../runtime/worker.go) | Schedule bounded guest workers at PM idle points |
 | [runtime/browser.go](../runtime/browser.go) | Collect PMApp text, pointer copies, address and status and dispatch input |
 | [runtime/mount.go](../runtime/mount.go) | Validate and install read-only drive snapshots |
-| [runtime/doscalls.go](../runtime/doscalls.go) | Process state, semaphores, memory and DOS file dispatch |
+| [runtime/doscalls.go](../runtime/doscalls.go) | Resolve virtual module handles and dynamic procedure requests |
+| [runtime/dos_files.go](../runtime/dos_files.go), [dos_io.go](../runtime/dos_io.go), and [dos_memory.go](../runtime/dos_memory.go) | Translate DOS file, stream, and memory calls into operations on the current session |
 | [runtime/drive.go](../runtime/drive.go) | Resolve virtual names, enforce limits and maintain per-handle seek offsets |
-| [runtime/pm.go](../runtime/pm.go) and [pmwin.go](../runtime/pmwin.go) | Message delivery, control state, PM window calls and resource handling |
+| [runtime/pm.go](../runtime/pm.go) and [pm_messages_api.go](../runtime/pm_messages_api.go) | Keep presentation state and deliver guest messages |
+| [runtime/pm_window_data.go](../runtime/pm_window_data.go) and [pm_update.go](../runtime/pm_update.go) | Store window data and track which parts of each window need painting |
 | [runtime/bitmap.go](../runtime/bitmap.go) | Decode bitmap information headers, palettes and pixel buffers |
 | [runtime/segmented.go](../runtime/segmented.go) | Decode 35 far Pascal calls for VIO, KBD, MOU and MON in an LX process |
 | [runtime/cpu_js.go](../runtime/cpu_js.go) | Bridge a Go WebAssembly process to Unicorn.js |
@@ -139,17 +143,23 @@ The native launcher loads the selected files or private cache once. The loopback
 
 File Browser creates a custom combo containing a `WC_ENTRYFIELD`. Its window procedure draws the border and the `SBMP_COMBODOWN` system glyph. The Address label issues a separate `GpiLine`, which uses the full measured string including its trailing space. The renderer adds no underline on hover. Standard underscoring through `DT_UNDERSCORE`, `CHS_UNDERSCORE` and `FATTR_SEL_UNDERSCORE` follows the font baseline.
 
-[popup.go](../runtime/popup.go) exposes the focused guest desktop child as `BrowserView.Popup`. The original EXE owns the list and its order. `ToggleHistory` sends a button sequence to the combo. `PopupClick` accepts coordinates relative to the popup's top-left corner. `PopupKey` forwards virtual keys and returns focus to the entry on dismissal. This covers the custom history window. Standard PM popup menu handling remains incomplete.
+[popup.go](../runtime/popup.go) exposes the focused guest desktop child as `BrowserView.Popup`. The original EXE owns the list and its order. `ToggleHistory` sends a button sequence to the combo. `PopupClick` accepts coordinates relative to the popup's top-left corner. `PopupKey` forwards virtual keys and returns focus to the entry on dismissal. When File Browser hides a popup and later reuses the same window handle, the focus transition schedules a fresh paint before the pointer moves.
+
+For a right-click in Bookmarks, both hosts pass the menu handle and the position within the scrolled menu to `PopupContextAt`. The runtime converts that point to PM coordinates, delivers the secondary button events, and processes any resulting focus changes before sending `WM_CONTEXTMENU`. File Browser builds the context menu and handles its commands. Escape returns to the parent menu. Standard PM popup menu handling remains incomplete.
 
 ## Dialogs, keyboard input and hardware
 
 `Machine.Key` converts the host character to CP850, looks up the frame's accelerator table and dispatches a command or WM_CHAR. A client that explicitly assigns its frame as owner can send File commands to the frame while the editor receives typing. `Machine.Canvas` combines the client's own GPI output, caret and status bar. Hosts can provide `ChooseSave` for FDS_SAVEAS_DIALOG and use `Drive.CopyFile` for an explicit copy out of virtual C:.
 
+Some programs build dialogs at run time. File Browser's Bookmark editor calls `WinCreateStdWindow` with `FCF_DLGBORDER` and creates each control separately. The runtime subtracts frame and title dimensions before the guest lays out the client. It retains each label by handle because static labels can share a control ID. `WinProcessDlg` suspends the owner while the client handles commands. `WinDismissDlg` returns the result to the guest, which destroys its own frame.
+
 The top-level modeless dialog loader reads DLGTEMPLATE records, creates the child handles, then delivers WM_INITDLG. Subclassed scroll bars receive PM button events and paint their own level meters. Standard controls use the same logical rectangles and text in both hosts. Dialog geometry uses a fixed two pixels per dialog unit. Nested notebooks and complete dialog navigation remain open.
 
 ### Paint clipping
 
-The runtime uses the same window handle for a retained presentation space and a temporary paint space. [Paint clipping](../runtime/clip_window.go) saves the application clip when `WinBeginPaint` borrows a space. A fresh space starts with the current window bounds. Ending a paint restores the suspended clip, including after nested paints. This keeps the original SysBench results tree from inheriting a narrower clip after a resize or a modal dialog. Explicit presentation spaces retain their caller's clip.
+[Window updates](../runtime/pm_update.go) track damage in the window’s local coordinates. Overlapping invalidations share a queued `WM_PAINT`. Removing the message leaves its region available to `WinQueryUpdateRect` and `WinQueryUpdateRegion`. Validation can remove part of the damage. A new invalidation during a paint belongs to the next paint.
+
+`WinBeginPaint` captures the current damage. [Paint clipping](../runtime/clip_window.go) intersects that area with the drawing clip so a disjoint region keeps the pixels between its parts intact. An application that supplies an explicit presentation space keeps its own clip. When the runtime borrows a window’s space, `WinEndPaint` restores the suspended clip, including after nested paints. This lets the original SysBench results tree redraw at its full width after resizing or closing a dialog.
 
 ### Window activation and taskbar buttons
 
@@ -271,9 +281,11 @@ The [LX offsets](../runtime/lx_layout.go) are shared by the executable and
 font resource readers.
 
 1. Use `pm.exe -trace -member FBROWSER.EXE apps\fbrowser.zip` to reproduce a missing call. The trace prints five raw stack words for context. Some words can belong to the caller.
-2. Verify the ordinal and actual ABI against an OS/2 import library and the calling code. An entry in [ordinals.go](../runtime/ordinals.go) only resolves a name.
-3. Implement the operation in the DOS or PM dispatcher. Keep pointers in guest address space and respect output capacities, structure offsets, return codes and calling convention. Route file operations through `Drive`.
-4. Add a focused Go test, then run the original program again. Exercise the new behavior in the native and WebAssembly regression tests.
+2. Verify the module, ordinal, exported spelling, and argument layout against the OS/2 import library and the calling code. Check the size and signedness of every field. The same ordinal can mean different things in two DLLs.
+3. Implement a method on `*Machine` next to the operations it uses. A flat adapter takes `params` and returns the guest result as an `int`. Validate output capacities and keep all pointers in guest address space. Route file operations through `Drive`.
+4. Register the method in the appropriate module in [ordinals.go](../runtime/ordinals.go). For example, `pmwin.add(743, "WinFillRect", (*Machine).winFillRect)` connects the export to [its implementation](../runtime/pm_paint.go). The catalog checks duplicate ordinals and ambiguous names during initialization. Use a binding flag only if startup, message tracing, or procedure lookup needs it.
+5. For a 16-bit Pascal import, use [segmented.go](../runtime/segmented.go). Record the number of argument bytes popped by the far return. Read the packed words through `farArgs` in stack order. A far pointer occupies two words.
+6. Add an independent test for the guest result and an error path. The [dispatch tests](../runtime/dispatch_test.go) check that the registered names select the intended methods. The [segmented tests](../runtime/segmented_test.go) also check the instruction bytes and stack cleanup. Run the original program on Windows and in WebAssembly to verify the interaction.
 
 ## Native dependency
 
@@ -315,9 +327,15 @@ pending modifiers.
 
 ## Import dispatch and graphics workers
 
-The loader binds frequent imports to [Go handlers](../runtime/imports.go) once per LX import table. A guest trap indexes this table. Less frequent functions still use the grouped API switches. Guest addresses are offsets in emulated memory. A guest cannot call a host function pointer or dereference a host address.
+When a program loads, the [linker](../runtime/link.go) checks the application’s supplied DLLs first. A guest export stays in x86 code. For each remaining 32-bit system import, the loader binds the [registered method](../runtime/ordinals.go) to a slot in that program’s [import table](../runtime/imports.go). A slot holds a Go method and optional observation state. Two programs can call the same method with different memory, files, and windows.
 
-Use `go test ./runtime -run '^$' -bench BenchmarkImportDispatch` to isolate dispatch cost. A local Windows x64 run measured approximately 16 ns for a prebound handler and 41 ns for the switch path. The complete startup time also includes archive extraction, CPU initialization and the program's own work.
+During execution, the CPU stops at the guest stub. The runtime checks the address and alignment, computes the slot index, and invokes the method with the current machine and stack arguments. This path requires no API name comparison. The guest never receives a host function pointer. An unrecognized import retains its LX key so a failed call can identify the missing entry.
+
+`DosQueryProcAddr` reuses the first matching slot or adds one for a newly resolved export. A type-only query allocates no stub. The [dynamic module allowlist](../runtime/doscalls.go) is separate from the export catalog. Adding a static mapping grants no access to host libraries. The two DOSCALLS data selectors and the [16-bit Pascal stubs](../runtime/segmented.go) follow separate paths.
+
+A registered entry identifies a callable adapter. Support for individual flags, messages, devices, or drawing modes still depends on that adapter. The [assessment guide](assessment.md#observe-trusted-guest-code) explains how to see which calls a real workflow reaches.
+
+Use `go test ./runtime -run '^$' -bench BenchmarkImportDispatch -benchmem` to measure trap validation and the bound mutex call together. [BenchmarkStartup, BenchmarkPMCommand, and BenchmarkBitmapResize](../runtime/benchmark_test.go) exercise the original Bitmap Viewer. Those measurements exclude host window drawing. Use `npm run benchmark -- --host both --drag` to include the native and browser hosts.
 
 [Worker graphics](../runtime/raster.go) render lines, boxes, text and bitmap transfers into a bounded software surface. Bitmap writes preserve existing pixels when converting a decoded image into a writable surface. Retraced lines use the same pixels in both directions. The halftone symbol uses alternating foreground and background pixels anchored at the GPI reference point. Other hatch and density patterns remain approximations. Text with an overpaint background replaces the entire character cell.
 
