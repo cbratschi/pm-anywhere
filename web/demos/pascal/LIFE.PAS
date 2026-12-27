@@ -7,6 +7,8 @@ const
   Cols = 28;
   Rows = 18;
   Footer = 32;
+  NextParts = 2; { Next generation occupies the first two thirds of the footer. }
+  FooterParts = 3;
 
 type
   TBoard = array[0..Rows-1, 0..Cols-1] of Boolean;
@@ -67,7 +69,7 @@ begin
       else WinFillRect(PS, Cell, $102E3C);
     end;
   R.yTop := Footer;
-  R.xRight := W * 2 div 3;
+  R.xRight := W * NextParts div FooterParts;
   WinFillRect(PS, R, $22617A);
   WinDrawText(PS, -1, 'Next generation', R, clr_White, 0, dt_Center or dt_VCenter);
   R.xLeft := R.xRight + 1;
@@ -78,21 +80,19 @@ end;
 
 procedure TView.WMButton1Down(var Msg: TMessage);
 var
-  R: RectL;
   X, Y: LongInt;
 begin
-  WinQueryWindowRect(HWindow, R);
   X := Points(Msg.Param1).X;
   Y := Points(Msg.Param1).Y;
   if Y < Footer then begin
-    if X < R.xRight * 2 div 3 then Advance else Seed;
-  end else if (R.yTop > Footer) and (R.xRight > 0) then begin
-    X := ((X+1) * Cols-1) div R.xRight;
-    Y := ((Y-Footer+1) * Rows-1) div (R.yTop-Footer);
+    if X < Attr.W * NextParts div FooterParts then Advance else Seed;
+  end else if (Attr.H > Footer) and (Attr.W > 0) then begin
+    X := ((X+1) * Cols-1) div Attr.W;
+    Y := ((Y-Footer+1) * Rows-1) div (Attr.H-Footer);
     if (X >= 0) and (X < Cols) and (Y >= 0) and (Y < Rows) then
       Board[Y,X] := not Board[Y,X];
   end;
-  WinInvalidateRect(HWindow, nil, True);
+  RedrawAll;
 end;
 
 type

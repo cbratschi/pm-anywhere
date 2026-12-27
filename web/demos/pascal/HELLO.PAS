@@ -44,7 +44,7 @@ end;
 procedure TGreeting.WMButton1Down(var Msg: TMessage);
 begin
   German := not German;
-  WinInvalidateRect(HWindow, nil, True);
+  RedrawAll;
 end;
 
 procedure TFrame.InitClientWindow;

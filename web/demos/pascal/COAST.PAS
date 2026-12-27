@@ -9,6 +9,8 @@ const
   Water = $642877;
   Deep = $101641;
   Ink = $111535;
+  SunRange = 1000; { Horizontal position in thousandths of the client width. }
+  NoCapture = 0; { Release the PM mouse capture. }
 
 var
   SunX: LongInt;
@@ -62,7 +64,7 @@ begin
   if (W < 24) or (H < 24) then Exit;
   GpiCreateLogColorTable(PS, 0, lcolf_RGB, 0, 0, nil);
   Sea := H * 2 div 5;
-  Sun := W * SunX div 1000;
+  Sun := W * SunX div SunRange;
   Rad := H div 7;
 
   for I := 0 to 39 do begin
@@ -114,22 +116,20 @@ end;
 
 procedure TView.MoveSun(X: LongInt);
 var
-  R: RectL;
   NextX: LongInt;
 begin
-  WinQueryWindowRect(HWindow, R);
-  if R.xRight <= 0 then Exit;
+  if Attr.W <= 0 then Exit;
   if X < 0 then X := 0;
-  if X > R.xRight then X := R.xRight;
-  NextX := X * 1000 div R.xRight;
+  if X > Attr.W then X := Attr.W;
+  NextX := X * SunRange div Attr.W;
   if NextX = SunX then Exit;
   SunX := NextX;
-  WinInvalidateRect(HWindow, nil, True);
+  RedrawAll;
 end;
 
 procedure TView.WMButton1Down(var Msg: TMessage);
 begin
-  Dragging := WinSetCapture(1, HWindow);
+  Dragging := WinSetCapture(hwnd_Desktop, HWindow);
   MoveSun(Points(Msg.Param1).X);
 end;
 
@@ -142,7 +142,7 @@ procedure TView.WMButton1Up(var Msg: TMessage);
 begin
   if not Dragging then Exit;
   Dragging := False;
-  WinSetCapture(1, 0);
+  WinSetCapture(hwnd_Desktop, NoCapture);
   MoveSun(Points(Msg.Param1).X);
 end;
 

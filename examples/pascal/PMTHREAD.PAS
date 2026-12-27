@@ -118,7 +118,7 @@ begin
     else
         Responded := True;
 
-    WinInvalidateRect(HWindow, nil, True);
+    RedrawAll;
 end;
 
 procedure TView.Progress(var Msg: TMessage);
@@ -127,7 +127,7 @@ begin
         Exit;
 
     Blocks[Msg.Param1] := Msg.Param2;
-    WinInvalidateRect(HWindow, nil, True);
+    RedrawAll;
 end;
 
 procedure TView.Finish(var Msg: TMessage);
@@ -137,7 +137,7 @@ begin
 
     Total := Total + Msg.Param2;
     Dec(Active);
-    WinInvalidateRect(HWindow, nil, True);
+    RedrawAll;
 end;
 
 procedure TView.Paint(PS: HPS; var R: RectL);
