@@ -190,6 +190,33 @@ testGrip se 14 14 31 23
 testGrip e 7 50 31 0
 testGrip s 50 7 0 23
 
+# A release without an intermediate motion must still resize the frame.
+set width [winfo width .]
+set height [winfo height .]
+event generate .edgese <ButtonPress-1> -x 1 -y 1
+event generate .edgese <ButtonRelease-1> -x 15 -y 12
+update
+
+if {[winfo width .] != $width+14 || [winfo height .] != $height+11} {
+    error "lost the last resize event"
+}
+
+# Windows temporarily attaches a native frame while iconifying custom chrome.
+if {[tk windowingsystem] eq "win32"} {
+    set resized [wm geometry .]
+    minimize
+    update
+    wm deiconify .
+    update
+
+    if {[wm geometry .] ne $resized} {
+        error "restoring the document changed $resized to [wm geometry .]"
+    }
+}
+
+wm geometry . $original
+update
+
 workerDisplay 640 400
 update
 if {[winfo width .paper.view] != 640 || [winfo height .paper.view] != 400} {
@@ -248,6 +275,30 @@ foreach phase {ButtonPress ButtonRelease ButtonPress ButtonRelease} {
 
 if {$::pending ne "close" || $::pmMenu::count || [grab current .] ne ""} {
     error "system icon double-click failed"
+}
+
+# A very small dialog retains both dimensions when dragged or restyled.
+frameMode 1 0 10
+setTheme warp4 en Host Min Max Restore Close Window
+clientTools 1 194 88 0 0
+finishControls
+update
+set small [wm geometry .]
+startDrag move 100 100
+dragFrame 120 116
+update
+set moved [wm geometry .]
+
+if {[winfo width .paper.view] != [px 194] || [winfo height .paper.view] != [px 88] ||
+    $moved eq $small} {
+    error "moving a fixed dialog changed its dimensions: $small to $moved"
+}
+
+resizeDialog 201 109
+update
+
+if {[winfo width .paper.view] != [px 201] || [winfo height .paper.view] != [px 109]} {
+    error "a programmatic dialog resize was ignored"
 }
 
 wm withdraw .

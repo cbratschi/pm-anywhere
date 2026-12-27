@@ -7,7 +7,7 @@ import (
     "pmanywhere/internal/vp"
 )
 
-// checkTerminal drives the VP2 menu, compiler and Alt+X through Tk.
+// checkTerminal drives VP2 resizing, the menu, compiler and Alt+X through Tk.
 // It cancels the save prompt, saves the file and checks a clean guest exit.
 func checkTerminal() error {
     pack, err := os.ReadFile("../../apps/vp21-local.zip")
@@ -35,6 +35,20 @@ func checkTerminal() error {
     if _, err = evalScript(`
 set ::vioMenu 0
 set ::vioPrompt 0
+set ::vioFit 0
+set ::vioBuild 0
+
+# Probe the editor while its compiler runs, without driving a second guest call.
+proc checkVioBusy {args} {
+    if {$::vioBusy} {
+        after idle {
+            if {$::vioBusy && [string match {*Compiling...*} [.terminal.vio get 1.0 end]]} {
+                set ::vioBuild 1
+                event generate .terminal.vio <KeyPress-Escape>
+            }
+        }
+    }
+}
 
 # Wait for each guest screen before sending the next event. A slow font
 # cache or a busy machine must not collapse the mouse and keyboard events.
@@ -46,6 +60,24 @@ proc checkVioStep {step} {
     switch $step {
         open {
             if {[winfo ismapped .terminal.vio] && [llength [.terminal.vio bbox 1.8]]} {
+                set ::vioOriginal [wm geometry .terminal]
+                set ::vioHeight [winfo height .terminal.vio]
+                wm geometry .terminal [expr {3*[winfo width .terminal]/4}]x[expr {3*$::vioHeight/4}]
+                set next smaller
+            }
+        }
+        smaller {
+            if {[winfo height .terminal.vio] < $::vioHeight &&
+                [llength [.terminal.vio bbox 25.79]] == 4} {
+                wm geometry .terminal $::vioOriginal
+                set next restored
+            }
+        }
+        restored {
+            if {[winfo height .terminal.vio] == $::vioHeight &&
+                [llength [.terminal.vio bbox 25.79]] == 4} {
+                set ::vioFit 1
+                trace add variable ::vioBusy write checkVioBusy
                 focus -force .terminal.vio
                 lassign [.terminal.vio bbox 1.8] x y
                 event generate .terminal.vio <ButtonPress-1> -x $x -y $y
@@ -120,6 +152,16 @@ set ::vioTimeout [after 25000 {set ::vioKey close}]
 
     if err = RunTerminal(m); err != nil {
         return err
+    }
+
+    call("trace", "remove", "variable", "::vioBusy", "write", "checkVioBusy")
+
+    if call("set", "::vioFit") != "1" {
+        return fmt.Errorf("VP2 lost the last cell after resizing")
+    }
+
+    if call("set", "::vioBuild") != "1" || call("set", "::vioBusy") != "0" {
+        return fmt.Errorf("VP2 did not repaint and resume during Make")
     }
 
     if call("set", "::vioMenu") != "1" {
