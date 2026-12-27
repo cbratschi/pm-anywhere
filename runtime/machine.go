@@ -61,7 +61,8 @@ type Machine struct {
     audit           *Observations // Optional counters for this machine, including late imports.
     *Presentation                 // Window state, valid between calls to Run.
 
-    SystemLanguage string // "de" for German system dialogs. The default is English.
+    StandardDialogs bool   // Show interactive PM file and message dialogs on the host UI thread.
+    SystemLanguage  string // "de" for German system dialogs. The default is English.
 
     Image         *Image // Read-only LX resources and import metadata.
     Drive         *Drive // Private C: and any mounted snapshots.

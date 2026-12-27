@@ -244,7 +244,7 @@ func (c exportCatalog) registerPM() {
     pmwin.add(784, "WinLockWindowUpdate", (*Machine).winLockWindowUpdate)
     pmwin.add(787, "WinMapDlgPoints", (*Machine).winMapDlgPoints)
     pmwin.add(788, "WinMapWindowPoints", (*Machine).winMapWindowPoints)
-    pmwin.add(789, "WinMessageBox", (*Machine).winMessageBox)
+    pmwin.add(789, "WinMessageBox", (*Machine).winMessageBox, mayOpenModal)
     pmwin.add(793, "WinOpenClipbrd", (*Machine).winOpenClipbrd)
     pmwin.add(796, "WinProcessDlg", (*Machine).winProcessDlg, mayOpenModal)
     pmwin.add(797, "WinPtInRect", (*Machine).winPtInRect)

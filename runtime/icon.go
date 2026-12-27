@@ -71,10 +71,30 @@ func (p *Presentation) IconID() int {
     return pointer - resourcePointerBase
 }
 
+// systemFrameIcon lies outside the unsigned RT_POINTER resource ID range.
+// Only host display requests use this value. WM_QUERYICON stays unchanged.
+const systemFrameIcon = -1
+
+// FrameIconID supplies a PM miniature for a dialog without a resource.
+// An explicit WM_SETICON clear or an inherited guest pointer takes priority.
+func (p *Presentation) FrameIconID() int {
+    id := p.IconID()
+
+    if id == nullHandle && p.iconPointer(p.iconWindow()) == nullPointer && p.FixedDialog() {
+        return systemFrameIcon
+    }
+
+    return id
+}
+
 // Icon returns the richest supported application icon for a PM frame.
 // Prefer full-size art over miniatures and keep the standard 32-pixel
 // version at equal color depth. Missing or invalid resources return nil.
 func (source *Image) Icon(id int) image.Image {
+    if id == systemFrameIcon {
+        return systemSymbol(frameSymbol[:])
+    }
+
     return source.colorIcon(id, false)
 }
 
