@@ -7,9 +7,9 @@ import "time"
 // boundary, leaving the guest's own message loop available between turns.
 type frameWork uint8
 
-// The first idle WinGetMsg discovers a secondary frame. A preempted worker
-// makes it interactive. The host may schedule another turn once the active
-// thread has saved its registers and the PM queue has drained.
+// noFrameWork is the initial state. The first idle WinGetMsg discovers
+// a secondary frame. A preempted worker makes it interactive. The host
+// can schedule a turn after saving registers and draining the PM queue.
 const (
     noFrameWork frameWork = iota
     startingFrame

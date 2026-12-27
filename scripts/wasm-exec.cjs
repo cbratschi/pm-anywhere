@@ -35,14 +35,20 @@ async function runTests() {
     go.env = { TEMP: temp, TMPDIR: temp };
     go.exit = process.exit;
 
-    // A stalled Go promise must never report a passing test to the parent.
+    //a stalled Go promise must never report a passing test to the parent
     process.exitCode = failed;
 
     await go.run(instance);
 }
 
-runTests().catch((error) => {
+/**
+ * Reports a loader failure to the parent Go test process.
+ * @param {Error} error Runtime or module initialization error.
+ */
+function reportFailure(error) {
     console.error(error);
 
     process.exitCode = failed;
-});
+}
+
+runTests().catch(reportFailure);

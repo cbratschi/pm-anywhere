@@ -1355,6 +1355,9 @@ async function dragAcrossButtons(page, frame) {
     assert.ok(await frame.evaluate(() => guest.modal && !guest.busy));
 }
 
+// A blank tile or plain selection highlight has fewer colors than an image.
+const minimumPreviewColors = 16;
+
 /**
  * Counts distinct visible colors just above a file caption on the painted
  * bitmap layer. A text-only listing or a blank preview must fail.
@@ -1464,7 +1467,7 @@ function twoPageTIFF() {
 }
 
 /**
- * Checks PMView's two fields without waiting for another guest repaint.
+ * Checks the backing canvas for PMView's file dialog after its first paint.
  * A narrow owner must never truncate a wider dialog's control layer.
  * @returns {boolean} Whether the backing canvas covers the complete dialog.
  */
@@ -1516,9 +1519,6 @@ async function openPMViewImage(frame, name) {
                 !guest.background &&
                 guest.canvas.runs.some((row) => row[3] === 'SPIRAL.BMP'),
         );
-
-        // Wait for the scanner as well as the labels before sampling a finished preview.
-        const minimumPreviewColors = 16;
 
         assert.ok((await frame.evaluate(thumbnailColors, 'SPIRAL.BMP')) >= minimumPreviewColors);
     }
@@ -1675,7 +1675,6 @@ async function checkPMViewDialogs(frame) {
             }
 
             if (title === 'File Open' || title === 'File Save') {
-                const minimumColors = 16; // A blank tile or selection highlight has fewer colors.
                 const labels = await frame.evaluate(clientText);
 
                 assert.ok(await frame.evaluate(completeFileDialog));
@@ -1685,7 +1684,10 @@ async function checkPMViewDialogs(frame) {
                         labels.filter((text) => text === name),
                         [name],
                     );
-                    assert.ok((await frame.evaluate(thumbnailColors, name)) >= minimumColors, name);
+                    assert.ok(
+                        (await frame.evaluate(thumbnailColors, name)) >= minimumPreviewColors,
+                        name,
+                    );
                 }
             }
 
@@ -2172,14 +2174,13 @@ async function checkPMViewScreen(page, frame, original) {
  * @param {HTMLIFrameElement} host Window whose grip will receive the press.
  */
 function rememberResizePointer(host) {
-    host.parentElement.addEventListener(
-        'gotpointercapture',
-        (event) => {
-            host.testGrip = event.target;
-            host.testPointer = event.pointerId;
-        },
-        { once: true },
-    );
+    /** Records the grip and pointer for one real browser capture. */
+    function remember(event) {
+        host.testGrip = event.target;
+        host.testPointer = event.pointerId;
+    }
+
+    host.parentElement.addEventListener('gotpointercapture', remember, { once: true });
 }
 
 /**

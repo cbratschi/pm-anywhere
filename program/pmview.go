@@ -16,8 +16,8 @@ const PMViewInstaller = "pmvos2e_323.exe"
 // installerHash pins both the program and the optional help assets.
 const installerHash = "ee4af351f3a68621e1b77ee7e8ddaf8976555287f5b1b9b9c25614516a690f80"
 
-// The pinned WarpIN records place a fixed-width name field before each
-// bzip2 stream. Limit expansion to the original English trial member sizes.
+// trialNameBytes is the width of the name field before each WarpIN bzip2
+// stream. The other byte counts limit expansion to the original member sizes.
 const (
     trialNameBytes = 265
     trialTipBytes  = 7902

@@ -637,8 +637,11 @@ function scheduleWorker() {
     }
 }
 
-/** Keeps the latest frame interactive until its runnable workers finish. */
-background.port1.onmessage = ({ data }) => {
+/**
+ * Keeps the latest frame interactive until its runnable workers finish.
+ * @param {MessageEvent} event Session ID associated with the pending CPU turn.
+ */
+function runBackground({ data }) {
     if (data === queuedSession) {
         queuedSession = undefined;
 
@@ -646,8 +649,9 @@ background.port1.onmessage = ({ data }) => {
             wakeWorker(data);
         }
     }
-};
+}
 
+background.port1.onmessage = runBackground;
 jobs.port1.onmessage = (event) => {
     if (event.data === session && running && guest?.busy) {
         send('resume');

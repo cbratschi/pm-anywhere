@@ -245,11 +245,14 @@ function createDownloads() {
      */
     function prepareTrial(archive) {
         if (!installations.has(archive)) {
-            const preparation = unpackTrial(archive).catch(() => {
+            /** Removes failed work so a later launch can retry the worker. */
+            function retryLater() {
                 installations.delete(archive);
 
                 return null;
-            });
+            }
+
+            const preparation = unpackTrial(archive).catch(retryLater);
 
             installations.set(archive, preparation);
         }
