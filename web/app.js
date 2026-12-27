@@ -736,15 +736,16 @@ function send(...args) {
     if (transition) {
         touchKeyboard.toggle(false);
 
-        currentSize = '';
+        const ownerSize = currentSize;
 
+        currentSize = '';
         drag = null;
 
         if (depth > previousDepth) {
             const editor = suspendEditor();
             const full = frame.classList.contains('full');
 
-            suspendedFrames.set(previousDepth, { editor, full });
+            suspendedFrames.set(previousDepth, { editor, full, ownerSize });
             suspendOwner(depth, editor);
 
             //a new dialog has its own title bar, even over a maximized owner
@@ -752,7 +753,11 @@ function send(...args) {
                 frame.classList.remove('full');
             }
         } else if (desktop && depth < previousDepth) {
-            frame.classList.toggle('full', !!suspendedFrames.get(depth)?.full);
+            const owner = suspendedFrames.get(depth);
+
+            currentSize = owner?.ownerSize || '';
+
+            frame.classList.toggle('full', !!owner?.full);
         }
 
         if (depth !== previousDepth) {
@@ -931,6 +936,12 @@ function applyClientSize() {
     const size = w + 'x' + h + '@' + devicePixelRatio;
 
     if (!running || !w || !h) {
+        return;
+    }
+
+    // The desktop acknowledges the final frame after a drag or modal restore.
+    // Sending the dialog's old size to its owner would trigger two full repaints.
+    if (desktop && (frameElement.resizing || frameElement.ownerViews.size > guest.modalDepth)) {
         return;
     }
 
@@ -1852,6 +1863,11 @@ function onDesktopMessage(event) {
                     notifyDesktop('error', { message: String(error) }),
                 );
             }
+
+            break;
+
+        case 'measureClient':
+            scheduleSize();
 
             break;
 
