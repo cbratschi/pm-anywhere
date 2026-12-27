@@ -398,3 +398,102 @@ func (m *Machine) opticalIO(api string, p params) int {
 
 // opticalBytes is the total addressable size of the read-only CD in bytes.
 const opticalBytes = cdSectors * cdSectorBytes
+
+// opticalHandle identifies the reserved manager and drive in a media session.
+func (m *Machine) opticalHandle(handle int) bool {
+    return m.media != nil && (handle == cdManager || handle == cdDrive)
+}
+
+// validOptical checks that the CD handle refers to the open drive.
+func (m *Machine) validOptical(handle int) bool {
+    return handle == cdDrive && m.media.optical
+}
+
+// rejectOpticalWrite distinguishes a read-only disc from a closed device.
+func (m *Machine) rejectOpticalWrite(handle int) int {
+    if !m.validOptical(handle) {
+        return rcInvalidHandle
+    }
+
+    return rcAccessDenied
+}
+
+// closeOptical releases the manager or the open CD handle without affecting the host.
+func (m *Machine) closeOptical(handle int) int {
+    if handle == cdManager && m.media.manager {
+        m.media.manager = false
+
+        return rcOK
+    }
+
+    if !m.validOptical(handle) {
+        return rcInvalidHandle
+    }
+
+    m.media.optical = false
+
+    return rcOK
+}
+
+// seekOptical moves the virtual CD offset relative to the start, current position or
+// end.
+func (m *Machine) seekOptical(p params) int {
+    if !m.validOptical(p[0]) {
+        return rcInvalidHandle
+    }
+
+    media := m.media
+
+    if p[2] < 0 || p[2] > seekFromEnd || p[3] == nullPointer {
+        return rcInvalidParameter
+    }
+
+    base := [...]int{0, media.offset, opticalBytes}
+    offset := base[p[2]] + int(int32(p[1]))
+
+    if offset < 0 || offset > opticalBytes {
+        return rcInvalidParameter
+    }
+
+    media.offset = offset
+
+    m.words(p[3], offset)
+
+    return rcOK
+}
+
+// readOptical reads at most one extent, stopping at the end of the disc and
+// scheduling the modeled transfer delay.
+func (m *Machine) readOptical(p params) int {
+    if !m.validOptical(p[0]) {
+        return rcInvalidHandle
+    }
+
+    media := m.media
+
+    const opticalSeek = 60 * time.Millisecond // Simulated nonsequential CD seek.
+
+    count := min(p[2], opticalBytes - media.offset)
+
+    if count < 0 || count > len(emptyExtent) || p[1] == nullPointer || p[3] == nullPointer {
+        return rcInvalidParameter
+    }
+
+    m.write(p[1], emptyExtent[:count])
+    m.words(p[3], count)
+
+    if count > 0 {
+        var seek time.Duration
+
+        if media.offset != media.nextCD {
+            seek = opticalSeek
+        }
+
+        m.scheduleRead(count, cdRate, seek)
+    }
+
+    media.offset += count
+    media.nextCD = media.offset
+
+    return rcOK
+}

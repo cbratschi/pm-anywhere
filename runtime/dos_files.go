@@ -1,0 +1,244 @@
+package pm
+
+import "strings"
+
+// dosEnumAttribute enumerates packed extended attributes from the private file table.
+func (m *Machine) dosEnumAttribute(p params) int {
+    return m.enumAttributes(p)
+}
+
+// dosResetBuffer validates the requested handle for the coherent in-memory drive.
+func (m *Machine) dosResetBuffer(p params) int {
+    const allFiles = 0xffffffff // Flush all open files for this process.
+
+    //virtual files are immediately coherent within the sandbox
+    if p[0] != allFiles && p[0] >= firstFileHandle && m.Drive.handles[p[0]] == nil {
+        return rcInvalidHandle
+    }
+
+    return rcOK
+}
+
+// dosSearchPath searches virtual guest paths for a file.
+func (m *Machine) dosSearchPath(p params) int {
+    return m.searchPath(p)
+}
+
+// dosSetFileInfo updates metadata for an open file.
+func (m *Machine) dosSetFileInfo(p params) int {
+    f := m.Drive.handles[p[0]]
+
+    if f == nil {
+        return rcInvalidHandle
+    }
+
+    return m.setFileInfo(f.key, p)
+}
+
+// dosSetPathInfo resolves a guest path and updates its metadata.
+func (m *Machine) dosSetPathInfo(p params) int {
+    return m.setFileInfo(m.Drive.resolve(m.text(p[0])), p)
+}
+
+// dosQueryFileInfo checks the requested status level and returns open file metadata.
+func (m *Machine) dosQueryFileInfo(p params) int {
+    f := m.Drive.handles[p[0]]
+
+    if f == nil {
+        return rcInvalidHandle
+    }
+
+    if fileStatusSize(p[1]) == 0 {
+        return rcInvalidLevel
+    }
+
+    return m.fileInfo(f.key, p)
+}
+
+// dosQueryPathInfo reads file status by virtual path.
+func (m *Machine) dosQueryPathInfo(p params) int {
+    return m.pathInfo(p)
+}
+
+// dosFindFirst starts a directory search and writes its first results.
+func (m *Machine) dosFindFirst(p params) int {
+    return m.findFirst(p)
+}
+
+// dosFindNext continues a directory search in the caller's buffer.
+func (m *Machine) dosFindNext(p params) int {
+    return m.findNext(p[0], p[1], p[2], p[3])
+}
+
+// dosFindClose releases the private search handle.
+func (m *Machine) dosFindClose(p params) int {
+    if m.searches[p[0]] == nil {
+        return rcInvalidHandle
+    }
+
+    delete(m.searches, p[0])
+
+    return rcOK
+}
+
+// dosSetRelMaxFH adjusts the advertised file limit and reports the applied delta.
+func (m *Machine) dosSetRelMaxFH(p params) int {
+    delta := int(int32(m.word(p[0])))
+    limit := min(maxOpenFiles, max(firstFileHandle, m.fileLimit + delta))
+
+    m.words(p[0], limit - m.fileLimit)
+    m.words(p[1], limit)
+
+    m.fileLimit = limit
+
+    return rcOK
+}
+
+// dosQueryFHState reports the virtual read and write mode for a valid handle.
+func (m *Machine) dosQueryFHState(p params) int {
+    if p[0] >= firstFileHandle && m.Drive.handles[p[0]] == nil {
+        return rcInvalidHandle
+    }
+
+    m.words(p[1], openAccessReadWrite)
+
+    return rcOK
+}
+
+// dosQueryHType reports a regular file without special device attributes.
+func (m *Machine) dosQueryHType(p params) int {
+    const (
+        diskFile           = 0 // HANDTYPE_FILE
+        noDeviceAttributes = 0 // Regular file, no device-driver flags.
+    )
+
+    m.words(p[1], diskFile)
+    m.words(p[2], noDeviceAttributes)
+
+    return rcOK
+}
+
+// dosCopy copies a guest path according to the requested overwrite policy.
+func (m *Machine) dosCopy(p params) int {
+    return m.Drive.copyPath(m.text(p[0]), m.text(p[1]), p[2])
+}
+
+// dosCreateDir creates a directory and parses optional guest attributes.
+func (m *Machine) dosCreateDir(p params) int {
+    return m.createDirectory(m.text(p[0]), p[1])
+}
+
+// dosDeleteDir removes an eligible empty directory.
+func (m *Machine) dosDeleteDir(p params) int {
+    return m.Drive.removeDirectory(m.text(p[0]))
+}
+
+// dosDelete removes a closed file from the writable guest drive.
+func (m *Machine) dosDelete(p params) int {
+    return m.Drive.changeFile(m.text(p[0]), "", false)
+}
+
+// dosForceDelete applies the same sandbox restrictions as DosDelete.
+func (m *Machine) dosForceDelete(p params) int {
+    return m.dosDelete(p)
+}
+
+// dosMove renames a closed virtual file.
+func (m *Machine) dosMove(p params) int {
+    return m.Drive.changeFile(m.text(p[0]), m.text(p[1]), true)
+}
+
+// dosSetDefaultDisk selects a mounted guest drive for relative paths.
+func (m *Machine) dosSetDefaultDisk(p params) int {
+    const currentDisk = 0 // Valid for queries only, never for choosing a new drive.
+
+    letter := m.Drive.disk(p[0])
+
+    if p[0] == currentDisk || letter == unmountedDrive {
+        return rcInvalidDrive
+    }
+
+    m.Drive.current = letter
+
+    return rcOK
+}
+
+// dosSetCurrentDir updates the working directory of a single guest drive.
+func (m *Machine) dosSetCurrentDir(p params) int {
+    dir := m.Drive.resolve(m.text(p[0]))
+
+    if !m.Drive.dirs[dir] {
+        return rcPathNotFound
+    }
+
+    m.Drive.cwd[dir[0]] = strings.ReplaceAll(dir[len("C:\\"):], "\\", "/")
+
+    return rcOK
+}
+
+// dosQueryCurrentDisk returns the one-based current drive number and mounted drive
+// bitmap.
+func (m *Machine) dosQueryCurrentDisk(p params) int {
+    m.words(p[0], int(m.Drive.current - 'A') + 1)
+    m.words(p[1], m.Drive.mask)
+
+    return rcOK
+}
+
+// dosQueryCurrentDir writes the directory relative to a drive root or reports the
+// required byte count.
+func (m *Machine) dosQueryCurrentDir(p params) int {
+    letter := m.Drive.disk(p[0])
+
+    if letter == unmountedDrive {
+        return rcInvalidDrive
+    }
+
+    dir := strings.ReplaceAll(m.Drive.cwd[letter], "/", "\\")
+    limit := m.word(p[2])
+
+    if limit <= len(dir) {
+        m.words(p[2], len(dir) + 1)
+
+        return rcBufferOverflow
+    }
+
+    m.words(p[2], m.putText(p[1], dir, limit))
+
+    return rcOK
+}
+
+// dosSetMaxFH acknowledges the request without expanding the sandbox file quota.
+func (m *Machine) dosSetMaxFH(_ params) int {
+    return rcOK
+}
+
+// dosQueryFSAttach writes a packed local HPFS attachment record for a drive root.
+func (m *Machine) dosQueryFSAttach(p params) int {
+    const (
+        localDrive = 3 // FSAT_LOCALDRV
+        driveBytes = 2 // Letter followed by a colon.
+        fsName     = "HPFS"
+    )
+
+    root := m.Drive.resolve(m.text(p[0]))
+
+    if len(root) != driveBytes + 1 {
+        return rcInvalidDrive
+    }
+
+    //FSQBUFFER2 includes four USHORTs followed by the terminated device and driver names
+    record := []byte{
+        localDrive, 0, driveBytes, 0, byte(len(fsName)), 0, 0, 0,
+        root[0], ':', 0, 'H', 'P', 'F', 'S', 0,
+    }
+
+    if m.word(p[4]) < len(record) {
+        return rcBufferOverflow
+    }
+
+    m.write(p[3], record)
+    m.words(p[4], len(record))
+
+    return rcOK
+}

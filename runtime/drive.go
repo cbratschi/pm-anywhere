@@ -485,6 +485,27 @@ func (m *Machine) fileAPI(api string, handle, buffer, count, actual int) int {
     return 0
 }
 
+// resizedFile returns a buffer of the requested length without modifying
+// the file table. A large truncation releases backing storage against the
+// drive quota. Callers publish the buffer only after a successful transfer.
+func (d *Drive) resizedFile(f *file, size int) ([]byte, int) {
+    const shrinkRatio = 2 // Copy only when truncation releases more than half the file.
+
+    if !d.fits(f.key, size) {
+        return nil, rcDiskFull
+    }
+
+    data := d.files[f.key]
+
+    if size > len(data) {
+        data = append(data, make([]byte, size - len(data))...)
+    } else if size < len(data) / shrinkRatio {
+        data = append([]byte(nil), data[:size]...)
+    }
+
+    return data[:size], rcOK
+}
+
 // changeFile renames or deletes a closed file on virtual C: only. Mounted
 // snapshots are immutable, and no OS/2 path can reach a host operation.
 func (d *Drive) changeFile(name, dest string, move bool) int {
