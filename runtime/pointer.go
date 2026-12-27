@@ -15,7 +15,7 @@ func (m *Machine) browserPoint(x, y int) (int, int) {
         bar := m.children[pair{m.frameHWND, toolbarID}]
         h = m.children[pair{bar, 100}]
 
-        if x < m.origins[h][0] || x >= m.origins[h][0]+m.sizes[h][0] {
+        if x < m.origins[h][0] || x >= m.origins[h][0] + m.sizes[h][0] {
             h = bar
         }
     } else if x < ox {
@@ -25,7 +25,7 @@ func (m *Machine) browserPoint(x, y int) (int, int) {
         if x >= m.sizes[tree][0] {
             h = panel
         }
-    } else if x < ox+m.origins[body][0] || y < oy-m.sizes[body][1]-m.origins[body][1] {
+    } else if x < ox + m.origins[body][0] || y < oy - m.sizes[body][1] - m.origins[body][1] {
         h = m.clientHWND
     }
 
@@ -36,13 +36,13 @@ func (m *Machine) browserPoint(x, y int) (int, int) {
     clientPos := m.origin(m.clientHWND)
     pos := m.origin(h)
     m.pointer = pair{clientPos[0] - ox + x, clientPos[1] + oy - 1 - y}
-    localX, localY := m.pointer[0]-pos[0], m.pointer[1]-pos[1]
+    localX, localY := m.pointer[0] - pos[0], m.pointer[1] - pos[1]
 
     if localX < 0 || localY < 0 || localX >= m.sizes[h][0] || localY >= m.sizes[h][1] {
         return 0, 0
     }
 
-    return h, localX | localY<<wordBits
+    return h, localX | localY << wordBits
 }
 
 // treeTip finds a non-activating, timer-driven desktop child anchored
@@ -64,8 +64,8 @@ func (m *Machine) treeTip() int {
 
         pos := m.origin(h)
 
-        if pos[0] >= origin[0] && pos[0] < origin[0]+size[0] &&
-            pos[1] >= origin[1] && pos[1] < origin[1]+size[1] {
+        if pos[0] >= origin[0] && pos[0] < origin[0] + size[0] &&
+            pos[1] >= origin[1] && pos[1] < origin[1] + size[1] {
             tip = h
         }
     }
@@ -94,7 +94,7 @@ func (m *Machine) moveImagePointer(x, y int) (bool, error) {
 
     client := m.clientHWND
     origin := m.origin(client)
-    point := image.Pt(x, m.sizes[client][1]-1-y)
+    point := image.Pt(x, m.sizes[client][1] - 1 - y)
     m.pointer = pair{point.X + origin[0], point.Y + origin[1]}
 
     if m.windowAt(client, point, true) != m.bandTarget {
@@ -103,11 +103,11 @@ func (m *Machine) moveImagePointer(x, y int) (bool, error) {
 
     target := m.bandTarget
     child := m.origin(target)
-    dx, dy := m.pointer[0]-child[0], m.pointer[1]-child[1]
+    dx, dy := m.pointer[0] - child[0], m.pointer[1] - child[1]
     before := m.paintSerial
     m.hotWindow = target
 
-    m.post(event{target, wmMouseMove, dx&wordMask | (dy&wordMask)<<wordBits})
+    m.post(event{target, wmMouseMove, dx & wordMask | (dy & wordMask) << wordBits})
 
     if err := m.Run(); err != nil {
         return false, err
@@ -131,7 +131,7 @@ func (m *Machine) controlPointer(h int) {
     }
 
     id := m.pmAPI("WinQueryWindowUShort", params{h, -1})
-    pointer := m.send(owner, wmControlPointer, id, systemPointerBase+sptrArrow)
+    pointer := m.send(owner, wmControlPointer, id, systemPointerBase + sptrArrow)
 
     if m.pointerShape == 0 {
         m.pointerShape = pointer
@@ -168,7 +168,7 @@ func (m *Machine) MovePointer(x, y int) (bool, error) {
 
     if tip != 0 {
         pos, size := m.origin(tip), m.sizes[tip]
-        dx, dy := m.pointer[0]-pos[0], m.pointer[1]-pos[1]
+        dx, dy := m.pointer[0] - pos[0], m.pointer[1] - pos[1]
 
         if dx >= 0 && dx < size[0] && dy >= 0 && dy < size[1] {
             return false, nil
@@ -235,7 +235,7 @@ func (p *Presentation) ResizeCursor() string {
             return "ns-resize"
     }
 
-    if p.pointerShape&^wordMask == resourcePointerBase && p.hotWindow != 0 &&
+    if p.pointerShape &^ wordMask == resourcePointerBase && p.hotWindow != 0 &&
         p.hotWindow == p.children[pair{p.frameHWND, toolbarID}] {
         return "ew-resize"
     }
@@ -297,7 +297,7 @@ func (m *Machine) clientPoint(x, y int) int {
     y = m.sizes[m.clientHWND][1] - 1 - y
     m.pointer = pair{x, y}
 
-    return x&wordMask | (y&wordMask)<<wordBits
+    return x & wordMask | (y & wordMask) << wordBits
 }
 
 // pressTarget starts a drag when the guest explicitly captures the mouse.
@@ -378,8 +378,8 @@ func (m *Machine) DragTo(x, y int, finish bool) error {
 
         if h != m.clientHWND {
             origin, child := m.origin(m.clientHWND), m.origin(h)
-            dx, dy := m.pointer[0]+origin[0]-child[0], m.pointer[1]+origin[1]-child[1]
-            point = dx&wordMask | (dy&wordMask)<<wordBits
+            dx, dy := m.pointer[0] + origin[0] - child[0], m.pointer[1] + origin[1] - child[1]
+            point = dx & wordMask | (dy & wordMask) << wordBits
         }
 
         m.post(event{h, wmMouseMove, point})
@@ -407,8 +407,8 @@ func (m *Machine) DragTo(x, y int, finish bool) error {
     m.browserPoint(x, y)
 
     pos := m.origin(h)
-    dx, dy := m.pointer[0]-pos[0], m.pointer[1]-pos[1]
-    point := dx&wordMask | (dy&wordMask)<<wordBits
+    dx, dy := m.pointer[0] - pos[0], m.pointer[1] - pos[1]
+    point := dx & wordMask | (dy & wordMask) << wordBits
 
     m.post(event{h, wmMouseMove, point})
 
@@ -466,6 +466,7 @@ func (m *Machine) PointerTimeout(h, serial int) error {
 
     if m.popupTimers[h] == timer {
         m.timerSerial++
+
         timer.serial = m.timerSerial
         m.popupTimers[h] = timer
     }

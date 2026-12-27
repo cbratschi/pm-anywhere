@@ -109,10 +109,10 @@ func unitPixels(units int) float64 {
 // configureSpace sets the page dimensions and initializes the default viewport.
 // PS_NORESET keeps the current attributes when changing an existing page.
 func (m *Machine) configureSpace(h, at, flags int, create bool) int {
-    units, format := flags&0xfc, flags&0xf00
+    units, format := flags & 0xfc, flags & 0xf00
     scale := unitPixels(units)
 
-    if scale == 0 || format > 0x200 || flags&3 != 0 {
+    if scale == 0 || format > 0x200 || flags & 3 != 0 {
         return 0
     }
 
@@ -148,19 +148,19 @@ func (m *Machine) configureSpace(h, at, flags int, create bool) int {
 
     s := m.space(h)
 
-    if !create && flags&0x8000 == 0 {
+    if !create && flags & 0x8000 == 0 {
         m.clearDrawingAttributes(h)
 
         *s = *defaultSpace(s.device, deviceSize)
     }
 
-    s.options = s.options&0x7000 | units | format
+    s.options = s.options & 0x7000 | units | format
     s.size = size
     s.view = image.Rect(
         0,
         0,
-        max(1, int(math.Round(float64(size[0])*scale))),
-        max(1, int(math.Round(float64(size[1])*scale))),
+        max(1, int(math.Round(float64(size[0]) * scale))),
+        max(1, int(math.Round(float64(size[1]) * scale))),
     )
 
     if units == 4 {
@@ -237,9 +237,9 @@ func (p *Presentation) restoreGraphics(h, id int) int {
         return 0
     }
 
-    state := s.saved[id-1]
+    state := s.saved[id - 1]
     s.drawingState = state.drawingState
-    s.saved = slices.Delete(s.saved, id-1, len(s.saved))
+    s.saved = slices.Delete(s.saved, id - 1, len(s.saved))
 
     p.clearDrawingAttributes(h)
 
@@ -275,7 +275,7 @@ func (m *Machine) spaceAPI(api string, p params) int {
             s.options |= p[3] & 0x7000
             m.spaces[h] = s
 
-            if p[3]&0x4000 != 0 {
+            if p[3] & 0x4000 != 0 {
                 s.device = p[1]
             }
 
@@ -439,7 +439,7 @@ func (p *Presentation) outputPoint(h int, point pair) (pair, bool) {
     }
 
     if s.controls[3] != 0 {
-        s.boundary = s.boundary.Union(image.Rect(model[0], model[1], model[0]+1, model[1]+1))
+        s.boundary = s.boundary.Union(image.Rect(model[0], model[1], model[0] + 1, model[1] + 1))
     }
 
     if s.controls[2] == 0 {

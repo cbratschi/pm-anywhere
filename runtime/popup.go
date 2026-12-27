@@ -70,7 +70,7 @@ func (m *Machine) popupView() *PopupView {
 
     sort.Ints(parents)
 
-    for _, p := range parents[max(0, len(parents)-8):] {
+    for _, p := range parents[max(0, len(parents) - 8):] {
         v.Parents = append(v.Parents, m.popupLayer(p))
     }
 
@@ -137,14 +137,14 @@ func (m *Machine) Bookmarks() error {
         return nil
     }
 
-    return m.press(h, m.sizes[h][0]/2, m.sizes[h][1]/2)
+    return m.press(h, m.sizes[h][0] / 2, m.sizes[h][1] / 2)
 }
 
 // ButtonMenu forwards WM_CONTEXTMENU to a live, enabled toolbar button.
 func (m *Machine) ButtonMenu(handle int) error {
     for _, b := range m.Buttons {
         if b.Handle == handle && !m.Disabled[handle] {
-            m.post(event{handle, wmContextMenu, b.W/2 | (b.H/2)<<wordBits})
+            m.post(event{handle, wmContextMenu, b.W / 2 | (b.H / 2) << wordBits})
 
             return m.Run()
         }
@@ -182,7 +182,7 @@ func (m *Machine) PopupMove(h, x, y int) error {
     localY := m.sizes[h][1] - 1 - y
     m.pointer = pair{origin[0] + x, origin[1] + localY}
 
-    m.post(event{h, wmMouseMove, x | localY<<wordBits})
+    m.post(event{h, wmMouseMove, x | localY << wordBits})
 
     if err := m.Run(); err != nil {
         return err
@@ -227,12 +227,12 @@ func (m *Machine) ToggleHistory() error {
     s := m.sizes[combo]
     start := m.origins[entry][0] + m.sizes[entry][0]
 
-    return m.press(combo, (s[0]+start)/2, s[1]/2)
+    return m.press(combo, (s[0] + start) / 2, s[1] / 2)
 }
 
 // press delivers a full left-button sequence at local PM coordinates.
 func (m *Machine) press(h, x, y int) error {
-    point := x&wordMask | (y&wordMask)<<wordBits
+    point := x & wordMask | (y & wordMask) << wordBits
 
     m.post(event{h, wmButton1Down, point})
     m.post(event{h, wmButton1Up, point})
@@ -255,7 +255,7 @@ func (m *Machine) PopupClickAt(h, x, y int) error {
         return m.PopupKey(vkEsc)
     }
 
-    return m.press(h, x, m.sizes[h][1]-1-y)
+    return m.press(h, x, m.sizes[h][1] - 1 - y)
 }
 
 // PopupKey forwards an OS/2 virtual key. Repaint a still-open window to

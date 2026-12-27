@@ -199,7 +199,7 @@ func (m *Machine) physicalDisk(p params) int {
 // openDevice reserves the virtual CD manager and a direct-access D: handle
 // only while no user snapshot occupies D:. Other opens go to the guest drive.
 func (m *Machine) openDevice(name string, mode int) int {
-    if m.media == nil || m.Drive.disk(4) != 0 || mode&3 != 0 {
+    if m.media == nil || m.Drive.disk(4) != 0 || mode & 3 != 0 {
         return 0
     }
 
@@ -210,7 +210,7 @@ func (m *Machine) openDevice(name string, mode int) int {
             return cdManager
 
         case "D:":
-            if mode&0x8000 != 0 {
+            if mode & 0x8000 != 0 {
                 m.media.optical = true
                 m.media.offset = 0
 
@@ -264,11 +264,11 @@ func (m *Machine) deviceControl(p params) int {
                     count := int(le.Uint16(layout[7:]))
 
                     if head >= diskHeads || cylinder >= diskCylinders ||
-                        count < 1 || first+count > sectorsPerTrack || p[4] < 9+4*(first+count) {
+                        count < 1 || first + count > sectorsPerTrack || p[4] < 9 + 4 * (first + count) {
                         return rcInvalidParameter
                     }
 
-                    data = emptyExtent[:count*sectorBytes]
+                    data = emptyExtent[:count * sectorBytes]
                     track = int(cylinder)
 
                 default:
@@ -367,7 +367,7 @@ func (m *Machine) opticalIO(api string, p params) int {
             m.words(p[3], offset)
 
         case "DosRead":
-            count := min(p[2], size-media.offset)
+            count := min(p[2], size - media.offset)
 
             if count < 0 || count > len(emptyExtent) || p[1] == 0 || p[3] == 0 {
                 return rcInvalidParameter

@@ -58,7 +58,7 @@ func (m *Machine) tilePointer(addr int) int {
     base := addr & -65536
 
     if m.segments[base] == 0 {
-        slot := 32 + 8*(len(m.Image.aliases)+len(m.segments))
+        slot := 32 + 8 * (len(m.Image.aliases) + len(m.segments))
 
         check(slot < 4096, "out of selectors")
 
@@ -72,7 +72,7 @@ func (m *Machine) tilePointer(addr int) int {
         m.descriptor(slot, base, bits, 0)
     }
 
-    return m.segments[base]<<16 | addr&65535
+    return m.segments[base] << 16 | addr & 65535
 }
 
 // segment resolves a selector allocated by DosFlatToSel to its 64 KiB tile.

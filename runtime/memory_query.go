@@ -28,7 +28,7 @@ func (m *Machine) recordAllocation(base int, api string, p params) {
     flags := p[2] & 0x1f
 
     if api == "DosAllocSharedMem" {
-        flags = p[3]&0x1f | pagShared
+        flags = p[3] & 0x1f | pagShared
     }
 
     if m.process.pages == nil {
@@ -50,7 +50,7 @@ func (m *Machine) allocationPages(base int) memoryPages {
 // setMemory records protection changes and clears discarded guest bytes.
 // DosQueryMem observes page boundaries even though backing storage is resident.
 func (m *Machine) setMemory(p params) int {
-    if p[1] == 0 || p[2]&(pagCommit|pagDecommit) == pagCommit|pagDecommit {
+    if p[1] == 0 || p[2] & (pagCommit | pagDecommit) == pagCommit | pagDecommit {
         return rcInvalidParameter
     }
 
@@ -58,14 +58,14 @@ func (m *Machine) setMemory(p params) int {
     end := (p[0] + p[1] + page - 1) & -page
 
     for base, size := range m.alloc {
-        if first < base || end > base+size {
+        if first < base || end > base + size {
             continue
         }
 
         block := m.allocationPages(base)
 
         if block.values == nil {
-            block.values = make([]uint16, size/page)
+            block.values = make([]uint16, size / page)
 
             for i := range block.values {
                 block.values[i] = uint16(block.initial)
@@ -78,28 +78,28 @@ func (m *Machine) setMemory(p params) int {
             m.process.pages[base] = block
         }
 
-        if p[2]&pagDecommit != 0 {
-            m.write(first, make([]byte, end-first))
+        if p[2] & pagDecommit != 0 {
+            m.write(first, make([]byte, end - first))
         }
 
-        for i := (first - base) / page; i < (end-base)/page; i++ {
+        for i := (first - base) / page; i < (end - base) / page; i++ {
             flags := int(block.values[i])
 
             switch {
-                case p[2]&pagDecommit != 0:
+                case p[2] & pagDecommit != 0:
                     flags &= pagShared
 
-                case p[2]&pagDefault != 0:
-                    flags = flags&^15 | block.initial&15
+                case p[2] & pagDefault != 0:
+                    flags = flags &^ 15 | block.initial & 15
 
-                case p[2]&15 != 0:
-                    flags = flags&^15 | p[2]&15
+                case p[2] & 15 != 0:
+                    flags = flags &^ 15 | p[2] & 15
 
-                case p[2]&pagCommit != 0 && flags&15 == 0:
+                case p[2] & pagCommit != 0 && flags & 15 == 0:
                     flags |= block.initial & 15
             }
 
-            block.values[i] = uint16(flags | p[2]&pagCommit)
+            block.values[i] = uint16(flags | p[2] & pagCommit)
         }
 
         return 0
@@ -128,8 +128,8 @@ func (r *memoryRange) consider(base, size, flags int) {
         return
     }
 
-    if r.start < base+size {
-        r.end = min(r.end, base+size)
+    if r.start < base + size {
+        r.end = min(r.end, base + size)
         r.flags = flags
 
         if r.start == base {
@@ -153,26 +153,26 @@ func (m *Machine) queryMemory(p params) int {
 
     region := memoryRange{
         start: p[0],
-        end:   min(virtualAddressLimit, p[0]+count),
+        end:   min(virtualAddressLimit, p[0] + count),
         flags: pagFree,
     }
 
-    region.consider(gdt, 0x9000, pagCommit|3)
-    region.consider(gis, page, pagCommit|pagShared|1)
-    region.consider(traps, 0x10000, pagCommit|5)
-    region.consider(m.workerTIB, m.process.activeStack, pagCommit|3)
+    region.consider(gdt, 0x9000, pagCommit | 3)
+    region.consider(gis, page, pagCommit | pagShared | 1)
+    region.consider(traps, 0x10000, pagCommit | 5)
+    region.consider(m.workerTIB, m.process.activeStack, pagCommit | 3)
 
     for _, list := range [][]worker{m.workers, m.blocked} {
         for _, w := range list {
             if w.base != 0 {
-                region.consider(w.base, w.stack+workerOverhead, pagCommit|3)
+                region.consider(w.base, w.stack + workerOverhead, pagCommit | 3)
             }
         }
     }
 
     if m.Image != nil {
         for _, obj := range m.Image.objects {
-            region.consider(obj.addr, len(obj.data), pagCommit|obj.flags&7)
+            region.consider(obj.addr, len(obj.data), pagCommit | obj.flags & 7)
         }
     }
 
@@ -180,7 +180,7 @@ func (m *Machine) queryMemory(p params) int {
         block := m.allocationPages(base)
         flags := block.initial
 
-        if block.values != nil && p[0] >= base && p[0] < base+size {
+        if block.values != nil && p[0] >= base && p[0] < base + size {
             index := (p[0] - base) / page
             flags = int(block.values[index])
 
@@ -193,14 +193,14 @@ func (m *Machine) queryMemory(p params) int {
             }
         }
 
-        if flags&pagCommit == 0 {
+        if flags & pagCommit == 0 {
             flags &= pagShared
         }
 
         region.consider(base, size, flags)
     }
 
-    m.words(p[1], region.end-region.start)
+    m.words(p[1], region.end - region.start)
     m.words(p[2], region.flags)
 
     return 0

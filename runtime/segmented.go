@@ -78,13 +78,13 @@ func (m *Machine) termStub(key string) int {
 
     for index, installed := range device.calls {
         if installed == key {
-            return traps + 0xfc00 + index*8
+            return traps + 0xfc00 + index * 8
         }
     }
 
     check(len(device.calls) < 64, "too many terminal imports")
 
-    addr := traps + 0xfc00 + len(device.calls)*8
+    addr := traps + 0xfc00 + len(device.calls) * 8
     device.calls = append(device.calls, key)
 
     m.write(addr, []byte{0xcd, 0xfd, 0x31, 0xd2, 0xca, byte(spec.bytes), 0})
@@ -100,9 +100,10 @@ func (m *Machine) termCall(index int) int {
     key := m.console.calls[index]
     spec := segmented[key]
     ptr := m.segment(m.reg(ss)) + (m.reg(sp) & 65535)
-    args := farArgs(m.read(ptr+4, spec.bytes))
+    args := farArgs(m.read(ptr + 4, spec.bytes))
 
     m.Calls++
+
     m.LastAPI = spec.name
 
     if counter := m.farCounters[key]; counter != nil {
@@ -126,7 +127,7 @@ func (a farArgs) word(offset int) int {
 
 // farPointer resolves a selector and offset, preserving a null far pointer.
 func (m *Machine) farPointer(a farArgs, offset int) int {
-    selector, delta := a.word(offset+2), a.word(offset)
+    selector, delta := a.word(offset + 2), a.word(offset)
 
     if selector == 0 && delta == 0 {
         return 0

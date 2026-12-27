@@ -73,7 +73,7 @@ func (p *Presentation) controlChild(parent, id int) int {
         p.sizes[handle] = pair{size[0], size[1] - height}
     } else {
         p.systemClasses[handle] = wcEntryField
-        p.sizes[handle] = pair{max(0, size[0]-17), height}
+        p.sizes[handle] = pair{max(0, size[0] - 17), height}
         p.origins[handle] = pair{0, size[1] - height}
     }
 
@@ -114,7 +114,7 @@ const entryReadOnly = 0x20
 
 // readOnly reports whether the entry rejects edits from the host.
 func (c *standardControl) readOnly() bool {
-    return c.Class == wcEntryField && c.Style&entryReadOnly != 0 ||
+    return c.Class == wcEntryField && c.Style & entryReadOnly != 0 ||
         c.Class == wcComboBox && c.comboReadOnly
 }
 
@@ -174,18 +174,18 @@ func (m *Machine) controlMessage(c *standardControl, msg, a, b int) (int, bool) 
 
             case emClear: // EM_CLEAR
                 text := []rune(m.titles[h])
-                first := min(c.rangeMP&wordMask, len(text))
-                last := min(c.rangeMP>>wordBits&wordMask, len(text))
+                first := min(c.rangeMP & wordMask, len(text))
+                last := min(c.rangeMP >> wordBits & wordMask, len(text))
 
                 if last > first {
                     m.titles[h] = string(text[:first]) + string(text[last:])
-                    c.rangeMP = first | first<<wordBits
+                    c.rangeMP = first | first << wordBits
                 }
 
                 return 1, true
 
             case emSetTextLimit: // EM_SETTEXTLIMIT
-                c.limit = min(a&wordMask, 1024)
+                c.limit = min(a & wordMask, 1024)
 
                 return 1, true
         }
@@ -232,8 +232,8 @@ func (m *Machine) controlMessage(c *standardControl, msg, a, b int) (int, bool) 
                 return -1, true
             }
 
-            c.items = slices.Delete(c.items, i, i+1)
-            c.handles = slices.Delete(c.handles, i, i+1)
+            c.items = slices.Delete(c.items, i, i + 1)
+            c.handles = slices.Delete(c.handles, i, i + 1)
 
             if c.selection == i {
                 c.selection = -1
@@ -247,7 +247,7 @@ func (m *Machine) controlMessage(c *standardControl, msg, a, b int) (int, bool) 
         case lmSelectItem: // LM_SELECTITEM
             old := c.selection
 
-            if b&wordMask == 0 {
+            if b & wordMask == 0 {
                 if i < 0 || i == c.selection {
                     c.selection = -1
                     m.titles[h] = ""
@@ -260,7 +260,7 @@ func (m *Machine) controlMessage(c *standardControl, msg, a, b int) (int, bool) 
             }
 
             if c.Class == wcListBox && old != c.selection {
-                m.post(event{c.owner, wmControl, c.ID&wordMask | lnSelect<<wordBits, h})
+                m.post(event{c.owner, wmControl, c.ID & wordMask | lnSelect << wordBits, h})
             }
 
             return 1, true
@@ -303,7 +303,7 @@ func (m *Machine) controlMessage(c *standardControl, msg, a, b int) (int, bool) 
                 return utf8.RuneCountInString(c.items[i]), true
             }
 
-            return m.putText(b, c.items[i], a>>wordBits&wordMask), true
+            return m.putText(b, c.items[i], a >> wordBits & wordMask), true
 
         case lmDeleteAll: // LM_DELETEALL
             c.items = nil
@@ -329,13 +329,13 @@ func (m *Machine) formItems() []dialogItem {
     base := m.origin(m.clientHWND)
 
     for h, c := range m.controls {
-        if c.Style&wsVisible == 0 || !m.inFilePane(h) {
+        if c.Style & wsVisible == 0 || !m.inFilePane(h) {
             continue
         }
 
         item := c.dialogItem
         pos, s := m.origin(h), m.sizes[h]
-        item.X, item.Y = pos[0]-base[0]+m.origins[m.clientHWND][0], pos[1]-base[1]
+        item.X, item.Y = pos[0] - base[0] + m.origins[m.clientHWND][0], pos[1] - base[1]
         item.W, item.H = s[0], s[1]
 
         if item.W < 1 || item.H < 1 || item.W > maxSurfaceAxis || item.H > maxSurfaceAxis {
@@ -343,7 +343,7 @@ func (m *Machine) formItems() []dialogItem {
         }
 
         if item.Class == wcComboBox {
-            line := min(item.H, m.face(h).Metrics().Height()+2)
+            line := min(item.H, m.face(h).Metrics().Height() + 2)
             item.Y += item.H - line
             item.H = line
         }
@@ -409,7 +409,7 @@ func (p *Presentation) addField(v *ClientView, item dialogItem) {
 
     if item.Class == wcComboBox {
         f.H = min(f.H, 22)
-        f.Editable = item.Style&(cbsSimple|cbsDropdown) != 0
+        f.Editable = item.Style & (cbsSimple | cbsDropdown) != 0
     }
 
     v.Fields = append(v.Fields, f)
@@ -428,7 +428,7 @@ func (p *Presentation) visibleField(c *standardControl) bool {
             parent := p.parents[h]
 
             if book := p.books[parent]; book != nil && book.active > 0 &&
-                book.pages[book.active-1].window != h {
+                book.pages[book.active - 1].window != h {
                 return false
             }
 
@@ -444,7 +444,7 @@ func (p *Presentation) visibleField(c *standardControl) bool {
 
     book := p.books[p.parents[c.owner]]
 
-    return book != nil && book.active > 0 && book.pages[book.active-1].window == c.owner
+    return book != nil && book.active > 0 && book.pages[book.active - 1].window == c.owner
 }
 
 // SetField commits an entry or list selection and notifies the original owner
@@ -453,7 +453,7 @@ func (p *Presentation) visibleField(c *standardControl) bool {
 func (m *Machine) SetField(handle int, value string, index int) error {
     c := m.controls[handle]
 
-    if c == nil || !m.visibleField(c) || m.Disabled[handle] || c.Style&wsVisible == 0 {
+    if c == nil || !m.visibleField(c) || m.Disabled[handle] || c.Style & wsVisible == 0 {
         return nil
     }
 
@@ -461,7 +461,7 @@ func (m *Machine) SetField(handle int, value string, index int) error {
 
     switch {
         case c.Class == wcEntryField ||
-            c.Class == wcComboBox && c.Style&(cbsSimple|cbsDropdown) != 0 && index == -1:
+            c.Class == wcComboBox && c.Style & (cbsSimple | cbsDropdown) != 0 && index == -1:
             if c.readOnly() {
                 return nil
             }
@@ -512,13 +512,13 @@ func (m *Machine) SetField(handle int, value string, index int) error {
     }
 
     if c.Class != wcListBox {
-        m.post(event{c.owner, wmControl, c.ID&wordMask | notification<<wordBits, handle})
+        m.post(event{c.owner, wmControl, c.ID & wordMask | notification << wordBits, handle})
     }
 
     if c.Class == wcComboBox && index >= 0 &&
-        c.Style&(cbsDropdown|cbsDropdownList) != 0 && c.Style&cbsCompatible == 0 {
+        c.Style & (cbsDropdown | cbsDropdownList) != 0 && c.Style & cbsCompatible == 0 {
         //CBS_COMPATIBLE suppresses CBN_ENTER on a single list selection
-        m.post(event{c.owner, wmControl, c.ID&wordMask | cbnEnter<<wordBits, handle})
+        m.post(event{c.owner, wmControl, c.ID & wordMask | cbnEnter << wordBits, handle})
     }
 
     return m.Run()
@@ -532,9 +532,9 @@ func (m *Machine) clickControl(x, y int) (bool, error) {
     for _, item := range m.formItems() {
         if item.Class != wcButton && item.Class != wcValueSet ||
             x < item.X ||
-            x >= item.X+item.W ||
+            x >= item.X + item.W ||
             y < item.Y ||
-            y >= item.Y+item.H {
+            y >= item.Y + item.H {
             continue
         }
 
@@ -547,17 +547,17 @@ func (m *Machine) clickControl(x, y int) (bool, error) {
         c := m.controls[h]
 
         if c.Class == wcValueSet {
-            return true, m.selectCell(c, item, x-item.X, item.Y+item.H-1-y)
+            return true, m.selectCell(c, item, x - item.X, item.Y + item.H - 1 - y)
         }
 
-        if c.Style&buttonKindMask == bsPushButton {
+        if c.Style & buttonKindMask == bsPushButton {
             m.post(event{c.owner, command, c.ID, cmdSrcPushButton})
         } else {
-            if c.Style&buttonKindMask == bsAutoCheckbox {
+            if c.Style & buttonKindMask == bsAutoCheckbox {
                 m.checks[h] ^= 1
             }
 
-            m.post(event{c.owner, wmControl, c.ID&wordMask | bnClicked<<wordBits, h})
+            m.post(event{c.owner, wmControl, c.ID & wordMask | bnClicked << wordBits, h})
         }
 
         return true, m.Run()

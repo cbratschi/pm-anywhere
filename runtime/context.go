@@ -88,9 +88,9 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
             }
 
             pos := m.word(b) & wordMask
-            id := m.word(b+4) >> wordBits
+            id := m.word(b + 4) >> wordBits
 
-            if a>>wordBits != 0 {
+            if a >> wordBits != 0 {
                 sub, index := findMenuItem(&items, id, true)
 
                 if index < 0 {
@@ -106,8 +106,8 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
 
             item := &items[pos]
             item.style = m.word(b) >> wordBits
-            item.attributes = m.word(b+4) & wordMask
-            item.ID = m.word(b+4) >> wordBits
+            item.attributes = m.word(b + 4) & wordMask
+            item.ID = m.word(b + 4) >> wordBits
             item.data = m.word(b + 12)
 
             if h == m.menuHWND || m.isDescendant(h, m.menuHWND) {
@@ -135,10 +135,10 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
             }
 
             item := Menu{
-                ID:         m.word(a+4) >> wordBits,
+                ID:         m.word(a + 4) >> wordBits,
                 Label:      m.text(b),
                 style:      m.word(a) >> wordBits,
-                attributes: m.word(a+4) & wordMask,
+                attributes: m.word(a + 4) & wordMask,
                 data:       m.word(a + 12),
             }
             m.loadedMenus[h] = slices.Insert(items, pos, item)
@@ -157,10 +157,10 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
 
     //text messages identify an item anywhere in the menu tree. The high
     //word of MM_QUERYITEMTEXT holds a buffer length, not a search flag
-    recursive := a>>wordBits != 0 || msg == mmQueryItemText ||
+    recursive := a >> wordBits != 0 || msg == mmQueryItemText ||
         msg == mmQueryItemTextLength || msg == mmSetItemText
 
-    sub, i := findMenuItem(&items, a&wordMask, recursive)
+    sub, i := findMenuItem(&items, a & wordMask, recursive)
 
     if i < 0 {
         return 0
@@ -174,7 +174,7 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
                 m.releaseMenu(item.submenu)
             }
 
-            *sub = slices.Delete(*sub, i, i+1)
+            *sub = slices.Delete(*sub, i, i + 1)
 
             if sub != &items {
                 m.refreshMenuHandles(items)
@@ -187,20 +187,20 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
                 return 0
             }
 
-            if item.style&misSubmenu != 0 && m.submenuHandle(h, item) == 0 {
+            if item.style & misSubmenu != 0 && m.submenuHandle(h, item) == 0 {
                 return 0
             }
 
             m.words(
                 b,
-                i|item.style<<wordBits,
-                item.attributes|item.ID<<wordBits,
+                i | item.style << wordBits,
+                item.attributes | item.ID << wordBits,
                 item.submenu,
                 item.data,
             )
 
         case mmQueryItemText:
-            return m.putText(b, item.Label, a>>wordBits)
+            return m.putText(b, item.Label, a >> wordBits)
 
         case mmQueryItemTextLength:
             return len([]rune(item.Label))
@@ -224,7 +224,7 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
             return item.attributes & b
 
         case mmSetItemAttr:
-            item.attributes = item.attributes&^(b&wordMask) | b>>wordBits
+            item.attributes = item.attributes &^ (b & wordMask) | b >> wordBits
 
             if h == m.menuHWND || m.isDescendant(h, m.menuHWND) {
                 m.attributes[item.ID] = item.attributes
@@ -387,7 +387,7 @@ func (m *Machine) contextTarget(x, y int) (int, int) {
     }
 
     client := m.clientHWND
-    point := image.Pt(x, m.sizes[client][1]-1-y)
+    point := image.Pt(x, m.sizes[client][1] - 1 - y)
     h := m.windowAt(client, point, true)
 
     if h == 0 {
@@ -396,9 +396,9 @@ func (m *Machine) contextTarget(x, y int) (int, int) {
 
     origin, child := m.origin(client), m.origin(h)
     m.pointer = pair{origin[0] + point.X, origin[1] + point.Y}
-    dx, dy := m.pointer[0]-child[0], m.pointer[1]-child[1]
+    dx, dy := m.pointer[0] - child[0], m.pointer[1] - child[1]
 
-    return h, dx&wordMask | (dy&wordMask)<<wordBits
+    return h, dx & wordMask | (dy & wordMask) << wordBits
 }
 
 // ContextAt delivers WM_CONTEXTMENU to the PM child under the pointer. The
@@ -467,14 +467,14 @@ func (m *Machine) contextCommand(id int) error {
     if sub, i := findMenuItem(&c.Items, id, true); i >= 0 {
         item := (*sub)[i]
 
-        if item.DefaultID != 0 && item.attributes&miaDisabled == 0 {
+        if item.DefaultID != 0 && item.attributes & miaDisabled == 0 {
             if sub, i := findMenuItem(&item.Children, item.DefaultID, false); i >= 0 {
                 item = (*sub)[i]
                 id = item.ID
             }
         }
 
-        if len(item.Children) == 0 && item.Label != "" && item.attributes&miaDisabled == 0 {
+        if len(item.Children) == 0 && item.Label != "" && item.attributes & miaDisabled == 0 {
             m.post(event{c.Owner, command, id, 2})
         }
     }

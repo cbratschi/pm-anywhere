@@ -15,10 +15,10 @@ func (m *Machine) clickTree(h int, c *containerView, x, y int) error {
             continue
         }
 
-        if row.children && x < row.line.Min.X+max(11, c.treeSize[0])+2 {
+        if row.children && x < row.line.Min.X + max(11, c.treeSize[0]) + 2 {
             message := cmExpandTree
 
-            if row.flags&0x80 != 0 {
+            if row.flags & 0x80 != 0 {
                 message = cmCollapseTree
             }
 
@@ -27,13 +27,13 @@ func (m *Machine) clickTree(h int, c *containerView, x, y int) error {
             return m.Run()
         }
 
-        if !point.In(row.icon) && !point.In(row.text) || row.flags&0x1000 != 0 {
+        if !point.In(row.icon) && !point.In(row.text) || row.flags & 0x1000 != 0 {
             return nil
         }
 
         m.focus = h
 
-        m.post(event{h, cmSetRecordEmphasis, row.address, 5<<wordBits | 1})
+        m.post(event{h, cmSetRecordEmphasis, row.address, 5 << wordBits | 1})
 
         return m.Run()
     }
@@ -67,13 +67,13 @@ func (m *Machine) notifyContainer(h, code, data int) {
         owner = m.parents[h]
     }
 
-    m.send(owner, wmControl, item.ID&wordMask|code<<wordBits, data)
+    m.send(owner, wmControl, item.ID & wordMask | code << wordBits, data)
 }
 
 // expandRecord changes the node state before notifying the owner. An
 // application may add or delete child records during the notification.
 func (m *Machine) expandRecord(h int, c *containerView, record int, expand bool) int {
-    if c.attributes&0x40 == 0 || !slices.Contains(c.records, record) {
+    if c.attributes & 0x40 == 0 || !slices.Contains(c.records, record) {
         return 0
     }
 
@@ -84,8 +84,8 @@ func (m *Machine) expandRecord(h int, c *containerView, record int, expand bool)
         code, flag = 117, 0x80
     }
 
-    if attrs&flag == 0 {
-        m.words(record+4, attrs&^0x180|flag)
+    if attrs & flag == 0 {
+        m.words(record + 4, attrs &^ 0x180 | flag)
 
         c.dirty = true
 
@@ -106,11 +106,11 @@ func (m *Machine) setRecordEmphasis(h int, c *containerView, record, options int
     old := m.word(record + 4)
     next := old &^ mask
 
-    if options&wordMask != 0 {
+    if options & wordMask != 0 {
         next |= mask
         exclusive := mask & 4
 
-        if m.values[pair{h, qwlStyle}]&6 == 4 {
+        if m.values[pair{h, qwlStyle}] & 6 == 4 {
             exclusive |= mask & 1
         }
 
@@ -119,8 +119,8 @@ func (m *Machine) setRecordEmphasis(h int, c *containerView, record, options int
                 if previous != record {
                     flags := m.word(previous + 4)
 
-                    if flags&exclusive != 0 {
-                        m.words(previous+4, flags&^exclusive)
+                    if flags & exclusive != 0 {
+                        m.words(previous + 4, flags &^ exclusive)
 
                         c.dirty = true
                     }
@@ -131,10 +131,10 @@ func (m *Machine) setRecordEmphasis(h int, c *containerView, record, options int
 
     if next != old {
         c.dirty = true
-        ptr := frameSWP + frameScratchSize + notificationStride*m.depth
+        ptr := frameSWP + frameScratchSize + notificationStride * m.depth
 
-        m.words(record+4, next)
-        m.words(ptr, h, record, next^old)
+        m.words(record + 4, next)
+        m.words(ptr, h, record, next ^ old)
         m.notifyContainer(h, 108, ptr)
     }
 
@@ -144,7 +144,7 @@ func (m *Machine) setRecordEmphasis(h int, c *containerView, record, options int
 // queryRecordRect writes the visible node's icon or text extent in PM
 // coordinates. Hidden records leave the caller's rectangle untouched.
 func (m *Machine) queryRecordRect(h int, c *containerView, out, query int) int {
-    if out == 0 || query == 0 || m.word(query) < 16 || c.attributes&0x40 == 0 {
+    if out == 0 || query == 0 || m.word(query) < 16 || c.attributes & 0x40 == 0 {
         return 0
     }
 
@@ -158,7 +158,7 @@ func (m *Machine) queryRecordRect(h int, c *containerView, out, query int) int {
         m.layoutTree(item, c)
     }
 
-    record, extent := m.word(query+4), m.word(query+12)
+    record, extent := m.word(query + 4), m.word(query + 12)
 
     for _, row := range c.tree {
         if row.address != record {
@@ -179,7 +179,7 @@ func (m *Machine) queryRecordRect(h int, c *containerView, out, query int) int {
             return 0
         }
 
-        m.words(out, bounds.Min.X, item.H-bounds.Max.Y, bounds.Max.X, item.H-bounds.Min.Y)
+        m.words(out, bounds.Min.X, item.H - bounds.Max.Y, bounds.Max.X, item.H - bounds.Min.Y)
 
         return 1
     }

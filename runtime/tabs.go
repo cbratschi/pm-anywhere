@@ -47,10 +47,10 @@ func (tab bookTab) hit(x, y, h int, bottom bool) bool {
 
     switch tab.part {
         case forwardFold:
-            return x+y >= tab.w
+            return x + y >= tab.w
 
         case backwardFold:
-            return x+y < tab.w
+            return x + y < tab.w
     }
 
     return true
@@ -67,7 +67,7 @@ func (p *Presentation) tabFont(item dialogItem, bold bool) pmfont.Face {
 
 // tabHeight leaves room for the bevel and the selected tab's lower lip.
 func (p *Presentation) tabHeight(item dialogItem) int {
-    return min(96, max(24, p.tabFont(item, true).Metrics().Height()+8))
+    return min(96, max(24, p.tabFont(item, true).Metrics().Height() + 8))
 }
 
 // tabLayout returns the visible strip and the active dialog in PM coordinates.
@@ -79,7 +79,7 @@ func (p *Presentation) tabLayout(
 ) ([]bookTab, []dialogItem) {
     h := p.tabHeight(item)
     base := item.Y + item.H - h
-    bottom := item.Style&bksMajorTabBottom != 0
+    bottom := item.Style & bksMajorTabBottom != 0
     pageY := item.Y
 
     if bottom {
@@ -93,18 +93,18 @@ func (p *Presentation) tabLayout(
     fold := bookTab{x: right - h, y: top - h, w: h, h: h}
 
     if book.active > 1 {
-        fold.part, fold.page = backwardFold, book.active-1
+        fold.part, fold.page = backwardFold, book.active - 1
         tabs = append(tabs, fold)
     }
 
     if book.active < len(book.pages) {
-        fold.part, fold.page = forwardFold, book.active+1
+        fold.part, fold.page = forwardFold, book.active + 1
         tabs = append(tabs, fold)
     }
 
-    x := item.X + (item.W-size[0])/2
-    y := pageY + (item.H-2*h-8-size[1])/2
-    page := book.pages[book.active-1]
+    x := item.X + (item.W - size[0]) / 2
+    y := pageY + (item.H - 2 * h - 8 - size[1]) / 2
+    page := book.pages[book.active - 1]
 
     var items []dialogItem
 
@@ -127,7 +127,7 @@ func (p *Presentation) majorTabs(item dialogItem, book *notebook, y, h int) []bo
     var all []bookTab
 
     for i, page := range book.pages {
-        if i > 0 && page.style&bkaMajor == 0 {
+        if i > 0 && page.style & bkaMajor == 0 {
             continue
         }
 
@@ -136,7 +136,7 @@ func (p *Presentation) majorTabs(item dialogItem, book *notebook, y, h int) []bo
         }
 
         text := strings.ReplaceAll(page.tab, "~", "")
-        width := max(h, max(normal.Width(text), bold.Width(text))+22)
+        width := max(h, max(normal.Width(text), bold.Width(text)) + 22)
         all = append(all, bookTab{
             y:       y,
             w:       width,
@@ -148,9 +148,9 @@ func (p *Presentation) majorTabs(item dialogItem, book *notebook, y, h int) []bo
         total += width
     }
 
-    left, right := item.X+5, item.X+item.W-5
-    arrow := min(h+12, (right-left)/3)
-    overflow := total > right-left && len(all) > 1
+    left, right := item.X + 5, item.X + item.W - 5
+    arrow := min(h + 12, (right - left) / 3)
+    overflow := total > right - left && len(all) > 1
 
     var tabs []bookTab
 
@@ -168,7 +168,7 @@ func (p *Presentation) majorTabs(item dialogItem, book *notebook, y, h int) []bo
         for i := active - 1; i >= book.first; i-- {
             used += all[i].w
 
-            if used > right-left {
+            if used > right - left {
                 book.first = i + 1
 
                 break
@@ -184,6 +184,7 @@ func (p *Presentation) majorTabs(item dialogItem, book *notebook, y, h int) []bo
 
     for limit < len(all) && all[limit].w <= remaining {
         remaining -= all[limit].w
+
         limit++
     }
 
@@ -208,7 +209,7 @@ func (p *Presentation) majorTabs(item dialogItem, book *notebook, y, h int) []bo
         if tab.section == active {
             tab.h += 5
 
-            if item.Style&bksMajorTabBottom == 0 {
+            if item.Style & bksMajorTabBottom == 0 {
                 tab.y -= 5
             }
 
@@ -240,7 +241,7 @@ func (p *Presentation) majorTabs(item dialogItem, book *notebook, y, h int) []bo
                 w:       arrow,
                 h:       h,
                 part:    scrollTabs,
-                section: max(0, first-1),
+                section: max(0, first - 1),
             },
             bookTab{
                 x:       right,
@@ -271,8 +272,8 @@ func (v *ClientView) fillControl(x, y, w, h, rgb int) {
 func (v *ClientView) controlEdge(x, y, w, h, light, dark int) {
     v.fillControl(x, y, w, 1, light)
     v.fillControl(x, y, 1, h, light)
-    v.fillControl(x+w-1, y, 1, h, dark)
-    v.fillControl(x, y+h-1, w, 1, dark)
+    v.fillControl(x + w - 1, y, 1, h, dark)
+    v.fillControl(x, y + h - 1, w, 1, dark)
 }
 
 // drawTabbedBook paints the raised page, recessed content and folded corner.
@@ -284,15 +285,15 @@ func (p *Presentation) drawTabbedBook(
     tabs []bookTab,
 ) {
     h := p.tabHeight(item)
-    x, y, w, height := item.X, v.Height-item.Y-item.H, item.W, item.H-h
+    x, y, w, height := item.X, v.Height - item.Y - item.H, item.W, item.H - h
 
-    if item.Style&bksMajorTabBottom == 0 {
+    if item.Style & bksMajorTabBottom == 0 {
         y += h
     }
 
     v.controlEdge(x, y, w, height, 0xffffff, 0x808080)
-    v.controlEdge(x+11, y+11, w-22, height-22, 0x808080, 0xffffff)
-    v.controlEdge(x+12, y+12, w-24, height-24, 0xffffff, 0x808080)
+    v.controlEdge(x + 11, y + 11, w - 22, height - 22, 0x808080, 0xffffff)
+    v.controlEdge(x + 12, y + 12, w - 24, height - 24, 0xffffff, 0x808080)
 
     for _, tab := range tabs {
         if tab.part == majorTab || tab.part == scrollTabs {
@@ -301,7 +302,7 @@ func (p *Presentation) drawTabbedBook(
     }
 
     font := p.tabFont(item, true)
-    page := book.pages[book.active-1]
+    page := book.pages[book.active - 1]
     title := page.status
 
     if title == "" {
@@ -311,30 +312,30 @@ func (p *Presentation) drawTabbedBook(
     v.Runs = append(v.Runs, TextRun{
         Window:    item.Handle,
         X:         x + 16,
-        Y:         y + 16 + (h-font.Metrics().Height())/2,
+        Y:         y + 16 + (h - font.Metrics().Height()) / 2,
         Text:      title,
         Font:      font,
         Color:     -1,
         clipWidth: w - h - 42,
     })
 
-    v.fillControl(x+16, y+h+20, w-h-36, 1, 0x808080)
-    v.fillControl(x+16, y+h+21, w-h-36, 1, 0xffffff)
+    v.fillControl(x + 16, y + h + 20, w - h - 36, 1, 0x808080)
+    v.fillControl(x + 16, y + h + 21, w - h - 36, 1, 0xffffff)
 
     if len(book.pages) > 1 {
-        v.pageFold(x+w-14-h, y+14, h, book.active > 1, book.active < len(book.pages))
+        v.pageFold(x + w - 14 - h, y + 14, h, book.active > 1, book.active < len(book.pages))
     }
 }
 
 // tabSides returns the left and exclusive right edges of one scan line.
 // The selected tab flares over both neighbors at the page seam.
 func (tab bookTab) tabSides(row, h int) (int, int) {
-    slant := min(8, h/3)
-    step := min(slant, max(0, row)/3)
-    left, right := tab.x+slant/2-step, tab.x+tab.w-slant/2+step
+    slant := min(8, h / 3)
+    step := min(slant, max(0, row) / 3)
+    left, right := tab.x + slant / 2 - step, tab.x + tab.w - slant / 2 + step
 
     if tab.part == majorTab && tab.h == h {
-        left = tab.x - slant/2 + step
+        left = tab.x - slant / 2 + step
         right = left + tab.w + 2
     }
 
@@ -344,11 +345,11 @@ func (tab bookTab) tabSides(row, h int) (int, int) {
 // drawTab draws the slanted tab body and its bevel at device resolution.
 // The label retains the guest's original font metrics and hit region.
 func (p *Presentation) drawTab(v *ClientView, item dialogItem, book *notebook, tab bookTab) {
-    x, y := tab.x, v.Height-tab.y-tab.h
+    x, y := tab.x, v.Height - tab.y - tab.h
     h := p.tabHeight(item)
     selected := tab.h > h
-    bottom := item.Style&bksMajorTabBottom != 0
-    rgb := tabColors[tab.section%len(tabColors)]
+    bottom := item.Style & bksMajorTabBottom != 0
+    rgb := tabColors[tab.section % len(tabColors)]
 
     if tab.part == scrollTabs {
         rgb = p.controlFace()
@@ -366,20 +367,20 @@ func (p *Presentation) drawTab(v *ClientView, item dialogItem, book *notebook, t
         r, b = b, r
     }
 
-    v.polygon(rgb, image.Pt(l, y), image.Pt(r, y), image.Pt(b, y+h), image.Pt(a, y+h))
+    v.polygon(rgb, image.Pt(l, y), image.Pt(r, y), image.Pt(b, y + h), image.Pt(a, y + h))
     v.polygon(
         0xffffff,
         image.Pt(l, y),
-        image.Pt(l+1, y),
-        image.Pt(a+1, y+h),
-        image.Pt(a, y+h),
+        image.Pt(l + 1, y),
+        image.Pt(a + 1, y + h),
+        image.Pt(a, y + h),
     )
     v.polygon(
         0x808080,
-        image.Pt(r-2, y),
+        image.Pt(r - 2, y),
         image.Pt(r, y),
-        image.Pt(b, y+h),
-        image.Pt(b-2, y+h),
+        image.Pt(b, y + h),
+        image.Pt(b - 2, y + h),
     )
 
     edge := y
@@ -392,28 +393,28 @@ func (p *Presentation) drawTab(v *ClientView, item dialogItem, book *notebook, t
 
     left, right := tab.tabSides(0, h)
 
-    v.fillControl(left+1, edge, right-left-3, 1, 0xffffff)
+    v.fillControl(left + 1, edge, right - left - 3, 1, 0xffffff)
 
     if selected {
-        v.fillControl(x-3, lip, tab.w+6, 3, rgb)
-        v.fillControl(x-1, lip+3, tab.w+2, 2, rgb)
+        v.fillControl(x - 3, lip, tab.w + 6, 3, rgb)
+        v.fillControl(x - 1, lip + 3, tab.w + 2, 2, rgb)
     }
 
     if tab.part == scrollTabs {
-        v.tabArrow(x+tab.w/2, y+h/2, tab.page == 1, tab.section != book.first)
+        v.tabArrow(x + tab.w / 2, y + h / 2, tab.page == 1, tab.section != book.first)
 
         return
     }
 
     font := p.tabFont(item, selected)
     metrics := font.Metrics()
-    left = max(6, (tab.w-metrics.Width(tab.caption))/2)
+    left = max(6, (tab.w - metrics.Width(tab.caption)) / 2)
 
-    if tab.w > left+5 {
+    if tab.w > left + 5 {
         v.Runs = append(v.Runs, TextRun{
             Window:    item.Handle,
             X:         x + left,
-            Y:         y + (h-metrics.Height())/2,
+            Y:         y + (h - metrics.Height()) / 2,
             Text:      tab.caption,
             Font:      font,
             Color:     -1,
@@ -438,9 +439,9 @@ func (v *ClientView) tabArrow(x, y int, right, enabled bool) {
 
     v.polygon(
         color,
-        image.Pt(x-offset, y),
-        image.Pt(x+offset, y-8),
-        image.Pt(x+offset, y+8),
+        image.Pt(x - offset, y),
+        image.Pt(x + offset, y - 8),
+        image.Pt(x + offset, y + 8),
     )
 }
 
@@ -448,32 +449,32 @@ func (v *ClientView) tabArrow(x, y int, right, enabled bool) {
 func (v *ClientView) pageFold(x, y, side int, previous, next bool) {
     v.fillControl(x, y, side, side, 0xcccccc)
     v.controlEdge(x, y, side, side, 0xffffff, 0x808080)
-    v.fillControl(x+3, y+side, side-2, 2, 0x808080)
+    v.fillControl(x + 3, y + side, side - 2, 2, 0x808080)
 
     v.polygon(
         0,
         image.Pt(x, y),
-        image.Pt(x+side, y+side),
-        image.Pt(x+side-1, y+side),
-        image.Pt(x, y+1),
+        image.Pt(x + side, y + side),
+        image.Pt(x + side - 1, y + side),
+        image.Pt(x, y + 1),
     )
     v.polygon(
         0xffffff,
-        image.Pt(x, y+1),
-        image.Pt(x+side-1, y+side),
-        image.Pt(x+side-2, y+side),
-        image.Pt(x, y+2),
+        image.Pt(x, y + 1),
+        image.Pt(x + side - 1, y + side),
+        image.Pt(x + side - 2, y + side),
+        image.Pt(x, y + 2),
     )
 
     if previous {
-        v.fillControl(x+3, y+side-6, 6, 1, 0x555555)
-        v.fillControl(x+3, y+side-5, 6, 1, 0xffffff)
+        v.fillControl(x + 3, y + side - 6, 6, 1, 0x555555)
+        v.fillControl(x + 3, y + side - 5, 6, 1, 0xffffff)
     }
 
     if next {
-        v.fillControl(x+side-10, y+6, 7, 1, 0x555555)
-        v.fillControl(x+side-7, y+3, 1, 7, 0x555555)
-        v.fillControl(x+side-9, y+5, 7, 1, 0xffffff)
-        v.fillControl(x+side-6, y+2, 1, 7, 0xffffff)
+        v.fillControl(x + side - 10, y + 6, 7, 1, 0x555555)
+        v.fillControl(x + side - 7, y + 3, 1, 7, 0x555555)
+        v.fillControl(x + side - 9, y + 5, 7, 1, 0xffffff)
+        v.fillControl(x + side - 6, y + 2, 1, 7, 0xffffff)
     }
 }

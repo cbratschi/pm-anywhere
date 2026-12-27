@@ -61,6 +61,7 @@ func (p *Presentation) ModalDepth() int {
 
     for p != nil && p.modal != nil {
         depth++
+
         p = p.ModalOwner()
     }
 
@@ -165,7 +166,7 @@ func (m *Machine) secondaryFrame() int {
     for hwnd, class := range m.systemClasses {
         if class == wcFrame && hwnd != m.frameHWND && hwnd > top &&
             m.parents[hwnd] == hwndDesktop && !m.destroying[hwnd] &&
-            m.titles[hwnd] != "" && m.values[pair{hwnd, qwlStyle}]&wsVisible != 0 &&
+            m.titles[hwnd] != "" && m.values[pair{hwnd, qwlStyle}] & wsVisible != 0 &&
             m.children[pair{hwnd, fidClient}] != 0 &&
             m.sizes[hwnd][0] > 0 && m.sizes[hwnd][1] > 0 {
             if hwnd == m.floating {
@@ -176,7 +177,7 @@ func (m *Machine) secondaryFrame() int {
                 m.floating = hwnd
 
                 for _, item := range m.frameItems(hwnd) {
-                    if item.Class == wcStatic && item.Style&staticKindMask == ssBkgndRect &&
+                    if item.Class == wcStatic && item.Style & staticKindMask == ssBkgndRect &&
                         m.procs[item.Handle] != 0 {
                         m.send(item.Handle, paint, 0, 0)
                     }
@@ -207,7 +208,7 @@ func (m *Machine) frameItems(hwnd int) []dialogItem {
     for key, handle := range m.children {
         class, style := m.systemClasses[handle], m.values[pair{handle, qwlStyle}]
 
-        if !m.isDescendant(handle, hwnd) || style&wsVisible == 0 ||
+        if !m.isDescendant(handle, hwnd) || style & wsVisible == 0 ||
             class == 0 && m.procs[handle] == 0 {
             continue
         }
@@ -234,7 +235,7 @@ func (m *Machine) locateItems(frame int, items []dialogItem) {
         pos := m.origin(item.Handle)
         size := m.sizes[item.Handle]
 
-        item.X, item.Y = pos[0]-base[0], pos[1]-base[1]
+        item.X, item.Y = pos[0] - base[0], pos[1] - base[1]
         item.W, item.H = size[0], size[1]
     }
 }
@@ -274,7 +275,7 @@ func (m *Machine) processFrame(hwnd int, modeless bool) int {
 
     //owner-drawn static controls need their initial paint before the first yield
     for _, item := range m.dialogItems {
-        if (item.Class == 0 || item.Class == wcStatic && item.Style&staticKindMask == ssBkgndRect) &&
+        if (item.Class == 0 || item.Class == wcStatic && item.Style & staticKindMask == ssBkgndRect) &&
             item.W > 0 && item.H > 0 &&
             m.procs[item.Handle] != 0 {
             m.send(item.Handle, paint, 0, 0)
@@ -301,17 +302,17 @@ func (m *Machine) sliderParams(h, ptr int) int {
         return 0
     }
 
-    if m.word(ptr)&2 != 0 {
+    if m.word(ptr) & 2 != 0 {
         data := m.word(ptr + 24)
 
-        if data == 0 || m.word(ptr+20) < 12 {
+        if data == 0 || m.word(ptr + 20) < 12 {
             return 0
         }
 
         m.words(data, 12, m.values[pair{h, sliderScale1}], m.values[pair{h, sliderScale2}])
     }
 
-    m.words(ptr+20, 12)
+    m.words(ptr + 20, 12)
 
     return 1
 }

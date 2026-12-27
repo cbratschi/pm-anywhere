@@ -5,7 +5,7 @@ package pm
 func (p *Presentation) frameBounds() (pair, pair) {
     s, pos := p.sizes[p.frameHWND], p.origins[p.frameHWND]
 
-    if p.frameFlags&fcfSizeBorder != 0 {
+    if p.frameFlags & fcfSizeBorder != 0 {
         bx, by := systemValue(svCxSizeBorder), systemValue(svCySizeBorder)
         s[0] += 2 * bx
         s[1] += 2 * by
@@ -13,11 +13,11 @@ func (p *Presentation) frameBounds() (pair, pair) {
         pos[1] -= by
     }
 
-    if p.frameFlags&fcfTitleBar != 0 {
+    if p.frameFlags & fcfTitleBar != 0 {
         s[1] += systemValue(svCyTitleBar)
     }
 
-    if p.frameFlags&fcfMenu != 0 {
+    if p.frameFlags & fcfMenu != 0 {
         s[1] += systemValue(svCyMenu) + systemValue(svCyBorder)
     }
 
@@ -39,7 +39,7 @@ func (p *Presentation) PointerHidden() bool {
 // in sync with WinSetWindowPos, including moves that omit SWP_SIZE.
 func (m *Machine) positionDialogControl(p params) {
     handle := p[0]
-    resized := p[6]&swpSize != 0 &&
+    resized := p[6] & swpSize != 0 &&
         p[4] > 0 && p[4] <= maxSurfaceAxis &&
         p[5] > 0 && p[5] <= maxSurfaceAxis
 
@@ -66,10 +66,10 @@ func (m *Machine) positionDialogControl(p params) {
             continue
         }
 
-        if p[6]&swpMove != 0 {
+        if p[6] & swpMove != 0 {
             pos, origin := m.origin(handle), m.origin(parent)
 
-            item.X, item.Y = pos[0]-origin[0], pos[1]-origin[1]
+            item.X, item.Y = pos[0] - origin[0], pos[1] - origin[1]
         }
 
         if resized {
@@ -84,21 +84,21 @@ func (m *Machine) positionDialogControl(p params) {
 func (m *Machine) setWindowPosition(p params) {
     beforeSize, beforePos := m.sizes[p[0]], m.origins[p[0]]
 
-    if m.manualFrame && p[6]&(swpShow|swpHide) != 0 {
-        m.showWindow(p[0], p[6]&swpHide == 0)
+    if m.manualFrame && p[6] & (swpShow | swpHide) != 0 {
+        m.showWindow(p[0], p[6] & swpHide == 0)
     }
 
     if c := m.controls[p[0]]; c != nil {
-        if p[6]&swpShow != 0 {
+        if p[6] & swpShow != 0 {
             c.Style |= wsVisible
         }
 
-        if p[6]&swpHide != 0 {
+        if p[6] & swpHide != 0 {
             c.Style &^= wsVisible
         }
     }
 
-    if p[6]&swpMove != 0 {
+    if p[6] & swpMove != 0 {
         x, y := int(int32(p[2])), int(int32(p[3]))
         m.origins[p[0]] = pair{x, y}
 
@@ -114,11 +114,11 @@ func (m *Machine) setWindowPosition(p params) {
     }
 
     //a fixed dialog can resize itself and its child controls during WM_INITDLG
-    if m.FixedDialog() && p[6]&(swpMove|swpSize) != 0 {
+    if m.FixedDialog() && p[6] & (swpMove | swpSize) != 0 {
         m.positionDialogControl(p)
     }
 
-    if m.manualFrame && p[0] == m.frameHWND && p[6]&swpSize != 0 {
+    if m.manualFrame && p[0] == m.frameHWND && p[6] & swpSize != 0 {
         //a maximized frame retains FID_TITLEBAR, a full-screen frame detaches it
         full := p[4] == systemValue(svCxScreen) && p[5] == systemValue(svCyScreen) &&
             m.origins[p[0]] == (pair{}) && m.children[pair{p[0], fidTitleBar}] == 0
@@ -136,12 +136,12 @@ func (m *Machine) setWindowPosition(p params) {
         }
     }
 
-    if m.workerFrame && p[0] == m.frameHWND && p[6]&swpSize != 0 &&
+    if m.workerFrame && p[0] == m.frameHWND && p[6] & swpSize != 0 &&
         p[4] > 0 && p[4] <= 2048 && p[5] > 0 && p[5] <= 1536 {
         m.resize(p[4], p[5])
     }
 
-    if p[6]&swpSize != 0 && p[0] != m.clientHWND && p[0] != m.frameHWND {
+    if p[6] & swpSize != 0 && p[0] != m.clientHWND && p[0] != m.frameHWND {
         handle := p[0]
         old := m.sizes[handle]
         next := pair{p[4], p[5]}
@@ -162,7 +162,7 @@ func (m *Machine) setWindowPosition(p params) {
             p[4] <= maxSurfaceAxis &&
             p[5] <= maxSurfaceAxis &&
             !m.destroying[handle] {
-            m.send(handle, size, old[0]&wordMask|old[1]<<wordBits, p[4]|p[5]<<wordBits)
+            m.send(handle, size, old[0] & wordMask | old[1] << wordBits, p[4] | p[5] << wordBits)
             m.post(event{handle, paint})
         }
 
@@ -176,7 +176,7 @@ func (m *Machine) setWindowPosition(p params) {
         }
     }
 
-    if p[6]&(swpMove|swpSize) != 0 &&
+    if p[6] & (swpMove | swpSize) != 0 &&
         (!m.manualFrame || m.sizes[p[0]] != beforeSize || m.origins[p[0]] != beforePos) &&
         m.procs[p[0]] != 0 &&
         p[0] != m.frameHWND &&
@@ -184,14 +184,14 @@ func (m *Machine) setWindowPosition(p params) {
         // WM_WINDOWPOSCHANGED carries the complete SWP. PMApp reads
         // the position here to lay out children and draw separators.
         size, pos := m.sizes[p[0]], m.origins[p[0]]
-        ptr := frameSWP + frameScratchSize + notificationStride*m.depth
+        ptr := frameSWP + frameScratchSize + notificationStride * m.depth
 
         m.words(ptr, p[6], size[1], size[0], pos[1], pos[0], p[1], p[0], 0, 0)
         m.send(p[0], wmWindowPosChanged, ptr, 0)
 
         // A control can be created offscreen and moved into its parent
         // without a size change. Repaint the newly exposed child.
-        if p[6]&swpMove != 0 &&
+        if p[6] & swpMove != 0 &&
             pos[0] >= 0 &&
             pos[1] >= 0 &&
             m.parents[m.parents[p[0]]] == m.frameHWND &&
@@ -239,7 +239,7 @@ func (m *Machine) defaultFrame(msg, swp, rect int) int {
                 }
             }
 
-            m.words(swp, swpMove|swpSize, h, w, 0, 0, 0, m.clientHWND, 0, 0)
+            m.words(swp, swpMove | swpSize, h, w, 0, 0, 0, m.clientHWND, 0, 0)
 
             if rect != 0 {
                 m.words(rect, 0, 0, w, h)
@@ -276,7 +276,7 @@ func (m *Machine) formatControls() {
     }
 
     for i := range n {
-        addr := frameSWP + 36*i
+        addr := frameSWP + 36 * i
         h := m.word(addr + 24)
 
         if m.parents[h] != m.frameHWND || m.destroying[h] {
@@ -298,8 +298,8 @@ func (m *Machine) formatControls() {
         }
 
         if old != next {
-            oldSize := old[0]&wordMask | old[1]<<wordBits
-            newSize := next[0] | next[1]<<wordBits
+            oldSize := old[0] & wordMask | old[1] << wordBits
+            newSize := next[0] | next[1] << wordBits
 
             m.post(event{h, size, oldSize, newSize})
         }

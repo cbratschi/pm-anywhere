@@ -21,7 +21,7 @@ func parseMenu(r *reader, depth int) []Menu {
         if offset := r.u16(); offset != 0 {
             itemsEnd = start + offset
 
-            check(itemsEnd >= r.p && itemsEnd+4 <= end, "invalid menu parameter offset")
+            check(itemsEnd >= r.p && itemsEnd + 4 <= end, "invalid menu parameter offset")
         }
     }
 
@@ -34,7 +34,7 @@ func parseMenu(r *reader, depth int) []Menu {
         flags := r.u16()
         item := Menu{ID: r.u16(), attributes: flags, style: style}
 
-        if style&misSeparator == 0 {
+        if style & misSeparator == 0 {
             n := bytes.IndexByte(r.data[r.p:], 0)
 
             check(n >= 0 && n <= 256, "bad menu text")
@@ -44,8 +44,8 @@ func parseMenu(r *reader, depth int) []Menu {
             r.u8()
         }
 
-        if style&misSubmenu != 0 {
-            item.Children = parseMenu(r, depth+1)
+        if style & misSubmenu != 0 {
+            item.Children = parseMenu(r, depth + 1)
         }
 
         items = append(items, item)
@@ -56,7 +56,7 @@ func parseMenu(r *reader, depth int) []Menu {
     if itemsEnd != end {
         size := r.u32()
 
-        check(size == end-r.p, "invalid menu parameter size")
+        check(size == end - r.p, "invalid menu parameter size")
         r.take(size)
     }
 

@@ -44,7 +44,7 @@ func (p *Presentation) currentPattern(h int) bitmapPattern {
         return pattern
     }
 
-    area := &s.attrs[areaPrimitive-1]
+    area := &s.attrs[areaPrimitive - 1]
     id := s.bitmapIDs[area.fields[4][0]]
     pattern.tile = p.bitmaps[id]
 
@@ -76,7 +76,7 @@ func (pattern bitmapPattern) sample(x, y int) (int, bool) {
 
     bounds := pattern.tile.Bounds()
     point := image.Pt(x, y).Sub(pattern.origin).Mod(image.Rectangle{Max: bounds.Size()})
-    rgb := packedRGB(pattern.tile.At(bounds.Min.X+point.X, bounds.Max.Y-1-point.Y))
+    rgb := packedRGB(pattern.tile.At(bounds.Min.X + point.X, bounds.Max.Y - 1 - point.Y))
 
     if !pattern.monochrome {
         return rgb, true
@@ -92,7 +92,7 @@ func (pattern bitmapPattern) sample(x, y int) (int, bool) {
 // paintArea fills one device rectangle using the selected local pattern.
 // Reuse the blit path so clipped bands share a single pattern origin.
 func (m *Machine) paintArea(h int, r image.Rectangle) {
-    if s := m.spaces[h]; s != nil && s.attrs[areaPrimitive-1].fields[4][0] != 0 {
+    if s := m.spaces[h]; s != nil && s.attrs[areaPrimitive - 1].fields[4][0] != 0 {
         op := bitmapTransfer{
             to:      r,
             rop:     0xf0,

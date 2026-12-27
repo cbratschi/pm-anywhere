@@ -130,7 +130,7 @@ func (w *helpWindow) buttons() {
     }}
 
     for i, label := range labels {
-        w.addSystemControl(label.id, 3, 0, label.text, 9+98*i, 9, 92, 25)
+        w.addSystemControl(label.id, 3, 0, label.text, 9 + 98 * i, 9, 92, 25)
     }
 }
 
@@ -148,7 +148,6 @@ func (w *helpWindow) open(pos helpPosition) bool {
 
         default:
             parts, err := w.book.Article(pos.topic)
-
             if err != nil {
                 return false
             }
@@ -189,7 +188,7 @@ func (w *helpWindow) directory(page *helpPage, alphabetical bool) {
 
     for _, i := range order {
         topic := titles[i]
-        indent := max(0, topic.Level-1) * 14
+        indent := max(0, topic.Level - 1) * 14
         face := pmfont.Default
         face.Bold = topic.Level == 1 && !alphabetical
 
@@ -290,14 +289,14 @@ func (w *helpWindow) message(msg event) {
             }
 
         case 0x413: // WM_BUTTON1CLICK
-            x := msg[2]&wordMask - helpLeft
+            x := msg[2] & wordMask - helpLeft
             y := helpHeight - 1 - (msg[2] >> wordBits & wordMask) - helpTop
 
-            if y < 0 || y >= helpBottom-helpTop {
+            if y < 0 || y >= helpBottom - helpTop {
                 return
             }
 
-            point := image.Pt(x, y+w.current.top)
+            point := image.Pt(x, y + w.current.top)
 
             for _, link := range w.page.links {
                 if point.In(link.bounds) {
@@ -323,7 +322,7 @@ func (w *helpWindow) message(msg event) {
             }
 
         case wmChar: // WM_CHAR
-            w.key(msg[3]>>16&255, msg[2])
+            w.key(msg[3] >> 16 & 255, msg[2])
 
         default:
             return
@@ -345,7 +344,7 @@ func (w *helpWindow) key(vk, flags int) {
                 return
             }
 
-            if flags&kcShift != 0 {
+            if flags & kcShift != 0 {
                 w.focusLink = (max(w.focusLink, 0) + len(links) - 1) % len(links)
             } else {
                 w.focusLink = (w.focusLink + 1) % len(links)
@@ -353,7 +352,7 @@ func (w *helpWindow) key(vk, flags int) {
 
             bounds := links[w.focusLink].bounds
             w.current.top = min(w.current.top, bounds.Min.Y)
-            w.current.top = max(w.current.top, bounds.Max.Y-(helpBottom-helpTop))
+            w.current.top = max(w.current.top, bounds.Max.Y - (helpBottom - helpTop))
 
         case vkNewline, vkEnter:
             if w.focusLink >= 0 {

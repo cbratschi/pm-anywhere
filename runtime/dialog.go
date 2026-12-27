@@ -75,8 +75,8 @@ func (m *Machine) loadDialog(p params) int {
         n, class := r.u16(), r.u16()
         length, off := r.u16(), r.u16()
         style := r.u32()
-        x, y := int(int16(r.u16()))*2, int(int16(r.u16()))*2
-        w, h := r.u16()*2, r.u16()*2
+        x, y := int(int16(r.u16())) * 2, int(int16(r.u16())) * 2
+        w, h := r.u16() * 2, r.u16() * 2
         id := r.u16()
 
         r.u16()
@@ -90,9 +90,9 @@ func (m *Machine) loadDialog(p params) int {
         text := ""
 
         if length > 0 {
-            value := b[off : off+length]
+            value := b[off : off + length]
 
-            if class == wcStatic && style&staticKindMask == ssIcon {
+            if class == wcStatic && style & staticKindMask == ssIcon {
                 //SS_ICON stores a binary resource ordinal in the text slot
                 if len(value) >= 3 && value[0] == 0xff {
                     resource := int(le.Uint16(value[1:]))
@@ -133,7 +133,7 @@ func (m *Machine) loadDialog(p params) int {
         m.titles[handle] = text
         m.sizes[handle] = pair{w, h}
         m.origins[handle] = pair{x, y}
-        m.Disabled[handle] = style&wsDisabled != 0
+        m.Disabled[handle] = style & wsDisabled != 0
 
         if class == wcSpinButton {
             m.spins[handle] = &spinControl{}
@@ -169,8 +169,8 @@ func (m *Machine) loadDialog(p params) int {
                 c := &standardControl{dialogItem: item, owner: root, selection: -1}
                 m.controls[handle] = c
 
-                if class == wcValueSet && data > 0 && data+8 <= len(b) {
-                    c.initCells(int(le.Uint32(b[data+4:])))
+                if class == wcValueSet && data > 0 && data + 8 <= len(b) {
+                    c.initCells(int(le.Uint32(b[data + 4:])))
                 }
         }
     }
@@ -199,7 +199,7 @@ func (m *Machine) loadDialog(p params) int {
 func (p *Presentation) spinHeight(item dialogItem) int {
     font := p.face(item.Handle)
 
-    return min(item.H, max(font.Size()+4, font.Metrics().Height()))
+    return min(item.H, max(font.Size() + 4, font.Metrics().Height()))
 }
 
 // spinControl holds an array or signed numeric WC_SPINBUTTON. The guest owns the
@@ -223,7 +223,7 @@ func (m *Machine) spinMessage(hwnd int, s *spinControl, msg, a, b int) int {
             }
 
         case spbmSetTextLimit: // SPBM_SETTEXTLIMIT
-            s.limit = min(a&wordMask, 1024)
+            s.limit = min(a & wordMask, 1024)
 
             if entry := m.controls[m.children[pair{hwnd, 1}]]; entry != nil {
                 entry.limit = s.limit
@@ -234,10 +234,10 @@ func (m *Machine) spinMessage(hwnd int, s *spinControl, msg, a, b int) int {
                 return 0
             }
 
-            if b&wordMask == 0 {
+            if b & wordMask == 0 {
                 m.words(a, s.index)
             } else {
-                m.putText(a, m.titles[hwnd], b&wordMask)
+                m.putText(a, m.titles[hwnd], b & wordMask)
             }
 
         case spbmSetArray: // SPBM_SETARRAY
@@ -270,7 +270,7 @@ func (m *Machine) spinMessage(hwnd int, s *spinControl, msg, a, b int) int {
             }
 
             s.index = a
-            m.titles[hwnd] = m.text(m.word(s.array + 4*a))
+            m.titles[hwnd] = m.text(m.word(s.array + 4 * a))
 
         default:
             return 0

@@ -73,7 +73,6 @@ func (m *Machine) loadIconFile(key string) *image.RGBA {
     } else if bytes.HasPrefix(data, []byte("MZ")) || bytes.HasPrefix(data, []byte("LX")) {
         if key != m.Name {
             other, err := Load(data)
-
             if err != nil {
                 return nil
             }
@@ -129,14 +128,14 @@ func (m *Machine) drawPointer(p params) int {
 
     size := 32
 
-    if p[4]&4 != 0 {
+    if p[4] & 4 != 0 {
         size = 16
     }
 
     m.icons = append(m.icons, IconRun{
         Window:   p[0],
         Resource: id,
-        Inverted: p[4]&2 != 0,
+        Inverted: p[4] & 2 != 0,
         Source:   image.Rect(0, 0, 32, 32),
         X:        int(int32(p[1])),
         Y:        int(int32(p[2])),
@@ -144,6 +143,7 @@ func (m *Machine) drawPointer(p params) int {
         H:        size,
         artwork:  art,
     })
+
     m.paintSerial++
 
     return 1

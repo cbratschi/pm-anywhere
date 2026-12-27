@@ -16,7 +16,7 @@ func (m *Machine) enumDialogItem(parent, current, code int) int {
 
         if owner == parent && !m.destroying[hwnd] &&
             (code >= 4 ||
-                style&(wsVisible|wsDisabled|wsTabStop) == wsVisible|wsTabStop && !m.Disabled[hwnd]) {
+                style & (wsVisible | wsDisabled | wsTabStop) == wsVisible | wsTabStop && !m.Disabled[hwnd]) {
             items = append(items, hwnd)
         }
     }
@@ -30,13 +30,13 @@ func (m *Machine) enumDialogItem(parent, current, code int) int {
     i := sort.SearchInts(items, current)
 
     if code >= 4 && i < len(items) && items[i] == current {
-        first, last := i, i+1
+        first, last := i, i + 1
 
-        for first > 0 && m.values[pair{items[first], qwlStyle}]&wsGroup == 0 {
+        for first > 0 && m.values[pair{items[first], qwlStyle}] & wsGroup == 0 {
             first--
         }
 
-        for last < len(items) && m.values[pair{items[last], qwlStyle}]&wsGroup == 0 {
+        for last < len(items) && m.values[pair{items[last], qwlStyle}] & wsGroup == 0 {
             last++
         }
 
@@ -49,16 +49,16 @@ func (m *Machine) enumDialogItem(parent, current, code int) int {
             return items[0]
 
         case 1:
-            return items[len(items)-1]
+            return items[len(items) - 1]
 
         case 2:
             if i < len(items) && items[i] == current {
                 i++
             }
 
-            return items[i%len(items)]
+            return items[i % len(items)]
 
         default:
-            return items[(i+len(items)-1)%len(items)]
+            return items[(i + len(items) - 1) % len(items)]
     }
 }

@@ -29,7 +29,7 @@ func (m *Machine) prepareContainers() {
     for _, item := range m.dialogItems {
         c := m.containers[item.Handle]
 
-        if c == nil || !c.dirty || c.attributes&cvTree == 0 || item.W <= 0 || item.H <= 0 {
+        if c == nil || !c.dirty || c.attributes & cvTree == 0 || item.W <= 0 || item.H <= 0 {
             continue
         }
 
@@ -37,7 +37,7 @@ func (m *Machine) prepareContainers() {
 
         m.layoutTree(item, c)
 
-        if c.attributes&caOwnerDraw != 0 {
+        if c.attributes & caOwnerDraw != 0 {
             for i := range c.tree {
                 if c.dirty {
                     //a drawing callback changed the record chain
@@ -71,7 +71,7 @@ func (m *Machine) layoutTree(item dialogItem, c *containerView) {
     height := min(128, max(0, c.iconSize[1]))
     marker := min(128, max(11, c.treeSize[0]))
     line := max(font.Height(), height, min(128, c.treeSize[1])) + c.spacing + 2
-    indent := max(marker+2, c.indent)
+    indent := max(marker + 2, c.indent)
 
     type entry struct {
         record int
@@ -87,8 +87,8 @@ func (m *Machine) layoutTree(item dialogItem, c *containerView) {
     seen := make(map[int]bool)
 
     for len(stack) != 0 && len(c.tree) < 128 {
-        current := stack[len(stack)-1]
-        stack = stack[:len(stack)-1]
+        current := stack[len(stack) - 1]
+        stack = stack[:len(stack) - 1]
         record := current.record
 
         if seen[record] {
@@ -98,26 +98,26 @@ func (m *Machine) layoutTree(item dialogItem, c *containerView) {
         seen[record] = true
         flags := m.word(record + 4)
 
-        if flags&(craIgnore|craFiltered) != 0 {
+        if flags & (craIgnore | craFiltered) != 0 {
             continue
         }
 
         label := m.word(record + 20)
 
-        if item.Style&ccsMiniRecordCore == 0 && m.word(record) >= recordCoreSize {
+        if item.Style & ccsMiniRecordCore == 0 && m.word(record) >= recordCoreSize {
             if tree := m.word(record + 52); tree != 0 {
                 label = tree
             }
         }
 
-        left := 4 + current.level*indent
-        top := 3 + len(c.tree)*line
+        left := 4 + current.level * indent
+        top := 3 + len(c.tree) * line
 
-        if top+line > item.H-1 {
+        if top + line > item.H - 1 {
             break
         }
 
-        if left >= item.W-2 {
+        if left >= item.W - 2 {
             continue
         }
 
@@ -126,25 +126,25 @@ func (m *Machine) layoutTree(item dialogItem, c *containerView) {
             label:    m.text(label),
             flags:    flags,
             children: len(children[record]) != 0,
-            line:     image.Rect(left, top, item.W-2, top+line),
+            line:     image.Rect(left, top, item.W - 2, top + line),
         }
 
-        x, y := left+marker+2, top+(line-height)/2
+        x, y := left + marker + 2, top + (line - height) / 2
 
-        if x+width < item.W-1 && height > 0 && width > 0 {
-            row.icon = image.Rect(x, y, x+width, y+height)
+        if x + width < item.W - 1 && height > 0 && width > 0 {
+            row.icon = image.Rect(x, y, x + width, y + height)
             x += width + 3
         }
 
-        y = top + (line-font.Height())/2
+        y = top + (line - font.Height()) / 2
 
-        if x < item.W-2 {
-            row.text = image.Rect(x, y, min(item.W-2, x+font.Width(row.label)), y+font.Height())
+        if x < item.W - 2 {
+            row.text = image.Rect(x, y, min(item.W - 2, x + font.Width(row.label)), y + font.Height())
         }
 
         c.tree = append(c.tree, row)
 
-        if flags&craExpanded != 0 {
+        if flags & craExpanded != 0 {
             sub := children[record]
 
             for i := len(sub) - 1; i >= 0; i-- {
@@ -168,13 +168,13 @@ func (m *Machine) drawRecordIcon(item dialogItem, c *containerView, row *treeRec
     }
 
     icon := row.icon
-    ptr := frameSWP + frameScratchSize + notificationStride*m.depth
+    ptr := frameSWP + frameScratchSize + notificationStride * m.depth
     dst := image.NewRGBA(icon)
 
     draw.Draw(dst, icon, image.White, image.Point{}, draw.Src)
     m.words(ptr, item.Handle, item.Handle, row.flags, 0, 0, 0)
-    m.words(ptr+24, icon.Min.X, item.H-icon.Max.Y, icon.Max.X, item.H-icon.Min.Y)
-    m.words(ptr+40, 0x800, ptr+48, row.address, 0)
+    m.words(ptr + 24, icon.Min.X, item.H - icon.Max.Y, icon.Max.X, item.H - icon.Min.Y)
+    m.words(ptr + 40, 0x800, ptr + 48, row.address, 0)
 
     c.target = dst
 
@@ -211,7 +211,7 @@ func (c *containerView) relatedRecord(record, relation int) int {
             //the first child and first root both scan forward
 
         case cmaLastChild, cmaLast:
-            start, step = len(c.records)-1, -1
+            start, step = len(c.records) - 1, -1
 
         case cmaPrev, cmaNext:
             if index < 0 {
@@ -222,7 +222,7 @@ func (c *containerView) relatedRecord(record, relation int) int {
                 step = -1
             }
 
-            start, parent = index+step, c.parents[record]
+            start, parent = index + step, c.parents[record]
 
         default:
             return 0
@@ -246,7 +246,7 @@ func (c *containerView) drawTreeLines(v *ClientView, x, y int) {
 
     for _, row := range c.tree {
         parent := c.parents[row.address]
-        middle := y + row.line.Min.Y + row.line.Dy()/2
+        middle := y + row.line.Min.Y + row.line.Dy() / 2
         left := x + row.line.Min.X
 
         if from, ok := ends[parent]; ok {
@@ -264,10 +264,10 @@ func (c *containerView) drawTreeLines(v *ClientView, x, y int) {
                 v.fillControl(column, middle, 1, 1, 0x808080)
             }
 
-            ends[parent] = image.Pt(from.X, middle+2)
+            ends[parent] = image.Pt(from.X, middle + 2)
         }
 
-        ends[row.address] = image.Pt(left+5, middle+6)
+        ends[row.address] = image.Pt(left + 5, middle + 6)
     }
 }
 
@@ -276,20 +276,20 @@ func (c *containerView) drawTreeLines(v *ClientView, x, y int) {
 func (p *Presentation) drawTree(v *ClientView, item dialogItem, c *containerView, x, y int) {
     font := p.face(item.Handle)
 
-    if c.attributes&caTreeLine != 0 {
+    if c.attributes & caTreeLine != 0 {
         c.drawTreeLines(v, x, y)
     }
 
     for _, row := range c.tree {
-        if row.children && row.line.Min.X+13 < item.W {
+        if row.children && row.line.Min.X + 13 < item.W {
             left := x + row.line.Min.X
-            top := y + row.line.Min.Y + (row.line.Dy()-11)/2
+            top := y + row.line.Min.Y + (row.line.Dy() - 11) / 2
 
             v.controlEdge(left, top, 11, 11, 0, 0)
-            v.fillControl(left+2, top+5, 7, 1, 0)
+            v.fillControl(left + 2, top + 5, 7, 1, 0)
 
-            if row.flags&craExpanded == 0 {
-                v.fillControl(left+5, top+2, 1, 7, 0)
+            if row.flags & craExpanded == 0 {
+                v.fillControl(left + 5, top + 2, 1, 7, 0)
             }
         }
 
@@ -300,7 +300,7 @@ func (p *Presentation) drawTree(v *ClientView, item dialogItem, c *containerView
                 H:    row.icon.Dy(),
             }
 
-            v.drawStaticIcon(icon, x+row.icon.Min.X, y+row.icon.Min.Y)
+            v.drawStaticIcon(icon, x + row.icon.Min.X, y + row.icon.Min.Y)
         }
 
         if row.text.Empty() {
@@ -310,21 +310,21 @@ func (p *Presentation) drawTree(v *ClientView, item dialogItem, c *containerView
         box := row.text.Add(image.Pt(x, y))
         ink := -1
 
-        if row.flags&craSelected != 0 {
+        if row.flags & craSelected != 0 {
             ink = -2
 
-            v.fillControl(box.Min.X-1, box.Min.Y, box.Dx()+2, box.Dy(), 0x000080)
+            v.fillControl(box.Min.X - 1, box.Min.Y, box.Dx() + 2, box.Dy(), 0x000080)
         }
 
-        if row.flags&craCursored != 0 {
-            for i := 0; i < box.Dx()+4; i += 2 {
-                v.fillControl(box.Min.X-2+i, box.Min.Y-1, 1, 1, 0)
-                v.fillControl(box.Min.X-2+i, box.Max.Y, 1, 1, 0)
+        if row.flags & craCursored != 0 {
+            for i := 0; i < box.Dx() + 4; i += 2 {
+                v.fillControl(box.Min.X - 2 + i, box.Min.Y - 1, 1, 1, 0)
+                v.fillControl(box.Min.X - 2 + i, box.Max.Y, 1, 1, 0)
             }
 
             for i := 1; i < box.Dy(); i += 2 {
-                v.fillControl(box.Min.X-2, box.Min.Y+i, 1, 1, 0)
-                v.fillControl(box.Max.X+1, box.Min.Y+i, 1, 1, 0)
+                v.fillControl(box.Min.X - 2, box.Min.Y + i, 1, 1, 0)
+                v.fillControl(box.Max.X + 1, box.Min.Y + i, 1, 1, 0)
             }
         }
 

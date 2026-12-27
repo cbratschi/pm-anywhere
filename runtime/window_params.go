@@ -69,14 +69,14 @@ func (m *Machine) loadMessage(p params) int {
     image := m.Image
 
     if p[1] > 1 {
-        if p[1]-2 >= len(image.libraries) {
+        if p[1] - 2 >= len(image.libraries) {
             return 0
         }
 
-        image = image.libraries[p[1]-2].image
+        image = image.libraries[p[1] - 2].image
     }
 
-    data := image.Resource(rtMessage, p[2]/16+1)
+    data := image.Resource(rtMessage, p[2] / 16 + 1)
 
     if len(data) < 2 {
         return 0
@@ -84,20 +84,20 @@ func (m *Machine) loadMessage(p params) int {
 
     data = data[2:]
 
-    for index := 0; index <= p[2]%16; index++ {
-        if len(data) == 0 || int(data[0])+1 > len(data) {
+    for index := 0; index <= p[2] % 16; index++ {
+        if len(data) == 0 || int(data[0]) + 1 > len(data) {
             return 0
         }
 
         size := int(data[0])
 
-        if index == p[2]%16 {
-            text := bytes.TrimRight(data[1:1+size], "\x00")
+        if index == p[2] % 16 {
+            text := bytes.TrimRight(data[1:1 + size], "\x00")
 
             return m.putText(p[4], decode(text), p[3])
         }
 
-        data = data[1+size:]
+        data = data[1 + size:]
     }
 
     return 0
@@ -116,14 +116,14 @@ func (p *Presentation) systemColor(index int) int {
 // setSystemColors validates the entire indexed or consecutive RGB table
 // before announcing a change to the guest's top-level windows.
 func (m *Machine) setSystemColors(p params) int {
-    if p[0] != 1 || p[1]&^5 != 0 || p[4] > 82 || p[4] != 0 && p[5] == 0 ||
-        p[2] == 1 && p[4]%2 != 0 || p[2] != 1 && p[2] != 2 && p[4] != 0 {
+    if p[0] != 1 || p[1] &^ 5 != 0 || p[4] > 82 || p[4] != 0 && p[5] == 0 ||
+        p[2] == 1 && p[4] % 2 != 0 || p[2] != 1 && p[2] != 2 && p[4] != 0 {
         return 0
     }
 
     colors := make(map[int]int)
 
-    if p[1]&1 == 0 {
+    if p[1] & 1 == 0 {
         maps.Copy(colors, m.windows.colors)
     }
 
@@ -131,7 +131,8 @@ func (m *Machine) setSystemColors(p params) int {
 
     for i := 0; i < p[4]; i++ {
         if p[2] == 1 {
-            index = int(int32(m.word(p[5] + 4*i)))
+            index = int(int32(m.word(p[5] + 4 * i)))
+
             i++
         }
 
@@ -139,7 +140,8 @@ func (m *Machine) setSystemColors(p params) int {
             return 0
         }
 
-        colors[index] = m.word(p[5]+4*i) & rgbMask
+        colors[index] = m.word(p[5] + 4 * i) & rgbMask
+
         index++
     }
 
@@ -207,7 +209,7 @@ func (m *Machine) presentationParameter(api string, p params) int {
 // queryParameter tries both requested IDs at each ancestor. QPF_NOINHERIT
 // restricts the search to one window. Color indices can be returned as RGB.
 func (m *Machine) queryParameter(p params) int {
-    for hwnd, depth := p[0], 0; hwnd != 0 && depth < 64; hwnd, depth = m.parents[hwnd], depth+1 {
+    for hwnd, depth := p[0], 0; hwnd != 0 && depth < 64; hwnd, depth = m.parents[hwnd], depth + 1 {
         for i, id := range p[1:3] {
             data := m.windows.parameters[pair{hwnd, id}]
 
@@ -223,7 +225,7 @@ func (m *Machine) queryParameter(p params) int {
                 return len(data)
             }
 
-            if len(data) == 4 && p[6]&(2<<i) != 0 {
+            if len(data) == 4 && p[6] & (2 << i) != 0 {
                 rgb := m.systemColor(int(int32(le.Uint32(data))))
                 data = make([]byte, 4)
 
@@ -237,7 +239,7 @@ func (m *Machine) queryParameter(p params) int {
             return count
         }
 
-        if p[6]&1 != 0 {
+        if p[6] & 1 != 0 {
             break
         }
     }

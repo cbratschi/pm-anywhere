@@ -30,7 +30,6 @@ type ChildProgram struct {
 // setup work. Its separate execution budget cannot extend the job limit.
 func (m *Machine) prepareChild(tool *ChildProgram) error {
     started := time.Now()
-
     defer func() {
         m.deadline = m.deadline.Add(time.Since(started))
 
@@ -95,7 +94,6 @@ func (m *Machine) execGuest(p params) int {
     }
 
     child, err := NewWithLibraries(tool.Name, tool.Image, args, tool.Libraries)
-
     if err != nil {
         return rcBadEXEFormat
     }
@@ -254,7 +252,7 @@ func (m *Machine) waitTool(p params) int {
     target := p[4]
 
     if target != 0 &&
-        (target < 2 || target >= 2+len(m.toolsRunning) || m.toolsRunning[target-2] == nil) {
+        (target < 2 || target >= 2 + len(m.toolsRunning) || m.toolsRunning[target - 2] == nil) {
         return rcNoChildren
     }
 
@@ -319,7 +317,7 @@ func (m *Machine) waitTool(p params) int {
 // giveShared copies the completed child's OBJ_GIVEABLE segment at its
 // original address. Only the suspended parent can receive this mapping.
 func (m *Machine) giveShared(p params) int {
-    if m.parent == nil || p[1] != 1 || p[2]&^3 != 0 || p[2] == 0 {
+    if m.parent == nil || p[1] != 1 || p[2] &^ 3 != 0 || p[2] == 0 {
         return rcInvalidParameter
     }
 
@@ -331,7 +329,7 @@ func (m *Machine) giveShared(p params) int {
     parent := m.parent
 
     for addr, n := range parent.alloc {
-        if addr < p[0]+size && addr+n > p[0] {
+        if addr < p[0] + size && addr + n > p[0] {
             return rcNotEnoughMemory
         }
     }

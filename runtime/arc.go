@@ -25,17 +25,17 @@ func ellipsePoints(axes affine, radius, start, sweep float64) ([]pair, bool) {
         return nil, false
     }
 
-    if math.Abs(sweep) > 2*math.Pi {
-        sweep = math.Copysign(2*math.Pi, sweep) + math.Mod(sweep, 2*math.Pi)
+    if math.Abs(sweep) > 2 * math.Pi {
+        sweep = math.Copysign(2 * math.Pi, sweep) + math.Mod(sweep, 2 * math.Pi)
     }
 
-    steps := min(8192, max(1, int(math.Ceil(math.Abs(sweep)*math.Sqrt(2*extent)))))
-    points := make([]pair, 0, steps+1)
+    steps := min(8192, max(1, int(math.Ceil(math.Abs(sweep) * math.Sqrt(2 * extent)))))
+    points := make([]pair, 0, steps + 1)
 
     for i := 0; i <= steps; i++ {
-        sin, cos := math.Sincos(start + sweep*float64(i)/float64(steps))
-        x := math.Round(axes.dx + radius*(axes.xx*cos+axes.yx*sin))
-        y := math.Round(axes.dy + radius*(axes.xy*cos+axes.yy*sin))
+        sin, cos := math.Sincos(start + sweep * float64(i) / float64(steps))
+        x := math.Round(axes.dx + radius * (axes.xx * cos + axes.yx * sin))
+        y := math.Round(axes.dy + radius * (axes.xy * cos + axes.yy * sin))
 
         if x < math.MinInt32 || x > math.MaxInt32 || y < math.MinInt32 || y > math.MaxInt32 {
             return nil, false
@@ -43,7 +43,7 @@ func ellipsePoints(axes affine, radius, start, sweep float64) ([]pair, bool) {
 
         pt := pair{int(x), int(y)}
 
-        if len(points) == 0 || points[len(points)-1] != pt {
+        if len(points) == 0 || points[len(points) - 1] != pt {
             points = append(points, pt)
         }
     }
@@ -60,22 +60,22 @@ func threePointArc(axes affine, a, b, c pair) ([]pair, bool) {
         return nil, false
     }
 
-    bx, by := float64(b[0]-a[0]), float64(b[1]-a[1])
-    cx, cy := float64(c[0]-a[0]), float64(c[1]-a[1])
-    x1, y1 := bx*inverse.xx+by*inverse.yx, bx*inverse.xy+by*inverse.yy
-    x2, y2 := cx*inverse.xx+cy*inverse.yx, cx*inverse.xy+cy*inverse.yy
-    det := 2 * (x1*y2 - y1*x2)
+    bx, by := float64(b[0] - a[0]), float64(b[1] - a[1])
+    cx, cy := float64(c[0] - a[0]), float64(c[1] - a[1])
+    x1, y1 := bx * inverse.xx + by * inverse.yx, bx * inverse.xy + by * inverse.yy
+    x2, y2 := cx * inverse.xx + cy * inverse.yx, cx * inverse.xy + cy * inverse.yy
+    det := 2 * (x1 * y2 - y1 * x2)
 
     if det == 0 {
         return []pair{a, b, c}, true
     }
 
-    d1, d2 := x1*x1+y1*y1, x2*x2+y2*y2
-    x, y := (y2*d1-y1*d2)/det, (x1*d2-x2*d1)/det
-    axes.dx = float64(a[0]) + x*axes.xx + y*axes.yx
-    axes.dy = float64(a[1]) + x*axes.xy + y*axes.yy
+    d1, d2 := x1 * x1 + y1 * y1, x2 * x2 + y2 * y2
+    x, y := (y2 * d1 - y1 * d2) / det, (x1 * d2 - x2 * d1) / det
+    axes.dx = float64(a[0]) + x * axes.xx + y * axes.yx
+    axes.dy = float64(a[1]) + x * axes.xy + y * axes.yy
     start := math.Atan2(-y, -x)
-    sweep := math.Atan2(y2-y, x2-x) - start
+    sweep := math.Atan2(y2 - y, x2 - x) - start
 
     if det > 0 && sweep < 0 {
         sweep += 2 * math.Pi
@@ -103,7 +103,7 @@ func (m *Machine) arcAPI(api string, p params) int {
                 return 0
             }
 
-            first, last := m.gpiPoint(p[1]), m.gpiPoint(p[1]+8)
+            first, last := m.gpiPoint(p[1]), m.gpiPoint(p[1] + 8)
             params := [4]int{first[0], first[1], last[0], last[1]}
 
             if params == ([4]int{}) {
@@ -119,7 +119,7 @@ func (m *Machine) arcAPI(api string, p params) int {
                 return 0
             }
 
-            middle, end := m.gpiPoint(p[1]), m.gpiPoint(p[1]+8)
+            middle, end := m.gpiPoint(p[1]), m.gpiPoint(p[1] + 8)
             points, ok = threePointArc(s.arcAxes(), current, middle, end)
 
         case "GpiPartialArc":
@@ -130,7 +130,7 @@ func (m *Machine) arcAPI(api string, p params) int {
             axes := s.arcAxes()
             center := m.gpiPoint(p[1])
             axes.dx, axes.dy = float64(center[0]), float64(center[1])
-            start, sweep := fixedValue(p[3])*math.Pi/180, fixedValue(p[4])*math.Pi/180
+            start, sweep := fixedValue(p[3]) * math.Pi / 180, fixedValue(p[4]) * math.Pi / 180
             points, ok = ellipsePoints(axes, fixedValue(p[2]), start, sweep)
 
             if ok && current != points[0] {
@@ -140,7 +140,7 @@ func (m *Machine) arcAPI(api string, p params) int {
         case "GpiFullArc":
             axes := s.arcAxes()
             axes.dx, axes.dy = float64(current[0]), float64(current[1])
-            points, ok = ellipsePoints(axes, fixedValue(p[2]), 0, 2*math.Pi)
+            points, ok = ellipsePoints(axes, fixedValue(p[2]), 0, 2 * math.Pi)
             mode = p[1]
     }
 
@@ -149,7 +149,7 @@ func (m *Machine) arcAPI(api string, p params) int {
     }
 
     if api != "GpiFullArc" {
-        m.positions[h] = points[len(points)-1]
+        m.positions[h] = points[len(points) - 1]
     }
 
     if s.path.open {

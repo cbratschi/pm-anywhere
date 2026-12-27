@@ -272,7 +272,7 @@ func (m *Machine) pmAPI(api string, p params) int {
 
         case "WinQueryPointerInfo":
             if m.services.fileIcons[p[0]] != nil {
-                m.words(p[1], 1, 0, 0, p[0]+maskPlaneOffset, p[0]+colorPlaneOffset, 0, 0)
+                m.words(p[1], 1, 0, 0, p[0] + maskPlaneOffset, p[0] + colorPlaneOffset, 0, 0)
 
                 return 1
             }
@@ -283,7 +283,7 @@ func (m *Machine) pmAPI(api string, p params) int {
                 return 1
             }
 
-            raw := m.Image.Resource(rtPointer, p[0]-resourcePointerBase)
+            raw := m.Image.Resource(rtPointer, p[0] - resourcePointerBase)
 
             if len(raw) < 26 {
                 return 0
@@ -295,8 +295,8 @@ func (m *Machine) pmAPI(api string, p params) int {
                 1,
                 int(le.Uint16(raw[6:])),
                 int(le.Uint16(raw[8:])),
-                p[0]+maskPlaneOffset,
-                p[0]+colorPlaneOffset,
+                p[0] + maskPlaneOffset,
+                p[0] + colorPlaneOffset,
                 0,
                 0,
             )
@@ -336,7 +336,7 @@ func (m *Machine) pmAPI(api string, p params) int {
         case "WinQueryMsgPos":
             origin := m.origins[m.frameHWND]
 
-            m.words(p[1], m.pointer[0]+origin[0], m.pointer[1]+origin[1])
+            m.words(p[1], m.pointer[0] + origin[0], m.pointer[1] + origin[1])
 
         case "WinSetRectEmpty":
             m.words(p[1], 0, 0, 0, 0)
@@ -349,7 +349,7 @@ func (m *Machine) pmAPI(api string, p params) int {
 
         case "WinGetKeyState":
             if p[1] >= vkShift && p[1] <= vkAlt &&
-                m.dragModifiers&(kcShift<<(p[1]-vkShift)) != 0 {
+                m.dragModifiers & (kcShift << (p[1] - vkShift)) != 0 {
                 return keyPressed
             }
 
@@ -363,7 +363,7 @@ func (m *Machine) pmAPI(api string, p params) int {
 
         case "WinFillRect":
             if p[1] != 0 {
-                coord := func(n int) int { return int(int32(m.word(p[1] + 4*n))) }
+                coord := func(n int) int { return int(int32(m.word(p[1] + 4 * n))) }
                 rect := image.Rect(coord(0), coord(1), coord(2), coord(3))
 
                 // Preserve previous strokes for a complex clipped background.
@@ -403,6 +403,7 @@ func (m *Machine) pmAPI(api string, p params) int {
             if m.parents[p[1]] == 1 && p[1] != m.frameHWND ||
                 p[1] != 0 && p[1] == m.hotWindow && m.procs[p[1]] != 0 {
                 m.timerSerial++
+
                 m.popupTimers[p[1]] = popupTimer{id, max(1, p[3]), m.timerSerial}
             }
 
@@ -437,12 +438,12 @@ func (m *Machine) pmAPI(api string, p params) int {
             return m.mapPoints(p)
 
         case "WinPtInRect":
-            x, y := int32(m.word(p[2])), int32(m.word(p[2]+4))
+            x, y := int32(m.word(p[2])), int32(m.word(p[2] + 4))
 
             if x < int32(m.word(p[1])) ||
-                y < int32(m.word(p[1]+4)) ||
-                x >= int32(m.word(p[1]+8)) ||
-                y >= int32(m.word(p[1]+12)) {
+                y < int32(m.word(p[1] + 4)) ||
+                x >= int32(m.word(p[1] + 8)) ||
+                y >= int32(m.word(p[1] + 12)) {
                 return 0
             }
 
@@ -652,7 +653,7 @@ func (m *Machine) pmAPI(api string, p params) int {
             if old == 0 {
                 for index, name := range m.Image.Imports {
                     if name == "PMWIN.911" {
-                        return traps + 2*(index+1)
+                        return traps + 2 * (index + 1)
                     }
                 }
             }
@@ -665,7 +666,7 @@ func (m *Machine) pmAPI(api string, p params) int {
             }
 
             key := pair{p[0], p[1]}
-            m.values[key] = m.values[key]&^p[3] | p[2]&p[3]
+            m.values[key] = m.values[key] &^ p[3] | p[2] & p[3]
 
         case "WinSetWindowULong", "WinSetWindowUShort":
             m.values[pair{p[0], p[1]}] = p[2]
@@ -871,7 +872,7 @@ func (m *Machine) pmAPI(api string, p params) int {
         case "WinUpdateWindow":
             for i, msg := range m.queue {
                 if msg[0] == p[0] && msg[1] == paint {
-                    m.queue = append(m.queue[:i], m.queue[i+1:]...)
+                    m.queue = append(m.queue[:i], m.queue[i + 1:]...)
 
                     m.send(p[0], paint, 0, 0)
 
@@ -880,8 +881,8 @@ func (m *Machine) pmAPI(api string, p params) int {
             }
 
         case "WinInvalidateRect":
-            if p[1] != 0 && (int32(m.word(p[1]+8)) <= int32(m.word(p[1])) ||
-                int32(m.word(p[1]+12)) <= int32(m.word(p[1]+4))) {
+            if p[1] != 0 && (int32(m.word(p[1] + 8)) <= int32(m.word(p[1])) ||
+                int32(m.word(p[1] + 12)) <= int32(m.word(p[1] + 4))) {
                 return 1
             }
 
@@ -912,13 +913,13 @@ func (m *Machine) pmAPI(api string, p params) int {
 
         case "WinFileDlg":
             // FILEDLG.lReturn is at offset 12 and szFullFile begins at offset 52.
-            path := m.pick(m.word(p[2]+4)&0x200 != 0) // FDS_SAVEAS_DIALOG
+            path := m.pick(m.word(p[2] + 4) & 0x200 != 0) // FDS_SAVEAS_DIALOG
 
             if path != "" {
-                m.words(p[2]+12, 1)
-                m.putText(p[2]+52, path, 260)
+                m.words(p[2] + 12, 1)
+                m.putText(p[2] + 52, path, 260)
             } else {
-                m.words(p[2]+12, 2)
+                m.words(p[2] + 12, 2)
             }
 
         case "WinLoadString":
@@ -935,7 +936,7 @@ func (m *Machine) pmAPI(api string, p params) int {
             }
 
             if p[1] == wmHelp {
-                return m.contextHelp(p[0], p[2]&wordMask)
+                return m.contextHelp(p[0], p[2] & wordMask)
             }
 
             if m.systemClasses[p[0]] == wcMLE &&
@@ -1014,7 +1015,7 @@ func (m *Machine) pmAPI(api string, p params) int {
                     return m.send(p[0], command, 2, 1)
                 }
 
-                if p[1] == command && (p[2] == 1 || p[2] == 2 || p[3]&wordMask == 1) {
+                if p[1] == command && (p[2] == 1 || p[2] == 2 || p[3] & wordMask == 1) {
                     m.modal.done = true
                     m.modal.result = p[2]
 
@@ -1027,7 +1028,7 @@ func (m *Machine) pmAPI(api string, p params) int {
             }
 
             if m.modal != nil && m.modal.frame == p[0] &&
-                p[1] == wmSysCommand && p[2]&wordMask == scClose {
+                p[1] == wmSysCommand && p[2] & wordMask == scClose {
                 m.post(event{p[0], closeMsg})
 
                 return 1
@@ -1047,7 +1048,7 @@ func (m *Machine) pmAPI(api string, p params) int {
             return 0
 
         case "WinIsWindowVisible":
-            for h, i := p[0], 0; h != 0 && i < 64; h, i = m.parents[h], i+1 {
+            for h, i := p[0], 0; h != 0 && i < 64; h, i = m.parents[h], i + 1 {
                 if m.destroying[h] || h == 2 {
                     return 0
                 }
@@ -1056,7 +1057,7 @@ func (m *Machine) pmAPI(api string, p params) int {
                     return 1
                 }
 
-                if style, ok := m.values[pair{h, qwlStyle}]; ok && style&wsVisible == 0 {
+                if style, ok := m.values[pair{h, qwlStyle}]; ok && style & wsVisible == 0 {
                     return 0
                 }
             }
@@ -1099,7 +1100,7 @@ func (m *Machine) createAccelerators(p params) int {
         return 0
     }
 
-    return m.newAccel(m.read(p[1], 4+6*n))
+    return m.newAccel(m.read(p[1], 4 + 6 * n))
 }
 
 // destroyAccelerators releases a table and its frame bindings.
@@ -1170,14 +1171,14 @@ func (m *Machine) beginEnumeration(p params) int {
 // mapPoints converts an array of points between two PM windows.
 func (m *Machine) mapPoints(p params) int {
     a, b := m.origin(p[0]), m.origin(p[1])
-    dx, dy := a[0]-b[0], a[1]-b[1]
+    dx, dy := a[0] - b[0], a[1] - b[1]
 
     check(p[3] <= 4096, "oversized point array")
 
     for i := range p[3] {
-        at := p[2] + i*8
+        at := p[2] + i * 8
 
-        m.words(at, m.word(at)+dx, m.word(at+4)+dy)
+        m.words(at, m.word(at) + dx, m.word(at + 4) + dy)
     }
 
     return 1
@@ -1189,7 +1190,7 @@ func (m *Machine) createCaret(p params) int {
         m.hasCaret = true
     }
 
-    if p[5]&0x8000 == 0 {
+    if p[5] & 0x8000 == 0 {
         m.caret = cursor{window: p[0], width: p[3], height: p[4], style: p[5]}
     }
 
@@ -1227,7 +1228,7 @@ func (m *Machine) pushFrame() {
 // writeInitialPosition fills the guest SWP for a task or maximized frame at
 // the screen origin. PM stores height before width in this structure.
 func (m *Machine) writeInitialPosition(address, handle, width, height int) {
-    m.words(address, swpMove|swpSize, height, width, 0, 0, hwndTop, handle, 0, 0)
+    m.words(address, swpMove | swpSize, height, width, 0, 0, hwndTop, handle, 0, 0)
 }
 
 // standardWindow binds the registered client procedure, loads its menu and
@@ -1271,7 +1272,7 @@ func (m *Machine) standardWindow(p params) int {
     }
 
     //FCF_VERTSCROLL installs the standard vertical frame control
-    if p[2] != 0 && m.frameFlags&fcfVertScroll != 0 {
+    if p[2] != 0 && m.frameFlags & fcfVertScroll != 0 {
         handle := m.next()
         m.children[pair{m.frameHWND, fidVertScroll}] = handle
         m.systemClasses[handle] = wcScrollbar
@@ -1280,7 +1281,7 @@ func (m *Machine) standardWindow(p params) int {
         m.scrollbars[handle] = scrollbar{}
     }
 
-    if p[2] != 0 && m.frameFlags&fcfAccelTable != 0 {
+    if p[2] != 0 && m.frameFlags & fcfAccelTable != 0 {
         m.accels[m.frameHWND] = m.resourceAccelerator(resourceID, true)
     }
 
@@ -1337,8 +1338,8 @@ func (m *Machine) childWindow(p params) int {
         !m.manualFrame && m.procs[m.clientHWND] == 0 {
         m.attachFrame(handle, p[11])
     } else if m.manualFrame && classID == wcFrame &&
-        p[11] != 0 && m.word(p[11])&wordMask >= frameDataSize {
-        m.createFrameControls(handle, m.word(p[11]+2))
+        p[11] != 0 && m.word(p[11]) & wordMask >= frameDataSize {
+        m.createFrameControls(handle, m.word(p[11] + 2))
     }
 
     if m.manualFrame {
@@ -1415,11 +1416,11 @@ func (m *Machine) childWindow(p params) int {
             },
         }
 
-        if classID == wcValueSet && p[11] != 0 && m.word(p[11])&wordMask >= valueSetDataSize {
+        if classID == wcValueSet && p[11] != 0 && m.word(p[11]) & wordMask >= valueSetDataSize {
             m.controls[handle].initCells(m.word(p[11] + 4))
         }
 
-        m.Disabled[handle] = p[3]&wsDisabled != 0
+        m.Disabled[handle] = p[3] & wsDisabled != 0
 
         return handle
     }
@@ -1452,7 +1453,7 @@ func (m *Machine) childWindow(p params) int {
             }
 
             if len(m.Buttons) > 0 && left == 0 {
-                left = m.Buttons[len(m.Buttons)-1].X + max(width, 24)
+                left = m.Buttons[len(m.Buttons) - 1].X + max(width, 24)
             }
 
             // PM coordinates are signed. Keep unreasonable guest geometry out of
@@ -1471,7 +1472,7 @@ func (m *Machine) childWindow(p params) int {
             }
 
             m.Buttons = append(m.Buttons, Button{
-                OwnerDraw: p[3]&buttonKindMask == bsUserButton,
+                OwnerDraw: p[3] & buttonKindMask == bsUserButton,
                 Handle:    handle,
                 Resource:  rid,
                 Label:     label,
@@ -1569,7 +1570,7 @@ func (m *Machine) nextMessage(api string, p params) int {
 
     msg := m.frontEvent()
 
-    if api == "WinGetMsg" || flags&pmRemove != 0 {
+    if api == "WinGetMsg" || flags & pmRemove != 0 {
         m.queue = m.queue[1:]
     }
 
@@ -1686,7 +1687,7 @@ func (m *Machine) destroyWindow(hwnd int) {
 
     for i, b := range m.Buttons {
         if b.Handle == hwnd {
-            m.Buttons = append(m.Buttons[:i], m.Buttons[i+1:]...)
+            m.Buttons = append(m.Buttons[:i], m.Buttons[i + 1:]...)
 
             break
         }
@@ -1741,7 +1742,7 @@ func (m *Machine) destroyWindow(hwnd int) {
 // loadString selects one of sixteen length-prefixed strings after the code page
 // field in an RT_STRING resource. The return value excludes the trailing NUL.
 func (m *Machine) loadString(id, capacity, destination int) int {
-    raw := m.Image.Resource(rtString, id/16+1)
+    raw := m.Image.Resource(rtString, id / 16 + 1)
 
     if raw == nil {
         return 0
@@ -1783,12 +1784,12 @@ func (p *Presentation) newAccel(b []byte) int {
 
     n := int(le.Uint16(b))
 
-    if n > 4096 || len(b) < 4+6*n {
+    if n > 4096 || len(b) < 4 + 6 * n {
         return 0
     }
 
     h := p.next()
-    p.tables[h] = bytes.Clone(b[:4+6*n])
+    p.tables[h] = bytes.Clone(b[:4 + 6 * n])
 
     return h
 }

@@ -57,12 +57,12 @@ func (m *Machine) attachFrame(handle, data int) {
         m.deadline = m.jobEnd
     }
 
-    if data == 0 || m.word(data)&wordMask < 10 {
+    if data == 0 || m.word(data) & wordMask < 10 {
         return
     }
 
     flags := m.word(data + 2)
-    m.ResourceID = int(le.Uint16(m.read(data+8, 2)))
+    m.ResourceID = int(le.Uint16(m.read(data + 8, 2)))
 
     m.createFrameControls(handle, flags)
 }
@@ -77,7 +77,7 @@ func (m *Machine) createFrameControls(handle, flags int) {
         {fcfVertScroll, fidVertScroll, wcScrollbar},
         {fcfHorzScroll, fidHorzScroll, wcScrollbar},
     } {
-        if flags&part.bits == 0 {
+        if flags & part.bits == 0 {
             continue
         }
 
@@ -129,10 +129,10 @@ func (m *Machine) positionWindows(p params) int {
         return 0
     }
 
-    records := m.read(p[1], 36*p[2])
+    records := m.read(p[1], 36 * p[2])
 
     for len(records) > 0 {
-        word := func(i int) int { return int(le.Uint32(records[i*4:])) }
+        word := func(i int) int { return int(le.Uint32(records[i * 4:])) }
         request := params{word(6), word(5), word(4), word(3), word(2), word(1), word(0)}
 
         m.setWindowPosition(request)

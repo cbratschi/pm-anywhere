@@ -86,9 +86,9 @@ func fillHalftone(
     }
 
     //only the first two rows need to be built pixel by pixel
-    for y := rect.Min.Y; y < min(rect.Min.Y+2, rect.Max.Y); y++ {
+    for y := rect.Min.Y; y < min(rect.Min.Y + 2, rect.Max.Y); y++ {
         for x := rect.Min.X; x < rect.Max.X; x++ {
-            if (x-rect.Min.X)&1 == phase {
+            if (x - rect.Min.X) & 1 == phase {
                 dst.SetRGBA(x, y, ink)
             } else {
                 dst.SetRGBA(x, y, paper)
@@ -102,9 +102,9 @@ func fillHalftone(
 
     for y := rect.Min.Y + 2; y < rect.Max.Y; y++ {
         start := dst.PixOffset(rect.Min.X, y)
-        source := start - 2*dst.Stride
+        source := start - 2 * dst.Stride
 
-        copy(dst.Pix[start:start+width], dst.Pix[source:source+width])
+        copy(dst.Pix[start:start + width], dst.Pix[source:source + width])
     }
 }
 
@@ -160,7 +160,7 @@ func (m *Machine) rasterOp(api string, p params) bool {
     ink := rasterColor(rgb)
     height := dst.Rect.Dy()
     point := func(addr int) image.Point {
-        return image.Pt(int(int32(m.word(addr))), int(int32(m.word(addr+4))))
+        return image.Pt(int(int32(m.word(addr))), int(int32(m.word(addr + 4))))
     }
 
     switch api {
@@ -179,9 +179,9 @@ func (m *Machine) rasterOp(api string, p params) bool {
                 return false
             }
 
-            a, b, c := point(p[3]), point(p[3]+8), point(p[3]+16)
-            rect := image.Rect(a.X, height-b.Y, b.X, height-a.Y)
-            start := image.Pt(c.X, src.Bounds().Dy()-c.Y-rect.Dy())
+            a, b, c := point(p[3]), point(p[3] + 8), point(p[3] + 16)
+            rect := image.Rect(a.X, height - b.Y, b.X, height - a.Y)
+            start := image.Pt(c.X, src.Bounds().Dy() - c.Y - rect.Dy())
 
             draw.Draw(dst, rect, src, start, draw.Src)
 
@@ -190,7 +190,7 @@ func (m *Machine) rasterOp(api string, p params) bool {
                 return false
             }
 
-            if s := m.spaces[h]; s != nil && s.attrs[areaPrimitive-1].fields[4][0] != 0 {
+            if s := m.spaces[h]; s != nil && s.attrs[areaPrimitive - 1].fields[4][0] != 0 {
                 return false
             }
 
@@ -198,9 +198,9 @@ func (m *Machine) rasterOp(api string, p params) bool {
             m.positions[h] = pair{b.X, b.Y}
             rect := image.Rect(
                 min(a[0], b.X),
-                height-1-max(a[1], b.Y),
-                max(a[0], b.X)+1,
-                height-min(a[1], b.Y),
+                height - 1 - max(a[1], b.Y),
+                max(a[0], b.X) + 1,
+                height - min(a[1], b.Y),
             ).Intersect(dst.Rect)
 
             pattern := m.values[pair{h, psPattern}]
@@ -219,8 +219,8 @@ func (m *Machine) rasterOp(api string, p params) bool {
             a, b := m.positions[h], point(p[1])
             m.positions[h] = pair{b.X, b.Y}
 
-            start := image.Pt(a[0], height-1-a[1])
-            end := image.Pt(b.X, height-1-b.Y)
+            start := image.Pt(a[0], height - 1 - a[1])
+            end := image.Pt(b.X, height - 1 - b.Y)
             overpaint := m.values[pair{h, psMix}] == mixOverpaint
 
             rasterLine(dst, start, end, ink, overpaint)
@@ -245,7 +245,7 @@ func (m *Machine) rasterOp(api string, p params) bool {
             left, _ := face.Overhang()
             text := decode(m.read(p[3], p[2]))
             strip := r.font.Draw(face, text, rgb, 96, dst.Rect.Dx())
-            start := image.Pt(at.X-left, height-at.Y-face.Metrics().Ascent)
+            start := image.Pt(at.X - left, height - at.Y - face.Metrics().Ascent)
             rect := strip.Rect.Add(start)
 
             if m.values[pair{h, psBackMix}] == mixOverpaint {
@@ -267,7 +267,7 @@ func (m *Machine) rasterOp(api string, p params) bool {
 // retains both ends. A half-pixel tie goes to the larger coordinate in either
 // direction so retracing a stroke cannot create a parallel second line.
 func rasterLine(dst *image.RGBA, a, b image.Point, ink color.RGBA, overpaint bool) {
-    dx, dy := b.X-a.X, b.Y-a.Y
+    dx, dy := b.X - a.X, b.Y - a.Y
     length := max(dx, -dx, dy, -dy)
 
     if length > maxSurfaceAxis {
@@ -275,7 +275,7 @@ func rasterLine(dst *image.RGBA, a, b image.Point, ink color.RGBA, overpaint boo
     }
 
     x, y := a.X, a.Y
-    xError, yError := length/2, length/2
+    xError, yError := length / 2, length / 2
 
     for range length {
         dst.SetRGBA(x, y, ink)
@@ -285,17 +285,21 @@ func rasterLine(dst *image.RGBA, a, b image.Point, ink color.RGBA, overpaint boo
 
         if xError >= length {
             x++
+
             xError -= length
         } else if xError < 0 {
             x--
+
             xError += length
         }
 
         if yError >= length {
             y++
+
             yError -= length
         } else if yError < 0 {
             y--
+
             yError += length
         }
     }

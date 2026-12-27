@@ -64,7 +64,7 @@ func (p *Presentation) IconID() int {
         return 0
     }
 
-    if pointer < resourcePointerBase || pointer > resourcePointerBase+wordMask {
+    if pointer < resourcePointerBase || pointer > resourcePointerBase + wordMask {
         return p.ResourceID
     }
 
@@ -100,7 +100,7 @@ func readIconPlane(file []byte, offset int) iconPlane {
     depth := int(le.Uint16(raw[56:]))
 
     if side < 1 || side > 256 ||
-        int(le.Uint16(raw[20:])) != 2*side ||
+        int(le.Uint16(raw[20:])) != 2 * side ||
         int(le.Uint16(raw[50:])) != side ||
         int(le.Uint16(raw[52:])) != side ||
         le.Uint16(raw[54:]) != 1 ||
@@ -110,13 +110,13 @@ func readIconPlane(file []byte, offset int) iconPlane {
 
     mask := int(le.Uint32(raw[10:]))
     pixels := int(le.Uint32(raw[42:]))
-    end := 58 + 3*(1<<depth)
+    end := 58 + 3 * (1 << depth)
     maskBytes := side * ((side + 31) / 32) * 4
-    colorBytes := side * ((side*depth + 31) / 32) * 4
+    colorBytes := side * ((side * depth + 31) / 32) * 4
 
     if len(raw) < end ||
-        mask < offset+end || mask > len(file)-2*maskBytes ||
-        pixels < offset+end || pixels > len(file)-colorBytes {
+        mask < offset + end || mask > len(file) - 2 * maskBytes ||
+        pixels < offset + end || pixels > len(file) - colorBytes {
         return iconPlane{}
     }
 
@@ -152,12 +152,12 @@ func (source *Image) colorIcon(id int, pointer bool) image.Image {
 func decodeIconFile(file []byte, pointer bool) image.Image {
     var best iconPlane
 
-    for offset := 0; offset <= len(file)-14; {
+    for offset := 0; offset <= len(file) - 14; {
         start, next := offset, 0
 
-        if string(file[offset:offset+2]) == "BA" {
+        if string(file[offset:offset + 2]) == "BA" {
             start += 14
-            next = int(le.Uint32(file[offset+6:]))
+            next = int(le.Uint32(file[offset + 6:]))
         }
 
         candidate := readIconPlane(file, start)
@@ -166,7 +166,7 @@ func decodeIconFile(file []byte, pointer bool) image.Image {
             best = candidate
         }
 
-        if next < offset+14 {
+        if next < offset + 14 {
             break
         }
 
@@ -185,19 +185,19 @@ func decodeIconFile(file []byte, pointer bool) image.Image {
 func (plane iconPlane) decode(file []byte) *image.RGBA {
     side, depth := plane.side, plane.depth
     maskStride := (side + 31) / 32 * 4
-    stride := (side*depth + 31) / 32 * 4
+    stride := (side * depth + 31) / 32 * 4
     im := image.NewRGBA(image.Rect(0, 0, side, side))
 
     for y := range side {
         for x := range side {
-            if file[plane.mask+y*maskStride+x/8]&(128>>(x%8)) != 0 {
+            if file[plane.mask + y * maskStride + x / 8] & (128 >> (x % 8)) != 0 {
                 continue
             }
 
-            index := file[plane.pixels+y*stride+x*depth/8]
+            index := file[plane.pixels + y * stride + x * depth / 8]
 
             if depth == 4 {
-                if x%2 == 0 {
+                if x % 2 == 0 {
                     index >>= 4
                 }
 
@@ -205,9 +205,9 @@ func (plane iconPlane) decode(file []byte) *image.RGBA {
             }
 
             offset := 3 * int(index)
-            bgr := plane.palette[offset : offset+3]
+            bgr := plane.palette[offset : offset + 3]
 
-            im.SetRGBA(x, side-1-y, color.RGBA{bgr[2], bgr[1], bgr[0], 255})
+            im.SetRGBA(x, side - 1 - y, color.RGBA{bgr[2], bgr[1], bgr[0], 255})
         }
     }
 
@@ -267,7 +267,7 @@ func indexedButton(raw []byte, width, height, palette, entrySize int) image.Imag
     stride := ((width + 7) / 8) * 4
 
     if width < 1 || height < 1 || width > 256 || height > 256 ||
-        start < palette+16*entrySize || start > len(raw)-height*stride {
+        start < palette + 16 * entrySize || start > len(raw) - height * stride {
         return nil
     }
 
@@ -275,15 +275,15 @@ func indexedButton(raw []byte, width, height, palette, entrySize int) image.Imag
 
     for y := range height {
         for x := range width {
-            pair := raw[start+y*stride+x/2]
+            pair := raw[start + y * stride + x / 2]
 
-            if x%2 == 0 {
+            if x % 2 == 0 {
                 pair >>= 4
             }
 
-            i := palette + int(pair&15)*entrySize
+            i := palette + int(pair & 15) * entrySize
 
-            out.SetRGBA(x, height-y-1, color.RGBA{raw[i+2], raw[i+1], raw[i], 255})
+            out.SetRGBA(x, height - y - 1, color.RGBA{raw[i + 2], raw[i + 1], raw[i], 255})
         }
     }
 
@@ -321,7 +321,6 @@ func resourceBitmap(raw []byte) image.Image {
     }
 
     img, err := bmp.Decode(bytes.NewReader(raw))
-
     if err != nil {
         return nil
     }

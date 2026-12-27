@@ -18,18 +18,18 @@ var identityTransform = affine{xx: 1, yy: 1}
 // then composes two transforms in application order.
 func (a affine) then(b affine) affine {
     return affine{
-        xx: a.xx*b.xx + a.xy*b.yx,
-        xy: a.xx*b.xy + a.xy*b.yy,
-        yx: a.yx*b.xx + a.yy*b.yx,
-        yy: a.yx*b.xy + a.yy*b.yy,
-        dx: a.dx*b.xx + a.dy*b.yx + b.dx,
-        dy: a.dx*b.xy + a.dy*b.yy + b.dy,
+        xx: a.xx * b.xx + a.xy * b.yx,
+        xy: a.xx * b.xy + a.xy * b.yy,
+        yx: a.yx * b.xx + a.yy * b.yx,
+        yy: a.yx * b.xy + a.yy * b.yy,
+        dx: a.dx * b.xx + a.dy * b.yx + b.dx,
+        dy: a.dx * b.xy + a.dy * b.yy + b.dy,
     }
 }
 
 // inverse returns the inverse transform or false for a collapsed axis.
 func (a affine) inverse() (affine, bool) {
-    det := a.xx*a.yy - a.xy*a.yx
+    det := a.xx * a.yy - a.xy * a.yx
 
     if det == 0 {
         return affine{}, false
@@ -40,16 +40,16 @@ func (a affine) inverse() (affine, bool) {
         xy: -a.xy / det,
         yx: -a.yx / det,
         yy: a.xx / det,
-        dx: (a.dy*a.yx - a.dx*a.yy) / det,
-        dy: (a.dx*a.xy - a.dy*a.xx) / det,
+        dx: (a.dy * a.yx - a.dx * a.yy) / det,
+        dy: (a.dx * a.xy - a.dy * a.xx) / det,
     }, true
 }
 
 // apply rounds once at the end of the conversion and rejects LONG overflow.
 func (a affine) apply(p pair) (pair, bool) {
     x, y := float64(p[0]), float64(p[1])
-    u := math.Round(x*a.xx + y*a.yx + a.dx)
-    v := math.Round(x*a.xy + y*a.yy + a.dy)
+    u := math.Round(x * a.xx + y * a.yx + a.dx)
+    v := math.Round(x * a.xy + y * a.yy + a.dy)
 
     if u < math.MinInt32 || u > math.MaxInt32 || v < math.MinInt32 || v > math.MaxInt32 {
         return pair{}, false
@@ -86,10 +86,10 @@ func (m *Machine) readMatrix(addr, count int) (affine, bool) {
     }
 
     v := [9]int{1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1}
-    data := m.read(addr, count*4)
+    data := m.read(addr, count * 4)
 
     for i := range count {
-        v[i] = int(int32(le.Uint32(data[i*4:])))
+        v[i] = int(int32(le.Uint32(data[i * 4:])))
     }
 
     if v[2] != 0 || v[5] != 0 || v[8] != 1 {
@@ -160,7 +160,7 @@ func (m *Machine) buildTransform(api string, p params) int {
                 return 0
             }
 
-            next.xx, next.yy = fixedValue(m.word(p[3])), fixedValue(m.word(p[3]+4))
+            next.xx, next.yy = fixedValue(m.word(p[3])), fixedValue(m.word(p[3] + 4))
 
         case "GpiRotate":
             sin, cos := math.Sincos(fixedValue(p[3]) * math.Pi / 180)
@@ -170,7 +170,7 @@ func (m *Machine) buildTransform(api string, p params) int {
     if api != "GpiTranslate" && p[4] != 0 {
         center := m.gpiPoint(p[4])
         x, y := float64(center[0]), float64(center[1])
-        next.dx, next.dy = x-x*next.xx-y*next.yx, y-x*next.xy-y*next.yy
+        next.dx, next.dy = x - x * next.xx - y * next.yx, y - x * next.xy - y * next.yy
     }
 
     result, ok := combineTransform(current, next, p[2])
@@ -293,10 +293,10 @@ func (m *Machine) convertPoints(p params) int {
         return 0
     }
 
-    data := m.read(p[4], p[3]*8)
+    data := m.read(p[4], p[3] * 8)
 
     for i := range p[3] {
-        point := data[i*8:]
+        point := data[i * 8:]
         v, valid := transform.apply(pointPair(point))
 
         if !valid {

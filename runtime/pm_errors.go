@@ -13,7 +13,7 @@ func (m *Machine) pmFailure(code int) int {
         m.pmErrors.pending = make(map[int]int)
     }
 
-    m.pmErrors.pending[m.workerID] = 2<<16 | code
+    m.pmErrors.pending[m.workerID] = 2 << 16 | code
 
     return 0
 }

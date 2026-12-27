@@ -51,23 +51,23 @@ func (m *Machine) masterAudio(p params) int {
         case p[0] != 0:
             return 5001
 
-        case p[1] != 25 || flags&masterVolume == 0:
+        case p[1] != 25 || flags & masterVolume == 0:
             return 5018
 
         case block == 0:
             return 5017
 
-        case flags&^0xf002 != 0:
+        case flags &^ 0xf002 != 0:
             return 5054
 
-        case flags&queryCurrent != 0 && flags&querySaved != 0:
+        case flags & queryCurrent != 0 && flags & querySaved != 0:
             return 5028
     }
 
-    if flags&(queryCurrent|querySaved) != 0 {
+    if flags & (queryCurrent | querySaved) != 0 {
         setting := m.services.volume
 
-        if flags&querySaved != 0 {
+        if flags & querySaved != 0 {
             setting = m.services.savedVolume
         }
 
@@ -75,7 +75,7 @@ func (m *Machine) masterAudio(p params) int {
             setting = 101
         }
 
-        m.words(block+4, setting-1)
+        m.words(block + 4, setting - 1)
 
         return 0
     }
@@ -88,7 +88,7 @@ func (m *Machine) masterAudio(p params) int {
 
     m.services.volume = value + 1
 
-    if flags&saveSetting != 0 {
+    if flags & saveSetting != 0 {
         m.services.savedVolume = value + 1
     }
 

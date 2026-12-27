@@ -75,7 +75,7 @@ func (m *Machine) bitmap(header, pixels, info int) int {
     target, ok := m.bitmapScanFormat(header)
 
     if !ok || target.height < 1 || target.height > maxSurfaceAxis ||
-        target.width*target.height > maxControlPixels ||
+        target.width * target.height > maxControlPixels ||
         !m.canStoreBitmap(target.width, target.height) {
         return 0
     }
@@ -86,7 +86,7 @@ func (m *Machine) bitmap(header, pixels, info int) int {
         source, ok = m.bitmapScanFormat(info)
 
         if !ok || source.width != target.width || source.height != target.height ||
-            source.stride*source.height > maxFile {
+            source.stride * source.height > maxFile {
             return 0
         }
     }
@@ -203,7 +203,6 @@ func (m *Machine) storeImage(raw []byte) int {
         width, height = int(le.Uint16(raw[18:])), int(le.Uint16(raw[20:]))
     } else {
         cfg, err := bmp.DecodeConfig(bytes.NewReader(raw))
-
         if err != nil {
             return 0
         }
@@ -220,7 +219,7 @@ func (m *Machine) storeImage(raw []byte) int {
     if compressed {
         offset := int(le.Uint32(raw[10:]))
 
-        if offset < 38 || offset > len(raw) || le.Uint32(raw[14:]) > uint32(offset-14) {
+        if offset < 38 || offset > len(raw) || le.Uint32(raw[14:]) > uint32(offset - 14) {
             return 0
         }
 
@@ -294,7 +293,7 @@ func (m *Machine) drawTreeBitmap(p params) int {
 
     var dest image.Rectangle
 
-    if p[6]&stretch != 0 {
+    if p[6] & stretch != 0 {
         dest = m.gpiRect(p[3])
 
         if dest.Empty() || dest.Dx() > maxSurfaceAxis || dest.Dy() > maxSurfaceAxis {
@@ -307,7 +306,7 @@ func (m *Machine) drawTreeBitmap(p params) int {
 
     ink, paper := int(int32(p[4])), int(int32(p[5]))
 
-    if p[6]&invert != 0 {
+    if p[6] & invert != 0 {
         ink, paper = paper, ink
     }
 
@@ -336,10 +335,10 @@ func (m *Machine) paintTreeStroke(h int, source, dest, stroke image.Rectangle, i
 
     part = part.Sub(source.Min)
     bounds := image.Rect(
-        part.Min.X*dest.Dx()/source.Dx(),
-        part.Min.Y*dest.Dy()/source.Dy(),
-        part.Max.X*dest.Dx()/source.Dx(),
-        part.Max.Y*dest.Dy()/source.Dy(),
+        part.Min.X * dest.Dx() / source.Dx(),
+        part.Min.Y * dest.Dy() / source.Dy(),
+        part.Max.X * dest.Dx() / source.Dx(),
+        part.Max.Y * dest.Dy() / source.Dy(),
     )
 
     m.paintDevice(h, bounds.Add(dest.Min), ink, false)
@@ -371,10 +370,10 @@ func (m *Machine) drawBitmap(p params) int {
     }
 
     if bitmapID == comboDown && dest != 0 {
-        x, y := int(int32(m.word(dest))), int(int32(m.word(dest+4)))
+        x, y := int(int32(m.word(dest))), int(int32(m.word(dest + 4)))
 
         for i := 0; i < 4; i++ {
-            m.mark(target, x+i, y+5-i, x+7-i, y+6-i, -1, false)
+            m.mark(target, x + i, y + 5 - i, x + 7 - i, y + 6 - i, -1, false)
         }
 
         return 1
@@ -393,19 +392,19 @@ func (m *Machine) drawBitmap(p params) int {
 
     if target == m.clientHWND {
         signed := func(ptr int) int { return int(int32(m.word(ptr))) }
-        x, y := signed(dest), signed(dest+4)
+        x, y := signed(dest), signed(dest + 4)
         s := im.Bounds().Size()
         w, h := s.X, s.Y
 
-        if flags&4 != 0 {
-            w = signed(dest+8) - x
-            h = signed(dest+12) - y
+        if flags & 4 != 0 {
+            w = signed(dest + 8) - x
+            h = signed(dest + 12) - y
         }
 
         check(
             w > 0 && h > 0 &&
                 w <= maxSurfaceAxis && h <= maxSurfaceAxis &&
-                w*h <= maxSurfacePixels,
+                w * h <= maxSurfacePixels,
             "invalid bitmap destination",
         )
         check(sourceRect == 0, "source clipping is not implemented")
@@ -416,7 +415,7 @@ func (m *Machine) drawBitmap(p params) int {
             Y:       m.sizes[m.clientHWND][1] - y - h,
             W:       w,
             H:       h,
-            Stretch: flags&4 != 0,
+            Stretch: flags & 4 != 0,
         })
     }
 
@@ -473,6 +472,7 @@ func (m *Machine) placeChildDrawings() {
         next := *current
         next.X, next.Y = x, y
         p.Drawing = &next
+
         p.paintSerial++
 
         if p.overlay.source != current {
@@ -499,7 +499,7 @@ func (m *Machine) blitChild(p params, src image.Image) int {
 
     if w < 1 || h < 1 ||
         w > maxSurfaceAxis || h > maxSurfaceAxis ||
-        w*h > maxControlPixels || p[3] == 0 {
+        w * h > maxControlPixels || p[3] == 0 {
         return 0
     }
 
@@ -513,24 +513,24 @@ func (m *Machine) blitChild(p params, src image.Image) int {
         }
 
         area = image.Rect(
-            area.Min.X+r.Min.X,
-            area.Max.Y-r.Max.Y,
-            area.Min.X+r.Max.X,
-            area.Max.Y-r.Min.Y,
+            area.Min.X + r.Min.X,
+            area.Max.Y - r.Max.Y,
+            area.Min.X + r.Max.X,
+            area.Max.Y - r.Min.Y,
         )
     }
 
     point := m.gpiPoint(p[3])
-    dest := image.Rect(point[0], h-point[1]-area.Dy(), point[0]+area.Dx(), h-point[1])
+    dest := image.Rect(point[0], h - point[1] - area.Dy(), point[0] + area.Dx(), h - point[1])
 
-    if p[6]&4 != 0 {
+    if p[6] & 4 != 0 {
         r := m.gpiRect(p[3])
 
         if r.Empty() || r.Dx() > maxSurfaceAxis || r.Dy() > maxSurfaceAxis {
             return 0
         }
 
-        dest = image.Rect(r.Min.X, h-r.Max.Y, r.Max.X, h-r.Min.Y)
+        dest = image.Rect(r.Min.X, h - r.Max.Y, r.Max.X, h - r.Min.Y)
     }
 
     bounds := image.Rect(0, 0, w, h)
@@ -545,7 +545,7 @@ func (m *Machine) blitChild(p params, src image.Image) int {
         if m.modal != nil {
             prior = m.modal.pictures[target]
 
-            if prior == nil && !m.modal.canRetain(w*h) {
+            if prior == nil && !m.modal.canRetain(w * h) {
                 return 0
             }
         } else if m.bandTarget != target {
@@ -618,7 +618,7 @@ func (d *modalDialog) childPicture(size pair) *Drawing {
     handles := make([]int, 0, len(d.pictures))
 
     for handle, p := range d.pictures {
-        r := image.Rect(p.X, p.Y, p.X+p.W, p.Y+p.H)
+        r := image.Rect(p.X, p.Y, p.X + p.W, p.Y + p.H)
 
         if len(d.pictures) == 1 && r.In(client) {
             return p
@@ -629,7 +629,7 @@ func (d *modalDialog) childPicture(size pair) *Drawing {
     }
 
     if area.Empty() || area.Dx() > maxSurfaceAxis || area.Dy() > maxSurfaceAxis ||
-        area.Dx()*area.Dy() > 8000000 {
+        area.Dx() * area.Dy() > 8000000 {
         return nil
     }
 
@@ -639,7 +639,7 @@ func (d *modalDialog) childPicture(size pair) *Drawing {
 
     for _, handle := range handles {
         p := d.pictures[handle]
-        r := image.Rect(p.X, p.Y, p.X+p.W, p.Y+p.H).Sub(area.Min)
+        r := image.Rect(p.X, p.Y, p.X + p.W, p.Y + p.H).Sub(area.Min)
 
         draw.Draw(composite, r, p.Image, p.Image.Bounds().Min, draw.Over)
     }
@@ -659,7 +659,7 @@ func (d *modalDialog) childPicture(size pair) *Drawing {
 // the validated dimensions. Malformed or incomplete streams return nil.
 func decodeRLE24(data []byte, width, height int) image.Image {
     dst := image.NewRGBA(image.Rect(0, 0, width, height))
-    x, y := 0, height-1
+    x, y := 0, height - 1
 
     draw.Draw(dst, dst.Rect, image.Black, image.Point{}, draw.Src)
 
@@ -674,6 +674,7 @@ func decodeRLE24(data []byte, width, height int) image.Image {
             switch code {
                 case 0:
                     x = 0
+
                     y--
 
                     continue
@@ -706,10 +707,10 @@ func decodeRLE24(data []byte, width, height int) image.Image {
 
         if literal {
             //absolute runs end on a word boundary
-            size = count*3 + count%2
+            size = count * 3 + count % 2
         }
 
-        if len(data) < size || y < 0 || count > width-x {
+        if len(data) < size || y < 0 || count > width - x {
             return nil
         }
 
@@ -722,7 +723,7 @@ func decodeRLE24(data []byte, width, height int) image.Image {
 
             bgr := data[offset:]
 
-            dst.SetRGBA(x+i, y, color.RGBA{R: bgr[2], G: bgr[1], B: bgr[0], A: 255})
+            dst.SetRGBA(x + i, y, color.RGBA{R: bgr[2], G: bgr[1], B: bgr[0], A: 255})
         }
 
         data = data[size:]

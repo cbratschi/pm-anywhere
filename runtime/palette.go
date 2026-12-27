@@ -51,7 +51,7 @@ func (p *Presentation) resolveColor(h, index int) int {
 // closestIndex finds the nearest defined RGB color. Exact matches keep the
 // first matching index, including duplicate entries in a logical palette.
 func closestIndex(entries []int, rgb int) int {
-    best, distance := -254, 3*256*256
+    best, distance := -254, 3 * 256 * 256
 
     for i, value := range entries {
         if value < 0 {
@@ -61,7 +61,7 @@ func closestIndex(entries []int, rgb int) int {
         r := (value >> 16 & 255) - (rgb >> 16 & 255)
         g := (value >> 8 & 255) - (rgb >> 8 & 255)
         b := (value & 255) - (rgb & 255)
-        delta := r*r + g*g + b*b
+        delta := r * r + g * g + b * b
 
         if delta < distance {
             best, distance = i, delta
@@ -80,20 +80,20 @@ func closestIndex(entries []int, rgb int) int {
 func (m *Machine) loadColors(p params) int {
     h, flags, format, start, count, addr := p[0], p[1], p[2], p[3], p[4], p[5]
 
-    if format < 0 || format > 3 || flags&^31 != 0 ||
-        count < 0 || count > 2*maxLogicalColors || count > 0 && addr == 0 {
+    if format < 0 || format > 3 || flags &^ 31 != 0 ||
+        count < 0 || count > 2 * maxLogicalColors || count > 0 && addr == 0 {
         return 0
     }
 
     table := logicalColors{format: format, options: flags &^ 1}
 
     if format == 1 || format == 2 {
-        if format == 1 && count%2 != 0 ||
-            format == 2 && (start < 0 || start > maxLogicalColors-count) {
+        if format == 1 && count % 2 != 0 ||
+            format == 2 && (start < 0 || start > maxLogicalColors - count) {
             return 0
         }
 
-        data := m.read(addr, count*4)
+        data := m.read(addr, count * 4)
         end := start + count
 
         if format == 1 {
@@ -106,13 +106,13 @@ func (m *Machine) loadColors(p params) int {
                     return 0
                 }
 
-                end = max(end, id+1)
+                end = max(end, id + 1)
             }
         }
 
         old, prior, _ := m.colorEntries(h)
 
-        if flags&1 != 0 || prior == 3 || prior == 4 {
+        if flags & 1 != 0 || prior == 3 || prior == 4 {
             old = pmPalette[:]
         }
 
@@ -126,11 +126,12 @@ func (m *Machine) loadColors(p params) int {
             id := start + i
 
             if format == 1 {
-                id = int(le.Uint32(data[i*4:]))
+                id = int(le.Uint32(data[i * 4:]))
+
                 i++
             }
 
-            table.entries[id] = int(le.Uint32(data[i*4:])) & rgbMask
+            table.entries[id] = int(le.Uint32(data[i * 4:])) & rgbMask
         }
     }
 
@@ -150,7 +151,7 @@ func (m *Machine) colorData(p params) int {
     }
 
     entries, format, flags := m.colorEntries(p[0])
-    low, high := 0, len(entries)-1
+    low, high := 0, len(entries) - 1
 
     for low <= high && entries[low] < 0 {
         low++
@@ -172,8 +173,8 @@ func (m *Machine) colorData(p params) int {
 func (m *Machine) queryColors(real bool, p params) int {
     flags, start, count := p[1], p[2], p[3]
 
-    if flags&^3 != 0 || start < 0 || start > 0x7fffffff ||
-        count < 0 || count > 2*maxLogicalColors || count > 0 && p[4] == 0 {
+    if flags &^ 3 != 0 || start < 0 || start > 0x7fffffff ||
+        count < 0 || count > 2 * maxLogicalColors || count > 0 && p[4] == 0 {
         return -1
     }
 
@@ -186,7 +187,7 @@ func (m *Machine) queryColors(real bool, p params) int {
         return -2
     }
 
-    indexed := flags&2 != 0
+    indexed := flags & 2 != 0
 
     if indexed {
         count &^= 1
@@ -233,10 +234,10 @@ func (m *Machine) paletteAPI(api string, p params) int {
             }
 
             entries := make([]int, p[3])
-            data := m.read(p[4], len(entries)*4)
+            data := m.read(p[4], len(entries) * 4)
 
             for i := range entries {
-                entries[i] = int(le.Uint32(data[i*4:]))
+                entries[i] = int(le.Uint32(data[i * 4:]))
             }
 
             id := m.next()
@@ -284,7 +285,7 @@ func (m *Machine) paletteAPI(api string, p params) int {
     animate := api == "GpiAnimatePalette"
 
     if entries == nil || p[1] != 2 || p[2] < 0 || p[3] < 0 ||
-        p[3] > len(entries)-p[2] || p[3] != 0 && p[4] == 0 {
+        p[3] > len(entries) - p[2] || p[3] != 0 && p[4] == 0 {
         if animate {
             return -1
         }
@@ -292,22 +293,23 @@ func (m *Machine) paletteAPI(api string, p params) int {
         return 0
     }
 
-    data := m.read(p[4], p[3]*4)
+    data := m.read(p[4], p[3] * 4)
     changed := 0
 
     for i := range p[3] {
         id := p[2] + i
-        value := int(le.Uint32(data[i*4:]))
+        value := int(le.Uint32(data[i * 4:]))
 
         if animate {
-            if entries[id]&(1<<24) == 0 {
+            if entries[id] & (1 << 24) == 0 {
                 continue
             }
 
-            value = entries[id]&0xff000000 | value&rgbMask
+            value = entries[id] & 0xff000000 | value & rgbMask
         }
 
         entries[id] = value
+
         changed++
     }
 

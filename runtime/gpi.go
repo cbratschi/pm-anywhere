@@ -90,8 +90,8 @@ func (p *Presentation) dropCoveredMarks(h int, area image.Rectangle) {
     kept := old[:0]
 
     for _, r := range old {
-        if r.X >= area.Min.X && r.X+r.W <= area.Max.X &&
-            r.Y >= height-area.Max.Y && r.Y+r.H <= height-area.Min.Y {
+        if r.X >= area.Min.X && r.X + r.W <= area.Max.X &&
+            r.Y >= height - area.Max.Y && r.Y + r.H <= height - area.Min.Y {
             continue
         }
 
@@ -126,15 +126,16 @@ func (p *Presentation) mark(h, x1, y1, x2, y2, ink int, dotted bool) {
     rgb := p.resolveColor(h, ink)
     previous := p.marks[h]
 
-    if !dotted && len(previous) > 0 && y2-y1 == 1 {
+    if !dotted && len(previous) > 0 && y2 - y1 == 1 {
         //a sampled trace can use thousands of consecutive one-pixel segments
-        last := &previous[len(previous)-1]
+        last := &previous[len(previous) - 1]
 
-        if !last.Dotted && last.H == 1 && last.Y == size[1]-y2 &&
-            last.RGB == rgb && x1 <= last.X+last.W && x2 >= last.X {
+        if !last.Dotted && last.H == 1 && last.Y == size[1] - y2 &&
+            last.RGB == rgb && x1 <= last.X + last.W && x2 >= last.X {
             left := min(x1, last.X)
-            last.W = max(x2, last.X+last.W) - left
+            last.W = max(x2, last.X + last.W) - left
             last.X = left
+
             p.paintSerial++
 
             return
@@ -146,6 +147,7 @@ func (p *Presentation) mark(h, x1, y1, x2, y2, ink int, dotted bool) {
     }
 
     p.marks[h] = append(p.marks[h], Mark{x1, size[1] - y2, x2 - x1, y2 - y1, rgb, dotted})
+
     p.markCount++
     p.paintSerial++
 }
@@ -158,7 +160,7 @@ func (p *Presentation) markColor(h, x, y int) int {
     for i := len(p.marks[h]) - 1; i >= 0; i-- {
         r := p.marks[h][i]
 
-        if x >= r.X && y >= r.Y && x < r.X+r.W && y < r.Y+r.H {
+        if x >= r.X && y >= r.Y && x < r.X + r.W && y < r.Y + r.H {
             return r.RGB
         }
     }
@@ -174,7 +176,7 @@ func (p *Presentation) rectMark(h, x1, y1, x2, y2, rgb int) {
 
     if p.paintSerial != serial {
         marks := p.marks[h]
-        marks[len(marks)-1].RGB = rgb
+        marks[len(marks) - 1].RGB = rgb
     }
 }
 
@@ -185,20 +187,20 @@ func (m *Machine) invertRect(h, at int) {
         return
     }
 
-    l, b := int(int32(m.word(at))), int(int32(m.word(at+4)))
-    r, t := int(int32(m.word(at+8))), int(int32(m.word(at+12)))
+    l, b := int(int32(m.word(at))), int(int32(m.word(at + 4)))
+    r, t := int(int32(m.word(at + 8))), int(int32(m.word(at + 12)))
 
     if l >= r || b >= t {
         return
     }
 
-    m.rectMark(h, l, b, r, t, m.markColor(h, l, b)^0xffffff)
+    m.rectMark(h, l, b, r, t, m.markColor(h, l, b) ^ 0xffffff)
 
     for i := range m.icons {
         icon := &m.icons[i]
 
         if icon.Window == h && icon.X >= l && icon.Y >= b &&
-            icon.X+icon.W <= r && icon.Y+icon.H <= t {
+            icon.X + icon.W <= r && icon.Y + icon.H <= t {
             icon.Inverted = !icon.Inverted
         }
     }
@@ -211,12 +213,12 @@ func (m *Machine) toggleOutline(h int, bounds image.Rectangle, dx, dy int) {
     size := m.sizes[h]
     clip := image.Rect(0, 0, size[0], size[1])
     l, b, r, t := bounds.Min.X, bounds.Min.Y, bounds.Max.X, bounds.Max.Y
-    bottom, top := b+dy, max(b+dy, t-dy)
+    bottom, top := b + dy, max(b + dy, t - dy)
     edges := [...]image.Rectangle{
         image.Rect(l, b, r, bottom),
         image.Rect(l, top, r, t),
-        image.Rect(l, bottom, l+dx, top),
-        image.Rect(max(l+dx, r-dx), bottom, r, top),
+        image.Rect(l, bottom, l + dx, top),
+        image.Rect(max(l + dx, r - dx), bottom, r, top),
     }
 
     var segments [4]Mark
@@ -257,9 +259,9 @@ func (m *Machine) drawBorder(p params) {
         return
     }
 
-    l, b := int(int32(m.word(at))), int(int32(m.word(at+4)))
-    r, t := int(int32(m.word(at+8))), int(int32(m.word(at+12)))
-    dx, dy := min(p[2], r-l), min(p[3], t-b)
+    l, b := int(int32(m.word(at))), int(int32(m.word(at + 4)))
+    r, t := int(int32(m.word(at + 8))), int(int32(m.word(at + 12)))
+    dx, dy := min(p[2], r - l), min(p[3], t - b)
 
     if dx < 1 || dy < 1 {
         return
@@ -267,7 +269,7 @@ func (m *Machine) drawBorder(p params) {
 
     rgb := pmColor(int(int32(p[4])))
 
-    if p[6]&7 == 2 {
+    if p[6] & 7 == 2 {
         if h != 0 && h == m.dragTarget {
             m.toggleOutline(h, image.Rect(l, b, r, t), dx, dy)
 
@@ -277,10 +279,10 @@ func (m *Machine) drawBorder(p params) {
         rgb = m.markColor(h, l, b) ^ 0xffffff
     }
 
-    m.rectMark(h, l, b, r, b+dy, rgb)
-    m.rectMark(h, l, t-dy, r, t, rgb)
-    m.rectMark(h, l, b+dy, l+dx, t-dy, rgb)
-    m.rectMark(h, r-dx, b+dy, r, t-dy, rgb)
+    m.rectMark(h, l, b, r, b + dy, rgb)
+    m.rectMark(h, l, t - dy, r, t, rgb)
+    m.rectMark(h, l, b + dy, l + dx, t - dy, rgb)
+    m.rectMark(h, r - dx, b + dy, r, t - dy, rgb)
 }
 
 // vector advances the current point and records or draws line segments.
@@ -290,12 +292,12 @@ func (m *Machine) vector(h, point, count int, draw bool) {
         return
     }
 
-    data := m.read(point, count*8)
+    data := m.read(point, count * 8)
     prev := m.positions[h]
     s := m.spaces[h]
 
     for i := range count {
-        next := pointPair(data[i*8:])
+        next := pointPair(data[i * 8:])
 
         if s != nil && s.path.open {
             if draw {
@@ -329,18 +331,18 @@ func (p *Presentation) dottedLine(h, x0, y0, x1, y1 int, alternate bool) {
         start, end, limit = y0, y1, p.sizes[h][1]
     }
 
-    low, high := max(0, min(start, end)), min(limit-1, max(start, end))
+    low, high := max(0, min(start, end)), min(limit - 1, max(start, end))
     parity := start & 1
 
     if alternate {
         parity ^= 1
     }
 
-    if low&1 != parity {
+    if low & 1 != parity {
         low++
     }
 
-    if high&1 != parity {
+    if high & 1 != parity {
         high--
     }
 
@@ -349,9 +351,9 @@ func (p *Presentation) dottedLine(h, x0, y0, x1, y1 int, alternate bool) {
     }
 
     if vertical {
-        p.mark(h, x0, low, x0+1, high+1, p.inks[h], true)
+        p.mark(h, x0, low, x0 + 1, high + 1, p.inks[h], true)
     } else {
-        p.mark(h, low, y0, high+1, y0+1, p.inks[h], true)
+        p.mark(h, low, y0, high + 1, y0 + 1, p.inks[h], true)
     }
 }
 

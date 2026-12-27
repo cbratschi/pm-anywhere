@@ -34,9 +34,9 @@ func (v *ClientView) ControlLayer(dpi int) *image.RGBA {
         return nil
     }
 
-    w, h := (v.Width*dpi+48)/96, (v.Height*dpi+48)/96
+    w, h := (v.Width * dpi + 48) / 96, (v.Height * dpi + 48) / 96
 
-    if w < 1 || h < 1 || w > maxSurfaceAxis || h > maxSurfaceAxis || w*h > maxControlPixels {
+    if w < 1 || h < 1 || w > maxSurfaceAxis || h > maxSurfaceAxis || w * h > maxControlPixels {
         return nil
     }
 
@@ -54,17 +54,17 @@ func (v *ClientView) ControlLayer(dpi int) *image.RGBA {
 func (v *ClientView) ScrollLayer(dpi int) *image.RGBA {
     const logicalDPI = 96 // Logical PM pixels per inch.
 
-    if v.scroll == nil || dpi < logicalDPI || dpi > 4*logicalDPI ||
+    if v.scroll == nil || dpi < logicalDPI || dpi > 4 * logicalDPI ||
         v.Width > maxSurfaceAxis || v.Height > maxSurfaceAxis {
         return nil
     }
 
     px := func(n int) int {
-        return (n*dpi + logicalDPI/2) / logicalDPI
+        return (n * dpi + logicalDPI / 2) / logicalDPI
     }
-    bounds := image.Rect(px(v.Width-v.ScrollWidth), 0, px(v.Width), px(v.Height))
+    bounds := image.Rect(px(v.Width - v.ScrollWidth), 0, px(v.Width), px(v.Height))
 
-    if bounds.Empty() || bounds.Dx() > maxControlPixels/bounds.Dy() {
+    if bounds.Empty() || bounds.Dx() > maxControlPixels / bounds.Dy() {
         return nil
     }
 
@@ -90,7 +90,7 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
             paths = paths[1:]
         }
 
-        bounds := image.Rect(px(mark.X), px(mark.Y), px(mark.X+mark.W), px(mark.Y+mark.H))
+        bounds := image.Rect(px(mark.X), px(mark.Y), px(mark.X + mark.W), px(mark.Y + mark.H))
 
         draw.Draw(dst, bounds, image.NewUniform(rasterColor(mark.RGB)), image.Point{}, draw.Src)
     }
@@ -104,7 +104,7 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
     }
 
     for _, mark := range v.scrollGrip(dpi) {
-        bounds := image.Rect(mark.X, mark.Y, mark.X+mark.W, mark.Y+mark.H)
+        bounds := image.Rect(mark.X, mark.Y, mark.X + mark.W, mark.Y + mark.H)
 
         draw.Draw(dst, bounds, image.NewUniform(rasterColor(mark.RGB)), image.Point{}, draw.Src)
     }
@@ -128,7 +128,7 @@ func (v *ClientView) ControlMarks() []Mark {
 
         bounds := path.bounds(96).Intersect(clip)
 
-        if bounds.Empty() || bounds.Dx() > maxControlPixels/bounds.Dy() {
+        if bounds.Empty() || bounds.Dx() > maxControlPixels / bounds.Dy() {
             continue
         }
 
@@ -167,7 +167,7 @@ func (path controlPath) bounds(dpi int) image.Rectangle {
     for _, pt := range path.points {
         x := int(math.Floor(float64(pt.X) * scale))
         y := int(math.Floor(float64(pt.Y) * scale))
-        bounds = bounds.Union(image.Rect(x, y, x+2, y+2))
+        bounds = bounds.Union(image.Rect(x, y, x + 2, y + 2))
     }
 
     return bounds
@@ -188,8 +188,8 @@ func (path controlPath) paint(dst *image.RGBA, dpi int) {
         path.roundButton(pen, scale, bounds.Min)
     } else {
         for i, pt := range path.points {
-            x := float32(pt.X)*scale - float32(bounds.Min.X)
-            y := float32(pt.Y)*scale - float32(bounds.Min.Y)
+            x := float32(pt.X) * scale - float32(bounds.Min.X)
+            y := float32(pt.Y) * scale - float32(bounds.Min.Y)
 
             if i == 0 {
                 pen.MoveTo(x, y)
@@ -205,8 +205,8 @@ func (path controlPath) paint(dst *image.RGBA, dpi int) {
 
 // radio draws a recessed circular rim and an optional selection dot.
 func (v *ClientView) radio(x, y, side, ink int, selected bool) {
-    center := image.Pt(x+side/2, y+side/2)
-    bounds := []image.Point{image.Pt(x, y), image.Pt(x+side, y+side)}
+    center := image.Pt(x + side / 2, y + side / 2)
+    bounds := []image.Point{image.Pt(x, y), image.Pt(x + side, y + side)}
 
     v.paths = append(v.paths,
         controlPath{before: len(v.Marks), rgb: 0x808080, points: bounds, arc: 1},
@@ -229,9 +229,9 @@ func (path controlPath) roundButton(pen *vector.Rasterizer, scale float32, origi
     const steps = 24
 
     a, b := path.points[0], path.points[1]
-    cx := float32(a.X+b.X)*scale/2 - float32(origin.X)
-    cy := float32(a.Y+b.Y)*scale/2 - float32(origin.Y)
-    radius := float32(b.X-a.X) * scale / 2
+    cx := float32(a.X + b.X) * scale / 2 - float32(origin.X)
+    cy := float32(a.Y + b.Y) * scale / 2 - float32(origin.Y)
+    radius := float32(b.X - a.X) * scale / 2
     start, end := 0, steps
 
     switch path.arc {
@@ -244,12 +244,12 @@ func (path controlPath) roundButton(pen *vector.Rasterizer, scale float32, origi
 
     for i := start; i <= end; i++ {
         y, x := math.Sincos(float64(i) * 2 * math.Pi / steps)
-        dx, dy := float32(x)*radius, float32(y)*radius
+        dx, dy := float32(x) * radius, float32(y) * radius
 
         if i == start {
-            pen.MoveTo(cx+dx, cy+dy)
+            pen.MoveTo(cx + dx, cy + dy)
         } else {
-            pen.LineTo(cx+dx, cy+dy)
+            pen.LineTo(cx + dx, cy + dy)
         }
     }
 
@@ -260,6 +260,6 @@ func (path controlPath) roundButton(pen *vector.Rasterizer, scale float32, origi
     for i := end; i >= start; i-- {
         y, x := math.Sincos(float64(i) * 2 * math.Pi / steps)
 
-        pen.LineTo(cx+float32(x)*(radius-scale), cy+float32(y)*(radius-scale))
+        pen.LineTo(cx + float32(x) * (radius - scale), cy + float32(y) * (radius - scale))
     }
 }

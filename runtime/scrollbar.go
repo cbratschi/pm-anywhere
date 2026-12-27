@@ -26,7 +26,7 @@ type scrollbar struct {
 func (m *Machine) scrollMessage(hwnd, msg, a, b int, bar scrollbar) int {
     switch msg {
         case sbmSetScrollbar: // SBM_SETSCROLLBAR
-            bar.first, bar.last = int(int16(b)), int(int16(b>>wordBits))
+            bar.first, bar.last = int(int16(b)), int(int16(b >> wordBits))
             requested := int(int16(a))
             bar.position = max(bar.first, min(bar.last, requested))
 
@@ -35,7 +35,7 @@ func (m *Machine) scrollMessage(hwnd, msg, a, b int, bar scrollbar) int {
 
             if bar.position != requested && hwnd == m.children[pair{m.frameHWND, fidVertScroll}] {
                 if m.values[key] == 0 {
-                    correction := scrollPosition<<wordBits | bar.position&wordMask
+                    correction := scrollPosition << wordBits | bar.position & wordMask
 
                     m.post(event{m.clientHWND, wmVScroll, fidVertScroll, correction})
 
@@ -52,10 +52,10 @@ func (m *Machine) scrollMessage(hwnd, msg, a, b int, bar scrollbar) int {
             return bar.position & wordMask
 
         case sbmQueryRange: // SBM_QUERYRANGE
-            return bar.first&wordMask | (bar.last&wordMask)<<wordBits
+            return bar.first & wordMask | (bar.last & wordMask) << wordBits
 
         case sbmSetThumbSize: // SBM_SETTHUMBSIZE
-            bar.visible, bar.total = a&wordMask, (a>>wordBits)&wordMask
+            bar.visible, bar.total = a & wordMask, (a >> wordBits) & wordMask
 
         default:
             return 0
@@ -63,6 +63,7 @@ func (m *Machine) scrollMessage(hwnd, msg, a, b int, bar scrollbar) int {
 
     if m.scrollbars[hwnd] != bar {
         m.scrollbars[hwnd] = bar
+
         m.paintSerial++
     }
 
@@ -93,7 +94,7 @@ type scrollDrag struct {
 // verticalControl returns the standard frame control, excluding scrollbars
 // owned and positioned by a custom frame or a guest dialog.
 func (p *Presentation) verticalControl() int {
-    if p.frameFlags&fcfVertScroll == 0 || p.manualFrame || p.FixedDialog() {
+    if p.frameFlags & fcfVertScroll == 0 || p.manualFrame || p.FixedDialog() {
         return 0
     }
 
@@ -120,9 +121,9 @@ func (p *Presentation) frameBar() verticalBar {
         left:      p.origins[h][0],
         width:     extent[0],
         height:    extent[1],
-        arrow:     min(systemValue(svCyVScrollArrow), max(0, (extent[1]-2)/2)),
+        arrow:     min(systemValue(svCyVScrollArrow), max(0, (extent[1] - 2) / 2)),
     }
-    bar.track = bar.height - 2*(bar.arrow+1)
+    bar.track = bar.height - 2 * (bar.arrow + 1)
 
     if bar.track <= 1 || bar.last <= bar.first || p.Disabled[h] ||
         bar.total > 0 && bar.visible >= bar.total {
@@ -135,11 +136,11 @@ func (p *Presentation) frameBar() verticalBar {
         length = bar.track * bar.visible / bar.total
     }
 
-    bar.length = min(bar.track-1, max(bar.width, length))
+    bar.length = min(bar.track - 1, max(bar.width, length))
     travel := bar.track - bar.length
     distance := bar.last - bar.first
-    offset := min(distance, max(0, bar.position-bar.first))
-    bar.top = bar.arrow + 1 + (travel*offset+distance/2)/distance
+    offset := min(distance, max(0, bar.position - bar.first))
+    bar.top = bar.arrow + 1 + (travel * offset + distance / 2) / distance
 
     if p.thumbDrag != nil {
         bar.trackPress(p.thumbDrag)
@@ -150,7 +151,7 @@ func (p *Presentation) frameBar() verticalBar {
 
 // contains checks the full vertical strip, including a disabled scrollbar.
 func (bar verticalBar) contains(x, y int) bool {
-    return x >= bar.left && x < bar.left+bar.width && y >= 0 && y < bar.height
+    return x >= bar.left && x < bar.left + bar.width && y >= 0 && y < bar.height
 }
 
 // part returns the scroll command for a pointer inside the bar. Disabled
@@ -164,16 +165,16 @@ func (bar verticalBar) part(x, y int) int {
         case y <= bar.arrow && bar.position > bar.first:
             return scrollLineUp
 
-        case y >= bar.height-1-bar.arrow && bar.position < bar.last:
+        case y >= bar.height - 1 - bar.arrow && bar.position < bar.last:
             return scrollLineDown
 
         case y > bar.arrow && y < bar.top:
             return scrollPageUp
 
-        case y >= bar.top+bar.length && y < bar.height-1-bar.arrow:
+        case y >= bar.top + bar.length && y < bar.height - 1 - bar.arrow:
             return scrollPageDown
 
-        case y >= bar.top && y < bar.top+bar.length:
+        case y >= bar.top && y < bar.top + bar.length:
             return scrollTrack
     }
 
@@ -228,6 +229,7 @@ func (m *Machine) pressScroll(x, y int, capture bool) (bool, error) {
             y:      y,
             offset: y - bar.top,
         }
+
         m.paintSerial++
     }
 
@@ -268,6 +270,7 @@ func (m *Machine) dragScroll(x, y int, finish bool) error {
 
     if finish {
         m.thumbDrag = nil
+
         m.paintSerial++
     }
 
@@ -284,13 +287,13 @@ func (m *Machine) dragScroll(x, y int, finish bool) error {
     }
 
     travel := bar.track - bar.length
-    offset := min(travel, max(0, y-drag.offset-bar.arrow-1))
+    offset := min(travel, max(0, y - drag.offset - bar.arrow - 1))
     position := bar.position
     code := scrollTrack
 
     //many guest positions can map to the same pixel on a long document
-    if bar.arrow+1+offset != bar.top {
-        position = bar.first + (offset*(bar.last-bar.first)+travel/2)/travel
+    if bar.arrow + 1 + offset != bar.top {
+        position = bar.first + (offset * (bar.last - bar.first) + travel / 2) / travel
     }
 
     if finish {
@@ -303,7 +306,7 @@ func (m *Machine) dragScroll(x, y int, finish bool) error {
 // notifyScroll delivers WM_VSCROLL and lets the original window procedure
 // update its display and position. Only a completed gesture sends SB_ENDSCROLL.
 func (m *Machine) notifyScroll(code, position int) error {
-    m.post(event{m.clientHWND, wmVScroll, fidVertScroll, code<<wordBits | position&wordMask})
+    m.post(event{m.clientHWND, wmVScroll, fidVertScroll, code << wordBits | position & wordMask})
 
     if m.thumbDrag == nil && code != scrollEnd {
         m.post(event{m.clientHWND, wmVScroll, fidVertScroll, scrollEnd << wordBits})
@@ -341,27 +344,27 @@ func (v *ClientView) drawFrameBar(bar verticalBar, face int) {
 
     v.controlEdge(x, 0, width, height, scrollShadow, scrollHighlight)
     v.fillControl(x, 0, width, 1, scrollShadow)
-    v.fillControl(x, height-1, 1, 1, scrollShadow)
+    v.fillControl(x, height - 1, 1, 1, scrollShadow)
 
     if bar.length > 0 {
-        v.fillControl(x+1, bar.arrow+1, width-2, bar.track, scrollShaft)
+        v.fillControl(x + 1, bar.arrow + 1, width - 2, bar.track, scrollShaft)
     }
 
-    v.fillControl(x+1, bar.arrow+1, 1, bar.track, scrollShadow)
-    v.fillControl(x+1, bar.arrow+1, width-2, 1, scrollShadow)
+    v.fillControl(x + 1, bar.arrow + 1, 1, bar.track, scrollShadow)
+    v.fillControl(x + 1, bar.arrow + 1, width - 2, 1, scrollShadow)
 
     up := bar.pressed == scrollLineUp
     down := bar.pressed == scrollLineDown
 
-    v.scrollButton(x+1, 1, width-2, bar.arrow, face, up)
-    v.scrollButton(x+1, height-1-bar.arrow, width-2, bar.arrow, face, down)
+    v.scrollButton(x + 1, 1, width - 2, bar.arrow, face, up)
+    v.scrollButton(x + 1, height - 1 - bar.arrow, width - 2, bar.arrow, face, down)
 
     if bar.arrow >= minArrowButton {
         upDisabled := bar.position <= bar.first || bar.length == 0
         downDisabled := bar.position >= bar.last || bar.length == 0
 
-        v.scrollArrow(x+width/2, 1+bar.arrow/2, false, upDisabled, up)
-        v.scrollArrow(x+width/2, height-2-bar.arrow/2, true, downDisabled, down)
+        v.scrollArrow(x + width / 2, 1 + bar.arrow / 2, false, upDisabled, up)
+        v.scrollArrow(x + width / 2, height - 2 - bar.arrow / 2, true, downDisabled, down)
     }
 
     if bar.length == 0 {
@@ -370,28 +373,28 @@ func (v *ClientView) drawFrameBar(bar verticalBar, face int) {
 
     switch bar.pressed {
         case scrollPageUp:
-            v.fillControl(x+2, bar.arrow+2, width-3, bar.top-bar.arrow-2, scrollShadow)
+            v.fillControl(x + 2, bar.arrow + 2, width - 3, bar.top - bar.arrow - 2, scrollShadow)
 
         case scrollPageDown:
             start := bar.top + bar.length
 
-            v.fillControl(x+2, start, width-3, height-1-bar.arrow-start, scrollShadow)
+            v.fillControl(x + 2, start, width - 3, height - 1 - bar.arrow - start, scrollShadow)
     }
 
-    v.scrollButton(x+1, bar.top, width-2, bar.length, face, bar.pressed == scrollTrack)
+    v.scrollButton(x + 1, bar.top, width - 2, bar.length, face, bar.pressed == scrollTrack)
 
-    if bar.top+bar.length < height-bar.arrow-1 {
-        v.fillControl(x+1, bar.top+bar.length, width-2, 1, scrollShadow)
+    if bar.top + bar.length < height - bar.arrow - 1 {
+        v.fillControl(x + 1, bar.top + bar.length, width - 2, 1, scrollShadow)
     }
 
-    if bar.length > 2*bevel {
-        center := x + width/2
+    if bar.length > 2 * bevel {
+        center := x + width / 2
 
         v.grip = image.Rect(
-            center-gripHalfWidth,
-            bar.top+bevel,
-            center+gripHalfWidth,
-            bar.top+bar.length-bevel,
+            center - gripHalfWidth,
+            bar.top + bevel,
+            center + gripHalfWidth,
+            bar.top + bar.length - bevel,
         )
     }
 }
@@ -409,14 +412,14 @@ func (v *ClientView) scrollGrip(dpi int) []Mark {
         return nil
     }
 
-    dpi = min(4*logicalDPI, max(logicalDPI, dpi))
+    dpi = min(4 * logicalDPI, max(logicalDPI, dpi))
     px := func(n int) int {
-        return (n*dpi + logicalDPI/2) / logicalDPI
+        return (n * dpi + logicalDPI / 2) / logicalDPI
     }
 
     //reserve one pitch for rounding the start to the closest full band
     pitch := px(2)
-    bands := min(maxBands, v.grip.Dy()*dpi/(logicalDPI*pitch)-1)
+    bands := min(maxBands, v.grip.Dy() * dpi / (logicalDPI * pitch) - 1)
 
     if bands <= 0 {
         return nil
@@ -426,12 +429,12 @@ func (v *ClientView) scrollGrip(dpi int) []Mark {
     width := px(v.grip.Max.X) - left
     start := px(v.grip.Min.Y)
     end := px(v.grip.Max.Y)
-    top := (start + end - bands*pitch + pitch) / (2 * pitch) * pitch
+    top := (start + end - bands * pitch + pitch) / (2 * pitch) * pitch
     dark := pitch / 2
-    marks := make([]Mark, 0, 2*bands)
+    marks := make([]Mark, 0, 2 * bands)
 
     for i := range bands {
-        y := top + i*pitch
+        y := top + i * pitch
 
         marks = append(marks, Mark{
             X: left,
@@ -461,10 +464,10 @@ func (v *ClientView) scrollButton(x, y, width, height, face int, pressed bool) {
     v.fillControl(x, y, width, height, face)
 
     for i := range 2 {
-        v.fillControl(x+i, y+i, width-2*i, 1, light)
-        v.fillControl(x+i, y+i, 1, height-2*i, light)
-        v.fillControl(x+width-i-1, y+i+1, 1, height-2*i-1, dark)
-        v.fillControl(x+i+1, y+height-i-1, width-2*i-1, 1, dark)
+        v.fillControl(x + i, y + i, width - 2 * i, 1, light)
+        v.fillControl(x + i, y + i, 1, height - 2 * i, light)
+        v.fillControl(x + width - i - 1, y + i + 1, 1, height - 2 * i - 1, dark)
+        v.fillControl(x + i + 1, y + height - i - 1, width - 2 * i - 1, 1, dark)
     }
 }
 
@@ -482,7 +485,7 @@ func (v *ClientView) scrollArrow(center, y int, down, disabled, pressed bool) {
         y++
     }
 
-    tip, base := y-halfHeight, y+halfHeight
+    tip, base := y - halfHeight, y + halfHeight
     ink := 0
 
     if down {
@@ -495,8 +498,8 @@ func (v *ClientView) scrollArrow(center, y int, down, disabled, pressed bool) {
 
     v.polygon(
         ink,
-        image.Pt(center-halfWidth, base),
+        image.Pt(center - halfWidth, base),
         image.Pt(center, tip),
-        image.Pt(center+halfWidth, base),
+        image.Pt(center + halfWidth, base),
     )
 }

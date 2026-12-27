@@ -29,7 +29,7 @@ func (m *Machine) allocateDrag(count int, transfer bool) int {
         return 0
     }
 
-    size := dragHeaderSize + count*dragItemSize
+    size := dragHeaderSize + count * dragItemSize
 
     if transfer {
         size = count * dragTransferSize
@@ -51,7 +51,7 @@ func (m *Machine) allocateDrag(count int, transfer bool) int {
         data := make([]byte, size)
 
         for i := range count {
-            le.PutUint32(data[i*dragTransferSize:], dragTransferSize)
+            le.PutUint32(data[i * dragTransferSize:], dragTransferSize)
         }
 
         m.write(address, data)
@@ -70,10 +70,10 @@ func (m *Machine) dragCount(address int) int {
         return 0
     }
 
-    count := m.word(address+16) & 65535
+    count := m.word(address + 16) & 65535
 
-    if count > block.count || m.word(address+4)&65535 != dragItemSize ||
-        m.word(address) < dragHeaderSize+count*dragItemSize {
+    if count > block.count || m.word(address + 4) & 65535 != dragItemSize ||
+        m.word(address) < dragHeaderSize + count * dragItemSize {
         return 0
     }
 
@@ -86,8 +86,8 @@ func (m *Machine) dragTransfer(address int) bool {
     for start, block := range m.drag.blocks {
         offset := address - start
 
-        if block.transfer && offset >= 0 && offset < block.count*dragTransferSize &&
-            offset%dragTransferSize == 0 {
+        if block.transfer && offset >= 0 && offset < block.count * dragTransferSize &&
+            offset % dragTransferSize == 0 {
             return m.word(address) == dragTransferSize
         }
     }
@@ -108,7 +108,7 @@ func (m *Machine) dragItem(api string, p params) int {
         return 0
     }
 
-    address := p[0] + dragHeaderSize + index*dragItemSize
+    address := p[0] + dragHeaderSize + index * dragItemSize
 
     if api == "DrgQueryDragitemPtr" {
         return address
@@ -225,10 +225,10 @@ func (m *Machine) dragAPI(api string, p params) int {
             }
 
             for i := range count {
-                item := p[0] + dragHeaderSize + i*dragItemSize
+                item := p[0] + dragHeaderSize + i * dragItemSize
 
                 for offset := 8; offset <= 24; offset += 4 {
-                    delete(m.drag.strings, m.word(item+offset))
+                    delete(m.drag.strings, m.word(item + offset))
                 }
             }
 
@@ -240,13 +240,13 @@ func (m *Machine) dragAPI(api string, p params) int {
 
         case "DrgVerifyRMF":
             if p[0] == 0 ||
-                !dragFormat(m.drag.strings[m.word(p[0]+12)], m.text(p[1]), m.text(p[2])) {
+                !dragFormat(m.drag.strings[m.word(p[0] + 12)], m.text(p[1]), m.text(p[2])) {
                 return 0
             }
 
         case "DrgVerifyType":
             if p[0] == 0 || p[1] == 0 ||
-                !dragMatches(m.drag.strings[m.word(p[0]+8)], m.text(p[1])) {
+                !dragMatches(m.drag.strings[m.word(p[0] + 8)], m.text(p[1])) {
                 return 0
             }
 

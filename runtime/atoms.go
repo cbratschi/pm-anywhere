@@ -29,7 +29,7 @@ func (m *Machine) systemAtom(api string, p params) int {
         }
 
         if p[1] < 0xc000 {
-            return m.putText(p[2], "#"+strconv.Itoa(p[1]), p[3])
+            return m.putText(p[2], "#" + strconv.Itoa(p[1]), p[3])
         }
 
         for _, entry := range m.atoms {
@@ -91,10 +91,12 @@ func (m *Machine) systemAtom(api string, p params) int {
 
         entry.id = 0xc000 + m.nextAtom
         entry.spelling = spelling
+
         m.nextAtom++
     }
 
     entry.references++
+
     m.atoms[name] = entry
 
     return entry.id

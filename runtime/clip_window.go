@@ -46,7 +46,7 @@ func (p *Presentation) endPaintClip(window int) bool {
             continue
         }
 
-        p.paintClips = append(p.paintClips[:i], p.paintClips[i+1:]...)
+        p.paintClips = append(p.paintClips[:i], p.paintClips[i + 1:]...)
 
         key := pair{window, psClipRegion}
         current := p.values[key]
@@ -80,7 +80,7 @@ type clipSession struct {
 func (m *Machine) clipWindow(p params) int {
     h, relative, flags := p[0], p[1], p[2]
 
-    if flags&^0x3f != 0 || m.pmAPI("WinIsWindow", params{0, h}) == 0 ||
+    if flags &^ 0x3f != 0 || m.pmAPI("WinIsWindow", params{0, h}) == 0 ||
         relative != 0 && m.pmAPI("WinIsWindow", params{0, relative}) == 0 ||
         len(m.clipSessions[h]) >= 64 || len(m.regions) >= 1024 {
         return 0
@@ -93,7 +93,7 @@ func (m *Machine) clipWindow(p params) int {
         bounds = bounds.Intersect(m.clipWindowRect(relative, base))
     }
 
-    if flags&0x26 != 0 {
+    if flags & 0x26 != 0 {
         for parent, depth := m.parents[h], 0; parent != 0 && depth < 64; depth++ {
             bounds = bounds.Intersect(m.clipWindowRect(parent, base))
 
@@ -118,13 +118,13 @@ func (m *Machine) clipWindow(p params) int {
         }
     }
 
-    if flags&0x18 != 0 {
+    if flags & 0x18 != 0 {
         for child, parent := range m.parents {
-            sibling := flags&8 != 0 && parent == m.parents[h] && child > h
-            descendant := flags&16 != 0 && parent == h
+            sibling := flags & 8 != 0 && parent == m.parents[h] && child > h
+            descendant := flags & 16 != 0 && parent == h
 
             if !sibling && !descendant || m.destroying[child] ||
-                m.values[pair{child, qwlStyle}]&wsVisible == 0 {
+                m.values[pair{child, qwlStyle}] & wsVisible == 0 {
                 continue
             }
 
@@ -160,9 +160,9 @@ func (m *Machine) clipWindowRect(h int, base pair) image.Rectangle {
         size = pair{systemValue(svCxScreen), systemValue(svCyScreen)}
     }
 
-    x, y := origin[0]-base[0], origin[1]-base[1]
+    x, y := origin[0] - base[0], origin[1] - base[1]
 
-    return image.Rect(x, y, x+size[0], y+size[1])
+    return image.Rect(x, y, x + size[0], y + size[1])
 }
 
 // releaseClip restores the previous application region after a nested PS.
@@ -173,12 +173,12 @@ func (p *Presentation) releaseClip(h int) {
         return
     }
 
-    top := stack[len(stack)-1]
+    top := stack[len(stack) - 1]
 
     if len(stack) == 1 {
         delete(p.clipSessions, h)
     } else {
-        p.clipSessions[h] = stack[:len(stack)-1]
+        p.clipSessions[h] = stack[:len(stack) - 1]
     }
 
     if top.region != 0 {

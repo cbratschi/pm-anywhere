@@ -129,7 +129,7 @@ func (m *Machine) Browser() *BrowserView {
 
     for _, h := range []int{caption, combo} {
         pos := m.origins[h]
-        view.ToolMarks = offsetMarks(view.ToolMarks, m.marks[h], pos[0], m.ToolbarHeight()-pos[1]-m.sizes[h][1])
+        view.ToolMarks = offsetMarks(view.ToolMarks, m.marks[h], pos[0], m.ToolbarHeight() - pos[1] - m.sizes[h][1])
     }
 
     view.StatusMarks = m.marks[status]
@@ -137,16 +137,16 @@ func (m *Machine) Browser() *BrowserView {
     view.Marks = offsetMarks(
         view.Marks,
         m.marks[body],
-        left+view.Split,
-        height-m.sizes[body][1]-m.origins[body][1],
+        left + view.Split,
+        height - m.sizes[body][1] - m.origins[body][1],
     )
 
     if m.dragTarget == body {
         view.Outline = offsetMarks(
             nil,
             m.dragBorder,
-            left+view.Split,
-            height-m.sizes[body][1]-m.origins[body][1],
+            left + view.Split,
+            height - m.sizes[body][1] - m.origins[body][1],
         )
     }
 
@@ -177,7 +177,7 @@ func (m *Machine) Browser() *BrowserView {
         }
 
         if line.Window == status {
-            if line.Text != "" && (len(view.Status) == 0 || view.Status[len(view.Status)-1] != line.Text) {
+            if line.Text != "" && (len(view.Status) == 0 || view.Status[len(view.Status) - 1] != line.Text) {
                 view.Status = append(view.Status, line.Text)
                 line.Y = m.sizes[status][1] - line.Y - line.Font.Metrics().Height()
                 view.StatusText = append(view.StatusText, line)
@@ -194,7 +194,7 @@ func (m *Machine) Browser() *BrowserView {
 
             if line.Color != 0xcccccc &&
                 line.Y >= top &&
-                line.Y+line.Font.Metrics().Height() <= height &&
+                line.Y + line.Font.Metrics().Height() <= height &&
                 line.Left() >= 0 &&
                 line.Left() < right {
                 line.clipWidth = right - line.Left()
@@ -235,7 +235,7 @@ func (m *Machine) Browser() *BrowserView {
         }
     }
 
-    m.drawControls(view, width+left, height)
+    m.drawControls(view, width + left, height)
 
     view.Runs = append(view.Runs, treeText...)
 
@@ -246,7 +246,7 @@ func (m *Machine) Browser() *BrowserView {
             icon.Y = height - icon.Y - icon.H
 
             bounds := image.Rect(0, view.TreeTop, min(left, m.sizes[tree][0]), height)
-            rect := image.Rect(icon.X, icon.Y, icon.X+icon.W, icon.Y+icon.H).Intersect(bounds)
+            rect := image.Rect(icon.X, icon.Y, icon.X + icon.W, icon.Y + icon.H).Intersect(bounds)
 
             if !rect.Empty() {
                 icon.Source = rect.Sub(image.Pt(icon.X, icon.Y)).
@@ -269,7 +269,7 @@ func (m *Machine) Browser() *BrowserView {
 
         icon.Y = height - icon.Y - icon.H
 
-        if icon.Y+icon.H > 0 && icon.Y < height && icon.X >= 0 && icon.X < width {
+        if icon.Y + icon.H > 0 && icon.Y < height && icon.X >= 0 && icon.X < width {
             icon.X += left
             view.Icons = append(view.Icons, icon)
         }
@@ -299,21 +299,21 @@ func (m *Machine) copyIcon(p params) {
     }
 
     target, src, points, rop := p[0], p[1], p[3], p[4]
-    coord := func(n int) int { return int(int32(m.word(points + 4*n))) }
+    coord := func(n int) int { return int(int32(m.word(points + 4 * n))) }
 
     switch rop {
         case 0xee: // ROP_SRCPAINT
             dst := m.values[pair{target, psBitmap}]
 
-            if (src>>wordBits != resourceColorTag && src>>wordBits != fileColorTag) ||
+            if (src >> wordBits != resourceColorTag && src >> wordBits != fileColorTag) ||
                 m.bitmaps[dst] == nil {
                 return
             }
 
-            rect := image.Rect(coord(4), 32-coord(7), coord(6), 32-coord(5))
+            rect := image.Rect(coord(4), 32 - coord(7), coord(6), 32 - coord(5))
             icon := IconRun{Resource: src & wordMask, Source: rect}
 
-            if src>>wordBits == fileColorTag {
+            if src >> wordBits == fileColorTag {
                 icon.Resource = src - colorPlaneOffset
                 icon.artwork = m.services.fileIcons[icon.Resource]
 
@@ -332,10 +332,11 @@ func (m *Machine) copyIcon(p params) {
             }
 
             icon.Window, icon.X, icon.Y = target, coord(0), coord(1)
-            icon.W, icon.H = coord(2)-icon.X+1, coord(3)-icon.Y+1
+            icon.W, icon.H = coord(2) - icon.X + 1, coord(3) - icon.Y + 1
 
             if icon.W > 0 && icon.W <= 128 && icon.H > 0 && icon.H <= 128 {
                 m.icons = append(m.icons, icon)
+
                 m.paintSerial++
             }
     }
@@ -388,7 +389,7 @@ func (m *Machine) ClickWithModifiers(x, y, modifiers int) error {
         row := m.sizes[m.clientHWND][1] - 1 - y
 
         if tree != 0 && row >= 0 && row < m.sizes[tree][1] {
-            m.post(event{tree, wmButton1Click, x | row<<wordBits, flags})
+            m.post(event{tree, wmButton1Click, x | row << wordBits, flags})
             m.post(event{tree, paint})
 
             return m.Run()
@@ -397,7 +398,7 @@ func (m *Machine) ClickWithModifiers(x, y, modifiers int) error {
         return nil
     }
 
-    if x >= left && x < left+origin[0] && y >= 0 && y < m.sizes[m.clientHWND][1] {
+    if x >= left && x < left + origin[0] && y >= 0 && y < m.sizes[m.clientHWND][1] {
         h, pt := m.browserPoint(x, y)
 
         if h == m.clientHWND {
@@ -425,7 +426,7 @@ func (m *Machine) ClickWithModifiers(x, y, modifiers int) error {
         return nil
     }
 
-    pt := x | y<<wordBits
+    pt := x | y << wordBits
     current := m.Presentation
     serial := m.paintSerial
 
@@ -453,15 +454,15 @@ func (m *Machine) ClickWithModifiers(x, y, modifiers int) error {
 func (m *Machine) allowFilePress(view *BrowserView, body, x, y, modifiers int) bool {
     dir := m.Drive.resolve(view.Address)
 
-    if modifiers&kcShift != 0 || !m.Drive.dirs[dir] {
+    if modifiers & kcShift != 0 || !m.Drive.dirs[dir] {
         return true
     }
 
     for _, r := range view.Runs {
         if r.Window == body &&
-            r.X-25 <= x && x < r.X+r.Width() &&
-            y >= r.Y-2 && y < r.Y+19 &&
-            !m.canPreview(strings.TrimSuffix(dir, "\\")+"\\"+r.Text) {
+            r.X - 25 <= x && x < r.X + r.Width() &&
+            y >= r.Y - 2 && y < r.Y + 19 &&
+            !m.canPreview(strings.TrimSuffix(dir, "\\") + "\\" + r.Text) {
             return false
         }
     }
@@ -513,6 +514,7 @@ func (m *Machine) queueAddress(text string) {
 // Other windows keep their drawing while the guest updates a single pane.
 func (p *Presentation) clearText(handle int) {
     p.paintSerial++
+
     p.markCount -= len(p.marks[handle])
 
     delete(p.marks, handle)
@@ -548,7 +550,7 @@ func (m *Machine) canPreview(name string) bool {
         case strings.HasSuffix(path, ".EXE"):
             reason = "Starting another program from the virtual drive is unavailable. Open an OS/2 EXE in a separate PM Anywhere session."
 
-        case len(data) > 64<<10 && bytes.IndexByte(data[:4096], 0) >= 0:
+        case len(data) > 64 << 10 && bytes.IndexByte(data[:4096], 0) >= 0:
             reason = "Large binary previews are unavailable. For BMP files, use Bitmap Viewer."
     }
 

@@ -57,6 +57,7 @@ func (p *helpPage) layout(spans []ipf.Span, book *ipf.Book) {
                 //count rejected records too so repeated corrupt pictures cannot exhaust the host
                 if attempts < 16 && remaining > 0 {
                     attempts++
+
                     remaining -= p.figure(book, span, remaining)
                 }
 
@@ -95,7 +96,7 @@ func (p *helpPage) layout(spans []ipf.Span, book *ipf.Book) {
             gap = metrics.Width(" ")
         }
 
-        if x != 0 && x+gap+width > helpRight-helpLeft {
+        if x != 0 && x + gap + width > helpRight - helpLeft {
             p.height += line
             x = 0
             gap = 0
@@ -127,7 +128,7 @@ func (p *helpPage) text(text string, x, y int, face pmfont.Face, link int) {
         Text:      text,
         Color:     7,
         Font:      face,
-        clipWidth: max(1, helpRight-helpLeft-x),
+        clipWidth: max(1, helpRight - helpLeft - x),
     }
 
     if link >= 0 {
@@ -136,15 +137,15 @@ func (p *helpPage) text(text string, x, y int, face pmfont.Face, link int) {
     }
 
     if len(p.runs) != 0 {
-        last := &p.runs[len(p.runs)-1]
+        last := &p.runs[len(p.runs) - 1]
 
         if last.Y == y && last.Font == run.Font && last.Color == run.Color &&
-            last.Text != "•" && text != "•" && len(last.Text)+len(text) <= 2048 &&
-            (link < 0 || p.links[len(p.links)-1].topic == link) {
+            last.Text != "•" && text != "•" && len(last.Text) + len(text) <= 2048 &&
+            (link < 0 || p.links[len(p.links) - 1].topic == link) {
             last.Text += text
 
             if link >= 0 {
-                p.links[len(p.links)-1].bounds.Max.X = last.X + last.Width()
+                p.links[len(p.links) - 1].bounds.Max.X = last.X + last.Width()
             }
 
             return
@@ -152,7 +153,7 @@ func (p *helpPage) text(text string, x, y int, face pmfont.Face, link int) {
     }
 
     if link >= 0 {
-        bounds := image.Rect(x, y, x+run.Width(), y+face.Metrics().Height())
+        bounds := image.Rect(x, y, x + run.Width(), y + face.Metrics().Height())
         p.links = append(p.links, helpLink{bounds: bounds, topic: link})
     }
 
@@ -163,7 +164,6 @@ func (p *helpPage) text(text string, x, y int, face pmfont.Face, link int) {
 // pixel count so repeated image records share one allocation budget.
 func (p *helpPage) figure(book *ipf.Book, span ipf.Span, remaining int) int {
     source, err := book.Picture(span.Picture, remaining)
-
     if err != nil {
         return 0
     }
@@ -174,7 +174,7 @@ func (p *helpPage) figure(book *ipf.Book, span ipf.Span, remaining int) int {
     width := helpRight - helpLeft
 
     if size.X > width {
-        height := max(1, size.Y*width/size.X)
+        height := max(1, size.Y * width / size.X)
         small := image.NewRGBA(image.Rect(0, 0, width, height))
 
         xdraw.ApproxBiLinear.Scale(
@@ -204,7 +204,7 @@ func (p *helpPage) figure(book *ipf.Book, span ipf.Span, remaining int) int {
 // paint maps the current page to the PM client. All captions, text, images
 // and hit regions use the same logical coordinates on both host adapters.
 func (w *helpWindow) paint() {
-    limit := max(0, w.page.height-(helpBottom-helpTop))
+    limit := max(0, w.page.height - (helpBottom - helpTop))
     top := min(max(0, w.current.top), limit)
     w.current.top = top
 
@@ -251,7 +251,7 @@ func (w *helpWindow) paint() {
         y := run.Y - top + helpTop
         height := run.Font.Metrics().Height()
 
-        if y+height > helpBottom {
+        if y + height > helpBottom {
             break
         }
 
@@ -263,7 +263,7 @@ func (w *helpWindow) paint() {
         if run.Text == "•" {
             w.marks[w.clientHWND] = append(w.marks[w.clientHWND], Mark{
                 X:   run.X + helpLeft + 1,
-                Y:   y + height/2 - 1,
+                Y:   y + height / 2 - 1,
                 W:   3,
                 H:   3,
                 RGB: 0,
@@ -287,7 +287,7 @@ func (w *helpWindow) paint() {
 
 // highlight shows keyboard focus without changing the guest book's link text.
 func (w *helpWindow) highlight(bounds image.Rectangle) {
-    area := bounds.Add(image.Pt(helpLeft, helpTop-w.current.top))
+    area := bounds.Add(image.Pt(helpLeft, helpTop - w.current.top))
     area = area.Intersect(image.Rect(helpLeft, helpTop, helpRight, helpBottom))
 
     if area.Empty() {
@@ -308,7 +308,7 @@ func (w *helpWindow) highlight(bounds image.Rectangle) {
 func (p *helpPage) picture(top int) *Drawing {
     var output *image.RGBA
 
-    bounds := image.Rect(0, 0, helpRight-helpLeft, helpBottom-helpTop)
+    bounds := image.Rect(0, 0, helpRight - helpLeft, helpBottom - helpTop)
 
     for _, figure := range p.figures {
         pos := figure.position.Sub(image.Pt(0, top))

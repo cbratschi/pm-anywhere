@@ -78,14 +78,14 @@ func (m *Machine) bitmapInfo(handle, out int, legacy bool) int {
         case legacy:
             return 0
 
-        case handle>>wordBits == fileMaskTag && m.services.fileIcons[handle-maskPlaneOffset] != nil:
+        case handle >> wordBits == fileMaskTag && m.services.fileIcons[handle - maskPlaneOffset] != nil:
             width, height, depth = 32, 64, 1
 
-        case handle>>wordBits == fileColorTag && m.services.fileIcons[handle-colorPlaneOffset] != nil:
+        case handle >> wordBits == fileColorTag && m.services.fileIcons[handle - colorPlaneOffset] != nil:
             width, height, depth = 32, 32, 24
 
-        case handle>>wordBits == resourceMaskTag || handle>>wordBits == resourceColorTag:
-            raw := m.Image.Resource(rtPointer, handle&wordMask)
+        case handle >> wordBits == resourceMaskTag || handle >> wordBits == resourceColorTag:
+            raw := m.Image.Resource(rtPointer, handle & wordMask)
 
             if len(raw) < 26 {
                 return 0
@@ -93,7 +93,7 @@ func (m *Machine) bitmapInfo(handle, out int, legacy bool) int {
 
             width, height, depth = int(le.Uint16(raw[18:])), int(le.Uint16(raw[20:])), 1
 
-            if handle>>wordBits == resourceColorTag {
+            if handle >> wordBits == resourceColorTag {
                 height /= 2
                 depth = 4
             }
@@ -110,11 +110,11 @@ func (m *Machine) bitmapInfo(handle, out int, legacy bool) int {
 
     switch size {
         case 12:
-            m.words(out, 12, width|height<<16, 1|depth<<16)
+            m.words(out, 12, width | height << 16, 1 | depth << 16)
 
         case 16, 40, 64:
-            m.write(out+16, make([]byte, size-16))
-            m.words(out+4, width, height, 1|depth<<16)
+            m.write(out + 16, make([]byte, size - 16))
+            m.words(out + 4, width, height, 1 | depth << 16)
 
         default:
             return 0
@@ -196,7 +196,7 @@ func (p *Presentation) gpiFace(h int) pmfont.Face {
     face.Vertical = p.values[pair{h, psVerticalText}] != 0
 
     if s := p.spaces[h]; s != nil {
-        shear := s.attrs[charPrimitive-1].fields[8]
+        shear := s.attrs[charPrimitive - 1].fields[8]
 
         if shear[1] != 0 {
             slope := (int64(shear[0]) * 1024) / int64(shear[1])
@@ -237,7 +237,7 @@ func (c *fontCatalog) match(f pmfont.Face) int {
 // lookup resolves an FATTRS match number only inside this guest process.
 func (c *fontCatalog) lookup(id int, name string, em int) pmfont.Face {
     if id > 0 && id <= len(c.faces) {
-        f := c.faces[id-1]
+        f := c.faces[id - 1]
 
         if name == "" || strings.EqualFold(name, f.Name) {
             return f
@@ -257,7 +257,7 @@ func (m *Machine) fontAttributes(addr, em int) pmfont.Face {
         transformable = 0x0008
     )
 
-    data := m.read(addr+8, 32)
+    data := m.read(addr + 8, 32)
 
     if i := bytes.IndexByte(data, 0); i >= 0 {
         data = data[:i]
@@ -267,17 +267,17 @@ func (m *Machine) fontAttributes(addr, em int) pmfont.Face {
     match := m.word(addr + 4)
     f := m.matchedFonts.lookup(match, decode(data), em)
     flags := header >> 16
-    f.Underscore = flags&2 != 0
-    f.Bold = f.Bold || flags&32 != 0
-    f.Italic = f.Italic || flags&1 != 0
+    f.Underscore = flags & 2 != 0
+    f.Bold = f.Bold || flags & 32 != 0
+    f.Italic = f.Italic || flags & 1 != 0
 
-    if match != 0 || header&wordMask < recordSize {
+    if match != 0 || header & wordMask < recordSize {
         return f
     }
 
-    use := m.word(addr+52) >> 16
+    use := m.word(addr + 52) >> 16
 
-    if use&(outline|transformable) != 0 {
+    if use & (outline | transformable) != 0 {
         return f
     }
 
@@ -294,7 +294,7 @@ func fixedFontCell(f pmfont.Face, height, width int) pmfont.Face {
     //the largest built-in face uses a 48-pixel em and two pixels of leading
     if height < 0 || height > 50 ||
         width < 0 || width > 48 ||
-        height+width == 0 {
+        height + width == 0 {
         return f
     }
 
@@ -384,7 +384,7 @@ func (p *Presentation) setWindowFont(hwnd int, value string) {
     n, err := strconv.Atoi(points)
 
     if ok && err == nil && n > 0 && n <= 144 && name != "" {
-        p.fonts[pair{hwnd, 0}] = logicalFace(name, (n*96+36)/72)
+        p.fonts[pair{hwnd, 0}] = logicalFace(name, (n * 96 + 36) / 72)
     }
 }
 
@@ -393,19 +393,19 @@ func (p *Presentation) setWindowFont(hwnd int, value string) {
 func (m *Machine) queryWindowFont(p params) int {
     font := pmfont.Default
 
-    for hwnd, i := p[0], 0; hwnd != 0 && i < 64; hwnd, i = m.parents[hwnd], i+1 {
+    for hwnd, i := p[0], 0; hwnd != 0 && i < 64; hwnd, i = m.parents[hwnd], i + 1 {
         if face, ok := m.fonts[pair{hwnd, 0}]; ok {
             font = face
 
             break
         }
 
-        if p[6]&1 != 0 {
+        if p[6] & 1 != 0 {
             return 0
         }
     }
 
-    value := strconv.Itoa((font.Size()*72+48)/96) + "." + font.Name
+    value := strconv.Itoa((font.Size() * 72 + 48) / 96) + "." + font.Name
 
     if p[3] != 0 {
         m.words(p[3], 15)
@@ -450,7 +450,7 @@ func (m *Machine) queryFonts(p params) int {
 
     if p[5] != 0 && p[4] >= 68 && p[4] <= 512 {
         for _, face := range faces[:capacity] {
-            count += m.writeFontMetrics(face, p[4], p[5]+p[4]*count)
+            count += m.writeFontMetrics(face, p[4], p[5] + p[4] * count)
         }
     }
 
@@ -496,7 +496,7 @@ func (m *Machine) writeFontMetrics(f pmfont.Face, size, out int) int {
         f.Width(),
         metrics.Height(),
     } {
-        long(68+4*i, v)
+        long(68 + 4 * i, v)
     }
 
     short(122, 5)
@@ -506,7 +506,7 @@ func (m *Machine) writeFontMetrics(f pmfont.Face, size, out int) int {
     short(132, 255)
     short(134, '?')
     short(136, ' ')
-    short(138, (f.Size()*720+48)/96)
+    short(138, (f.Size() * 720 + 48) / 96)
     short(140, 45)
     short(142, 360)
 
@@ -525,7 +525,8 @@ func (m *Machine) writeFontMetrics(f pmfont.Face, size, out int) int {
     long(184, metrics.UnderlineSize())
     long(188, metrics.Underline())
     long(192, 1)
-    long(196, f.Size()/3)
+    long(196, f.Size() / 3)
+
     // FOCA stores the same sizes as 16-bit values. Widen them for
     // FONTMETRICS while retaining our CP850 character range and default.
     selection := 0
@@ -534,19 +535,19 @@ func (m *Machine) writeFontMetrics(f pmfont.Face, size, out int) int {
         short(64, int(a[0]))
 
         for j := 2; j < 14; j++ {
-            long(68+4*(j-2), int(a[j]))
+            long(68 + 4 * (j - 2), int(a[j]))
         }
 
         for j := 14; j <= 31; j++ {
             if j != 22 && j != 23 {
-                short(116+2*(j-14), int(a[j]))
+                short(116 + 2 * (j - 14), int(a[j]))
             }
         }
 
         selection = int(a[30])
 
         for j := 32; j <= 43; j++ {
-            long(152+4*(j-32), int(int16(a[j])))
+            long(152 + 4 * (j - 32), int(int16(a[j])))
         }
     }
 
@@ -557,7 +558,7 @@ func (m *Machine) writeFontMetrics(f pmfont.Face, size, out int) int {
     if f.Bold || metrics.Bold {
         short(122, 7)
 
-        selection = selection&^64 | 32
+        selection = selection &^ 64 | 32
     }
 
     if f.Underscore {

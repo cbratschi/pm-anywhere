@@ -15,7 +15,7 @@ func (d *Drive) Letters() string {
     var letters strings.Builder
 
     for letter := byte('C'); letter <= 'Z'; letter++ {
-        if d.mask&(1<<(letter-'A')) != 0 {
+        if d.mask & (1 << (letter - 'A')) != 0 {
             letters.WriteByte(letter)
         }
     }
@@ -73,7 +73,7 @@ func (d *Drive) Mount(letter string, entries map[string][]byte) error {
 
             total += len(data)
 
-            if len(data) > maxFile || total > 2*maxFile || len(files)+len(d.files) >= 128 {
+            if len(data) > maxFile || total > 2 * maxFile || len(files) + len(d.files) >= 128 {
                 return fmt.Errorf("mount exceeds session limits (128 files, 16 MiB each, 32 MiB total)")
             }
 
@@ -95,7 +95,7 @@ func (d *Drive) Mount(letter string, entries map[string][]byte) error {
 
             dirs[dir] = rel
 
-            if len(d.dirs)+len(dirs) > 256 {
+            if len(d.dirs) + len(dirs) > 256 {
                 return fmt.Errorf("too many directories in this session")
             }
 
@@ -128,11 +128,11 @@ func (d *Drive) disk(number int) byte {
         return d.current
     }
 
-    if number < 3 || number > 26 || d.mask&(1<<(number-1)) == 0 {
+    if number < 3 || number > 26 || d.mask & (1 << (number - 1)) == 0 {
         return 0
     }
 
-    return byte(number-1) + 'A'
+    return byte(number - 1) + 'A'
 }
 
 // resolve handles drive-relative paths and per-drive working directories.
@@ -157,7 +157,7 @@ func (d *Drive) resolve(name string) string {
 
     if strings.HasPrefix(s, "//") ||
         strings.ContainsAny(s, ":\x00") ||
-        strings.Contains("/"+s+"/", "/../") {
+        strings.Contains("/" + s + "/", "/../") {
         return ""
     }
 

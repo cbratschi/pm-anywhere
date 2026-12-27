@@ -17,7 +17,7 @@ func ScreenFonts(data []byte) (fonts [4][]byte, err error) {
         start = int(le.Uint32(data[60:]))
     }
 
-    check(start <= len(data)-132, "truncated LX header")
+    check(start <= len(data) - 132, "truncated LX header")
 
     h := data[start:]
     u := func(at int) int { return int(le.Uint32(h[at:])) }
@@ -45,39 +45,40 @@ func ScreenFonts(data []byte) (fonts [4][]byte, err error) {
         }
 
         check(
-            fonts[id-300] == nil && obj > 0 && obj <= u(lxObjectCount) && n > 0 && n <= 65536,
+            fonts[id - 300] == nil && obj > 0 && obj <= u(lxObjectCount) && n > 0 && n <= 65536,
             "invalid screen font resource %d",
             id,
         )
 
-        pos := u(lxObjectTable) + (obj-1)*lxObjectBytes
-        first, count := u(pos+12), u(pos+16)
+        pos := u(lxObjectTable) + (obj - 1) * lxObjectBytes
+        first, count := u(pos + 12), u(pos + 16)
 
         check(
             first >= 1 &&
                 count <= u(lxPageCount) &&
-                first-1+count <= u(lxPageCount) &&
-                off+n <= min(u(pos), count*page),
+                first - 1 + count <= u(lxPageCount) &&
+                off + n <= min(u(pos), count * page),
             "invalid screen font object",
         )
+
         // The first and last pages may contain unrelated data. Return a
         // private copy of exactly the resource selected by the table.
-        buf := make([]byte, (off%page+n+page-1)&-page)
+        buf := make([]byte, (off % page + n + page - 1) & -page)
 
         for i := 0; i < len(buf); i += page {
-            rec := reader{h, u(lxPageTable) + lxPageEntryBytes*(first-1+off/page+i/page)}
+            rec := reader{h, u(lxPageTable) + lxPageEntryBytes * (first - 1 + off / page + i / page)}
             offset := u(lxDataPages) + (rec.u32() << u(lxPageShift))
             length, encoding := rec.u16(), rec.u16()
 
-            check(offset+length <= len(data), "short font page")
-            expand(buf[i:i+page], data[offset:offset+length], encoding)
+            check(offset + length <= len(data), "short font page")
+            expand(buf[i:i + page], data[offset:offset + length], encoding)
         }
 
-        fonts[id-300] = bytes.Clone(buf[off%page : off%page+n])
+        fonts[id - 300] = bytes.Clone(buf[off % page : off % page + n])
     }
 
     for i, f := range fonts {
-        check(f != nil, "missing WarpSans resource %d", 300+i)
+        check(f != nil, "missing WarpSans resource %d", 300 + i)
     }
 
     return fonts, nil

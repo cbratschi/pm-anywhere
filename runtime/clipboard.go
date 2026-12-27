@@ -31,7 +31,7 @@ func (m *Machine) emptyClipboard() {
     }
 
     for _, entry := range old.formats {
-        if entry.flags&0x401 == 0x400 && entry.data != 0 && m.alloc[entry.data] != 0 {
+        if entry.flags & 0x401 == 0x400 && entry.data != 0 && m.alloc[entry.data] != 0 {
             m.memoryAPI("DosFreeMem", entry.data, 0, 0)
         }
     }
@@ -105,7 +105,7 @@ func (m *Machine) clipboardAPI(api string, p params) int {
             board.owner = p[1]
 
         case "WinSetClipbrdData":
-            if p[2] == 0 || p[3]&^0x603 != 0 || p[3]&0x600 == 0x600 ||
+            if p[2] == 0 || p[3] &^ 0x603 != 0 || p[3] & 0x600 == 0x600 ||
                 p[1] == 0 && board.owner == 0 {
                 return 0
             }

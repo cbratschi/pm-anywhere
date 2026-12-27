@@ -75,7 +75,7 @@ func (m *Machine) paintPart(h int, r image.Rectangle, ink int, dotted bool) {
     pixel := rasterColor(m.resolveColor(h, ink))
 
     if part.Dx() == 1 && part.Dy() == 1 {
-        dst.SetRGBA(bounds.Min.X+part.Min.X, bounds.Max.Y-1-part.Min.Y, pixel)
+        dst.SetRGBA(bounds.Min.X + part.Min.X, bounds.Max.Y - 1 - part.Min.Y, pixel)
 
         return
     }
@@ -83,8 +83,8 @@ func (m *Machine) paintPart(h int, r image.Rectangle, ink int, dotted bool) {
     if dotted {
         for y := part.Min.Y; y < part.Max.Y; y++ {
             for x := part.Min.X; x < part.Max.X; x++ {
-                if (x-r.Min.X+y-r.Min.Y)&1 == 0 {
-                    dst.SetRGBA(bounds.Min.X+x, bounds.Max.Y-1-y, pixel)
+                if (x - r.Min.X + y - r.Min.Y) & 1 == 0 {
+                    dst.SetRGBA(bounds.Min.X + x, bounds.Max.Y - 1 - y, pixel)
                 }
             }
         }
@@ -93,10 +93,10 @@ func (m *Machine) paintPart(h int, r image.Rectangle, ink int, dotted bool) {
     }
 
     target := image.Rect(
-        bounds.Min.X+part.Min.X,
-        bounds.Max.Y-part.Max.Y,
-        bounds.Min.X+part.Max.X,
-        bounds.Max.Y-part.Min.Y,
+        bounds.Min.X + part.Min.X,
+        bounds.Max.Y - part.Max.Y,
+        bounds.Min.X + part.Max.X,
+        bounds.Max.Y - part.Min.Y,
     )
 
     draw.Draw(dst, target, image.NewUniform(pixel), image.Point{}, draw.Src)
@@ -131,8 +131,8 @@ func (m *Machine) drawBox(p params) int {
         return 1
     }
 
-    l, r := min(first[0], last[0]), max(first[0], last[0])+1
-    bottom, top := min(first[1], last[1]), max(first[1], last[1])+1
+    l, r := min(first[0], last[0]), max(first[0], last[0]) + 1
+    bottom, top := min(first[1], last[1]), max(first[1], last[1]) + 1
 
     if p[1] != 2 {
         m.paintArea(h, image.Rect(l, bottom, r, top))
@@ -141,10 +141,10 @@ func (m *Machine) drawBox(p params) int {
     if p[1] != 1 {
         ink := m.primitiveInk(h, linePrimitive)
 
-        m.paintDevice(h, image.Rect(l, bottom, r, bottom+1), ink, false)
-        m.paintDevice(h, image.Rect(l, top-1, r, top), ink, false)
-        m.paintDevice(h, image.Rect(l, bottom, l+1, top), ink, false)
-        m.paintDevice(h, image.Rect(r-1, bottom, r, top), ink, false)
+        m.paintDevice(h, image.Rect(l, bottom, r, bottom + 1), ink, false)
+        m.paintDevice(h, image.Rect(l, top - 1, r, top), ink, false)
+        m.paintDevice(h, image.Rect(l, bottom, l + 1, top), ink, false)
+        m.paintDevice(h, image.Rect(r - 1, bottom, r, top), ink, false)
     }
 
     return 1
@@ -161,11 +161,11 @@ func (m *Machine) strokeSegment(h int, a, b pair, width int) {
 
     ink := m.primitiveInk(h, linePrimitive)
     x, y, u, v := a[0], a[1], b[0], b[1]
-    low, high := width/2, width-width/2
+    low, high := width / 2, width - width / 2
 
     if x == u || y == v {
         if pattern != 1 && pattern != 9 {
-            area := image.Rect(min(x, u)-low, min(y, v)-low, max(x, u)+high, max(y, v)+high)
+            area := image.Rect(min(x, u) - low, min(y, v) - low, max(x, u) + high, max(y, v) + high)
 
             m.paintDevice(h, area, ink, false)
 
@@ -179,7 +179,7 @@ func (m *Machine) strokeSegment(h int, a, b pair, width int) {
         }
     }
 
-    dx, dy := u-x, v-y
+    dx, dy := u - x, v - y
     steps := max(dx, -dx, dy, -dy)
 
     if steps < 1 || steps > maxSurfaceAxis {
@@ -187,13 +187,13 @@ func (m *Machine) strokeSegment(h int, a, b pair, width int) {
     }
 
     for i := 0; i <= steps; i++ {
-        if pattern == 1 && i%2 != 0 || pattern == 9 && i%2 == 0 {
+        if pattern == 1 && i % 2 != 0 || pattern == 9 && i % 2 == 0 {
             continue
         }
 
-        cx := x + int(math.Round(float64(dx*i)/float64(steps)))
-        cy := y + int(math.Round(float64(dy*i)/float64(steps)))
+        cx := x + int(math.Round(float64(dx * i) / float64(steps)))
+        cy := y + int(math.Round(float64(dy * i) / float64(steps)))
 
-        m.paintDevice(h, image.Rect(cx-low, cy-low, cx+high, cy+high), ink, false)
+        m.paintDevice(h, image.Rect(cx - low, cy - low, cx + high, cy + high), ink, false)
     }
 }

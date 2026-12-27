@@ -137,7 +137,7 @@ func (m *Machine) transferObject(handle, folder int, move bool) int {
         return 0
     }
 
-    name := source.path[strings.LastIndexByte(source.path, '\\')+1:]
+    name := source.path[strings.LastIndexByte(source.path, '\\') + 1:]
     target := m.Drive.resolve(strings.TrimSuffix(destination.path, "\\") + "\\" + name)
 
     if target == "" || m.objectExists(target) {

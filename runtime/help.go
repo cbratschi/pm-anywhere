@@ -55,7 +55,7 @@ func (m *Machine) createHelp(at int) int {
         library: m.text(m.word(at + 40)),
     }
 
-    m.words(at+4, 0)
+    m.words(at + 4, 0)
 
     return handle
 }
@@ -141,7 +141,6 @@ func (m *Machine) helpMessage(h *helpInstance, msg, a, b int) int {
     }
 
     book, err := ipf.Open(data)
-
     if err != nil {
         return helpInvalidBook
     }
@@ -175,7 +174,7 @@ func (m *Machine) helpLibrary(name string) []byte {
     }
 
     for _, root := range []string{"C:\\", "C:\\OS2\\HELP\\"} {
-        if data, ok := m.Drive.files[m.Drive.resolve(root+name)]; ok {
+        if data, ok := m.Drive.files[m.Drive.resolve(root + name)]; ok {
             return data
         }
     }
@@ -210,11 +209,11 @@ func (m *Machine) helpTopic(h *helpInstance, book *ipf.Book, msg, a, b int) (int
                 return helpUsage, true
             }
 
-            if b&wordMask == 1 {
+            if b & wordMask == 1 {
                 return book.NamedPanel(m.text(a))
             }
 
-            if b&wordMask == 0 {
+            if b & wordMask == 0 {
                 return book.Panel(uint16(a))
             }
     }
@@ -306,27 +305,27 @@ func (m *Machine) tablePanel(table, window, item int) uint16 {
 
     var records []byte
 
-    resource := uint32(table)>>16 == 0xffff
+    resource := uint32(table) >> 16 == 0xffff
 
     if resource {
-        records = m.Image.Resource(rtHelpTable, table&wordMask)
+        records = m.Image.Resource(rtHelpTable, table & wordMask)
     }
 
     for i := 0; i < 4096; i += 8 {
         var record []byte
 
         if resource {
-            if i+8 > len(records) {
+            if i + 8 > len(records) {
                 return 0
             }
 
-            record = records[i : i+8]
+            record = records[i : i + 8]
         } else {
-            if le.Uint16(m.read(table+i, 2)) == 0 {
+            if le.Uint16(m.read(table + i, 2)) == 0 {
                 return 0
             }
 
-            record = m.read(table+i, 8)
+            record = m.read(table + i, 8)
         }
 
         id := int(le.Uint16(record))
@@ -341,8 +340,8 @@ func (m *Machine) tablePanel(table, window, item int) uint16 {
 
         sub := le.Uint32(record[2:])
 
-        if sub>>16 == 0xffff && item > 0 {
-            entries := m.Image.Resource(rtHelpSubTable, int(sub&wordMask))
+        if sub >> 16 == 0xffff && item > 0 {
+            entries := m.Image.Resource(rtHelpSubTable, int(sub & wordMask))
 
             if panel := subtablePanel(entries, item); panel != 0 {
                 return panel
@@ -368,7 +367,7 @@ func subtablePanel(entries []byte, item int) uint16 {
         return 0
     }
 
-    for pos := 2; pos+step <= len(entries); pos += step {
+    for pos := 2; pos + step <= len(entries); pos += step {
         id := le.Uint16(entries[pos:])
 
         if id == 0 {
@@ -376,7 +375,7 @@ func subtablePanel(entries []byte, item int) uint16 {
         }
 
         if int(id) == item {
-            return le.Uint16(entries[pos+2:])
+            return le.Uint16(entries[pos + 2:])
         }
     }
 

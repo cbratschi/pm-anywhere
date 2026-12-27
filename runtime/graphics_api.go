@@ -74,7 +74,7 @@ func (m *Machine) graphicsAPI(api string, p params) int {
             if src := m.bitmaps[m.values[pair{p[0], psBitmap}]]; src != nil {
                 b := src.Bounds()
 
-                return packedRGB(src.At(b.Min.X+point[0], b.Max.Y-1-point[1]))
+                return packedRGB(src.At(b.Min.X + point[0], b.Max.Y - 1 - point[1]))
             }
 
             return m.markColor(p[0], point[0], point[1])
@@ -83,7 +83,7 @@ func (m *Machine) graphicsAPI(api string, p params) int {
             return m.resolveColor(p[0], int(int32(p[2])))
 
         case "GpiQueryWidthTable":
-            if p[1] > 255 || p[2] > 256-p[1] {
+            if p[1] > 255 || p[2] > 256 - p[1] {
                 return 0
             }
 
@@ -111,9 +111,9 @@ func (m *Machine) graphicsAPI(api string, p params) int {
                 }
 
                 if api == "GpiQuerySetIds" && count < p[1] {
-                    m.words(p[2]+count*4, kind)
-                    m.words(p[3]+count*8, 0, 0)
-                    m.words(p[4]+count*4, id)
+                    m.words(p[2] + count * 4, kind)
+                    m.words(p[3] + count * 8, 0, 0)
+                    m.words(p[4] + count * 4, id)
                 }
 
                 count++
@@ -237,7 +237,7 @@ func (m *Machine) graphicsAPI(api string, p params) int {
                 delete(m.fonts, pair{p[0], p[1]})
 
                 if s := m.spaces[p[0]]; s != nil {
-                    if s.attrs[areaPrimitive-1].fields[4][0] == p[1] {
+                    if s.attrs[areaPrimitive - 1].fields[4][0] == p[1] {
                         m.setPrimitive(p[0], areaPrimitive, 4, pair{}, true)
                     }
 
@@ -271,7 +271,7 @@ func (m *Machine) graphicsAPI(api string, p params) int {
         case "GpiQueryCharBox":
             f := m.face(p[0])
 
-            m.words(p[1], f.Width()<<16, f.Size()<<16)
+            m.words(p[1], f.Width() << 16, f.Size() << 16)
 
         case "GpiQueryTextAlignment":
             m.words(p[1], m.values[pair{p[0], psTextAlignX}])
@@ -306,14 +306,14 @@ func (m *Machine) graphicsAPI(api string, p params) int {
 
             metrics := m.face(p[0]).Metrics()
             text := m.read(p[3], p[2])
-            points := make([]byte, 8*(len(text)+1))
+            points := make([]byte, 8 * (len(text) + 1))
 
             for i := 0; i <= len(text); i++ {
-                le.PutUint32(points[8*i:], uint32(position[0]))
-                le.PutUint32(points[8*i+4:], uint32(position[1]))
+                le.PutUint32(points[8 * i:], uint32(position[0]))
+                le.PutUint32(points[8 * i + 4:], uint32(position[1]))
 
                 if i < len(text) {
-                    position[0] += metrics.Measure(text[i : i+1])
+                    position[0] += metrics.Measure(text[i : i + 1])
                 }
             }
 
@@ -343,11 +343,11 @@ func (m *Machine) graphicsAPI(api string, p params) int {
 
             if m.values[pair{p[0], psVerticalText}] != 0 {
                 for i := 0; i < len(box); i += 2 {
-                    box[i], box[i+1] = -box[i+1], box[i]
+                    box[i], box[i + 1] = -box[i + 1], box[i]
                 }
             }
 
-            m.words(p[4], box[:min(5, p[3])*2]...)
+            m.words(p[4], box[:min(5, p[3]) * 2]...)
 
         case "GpiQueryColorIndex":
             table, format, _ := m.colorEntries(p[0])
@@ -360,9 +360,9 @@ func (m *Machine) graphicsAPI(api string, p params) int {
 
         case "DevQueryCaps":
             for i := range min(128, p[2]) {
-                value := deviceCaps[p[1]+i]
+                value := deviceCaps[p[1] + i]
 
-                m.words(p[3]+4*i, value)
+                m.words(p[3] + 4 * i, value)
             }
 
         case "DevOpenDC", "DevCloseDC", "DevQueryHardcopyCaps", "DevPostDeviceModes", "DevEscape":
@@ -383,8 +383,8 @@ func (m *Machine) graphicsAPI(api string, p params) int {
 
         case "GpiWCBitBlt":
             if _, icon := m.planes[p[1]]; icon ||
-                p[1]>>wordBits == resourceMaskTag || p[1]>>wordBits == resourceColorTag ||
-                p[1]>>wordBits == fileMaskTag || p[1]>>wordBits == fileColorTag {
+                p[1] >> wordBits == resourceMaskTag || p[1] >> wordBits == resourceColorTag ||
+                p[1] >> wordBits == fileMaskTag || p[1] >> wordBits == fileColorTag {
                 m.copyIcon(p)
 
                 return 1
@@ -403,7 +403,7 @@ func (m *Machine) graphicsAPI(api string, p params) int {
             return old
 
         case "GpiCharStringPosAt":
-            m.drawText(p[0], p[1], p[4], p[5], p[3]&0x200 != 0)
+            m.drawText(p[0], p[1], p[4], p[5], p[3] & 0x200 != 0)
 
             return p[4]
 
@@ -425,7 +425,7 @@ func (m *Machine) graphicsAPI(api string, p params) int {
             return m.storeImage(m.Image.Resource(rtBitmap, p[2]))
 
         case "GpiCreateBitmap":
-            if p[2]&4 == 0 {
+            if p[2] & 4 == 0 {
                 return m.bitmap(p[1], 0, 0)
             }
 

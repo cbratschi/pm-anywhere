@@ -19,7 +19,7 @@ type graphicsPath struct {
 // add appends a polyline to a path, starting a new figure after a move.
 // Reject the entire append if it would exceed the path vertex budget.
 func (path *graphicsPath) add(points []pair, separate bool) int {
-    if !path.open || len(points) == 0 || path.count+len(points) > 16384 {
+    if !path.open || len(points) == 0 || path.count + len(points) > 16384 {
         return 0
     }
 
@@ -28,7 +28,7 @@ func (path *graphicsPath) add(points []pair, separate bool) int {
     if separate || n == 0 || path.moved {
         path.contours = append(path.contours, slices.Clone(points))
     } else {
-        path.contours[n-1] = append(path.contours[n-1], points[1:]...)
+        path.contours[n - 1] = append(path.contours[n - 1], points[1:]...)
     }
 
     path.moved = separate
@@ -62,7 +62,7 @@ func contourRegion(contours [][]pair, winding bool) ([]image.Rectangle, bool) {
         }
     }
 
-    if top-bottom > 16384 || (top-bottom)*count > 32<<20 {
+    if top - bottom > 16384 || (top - bottom) * count > 32 << 20 {
         return nil, false
     }
 
@@ -77,7 +77,7 @@ func contourRegion(contours [][]pair, winding bool) ([]image.Rectangle, bool) {
                 continue
             }
 
-            a := contour[len(contour)-1]
+            a := contour[len(contour) - 1]
 
             for _, b := range contour {
                 if (a[1] > y) != (b[1] > y) {
@@ -87,8 +87,8 @@ func contourRegion(contours [][]pair, winding bool) ([]image.Rectangle, bool) {
                         direction = -1
                     }
 
-                    t := (float64(y-a[1]) + 0.5) / float64(b[1]-a[1])
-                    x := int(math.Ceil(float64(a[0]) + t*float64(b[0]-a[0]) - 0.5))
+                    t := (float64(y - a[1]) + 0.5) / float64(b[1] - a[1])
+                    x := int(math.Ceil(float64(a[0]) + t * float64(b[0] - a[0]) - 0.5))
 
                     crossings = append(crossings, pathCrossing{x, direction})
                 }
@@ -113,9 +113,9 @@ func contourRegion(contours [][]pair, winding bool) ([]image.Rectangle, bool) {
             }
 
             if level == 0 && c.x > start {
-                if n := len(parts); n > 0 && parts[n-1].Min.X == start &&
-                    parts[n-1].Max.X == c.x && parts[n-1].Max.Y == y {
-                    parts[n-1].Max.Y++
+                if n := len(parts); n > 0 && parts[n - 1].Min.X == start &&
+                    parts[n - 1].Max.X == c.x && parts[n - 1].Max.Y == y {
+                    parts[n - 1].Max.Y++
 
                     continue
                 }
@@ -124,7 +124,7 @@ func contourRegion(contours [][]pair, winding bool) ([]image.Rectangle, bool) {
                     return nil, false
                 }
 
-                parts = append(parts, image.Rect(start, y, c.x, y+1))
+                parts = append(parts, image.Rect(start, y, c.x, y + 1))
             }
         }
     }
@@ -177,7 +177,7 @@ func (m *Machine) outputContours(h int, contours [][]pair, fill, stroke bool, op
     }
 
     if fill {
-        parts, valid := contourRegion(mapped, options&2 != 0)
+        parts, valid := contourRegion(mapped, options & 2 != 0)
 
         if !valid {
             return 0
@@ -194,8 +194,8 @@ func (m *Machine) outputContours(h int, contours [][]pair, fill, stroke bool, op
 
         for _, points := range mapped {
             for i := 1; i < len(points); i++ {
-                a, b := points[i-1], points[i]
-                dx, dy := b[0]-a[0], b[1]-a[1]
+                a, b := points[i - 1], points[i]
+                dx, dy := b[0] - a[0], b[1] - a[1]
                 budget -= max(dx, -dx, dy, -dy, 1) * width
 
                 if budget < 0 {
@@ -237,7 +237,7 @@ func (m *Machine) pathAPI(api string, p params) int {
             return 1
     }
 
-    if path.open || path.id != 1 || p[1] != 1 || p[2]&^10 != 0 {
+    if path.open || path.id != 1 || p[1] != 1 || p[2] &^ 10 != 0 {
         return 0
     }
 
@@ -263,7 +263,7 @@ func (m *Machine) pathAPI(api string, p params) int {
                 return 0
             }
 
-            parts, valid := contourRegion(mapped, p[2]&2 != 0)
+            parts, valid := contourRegion(mapped, p[2] & 2 != 0)
 
             if !valid {
                 return 0

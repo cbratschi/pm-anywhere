@@ -35,7 +35,7 @@ func (p *Presentation) eraseTextCells(h int, area image.Rectangle, ink int) bool
             x := run.Left()
             top := run.Y + run.Font.Metrics().Height()
 
-            if top <= area.Max.Y && x >= area.Min.X && x+run.Width() <= area.Max.X {
+            if top <= area.Max.Y && x >= area.Min.X && x + run.Width() <= area.Max.X {
                 continue
             }
         }
@@ -66,11 +66,11 @@ func (m *Machine) windowText(p params) int {
     data := m.read(ptr, n)
     mnemonic := -1
 
-    if style&dtMnemonic != 0 {
+    if style & dtMnemonic != 0 {
         buf := make([]byte, 0, len(data))
 
         for i := 0; i < len(data); i++ {
-            if data[i] == '~' && i+1 < len(data) {
+            if data[i] == '~' && i + 1 < len(data) {
                 i++
 
                 if data[i] != '~' {
@@ -86,7 +86,7 @@ func (m *Machine) windowText(p params) int {
 
     face := m.face(h)
 
-    if style&dtTextAttrs != 0 {
+    if style & dtTextAttrs != 0 {
         face = m.gpiFace(h)
     }
 
@@ -98,13 +98,13 @@ func (m *Machine) windowText(p params) int {
 
     x, top := at(0), at(12)
 
-    if style&dtQueryExtent != 0 {
-        m.words(rect+4, top-height, x+width)
+    if style & dtQueryExtent != 0 {
+        m.words(rect + 4, top - height, x + width)
 
         return n
     }
 
-    if style&dtEraseRect != 0 {
+    if style & dtEraseRect != 0 {
         area := image.Rect(x, at(4), at(8), top)
 
         if !m.eraseTextCells(h, area, int(int32(p[5]))) {
@@ -116,17 +116,17 @@ func (m *Machine) windowText(p params) int {
         return n
     }
 
-    if style&dtCenter != 0 {
+    if style & dtCenter != 0 {
         x += (at(8) - x - width) / 2
-    } else if style&dtRight != 0 {
+    } else if style & dtRight != 0 {
         x = at(8) - width
     }
 
     y := top - height
 
-    if style&dtVCenter != 0 {
-        y = at(4) + (top-at(4)-height)/2
-    } else if style&dtBottom != 0 {
+    if style & dtVCenter != 0 {
+        y = at(4) + (top - at(4) - height) / 2
+    } else if style & dtBottom != 0 {
         y = at(4)
     }
 
@@ -140,16 +140,16 @@ func (m *Machine) windowText(p params) int {
         Font:   face,
     }
 
-    if style&dtTextAttrs != 0 {
+    if style & dtTextAttrs != 0 {
         m.applyTextColor(&run)
     }
 
     m.Labels = append(m.Labels, run)
 
-    if style&dtUnderscore != 0 || face.Underscore {
+    if style & dtUnderscore != 0 || face.Underscore {
         m.underline(run, 0, width)
     } else if mnemonic >= 0 {
-        m.underline(run, metrics.Measure(data[:mnemonic]), metrics.Measure(data[:mnemonic+1]))
+        m.underline(run, metrics.Measure(data[:mnemonic]), metrics.Measure(data[:mnemonic + 1]))
     }
 
     return n

@@ -52,7 +52,7 @@ func (m *Machine) fileRange(address int) (fileLock, bool) {
     start := le.Uint64(data)
     size := le.Uint64(data[8:])
 
-    if start > 1<<63-1 || size > 1<<63-1-start || size == 0 && start != 0 {
+    if start > 1 << 63 - 1 || size > 1 << 63 - 1 - start || size == 0 && start != 0 {
         return fileLock{}, false
     }
 
@@ -71,7 +71,7 @@ func (m *Machine) setFileLocks(p params) int {
     release, valid := m.fileRange(p[1])
     next, ok := m.fileRange(p[2])
 
-    if !valid || !ok || p[4]&^3 != 0 || release.end == 0 && next.end == 0 {
+    if !valid || !ok || p[4] &^ 3 != 0 || release.end == 0 && next.end == 0 {
         return rcInvalidParameter
     }
 
@@ -92,7 +92,7 @@ func (m *Machine) setFileLocks(p params) int {
     }
 
     if next.end != 0 {
-        next.shared = p[4]&1 != 0
+        next.shared = p[4] & 1 != 0
 
         for _, other := range m.Drive.handles {
             if other.key != f.key {
@@ -117,7 +117,7 @@ func (m *Machine) setFileLocks(p params) int {
     }
 
     if removed >= 0 {
-        f.locks = append(f.locks[:removed], f.locks[removed+1:]...)
+        f.locks = append(f.locks[:removed], f.locks[removed + 1:]...)
     }
 
     if next.end != 0 {
@@ -216,7 +216,7 @@ func (d *Drive) fits(name string, n int) bool {
         }
     }
 
-    return n <= 2*maxFile+d.scratch
+    return n <= 2 * maxFile + d.scratch
 }
 
 // Put copies b into the drive and returns its canonical OS/2 path.
@@ -245,6 +245,7 @@ func (d *Drive) Put(name string, b []byte) (string, error) {
     }
 
     delete(d.ea, k)
+
     d.files[k] = append([]byte{}, b...)
 
     return k, nil
@@ -287,7 +288,7 @@ func (m *Machine) openRegularFile(name string, p params) int {
     mode := p[6]
     share := mode & openShareMask
 
-    if mode&openAccessMask > openAccessReadWrite ||
+    if mode & openAccessMask > openAccessReadWrite ||
         share < openShareDenyReadWrite || share > openShareDenyNone {
         m.words(p[1], 0)
 
@@ -319,7 +320,7 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
     k := d.resolve(name)
 
     if k == "" || d.dirs[k] ||
-        k[0] != 'C' && (mode&fileAccessBits != 0 || flags&openActionReplaceIfExists != 0) {
+        k[0] != 'C' && (mode & fileAccessBits != 0 || flags & openActionReplaceIfExists != 0) {
         return rcAccessDenied, 0, 0
     }
 
@@ -334,7 +335,7 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
             return rcPathNotFound, 0, 0
         }
 
-        if flags&openActionCreateIfNew == 0 {
+        if flags & openActionCreateIfNew == 0 {
             //callers use ERROR_OPEN_FAILED to retry with OPEN_ACTION_CREATE_IF_NEW
             return rcOpenFailed, 0, 0
         }
@@ -344,13 +345,13 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
         }
 
         action = fileCreated
-    } else if flags&openActionReplaceIfExists != 0 {
-        if mode&fileAccessBits == 0 {
+    } else if flags & openActionReplaceIfExists != 0 {
+        if mode & fileAccessBits == 0 {
             return rcAccessDenied, 0, 0
         }
 
         action = fileTruncated
-    } else if flags&openActionOpenIfExists == 0 {
+    } else if flags & openActionOpenIfExists == 0 {
         return rcOpenFailed, 0, 0
     }
 
@@ -422,10 +423,10 @@ func (m *Machine) fileAPI(api string, handle, buffer, count, actual int) int {
                 return rcAccessDenied
             }
 
-            n := min(count, max(0, len(buf)-f.pos))
+            n := min(count, max(0, len(buf) - f.pos))
 
             if n > 0 {
-                m.write(buffer, buf[f.pos:f.pos+n])
+                m.write(buffer, buf[f.pos:f.pos + n])
 
                 if m.readAllowance > 0 {
                     m.useAllowance(time.Now(), &m.readAllowance)
@@ -444,11 +445,11 @@ func (m *Machine) fileAPI(api string, handle, buffer, count, actual int) int {
             size := buffer
 
             if api == "DosWrite" {
-                if count < 0 || count > maxFile || count > max(maxFile, drive.scratch)-f.pos {
+                if count < 0 || count > maxFile || count > max(maxFile, drive.scratch) - f.pos {
                     return rcDiskFull
                 }
 
-                size = max(len(buf), f.pos+count)
+                size = max(len(buf), f.pos + count)
             }
 
             if !drive.fits(f.key, size) {
@@ -458,8 +459,8 @@ func (m *Machine) fileAPI(api string, handle, buffer, count, actual int) int {
             growing := size > len(buf)
 
             if growing {
-                buf = append(buf, make([]byte, size-len(buf))...)
-            } else if size < len(buf)/2 {
+                buf = append(buf, make([]byte, size - len(buf))...)
+            } else if size < len(buf) / 2 {
                 //a truncated file must release its previous allocation against the drive quota
                 buf = append([]byte(nil), buf[:size]...)
             }

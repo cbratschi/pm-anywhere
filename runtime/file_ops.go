@@ -113,7 +113,7 @@ func (d *Drive) copyVirtualFile(from, to string, flags int) int {
 
     previous, exists := d.files[to]
 
-    if exists && flags&(copyExisting|copyAppend) == 0 {
+    if exists && flags & (copyExisting | copyAppend) == 0 {
         return rcAccessDenied
     }
 
@@ -123,7 +123,7 @@ func (d *Drive) copyVirtualFile(from, to string, flags int) int {
         }
     }
 
-    appendData := exists && flags&copyAppend != 0
+    appendData := exists && flags & copyAppend != 0
     size := len(data)
 
     if appendData {
@@ -153,7 +153,7 @@ func (d *Drive) copyVirtualFile(from, to string, flags int) int {
 // copyPath implements DosCopy for files and directory trees. Both names are
 // interpreted inside the guest. OS/2 wildcards are illegal in either path.
 func (d *Drive) copyPath(source, target string, flags int) int {
-    if flags&^(copyExisting|copyAppend|copyFailEAs) != 0 {
+    if flags &^ (copyExisting | copyAppend | copyFailEAs) != 0 {
         return rcInvalidParameter
     }
 
@@ -173,11 +173,11 @@ func (d *Drive) copyPath(source, target string, flags int) int {
     }
 
     if d.dirs[from] {
-        return d.copyTree(from, to, flags&copyExisting)
+        return d.copyTree(from, to, flags & copyExisting)
     }
 
     if d.dirs[to] {
-        base := from[strings.LastIndexByte(from, '\\')+1:]
+        base := from[strings.LastIndexByte(from, '\\') + 1:]
         to = d.resolve(strings.TrimSuffix(to, "\\") + "\\" + base)
     }
 
@@ -191,7 +191,7 @@ func (d *Drive) copyTree(from, to string, flags int) int {
     prefix := strings.TrimSuffix(from, "\\") + "\\"
 
     //overlapping trees could overwrite unread entries in the staging table
-    if strings.HasPrefix(to, prefix) || strings.HasPrefix(from, strings.TrimSuffix(to, "\\")+"\\") {
+    if strings.HasPrefix(to, prefix) || strings.HasPrefix(from, strings.TrimSuffix(to, "\\") + "\\") {
         return rcAccessDenied
     }
 

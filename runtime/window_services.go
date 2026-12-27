@@ -97,7 +97,7 @@ func (p *Presentation) windowRect(h int) image.Rectangle {
         return image.Rectangle{}
     }
 
-    return image.Rect(origin[0], origin[1], origin[0]+size[0], origin[1]+size[1])
+    return image.Rect(origin[0], origin[1], origin[0] + size[0], origin[1] + size[1])
 }
 
 // windowShown checks the visible style and clips against every ancestor.
@@ -135,7 +135,7 @@ func (p *Presentation) windowShown(h int) bool {
 func (p *Presentation) hiddenWindow(h int) bool {
     style, set := p.values[pair{h, qwlStyle}]
 
-    return set && style&wsVisible == 0
+    return set && style & wsVisible == 0
 }
 
 // windowAt finds the topmost visible window containing a parent-relative
@@ -184,11 +184,11 @@ func (m *Machine) broadcast(p params) int {
         parent = 1
     }
 
-    if flags&^15 != 0 || flags&3 == 3 || m.pmAPI("WinIsWindow", params{0, parent}) == 0 {
+    if flags &^ 15 != 0 || flags & 3 == 3 || m.pmAPI("WinIsWindow", params{0, parent}) == 0 {
         return 0
     }
 
-    if flags&2 != 0 {
+    if flags & 2 != 0 {
         return m.windowAPI("WinPostQueueMsg", params{17, p[1], p[2], p[3]})
     }
 
@@ -204,15 +204,15 @@ func (m *Machine) broadcast(p params) int {
 
         visited[hwnd] = true
 
-        if flags&4 != 0 {
+        if flags & 4 != 0 {
             targets = append(targets, m.windowChildren(hwnd)...)
         }
 
-        if flags&8 != 0 && hwnd != m.frameHWND && m.systemClasses[hwnd] != wcFrame {
+        if flags & 8 != 0 && hwnd != m.frameHWND && m.systemClasses[hwnd] != wcFrame {
             continue
         }
 
-        if flags&1 != 0 {
+        if flags & 1 != 0 {
             m.sendToOwner(params{hwnd, p[1], p[2], p[3]})
         } else {
             if len(m.queue) >= 256 {
@@ -238,7 +238,7 @@ func (m *Machine) minimizedPosition(p params) int {
     target := image.Point{}
 
     if p[2] != 0 {
-        target = image.Pt(int(int32(m.word(p[2]))), int(int32(m.word(p[2]+4))))
+        target = image.Pt(int(int32(m.word(p[2]))), int(int32(m.word(p[2] + 4))))
     }
 
     used := make(map[pair]bool)
@@ -252,15 +252,15 @@ func (m *Machine) minimizedPosition(p params) int {
     best := pair{}
     distance := int64(-1)
 
-    for y := 0; y+height <= systemValue(svCyScreen); y += height {
-        for x := 0; x+width <= systemValue(svCxScreen); x += width {
+    for y := 0; y + height <= systemValue(svCyScreen); y += height {
+        for x := 0; x + width <= systemValue(svCxScreen); x += width {
             if used[pair{x, y}] {
                 continue
             }
 
             dx := int64(x - max(0, target.X))
             dy := int64(y - max(0, target.Y))
-            current := dx*dx + dy*dy
+            current := dx * dx + dy * dy
 
             if distance < 0 || current < distance {
                 distance = current
@@ -344,7 +344,7 @@ func (m *Machine) windowAPI(api string, p params) int {
                 return 0
             }
 
-            point := image.Pt(int(int32(m.word(p[1]))), int(int32(m.word(p[1]+4))))
+            point := image.Pt(int(int32(m.word(p[1]))), int(int32(m.word(p[1] + 4))))
 
             return m.windowAt(p[0], point, p[2] != 0)
 

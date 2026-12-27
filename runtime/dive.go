@@ -41,9 +41,9 @@ func (m *Machine) diveAPI(api string, p params) int {
                 return diveInvalidPlane
             }
 
-            capacity, formats := m.word(p[0]+48), m.word(p[0]+52)
+            capacity, formats := m.word(p[0] + 48), m.word(p[0] + 52)
 
-            m.words(p[0]+4, 1, 1, 0, 32, w, h, w*4, diveBGR4, bytes, 1, 1, 8)
+            m.words(p[0] + 4, 1, 1, 0, 32, w, h, w * 4, diveBGR4, bytes, 1, 1, 8)
 
             if formats != 0 {
                 if capacity < 8 {
@@ -146,7 +146,7 @@ func (m *Machine) seedVideo(w, h int) {
     data := screen.Pix
 
     for i := 0; i < len(data); i += 4 {
-        data[i], data[i+2], data[i+3] = data[i+2], data[i], 0
+        data[i], data[i + 2], data[i + 3] = data[i + 2], data[i], 0
     }
 
     m.write(diveBase, data)
@@ -163,7 +163,7 @@ func (v *ClientView) PaintSurface(screen *image.RGBA) {
 func (v *ClientView) PaintAtDPI(screen *image.RGBA, dpi int) {
     dpi = min(384, max(96, dpi))
     px := func(n int) int {
-        return (n*dpi + 48) / 96
+        return (n * dpi + 48) / 96
     }
 
     rect := screen.Rect.Intersect(image.Rect(0, 0, px(v.Width), px(v.Height)))
@@ -187,7 +187,7 @@ func (v *ClientView) PaintAtDPI(screen *image.RGBA, dpi int) {
             continue
         }
 
-        width := min(v.Width-run.Left(), run.Width())
+        width := min(v.Width - run.Left(), run.Width())
 
         if width <= 0 {
             continue
@@ -218,10 +218,11 @@ func (m *Machine) presentVideo() {
     uc(memRead(m.handle, diveBase, &pixels[0], uintptr(len(pixels))))
 
     for i := 0; i < len(pixels); i += 4 {
-        pixels[i], pixels[i+2], pixels[i+3] = pixels[i+2], pixels[i], 255
+        pixels[i], pixels[i + 2], pixels[i + 3] = pixels[i + 2], pixels[i], 255
     }
 
     size := m.sizes[m.clientHWND]
+
     m.setClientDrawing(&Drawing{
         Image:   frame,
         W:       min(w, size[0]),

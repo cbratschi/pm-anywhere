@@ -70,9 +70,9 @@ func (m *Machine) physicalKey(code int) int {
     mods := m.dragModifiers | m.windows.keyModifiers
 
     if code != 0 && code == m.windows.scan ||
-        (code == scanShiftLeft || code == scanShiftRight) && mods&kcShift != 0 ||
-        code == scanCtrl && mods&kcCtrl != 0 ||
-        code == scanAlt && mods&kcAlt != 0 {
+        (code == scanShiftLeft || code == scanShiftRight) && mods & kcShift != 0 ||
+        code == scanCtrl && mods & kcCtrl != 0 ||
+        code == scanAlt && mods & kcAlt != 0 {
         return keyPressed
     }
 
@@ -94,9 +94,9 @@ func constrainAxis(start, end, delta, minimum, maximum int, low, high bool) (int
     maximum = max(minimum, maximum)
 
     if low {
-        start = min(end-minimum, max(end-maximum, start+delta))
+        start = min(end - minimum, max(end - maximum, start + delta))
     } else if high {
-        end = min(start+maximum, max(start+minimum, end+delta))
+        end = min(start + maximum, max(start + minimum, end + delta))
     }
 
     return start, end
@@ -108,7 +108,7 @@ func (t *rectangleTrack) update(point image.Point) {
     t.position = point
     delta := point.Sub(t.anchor)
 
-    if t.flags&0x20 != 0 {
+    if t.flags & 0x20 != 0 {
         delta.X = delta.X / max(1, t.grid.X) * max(1, t.grid.X)
         delta.Y = delta.Y / max(1, t.grid.Y) * max(1, t.grid.Y)
     }
@@ -120,8 +120,8 @@ func (t *rectangleTrack) update(point image.Point) {
         delta.X,
         t.minSize.X,
         t.maxSize.X,
-        t.flags&1 != 0,
-        t.flags&4 != 0,
+        t.flags & 1 != 0,
+        t.flags & 4 != 0,
     )
     r.Min.Y, r.Max.Y = constrainAxis(
         r.Min.Y,
@@ -129,22 +129,22 @@ func (t *rectangleTrack) update(point image.Point) {
         delta.Y,
         t.minSize.Y,
         t.maxSize.Y,
-        t.flags&8 != 0,
-        t.flags&2 != 0,
+        t.flags & 8 != 0,
+        t.flags & 2 != 0,
     )
 
     if !t.bounds.Empty() {
-        if t.flags&15 == 15 {
-            dx := min(t.bounds.Max.X-r.Max.X, max(t.bounds.Min.X-r.Min.X, 0))
-            dy := min(t.bounds.Max.Y-r.Max.Y, max(t.bounds.Min.Y-r.Min.Y, 0))
+        if t.flags & 15 == 15 {
+            dx := min(t.bounds.Max.X - r.Max.X, max(t.bounds.Min.X - r.Min.X, 0))
+            dy := min(t.bounds.Max.Y - r.Max.Y, max(t.bounds.Min.Y - r.Min.Y, 0))
 
-            if t.flags&0x80 == 0 {
-                dx = min(t.bounds.Max.X-r.Min.X-1, max(t.bounds.Min.X-r.Max.X+1, 0))
-                dy = min(t.bounds.Max.Y-r.Min.Y-1, max(t.bounds.Min.Y-r.Max.Y+1, 0))
+            if t.flags & 0x80 == 0 {
+                dx = min(t.bounds.Max.X - r.Min.X - 1, max(t.bounds.Min.X - r.Max.X + 1, 0))
+                dy = min(t.bounds.Max.Y - r.Min.Y - 1, max(t.bounds.Min.Y - r.Max.Y + 1, 0))
             }
 
             r = r.Add(image.Pt(dx, dy))
-        } else if t.flags&0x80 != 0 {
+        } else if t.flags & 0x80 != 0 {
             r = r.Intersect(t.bounds)
         }
     }
@@ -165,7 +165,7 @@ func (m *Machine) trackRectangle(hwnd, address int) int {
     block := m.read(address, 76)
     point := func(offset int) image.Point {
         x := int(int32(le.Uint32(block[offset:])))
-        y := int(int32(le.Uint32(block[offset+4:])))
+        y := int(int32(le.Uint32(block[offset + 4:])))
 
         return image.Pt(x, y)
     }
@@ -182,7 +182,7 @@ func (m *Machine) trackRectangle(hwnd, address int) int {
         anchor:  image.Pt(m.pointer[0], m.pointer[1]),
     }
 
-    if track.initial.Empty() || track.flags&15 == 0 {
+    if track.initial.Empty() || track.flags & 15 == 0 {
         return 0
     }
 
@@ -217,7 +217,7 @@ func (m *Machine) trackRectangle(hwnd, address int) int {
 
     rect := track.current
 
-    m.words(address+24, rect.Min.X, rect.Min.Y, rect.Max.X, rect.Max.Y)
+    m.words(address + 24, rect.Min.X, rect.Min.Y, rect.Max.X, rect.Max.Y)
 
     return 1
 }

@@ -49,7 +49,7 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
         state.scan, state.keyModifiers = 0, 0
     }()
 
-    flags, code := modifiers&keyModifiers, 0
+    flags, code := modifiers & keyModifiers, 0
 
     if ch > 0 {
         b, ok := charmap.CodePage850.EncodeRune(ch)
@@ -68,7 +68,7 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
         vk = 0
     }
 
-    if flags&(kcChar|kcVirtualKey) == 0 {
+    if flags & (kcChar | kcVirtualKey) == 0 {
         return nil
     }
 
@@ -78,7 +78,7 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
         }
 
         for _, item := range m.dialogItems {
-            if item.Class == wcButton && item.Style&bsDefault != 0 && !m.Disabled[item.Handle] {
+            if item.Class == wcButton && item.Style & bsDefault != 0 && !m.Disabled[item.Handle] {
                 return m.Command(item.ID)
             }
         }
@@ -86,11 +86,11 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
 
     if id, ok := m.Accelerator(code, vk, flags); ok {
         m.post(event{m.commandTarget(), command, id, cmdSrcAccelerator})
-    } else if vk == vkF1 && flags&keyModifiers == 0 && (m.modal == nil || m.modal.system == nil) &&
+    } else if vk == vkF1 && flags & keyModifiers == 0 && (m.modal == nil || m.modal.system == nil) &&
         m.queryHelp(m.commandTarget()) != 0 {
         m.post(event{m.commandTarget(), wmHelp, 0, cmdSrcAccelerator})
     } else {
-        m.post(event{m.focus, wmChar, flags | 1<<wordBits, code | vk<<wordBits})
+        m.post(event{m.focus, wmChar, flags | 1 << wordBits, code | vk << wordBits})
 
         if m.hasCaret {
             m.repaintClient()
@@ -112,12 +112,12 @@ func (p *Presentation) Accelerator(code, vk, flags int) (int, bool) {
     for b := table[4:]; len(b) >= 6; b = b[6:] {
         f, k, id := int(le.Uint16(b)), int(le.Uint16(b[2:])), int(le.Uint16(b[4:]))
 
-        if f&keyModifiers != flags&keyModifiers {
+        if f & keyModifiers != flags & keyModifiers {
             continue
         }
 
-        if f&afVirtualKey != 0 && vk != 0 && k == vk ||
-            f&afChar != 0 && code != 0 && k == code {
+        if f & afVirtualKey != 0 && vk != 0 && k == vk ||
+            f & afChar != 0 && code != 0 && k == code {
             return id, true
         }
     }
@@ -139,9 +139,9 @@ func (m *Machine) PressButton(x, y int) bool {
         row := m.sizes[m.clientHWND][1] - 1 - y
 
         for _, item := range m.dialogItems {
-            if item.Class == wcSlider && item.Style&(wsVisible|slsReadOnly) == wsVisible &&
-                !m.Disabled[item.Handle] && x >= item.X && x < item.X+item.W &&
-                row >= item.Y && row < item.Y+item.H {
+            if item.Class == wcSlider && item.Style & (wsVisible | slsReadOnly) == wsVisible &&
+                !m.Disabled[item.Handle] && x >= item.X && x < item.X + item.W &&
+                row >= item.Y && row < item.Y + item.H {
                 m.sliderDrag = item.Handle
 
                 break
@@ -202,10 +202,10 @@ func (m *Machine) pushButtonAt(x, y int) int {
     }
 
     for _, item := range items {
-        if item.Class == wcButton && item.Style&buttonKindMask == bsPushButton &&
-            item.Style&wsVisible != 0 &&
+        if item.Class == wcButton && item.Style & buttonKindMask == bsPushButton &&
+            item.Style & wsVisible != 0 &&
             !m.Disabled[item.Handle] && x >= item.X && y >= item.Y &&
-            x < item.X+item.W && y < item.Y+item.H {
+            x < item.X + item.W && y < item.Y + item.H {
             return item.Handle
         }
     }
@@ -237,10 +237,10 @@ func (m *Machine) frontEvent() event {
     from := m.origin(msg[0])
     to := m.origin(target)
     x := int(int16(msg[2])) + from[0] - to[0]
-    y := int(int16(msg[2]>>wordBits)) + from[1] - to[1]
+    y := int(int16(msg[2] >> wordBits)) + from[1] - to[1]
 
     msg[0] = target
-    msg[2] = x&wordMask | (y&wordMask)<<wordBits
+    msg[2] = x & wordMask | (y & wordMask) << wordBits
 
     return msg
 }
@@ -296,7 +296,7 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
             for i := len(tabs) - 1; i >= 0; i-- {
                 tab := tabs[i]
 
-                if tab.hit(x, y, height, item.Style&bksMajorTabBottom != 0) {
+                if tab.hit(x, y, height, item.Style & bksMajorTabBottom != 0) {
                     if tab.part == scrollTabs {
                         book.first = tab.section
 
@@ -314,15 +314,15 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
     }
 
     for _, item := range items {
-        if item.Style&wsVisible == 0 ||
+        if item.Style & wsVisible == 0 ||
             x < item.X ||
             y < item.Y ||
-            x >= item.X+item.W ||
-            y >= item.Y+item.H {
+            x >= item.X + item.W ||
+            y >= item.Y + item.H {
             continue
         }
 
-        if item.Class == wcComboBox && y < item.Y+item.H-22 {
+        if item.Class == wcComboBox && y < item.Y + item.H - 22 {
             continue
         }
 
@@ -343,19 +343,19 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
         if item.Class == wcContainer && m.containers[item.Handle] != nil {
             view := m.containers[item.Handle]
 
-            if view.attributes&0x40 != 0 {
-                return m.clickTree(item.Handle, view, x-item.X, item.Y+item.H-1-y)
+            if view.attributes & 0x40 != 0 {
+                return m.clickTree(item.Handle, view, x - item.X, item.Y + item.H - 1 - y)
             }
         }
 
         if item.Class == wcSlider {
-            _, err := m.moveSlider(item, x, s[1]-1-y, false)
+            _, err := m.moveSlider(item, x, s[1] - 1 - y, false)
 
             return err
         }
 
         if item.Class == wcValueSet {
-            return m.selectCell(m.controls[item.Handle], item, x-item.X, item.Y+item.H-1-y)
+            return m.selectCell(m.controls[item.Handle], item, x - item.X, item.Y + item.H - 1 - y)
         }
 
         if spin := m.spins[item.Handle]; spin != nil {
@@ -368,11 +368,11 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
                 continue
             }
 
-            if x >= item.X+item.W-17 {
-                if (x-item.X-item.W+17)*height+row*16 >= 16*height {
+            if x >= item.X + item.W - 17 {
+                if (x - item.X - item.W + 17) * height + row * 16 >= 16 * height {
                     step = -1
                 }
-            } else if row >= height/2 {
+            } else if row >= height / 2 {
                 step = -1
             }
 
@@ -382,27 +382,27 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
                 notification = spbnDownArrow // SPBN_DOWNARROW
             }
 
-            m.post(event{owner, wmControl, item.ID | notification<<wordBits, item.Handle})
+            m.post(event{owner, wmControl, item.ID | notification << wordBits, item.Handle})
 
-            if m.spinMessage(item.Handle, spin, spbmSetCurrentValue, spin.index+step, 0) != 0 {
-                m.post(event{owner, wmControl, item.ID | spbnChange<<wordBits, item.Handle}) // SPBN_CHANGE
+            if m.spinMessage(item.Handle, spin, spbmSetCurrentValue, spin.index + step, 0) != 0 {
+                m.post(event{owner, wmControl, item.ID | spbnChange << wordBits, item.Handle}) // SPBN_CHANGE
             }
 
-            m.post(event{owner, wmControl, item.ID | spbnEndSpin<<wordBits, item.Handle}) // SPBN_ENDSPIN
+            m.post(event{owner, wmControl, item.ID | spbnEndSpin << wordBits, item.Handle}) // SPBN_ENDSPIN
 
             return m.Run()
         }
 
         if item.Class == wcButton {
-            if item.Style&buttonKindMask != bsPushButton {
-                if item.Style&buttonKindMask == bsAutoCheckbox {
+            if item.Style & buttonKindMask != bsPushButton {
+                if item.Style & buttonKindMask == bsAutoCheckbox {
                     m.checks[item.Handle] ^= 1
                 }
 
-                if item.Style&buttonKindMask == bsAutoRadioButton {
+                if item.Style & buttonKindMask == bsAutoRadioButton {
                     for _, radio := range items {
                         if radio.Class == wcButton &&
-                            radio.Style&buttonKindMask == bsAutoRadioButton &&
+                            radio.Style & buttonKindMask == bsAutoRadioButton &&
                             m.parents[radio.Handle] == owner {
                             m.checks[radio.Handle] = 0
                         }
@@ -411,8 +411,8 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
                     m.checks[item.Handle] = 1
                 }
 
-                m.post(event{owner, wmControl, item.ID | bnClicked<<wordBits, item.Handle})
-            } else if item.Style&bsHelp != 0 {
+                m.post(event{owner, wmControl, item.ID | bnClicked << wordBits, item.Handle})
+            } else if item.Style & bsHelp != 0 {
                 m.post(event{client, wmHelp, item.ID, cmdSrcPushButton})
             } else {
                 m.post(event{owner, command, item.ID, cmdSrcPushButton})
@@ -429,7 +429,7 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
     }
 
     m.pointer = pair{x, y}
-    pt := x | y<<wordBits
+    pt := x | y << wordBits
 
     m.post(event{target, wmButton1Down, pt, 0})
     m.post(event{target, queuedButtonUp, pt, 0})

@@ -41,7 +41,7 @@ func (p *Presentation) replaceRegion(id int, parts []image.Rectangle) int {
         return 1
     }
 
-    if int64(bounds.Dx())*int64(bounds.Dy()) == area {
+    if int64(bounds.Dx()) * int64(bounds.Dy()) == area {
         return 2
     }
 
@@ -135,7 +135,7 @@ func combineParts(a, b []image.Rectangle, op int) ([]image.Rectangle, bool) {
             return slices.Clone(a), true
 
         case 6:
-            if len(a)*len(b) > 4<<20 {
+            if len(a) * len(b) > 4 << 20 {
                 return nil, false
             }
 
@@ -168,7 +168,7 @@ func combineParts(a, b []image.Rectangle, op int) ([]image.Rectangle, bool) {
                 other, ok = subtractRegion(b, a)
             }
 
-            if !ok || len(parts)+len(other) > maxRegionParts {
+            if !ok || len(parts) + len(other) > maxRegionParts {
                 return nil, false
             }
 
@@ -184,12 +184,12 @@ func (m *Machine) readRegion(count, at int) ([]image.Rectangle, bool) {
         return nil, false
     }
 
-    data := m.read(at, count*16)
+    data := m.read(at, count * 16)
     parts := make([]image.Rectangle, 0, count)
 
     for i := range count {
-        a := pointPair(data[i*16:])
-        b := pointPair(data[i*16+8:])
+        a := pointPair(data[i * 16:])
+        b := pointPair(data[i * 16 + 8:])
 
         if a[0] >= b[0] || a[1] >= b[1] {
             continue
@@ -198,7 +198,7 @@ func (m *Machine) readRegion(count, at int) ([]image.Rectangle, bool) {
         r := image.Rect(a[0], a[1], b[0], b[1])
         added, ok := subtractRegion([]image.Rectangle{r}, parts)
 
-        if !ok || len(parts)+len(added) > maxRegionParts {
+        if !ok || len(parts) + len(added) > maxRegionParts {
             return nil, false
         }
 
@@ -247,8 +247,8 @@ func (m *Machine) queryRegionRects(p params) int {
         parts = clipped
     }
 
-    start := max(0, m.word(p[3])-1)
-    count, direction := m.word(p[3]+4), m.word(p[3]+12)
+    start := max(0, m.word(p[3]) - 1)
+    count, direction := m.word(p[3] + 4), m.word(p[3] + 12)
 
     if direction > 4 {
         return 0
@@ -264,11 +264,11 @@ func (m *Machine) queryRegionRects(p params) int {
         parts = parts[:min(count, len(parts))]
 
         for i, r := range parts {
-            m.putGPIRect(p[4]+i*16, r)
+            m.putGPIRect(p[4] + i * 16, r)
         }
     }
 
-    m.words(p[3]+8, len(parts))
+    m.words(p[3] + 8, len(parts))
 
     return 1
 }
@@ -413,6 +413,6 @@ func (m *Machine) regionAPI(api string, p params) int {
 
 // validDeviceRect rejects an offset that would wrap a signed OS/2 LONG.
 func validDeviceRect(r image.Rectangle) bool {
-    return r.Min.X >= -1<<31 && r.Min.Y >= -1<<31 &&
-        r.Max.X < 1<<31 && r.Max.Y < 1<<31
+    return r.Min.X >= -1 << 31 && r.Min.Y >= -1 << 31 &&
+        r.Max.X < 1 << 31 && r.Max.Y < 1 << 31
 }

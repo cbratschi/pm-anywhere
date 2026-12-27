@@ -38,7 +38,7 @@ func (m *Machine) freeContainerItem(c *containerView, address int) bool {
     for base, block := range c.blocks {
         offset := address - base
 
-        if offset < 0 || offset >= block.stride*len(block.freed) || offset%block.stride != 0 {
+        if offset < 0 || offset >= block.stride * len(block.freed) || offset % block.stride != 0 {
             continue
         }
 
@@ -56,6 +56,7 @@ func (m *Machine) freeContainerItem(c *containerView, address int) bool {
             delete(c.blocks, base)
         } else {
             block.freed[index] = true
+
             block.remaining--
         }
 
@@ -84,7 +85,7 @@ func (m *Machine) removeContainerItems(c *containerView, records bool, array, op
     removed := make(map[int]bool, count)
 
     for i := range count {
-        removed[m.word(array+4*i)] = true
+        removed[m.word(array + 4 * i)] = true
     }
 
     kept := (*list)[:0]
@@ -100,7 +101,7 @@ func (m *Machine) removeContainerItems(c *containerView, records bool, array, op
             delete(c.parents, address)
         }
 
-        if options&(cmaFree<<wordBits) != 0 {
+        if options & (cmaFree << wordBits) != 0 {
             m.freeContainerItem(c, address)
         }
     }
@@ -117,7 +118,7 @@ func (m *Machine) removeContainerItems(c *containerView, records bool, array, op
 func (m *Machine) containerChain(view *containerView, count, stride, link int) int {
     if count < 1 || count > maxContainerItems ||
         stride < miniRecordCoreSize || stride > maxRecordStride ||
-        len(view.blocks) >= maxContainerBlocks || count*stride > maxContainerBytes {
+        len(view.blocks) >= maxContainerBlocks || count * stride > maxContainerBytes {
         return 0
     }
 
@@ -134,12 +135,12 @@ func (m *Machine) containerChain(view *containerView, count, stride, link int) i
     }
 
     for i := 0; i < count; i++ {
-        base := address + i*stride
+        base := address + i * stride
 
         m.words(base, stride)
 
-        if i+1 < count {
-            m.words(base+link, base+stride)
+        if i + 1 < count {
+            m.words(base + link, base + stride)
         }
     }
 
@@ -165,24 +166,24 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
 
     switch msg {
         case cmAllocDetailFieldInfo: // CM_ALLOCDETAILFIELDINFO
-            return m.containerChain(view, a&wordMask, 32, 24)
+            return m.containerChain(view, a & wordMask, 32, 24)
 
         case cmAllocRecord: // CM_ALLOCRECORD
             core := recordCoreSize
 
-            if m.values[pair{hwnd, qwlStyle}]&ccsMiniRecordCore != 0 {
+            if m.values[pair{hwnd, qwlStyle}] & ccsMiniRecordCore != 0 {
                 core = miniRecordCoreSize
             }
 
-            return m.containerChain(view, b&wordMask, core+(a&wordMask), 16)
+            return m.containerChain(view, b & wordMask, core + (a & wordMask), 16)
 
         case cmFreeDetailFieldInfo, cmFreeRecord: // CM_FREEDETAILFIELDINFO, CM_FREERECORD
-            if a == 0 || b&wordMask > maxContainerItems {
+            if a == 0 || b & wordMask > maxContainerItems {
                 return 0
             }
 
-            for i := 0; i < b&wordMask; i++ {
-                address := m.word(a + i*4)
+            for i := 0; i < b & wordMask; i++ {
+                address := m.word(a + i * 4)
 
                 if slices.Contains(view.records, address) || slices.Contains(view.fields, address) ||
                     !m.freeContainerItem(view, address) {
@@ -202,12 +203,12 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
 
             if msg == cmInsertDetailFieldInfo {
                 list = &view.fields
-                count, link = m.word(b+12), 24
+                count, link = m.word(b + 12), 24
             } else {
                 count = m.word(b + 20)
             }
 
-            if count < 1 || count > maxContainerItems-len(*list) {
+            if count < 1 || count > maxContainerItems - len(*list) {
                 return 0
             }
 
@@ -220,6 +221,7 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
 
                 *list = append(*list, a)
                 a = m.word(a + link)
+
                 inserted++
             }
 
@@ -238,17 +240,17 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
             }
 
             m.words(a, 92)
-            m.words(a+20, view.attributes)
+            m.words(a + 20, view.attributes)
             m.words(
-                a+36,
+                a + 36,
                 len(view.records),
                 view.iconSize[0],
                 view.iconSize[1],
                 view.treeSize[0],
                 view.treeSize[1],
             )
-            m.words(a+72, view.spacing, view.indent)
-            m.words(a+84, len(view.fields), view.split)
+            m.words(a + 72, view.spacing, view.indent)
+            m.words(a + 84, len(view.fields), view.split)
 
             return 92
 
@@ -259,8 +261,8 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
                 items = view.fields
             }
 
-            if msg == cmQueryRecord && view.attributes&cvTree != 0 {
-                return view.relatedRecord(a, b&wordMask)
+            if msg == cmQueryRecord && view.attributes & cvTree != 0 {
+                return view.relatedRecord(a, b & wordMask)
             }
 
             i := slices.Index(items, a)
@@ -300,7 +302,7 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
             }
 
             for _, record := range view.records[offset:] {
-                if m.word(record+4)&b != 0 {
+                if m.word(record + 4) & b != 0 {
                     return record
                 }
             }
@@ -329,29 +331,29 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
                 return 0
             }
 
-            if b&cmaFlWindowAttr != 0 {
+            if b & cmaFlWindowAttr != 0 {
                 view.attributes = m.word(a + 20)
             }
 
-            if b&cmaLineSpacing != 0 {
-                view.spacing = min(m.word(a+72), maxContainerGap)
+            if b & cmaLineSpacing != 0 {
+                view.spacing = min(m.word(a + 72), maxContainerGap)
             }
 
-            if b&cmaSlBitmapOrIcon != 0 {
+            if b & cmaSlBitmapOrIcon != 0 {
                 view.iconSize = m.gpiPoint(a + 40)
             }
 
-            if b&cmaCxTreeIndent != 0 {
-                view.indent = min(m.word(a+76), maxContainerGap)
+            if b & cmaCxTreeIndent != 0 {
+                view.indent = min(m.word(a + 76), maxContainerGap)
             }
 
-            if b&cmaSlTreeBitmapOrIcon != 0 {
+            if b & cmaSlTreeBitmapOrIcon != 0 {
                 view.treeSize = m.gpiPoint(a + 48)
             }
 
             view.dirty = true
 
-            if b&cmaXVertSplitBar != 0 {
+            if b & cmaXVertSplitBar != 0 {
                 view.split = m.word(a + 88)
             }
 

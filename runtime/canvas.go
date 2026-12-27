@@ -125,7 +125,7 @@ func (m *Machine) Canvas() *ClientView {
     }
 
     for _, item := range m.dialogItems {
-        if item.Style&wsVisible != 0 {
+        if item.Style & wsVisible != 0 {
             if book := m.books[item.Handle]; book != nil {
                 m.drawBook(v, item, book)
             } else {
@@ -151,7 +151,7 @@ func (p *Presentation) statusMarks(status int) []Mark {
 
     for h, marks := range p.marks {
         if len(marks) != 0 && p.parents[h] == status && !p.destroying[h] &&
-            p.values[pair{h, qwlStyle}]&wsVisible != 0 {
+            p.values[pair{h, qwlStyle}] & wsVisible != 0 {
             children = append(children, h)
         }
     }
@@ -176,9 +176,9 @@ func (p *Presentation) statusMarks(status int) []Mark {
 // drawItem paints PM standard control classes. Subclassed controls keep
 // their own GPI surfaces, including fills made outside WM_PAINT.
 func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
-    x, y, w, h := c.X, v.Height-c.Y-c.H, c.W, c.H
+    x, y, w, h := c.X, v.Height - c.Y - c.H, c.W, c.H
 
-    if w <= 0 || h <= 0 || x >= v.Width || x+w <= 0 || y >= v.Height || y+h <= 0 {
+    if w <= 0 || h <= 0 || x >= v.Width || x + w <= 0 || y >= v.Height || y + h <= 0 {
         return
     }
 
@@ -205,7 +205,7 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
     font := p.face(c.Handle)
     metrics := font.Metrics()
     tw, th := metrics.Width(caption), metrics.Height()
-    left, top := x, y+(h-th)/2
+    left, top := x, y + (h - th) / 2
 
     switch c.Class {
         case 0: // registered, owner-drawn child
@@ -242,20 +242,20 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             }
 
             for i, color := range control.cells {
-                row, col := i/control.columns, i%control.columns
-                l, r := x+col*w/control.columns, x+(col+1)*w/control.columns
-                t, b := y+row*h/control.rows, y+(row+1)*h/control.rows
+                row, col := i / control.columns, i % control.columns
+                l, r := x + col * w / control.columns, x + (col + 1) * w / control.columns
+                t, b := y + row * h / control.rows, y + (row + 1) * h / control.rows
 
-                if r-l < 5 || b-t < 5 {
+                if r - l < 5 || b - t < 5 {
                     continue
                 }
 
-                fill(l+2, t+2, r-l-4, b-t-4, pmColor(color))
-                edge(l+1, t+1, r-l-2, b-t-2, dark, light)
+                fill(l + 2, t + 2, r - l - 4, b - t - 4, pmColor(color))
+                edge(l + 1, t + 1, r - l - 2, b - t - 2, dark, light)
 
-                if control.selection == (row+1)|(col+1)<<16 {
-                    edge(l, t, r-l, b-t, 0, 0)
-                    edge(l+2, t+2, r-l-4, b-t-4, light, light)
+                if control.selection == (row + 1) | (col + 1) << 16 {
+                    edge(l, t, r - l, b - t, 0, 0)
+                    edge(l + 2, t + 2, r - l - 4, b - t - 4, light, light)
                 }
             }
 
@@ -292,7 +292,7 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             }
 
             if kind >= ssFgndFrame && kind <= ssBkgndFrame {
-                ink := [...]int{0, 0x808080, face}[kind-ssFgndFrame]
+                ink := [...]int{0, 0x808080, face}[kind - ssFgndFrame]
 
                 edge(x, y, w, h, ink, ink)
 
@@ -306,7 +306,7 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             }
 
             if kind == ssText {
-                if c.Style&dtWordBreak != 0 {
+                if c.Style & dtWordBreak != 0 {
                     v.wrapStatic(c, caption, font, x, y)
 
                     return
@@ -315,45 +315,45 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                 font = fitStaticFont(font, caption, w, h)
                 metrics = font.Metrics()
                 tw, th = metrics.Width(caption), metrics.Height()
-                top = y + (h-th)/2
+                top = y + (h - th) / 2
 
-                if c.Style&dtCenter != 0 {
+                if c.Style & dtCenter != 0 {
                     left += (w - tw) / 2
-                } else if c.Style&dtRight != 0 {
+                } else if c.Style & dtRight != 0 {
                     left += w - tw
                 }
             }
 
             if kind == ssGroupBox {
-                edge(x+1, y+th/2+1, w-2, h-th/2-1, light, light)
-                edge(x, y+th/2, w-2, h-th/2-1, dark, dark)
+                edge(x + 1, y + th / 2 + 1, w - 2, h - th / 2 - 1, light, light)
+                edge(x, y + th / 2, w - 2, h - th / 2 - 1, dark, dark)
 
-                top, left = y, x+10
+                top, left = y, x + 10
 
                 if caption != "" {
-                    fill(left-3, y, tw+6, th, face)
+                    fill(left - 3, y, tw + 6, th, face)
                 }
             }
 
         case wcButton: // WC_BUTTON
-            if c.Style&buttonKindMask == bsPushButton {
-                if c.Style&bsDefault != 0 {
-                    edge(x-1, y-1, w+2, h+2, 0, 0)
+            if c.Style & buttonKindMask == bsPushButton {
+                if c.Style & bsDefault != 0 {
+                    edge(x - 1, y - 1, w + 2, h + 2, 0, 0)
                 }
 
                 edge(x, y, w, h, 0, 0)
 
-                left = x + (w-tw)/2
+                left = x + (w - tw) / 2
 
                 if p.pressed == c.Handle && c.Handle != 0 {
-                    edge(x+1, y+1, w-2, h-2, dark, light)
-                    edge(x+2, y+2, w-4, h-4, 0x808080, light)
+                    edge(x + 1, y + 1, w - 2, h - 2, dark, light)
+                    edge(x + 2, y + 2, w - 4, h - 4, 0x808080, light)
 
                     left++
                     top++
                 } else {
-                    edge(x+1, y+1, w-2, h-2, light, dark)
-                    edge(x+2, y+2, w-4, h-4, light, 0x808080)
+                    edge(x + 1, y + 1, w - 2, h - 2, light, dark)
+                    edge(x + 2, y + 2, w - 4, h - 4, light, 0x808080)
                 }
             } else {
                 kind := c.Style & buttonKindMask
@@ -365,16 +365,16 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                     gap = min(gap, available)
                 }
 
-                if tw > w-gap && radio {
+                if tw > w - gap && radio {
                     //keep the guest's row height when the host font has wider advances
                     gap = 14
 
-                    for width := font.Width() - 1; width >= max(6, font.Width()*3/4); width-- {
+                    for width := font.Width() - 1; width >= max(6, font.Width() * 3 / 4); width-- {
                         candidate := font
                         candidate.BoxWidth = width
                         fitted := candidate.Metrics()
 
-                        if fitted.Width(caption) <= w-gap {
+                        if fitted.Width(caption) <= w - gap {
                             font, metrics = candidate, fitted
 
                             break
@@ -382,11 +382,11 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                     }
                 }
 
-                side := min(14, gap-2)
+                side := min(14, gap - 2)
 
                 v.choiceButton(
                     x,
-                    y+(h-side)/2,
+                    y + (h - side) / 2,
                     side,
                     kind,
                     p.checks[c.Handle],
@@ -410,18 +410,18 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                 h = min(h, 22)
             }
 
-            top = y + (h-th)/2
+            top = y + (h - th) / 2
 
             fill(x, y, w, h, light)
             edge(x, y, w, h, dark, light)
-            fill(x+w-17, y+1, 16, h-2, face)
-            edge(x+w-17, y+1, 16, h-2, light, dark)
+            fill(x + w - 17, y + 1, 16, h - 2, face)
+            edge(x + w - 17, y + 1, 16, h - 2, light, dark)
 
             if c.Class == wcSpinButton {
-                v.spinArrows(x+w-17, y+1, 16, h-2)
+                v.spinArrows(x + w - 17, y + 1, 16, h - 2)
             } else {
                 for i := range 4 {
-                    fill(x+w-13+i, y+h/2-2+i, 7-2*i, 1, 0)
+                    fill(x + w - 13 + i, y + h / 2 - 2 + i, 7 - 2 * i, 1, 0)
                 }
             }
 
@@ -429,7 +429,7 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
     }
 
     if c.Class == wcEntryField || c.Class == wcComboBox || c.Class == wcSpinButton ||
-        c.Class == wcButton && c.Style&buttonKindMask != bsPushButton {
+        c.Class == wcButton && c.Style & buttonKindMask != bsPushButton {
         limit := x + w - left
 
         switch c.Class {
@@ -477,8 +477,8 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
         key := string([]rune(after)[0])
 
         fill(
-            left+metrics.Width(before),
-            top+th-metrics.Descent+max(1, metrics.Underline()-metrics.UnderlineSize()),
+            left + metrics.Width(before),
+            top + th - metrics.Descent + max(1, metrics.Underline() - metrics.UnderlineSize()),
             metrics.Width(key),
             metrics.UnderlineSize(),
             pmColor(color),
@@ -494,9 +494,9 @@ func (v *ClientView) drawStaticIcon(item dialogItem, x, y int) {
     }
 
     bounds := item.icon.Bounds()
-    left := x + (item.W-bounds.Dx())/2
-    top := y + (item.H-bounds.Dy())/2
-    clip := image.Rect(x, y, x+item.W, y+item.H).Intersect(image.Rect(0, 0, v.Width, v.Height))
+    left := x + (item.W - bounds.Dx()) / 2
+    top := y + (item.H - bounds.Dy()) / 2
+    clip := image.Rect(x, y, x + item.W, y + item.H).Intersect(image.Rect(0, 0, v.Width, v.Height))
     offset := image.Pt(left, top).Sub(bounds.Min)
     visible := bounds.Intersect(clip.Sub(offset))
 
@@ -510,9 +510,9 @@ func (v *ClientView) drawStaticIcon(item dialogItem, x, y int) {
             }
 
             if pixel.A != 0 {
-                rgb := int(pixel.R)<<16 | int(pixel.G)<<8 | int(pixel.B)
+                rgb := int(pixel.R) << 16 | int(pixel.G) << 8 | int(pixel.B)
 
-                v.fillControl(offset.X+start, offset.Y+row, end-start, 1, rgb)
+                v.fillControl(offset.X + start, offset.Y + row, end - start, 1, rgb)
             }
 
             start = end
@@ -536,33 +536,33 @@ func (v *ClientView) choiceButton(x, y, side, kind, state int, disabled bool) {
     }
 
     v.controlEdge(x, y, side, side, 0x808080, 0xffffff)
-    v.controlEdge(x+1, y+1, side-2, side-2, 0x555555, 0xffffff)
+    v.controlEdge(x + 1, y + 1, side - 2, side - 2, 0x555555, 0xffffff)
 
     switch state {
         case 1:
-            l, t, r, b := x+2, y+2, x+side-2, y+side-2
+            l, t, r, b := x + 2, y + 2, x + side - 2, y + side - 2
 
             v.polygon(
                 ink,
                 image.Pt(l, t),
-                image.Pt(l+1, t),
-                image.Pt(r, b-1),
+                image.Pt(l + 1, t),
+                image.Pt(r, b - 1),
                 image.Pt(r, b),
-                image.Pt(r-1, b),
-                image.Pt(l, t+1),
+                image.Pt(r - 1, b),
+                image.Pt(l, t + 1),
             )
             v.polygon(
                 ink,
                 image.Pt(l, b),
-                image.Pt(l, b-1),
-                image.Pt(r-1, t),
+                image.Pt(l, b - 1),
+                image.Pt(r - 1, t),
                 image.Pt(r, t),
-                image.Pt(r, t+1),
-                image.Pt(l+1, b),
+                image.Pt(r, t + 1),
+                image.Pt(l + 1, b),
             )
 
         case 2:
-            v.fillControl(x+3, y+3, side-6, side-6, 0x808080)
+            v.fillControl(x + 3, y + 3, side - 6, side - 6, 0x808080)
     }
 }
 
@@ -572,22 +572,22 @@ func (v *ClientView) spinArrows(x, y, w, h int) {
         return
     }
 
-    left, top, right, bottom := x+1, y+1, x+w-2, y+h-1
+    left, top, right, bottom := x + 1, y + 1, x + w - 2, y + h - 1
 
     v.polygon(
         0x808080,
         image.Pt(left, bottom),
         image.Pt(right, top),
-        image.Pt(right+1, top),
-        image.Pt(left+1, bottom),
+        image.Pt(right + 1, top),
+        image.Pt(left + 1, bottom),
     )
     v.polygon(
         0xffffff,
-        image.Pt(left+1, bottom),
-        image.Pt(right+1, top),
-        image.Pt(right+2, top),
-        image.Pt(left+2, bottom),
+        image.Pt(left + 1, bottom),
+        image.Pt(right + 1, top),
+        image.Pt(right + 2, top),
+        image.Pt(left + 2, bottom),
     )
-    v.polygon(0, image.Pt(x+2, y+6), image.Pt(x+5, y+2), image.Pt(x+8, y+6))
-    v.polygon(0, image.Pt(x+w-8, y+h-6), image.Pt(x+w-5, y+h-2), image.Pt(x+w-2, y+h-6))
+    v.polygon(0, image.Pt(x + 2, y + 6), image.Pt(x + 5, y + 2), image.Pt(x + 8, y + 6))
+    v.polygon(0, image.Pt(x + w - 8, y + h - 6), image.Pt(x + w - 5, y + h - 2), image.Pt(x + w - 2, y + h - 6))
 }

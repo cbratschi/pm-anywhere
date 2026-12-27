@@ -251,7 +251,7 @@ func (p *Presentation) ToolbarHeight() int {
     height := 0
 
     for _, b := range p.Buttons {
-        height = max(height, b.H+2*b.Y)
+        height = max(height, b.H + 2 * b.Y)
     }
 
     return height
@@ -368,7 +368,7 @@ func (p *Presentation) resize(w, h int) {
     p.sizes[p.frameHWND] = pair{w, h}
 
     if bar := p.verticalControl(); bar != 0 {
-        width := min(systemValue(svCxVScroll), max(0, w-1))
+        width := min(systemValue(svCxVScroll), max(0, w - 1))
         w -= width
         p.origins[bar] = pair{w, 0}
         p.sizes[bar] = pair{width, h}
@@ -378,7 +378,7 @@ func (p *Presentation) resize(w, h int) {
     old := p.sizes[p.clientHWND]
     p.sizes[p.clientHWND] = pair{w, h}
 
-    p.post(event{p.clientHWND, size, old[0] | old[1]<<16, w | h<<16})
+    p.post(event{p.clientHWND, size, old[0] | old[1] << 16, w | h << 16})
     p.post(event{p.clientHWND, paint})
 }
 
@@ -518,7 +518,7 @@ func (m *Machine) send(hwnd, msg, a, b int) int {
 
         switch msg {
             case mmSetItemAttr:
-                m.attributes[key] = attr&^(b&wordMask) | b>>wordBits
+                m.attributes[key] = attr &^ (b & wordMask) | b >> wordBits
 
                 return 1
 
@@ -550,7 +550,7 @@ func (p *Presentation) MenuState(id int) (enabled, checked bool) {
         }
     }
 
-    return flags&miaDisabled == 0, flags&miaChecked != 0
+    return flags & miaDisabled == 0, flags & miaChecked != 0
 }
 
 // TextRun records a string and the bottom of its cell in a window's local coordinate system.
@@ -613,7 +613,9 @@ func (m *Machine) drawText(hwnd, point, length, data int, underscore bool) {
     }
 
     raw := m.read(data, length)
+
     m.paintSerial++
+
     run := TextRun{
         Window: hwnd,
         X:      x,
@@ -646,7 +648,7 @@ func (p *Presentation) applyTextColor(run *TextRun) {
     h := run.Window
     run.Color = p.primitiveInk(h, charPrimitive)
 
-    if s := p.spaces[h]; s != nil && s.attrs[charPrimitive-1].mask&1 != 0 {
+    if s := p.spaces[h]; s != nil && s.attrs[charPrimitive - 1].mask & 1 != 0 {
         run.resolved = p.resolveColor(h, run.Color) + 1
     }
 }
@@ -659,7 +661,7 @@ func (p *Presentation) underline(r TextRun, left, right int) {
     margin, _ := r.Font.Overhang()
     x := r.Left() + margin
 
-    p.mark(r.Window, x+left, y, x+right, y+metrics.UnderlineSize(), r.Color, false)
+    p.mark(r.Window, x + left, y, x + right, y + metrics.UnderlineSize(), r.Color, false)
 }
 
 // Left resolves horizontal alignment once in logical pixels, including
@@ -670,7 +672,7 @@ func (r TextRun) Left() int {
 
     switch r.Align {
         case 3:
-            return x - r.Font.Metrics().Width(r.Text)/2
+            return x - r.Font.Metrics().Width(r.Text) / 2
 
         case 4:
             return x - r.Font.Metrics().Width(r.Text)

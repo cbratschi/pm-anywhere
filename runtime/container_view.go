@@ -7,7 +7,7 @@ func (m *Machine) refreshContainer(view *containerView) {
     view.rows = nil
     view.dirty = true
 
-    if view.attributes&8 == 0 {
+    if view.attributes & 8 == 0 {
         for _, record := range view.records[:min(len(view.records), 128)] {
             if label := m.text(m.word(record + 20)); label != "" {
                 view.rows = append(view.rows, []string{label})
@@ -26,7 +26,7 @@ func (m *Machine) refreshContainer(view *containerView) {
     for _, field := range fields {
         title := ""
 
-        if m.word(field+8)&0x800 != 0 {
+        if m.word(field + 8) & 0x800 != 0 {
             title = m.text(m.word(field + 12))
         }
 
@@ -39,7 +39,7 @@ func (m *Machine) refreshContainer(view *containerView) {
         for i, field := range fields {
             offset := m.word(field + 16)
 
-            if offset <= 65532 && m.word(field+4)&0x800 != 0 {
+            if offset <= 65532 && m.word(field + 4) & 0x800 != 0 {
                 row[i] = m.text(m.word(record + offset))
             }
         }
@@ -60,7 +60,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
         return
     }
 
-    if view.attributes&0x40 != 0 {
+    if view.attributes & 0x40 != 0 {
         p.drawTree(v, item, view, x, y)
 
         return
@@ -71,9 +71,9 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
 
     if len(view.headings) == 0 {
         for i, row := range view.rows {
-            line := y + 4 + i*(height+4)
+            line := y + 4 + i * (height + 4)
 
-            if line+height > y+item.H {
+            if line + height > y + item.H {
                 break
             }
 
@@ -84,14 +84,14 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
                 Text:      row[0],
                 Color:     -1,
                 Font:      font,
-                clipWidth: max(1, item.W-10),
+                clipWidth: max(1, item.W - 10),
             })
         }
 
         return
     }
 
-    titles := view.attributes&0x8000 != 0
+    titles := view.attributes & 0x8000 != 0
     top := y + 2
 
     if titles {
@@ -101,7 +101,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
     left := x + 1
 
     for column, caption := range view.headings {
-        right := x + 1 + (column+1)*(item.W-2)/len(view.headings)
+        right := x + 1 + (column + 1) * (item.W - 2) / len(view.headings)
 
         if column == 0 && len(view.headings) == 2 && view.split > 0 && view.split < item.W {
             right = x + view.split
@@ -115,13 +115,13 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
             longest = max(longest, font.Metrics().Width(row[column]))
         }
 
-        if longest > 0 && longest > width-6 {
-            cellFont.BoxWidth = max(6, font.Width()*(width-6)/longest)
+        if longest > 0 && longest > width - 6 {
+            cellFont.BoxWidth = max(6, font.Width() * (width - 6) / longest)
         }
 
         if titles {
-            v.fillControl(left, y+1, width, height+2, p.controlFace())
-            v.controlEdge(left, y+1, width, height+2, 0xffffff, 0x808080)
+            v.fillControl(left, y + 1, width, height + 2, p.controlFace())
+            v.controlEdge(left, y + 1, width, height + 2, 0xffffff, 0x808080)
 
             v.Runs = append(v.Runs, TextRun{
                 Window:    item.Handle,
@@ -130,14 +130,14 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
                 Text:      caption,
                 Color:     -1,
                 Font:      cellFont,
-                clipWidth: max(1, width-6),
+                clipWidth: max(1, width - 6),
             })
         }
 
         for i, row := range view.rows {
-            line := top + i*height
+            line := top + i * height
 
-            if line+height > y+item.H {
+            if line + height > y + item.H {
                 break
             }
 
@@ -148,7 +148,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
                 Text:      row[column],
                 Color:     -1,
                 Font:      cellFont,
-                clipWidth: max(1, width-6),
+                clipWidth: max(1, width - 6),
             })
         }
 

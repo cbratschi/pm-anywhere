@@ -81,7 +81,6 @@ func (m *Machine) SessionCommand(id, sessionID int) (*SessionStart, error) {
 // if its first Run fails. Loading errors leave no live guest.
 func (s *SessionStart) Open() (*Machine, error) {
     m, err := NewWithLibraries(s.Name, s.Image, "", s.Libraries)
-
     if err != nil {
         return nil, err
     }
@@ -104,7 +103,7 @@ func (s *SessionStart) Open() (*Machine, error) {
 func (m *Machine) startSession(p params) int {
     data := p[0]
 
-    if data == 0 || p[1] == 0 || p[2] == 0 || m.word(data)&65535 < 16 {
+    if data == 0 || p[1] == 0 || p[2] == 0 || m.word(data) & 65535 < 16 {
         return rcAccessDenied
     }
 
@@ -126,7 +125,6 @@ func (m *Machine) startSession(p params) int {
         }
 
         image, err := m.Drive.CopyFile(name)
-
         if err != nil {
             return rcFileNotFound
         }
@@ -144,7 +142,7 @@ func (m *Machine) startSession(p params) int {
     id := m.process.sessionID
 
     if name != m.process.source.Name || m.word(data) != 60 ||
-        m.word(data+4) != 0 || m.word(data+8) != 0 {
+        m.word(data + 4) != 0 || m.word(data + 8) != 0 {
         return rcAccessDenied
     }
 
@@ -152,7 +150,7 @@ func (m *Machine) startSession(p params) int {
     for field := 16; field < 60; field += 4 {
         value := m.word(data + field)
 
-        if field == 28 && value == 3<<16 {
+        if field == 28 && value == 3 << 16 {
             continue
         }
 

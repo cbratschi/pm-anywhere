@@ -8,7 +8,7 @@ var bitmapFormats = [...]int{1, 24, 1, 32, 1, 8, 1, 4, 1, 1, 1, 16}
 
 // deviceBitmapFormats copies complete plane/depth pairs, padding unused slots.
 func (m *Machine) deviceBitmapFormats(count, out int) int {
-    if count <= 0 || count > 1024 || count%2 != 0 || out == 0 {
+    if count <= 0 || count > 1024 || count % 2 != 0 || out == 0 {
         return 0
     }
 

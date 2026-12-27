@@ -23,16 +23,16 @@ func (m *Machine) fontDialog(address int) int {
     }
 
     flags := m.word(address + 36)
-    capacity := m.word(address+164) & wordMask
+    capacity := m.word(address + 164) & wordMask
 
-    if m.word(address+28) == 0 || capacity < 2 || flags&0xc00 == 0xc00 {
-        m.words(address+72, 0, 5)
+    if m.word(address + 28) == 0 || capacity < 2 || flags & 0xc00 == 0xc00 {
+        m.words(address + 72, 0, 5)
 
         return 0
     }
 
-    if m.yieldUI == nil || flags&0x42 != 0 || m.word(address+24) != 0 {
-        m.words(address+72, 0, 3)
+    if m.yieldUI == nil || flags & 0x42 != 0 || m.word(address + 24) != 0 {
+        m.words(address + 72, 0, 3)
 
         return 0
     }
@@ -47,7 +47,7 @@ func (m *Machine) fontDialog(address int) int {
     handle := m.clientHWND
     result := m.processDialog(handle, m.modal)
 
-    m.words(address+72, result, 0)
+    m.words(address + 72, result, 0)
 
     return handle
 }
@@ -74,17 +74,17 @@ func (p *fontPicker) create(flags int) {
     p.parents[p.frameHWND] = 1
     p.parents[p.clientHWND] = p.frameHWND
 
-    name := p.textLimit(p.word(p.address+28), min(32, p.word(p.address+164)&wordMask))
+    name := p.textLimit(p.word(p.address + 28), min(32, p.word(p.address + 164) & wordMask))
     style := p.word(p.address + 52)
-    points := p.word(p.address+32) >> 16
+    points := p.word(p.address + 32) >> 16
 
-    if flags&0x80 != 0 {
-        font := p.fontAttributes(p.address+96, 12)
+    if flags & 0x80 != 0 {
+        font := p.fontAttributes(p.address + 96, 12)
         name = font.Name
-        style = p.word(p.address+96) >> 16
+        style = p.word(p.address + 96) >> 16
 
         if points == 0 {
-            points = (font.Size()*72 + 48) / 96
+            points = (font.Size() * 72 + 48) / 96
         }
     }
 
@@ -95,7 +95,7 @@ func (p *fontPicker) create(flags int) {
     families := fontFamilies(name, flags)
     styles := []string{"Regular", "Italic", "Bold", "Bold Italic"}
     sizes := strings.Fields("6 7 8 9 10 11 12 14 16 18 20 22 24 28 32 36 48 72")
-    selected := style&fattrSelItalic | (style&fattrSelBold)>>4
+    selected := style & fattrSelItalic | (style & fattrSelBold) >> 4
 
     p.addSystemControl(313, 5, 0, "Name", 12, 174, 178, 18)
     p.addSystemControl(314, 5, 0, "Style", 204, 174, 116, 18)
@@ -121,8 +121,8 @@ func fontFamilies(name string, flags int) []string {
     var choices []string
 
     for _, f := range append([]pmfont.Face{logicalFace(name, 12)}, screenFonts()...) {
-        if f.Name == "" || flags&0x400 != 0 && !f.Mono ||
-            flags&0x800 != 0 && f.Mono || slices.Contains(choices, f.Name) {
+        if f.Name == "" || flags & 0x400 != 0 && !f.Mono ||
+            flags & 0x800 != 0 && f.Mono || slices.Contains(choices, f.Name) {
             continue
         }
 
@@ -171,7 +171,7 @@ func (p *fontPicker) combo(id, x, width int, text string, choices []string) {
 
     handle := p.addSystemControl(id, 2, style, text, x, 150, width, 22)
     p.controls[handle] = &standardControl{
-        dialogItem: p.dialogItems[len(p.dialogItems)-1],
+        dialogItem: p.dialogItems[len(p.dialogItems) - 1],
         owner:      p.clientHWND,
         selection:  slices.Index(choices, text),
         items:      choices,
@@ -199,11 +199,11 @@ func (p *fontPicker) preview() (int, int) {
     p.Disabled[p.child(1)] = false
 
     index := p.controls[p.child(302)].selection
-    style := index&1 | (index&2)<<4 | p.checks[p.child(308)]<<1 | p.checks[p.child(309)]<<4
-    face := logicalFace(p.titles[p.child(301)], (points*96+36)/72)
-    face.Bold = style&fattrSelBold != 0
-    face.Italic = style&fattrSelItalic != 0
-    face.Underscore = style&fattrSelUnderscore != 0
+    style := index & 1 | (index & 2) << 4 | p.checks[p.child(308)] << 1 | p.checks[p.child(309)] << 4
+    face := logicalFace(p.titles[p.child(301)], (points * 96 + 36) / 72)
+    face.Bold = style & fattrSelBold != 0
+    face.Italic = style & fattrSelItalic != 0
+    face.Underscore = style & fattrSelUnderscore != 0
     p.fonts[pair{p.child(306), 0}] = face
 
     return points, style
@@ -251,13 +251,13 @@ func (p *fontPicker) commit(points, style int) {
         weight = 7
     }
 
-    p.words(b+32, points<<16)
-    p.words(b+40, p.word(b+40)&^8|4)
-    p.words(b+52, style)
-    p.words(b+80, face.Size(), metrics.XHeight, max(0, metrics.Height()-face.Size()))
-    p.words(b+96, 56|style<<16, p.matchedFonts.match(face))
-    p.putText(b+104, face.Name, 32)
-    p.words(b+136, 850<<16, metrics.Height(), metrics.Average, 0)
-    p.words(b+152, points*10|weight<<16, p.word(b+156)&0xffff0000|5)
-    p.putText(p.word(b+28), face.Name, p.word(b+164)&wordMask)
+    p.words(b + 32, points << 16)
+    p.words(b + 40, p.word(b + 40) &^ 8 | 4)
+    p.words(b + 52, style)
+    p.words(b + 80, face.Size(), metrics.XHeight, max(0, metrics.Height() - face.Size()))
+    p.words(b + 96, 56 | style << 16, p.matchedFonts.match(face))
+    p.putText(b + 104, face.Name, 32)
+    p.words(b + 136, 850 << 16, metrics.Height(), metrics.Average, 0)
+    p.words(b + 152, points * 10 | weight << 16, p.word(b + 156) & 0xffff0000 | 5)
+    p.putText(p.word(b + 28), face.Name, p.word(b + 164) & wordMask)
 }

@@ -53,7 +53,7 @@ func (m *Machine) pollTimers(now time.Time) {
             continue
         }
 
-        timer.next = now.Add(timer.interval - now.Sub(timer.next)%timer.interval)
+        timer.next = now.Add(timer.interval - now.Sub(timer.next) % timer.interval)
         m.eventTimers[id] = timer
     }
 }
@@ -142,8 +142,8 @@ func (m *Machine) enqueueWorker(p params) int {
         count++
     }
 
-    if p[3]&^3 != 0 ||
-        p[4] > 1<<20 ||
+    if p[3] &^ 3 != 0 ||
+        p[4] > 1 << 20 ||
         count >= 16 {
         m.DeniedThreads++
 
@@ -151,12 +151,13 @@ func (m *Machine) enqueueWorker(p params) int {
     }
 
     m.nextTID++
+
     w := worker{
         id:        m.nextTID + 1,
         entry:     p[1],
         arg:       p[2],
         stack:     (max(minWorkerStack, p[4]) + page - 1) & -page,
-        suspended: p[3]&1 != 0,
+        suspended: p[3] & 1 != 0,
     }
 
     m.words(p[0], w.id)
@@ -189,7 +190,7 @@ func (m *Machine) resumeWorker(id int) int {
 
             w.suspended = false
             m.workers = append(m.workers, w)
-            m.blocked = append(m.blocked[:i], m.blocked[i+1:]...)
+            m.blocked = append(m.blocked[:i], m.blocked[i + 1:]...)
 
             return 0
         }
@@ -233,7 +234,7 @@ func (m *Machine) killWorker(id int) int {
     for _, list := range []*[]worker{&m.workers, &m.blocked} {
         for i, w := range *list {
             if w.id == id {
-                *list = append((*list)[:i], (*list)[i+1:]...)
+                *list = append((*list)[:i], (*list)[i + 1:]...)
 
                 m.releaseWorker(w)
 
@@ -254,7 +255,7 @@ func (m *Machine) waitThread(addr, option int) int {
 
     id := m.word(addr)
 
-    if id < 2 || id > m.nextTID+1 || id == m.workerID {
+    if id < 2 || id > m.nextTID + 1 || id == m.workerID {
         return rcInvalidTID
     }
 
@@ -294,7 +295,7 @@ func (m *Machine) releaseWorker(w worker) {
     if w.base != 0 {
         m.threadSlots &^= 1 << ((w.base - workerBase) / 0x110000)
 
-        uc(memUnmap(m.handle, uint64(w.base), uintptr(w.stack+workerOverhead)))
+        uc(memUnmap(m.handle, uint64(w.base), uintptr(w.stack + workerOverhead)))
     }
 }
 
@@ -302,8 +303,8 @@ func (m *Machine) releaseWorker(w worker) {
 // registers. Virtual Pascal indexes the FS exception chain with ECX at entry.
 func (m *Machine) startWorker(w *worker) {
     for i := range 16 {
-        if m.threadSlots&(1<<i) == 0 {
-            w.base = workerBase + i*0x110000
+        if m.threadSlots & (1 << i) == 0 {
+            w.base = workerBase + i * 0x110000
             m.threadSlots |= 1 << i
 
             break
@@ -311,7 +312,7 @@ func (m *Machine) startWorker(w *worker) {
     }
 
     check(w.base != 0, "thread stack limit")
-    uc(memMap(m.handle, uint64(w.base), uintptr(w.stack+workerOverhead), 3))
+    uc(memMap(m.handle, uint64(w.base), uintptr(w.stack + workerOverhead), 3))
 
     for _, reg := range [...]int32{ax, bp, bx, cx, di, dx, si} {
         m.set(reg, 0)
@@ -322,10 +323,10 @@ func (m *Machine) startWorker(w *worker) {
     bottom := w.base + page
     top := bottom + w.stack
 
-    m.words(w.base, -1, bottom, top, w.base+64, 0, 1)
-    m.words(w.base+64, w.id, 0x200, 1, 0)
-    m.words(top-8, traps, w.arg)
-    m.set(sp, top-8)
+    m.words(w.base, -1, bottom, top, w.base + 64, 0, 1)
+    m.words(w.base + 64, w.id, 0x200, 1, 0)
+    m.words(top - 8, traps, w.arg)
+    m.set(sp, top - 8)
     m.set(ip, w.entry)
 }
 
@@ -422,7 +423,7 @@ func (m *Machine) runWorker() {
 
     if m.LastAPI == "DosSleep" {
         //give other runnable workers a turn before resuming the caller
-        m.set(ip, m.reg(ip)+1)
+        m.set(ip, m.reg(ip) + 1)
         m.set(ax, 0)
         uc(ctxSave(m.handle, w.ctx))
 
@@ -440,7 +441,7 @@ func (m *Machine) runWorker() {
 
     if m.waitEvent != 0 {
         //the semaphore wakeup completes this import with NO_ERROR
-        m.set(ip, m.reg(ip)+1)
+        m.set(ip, m.reg(ip) + 1)
         m.set(ax, 0)
 
         w.event, w.until = m.waitEvent, m.waitUntil
@@ -467,7 +468,7 @@ func (m *Machine) waitingForMessage() bool {
 
         if len(w.queue.queue) > 0 {
             w.queue = nil
-            m.blocked = append(m.blocked[:i], m.blocked[i+1:]...)
+            m.blocked = append(m.blocked[:i], m.blocked[i + 1:]...)
             m.workers = append(m.workers, w)
         }
 

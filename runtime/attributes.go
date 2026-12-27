@@ -67,7 +67,7 @@ func (p *Presentation) setPrimitive(h, kind, field int, value pair, reset bool) 
         return
     }
 
-    bundle := &s.attrs[kind-1]
+    bundle := &s.attrs[kind - 1]
 
     if reset {
         bundle.mask &^= 1 << field
@@ -106,7 +106,7 @@ func (p *Presentation) setPrimitive(h, kind, field int, value pair, reset bool) 
         case linePrimitive:
             keys := [...]int{0, psLineWidthGeom, psLineType, psLineEnd, psLineJoin}
 
-            if key := keys[field-4]; key != 0 {
+            if key := keys[field - 4]; key != 0 {
                 p.values[pair{h, key}] = value[0]
             }
 
@@ -157,13 +157,13 @@ func (p *Presentation) setPrimitive(h, kind, field int, value pair, reset bool) 
 // primitiveInk chooses the current foreground index for an individual primitive.
 func (p *Presentation) primitiveInk(h, kind int) int {
     if s := p.spaces[h]; s != nil {
-        b := &s.attrs[kind-1]
+        b := &s.attrs[kind - 1]
 
-        if b.mask&1 != 0 {
+        if b.mask & 1 != 0 {
             return b.fields[0][0]
         }
 
-        if s.attrs[0].mask&1 != 0 {
+        if s.attrs[0].mask & 1 != 0 {
             return -1
         }
     }
@@ -188,7 +188,7 @@ func (m *Machine) primitiveAttributes(set bool, p params) int {
     offsets := bundleOffsets[kind]
     allowed := (1 << (len(offsets) - 1)) - 1
     mask &= allowed
-    bundle := &m.space(p[0]).attrs[kind-1]
+    bundle := &m.space(p[0]).attrs[kind - 1]
     required := mask & bundle.mask
 
     if set {
@@ -202,15 +202,15 @@ func (m *Machine) primitiveAttributes(set bool, p params) int {
     var data []byte
 
     if required != 0 {
-        data = m.read(addr, offsets[len(offsets)-1])
+        data = m.read(addr, offsets[len(offsets) - 1])
     }
 
-    for i := 0; i+1 < len(offsets); i++ {
-        if mask&(1<<i) == 0 {
+    for i := 0; i + 1 < len(offsets); i++ {
+        if mask & (1 << i) == 0 {
             continue
         }
 
-        if required&(1<<i) == 0 {
+        if required & (1 << i) == 0 {
             if set {
                 m.setPrimitive(p[0], kind, i, pair{}, true)
             }
@@ -218,7 +218,7 @@ func (m *Machine) primitiveAttributes(set bool, p params) int {
             continue
         }
 
-        field := data[offsets[i]:offsets[i+1]]
+        field := data[offsets[i]:offsets[i + 1]]
 
         if set {
             m.setPrimitive(p[0], kind, i, bundleValue(field), false)

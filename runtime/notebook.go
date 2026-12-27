@@ -73,9 +73,9 @@ func (m *Machine) bookMessage(book *notebook, msg, a, b int) int {
             return 1
 
         case bkmSetDimensions:
-            if b&(bkaMajorTab|bkaMinorTab) != 0 {
-                book.width = min(maxTabWidth, a&wordMask)
-                book.height = min(maxTabHeight, a>>wordBits&wordMask)
+            if b & (bkaMajorTab | bkaMinorTab) != 0 {
+                book.width = min(maxTabWidth, a & wordMask)
+                book.height = min(maxTabHeight, a >> wordBits & wordMask)
             }
 
             return 1
@@ -85,7 +85,7 @@ func (m *Machine) bookMessage(book *notebook, msg, a, b int) int {
         return 0
     }
 
-    page := &book.pages[a-1]
+    page := &book.pages[a - 1]
 
     switch msg {
         case bkmTurnToPage:
@@ -135,7 +135,7 @@ func (m *Machine) turnPage(book *notebook, id int) {
     defer m.set(sp, sp0)
 
     m.words(address, book.handle, book.active, id)
-    m.send(parent, wmControl, book.id|bknPageSelectedPending<<wordBits, address)
+    m.send(parent, wmControl, book.id | bknPageSelectedPending << wordBits, address)
 
     next := m.word(address + 8)
 
@@ -143,7 +143,7 @@ func (m *Machine) turnPage(book *notebook, id int) {
         book.active = next
         book.reveal = true
 
-        m.send(parent, wmControl, book.id|bknPageSelected<<wordBits, address)
+        m.send(parent, wmControl, book.id | bknPageSelected << wordBits, address)
     }
 }
 
@@ -191,7 +191,7 @@ func (p *Presentation) controlFace() int {
 
 // tabbed checks BKS_TABBEDDIALOG, which Warp 3 does not recognize.
 func (p *Presentation) tabbed(item dialogItem) bool {
-    return !p.warp3 && item.Style&bksTabbedDialog != 0
+    return !p.warp3 && item.Style & bksTabbedDialog != 0
 }
 
 // sizeBook fits the page and its tab strip using the original dialog units.
@@ -216,25 +216,26 @@ func (p *Presentation) sizeBook(item *dialogItem, book *notebook) {
         height = max(height, p.sizes[page.window][1])
         label := strings.ReplaceAll(page.tab, "~", "")
         labelWidth = max(labelWidth, normal.Width(label), bold.Width(label), bold.Width(page.status))
-        book.width = max(book.width, metrics.Width(label)+12)
+        book.width = max(book.width, metrics.Width(label) + 12)
     }
 
-    book.height = max(book.height, metrics.Height()+6)
+    book.height = max(book.height, metrics.Height() + 6)
     item.W, item.H = book.original[0], book.original[1]
     size := book.client
 
     if p.tabbed(*item) {
         book.reveal = true
         arrows := 2 * (p.tabHeight(*item) + 12)
-        item.W = min(maxSurfaceAxis, max(item.W, width+22, labelWidth+arrows+32))
-        item.H = min(maxSurfaceAxis, max(item.H, height+2*p.tabHeight(*item)+30))
+        item.W = min(maxSurfaceAxis, max(item.W, width + 22, labelWidth + arrows + 32))
+        item.H = min(maxSurfaceAxis, max(item.H, height + 2 * p.tabHeight(*item) + 30))
     } else {
-        item.W = min(maxSurfaceAxis, max(item.W, width+book.width+12))
+        item.W = min(maxSurfaceAxis, max(item.W, width + book.width + 12))
     }
 
-    size[0] = min(maxSurfaceAxis, size[0]+item.W-book.original[0])
-    size[1] = min(maxSurfaceAxis, size[1]+item.H-book.original[1])
+    size[0] = min(maxSurfaceAxis, size[0] + item.W - book.original[0])
+    size[1] = min(maxSurfaceAxis, size[1] + item.H - book.original[1])
     p.sizes[item.Handle] = pair{item.W, item.H}
+
     p.setDialogSize(size)
 }
 
@@ -256,12 +257,12 @@ func (p *Presentation) bookLayout(item dialogItem, book *notebook) ([]bookTab, [
 
     var tabs []bookTab
 
-    page := book.pages[book.active-1]
+    page := book.pages[book.active - 1]
     size := p.sizes[page.window]
 
     //a dialog template can be narrower than its controls before notebook layout
     for _, control := range p.pages[page.window] {
-        size[0] = max(size[0], control.X+control.W)
+        size[0] = max(size[0], control.X + control.W)
     }
 
     if p.tabbed(item) {
@@ -272,12 +273,12 @@ func (p *Presentation) bookLayout(item dialogItem, book *notebook) ([]bookTab, [
     y := item.Y + item.H
     first := book.active - 1
 
-    for first > 0 && book.pages[first].style&bkaMajor == 0 {
+    for first > 0 && book.pages[first].style & bkaMajor == 0 {
         first--
     }
 
     for i, entry := range book.pages {
-        if entry.style&bkaMajor == 0 &&
+        if entry.style & bkaMajor == 0 &&
             (i <= first || !book.inSection(first, i) || entry.tab == book.pages[first].tab) {
             continue
         }
@@ -301,11 +302,11 @@ func (p *Presentation) bookLayout(item dialogItem, book *notebook) ([]bookTab, [
     }
 
     for i := range 2 {
-        id := book.active + 2*i - 1
+        id := book.active + 2 * i - 1
 
         if id > 0 && id <= len(book.pages) {
             tabs = append(tabs, bookTab{
-                x:       right - 53 + i*22,
+                x:       right - 53 + i * 22,
                 y:       item.Y + 8,
                 w:       22,
                 h:       20,
@@ -316,8 +317,8 @@ func (p *Presentation) bookLayout(item dialogItem, book *notebook) ([]bookTab, [
         }
     }
 
-    x := item.X + (item.W-book.width-size[0])/2
-    y = item.Y + 24 + max(0, (item.H-24-size[1])/2)
+    x := item.X + (item.W - book.width - size[0]) / 2
+    y = item.Y + 24 + max(0, (item.H - 24 - size[1]) / 2)
 
     var items []dialogItem
 
@@ -333,7 +334,7 @@ func (p *Presentation) bookLayout(item dialogItem, book *notebook) ([]bookTab, [
 // inSection reports whether two page indices belong to the same major tab.
 func (b *notebook) inSection(first, index int) bool {
     for i := first + 1; i <= index; i++ {
-        if b.pages[i].style&bkaMajor != 0 {
+        if b.pages[i].style & bkaMajor != 0 {
             return false
         }
     }
@@ -356,7 +357,7 @@ func (p *Presentation) drawBook(v *ClientView, item dialogItem, book *notebook) 
     }
 
     for _, c := range items {
-        if c.Style&wsVisible != 0 {
+        if c.Style & wsVisible != 0 {
             p.drawItem(v, c)
             p.addField(v, c)
         }
@@ -366,15 +367,15 @@ func (p *Presentation) drawBook(v *ClientView, item dialogItem, book *notebook) 
 // drawBoundBook paints the classic PM notebook with a bound edge,
 // stacked back pages, square section tabs and paired page buttons.
 func (p *Presentation) drawBoundBook(v *ClientView, item dialogItem, book *notebook, tabs []bookTab) {
-    x, y, w, h := item.X, v.Height-item.Y-item.H, item.W-book.width, item.H
+    x, y, w, h := item.X, v.Height - item.Y - item.H, item.W - book.width, item.H
 
     for offset := 6; offset >= 0; offset -= 3 {
-        v.fillControl(x+offset, y+offset, w-6, h-6, 0xcccccc)
-        v.controlEdge(x+offset, y+offset, w-6, h-6, 0xffffff, 0x555555)
+        v.fillControl(x + offset, y + offset, w - 6, h - 6, 0xcccccc)
+        v.controlEdge(x + offset, y + offset, w - 6, h - 6, 0xffffff, 0x555555)
     }
 
-    v.fillControl(x+2, y+1, 4, h-8, 0x808080)
-    v.fillControl(x+6, y+1, 1, h-8, 0xffffff)
+    v.fillControl(x + 2, y + 1, 4, h - 8, 0x808080)
+    v.fillControl(x + 6, y + 1, 1, h - 8, 0xffffff)
 
     font := p.face(item.Handle)
 
@@ -383,13 +384,13 @@ func (p *Presentation) drawBoundBook(v *ClientView, item dialogItem, book *noteb
 
         if tab.part == pageTurn {
             v.controlEdge(tab.x, top, tab.w, tab.h, 0xffffff, 0x555555)
-            v.tabArrow(tab.x+tab.w/2, top+tab.h/2, tab.page > book.active, true)
+            v.tabArrow(tab.x + tab.w / 2, top + tab.h / 2, tab.page > book.active, true)
 
             continue
         }
 
         active := tab.page == book.active ||
-            tab.page < book.active && book.inSection(tab.page-1, book.active-1)
+            tab.page < book.active && book.inSection(tab.page - 1, book.active - 1)
         left := tab.x - 1
         rgb := 0xaaaaaa
 
@@ -398,24 +399,24 @@ func (p *Presentation) drawBoundBook(v *ClientView, item dialogItem, book *noteb
             rgb = 0xcccccc
         }
 
-        v.fillControl(left, top, tab.x+tab.w-left, tab.h, rgb)
-        v.controlEdge(left, top, tab.x+tab.w-left, tab.h, 0xffffff, 0x555555)
+        v.fillControl(left, top, tab.x + tab.w - left, tab.h, rgb)
+        v.controlEdge(left, top, tab.x + tab.w - left, tab.h, 0xffffff, 0x555555)
 
         if active {
-            v.fillControl(left, top+1, 2, tab.h-2, rgb)
+            v.fillControl(left, top + 1, 2, tab.h - 2, rgb)
         }
 
         v.Runs = append(v.Runs, TextRun{
             Window: item.Handle,
             X:      tab.x + 4,
-            Y:      top + (tab.h-font.Metrics().Height())/2,
+            Y:      top + (tab.h - font.Metrics().Height()) / 2,
             Text:   strings.ReplaceAll(tab.caption, "~", ""),
             Font:   font,
             Color:  -1,
         })
     }
 
-    if status := book.pages[book.active-1].status; status != "" {
+    if status := book.pages[book.active - 1].status; status != "" {
         v.Runs = append(v.Runs, TextRun{
             Window: item.Handle,
             X:      x + 10,
