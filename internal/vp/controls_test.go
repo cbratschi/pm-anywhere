@@ -34,6 +34,14 @@ func TestPascalControls(t *testing.T) {
         t.Fatal("missing PM frame or miniature", m.Title())
     }
 
+    const dialogRGB = 0xcccccc // SYSCLR_DIALOGBACKGROUND in the default PM color scheme.
+
+    view := m.Canvas()
+
+    if view == nil || !slices.Contains(view.Marks, pm.Mark{W: view.Width, H: view.Height, RGB: dialogRGB}) {
+        t.Fatal("PM Controls did not paint its client with the dialog background")
+    }
+
     for _, label := range []string{
         "Entry field", "Drop-down list", "Editable combo box", "List box",
         "Spin button", "Slider", "Value set", "Horizontal scroll bar",

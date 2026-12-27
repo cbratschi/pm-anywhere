@@ -2,7 +2,7 @@
      width="1000" height="498" viewBox="0 0 1000 498" role="img" aria-labelledby="title description">
     <title id="title">How dragging the sun repaints Afterglow</title>
     <desc id="description">Read from top to bottom. The host delivers movement to the PM runtime, which sends
-        WM_MOUSEMOVE to the running executable. MoveSun updates the position and invalidates the window.
+        WM_MOUSEMOVE to the running executable. MoveSun calls PMApp's RedrawAll method when the position changes.
         During WM_PAINT the executable calls WinFillRect repeatedly through PMWIN ordinal 743.
         The runtime clips and draws each rectangle. The host presents the new scene.</desc>
     <defs>
@@ -42,7 +42,7 @@
         <path fill="none" stroke="#155db1" stroke-width="3" d="M862 267H509m-9 47h354m8 47H509"/>
         <path fill="#155db1" d="M513 260l-13 7 13 7zm336 47 13 7-13 7zm-336 47-13 7 13 7z"/>
         <g text-anchor="middle" font-family="Consolas, monospace" font-size="19">
-            <text x="681" y="255">WinInvalidateRect</text>
+            <text x="681" y="255">RedrawAll → WinInvalidateRect</text>
             <text x="681" y="302">WM_PAINT</text>
             <text x="681" y="349">WinFillRect (repeated)</text>
         </g>

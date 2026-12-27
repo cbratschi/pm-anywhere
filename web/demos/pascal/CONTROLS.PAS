@@ -6,15 +6,20 @@ program Controls;
   The file dialogs report a path only. They never overwrite a document. }
 
 uses
-    Strings, OS2Def, OS2PMApi;
+    PMApp, Strings, OS2Def, OS2PMApi;
 
 const
-    AppClass = 'PMControlLab';
     AppTitle = 'PM Controls 1.0';
     NoHandle = 0;
-    NoData = 0;
-    NoFilter = 0;
-    DefaultQueue = 0;
+    NoResource = 0; { Use the system miniature for the program-built frame. }
+    PlainPopup = 0; { No additional WC_MENU styles. }
+    PlainCascade = 0; { No extra menu item flags such as MIS_BUTTONSEPARATOR. }
+    NoHelpID = 0; { Neither message box has a help panel. }
+    NumericResult = 0; { SPBM_QUERYVALUE returns a LongInt instead of text. }
+    AutoSpacing = 0; { Let PM space slider increments across the control. }
+    NoExtraBytes = 0; { Container records contain only RECORDCORE. }
+    NoPage = 0; { Page insertion at the end and queries relative to the top. }
+    NoPageStyle = 0; { Do not filter the current page by its style. }
     Origin = 0;
     FrameSides = 2;
     StaticID = $FFFF;
@@ -118,8 +123,8 @@ const
         ((clr_Red, clr_Green, clr_Blue, clr_Yellow),
          (clr_Cyan, clr_Pink, clr_White, clr_Black));
     OneRecord = 1;
-    FamilyBytes = 64;
     MaxCaption = 255;
+    EditorLimit = 4096; { Bytes available for editing the multiline sample. }
     { BKS_TABBEDDIALOG was added to PM after these VP headers. }
     TabbedDialog = $0800;
     StyleMask = bks_MajorTabRight or bks_MajorTabLeft or bks_MajorTabTop or
@@ -130,13 +135,84 @@ const
         (bks_MajorTabRight, bks_MajorTabLeft, TabbedDialog or bks_MajorTabTop,
          TabbedDialog or bks_MajorTabBottom, bks_MajorTabRight or bks_SpiralBind);
 
+type
+    { PMApp owns the child objects and creates their windows in tab order. }
+    PDemoBook = ^TDemoBook;
+    TDemoBook = object(TNotebook)
+        procedure SetupWindow; virtual;
+        function AddPage(Caption, Description: PChar): Long;
+        procedure ChangeStyle(Index: SmallInt);
+    end;
+
+    PDemoContainer = ^TDemoContainer;
+    TDemoContainer = object(TContainer)
+        procedure SetupWindow; virtual;
+        procedure AddRecord(Caption: PChar);
+    end;
+
+    PDemoScrollBar = ^TDemoScrollBar;
+    TDemoScrollBar = object(TScrollBar)
+        procedure SetupWindow; virtual;
+        procedure SetPositionCall(ThumbPos: LongInt); virtual;
+    end;
+
+    TDemoMenu = object(TMenu)
+        constructor InitPopup(Id, Style: ULong);
+        procedure AddCascade(Id: SmallWord; Caption: PChar; var Sub: TMenu;
+            ExtraStyle: SmallWord);
+    end;
+
+    PControlsView = ^TControlsView;
+    TControlsView = object(TWindow)
+        StatusLine: PStatic;
+        Book: PDemoBook;
+        BookStyle, Planets, Editable: PComboBox;
+        List: PListBox;
+        Entry: PEntryField;
+        Spin: PSpinButton;
+        Scale: PSlider;
+        Palette: PValueSet;
+        Records: PDemoContainer;
+        Editor: PMLE;
+        ThreeState: P3State;
+        RadioA: PRadioButton;
+
+        procedure SetupWindow; virtual;
+        procedure Paint(PS: HPS; var Rect: RectL); virtual;
+        procedure LabelAt(Caption: PChar; X, Y: Long);
+        procedure Panel(Caption: PChar; X, Y, H: Long);
+        procedure MakeButtons;
+        procedure MakeFields;
+        procedure MakeRanges;
+        procedure MakeViews;
+        procedure Action(Index: Long; Caption: PChar; Id: ULong);
+        procedure Report(S: String);
+        procedure ReportCheck(Button: PCheckBox);
+        procedure ToggleMenu;
+        procedure MenuHelp;
+        procedure FileDialog(Save: Boolean);
+        procedure FontDialog;
+        procedure MessageDialog;
+        procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMControl(var Msg: TMessage); virtual wm_First + wm_Control;
+    end;
+
+    PControlsFrame = ^TControlsFrame;
+    TControlsFrame = object(TFrameWindow)
+        Tests: TDemoMenu;
+        constructor Init;
+        destructor Done; virtual;
+        procedure InitClientWindow; virtual;
+        procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure SetupWindow; virtual;
+    end;
+
+    TControlsApp = object(TApplication)
+        procedure InitMainWindow; virtual;
+    end;
+
 var
-    Anchor: Hab;
-    Queue: Hmq;
-    Frame, Client, Status, Scroll, Tests: HWnd;
-    Flags: ULong;
-    Message: QMsg;
-    Position: Long;
+    App: TControlsApp;
 
 function Number(Value: Long): String;
 var
@@ -146,205 +222,215 @@ begin
     Number := S;
 end;
 
-procedure Report(S: String);
+procedure TControlsView.Paint(PS: HPS; var Rect: RectL);
+begin
+    { Use the same system face as the group captions and buttons. }
+    WinFillRect(PS, Rect, sysclr_DialogBackground);
+end;
+
+procedure TControlsView.Report(S: String);
 var
     Buffer: array[0..MaxCaption] of Char;
 begin
-    if Status <> NoHandle then
-        WinSetWindowText(Status, StrPCopy(Buffer, S));
+    if (StatusLine <> nil) and (StatusLine^.HWindow <> NoHandle) then
+        StatusLine^.SetText(StrPCopy(Buffer, S));
 end;
 
-function Child(Kind, Caption: PChar; Style: ULong; X, Y, W, H: Long;
-    Id: ULong; Data: Pointer): HWnd;
-begin
-    Child := WinCreateWindow(Client, Kind, Caption, ws_Visible or Style,
-        X, Y, W, H, Client, hwnd_Top, Id, Data, nil);
-end;
-
-procedure LabelAt(Caption: PChar; X, Y: Long);
-begin
-    Child(wc_Static, Caption, ss_Text, X, Y, InnerWidth, LabelHeight, StaticID, nil);
-end;
-
-procedure Panel(Caption: PChar; X, Y, H: Long);
-begin
-    Child(wc_Static, Caption, ss_GroupBox, X, Y, PanelWidth, H, StaticID, nil);
-end;
-
-procedure MakeButtons;
+procedure TControlsView.LabelAt(Caption: PChar; X, Y: Long);
 var
-    Button: HWnd;
+    TextLabel: PStatic;
+begin
+    New(TextLabel, Init(@Self, StaticID, Caption, X, Y, InnerWidth, LabelHeight, MaxCaption));
+end;
+
+procedure TControlsView.Panel(Caption: PChar; X, Y, H: Long);
+var
+    Group: PGroupBox;
+begin
+    New(Group, Init(@Self, StaticID, Caption, X, Y, PanelWidth, H));
+end;
+
+procedure TControlsView.MakeButtons;
+var
+    CheckBox: PCheckBox;
+    RadioB: PRadioButton;
+    Button: PButton;
 begin
     Panel('Buttons and notebook', LeftPanel, PanelY, PanelHeight);
-    Child(wc_Button, '~Check box', bs_AutoCheckBox or ws_TabStop,
-        FirstX, FirstRow, InnerWidth, FieldHeight, IdCheck, nil);
-    Button := Child(wc_Button, '~Three-state check box', bs_Auto3State or ws_TabStop,
-        FirstX, FirstRow - RowHeight, InnerWidth, FieldHeight, IdThree, nil);
-    WinSendMsg(Button, bm_SetCheck, Mixed, NoData);
-    Button := Child(wc_Button, 'Radio button ~A', bs_AutoRadioButton or ws_Group or ws_TabStop,
-        FirstX, FirstRow - 2 * RowHeight, InnerWidth, FieldHeight, IdRadioA, nil);
-    WinSendMsg(Button, bm_SetCheck, Checked, NoData);
-    Child(wc_Button, 'Radio button ~B', bs_AutoRadioButton,
-        FirstX, FirstRow - 3 * RowHeight, InnerWidth, FieldHeight, IdRadioB, nil);
-    Child(wc_Button, '~Push button', bs_PushButton or bs_Default or ws_Group or ws_TabStop,
-        FirstX, FirstRow - 4 * RowHeight, InnerWidth, ButtonHeight, IdPush, nil);
-    Child(wc_Button, 'Disabled button', bs_PushButton or ws_Disabled,
-        FirstX, FirstRow - 5 * RowHeight - ButtonGap, InnerWidth, ButtonHeight, IdDisabled, nil);
+    New(CheckBox, Init(@Self, IdCheck, '~Check box',
+        FirstX, FirstRow, InnerWidth, FieldHeight, nil));
+    ThreeState := New(P3State, Init(@Self, IdThree, '~Three-state check box',
+        FirstX, FirstRow - RowHeight, InnerWidth, FieldHeight, nil));
+    RadioA := New(PRadioButton, Init(@Self, IdRadioA, 'Radio button ~A',
+        FirstX, FirstRow - 2 * RowHeight, InnerWidth, FieldHeight, nil));
+    RadioA^.Attr.Style := RadioA^.Attr.Style or ws_Group;
+    RadioB := New(PRadioButton, Init(@Self, IdRadioB, 'Radio button ~B',
+        FirstX, FirstRow - 3 * RowHeight, InnerWidth, FieldHeight, nil));
+    RadioB^.Attr.Style := RadioB^.Attr.Style and not ws_TabStop;
+    Button := New(PButton, Init(@Self, IdPush, '~Push button',
+        FirstX, FirstRow - 4 * RowHeight, InnerWidth, ButtonHeight, True));
+    Button^.Attr.Style := Button^.Attr.Style or ws_Group;
+    Button := New(PButton, Init(@Self, IdDisabled, 'Disabled button',
+        FirstX, FirstRow - 5 * RowHeight - ButtonGap, InnerWidth, ButtonHeight, False));
+    Button^.Attr.Style := (Button^.Attr.Style and not ws_TabStop) or ws_Disabled;
 
     LabelAt('Notebook style', FirstX, PanelY + Margin + FieldHeight);
-    Button := Child(wc_ComboBox, '', cbs_DropDownList or ws_TabStop,
-        FirstX, PanelY + Margin + FieldHeight - DropHeight, InnerWidth, DropHeight, IdBookStyle, nil);
-    WinInsertLBoxItem(Button, lit_End, 'Classic, right tabs');
-    WinInsertLBoxItem(Button, lit_End, 'Classic, left tabs');
-    WinInsertLBoxItem(Button, lit_End, 'Warp 4, top tabs');
-    WinInsertLBoxItem(Button, lit_End, 'Warp 4, bottom tabs');
-    WinInsertLBoxItem(Button, lit_End, 'Spiral binding');
-    WinSendMsg(Button, lm_SelectItem, RightTabs, PMTrue);
+    BookStyle := New(PComboBox, Init(@Self, IdBookStyle,
+        FirstX, PanelY + Margin + FieldHeight - DropHeight,
+        InnerWidth, DropHeight, cbs_DropDownList, MaxCaption));
 end;
 
-procedure FillChoices(Wnd: HWnd);
+procedure FillChoices(Choices: PListBox);
 begin
-    WinInsertLBoxItem(Wnd, lit_End, 'Mercury');
-    WinInsertLBoxItem(Wnd, lit_End, 'Venus');
-    WinInsertLBoxItem(Wnd, lit_End, 'Earth');
-    WinInsertLBoxItem(Wnd, lit_End, 'Mars');
-    WinSendMsg(Wnd, lm_SelectItem, FirstIndex, PMTrue);
+    Choices^.AddString('Mercury');
+    Choices^.AddString('Venus');
+    Choices^.AddString('Earth');
+    Choices^.AddString('Mars');
+    Choices^.SetSelIndex(FirstIndex);
 end;
 
-procedure MakeFields;
-var
-    Wnd: HWnd;
+procedure TControlsView.MakeFields;
 begin
     Panel('Text and lists', MidPanel, PanelY, PanelHeight);
     LabelAt('Entry field', SecondX, FirstRow);
-    Child(wc_EntryField, 'Edit this text', es_Margin or ws_TabStop,
-        SecondX, FirstRow - FieldHeight, InnerWidth, FieldHeight, IdEntry, nil);
+    Entry := New(PEntryField, Init(@Self, IdEntry, 'Edit this text',
+        SecondX, FirstRow - FieldHeight, InnerWidth, FieldHeight, MaxCaption));
     LabelAt('Drop-down list', SecondX, FirstRow - FieldStep);
-    Wnd := Child(wc_ComboBox, '', cbs_DropDownList or ws_TabStop,
+    Planets := New(PComboBox, Init(@Self, IdCombo,
         SecondX, FirstRow - FieldStep - DropHeight,
-        InnerWidth, DropHeight, IdCombo, nil);
-    FillChoices(Wnd);
+        InnerWidth, DropHeight, cbs_DropDownList, MaxCaption));
     LabelAt('Editable combo box', SecondX, FirstRow - 2 * FieldStep);
-    Wnd := Child(wc_ComboBox, '', cbs_DropDown or ws_TabStop,
+    Editable := New(PComboBox, Init(@Self, IdEditCombo,
         SecondX, FirstRow - 2 * FieldStep - DropHeight,
-        InnerWidth, DropHeight, IdEditCombo, nil);
-    FillChoices(Wnd);
+        InnerWidth, DropHeight, cbs_DropDown, MaxCaption));
     LabelAt('List box', SecondX, FirstRow - 3 * FieldStep);
-    Wnd := Child(wc_ListBox, '', ws_TabStop,
-        SecondX, PanelY + Margin, InnerWidth, ListHeight, IdList, nil);
-    FillChoices(Wnd);
+    List := New(PListBox, Init(@Self, IdList,
+        SecondX, PanelY + Margin, InnerWidth, ListHeight));
 end;
 
-procedure MakeRanges;
+procedure TControlsView.MakeRanges;
 var
-    Scale: SldCData;
-    Grid: VSCData;
-    Wnd: HWnd;
-    Row, Col: SmallWord;
+    Scroll: PDemoScrollBar;
 begin
     Panel('Values', RightPanel, PanelY, PanelHeight);
     LabelAt('Spin button', ThirdX, FirstRow);
-    Wnd := Child(wc_SpinButton, '', spbs_NumericOnly or spbs_Master or ws_TabStop,
-        ThirdX, SpinY, InnerWidth, FieldHeight, IdSpin, nil);
-    WinSendMsg(Wnd, spbm_SetLimits, RangeMax, RangeMin);
-    WinSendMsg(Wnd, spbm_SetCurrentValue, InitialValue, NoData);
+    Spin := New(PSpinButton, Init(@Self, IdSpin, ThirdX, SpinY, InnerWidth, FieldHeight,
+        spbs_NumericOnly or spbs_Master));
 
     LabelAt('Slider', ThirdX, SliderY + SliderHeight);
-    FillChar(Scale, SizeOf(Scale), 0);
-    Scale.cbSize := SizeOf(Scale);
-    Scale.usScale1Increments := SliderSteps;
-    Wnd := Child(wc_Slider, '', sls_Horizontal or sls_Bottom or ws_TabStop,
-        ThirdX, SliderY, InnerWidth, SliderHeight, IdSlider, @Scale);
-    WinSendMsg(Wnd, slm_SetSliderInfo,
-        mpFrom2Short(sma_SliderArmPosition, sma_IncrementValue), MiddleStep);
+    Scale := New(PSlider, Init(@Self, IdSlider, ThirdX, SliderY, InnerWidth, SliderHeight,
+        SliderSteps, AutoSpacing, True, True));
+    Scale^.Attr.Style := Scale^.Attr.Style or sls_Bottom;
 
     LabelAt('Value set', ThirdX, PaletteY + PaletteHeight);
-    FillChar(Grid, SizeOf(Grid), 0);
-    Grid.cbSize := SizeOf(Grid);
-    Grid.usRowCount := ColorRows;
-    Grid.usColumnCount := ColorColumns;
-    Wnd := Child(wc_ValueSet, '', vs_ColorIndex or vs_ItemBorder or ws_TabStop,
-        ThirdX, PaletteY, InnerWidth, PaletteHeight, IdPalette, @Grid);
-    for Row := 1 to ColorRows do
-        for Col := 1 to ColorColumns do
-            WinSendMsg(Wnd, vm_SetItem, mpFrom2Short(Row, Col), Swatches[Row, Col]);
+    Palette := New(PValueSet, Init(@Self, IdPalette, ThirdX, PaletteY, InnerWidth, PaletteHeight,
+        ColorRows, ColorColumns, vs_ColorIndex or vs_ItemBorder));
 
     LabelAt('Horizontal scroll bar', ThirdX, PanelY + Margin + ScrollHeight);
-    Position := InitialValue;
-    Scroll := Child(wc_ScrollBar, '', sbs_Horz, ThirdX, PanelY + Margin,
-        InnerWidth, ScrollHeight, IdScroll, nil);
-    WinSendMsg(Scroll, sbm_SetScrollBar, Position, mpFrom2Short(RangeMin, RangeMax));
-    WinSendMsg(Scroll, sbm_SetThumbSize, mpFrom2Short(ScrollPage, RangeMax + ScrollPage), NoData);
+    New(Scroll, Init(@Self, IdScroll, ThirdX, PanelY + Margin,
+        InnerWidth, ScrollHeight, True));
 end;
 
-function AddPage(Book: HWnd; Caption, Description: PChar): ULong;
-var
-    Page: ULong;
+procedure TDemoScrollBar.SetupWindow;
 begin
-    Page := WinSendMsg(Book, bkm_InsertPage, NoData,
-        mpFrom2Short(bka_Major or bka_StatusTextOn, bka_Last));
-    WinSendMsg(Book, bkm_SetTabText, Page, Long(Caption));
-    WinSendMsg(Book, bkm_SetStatusLineText, Page, Long(Description));
+    inherited SetupWindow;
+    SetRange(RangeMin, RangeMax);
+    SetPageMagnitude(ScrollPage);
+    SetThumb(ScrollPage, RangeMax + ScrollPage);
+    SetPosition(InitialValue);
+end;
+
+procedure TDemoScrollBar.SetPositionCall(ThumbPos: LongInt);
+begin
+    PControlsView(Parent)^.Report('Horizontal scroll bar: ' + Number(ThumbPos));
+end;
+
+function TDemoBook.AddPage(Caption, Description: PChar): Long;
+var
+    Page: Long;
+begin
+    Page := InsertPage(NoPage, bka_Major or bka_StatusTextOn, bka_Last);
+    SetTabText(Page, Caption);
+    SetStatusLineText(Page, Description);
     AddPage := Page;
 end;
 
-procedure AddRecord(Wnd: HWnd; Caption: PChar);
+procedure TDemoBook.SetupWindow;
+var
+    FirstPage: Long;
+begin
+    inherited SetupWindow;
+    SetDimensions(TabWidth, TabHeight, bka_MajorTab);
+    FirstPage := AddPage('One', 'First page');
+    AddPage('Two', 'Second page');
+    AddPage('Three', 'Third page');
+    TurnToPage(FirstPage);
+end;
+
+procedure TDemoBook.ChangeStyle(Index: SmallInt);
+begin
+    { PMApp has page methods but no setter for the live notebook style. }
+    if (Index >= RightTabs) and (Index <= SpiralTabs) then
+        WinSetWindowBits(HWindow, qwl_Style, BookStyles[Index], StyleMask);
+end;
+
+procedure TDemoContainer.AddRecord(Caption: PChar);
 var
     Item: PRecordCore;
-    Insert: RecordInsert;
+    Data: RecordInsert;
 begin
-    Item := PRecordCore(WinSendMsg(Wnd, cm_AllocRecord, NoData, OneRecord));
+    Item := AllocRecord(NoExtraBytes, OneRecord);
     if Item = nil then
         Exit;
     Item^.pszIcon := Caption;
     Item^.pszText := Caption;
-    FillChar(Insert, SizeOf(Insert), 0);
-    Insert.cb := SizeOf(Insert);
-    Insert.pRecordOrder := PRecordCore(cma_End);
-    Insert.zOrder := cma_Top;
-    Insert.cRecordsInsert := OneRecord;
-    Insert.fInvalidateRecord := PMTrue;
-    WinSendMsg(Wnd, cm_InsertRecord, Long(Item), Long(@Insert));
+    FillChar(Data, SizeOf(Data), 0);
+    Data.cb := SizeOf(Data);
+    Data.pRecordOrder := PRecordCore(cma_End);
+    Data.zOrder := cma_Top;
+    Data.cRecordsInsert := OneRecord;
+    Data.fInvalidateRecord := PMTrue;
+    InsertRecord(Item, @Data);
 end;
 
-procedure MakeViews;
-var
-    Wnd: HWnd;
-    FirstPage: ULong;
-    At: Long;
-    Sample: PChar;
+procedure TDemoContainer.SetupWindow;
 begin
-    Wnd := Child(wc_Notebook, '', bks_MajorTabRight or ws_TabStop,
-        LeftPanel, DetailY, PanelWidth, DetailHeight, IdBook, nil);
-    WinSendMsg(Wnd, bkm_SetDimensions, mpFrom2Short(TabWidth, TabHeight), bka_MajorTab);
-    FirstPage := AddPage(Wnd, 'One', 'First page');
-    AddPage(Wnd, 'Two', 'Second page');
-    AddPage(Wnd, 'Three', 'Third page');
-    WinSendMsg(Wnd, bkm_TurnToPage, FirstPage, NoData);
+    inherited SetupWindow;
+    AddRecord('Folder');
+    AddRecord('Document');
+    AddRecord('Picture');
+end;
+
+procedure TControlsView.MakeViews;
+begin
+    Book := New(PDemoBook, Init(@Self, IdBook,
+        LeftPanel, DetailY, PanelWidth, DetailHeight, bka_Major));
+    Book^.Attr.Style := Book^.Attr.Style or BookStyles[RightTabs];
 
     Panel('Multiline entry', MidPanel, DetailY, DetailHeight);
-    Wnd := Child(wc_MLE, '', mls_Border or mls_WordWrap or ws_TabStop,
-        SecondX, DetailY + Margin, InnerWidth, DetailInnerHeight, IdEditor, nil);
-    Sample := 'First line'#13#10'Second line';
-    At := FirstIndex;
-    WinSendMsg(Wnd, mlm_SetImportExport, Long(Sample), StrLen(Sample));
-    WinSendMsg(Wnd, mlm_Import, Long(@At), StrLen(Sample));
+    Editor := New(PMLE, Init(@Self, IdEditor, nil,
+        SecondX, DetailY + Margin, InnerWidth, DetailInnerHeight, EditorLimit));
+    Editor^.Attr.Style := (Editor^.Attr.Style and not (mls_HScroll or mls_VScroll)) or mls_WordWrap;
 
     Panel('Container', RightPanel, DetailY, DetailHeight);
-    Wnd := Child(wc_Container, '', ccs_SingleSel or ws_TabStop,
-        ThirdX, DetailY + Margin, InnerWidth, DetailInnerHeight, IdRecords, nil);
-    AddRecord(Wnd, 'Folder');
-    AddRecord(Wnd, 'Document');
-    AddRecord(Wnd, 'Picture');
+    Records := New(PDemoContainer, Init(@Self, IdRecords, nil,
+        ThirdX, DetailY + Margin, InnerWidth, DetailInnerHeight));
+    Records^.Attr.Style := Records^.Attr.Style or ccs_SingleSel;
 end;
 
-procedure Action(Index: Long; Caption: PChar; Id: ULong);
+procedure TControlsView.Action(Index: Long; Caption: PChar; Id: ULong);
+var
+    Button: PButton;
 begin
-    Child(wc_Button, Caption, bs_PushButton or ws_TabStop, Margin + Index * ActionStep,
-        ActionsY, ButtonWidth, ButtonHeight, Id, nil);
+    New(Button, Init(@Self, Id, Caption, Margin + Index * ActionStep,
+        ActionsY, ButtonWidth, ButtonHeight, False));
 end;
 
-procedure MakeControls;
+procedure TControlsView.SetupWindow;
+var
+    Row, Col: SmallWord;
+    ImportAt: IPT;
+    Sample: PChar;
 begin
     MakeButtons;
     MakeFields;
@@ -355,149 +441,186 @@ begin
     Action(2, '~Font...', IdFont);
     Action(3, '~Message...', IdMessage);
     Action(4, 'Close', IdClose);
-    Status := Child(wc_Static, 'Ready. Choose a control to see its notification.', ss_Text,
-        Margin, StatusY, ClientWidth - 2 * Margin, LabelHeight, IdStatus, nil);
+    StatusLine := New(PStatic, Init(@Self, IdStatus, nil,
+        Margin, StatusY, ClientWidth - 2 * Margin, LabelHeight, MaxCaption));
+
+    { Create all child handles before selecting an item or sending notifications. }
+    inherited SetupWindow;
+
+    ThreeState^.Gray;
+    RadioA^.Check;
+    BookStyle^.AddString('Classic, right tabs');
+    BookStyle^.AddString('Classic, left tabs');
+    BookStyle^.AddString('Warp 4, top tabs');
+    BookStyle^.AddString('Warp 4, bottom tabs');
+    BookStyle^.AddString('Spiral binding');
+    BookStyle^.SetSelIndex(RightTabs);
+    FillChoices(Planets);
+    FillChoices(Editable);
+    FillChoices(List);
+
+    Spin^.SetLimits(RangeMax, RangeMin);
+    Spin^.SetCurrentValue(InitialValue);
+    Scale^.SetSliderInfo(sma_SliderArmPosition, sma_IncrementValue, MiddleStep);
+    for Row := 1 to ColorRows do
+        for Col := 1 to ColorColumns do
+            Palette^.SetItem(Row, Col, Swatches[Row, Col]);
+
+    Sample := 'First line'#13#10'Second line';
+    ImportAt := FirstIndex;
+    Editor^.SetImportExport(Sample, StrLen(Sample));
+    Editor^.Import(@ImportAt, StrLen(Sample));
+    Report('Ready. Choose a control to see its notification.');
 end;
 
 { Build WC_MENU windows in the guest so the playground needs no external
   resource compiler. PM sizes each popup when its cascade opens. }
-function Popup(Id: ULong; Style: ULong): HWnd;
+constructor TDemoMenu.InitPopup(Id, Style: ULong);
 begin
-    Popup := WinCreateWindow(hwnd_Object, wc_Menu, nil, Style,
-        Origin, Origin, ClientWidth, ClientHeight, NoHandle, hwnd_Top, Id, nil, nil);
+    inherited InitHandle(WinCreateWindow(hwnd_Object, wc_Menu, nil, Style,
+        Origin, Origin, ClientWidth, ClientHeight, NoHandle, hwnd_Top, Id, nil, nil));
 end;
 
-procedure AddItem(Menu: HWnd; Id, Style, Attributes: SmallWord;
-    Caption: PChar; SubMenu: HWnd);
+procedure TDemoMenu.AddCascade(Id: SmallWord; Caption: PChar; var Sub: TMenu;
+    ExtraStyle: SmallWord);
 var
     Item: MenuItem;
 begin
+    FillChar(Item, SizeOf(Item), 0);
     Item.iPosition := mit_End;
-    Item.afStyle := Style;
-    Item.afAttribute := Attributes;
+    Item.afStyle := mis_Text or mis_SubMenu or ExtraStyle;
     Item.id := Id;
-    Item.HWndSubMenu := SubMenu;
-    Item.hItem := NoData;
-    if WinSendMsg(Menu, mm_InsertItem, Long(@Item), Long(Caption)) = mit_Error then
-        Report('Could not insert menu item ' + Number(Id));
+    Item.HWndSubMenu := Sub.HMenu;
+    Insert(@Item, Caption);
 end;
 
-procedure MenuCommand(Menu: HWnd; Id: SmallWord; Caption: PChar);
+constructor TControlsFrame.Init;
 begin
-    AddItem(Menu, Id, mis_Text, NoData, Caption, NoHandle);
+    inherited Init(nil, AppTitle);
+    Attr.ID := NoResource;
+    flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
+    Attr.X := Origin;
+    Attr.Y := Origin;
+    Attr.W := ClientWidth + FrameSides * WinQuerySysValue(hwnd_Desktop, sv_CxDlgFrame);
+    Attr.H := ClientHeight + FrameSides * WinQuerySysValue(hwnd_Desktop, sv_CyDlgFrame) +
+        WinQuerySysValue(hwnd_Desktop, sv_CyTitleBar) +
+        WinQuerySysValue(hwnd_Desktop, sv_CyMenu) +
+        WinQuerySysValue(hwnd_Desktop, sv_CyBorder);
+    Tests.InitPopup(IdTestMenu, PlainPopup);
 end;
 
-procedure MenuSeparator(Menu: HWnd);
+destructor TControlsFrame.Done;
 begin
-    AddItem(Menu, StaticID, mis_Separator, NoData, nil, NoHandle);
+    Tests.Done;
+    inherited Done;
 end;
 
-procedure MakeMenus;
+procedure TControlsFrame.InitClientWindow;
+begin
+    ClientWnd := New(PControlsView, Init(@Self, nil));
+end;
+
+procedure TControlsFrame.SetupWindow;
 var
-    Bar, Files, Sub, Defaults, Help: HWnd;
+    Bar, Files, Sub, Defaults, Help: TDemoMenu;
 begin
-    Bar := WinCreateWindow(Frame, wc_Menu, nil, ws_Visible or ms_ActionBar,
+    Bar.InitHandle(WinCreateWindow(HWindow, wc_Menu, nil, ws_Visible or ms_ActionBar,
         Origin, Origin, ClientWidth, WinQuerySysValue(hwnd_Desktop, sv_CyMenu),
-        Frame, hwnd_Top, fid_Menu, nil, nil);
-    Files := Popup(IdFileMenu, NoData);
-    MenuCommand(Files, IdOpen, '~Open...');
-    MenuCommand(Files, IdSave, '~Save as...');
-    MenuSeparator(Files);
-    MenuCommand(Files, IdClose, '~Close');
-    AddItem(Bar, IdFileMenu, mis_Text or mis_SubMenu, NoData, '~File', Files);
+        HWindow, hwnd_Top, fid_Menu, nil, nil));
+    Files.InitPopup(IdFileMenu, PlainPopup);
+    Files.AddText(IdOpen, '~Open...');
+    Files.AddText(IdSave, '~Save as...');
+    Files.AddSeparator(StaticID);
+    Files.AddText(IdClose, '~Close');
+    Bar.AddCascade(IdFileMenu, '~File', Files, PlainCascade);
 
-    Sub := Popup(IdSubMenu, NoData);
-    MenuCommand(Sub, IdFont, '~Font...');
-    MenuCommand(Sub, IdMessage, '~Message...');
+    Sub.InitPopup(IdSubMenu, PlainPopup);
+    Sub.AddText(IdFont, '~Font...');
+    Sub.AddText(IdMessage, '~Message...');
 
-    Defaults := Popup(IdDefaultMenu, ms_ConditionalCascade);
-    MenuCommand(Defaults, IdFirst, '~First command');
-    MenuCommand(Defaults, IdSecond, '~Second command');
-    WinSendMsg(Defaults, mm_SetDefaultItemId, IdFirst, NoData);
+    Defaults.InitPopup(IdDefaultMenu, ms_ConditionalCascade);
+    Defaults.AddText(IdFirst, '~First command');
+    Defaults.AddText(IdSecond, '~Second command');
+    Defaults.SetDefaultID(IdFirst);
 
-    Tests := Popup(IdTestMenu, NoData);
-    AddItem(Tests, IdToggle, mis_Text, mia_Checked, '~Check mark', NoHandle);
-    AddItem(Tests, IdInactive, mis_Text, mia_Disabled, 'Disabled item', NoHandle);
-    MenuSeparator(Tests);
-    AddItem(Tests, IdSubMenu, mis_Text or mis_SubMenu, NoData, '~Submenu', Sub);
-    AddItem(Tests, IdDefaultMenu, mis_Text or mis_SubMenu, NoData, '~Default action', Defaults);
-    AddItem(Bar, IdTestMenu, mis_Text or mis_SubMenu, NoData, '~Menu tests', Tests);
+    Tests.AddText(IdToggle, '~Check mark');
+    Tests.Check(IdToggle);
+    Tests.AddText(IdInactive, 'Disabled item');
+    Tests.Disable(IdInactive);
+    Tests.AddSeparator(StaticID);
+    Tests.AddCascade(IdSubMenu, '~Submenu', Sub, PlainCascade);
+    Tests.AddCascade(IdDefaultMenu, '~Default action', Defaults, PlainCascade);
+    Bar.AddCascade(IdTestMenu, '~Menu tests', Tests, PlainCascade);
 
-    Help := Popup(IdHelpMenu, NoData);
-    MenuCommand(Help, IdHelp, '~How to test menus');
-    AddItem(Bar, IdHelpMenu, mis_Text or mis_SubMenu or mis_ButtonSeparator,
-        NoData, '~Help', Help);
-    WinSendMsg(Frame, wm_UpdateFrame, fcf_Menu, NoData);
+    Help.InitPopup(IdHelpMenu, PlainPopup);
+    Help.AddText(IdHelp, '~How to test menus');
+    Bar.AddCascade(IdHelpMenu, '~Help', Help, mis_ButtonSeparator);
+    UpdateFrame(fcf_Menu);
+
+    { The frame retains the PM handles after the local menu objects are done. }
+    Help.Done;
+    Defaults.Done;
+    Sub.Done;
+    Files.Done;
+    Bar.Done;
+    inherited SetupWindow;
 end;
 
-procedure ToggleMenu;
-var
-    State: SmallWord;
+procedure TControlsView.ToggleMenu;
 begin
-    State := WinSendMsg(Tests, mm_QueryItemAttr, IdToggle, mia_Checked) xor mia_Checked;
-    WinSendMsg(Tests, mm_SetItemAttr, IdToggle, mpFrom2Short(mia_Checked, State));
-    if State = mia_Checked then
-        Report('Menu check mark: on')
-    else
-        Report('Menu check mark: off');
+    with PControlsFrame(Parent)^.Tests do
+        if GetAttribute(IdToggle, False, mia_Checked) = mia_Checked then
+        begin
+            UnCheck(IdToggle);
+            Report('Menu check mark: off');
+        end else
+        begin
+            Check(IdToggle);
+            Report('Menu check mark: on');
+        end;
 end;
 
-procedure MenuHelp;
+procedure TControlsView.MenuHelp;
 begin
-    WinMessageBox(hwnd_Desktop, Client,
+    WinMessageBox(hwnd_Desktop, HWindow,
         'Choose Menu tests. Click Default action to run the first command. ' +
         'Click its framed arrow to choose either command. Press Esc to cancel.',
-        AppTitle, NoData, mb_Ok or mb_Information);
+        AppTitle, NoHelpID, mb_Ok or mb_Information);
 end;
 
-procedure FileDialog(Save: Boolean);
+procedure TControlsView.FileDialog(Save: Boolean);
 var
-    Data: FileDlg;
+    Path: array[0..cchMaxPath - 1] of Char;
 begin
-    FillChar(Data, SizeOf(Data), 0);
-    Data.cbSize := SizeOf(Data);
     if Save then
-    begin
-        Data.fl := fds_Center or fds_SaveAs_Dialog;
-        StrCopy(Data.szFullFile, 'SAMPLE.TXT');
-    end else
-    begin
-        Data.fl := fds_Center or fds_Open_Dialog;
-        StrCopy(Data.szFullFile, '*.*');
-    end;
-    if (WinFileDlg(hwnd_Desktop, Client, Data) <> NoHandle) and (Data.lReturn = did_Ok) then
-        Report('Selected path: ' + StrPas(Data.szFullFile))
+        StrCopy(Path, 'SAMPLE.TXT')
+    else
+        StrCopy(Path, '*.*');
+
+    if PMApp.GetFileName(HWindow, Path, not Save) then
+        Report('Selected path: ' + StrPas(Path))
     else
         Report('File dialog canceled.');
 end;
 
-procedure FontDialog;
+procedure TControlsView.FontDialog;
 var
-    Data: FontDlg;
-    Family: array[0..FamilyBytes - 1] of Char;
+    Font: FAttrs;
 begin
-    FillChar(Data, SizeOf(Data), 0);
-    Data.cbSize := SizeOf(Data);
-    Data.fl := fnts_Center or fnts_InitFromFAttrs;
-    Data.hpsScreen := WinGetPS(Client);
-    Data.pszFamilyName := StrCopy(Family, 'WarpSans');
-    Data.usFamilyBufLen := SizeOf(Family);
-    StrCopy(Data.fAttrs.szFaceName, Family);
-    Data.clrFore := clr_Black;
-    Data.clrBack := sysclr_Window;
-    if (WinFontDlg(hwnd_Desktop, Client, Data) <> NoHandle) and (Data.lReturn = did_Ok) then
-        Report('Font: ' + StrPas(Family))
+    FillChar(Font, SizeOf(Font), 0);
+    StrCopy(Font.szFaceName, 'WarpSans');
+    if PMApp.GetFontName(HWindow, Font) then
+        Report('Font: ' + StrPas(Font.szFaceName))
     else
         Report('Font dialog canceled.');
-    WinReleasePS(Data.hpsScreen);
 end;
 
-procedure MessageDialog;
+procedure TControlsView.MessageDialog;
 var
     Answer: ULong;
 begin
-    Answer := WinMessageBox(hwnd_Desktop, Client, 'Do the controls look right?',
-        'PM Controls', NoData, mb_YesNoCancel or mb_IconQuestion or mb_DefButton2);
+    Answer := WinMessageBox(hwnd_Desktop, HWindow, 'Do the controls look right?',
+        'PM Controls', NoHelpID, mb_YesNoCancel or mb_IconQuestion or mb_DefButton2);
     case Answer of
         mbid_Yes: Report('Message box: Yes');
         mbid_No: Report('Message box: No');
@@ -506,151 +629,119 @@ begin
     end;
 end;
 
-procedure ScrollValue(Data: MParam);
+procedure TControlsView.ReportCheck(Button: PCheckBox);
+var
+    Caption: String;
 begin
-    case Short2FromMP(Data) of
-        sb_LineLeft: Dec(Position);
-        sb_LineRight: Inc(Position);
-        sb_PageLeft: Dec(Position, ScrollPage);
-        sb_PageRight: Inc(Position, ScrollPage);
-        sb_SliderTrack, sb_SliderPosition: Position := Short1FromMP(Data);
+    Caption := StrPas(Button^.Attr.Title);
+    if Pos('~', Caption) > 0 then
+        Delete(Caption, Pos('~', Caption), 1);
+    case Button^.GetCheck of
+        Checked: Report(Caption + ': checked');
+        Mixed: Report(Caption + ': mixed');
     else
-        Exit;
+        Report(Caption + ': unchecked');
     end;
-    if Position < RangeMin then
-        Position := RangeMin;
-    if Position > RangeMax then
-        Position := RangeMax;
-    WinSendMsg(Scroll, sbm_SetPos, Position, NoData);
-    Report('Horizontal scroll bar: ' + Number(Position));
 end;
 
-procedure Notification(Id, Code: UShort);
+procedure TControlsView.WMControl(var Msg: TMessage);
 var
-    Wnd: HWnd;
     Text: array[0..MaxCaption] of Char;
-    Caption: String;
     Selected: PRecordCore;
     Value: Long;
+    Row, Col: SmallWord;
 begin
-    Wnd := WinWindowFromID(Client, Id);
-    case Id of
+    case Msg.Param1Lo of
         IdCheck, IdThree, IdRadioA, IdRadioB:
-        begin
-            WinQueryWindowText(Wnd, SizeOf(Text), Text);
-            Caption := StrPas(Text);
-            if Pos('~', Caption) > 0 then
-                Delete(Caption, Pos('~', Caption), 1);
-            case WinSendMsg(Wnd, bm_QueryCheck, NoData, NoData) of
-                Checked: Report(Caption + ': checked');
-                Mixed: Report(Caption + ': mixed');
-            else
-                Report(Caption + ': unchecked');
-            end;
-        end;
+            ReportCheck(PCheckBox(ChildWithID(Msg.Param1Lo)));
         IdList:
-        begin
-            Value := WinQueryLBoxSelectedItem(Wnd);
-            if Value >= FirstIndex then
+            if List^.GetSelIndex >= FirstIndex then
             begin
-                WinSendMsg(Wnd, lm_QueryItemText, mpFrom2Short(Value, SizeOf(Text)), Long(@Text));
+                List^.GetSelString(Text, SizeOf(Text));
                 Report('List box: ' + StrPas(Text));
             end;
-        end;
-        IdCombo, IdEditCombo, IdEntry:
+        IdCombo:
         begin
-            WinQueryWindowText(Wnd, SizeOf(Text), Text);
-            case Id of
-                IdCombo: Report('Drop-down list: ' + StrPas(Text));
-                IdEditCombo: Report('Editable combo box: ' + StrPas(Text));
-                IdEntry: Report('Entry field: ' + StrPas(Text));
-            end;
+            Planets^.GetText(Text, SizeOf(Text));
+            Report('Drop-down list: ' + StrPas(Text));
+        end;
+        IdEditCombo:
+        begin
+            Editable^.GetText(Text, SizeOf(Text));
+            Report('Editable combo box: ' + StrPas(Text));
+        end;
+        IdEntry:
+        begin
+            Entry^.GetText(Text, SizeOf(Text));
+            Report('Entry field: ' + StrPas(Text));
         end;
         IdSpin:
         begin
-            WinSendMsg(Wnd, spbm_QueryValue, Long(@Value), NoData);
+            Spin^.GetValue(PChar(@Value), NumericResult, spbq_UpdateIfValid);
             Report('Spin button: ' + Number(Value));
         end;
         IdSlider:
-            Report('Slider step: ' + Number(WinSendMsg(Wnd, slm_QuerySliderInfo,
-                mpFrom2Short(sma_SliderArmPosition, sma_IncrementValue), NoData)));
+            Report('Slider step: ' +
+                Number(Scale^.GetSliderInfo(sma_SliderArmPosition, sma_IncrementValue)));
         IdPalette:
-        begin
-            Value := WinSendMsg(Wnd, vm_QuerySelectedItem, NoData, NoData);
-            Report('Value set: row ' + Number(Short1FromMP(Value)) +
-                ', column ' + Number(Short2FromMP(Value)));
-        end;
+            if Palette^.GetSelIndex(Row, Col) then
+                Report('Value set: row ' + Number(Row) + ', column ' + Number(Col));
         IdBookStyle:
-            if Code = cbn_LbSelect then
+            if Msg.Param1Hi = cbn_LbSelect then
             begin
-                Value := WinQueryLBoxSelectedItem(Wnd);
-                if (Value >= RightTabs) and (Value <= SpiralTabs) then
-                begin
-                    WinSetWindowBits(WinWindowFromID(Client, IdBook), qwl_Style, BookStyles[Value], StyleMask);
-                    WinQueryWindowText(Wnd, SizeOf(Text), Text);
-                    Report('Notebook style: ' + StrPas(Text));
-                end;
+                Book^.ChangeStyle(BookStyle^.GetSelIndex);
+                BookStyle^.GetText(Text, SizeOf(Text));
+                Report('Notebook style: ' + StrPas(Text));
             end;
         IdBook:
-            if Code = bkn_PageSelected then
-                Report('Notebook page: ' + Number(WinSendMsg(Wnd, bkm_QueryPageId, NoData, bka_Top)));
+            if Msg.Param1Hi = bkn_PageSelected then
+                Report('Notebook page: ' + Number(Book^.GetPageID(NoPage, bka_Top, NoPageStyle)));
         IdRecords:
-            if Code = cn_Emphasis then
+            if Msg.Param1Hi = cn_Emphasis then
             begin
-                Selected := PRecordCore(WinSendMsg(Wnd, cm_QueryRecordEmphasis, cma_First, cra_Selected));
+                Selected := Records^.GetRecordEmphasis(PRecordCore(cma_First), cra_Selected);
                 if Selected <> nil then
                     Report('Container selection: ' + StrPas(Selected^.pszIcon));
             end;
         IdEditor:
-            if Code = mln_Change then
-                Report('Multiline entry: ' +
-                    Number(WinSendMsg(Wnd, mlm_QueryLineCount, NoData, NoData)) + ' lines');
-    end;
-end;
-
-function ClientProc(Wnd: HWnd; Msg: ULong; MP1, MP2: MParam): MResult; cdecl; export;
-begin
-    ClientProc := NoData;
-    case Msg of
-        wm_Command:
-            case Short1FromMP(MP1) of
-                IdPush: Report('Push button: default action');
-                IdOpen: FileDialog(False);
-                IdSave: FileDialog(True);
-                IdFont: FontDialog;
-                IdMessage: MessageDialog;
-                IdToggle: ToggleMenu;
-                IdFirst: Report('Menu: first command (default)');
-                IdSecond: Report('Menu: second command');
-                IdHelp: MenuHelp;
-                IdClose: WinPostMsg(Wnd, wm_Close, NoData, NoData);
-            end;
-        wm_Control: Notification(Short1FromMP(MP1), Short2FromMP(MP1));
-        wm_HScroll: ScrollValue(MP2);
-        wm_Close: WinPostMsg(Wnd, wm_Quit, NoData, NoData);
+            if Msg.Param1Hi = mln_Change then
+                Report('Multiline entry: ' + Number(Editor^.GetNumLines) + ' lines');
     else
-        ClientProc := WinDefWindowProc(Wnd, Msg, MP1, MP2);
+        inherited WMControl(Msg);
     end;
 end;
 
+procedure TControlsFrame.WMCommand(var Msg: TMessage);
 begin
-    Anchor := WinInitialize(NoData);
-    Queue := WinCreateMsgQueue(Anchor, DefaultQueue);
-    WinRegisterClass(Anchor, AppClass, ClientProc, cs_SizeRedraw, NoData);
-    Flags := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
-    Frame := WinCreateStdWindow(hwnd_Desktop, ws_Visible, Flags, AppClass, AppTitle,
-        ws_Visible, NoHandle, NoData, @Client);
-    MakeMenus;
-    WinSetWindowPos(Frame, hwnd_Top, Origin, Origin,
-        ClientWidth + FrameSides * WinQuerySysValue(hwnd_Desktop, sv_CxDlgFrame),
-        ClientHeight + FrameSides * WinQuerySysValue(hwnd_Desktop, sv_CyDlgFrame) +
-        WinQuerySysValue(hwnd_Desktop, sv_CyTitleBar) +
-        WinQuerySysValue(hwnd_Desktop, sv_CyMenu) +
-        WinQuerySysValue(hwnd_Desktop, sv_CyBorder), swp_Size or swp_Show);
-    MakeControls;
-    while WinGetMsg(Anchor, Message, NoHandle, NoFilter, NoFilter) do
-        WinDispatchMsg(Anchor, Message);
-    WinDestroyWindow(Frame);
-    WinDestroyMsgQueue(Queue);
-    WinTerminate(Anchor);
+    { The action bar belongs to the frame. Buttons notify the client directly. }
+    ClientWnd^.WMCommand(Msg);
+end;
+
+procedure TControlsView.WMCommand(var Msg: TMessage);
+begin
+    case Msg.Param1Lo of
+        IdPush: Report('Push button: default action');
+        IdOpen: FileDialog(False);
+        IdSave: FileDialog(True);
+        IdFont: FontDialog;
+        IdMessage: MessageDialog;
+        IdToggle: ToggleMenu;
+        IdFirst: Report('Menu: first command (default)');
+        IdSecond: Report('Menu: second command');
+        IdHelp: MenuHelp;
+        IdClose: Application^.Quit(True);
+    else
+        inherited WMCommand(Msg);
+    end;
+end;
+
+procedure TControlsApp.InitMainWindow;
+begin
+    MainWindow := New(PControlsFrame, Init);
+end;
+
+begin
+    App.Init(AppTitle);
+    App.Run;
+    App.Done;
 end.

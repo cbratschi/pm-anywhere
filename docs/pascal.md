@@ -6,7 +6,9 @@ PM Anywhere can compile and run a single UTF-8 Pascal file without an OS/2 insta
 
 **[Start the offline Pascal playground](../demo/playground/index.html)** or [open the PM Anywhere desktop](../demo/index.html). In the repository, double-click `demo/playground/index.html`. In the offline ZIP, double-click `playground/index.html`. Keep the containing folder intact. A current browser with WebAssembly is enough.
 
-I wrote **PMApp** to build applications for OS/2 Presentation Manager in Pascal. It shipped with Virtual Pascal. Afterglow, Game of Life and the windowed Hello World example use it. The console example runs without it.
+I wrote **PMApp** to build applications for OS/2 Presentation Manager in Pascal. It shipped with Virtual Pascal. Afterglow, Game of Life, PM Controls and the windowed Hello World example use it. The console example runs without it.
+
+In a PMApp client, use the inherited `Attr.W` and `Attr.H` for the current dimensions. Call `Redraw` to invalidate the window or `RedrawAll` to include its children. PMApp translates both methods into the matching PM request. The [worker example](../examples/pascal/PMTHREAD.PAS) leaves repainting to the window thread.
 
 The playground starts with [COAST.EXE](../web/demos/pascal/COAST.EXE), compiled from the included source. You can move the sun while the browser prepares the compiler in a worker. You can edit immediately. Building the compiler units the first time takes tens of seconds on many computers and can take several minutes on slower browsers. The line below the program shows how many units VPC has finished, the last completed unit and elapsed time. PMApp is the largest unit, so the name may stay the same for a while. The preview stays usable if compilation fails. See the [PMApp MIT license](../internal/vp/pmapp/LICENSE) and [Virtual Pascal agreement](../web/pascal/VP-LICENCE.txt).
 
@@ -35,6 +37,15 @@ The launchers compile a private temporary LX executable from
 [CONTROLS.PAS](../web/demos/pascal/CONTROLS.PAS) and remove it on exit.
 Keep the source file with the launcher when testing an extracted package.
 
+`TControlsApp` creates a `TControlsFrame` and a `TControlsView`. The view
+constructs PMApp controls in tab order and calls the inherited `SetupWindow`
+to create their handles. Its `Paint` method fills the update rectangle with
+`SYSCLR_DIALOGBACKGROUND` to match the group captions. An ordinary
+`TWindow` uses `SYSCLR_WINDOW`. `TDemoBook` adds pages, `TDemoContainer` inserts
+records and `TDemoScrollBar` reports changes in `SetPositionCall`.
+`TDemoMenu` builds cascades without a resource compiler. The standard file
+and font dialogs use PMApp's `GetFileName` and `GetFontName`.
+
 1. Edit **Entry field** and press Enter. Try the editable combo and the
    selection-only drop-down list. Click outside an open list to dismiss it.
 2. Use Tab and Shift+Tab to navigate. Check the dotted focus rectangle on
@@ -59,7 +70,7 @@ Open [COAST.PAS](../web/demos/pascal/COAST.PAS) in the playground. Change `SkyTo
 1. The worker places the source and the locally installed units in a virtual file system. The original OS/2 VPC.EXE uses VPCOMP21.DLL to compile and link a PMApp executable.
 2. A separate preview instance loads the resulting LX bytes. The guest creates its frame and client. The browser displays the GPI operations emitted by the Pascal paint method.
 3. Hold the primary mouse button and drag across the client. The Pascal code requests capture on `WM_BUTTON1DOWN`, updates `SunX` on `WM_MOUSEMOVE` and releases capture on `WM_BUTTON1UP`. The runtime delivers these messages to the actual guest window.
-4. `SunX` starts at 670 thousandths of the client width. `MoveSun` clamps the position and invalidates the client when the value changes. Resizing retains the relative position. To try a different starting point, set `SunX := 250` and rebuild.
+4. `SunX` starts at 670 thousandths of the client width. `MoveSun` clamps the position to `Attr.W` and calls `RedrawAll` when the value changes. Resizing retains the relative position. To try a different starting point, set `SunX := 250` and rebuild.
 
 Use **Save PAS** for the source and **Save EXE** for the compiled OS/2 program. Open the EXE on a separate PM Anywhere desktop or move it to an OS/2 machine. No compiler is required to run it.
 
