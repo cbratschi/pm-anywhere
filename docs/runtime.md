@@ -95,6 +95,16 @@ For browser uploads, the [Wasm adapter](../cmd/wasm/view_js.go) copies packed pi
 
 A guest can move an image window without sending any new pixels. Before returning control to the host, the [bitmap code](../runtime/bitmap.go) checks the final parent offsets and client height. A move updates the positions of the retained image and its selection together. They keep their pixel buffers. A filter can also draw into the document during dialog initialization. A newly suspended window displays that first preview before showing the dialog.
 
+## Browser scheduling
+
+A guest still has one CPU in the browser. The [Wasm bridge](../web/wasm.js) binds the high-frequency memory, register and execution calls to typed imports. It looks up the current engine on every call and recreates memory views for each transfer. Both heaps can grow. Use this loader for the desktop, the Pascal compiler and the [Node test runner](../scripts/wasm-exec.cjs).
+
+When an original application uses a secondary PM frame, its message loop can be ready for the next click while a worker is still computing. [The frame scheduler](../runtime/frame_work.go) saves a worker at a safe boundary, restores the UI thread and gives input priority. PMView can then show the file names while it decodes thumbnails. A synchronous callback still has to finish before the host replaces the previous frame. Each turn shares the same deadline and call budget. The browser can service a message between turns. It cannot interrupt an x86 call already in progress.
+
+The desktop moves the frame during a resize drag. It sends the final client size on release, cancellation or focus loss. When a dialog closes, the host measures the restored owner and avoids forwarding the temporary dialog geometry. The application still determines the pixels after a resize.
+
+On the first PMView launch, an [unpack worker](../web/unpack.js) checks the trial archive and prepares its files while the session starts. The open desktop reuses that result for the same archive in memory. Each guest receives its own files and private drive. If the worker cannot start, the session can verify and unpack the original installer itself. See the [measurements](performance.md) for the difference between first launch, repeat launch and file scanning.
+
 ## From executable to browser controls
 
 The launcher fetches the runtime and the optional [demo assets](../web/demos/README.md). `program.BitmapArray` writes BA headers with file-relative pixel offsets and an offset to the next member. Both hosts put that array in `C:\GALLERY.BMP` alongside the two original files.
