@@ -84,6 +84,7 @@ func checkBrowserWindow() (err error) {
     w := window{Options: Options{Language: "en", Theme: "warp4"}, guest: m}
 
     defer w.surface.layer.close()
+    defer w.closeOwners(0)
     defer call("wm", "withdraw", ".")
 
     for _, dpi := range []int{96, 144} {
@@ -219,6 +220,51 @@ func (w *window) gesture(path, kind string, x, y int, name string) error {
     return w.dispatch(event)
 }
 
+// checkBookmarkContext sends a real Tk secondary click with no preceding
+// motion. Both guest layers must be painted until Escape restores the owner.
+func (w *window) checkBookmarkContext(root *pm.PopupView) error {
+    for _, row := range root.Runs {
+        if row.Text != "My Homepage" {
+            continue
+        }
+
+        x := row.X + 1
+        y := row.Y + row.Font.Metrics().Height() / 2
+
+        if err := w.gesture(".pmPopup", "<ButtonPress-3>", x, y, "popupContextAt"); err != nil {
+            return err
+        }
+
+        w.refresh()
+        call("update", "idletasks")
+
+        menu := w.guest.Browser().Popup
+
+        if menu == nil ||
+            len(menu.Parents) != 1 ||
+            menu.Parents[0].Handle != root.Handle ||
+            call("winfo", "ismapped", ".pmParent1") != "1" ||
+            call(".pmParent1", "find", "all") == "" {
+            return fmt.Errorf("the bookmark context menu did not paint above its owner")
+        }
+
+        if err := w.gesture(".pmPopup", "<KeyPress-Escape>", x, y, "popupKey"); err != nil {
+            return err
+        }
+
+        w.refresh()
+        call("update", "idletasks")
+
+        if parent := w.guest.Browser().Popup; parent == nil || parent.Handle != root.Handle {
+            return fmt.Errorf("Escape did not restore the bookmark menu")
+        }
+
+        return nil
+    }
+
+    return fmt.Errorf("no editable link in the bookmark fixture")
+}
+
 // checkBookmarkCascade tracks a real PMApp timer and ensures the original
 // bookmark canvas stays mapped while the pointer moves into its submenu.
 func (w *window) checkBookmarkCascade(root *pm.PopupView) error {
@@ -277,10 +323,42 @@ func (w *window) checkBookmarkCascade(root *pm.PopupView) error {
             }
         }
 
-        return w.guest.PopupKey(15)
+        for _, key := range []string{"<KeyPress-Right>", "<KeyPress-space>"} {
+            if err := w.checkBookmarkKey("<KeyPress-Left>", root.Handle); err != nil {
+                return err
+            }
+
+            if err := w.checkBookmarkKey(key, child.Handle); err != nil {
+                return err
+            }
+        }
+
+        return w.checkBookmarkKey("<KeyPress-Left>", root.Handle)
     }
 
     return fmt.Errorf("no bookmark started a cascade timer")
+}
+
+// checkBookmarkKey sends a key to the popup canvas that owns keyboard focus.
+// It reports an error if Tk fails to deliver it or the guest selects another menu.
+func (w *window) checkBookmarkKey(key string, want int) error {
+    //keyboard events go to the focused window and ignore pointer coordinates
+    const unusedPosition = 0
+
+    if err := w.gesture(".pmPopup", key, unusedPosition, unusedPosition, "popupKey"); err != nil {
+        return err
+    }
+
+    w.refresh()
+    call("update", "idletasks")
+
+    popup := w.guest.Browser().Popup
+
+    if popup == nil || popup.Handle != want || len(popup.Marks) == 0 {
+        return fmt.Errorf("bookmark key %s did not activate menu %d", key, want)
+    }
+
+    return nil
 }
 
 // checkTreeContext opens the resource menu twice. Escape must release the
@@ -362,11 +440,15 @@ func (w *window) checkBrowserMouse() error {
         return fmt.Errorf("blank bookmark canvas")
     }
 
+    if err := w.checkBookmarkContext(p); err != nil {
+        return err
+    }
+
     if err := w.checkBookmarkCascade(p); err != nil {
         return err
     }
 
-    if err := w.guest.PopupKey(15); err != nil {
+    if err := w.guest.DismissPopup(); err != nil {
         return err
     }
 
@@ -405,7 +487,116 @@ func (w *window) checkBrowserMouse() error {
         return err
     }
 
+    if err := w.checkBookmarkEdit(); err != nil {
+        return err
+    }
+
     return w.checkBrowserFrames()
+}
+
+// bookmarkGesture dispatches a button to a visible label using the original
+// guest font metrics. It exercises Tk's bindings without moving the desktop pointer.
+func (w *window) bookmarkGesture(caption, button, action string) error {
+    browser := w.guest.Browser()
+
+    if browser == nil || browser.Popup == nil {
+        return fmt.Errorf("missing bookmark menu for %q", caption)
+    }
+
+    for _, run := range browser.Popup.Runs {
+        if run.Text != caption {
+            continue
+        }
+
+        x := run.X + run.Font.Metrics().Width(caption) / 2
+        y := run.Y + run.Font.Metrics().Height() / 2
+
+        //Tk keeps the root canvas mapped and raises a new layer for each submenu
+        layer := ".pmPopup"
+
+        if depth := len(browser.Popup.Parents); depth > 0 {
+            layer = ".pmParent" + num(depth)
+        }
+
+        if err := w.gesture(layer, button, x, y, action); err != nil {
+            return err
+        }
+
+        w.refresh()
+
+        //process the new top-level window's Map event before sending the next click
+        call("update")
+
+        return nil
+    }
+
+    return fmt.Errorf("missing bookmark command %q", caption)
+}
+
+// checkBookmarkEdit opens the reused popup before any motion and tests both
+// dialog buttons. Only the isolated virtual session receives the rename.
+func (w *window) checkBookmarkEdit() error {
+    const (
+        original      = "My Homepage"
+        renamed       = "Local Bookmark"
+        firstPosition = "0" // Tk entry indexes start at the first character.
+    )
+
+    w.refresh()
+
+    if err := w.guest.Bookmarks(); err != nil {
+        return err
+    }
+
+    w.refresh()
+
+    for _, command := range []string{"Cancel", "Ok"} {
+        if err := w.bookmarkGesture(original, "<ButtonPress-3>", "popupContextAt"); err != nil {
+            return err
+        }
+
+        if err := w.bookmarkGesture("Edit...", "<ButtonRelease-1>", "popupClickAt"); err != nil {
+            return err
+        }
+
+        canvas := w.guest.Canvas()
+
+        if !w.guest.Modal() || canvas == nil || len(canvas.Fields) == 0 {
+            return fmt.Errorf("missing bookmark editor")
+        }
+
+        field := canvas.Fields[0]
+        editor := ".paper.view.f" + num(field.Handle)
+
+        if call(editor, "get") != "My ~Homepage" {
+            return fmt.Errorf("unexpected bookmark name after reopening the editor")
+        }
+
+        if err := w.clickClient(field.X + field.W / 2, field.Y + field.H / 2); err != nil {
+            return err
+        }
+
+        if call("focus") != editor {
+            return fmt.Errorf("the bookmark name entry did not receive focus")
+        }
+
+        call(editor, "delete", firstPosition, "end")
+        call(editor, "insert", firstPosition, renamed)
+
+        if err := w.clickGuestLabel(command); err != nil {
+            return err
+        }
+
+        if w.guest.Modal() || !w.guest.InBrowser() || len(w.owners) != 0 {
+            return fmt.Errorf("%s did not return focus to File Browser", command)
+        }
+    }
+
+    if err := w.bookmarkGesture(renamed, "<ButtonPress-3>", "popupContextAt"); err != nil {
+        return err
+    }
+
+    return w.guest.DismissPopup()
 }
 
 // checkBrowserFrames switches between guest frames using the host's system

@@ -12,13 +12,19 @@ proc browserTools {drives add x y w h right labelX labelW} {
 
     if {![winfo exists .pmPopup]} {
         canvas .pmPopup -highlightthickness 0 -background $::face -takefocus 1
-        foreach {key vk} {Escape 15 Up 22 Down 24 Return 30 KP_Enter 30} {
+
+        # The File Browser menu accepts VK_ENTER for both Return keys.
+        foreach key {Escape space Left Up Right Down Return KP_Enter} {
+            set symbol [expr {$key eq "Return" ? "KP_Enter" : $key}]
+            set vk [dict get $::pmVirtualKeys $symbol]
+
             bind .pmPopup <$key> "post popupKey $vk; break"
         }
+
         bind . <ButtonPress-1> {
             if {[winfo exists .pmPopup] && [winfo ismapped .pmPopup] &&
                 ![string match .pmParent* "%W"] && "%W" ni {.pmPopup .tools.gpi .paper.view}} {
-                post popupKey 15
+                post dismissPopup
             }
         }
     }
@@ -295,14 +301,27 @@ proc positionMenu {widget handle x y w h} {
     }
     bind $widget <Motion> [list popupMotion %W $handle %x %y]
     bind $widget <Leave> {if {[info exists ::edgeTask]} {after cancel $::edgeTask}}
-    bind $widget <ButtonRelease-1> [list popupPress %W $handle %x %y]
+    bind $widget <ButtonRelease-1> [list popupPress popupClickAt %W $handle %x %y]
+    bind $widget <Button-3> [list popupPress popupContextAt %W $handle %x %y]
     bind $widget <MouseWheel> {%W yview scroll [expr {%D > 0 ? -3 : 3}] units;break}
     place $widget -in .paper.view -x $left -y $top -width [px $w] -height [expr {min([px $h],$height-$top)}]
     if {$newlyMapped} {raise $widget}
 }
 
-proc popupPress {widget handle x y} {
-    post popupClickAt $handle [expr {int($x/$::scale)}] [expr {int([$widget canvasy $y]/$::scale)}]
+# Cancel deferred motion before the guest replaces the layer under the pointer.
+# Both buttons use the logical position in the full, potentially scrolled menu.
+proc popupPress {action widget handle x y} {
+    if {[info exists ::moveTimer]} {
+        after cancel $::moveTimer
+        unset ::moveTimer
+    }
+
+    if {[info exists ::edgeTask]} {
+        after cancel $::edgeTask
+        unset ::edgeTask
+    }
+
+    post $action $handle [expr {int($x/$::scale)}] [expr {int([$widget canvasy $y]/$::scale)}]
 }
 
 # Match the popup to the PM desktop child, including the small overlap with

@@ -1007,14 +1007,22 @@ proc dialogKey {key text state} {
     }
 }
 
+# Map Tk keysyms to OS/2 WM_CHAR virtual keys for clients and popup menus.
+# Return is VK_NEWLINE. The keypad Enter key sends VK_ENTER.
+set ::pmVirtualKeys {
+    BackSpace 5 Tab 6 Return 8 Escape 15 space 16
+    Prior 17 Next 18 End 19 Home 20
+    Left 21 Up 22 Right 23 Down 24
+    Insert 26 Delete 27 KP_Enter 30
+}
+
 # Send only numeric values through the event queue. Text is encoded by Go.
 proc clientKey {key text state} {
-    set keys {BackSpace 5 Tab 6 Return 8 Escape 15 space 16 Prior 17 Next 18 End 19 Home 20 Left 21 Up 22 Right 23 Down 24 Insert 26 Delete 27 KP_Enter 30}
     set vk 0
-    if {[dict exists $keys $key]} {set vk [dict get $keys $key]}
+    if {[dict exists $::pmVirtualKeys $key]} {set vk [dict get $::pmVirtualKeys $key]}
     if {[regexp {^F([1-9]|1[0-2])$} $key _ n]} {set vk [expr {31+$n}]}
     set ch 0
-    if {$text ne "" && ($vk == 0 || $vk == 16)} {scan $text %c ch}
+    if {$text ne "" && ($vk == 0 || $key eq "space")} {scan $text %c ch}
     if {$vk || $ch} {
         set flags [expr {($state & 1 ? 8 : 0) | ($state & 4 ? 16 : 0) | ($state & 0x20008 ? 32 : 0)}]
         post key $ch $vk $flags

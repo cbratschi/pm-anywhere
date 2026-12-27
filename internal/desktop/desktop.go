@@ -203,7 +203,7 @@ func (w *window) dispatch(event []string) error {
             }
 
             if w.guest.Browser().Popup != nil {
-                if err := w.guest.PopupKey(15); err != nil {
+                if err := w.guest.DismissPopup(); err != nil {
                     return err
                 }
             }
@@ -259,6 +259,12 @@ func (w *window) dispatch(event []string) error {
 
         case "popupClickAt":
             return w.guest.PopupClickAt(number(event[1]), number(event[2]), number(event[3]))
+
+        case "popupContextAt":
+            return w.guest.PopupContextAt(number(event[1]), number(event[2]), number(event[3]))
+
+        case "dismissPopup":
+            return w.guest.DismissPopup()
 
         case "popupTimeout":
             return w.guest.PopupTimeout(number(event[1]), number(event[2]))

@@ -598,6 +598,12 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "popupClickAt":
             err = guest.PopupClickAt(args[1].Int(), args[2].Int(), args[3].Int())
 
+        case "popupContextAt":
+            err = guest.PopupContextAt(args[1].Int(), args[2].Int(), args[3].Int())
+
+        case "dismissPopup":
+            err = guest.DismissPopup()
+
         case "popupTimeout":
             err = guest.PopupTimeout(args[1].Int(), args[2].Int())
 
