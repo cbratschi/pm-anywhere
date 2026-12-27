@@ -716,11 +716,11 @@ func (m *Machine) dosMonRead(a farArgs) int {
 // notifyMonitor queues a copy of the latest terminal input between the
 // monitor and device flag words. Reading the terminal event is independent.
 func (mon *inputMonitor) notifyMonitor(source string, data []byte) {
-    if mon.device != source || mon.buffer == 0 {
+    if mon.device != source || mon.buffer == nullPointer {
         return
     }
 
-    mon.packet = make([]byte, len(data) + 4)
+    mon.packet = make([]byte, len(data) + 2 * wordBytes)
 
-    copy(mon.packet[2:], data)
+    copy(mon.packet[wordBytes:], data)
 }

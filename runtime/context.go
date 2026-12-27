@@ -424,7 +424,7 @@ func (m *Machine) ContextAt(x, y int) error {
         return err
     }
 
-    m.post(event{h, wmContextMenu, pt, 1})
+    m.post(event{h, wmContextMenu, pt, pmTrue})
 
     return m.Run()
 }

@@ -152,29 +152,35 @@ func (m *Machine) winDdePostMsg(p params) int {
 // ddeHandshake keeps a DDEINIT and optional conversation context live
 // through synchronous initiation or acknowledgment callbacks.
 func (m *Machine) ddeHandshake(destination, sender, message, app, topic, context int) int {
+    const (
+        maxContext    = 256            // Limit one optional guest conversation context in bytes.
+        contextOffset = 3 * dwordBytes // DDEINIT.offConvContext
+        initBytes     = contextOffset + dwordBytes
+    )
+
     size := 0
 
-    if context != 0 {
+    if context != nullPointer {
         size = m.word(context)
 
-        if size < 4 || size > 256 {
-            return 0
+        if size < dwordBytes || size > maxContext {
+            return pmFalse
         }
     }
 
-    ptr := m.allocatePMBlock(16 + size)
+    ptr := m.allocatePMBlock(initBytes + size)
 
-    if ptr == 0 {
-        return 0
+    if ptr == nullPointer {
+        return pmFalse
     }
 
-    defer m.memoryAPI("DosFreeMem", ptr, 0, 0)
+    defer m.freePages(ptr)
 
-    m.words(ptr, 16 + size, app, topic, 0)
+    m.words(ptr, initBytes + size, app, topic, 0)
 
     if size != 0 {
-        m.words(ptr + 12, 16)
-        m.write(ptr + 16, m.read(context, size))
+        m.words(ptr + contextOffset, initBytes)
+        m.write(ptr + initBytes, m.read(context, size))
     }
 
     return m.send(destination, message, sender, ptr)

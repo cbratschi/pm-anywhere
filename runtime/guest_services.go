@@ -2,6 +2,7 @@ package pm
 
 import (
     "image"
+    "math"
     "strings"
 )
 
@@ -22,17 +23,29 @@ type guestServices struct {
 // setSystemValue accepts writable PM timing, warning and pointer preferences.
 // Display dimensions and reserved indices stay fixed for this session.
 func (s *guestServices) setSystemValue(p params) int {
-    if p[0] > 1 || p[1] < 0 || p[1] > 18 || p[1] == 7 || p[1] == 8 || p[2] > 0x7fffffff {
-        return 0
+    const (
+        firstSetting  = 0  // SV_SWAPBUTTON.
+        reservedStart = 7  // SV_RESERVEDFIRST1.
+        reservedEnd   = 8  // SV_RESERVEDLAST1.
+        lastSetting   = 18 // SV_ERRORDURATION.
+    )
+
+    index := p[1]
+
+    if p[0] > hwndDesktop ||
+        index < firstSetting || index > lastSetting ||
+        index >= reservedStart && index <= reservedEnd ||
+        p[2] > math.MaxInt32 {
+        return pmFalse
     }
 
     if s.systemValues == nil {
         s.systemValues = make(map[int]int)
     }
 
-    s.systemValues[p[1]] = p[2]
+    s.systemValues[index] = p[2]
 
-    return 1
+    return pmTrue
 }
 
 // masterAudio handles MCI_MASTERAUDIO for the guest mixer. Neither queries

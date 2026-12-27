@@ -158,7 +158,7 @@ func (t *rectangleTrack) update(point image.Point) {
 // keyboard events resume the suspended import until acceptance or escape.
 func (m *Machine) trackRectangle(hwnd, address int) int {
     if m.yieldUI == nil || address == 0 || m.windows.tracking != nil ||
-        m.pmAPI("WinIsWindow", params{0, hwnd}) == 0 {
+        m.winIsWindow(params{nullHandle, hwnd}) == 0 {
         return 0
     }
 
