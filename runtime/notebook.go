@@ -245,7 +245,18 @@ type bookTab struct {
     page       int
     caption    string
     part       tabPart
-    section    int // Major tab index, independent of the number of minor pages.
+    front      bool // The tab attached to the top sheet, independent of its dimensions.
+    section    int  // Major tab index, independent of the number of minor pages.
+}
+
+// boundEdges returns the left edges of the bound page and its tab strip
+// in logical pixels. Both drawing and hit testing use this origin.
+func (b *notebook) boundEdges(item dialogItem) (page, tabs int) {
+    if item.Style & bksMajorTabLeft != 0 {
+        return item.X + b.width, item.X
+    }
+
+    return item.X, item.X + item.W - b.width
 }
 
 // bookLayout shares bottom-left PM rectangles between drawing and hit testing.
@@ -269,12 +280,19 @@ func (p *Presentation) bookLayout(item dialogItem, book *notebook) ([]bookTab, [
         return p.tabLayout(item, book, size)
     }
 
-    right := item.X + item.W - book.width
+    pageX, tabX := book.boundEdges(item)
+    right := pageX + item.W - book.width
     y := item.Y + item.H
     first := book.active - 1
 
     for first > 0 && book.pages[first].style & bkaMajor == 0 {
         first--
+    }
+
+    front := first
+
+    if book.pages[book.active - 1].tab != book.pages[first].tab {
+        front = book.active - 1
     }
 
     for i, entry := range book.pages {
@@ -290,13 +308,14 @@ func (p *Presentation) bookLayout(item dialogItem, book *notebook) ([]bookTab, [
         }
 
         tabs = append(tabs, bookTab{
-            x:       right,
+            x:       tabX,
             y:       y,
             w:       book.width,
             h:       book.height,
             page:    i + 1,
             caption: entry.tab,
             part:    majorTab,
+            front:   i == front,
             section: i,
         })
     }
@@ -317,7 +336,7 @@ func (p *Presentation) bookLayout(item dialogItem, book *notebook) ([]bookTab, [
         }
     }
 
-    x := item.X + (item.W - book.width - size[0]) / 2
+    x := pageX + (item.W - book.width - size[0]) / 2
     y = item.Y + 24 + max(0, (item.H - 24 - size[1]) / 2)
 
     var items []dialogItem
@@ -364,18 +383,102 @@ func (p *Presentation) drawBook(v *ClientView, item dialogItem, book *notebook) 
     }
 }
 
+// bookBinding draws the PM solid spine or a row of metal loops on the edge
+// opposite the tabs. Dimensions are logical pixels within the page stack.
+func (v *ClientView) bookBinding(x, y, height int, spiral bool) {
+    const (
+        inset      = 2
+        spine      = 4
+        wire       = 1
+        pitch      = 9 // Space occupied by one loop and its gap.
+        hole       = 3
+        loopWidth  = inset + spine + wire
+        deepShadow = 0x333333
+    )
+
+    if !spiral {
+        v.fillControl(x + inset, y, spine, height, scrollShadow)
+        v.fillControl(x + inset + spine, y, wire, height, scrollHighlight)
+
+        return
+    }
+
+    for top := y + inset; top + hole + wire <= y + height; top += pitch {
+        v.fillControl(x + inset, top, hole, hole + wire, deepShadow)
+        v.fillControl(x, top + wire, loopWidth, hole, scrollShadow)
+        v.fillControl(x + wire, top + wire, loopWidth - 2 * wire, wire, scrollHighlight)
+        v.fillControl(x + wire, top + hole, loopWidth - 2 * wire, wire, deepShadow)
+    }
+}
+
 // drawBoundBook paints the classic PM notebook with a bound edge,
 // stacked back pages, square section tabs and paired page buttons.
 func (p *Presentation) drawBoundBook(v *ClientView, item dialogItem, book *notebook, tabs []bookTab) {
-    x, y, w, h := item.X, v.Height - item.Y - item.H, item.W - book.width, item.H
+    const (
+        stack        = 6 // Two back pages, each offset by three logical pixels.
+        sheetOffset  = stack / 2
+        rim          = 1 // PM bevel width in logical pixels.
+        inactiveTab  = 0xaaaaaa
+        darkEdge     = 0x555555
+        labelInset   = 4
+        statusInset  = 10
+        statusHeight = 24
+    )
 
-    for offset := 6; offset >= 0; offset -= 3 {
-        v.fillControl(x + offset, y + offset, w - 6, h - 6, 0xcccccc)
-        v.controlEdge(x + offset, y + offset, w - 6, h - 6, 0xffffff, 0x555555)
+    x, _ := book.boundEdges(item)
+    y, w, h := v.Height - item.Y - item.H, item.W - book.width, item.H
+    leftTabs := item.Style & bksMajorTabLeft != 0
+    face := p.controlFace()
+
+    //all tabs reach the same front-sheet edge, even when hidden behind it
+    paintTab := func(tab bookTab) {
+        overlap := stack + rim
+        left := tab.x - overlap
+        join, rgb := left, inactiveTab
+
+        if leftTabs {
+            left = tab.x
+            join = left + tab.w + overlap - 2 * rim
+        }
+
+        if tab.front {
+            rgb = face
+        }
+
+        top := v.Height - tab.y - tab.h
+
+        v.fillControl(left, top, tab.w + overlap, tab.h, rgb)
+        v.controlEdge(left, top, tab.w + overlap, tab.h, scrollHighlight, darkEdge)
+
+        if tab.front {
+            v.fillControl(join, top + rim, 2 * rim, tab.h - 2 * rim, rgb)
+        }
     }
 
-    v.fillControl(x + 2, y + 1, 4, h - 8, 0x808080)
-    v.fillControl(x + 6, y + 1, 1, h - 8, 0xffffff)
+    for _, tab := range tabs {
+        if tab.part == majorTab && !tab.front {
+            paintTab(tab)
+        }
+    }
+
+    for offset := stack; offset >= 0; offset -= sheetOffset {
+        edge := x + offset
+
+        if leftTabs {
+            edge = x + stack - offset
+        }
+
+        v.fillControl(edge, y + offset, w - stack, h - stack, face)
+        v.controlEdge(edge, y + offset, w - stack, h - stack, scrollHighlight, darkEdge)
+    }
+
+    binding := x
+
+    if leftTabs {
+        binding = x + w - stack - rim
+    }
+
+    v.bookBinding(binding, y + rim, h - stack - 2 * rim, item.Style & bksSpiralBind != 0)
 
     font := p.face(item.Handle)
 
@@ -383,47 +486,34 @@ func (p *Presentation) drawBoundBook(v *ClientView, item dialogItem, book *noteb
         top := v.Height - tab.y - tab.h
 
         if tab.part == pageTurn {
-            v.controlEdge(tab.x, top, tab.w, tab.h, 0xffffff, 0x555555)
+            v.controlEdge(tab.x, top, tab.w, tab.h, scrollHighlight, darkEdge)
             v.tabArrow(tab.x + tab.w / 2, top + tab.h / 2, tab.page > book.active, true)
 
             continue
         }
 
-        active := tab.page == book.active ||
-            tab.page < book.active && book.inSection(tab.page - 1, book.active - 1)
-        left := tab.x - 1
-        rgb := 0xaaaaaa
-
-        if active {
-            left -= 6
-            rgb = 0xcccccc
-        }
-
-        v.fillControl(left, top, tab.x + tab.w - left, tab.h, rgb)
-        v.controlEdge(left, top, tab.x + tab.w - left, tab.h, 0xffffff, 0x555555)
-
-        if active {
-            v.fillControl(left, top + 1, 2, tab.h - 2, rgb)
+        if tab.front {
+            paintTab(tab)
         }
 
         v.Runs = append(v.Runs, TextRun{
             Window: item.Handle,
-            X:      tab.x + 4,
+            X:      tab.x + labelInset,
             Y:      top + (tab.h - font.Metrics().Height()) / 2,
             Text:   strings.ReplaceAll(tab.caption, "~", ""),
             Font:   font,
-            Color:  -1,
+            Color:  clrBlack,
         })
     }
 
     if status := book.pages[book.active - 1].status; status != "" {
         v.Runs = append(v.Runs, TextRun{
             Window: item.Handle,
-            X:      x + 10,
-            Y:      v.Height - item.Y - 24,
+            X:      x + statusInset,
+            Y:      v.Height - item.Y - statusHeight,
             Text:   status,
             Font:   font,
-            Color:  -1,
+            Color:  clrBlack,
         })
     }
 }

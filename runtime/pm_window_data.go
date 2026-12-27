@@ -182,6 +182,37 @@ func (p *Presentation) growFields(hwnd int, fields *windowFields, end int) bool 
     return true
 }
 
+// setWindowStyle updates the masked QWL_STYLE bits in the window and its
+// retained controls. Dialog templates may supply bits absent from values.
+func (p *Presentation) setWindowStyle(hwnd, value, mask int) {
+    key := pair{hwnd, qwlStyle}
+    bits := value & mask
+
+    p.values[key] = p.values[key] &^ mask | bits
+
+    if control := p.controls[hwnd]; control != nil {
+        control.Style = control.Style &^ mask | bits
+    }
+
+    if mask & wsDisabled != 0 {
+        p.Disabled[hwnd] = bits & wsDisabled != 0
+    }
+
+    for i := range p.dialogItems {
+        item := &p.dialogItems[i]
+
+        if item.Handle == hwnd {
+            item.Style = item.Style &^ mask | bits
+
+            if book := p.books[hwnd]; book != nil {
+                book.reveal = true
+            }
+
+            break
+        }
+    }
+}
+
 // writeWindowField applies a mask to one guest field. It preserves adjacent
 // bytes and rejects invalid offsets before allocating any storage.
 func (m *Machine) writeWindowField(hwnd, index, width, value, mask int) int {
@@ -195,8 +226,7 @@ func (m *Machine) writeWindowField(hwnd, index, width, value, mask int) int {
 
     switch {
         case offset == qwlStyle && width == dwordBytes:
-            key := pair{hwnd, qwlStyle}
-            view.values[key] = view.values[key] &^ mask | value & mask
+            view.setWindowStyle(hwnd, value, mask)
 
             return pmTrue
 
