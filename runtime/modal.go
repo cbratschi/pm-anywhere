@@ -117,9 +117,14 @@ func (m *Machine) processDialog(hwnd int, d *modalDialog) int {
 func (m *Machine) dialogLoop(hwnd int, d *modalDialog) int {
     for !d.done && !m.destroying[hwnd] {
         if len(m.queue) == 0 {
-            if d.frame != 0 && m.workerTIB == 0 && len(m.workers) != 0 {
+            if d.frame != nullHandle && m.workerTIB == nullPointer &&
+                len(m.workers) > 0 && !m.frameTurnDone() {
                 //a reused file dialog can request a fresh directory scan
-                m.runWorker()
+                if m.pump.driving {
+                    m.pump.work = activeFrame
+                }
+
+                m.runFrameWorker()
 
                 continue
             }
@@ -130,6 +135,14 @@ func (m *Machine) dialogLoop(hwnd int, d *modalDialog) int {
 
             m.prepareContainers()
             m.prepareSliders()
+
+            if d.frame != nullHandle && m.pump.work == activeFrame {
+                if len(m.workers) > 0 {
+                    m.pump.work = waitingFrame
+                } else {
+                    m.pump.work = noFrameWork
+                }
+            }
 
             if !m.yieldUI(nil) {
                 panic(exited{})

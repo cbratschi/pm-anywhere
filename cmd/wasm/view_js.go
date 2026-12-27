@@ -299,6 +299,7 @@ func view(first bool) map[string]any {
         "fileRequest":   guest.FileRequest(),
         "delay":         guest.ResumeDelay(),
         "workerDelay":   guest.WakeDelay(),
+        "background":    guest.BackgroundReady(),
         "output":        guest.Console(),
         "calls":         guest.Calls,
     }

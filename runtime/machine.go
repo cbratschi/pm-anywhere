@@ -78,8 +78,10 @@ type Machine struct {
     // ChooseSave handles a virtual Save As picker, including a new name.
     // If nil, Choose serves both open and save requests.
     ChooseSave   func() string
-    AsyncFiles   bool   // Yield WinFileDlg to a host that cannot block while picking a path.
-    AsyncStartup bool   // Yield between startup calls until the host can display the first view.
+    AsyncFiles   bool // Yield WinFileDlg to a host that cannot block while picking a path.
+    AsyncStartup bool // Yield between startup calls until the host can display the first view.
+    AsyncFrames  bool // Keep manual PM frames interactive while their workers run.
+    pump         framePump
     fileRequest  string // Pending virtual picker mode, empty when idle.
     fileReply    string // Path passed back to the suspended WinFileDlg call.
 
@@ -437,7 +439,10 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
         p.bandSurface = nil
     }
 
-    if !m.computing {
+    if m.BackgroundReady() {
+        m.pump.work = activeFrame
+        m.sliceEnd = now.Add(hostSlice)
+    } else if !m.computing {
         m.extended = false
         jobLimit, _ := m.benchmarkLimits()
 
@@ -463,7 +468,11 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
         m.resume, m.stopModal = iter.Pull(m.runInteractive)
     }
 
+    m.pump.driving = m.AsyncFrames && !m.AsyncStartup && len(m.Tools) == 0
+
     result, ok := m.resume()
+
+    m.pump.driving = false
 
     if !ok || result != nil {
         m.stopModal()
@@ -586,10 +595,18 @@ func (m *Machine) runSlice() (err error) {
         }
 
         if len(m.workers) == 0 {
+            m.pump.work = noFrameWork
+
             break
         }
 
-        m.runWorker()
+        m.runFrameWorker()
+
+        if m.frameTurnDone() {
+            m.pump.work = waitingFrame
+
+            return nil
+        }
     }
 
     if !m.stopped && m.toolUntil.IsZero() {
@@ -670,6 +687,7 @@ func (m *Machine) arguments() (p params) {
 func (m *Machine) execute() bool {
     const (
         cooperativeInstructions = 1_000_000              // Bound UI polling latency during concurrent work.
+        frameInstructions       = 262_144                // Poll between short Wasm blocks during image conversion.
         filterInstructions      = 64_000_000             // Initial allowance for long native image filters.
         encodingInstructions    = 8_000_000              // Limit later encoding passes between host polls.
         transferInstructions    = 65_536                 // Short turns while threads compete for a device.
@@ -696,7 +714,11 @@ func (m *Machine) execute() bool {
     //long image filters can run for many blocks between PM calls
     interactive := m.manualFrame && !cooperative && m.yieldUI != nil
 
-    if interactive && runtime.GOOS == "js" {
+    polling := interactive && m.pump.driving
+
+    if polling {
+        limit = frameInstructions
+    } else if interactive && runtime.GOOS == "js" {
         //keep the desktop responsive during compression on slower Wasm engines
         limit = cooperativeInstructions
     } else if m.manualFrame {
@@ -735,8 +757,19 @@ func (m *Machine) execute() bool {
         now := time.Now()
 
         //yield between control notifications without charging an extra guest call
-        if m.AsyncStartup && m.yieldUI != nil && now.After(m.sliceEnd) {
+        if (polling || m.AsyncStartup && m.yieldUI != nil) && now.After(m.sliceEnd) {
+            if m.pump.dispatch && m.workerID != mainThreadID && m.atThreadRoot() {
+                m.pump.work = activeFrame
+                m.preempted = true
+
+                return false
+            }
+
+            m.pump.incomplete = polling
+
             m.yieldJob()
+
+            m.pump.incomplete = false
 
             now = time.Now()
             started = now
@@ -813,7 +846,7 @@ func (m *Machine) execute() bool {
                 timeout, count = cpuSlice(limit, false)
             }
 
-            if interactive && time.Since(started) >= filterSlice {
+            if interactive && !polling && time.Since(started) >= filterSlice {
                 m.yieldJob()
 
                 started = time.Now()

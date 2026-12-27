@@ -35,9 +35,17 @@ const cpu = () => require('../web/vendor/cpu.js')({ wasmBinary: read('web/vendor
 function run(...args) {
     let result = pmAction(...args);
 
-    while (result?.starting) {
-        assert.ok(result.busy && result.code === -1);
+    while (result?.starting || result?.paused) {
+        assert.ok(result.busy);
         assert.equal(result.frameID, undefined);
+
+        if (result.starting) {
+            const running = -1; // The guest still has no exit status.
+
+            assert.equal(result.code, running);
+        } else {
+            assert.ok(result.unchanged);
+        }
 
         result = pmAction('resume');
     }

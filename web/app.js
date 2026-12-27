@@ -624,6 +624,29 @@ function updatePreview(result) {
 // A message yields to rendering and input without accumulating the nested
 // timer delay on each CPU slice. Ignore outstanding work from a closed session.
 const jobs = new MessageChannel();
+const background = new MessageChannel();
+
+let queuedSession;
+
+/** Queues one idle CPU turn per guest, even if input arrives before it runs. */
+function scheduleWorker() {
+    if (queuedSession !== session) {
+        queuedSession = session;
+
+        background.port2.postMessage(session);
+    }
+}
+
+/** Keeps the latest frame interactive until its runnable workers finish. */
+background.port1.onmessage = ({ data }) => {
+    if (data === queuedSession) {
+        queuedSession = undefined;
+
+        if (guest?.background) {
+            wakeWorker(data);
+        }
+    }
+};
 
 jobs.port1.onmessage = (event) => {
     if (event.data === session && running && guest?.busy) {
@@ -695,7 +718,18 @@ function send(...args) {
         scheduleSize();
     }
 
+    if (result.paused) {
+        //a synchronous callback still owns the guest frame
+        guest.busy = true;
+
+        return;
+    }
+
     if (result.unchanged) {
+        if (result.background) {
+            scheduleWorker();
+        }
+
         if (result.imageCursor !== undefined && guest?.canvas) {
             guest.canvas.imageCursor = result.imageCursor;
             guest.hidePointer = result.hidePointer;
@@ -772,7 +806,9 @@ function send(...args) {
 
     clearTimeout(workerTimer);
 
-    if (running && guest.workerDelay > 0) {
+    if (running && guest.background) {
+        scheduleWorker();
+    } else if (running && guest.workerDelay > 0) {
         workerTimer = setTimeout(wakeWorker, guest.workerDelay, session);
     }
 
@@ -1808,9 +1844,12 @@ async function startProgram(data) {
             }
 
             const [program, tips, help, spiral, julia] = await Promise.all([
-                data.trial?.program ?? asset('local/pmview', { headers: { 'X-PM-Guest': 'PMView' } }),
-                data.trial?.tips ?? asset('local/pmview.tip', { headers: { 'X-PM-Guest': 'PMView' } }),
-                data.trial?.help ?? asset('local/pmview.hlp', { headers: { 'X-PM-Guest': 'PMView' } }),
+                data.trial?.program ??
+                    asset('local/pmview', { headers: { 'X-PM-Guest': 'PMView' } }),
+                data.trial?.tips ??
+                    asset('local/pmview.tip', { headers: { 'X-PM-Guest': 'PMView' } }),
+                data.trial?.help ??
+                    asset('local/pmview.hlp', { headers: { 'X-PM-Guest': 'PMView' } }),
                 asset('demos/bitmap-viewer/spiral.bmp'),
                 asset('demos/bitmap-viewer/julia.bmp'),
             ]);

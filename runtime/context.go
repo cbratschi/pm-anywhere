@@ -306,8 +306,15 @@ func (m *Machine) TrackSubmenu(id int, opening bool) ([]Menu, error) {
 
     m.post(event{m.clientHWND, message, id, handle})
 
-    if err := m.Run(); err != nil {
-        return nil, err
+    //submenu requests return the final branch synchronously, without a frame message
+    for {
+        if err := m.Run(); err != nil {
+            return nil, err
+        }
+
+        if !m.FramePending() {
+            break
+        }
     }
 
     if !opening || m.Stopped() {

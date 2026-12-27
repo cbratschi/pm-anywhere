@@ -1,0 +1,124 @@
+package pm
+
+import "time"
+
+// frameWork tracks runnable threads that share a program-built PM frame.
+// Short setup jobs run first. A long job can give up its CPU at a thread
+// boundary, leaving the guest's own message loop available between turns.
+type frameWork uint8
+
+// The first idle WinGetMsg discovers a secondary frame. A preempted worker
+// makes it interactive. The host may schedule another turn once the active
+// thread has saved its registers and the PM queue has drained.
+const (
+    noFrameWork frameWork = iota
+    startingFrame
+    activeFrame
+    waitingFrame
+)
+
+// framePump separates cooperative background work from a suspended callback.
+// Only a host driving the interactive iterator may yield its current stack.
+type framePump struct {
+    work       frameWork
+    driving    bool // Inside an interactive host turn with frame polling enabled.
+    dispatch   bool // Running a worker from a PM message wait.
+    incomplete bool // The CPU paused inside a synchronous call before the next stable frame.
+}
+
+// FramePending reports whether a synchronous callback still owns the frame.
+// Keep the last complete display until Run finishes the callback.
+func (m *Machine) FramePending() bool {
+    return m.computing && m.pump.incomplete
+}
+
+// BackgroundReady reports whether the host should schedule another worker
+// turn. User input can run first. Both paths resume the same execution budget.
+func (m *Machine) BackgroundReady() bool {
+    return !m.stopped && !m.computing && m.pump.work == waitingFrame
+}
+
+// WakeWorker runs a ready PM job or expired sleep. It reports whether the
+// host needs a new snapshot, and returns the first guest error. Silent CPU
+// turns keep the previous frame and any host-side editor selection.
+func (m *Machine) WakeWorker() (bool, error) {
+    pending := m.BackgroundReady()
+
+    if !pending && m.WakeDelay() == 0 {
+        return false, nil
+    }
+
+    owner := m.Presentation
+    dialog := m.modal
+    serial := m.paintSerial
+    picture := m.Drawing
+
+    if dialog != nil {
+        picture = dialog.picture
+    }
+
+    if err := m.Run(); err != nil {
+        return false, err
+    }
+
+    if !pending || !m.BackgroundReady() ||
+        owner != m.Presentation || m.modal != dialog || serial != m.paintSerial {
+        return true, nil
+    }
+
+    if dialog != nil {
+        return picture != dialog.picture, nil
+    }
+
+    return picture != m.Drawing, nil
+}
+
+// discoverFrame gives short initialization jobs a chance to finish before
+// entering the secondary message loop. The original host policy still applies
+// outside a cooperative browser session.
+func (m *Machine) discoverFrame() {
+    if len(m.workers) != 0 && !m.pump.driving {
+        return
+    }
+
+    hwnd := m.secondaryFrame()
+
+    if hwnd == nullHandle {
+        if m.pump.work == startingFrame {
+            m.pump.work = noFrameWork
+        }
+
+        return
+    }
+
+    if len(m.workers) != 0 && m.pump.work != activeFrame {
+        m.pump.work = startingFrame
+
+        return
+    }
+
+    if len(m.workers) == 0 {
+        m.pump.work = noFrameWork
+    }
+
+    m.processFrame(hwnd, true)
+}
+
+// runFrameWorker saves the PM thread while the next worker runs. Nested
+// semaphore waits must complete inside the caller and cannot yield to input.
+func (m *Machine) runFrameWorker() {
+    m.pump.dispatch = m.pump.driving && m.pump.work != noFrameWork
+
+    defer func() {
+        m.pump.dispatch = false
+    }()
+
+    m.runWorker()
+}
+
+// frameTurnDone lets a dialog or its restored owner handle input at the next
+// message wait. Never expose a worker context or an unfinished notification.
+func (m *Machine) frameTurnDone() bool {
+    return m.pump.work == activeFrame && len(m.workers) > 0 &&
+        len(m.queue) == 0 && time.Now().After(m.sliceEnd)
+}

@@ -501,11 +501,9 @@ func (m *Machine) nextMessage(p params, blocking bool) int {
         m.post(event{m.clientHWND, paint})
     }
 
-    if blocking && len(m.queue) == 0 && len(m.workers) == 0 && m.manualFrame &&
+    if blocking && len(m.queue) == 0 && m.manualFrame &&
         m.modal == nil && m.depth == 0 && m.workerID == mainThreadID && m.yieldUI != nil {
-        if hwnd := m.secondaryFrame(); hwnd != nullHandle {
-            m.processFrame(hwnd, true)
-        }
+        m.discoverFrame()
     }
 
     if len(m.queue) == 0 {

@@ -439,6 +439,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                 }
             }
 
+            guest.AsyncFrames = true
             guest.AsyncStartup = true
 
             return startupView()
@@ -484,13 +485,15 @@ func action(_ js.Value, args []js.Value) (result any) {
                 return err.Error()
             }
 
-            result := view(false)
-
-            if start != nil {
-                nextSessionID++
-
-                result["newSession"] = sessionView(start)
+            if start == nil {
+                //most desktop commands use the same suspended frame path as other input
+                break
             }
+
+            nextSessionID++
+
+            result := view(false)
+            result["newSession"] = sessionView(start)
 
             return result
 
@@ -508,11 +511,17 @@ func action(_ js.Value, args []js.Value) (result any) {
             err = guest.ReplyFile(args[1].String())
 
         case "workerWake":
-            if guest.WakeDelay() == 0 {
-                return map[string]any{"unchanged": true}
+            changed, err := guest.WakeWorker()
+            if err != nil {
+                return err.Error()
             }
 
-            err = guest.Run()
+            if !changed {
+                return map[string]any{
+                    "unchanged":  true,
+                    "background": guest.BackgroundReady(),
+                }
+            }
 
         case "resume":
             if !guest.Busy() {
@@ -529,7 +538,8 @@ func action(_ js.Value, args []js.Value) (result any) {
             err = guest.Run()
 
             //a worker can close its display while the parent job is still busy
-            if err == nil && guest.Busy() && guest.Drawing == nil && lastBitmap == nil &&
+            if err == nil && guest.Busy() && !guest.FramePending() &&
+                guest.Drawing == nil && lastBitmap == nil &&
                 guest.FrameHandle() == frame && guest.Title() == title {
                 return map[string]any{
                     "busy":      true,
@@ -706,6 +716,14 @@ func action(_ js.Value, args []js.Value) (result any) {
 
     if err != nil {
         return err.Error()
+    }
+
+    if guest.FramePending() {
+        return map[string]any{
+            "busy":      true,
+            "paused":    true,
+            "unchanged": true,
+        }
     }
 
     return view(false)
