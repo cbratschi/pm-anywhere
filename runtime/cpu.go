@@ -59,6 +59,13 @@ const (
     trapPermissions  = readAccess | executeAccess
 )
 
+// breakpointBytes is the length of the INT3 instruction that ends an import
+// or callback. Unicorn returns with EIP just beyond that byte.
+const (
+    breakpointBytes = 1
+    nearReturn      = 0xc3 // RET resumes a 32-bit caller.
+)
+
 // descriptorBytes is the size of one x86 GDT entry. The null selector
 // occupies the first entry. Static and dynamic aliases share the remaining
 // lower table. The upper half is reserved for fixed system selectors.
@@ -267,7 +274,6 @@ func (c *cpu) setup(im *Image, name, args string) {
         reserved          = 0              // Reserved argument to the LX entry procedure.
         flatBase          = 0              // All linear guest addresses use a zero segment base.
         breakpoint        = 0xcc           // INT3 enters the runtime before the guest returns.
-        nearReturn        = 0xc3           // RET resumes a 32-bit caller.
     )
 
     bindCPU()

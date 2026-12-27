@@ -129,22 +129,28 @@ func (m *Machine) resumeSleepers(now time.Time, elapsed time.Duration) bool {
 // workerExit unwinds only the current thread for DosExit(EXIT_THREAD).
 type workerExit struct{}
 
-// workerBase leaves room for the heap and the virtual terminal. Each of the
-// sixteen slots can hold a 1 MiB stack, a TIB and an unmapped gap.
-const workerBase = 0x7000000
+// workerBase leaves room for the heap and the virtual terminal. Each slot
+// holds a bounded stack, thread state and an unmapped gap.
+const (
+    workerBase           = 0x7000000                   // First worker slot in the guest address space.
+    maxWorkerStack       = 1 << 20                     // Maximum requested stack size in bytes.
+    workerSlotBytes      = maxWorkerStack + (64 << 10) // Reserve 64 KiB for state and separation.
+    createSuspended      = 1                           // CREATE_SUSPENDED for DosCreateThread.
+    createStackCommitted = 2                           // STACK_COMMITTED is implicit in our memory mappings.
+)
 
 // enqueueWorker returns to the creator before allowing a new thread to run.
 // PMApp assigns ThreadID and releases startup mutexes after DosCreateThread.
 func (m *Machine) enqueueWorker(p params) int {
     count := len(m.workers) + len(m.blocked) + m.nestedWorkers
 
-    if m.workerTIB != 0 {
+    if m.workerTIB != nullPointer {
         count++
     }
 
-    if p[3] &^ 3 != 0 ||
-        p[4] > 1 << 20 ||
-        count >= 16 {
+    if p[3] &^ (createSuspended | createStackCommitted) != 0 ||
+        p[4] > maxWorkerStack ||
+        count >= maxWorkerThreads {
         m.DeniedThreads++
 
         return rcMaxThreads
@@ -153,11 +159,11 @@ func (m *Machine) enqueueWorker(p params) int {
     m.nextTID++
 
     w := worker{
-        id:        m.nextTID + 1,
+        id:        m.nextTID + pmThreadID,
         entry:     p[1],
         arg:       p[2],
         stack:     (max(minWorkerStack, p[4]) + page - 1) & -page,
-        suspended: p[3] & 1 != 0,
+        suspended: p[3] & createSuspended != 0,
     }
 
     m.words(p[0], w.id)
@@ -168,16 +174,16 @@ func (m *Machine) enqueueWorker(p params) int {
         m.workers = append(m.workers, w)
     }
 
-    return 0
+    return rcOK
 }
 
 // resumeWorker removes an explicit suspension while preserving any pending
 // message or semaphore wait. A signaled worker can run on the next turn.
 func (m *Machine) resumeWorker(id int) int {
-    if id == 1 && m.process.mainSuspended {
+    if id == pmThreadID && m.process.mainSuspended {
         m.process.mainSuspended = false
 
-        return 0
+        return rcOK
     }
 
     for i, w := range m.blocked {
@@ -322,8 +328,8 @@ func (m *Machine) releaseWorker(w worker) {
         freeContext(w.ctx)
     }
 
-    if w.base != 0 {
-        m.threadSlots &^= 1 << ((w.base - workerBase) / 0x110000)
+    if w.base != nullPointer {
+        m.threadSlots &^= 1 << ((w.base - workerBase) / workerSlotBytes)
 
         uc(memUnmap(m.handle, uint64(w.base), uintptr(w.stack + workerOverhead)))
     }
@@ -332,28 +338,31 @@ func (m *Machine) releaseWorker(w worker) {
 // startWorker initializes a fresh thread without inheriting the creator's
 // registers. Virtual Pascal indexes the FS exception chain with ECX at entry.
 func (m *Machine) startWorker(w *worker) {
-    for i := range 16 {
+    const (
+        initialFlags = 1 << 1         // Keep x86 EFLAGS bit 1 set and the direction flag clear.
+        startupBytes = 2 * dwordBytes // Return address and worker argument.
+    )
+
+    for i := range maxWorkerThreads {
         if m.threadSlots & (1 << i) == 0 {
-            w.base = workerBase + i * 0x110000
+            w.base = workerBase + i * workerSlotBytes
             m.threadSlots |= 1 << i
 
             break
         }
     }
 
-    check(w.base != 0, "thread stack limit")
-    uc(memMap(m.handle, uint64(w.base), uintptr(w.stack + workerOverhead), 3))
+    check(w.base != nullPointer, "thread stack limit")
+    uc(memMap(m.handle, uint64(w.base), uintptr(w.stack + workerOverhead), dataPermissions))
 
     for _, reg := range [...]int32{ax, bp, bx, cx, di, dx, si} {
         m.set(reg, 0)
     }
 
-    m.set(eflags, 2) // EFLAGS, direction flag clear
+    m.set(eflags, initialFlags)
 
     bottom := w.base + page
     top := bottom + w.stack
-
-    const startupBytes = 2 * dwordBytes // Return address and worker argument.
 
     stack := top - startupBytes
 
@@ -394,7 +403,7 @@ func (m *Machine) runWorker() {
         uc(ctxRestore(m.handle, w.ctx))
 
         if !w.until.IsZero() {
-            m.set(ax, 640)
+            m.set(ax, rcTimeout)
 
             w.until = time.Time{}
         }
@@ -456,7 +465,7 @@ func (m *Machine) runWorker() {
 
     if m.LastAPI == "DosSleep" {
         //give other runnable workers a turn before resuming the caller
-        m.set(ip, m.reg(ip) + 1)
+        m.set(ip, m.reg(ip) + breakpointBytes)
         m.set(ax, 0)
         uc(ctxSave(m.handle, w.ctx))
 
@@ -474,7 +483,7 @@ func (m *Machine) runWorker() {
 
     if m.waitEvent != 0 {
         //the semaphore wakeup completes this import with NO_ERROR
-        m.set(ip, m.reg(ip) + 1)
+        m.set(ip, m.reg(ip) + breakpointBytes)
         m.set(ax, 0)
 
         w.event, w.until = m.waitEvent, m.waitUntil

@@ -693,7 +693,6 @@ func (m *Machine) execute() bool {
         workerPollMask          = 1024 - 1               // Sample worker fairness and the guest clock every 1024 iterations.
         workerSlice             = time.Millisecond       // Prevent foreground I/O from starving timer workers.
         filterSlice             = 250 * time.Millisecond // Publish progress during long synchronous filters.
-        breakpointBytes         = 1                      // The x86 PC follows the one-byte INT3 instruction.
     )
 
     owner := m

@@ -21,6 +21,10 @@ const (
     maxLXImports   = 1024 // Entries in an imported module table.
 )
 
+// maxWorkerThreads is the number of stack slots in the guest address arena.
+// The process also owns its initial PM or console thread.
+const maxWorkerThreads = 16
+
 // workerOverhead and the other memory layout constants are measured in guest bytes.
 const (
     workerOverhead     = 2 * page // Two reserved pages per worker in addition to its stack.
