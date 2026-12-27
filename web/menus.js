@@ -240,7 +240,9 @@ function menuLayer(layer, items, x, y) {
          * Distinguishes a submenu arrow press from a command selection.
          */
         const b = button('', (event) => {
-            const arrow = event.detail && event.clientX >= b.getBoundingClientRect().right - 19;
+            const glyph = b.querySelector('.cascadeArrow');
+            const arrow =
+                event.detail && glyph && event.clientX >= glyph.getBoundingClientRect().left;
 
             if (item.children?.length && (!item.defaultID || arrow)) {
                 expand();
@@ -257,7 +259,7 @@ function menuLayer(layer, items, x, y) {
             if (item.action) {
                 item.action();
             } else {
-                command(item.id);
+                command(item.defaultID || item.id);
             }
         });
 
@@ -278,6 +280,14 @@ function menuLayer(layer, items, x, y) {
         }
 
         if (item.children?.length) {
+            const glyph = document.createElement('canvas');
+
+            glyph.className = 'cascadeArrow';
+
+            glyph.setAttribute('aria-hidden', 'true');
+            paint(glyph, item.defaultID ? artwork.conditional : artwork.cascade);
+            b.append(glyph);
+
             b.openSubmenu = expand;
 
             b.setAttribute('aria-haspopup', 'menu');
@@ -360,7 +370,7 @@ function systemMenu() {
             },
         })),
         {},
-        { label: local('~Close', '~Schließen'), action: quit },
+        { label: local('~Close', '~Schliessen'), action: quit },
     ];
 
     popup(el('system'), items);
@@ -393,8 +403,8 @@ function menus() {
 
         b.disabled = !item.enabled;
 
-        if (item.label === '~Help') {
-            b.className = 'help';
+        if (item.rightAligned) {
+            b.className = 'separate';
         }
 
         b.onpointerenter = () => {

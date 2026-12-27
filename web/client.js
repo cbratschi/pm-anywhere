@@ -234,15 +234,22 @@ function renderClient(first, restoring = false) {
 function renderTool(tool) {
     let panel = frame.querySelector('.pmTool');
 
-    if (!tool) {
-        panel?.remove();
+    if (panel && panel.handle !== tool?.handle) {
+        if (menu && panel.contains(menu.anchor)) {
+            dismiss();
+        }
 
+        panel.move?.abort();
+        panel.remove();
+
+        panel = null;
+    }
+
+    if (!tool) {
         return;
     }
 
-    if (!panel || panel.handle !== tool.handle) {
-        panel?.remove();
-
+    if (!panel) {
         panel = createTool(tool.handle);
 
         frame.append(panel);
@@ -250,16 +257,19 @@ function renderTool(tool) {
 
     const view = panel.querySelector('.toolView');
     const close = panel.querySelector('.toolClose');
+    const system = panel.querySelector('.toolSystem');
 
     panel.querySelector('.toolName').textContent = tool.title;
 
-    panel.querySelector('button').setAttribute('aria-label', local('Close', 'Schließen'));
+    close.parentElement.setAttribute('aria-label', local('Close', 'Schliessen'));
+    system.setAttribute('aria-label', local('System menu', 'Systemmenü'));
 
+    paint(system.firstElementChild, artwork.system[0]);
     paint(close, artwork.close[0]);
     paint(view, tool.image);
 
     view.style.width = tool.width + 'px';
-    view.style.height = tool.height + 'px';
+    view.style.height = 'auto';
 }
 
 /**
@@ -271,6 +281,7 @@ function createTool(handle) {
     const panel = document.createElement('aside');
     const bar = document.createElement('div');
     const title = document.createElement('span');
+    const system = document.createElement('button');
     const close = document.createElement('button');
     const glyph = document.createElement('canvas');
     const view = document.createElement('canvas');
@@ -282,8 +293,13 @@ function createTool(handle) {
     view.className = 'toolView';
     glyph.className = 'toolClose';
 
+    system.className = 'toolSystem';
+
+    system.setAttribute('aria-haspopup', 'menu');
+    system.setAttribute('aria-expanded', 'false');
+    system.append(document.createElement('canvas'));
     close.append(glyph);
-    bar.append(title, close);
+    bar.append(system, title, close);
     panel.append(bar, view);
 
     close.onpointerdown = () => paint(glyph, artwork.close[1]);
@@ -291,11 +307,198 @@ function createTool(handle) {
         close.onpointerup =
         close.onpointercancel =
             () => paint(glyph, artwork.close[0]);
-    close.onclick = () => send('toolClose', handle);
-    view.onclick = (event) => send('toolClick', handle, event.offsetX, event.offsetY);
+
+    /** Sends only SC_CLOSE to the modeless guest frame. */
+    function closeTool() {
+        dismiss();
+        send('toolClose', handle);
+    }
+
+    /** Opens the fixed palette's commands independently of the document. */
+    function toolMenu() {
+        if (menu?.anchor === system) {
+            dismiss();
+
+            return;
+        }
+
+        popup(system, [
+            { label: local('~Move', '~Verschieben'), action: () => startToolPlacement(panel) },
+            {},
+            { label: local('~Close', '~Schliessen'), action: closeTool },
+        ]);
+    }
+
+    system.onclick = toolMenu;
+    system.ondblclick = closeTool;
+
+    /**
+     * Opens the PM system menu over the tool caption.
+     * @param {MouseEvent} event Context click on the title.
+     */
+    title.oncontextmenu = (event) => {
+        event.preventDefault();
+        toolMenu();
+    };
+
+    close.onclick = closeTool;
+    view.onpointerdown = pressTool;
     title.onpointerdown = (event) => beginToolMove(panel, event);
 
     return panel;
+}
+
+/**
+ * Tracks a tool control in logical PM coordinates even in a narrow session.
+ * @param {PointerEvent} event Primary press over the tool surface.
+ */
+function pressTool(event) {
+    if (event.button !== primaryButton || !guest?.tool) {
+        return;
+    }
+
+    const { handle, width, height } = guest.tool;
+    const { currentTarget: view, pointerId } = event;
+    const capture = new AbortController();
+    const options = { signal: capture.signal };
+
+    /** Maps the live client rectangle back to the unscaled tool surface. */
+    function point(pointer) {
+        const bounds = view.getBoundingClientRect();
+
+        return [
+            Math.floor(((pointer.clientX - bounds.left) * width) / bounds.width),
+            Math.floor(((pointer.clientY - bounds.top) * height) / bounds.height),
+        ];
+    }
+
+    /** Keeps only the original button or spin half depressed. */
+    function track(pointer) {
+        if (pointer.pointerId === pointerId) {
+            send('trackButton', ...point(pointer));
+        }
+    }
+
+    /** Releases once, canceling a lost pointer without activating its button. */
+    function release(pointer) {
+        if (pointer.pointerId !== pointerId) {
+            return;
+        }
+
+        capture.abort();
+
+        if (pointer.type === 'pointerup') {
+            send('toolClick', handle, ...point(pointer));
+        } else {
+            const outside = -1;
+
+            send('press', outside, outside);
+        }
+    }
+
+    view.setPointerCapture(pointerId);
+    view.addEventListener('pointermove', track, options);
+    view.addEventListener('pointerup', release, options);
+    view.addEventListener('lostpointercapture', release, options);
+    send('toolPress', handle, ...point(event));
+}
+
+/**
+ * Moves a palette within its session while keeping the caption accessible.
+ * @param {HTMLElement} panel Modeless PM window.
+ * @param {number} x Left edge in client pixels.
+ * @param {number} y Top edge in client pixels.
+ */
+function placeTool(panel, x, y) {
+    const caption = panel.querySelector('.toolBar');
+
+    panel.style.right = 'auto';
+    panel.style.left = Math.max(0, Math.min(frame.clientWidth - panel.offsetWidth, x)) + 'px';
+    panel.style.top = Math.max(0, Math.min(frame.clientHeight - caption.offsetHeight, y)) + 'px';
+}
+
+/**
+ * Tracks the system menu's Move command until confirmation or cancellation.
+ * @param {HTMLElement} panel Modeless PM window.
+ */
+function startToolPlacement(panel) {
+    const { left, top, right } = panel.style;
+    const move = new AbortController();
+    const options = { capture: true, signal: move.signal };
+
+    panel.move = move;
+
+    panel.classList.add('moving');
+
+    /** Releases the temporary bindings even when the guest hides the frame. */
+    function finish() {
+        panel.classList.remove('moving');
+
+        delete panel.move;
+    }
+
+    /** Confirms the new position without passing a press through to the document. */
+    function confirmMove(event) {
+        menuPointer = event.pointerId;
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        move.abort();
+    }
+
+    /** Follows the pointer relative to the position at menu dismissal. */
+    function follow(event) {
+        placeTool(panel, panel.offsetLeft + event.movementX, panel.offsetTop + event.movementY);
+    }
+
+    /** Allows one-pixel adjustments and restores the original edge constraints on Escape. */
+    function key(event) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+
+        const step = 1;
+
+        switch (event.key) {
+            case 'Escape':
+                Object.assign(panel.style, { left, top, right });
+                move.abort();
+
+                break;
+
+            case 'Enter':
+
+            case ' ':
+                move.abort();
+
+                break;
+
+            case 'ArrowLeft':
+                placeTool(panel, panel.offsetLeft - step, panel.offsetTop);
+
+                break;
+
+            case 'ArrowRight':
+                placeTool(panel, panel.offsetLeft + step, panel.offsetTop);
+
+                break;
+
+            case 'ArrowUp':
+                placeTool(panel, panel.offsetLeft, panel.offsetTop - step);
+
+                break;
+
+            case 'ArrowDown':
+                placeTool(panel, panel.offsetLeft, panel.offsetTop + step);
+
+                break;
+        }
+    }
+
+    move.signal.addEventListener('abort', finish, { once: true });
+    window.addEventListener('keydown', key, options);
+    window.addEventListener('pointermove', follow, options);
+    window.addEventListener('pointerdown', confirmMove, options);
+    window.addEventListener('blur', () => move.abort(), options);
 }
 
 /**
@@ -318,12 +521,7 @@ function beginToolMove(panel, event) {
             return;
         }
 
-        panel.style.right = 'auto';
-        panel.style.left =
-            Math.max(0, Math.min(frame.clientWidth - panel.offsetWidth, move.clientX - dx)) + 'px';
-        panel.style.top =
-            Math.max(0, Math.min(frame.clientHeight - title.offsetHeight, move.clientY - dy)) +
-            'px';
+        placeTool(panel, move.clientX - dx, move.clientY - dy);
     };
     title.onlostpointercapture = () => {
         title.onpointermove = null;
@@ -336,7 +534,7 @@ function beginToolMove(panel, event) {
 function pressDialogButton(event) {
     const pane = el('filePane');
 
-    if (!guest?.canvas?.dialog || event.target !== pane || event.button !== 0) {
+    if (!guest?.canvas?.dialog || event.target !== pane || event.button !== primaryButton) {
         return;
     }
 
@@ -344,7 +542,7 @@ function pressDialogButton(event) {
     const editor = document.activeElement;
 
     //the button press repaints the dialog and can remove the editor before blur
-    if (editor?.matches('#filePane input.pmField')) {
+    if (editor?.matches('#filePane input.pmField, #filePane textarea.pmField')) {
         editor.blur();
     }
 
@@ -383,6 +581,72 @@ function pressDialogButton(event) {
 }
 
 document.addEventListener('pointerdown', pressDialogButton);
+
+/**
+ * Commits an editor before following the PM dialog's tab order. Capturing
+ * Tab keeps browser focus inside the dialog, including custom combo lists.
+ * @param {KeyboardEvent} event Key from the active session.
+ */
+function dialogTab(event) {
+    if (
+        event.key !== 'Tab' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        !running ||
+        !guest?.canvas?.dialog ||
+        guest.busy ||
+        menu ||
+        frame.hidden ||
+        document.querySelector('dialog[open]')
+    ) {
+        return;
+    }
+
+    const pane = el('filePane');
+    const editor = editorTarget(event.target);
+    const dialog = guest.dialogID;
+    const noEditor = 0;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (editor) {
+        event.target.blur();
+    }
+
+    if (!guest?.canvas?.dialog || guest.dialogID !== dialog) {
+        return;
+    }
+
+    send('dialogTab', editor ? Number(editor.handle) : noEditor, event.shiftKey);
+
+    if (!guest?.canvas?.dialog || guest.dialogID !== dialog) {
+        return;
+    }
+
+    const selector = '.pmField[data-handle="' + guest.canvas.focus + '"]';
+    const field = pane.querySelector('input' + selector) || pane.querySelector(selector);
+
+    if (field) {
+        field.focus({ preventScroll: true });
+
+        if (field instanceof HTMLInputElement) {
+            field.select();
+        }
+    } else {
+        // A painted PM button needs a focus target outside the browser tab order.
+        const programmaticFocus = -1;
+
+        pane.tabIndex = programmaticFocus;
+
+        pane.focus({ preventScroll: true });
+    }
+}
+
+document.addEventListener('keydown', dialogTab, true);
 
 // DOM key names become OS/2 virtual keys. Send one WM_CHAR per keydown,
 // preserving the original code page and accelerator table in the guest.

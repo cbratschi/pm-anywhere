@@ -58,6 +58,8 @@ main {flex:1;min-height:0;display:grid;place-items:center;position:relative;over
 #caption button {width:18px;height:18px;padding:0;display:grid;place-items:center;border:0;flex:none}
 #caption canvas {display:block;width:100%;height:100%;pointer-events:none}
 #caption #appIcon {width:16px;height:16px}
+#caption #system:hover,.pmTool .toolSystem:hover {box-shadow:inset 1px 1px white,inset -1px -1px #555}
+#caption #system:is(:active,[aria-expanded=true]),.pmTool .toolSystem:is(:active,[aria-expanded=true]) {box-shadow:inset 1px 1px #555,inset -1px -1px white}
 #system:has(canvas[hidden])::before {content:'◆';color:#210890}
 #title {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;line-height:17px;border:1px inset #ddd;background:#210890;color:white;padding-left:6px;margin:0 1px;touch-action:none}
 .warp3 #title {background:#400080}
@@ -71,12 +73,16 @@ main {flex:1;min-height:0;display:grid;place-items:center;position:relative;over
 #frame.guestScreen {padding:0}
 .native #title {background:#eee;color:#222;border:none}
 
-nav {display:flex;align-items:center;flex:none;height:21px}
-nav button {border:1px solid transparent;padding:2px 7px;line-height:15px;background:transparent}
-nav button.help {margin-left:auto}
+nav {display:flex;flex-wrap:wrap;align-items:center;flex:none;min-height:21px}
+nav button {flex:none;white-space:nowrap;border:1px solid transparent;padding:2px 7px;line-height:15px;background:transparent}
+nav button.separate {margin-left:auto}
+/* SV_CYMENU includes both bottom rules. Preserve the 21px row and its text baseline. */
+#frame.warp4 nav {background:#cecece;box-shadow:inset 0 -1px #fefefe,inset 0 -2px #828282}
+#frame.warp4 nav button {padding-bottom:0;margin-bottom:2px}
 nav button[aria-expanded=true],.popup button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
 nav button[aria-expanded=true] {border-color:#777 white white #777}
-nav u,.popup u {text-underline-offset:1px;text-decoration-thickness:1px}
+/* OS/2 menu mnemonics leave two clear rows under the baseline. */
+nav u,.popup u {text-underline-offset:2px;text-decoration-thickness:1px}
 #toolbar {position:relative;flex:none;box-shadow:inset 1px 1px white,inset -1px -1px #777}
 #toolbar:empty,nav:empty {display:none}
 #toolbar button {position:absolute;display:grid;place-items:center;background:#ccc;padding:0;border:0;box-shadow:inset 1px 1px #fff,inset -1px -1px #444,inset 2px 2px #eee,inset -2px -2px #888}
@@ -98,11 +104,14 @@ nav button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
 #filePane.pmClient:not([hidden]) + #bitmap {pointer-events:none}
 .pmTool {position:absolute;top:40px;right:4px;max-width:100%;z-index:2;border:2px outset #eee;background:#ccc;color:black}
 .pmTool .toolBar {display:flex;align-items:center;touch-action:none}
+.pmTool .toolView {touch-action:none}
 .pmTool .toolName {flex:1;background:var(--pm-accent,#210890);color:white;border:1px inset #ccc;padding:1px 5px;cursor:move}
 .pmTool button {padding:0;border:0}
 .pmTool canvas {display:block;max-width:100%}
-.pmTool .toolClose {width:18px;height:18px}
-.ecs .pmTool .toolClose {width:24px;height:24px}
+.pmTool .toolClose,.pmTool .toolSystem canvas {width:18px;height:18px}
+.ecs .pmTool .toolClose,.ecs .pmTool .toolSystem canvas {width:24px;height:24px}
+.pmTool .toolSystem {padding:1px}
+.pmTool.moving {outline:1px dotted black}
 #client:has(#vio:not([hidden])) {background:#0000aa}
 #vio {
     touch-action:none;
@@ -120,11 +129,11 @@ nav button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
 #console {font:14px/1.35 monospace;overflow:auto;white-space:pre-wrap;margin:0;padding:9px;height:100%}
 #notice {position:absolute;top:50%;left:50%;transform:translate(-50%,-38%);max-width:95%;width:263px;background:#ccc;white-space:pre-line;padding:12px;border:2px outset #eee;line-height:1.4}
 .popup {z-index:3;position:fixed;background:#ccc;color:black;max-width:100vw;min-width:112px;max-height:85dvh;overflow-x:hidden;overflow-y:auto;display:grid;padding:2px;border:1px solid;border-color:#fff #555 #555 #fff;box-shadow:1px 1px black,inset 1px 1px #eee,inset -1px -1px #888;font:bold 13px/17px Arial,sans-serif}
-.popup button {display:grid;grid-template-columns:17px minmax(max-content,1fr) max-content 13px;align-items:center;border:0;padding:1px 3px;text-align:left;white-space:pre;background:transparent}
+.popup button {display:grid;grid-template-columns:17px minmax(max-content,1fr) max-content 18px;align-items:center;border:0;padding:1px 3px;text-align:left;white-space:pre;background:transparent}
 .popup button[aria-expanded=true] {color:white;background:#210890}
 .popup button::before {content:''}
 .popup button[aria-checked=true]::before {content:'';width:9px;height:4px;margin-left:2px;border-left:2px solid;border-bottom:2px solid;transform:translateY(-1px) rotate(-45deg)}
-.popup button[aria-haspopup]::after {grid-column:4;content:'▶';font-size:10px;justify-self:end}
+.popup .cascadeArrow {grid-column:4;width:18px;height:18px;justify-self:end;pointer-events:none}
 .popup button:disabled {color:#777;text-shadow:1px 1px white}
 .popup hr {width:calc(100% - 6px);margin:3px;border:0;border-top:1px solid #888;border-bottom:1px solid #fff}
 dialog {max-width:min(90vw,500px);padding:10px;min-width:min(300px,90vw)}
@@ -147,8 +156,12 @@ dialog pre {font:14px/1.4 Arial;white-space:pre-wrap;max-height:60vh;overflow:au
 #toolbar #comboArrow:hover {box-shadow:inset 1px 1px #fff,inset -1px -1px #777}
 #toolbar #comboArrow:active {box-shadow:inset 1px 1px #777,inset -1px -1px #fff}
 #filePane .pmField {position:absolute;background:white;color:black;opacity:0;padding:0 2px;font:12px Arial;border:1px inset #ccc;border-radius:0}
-#filePane input.pmField:focus {opacity:1;outline:none}
-#filePane select.pmField:focus-visible {opacity:1}
+#filePane input.pmField:focus,#filePane textarea.pmField:focus {opacity:1;outline:none}
+#filePane textarea.pmField {resize:none;line-height:14px;white-space:pre-wrap;overflow:auto}
+#filePane select.pmField:not([size]):focus-visible {opacity:1;appearance:none;background:transparent;color:transparent;box-shadow:none;border:1px dotted black}
+#filePane select.pmField.pmChoices {z-index:5;padding:0;border:1px solid #000;box-shadow:none}
+#filePane select.pmChoices option {line-height:16px;height:16px;padding:0 3px}
+#filePane select.pmChoices option:checked {background:linear-gradient(var(--pm-accent),var(--pm-accent));color:white}
 #filePane select.pmField[size] {opacity:1;cursor:default;overflow-y:auto;appearance:none;scrollbar-color:#888 #ccc;scrollbar-width:thin}
 #filePane .pmField {border:1px solid;border-color:#777 white white #777;outline:none;box-shadow:inset 1px 1px #444}
 #filePane .pmField option {font:inherit;min-height:14px;padding:0 2px}
@@ -161,7 +174,6 @@ dialog pre {font:14px/1.4 Arial;white-space:pre-wrap;max-height:60vh;overflow:au
 .ecs #filePane:not(.pmTextClient),.ecs #toolbar button,.ecs #caption {background:#d7d7d7}
 #frame nav button[aria-expanded=true],.popup button:enabled:is(:hover,:focus-visible),.popup button[aria-expanded=true] {background:var(--pm-accent);color:white}
 .popup button.defaultItem {outline:1px solid currentColor;outline-offset:-2px}
-.popup button.conditional::after {border:1px solid currentColor;padding:1px 3px}
 .pmAncestor>*,#pmPopup>* {pointer-events:none}
 .pmAncestor,#pmPopup {position:absolute;z-index:5;overflow:hidden;background:#ccc;outline:none}
 #roots {display:flex;flex-wrap:wrap;gap:5px;max-width:330px;margin:8px 0}
