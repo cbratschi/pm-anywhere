@@ -32,8 +32,9 @@ STATIC = (
     'vp-launcher.js', 'vp-window.js', 'vp.svg', 'playground/index.html',
     'playground/editor.js', 'playground/editor.css', 'playground/compiler.js',
     'pascal/vp21b279.zip', 'pascal/PMAPP-LICENSE.txt', 'pascal/VP-LICENCE.txt',
-    'demos/pascal/COAST.EXE', 'demos/pascal/COAST.PAS', 'demos/pascal/CONSOLE.PAS', 'demos/pascal/HELLO.PAS',
-    'demos/pascal/LIFE.PAS', 'vendor/pm.wasm', 'vendor/cpu.js', 'vendor/cpu.wasm',
+    'demos/pascal/COAST.EXE', 'demos/pascal/COAST.PAS', 'demos/pascal/CONSOLE.PAS',
+    'demos/pascal/CONTROLS.PAS', 'demos/pascal/HELLO.PAS', 'demos/pascal/LIFE.PAS',
+    'vendor/pm.wasm', 'vendor/cpu.js', 'vendor/cpu.wasm',
     'vendor/wasm_exec.js', 'vendor/pm-anywhere.txt', 'vendor/unicorn-gpl.txt',
     'vendor/go-fonts.txt', 'vendor/go-license.txt', 'vendor/workplace-sans.txt',
 )
@@ -43,7 +44,7 @@ WINDOWS = (
     'tk/libtommath.dll', 'tk/zlib1.dll', 'tk/distribution-license.txt',
 )
 LAUNCHERS = (
-    'Afterglow', 'BitmapViewer', 'EditorPlus', 'FileBrowser', 'Mixomat', 'PascalPlayground',
+    'Afterglow', 'BitmapViewer', 'Controls', 'EditorPlus', 'FileBrowser', 'Mixomat', 'PascalPlayground',
     'PMView', 'SoundBlasterCheck', 'Sysbench', 'VirtualPascal', 'VPAfterglow', 'WebDesktop',
 )
 ENGINES = {

@@ -48,6 +48,19 @@ case "$example" in
         launch pm -file-browser "$@"
         ;;
 
+    controls)
+        source_file=$pascal/CONTROLS.PAS
+        require_file "$source_file"
+        require_file "$bin/vpc"
+        require_file "$bin/pm"
+
+        # Keep the compiled LX private to this invocation, including on errors.
+        work=$(mktemp -d "${TMPDIR:-/tmp}/pm-controls.XXXXXXXX")
+        trap 'rm -f "$work/CONTROLS.EXE"; rmdir "$work"' EXIT
+        "$bin/vpc" -o "$work/CONTROLS.EXE" "$source_file"
+        "$bin/pm" "$@" "$work/CONTROLS.EXE"
+        ;;
+
     editor)
         require_file "$apps/edp101b2.zip"
         launch pm "$@" "$apps/edp101b2.zip" "$root/examples/NOTES.TXT"
@@ -100,7 +113,7 @@ case "$example" in
 
     *)
         printf '%s\n' 'Usage: sh examples/run.sh NAME [arguments]' \
-            'bitmap  files  editor  mixomat  sound  sysbench  pmview' \
+            'bitmap  files  controls  editor  mixomat  sound  sysbench  pmview' \
             'afterglow  vp  vp-afterglow  playground  web'
 
         case "$example" in

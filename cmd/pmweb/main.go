@@ -38,6 +38,7 @@ var assets = map[string]string{
     "demos/pascal/COAST.PAS":          "text/plain; charset=utf-8",
     "demos/pascal/HELLO.PAS":          "text/plain; charset=utf-8",
     "demos/pascal/LIFE.PAS":           "text/plain; charset=utf-8",
+    "demos/pascal/CONTROLS.PAS":       "text/plain; charset=utf-8",
     "demos/pascal/CONSOLE.PAS":        "text/plain; charset=utf-8",
     "vendor/pm-anywhere.txt":          "text/plain; charset=utf-8",
     "vendor/unicorn-gpl.txt":          "text/plain; charset=utf-8",
