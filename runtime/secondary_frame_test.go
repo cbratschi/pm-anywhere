@@ -241,6 +241,8 @@ func TestPMViewSelection(t *testing.T) {
 
     tool := m.FloatingWindow()
 
+    checkSelectionInfo(t, m, tool)
+
     if err := m.CloseTool(tool.Handle); err != nil {
         t.Fatal(err)
     }
@@ -266,6 +268,139 @@ func TestPMViewSelection(t *testing.T) {
     if m.Drawing == nil || m.Drawing.W != 640 || m.Drawing.H != 420 ||
         m.FrameHandle() != frame || m.ExitCode != -1 {
         t.Fatalf("undo did not restore the image, got %q", m.Title())
+    }
+}
+
+// checkSelectionInfo verifies the original palette's client area, colors, four
+// handles and centered spin values. Changing the left boundary must update
+// the selection in the guest, and undoing the step must restore its extent.
+func checkSelectionInfo(t *testing.T, m *Machine, tool *ToolWindow) {
+    t.Helper()
+
+    const (
+        corners   = 4  // One handle per corner of the selection.
+        sides     = 4  // One spin button per edge.
+        labels    = 10 // Corners, edge names, dimensions and angle.
+        normalDPI = 96 // Logical pixels used by the PM dialog template.
+
+        //English PMView 3.23 help shows a 310-by-209 frame including borders and title
+        paletteWidth  = 304
+        paletteHeight = 176
+    )
+
+    view := tool.Client
+
+    if view.Width != paletteWidth || view.Height != paletteHeight {
+        t.Fatalf(
+            "Selection Info client is %dx%d, want %dx%d",
+            view.Width,
+            view.Height,
+            paletteWidth,
+            paletteHeight,
+        )
+    }
+
+    client := tool.Image(normalDPI)
+    items := m.frameItems(tool.Handle)
+
+    m.locateItems(tool.Handle, items)
+
+    var left dialogItem
+    var spins, handles, captions int
+
+    for _, item := range items {
+        if item.Class == wcStatic && item.Style & staticKindMask == ssText && m.titles[item.Handle] == "" {
+            if got := packedRGB(client.At(item.X, view.Height - item.Y - item.H)); got != pmColor(clrBlack) {
+                t.Fatalf("missing black corner at %d,%d, got %#x", item.X, item.Y, got)
+            }
+
+            handles++
+        }
+
+        for _, run := range view.Runs {
+            if run.Window != item.Handle {
+                continue
+            }
+
+            switch item.Class {
+                case wcSpinButton:
+                    centered := item.X + (item.W - spinArrowWidth - run.Width()) / 2
+
+                    if run.Left() != centered || run.RGB() != pmColor(clrBlack) {
+                        t.Fatalf("misaligned numeric value %+v, centered at %d", run, centered)
+                    }
+
+                    if spins == 0 || item.X < left.X {
+                        left = item
+                    }
+
+                    spins++
+
+                case wcStatic:
+                    if run.RGB() != pmColor(clrDarkBlue) {
+                        t.Fatalf("wrong annotation color for %q, got %#x", run.Text, run.RGB())
+                    }
+
+                    captions++
+            }
+        }
+    }
+
+    if spins != sides || handles != corners || captions != labels {
+        t.Fatalf(
+            "Selection Info showed %d spin buttons, %d handles and %d labels",
+            spins,
+            handles,
+            captions,
+        )
+    }
+
+    //sample the middle of each diagonal half, away from the dividing line
+    const quarter = 4
+
+    width := spinArrowWidth / quarter
+    height := m.spinHeight(left) / quarter
+    right, bottom := left.X + left.W - spinRim, view.Height - left.Y - spinRim
+    up := pair{right - spinArrowWidth + width, bottom - m.spinHeight(left) + height}
+    down := pair{right - width, bottom - height}
+
+    if !m.PressTool(tool.Handle, up[0], up[1]) ||
+        bytes.Equal(client.Pix, m.FloatingWindow().Image(normalDPI).Pix) {
+        t.Fatal("the tool did not paint the pressed spin half")
+    }
+
+    if err := m.ClickTool(tool.Handle, down[0], down[1]); err != nil {
+        t.Fatal(err)
+    }
+
+    if !bytes.Equal(client.Pix, m.FloatingWindow().Image(normalDPI).Pix) {
+        t.Fatal("crossing the diagonal activated a spin button")
+    }
+
+    for _, step := range []struct {
+        at     pair
+        extent string
+    }{
+        {up, "(220 x 151)"},
+        {down, "(221 x 151)"},
+    } {
+        m.PressTool(tool.Handle, step.at[0], step.at[1])
+
+        if err := m.ClickTool(tool.Handle, step.at[0], step.at[1]); err != nil {
+            t.Fatal(err)
+        }
+
+        found := false
+
+        for _, run := range m.FloatingWindow().Client.Runs {
+            if run.Text == step.extent {
+                found = true
+            }
+        }
+
+        if !found {
+            t.Fatalf("spin did not update the guest extent to %q", step.extent)
+        }
     }
 }
 
