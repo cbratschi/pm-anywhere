@@ -82,6 +82,46 @@ async function checkLanguage(page, frame, german) {
 }
 
 /**
+ * Clicks the title and reverses a resize while the desktop temporarily
+ * constrains the document. The original bounds must return at full width.
+ * @param {import('playwright').Frame} frame Resized Bitmap Viewer.
+ */
+async function checkConstrainedFrame(frame) {
+    const page = frame.page();
+    const host = await frame.frameElement();
+    const viewport = page.viewportSize();
+    const original = await host.boundingBox();
+    const narrow = { width: 405, height: 660 };
+
+    await page.setViewportSize(narrow);
+
+    const area = await page.locator('#workspace').boundingBox();
+    const height = Math.min(original.height, area.height);
+
+    await frame.waitForFunction(hasGuestSize, [area.width, height]);
+    await frame.locator('#title').click();
+
+    const box = await host.boundingBox();
+    const x = box.x + box.width - 2;
+    const y = box.y + box.height / 2;
+    const distance = 50;
+
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - distance, y);
+    await frame.waitForFunction(hasGuestSize, [area.width - distance, height]);
+
+    await page.mouse.move(x, y);
+    await page.mouse.up();
+    await frame.waitForFunction(hasGuestSize, [area.width, height]);
+
+    await page.setViewportSize(viewport);
+    await frame.waitForFunction(hasGuestSize, [original.width, original.height]);
+
+    assert.deepEqual(await host.boundingBox(), original);
+}
+
+/**
  * Drags all eight grips, checking the opposite edges and the final guest size.
  * @param {import('playwright').Frame} frame Resizable document.
  */
@@ -159,6 +199,7 @@ async function bitmapViewer(page, frame) {
     await frame.waitForFunction(() => guest.title.includes('JULIA.BMP'));
 
     await checkFrameEdges(frame);
+    await checkConstrainedFrame(frame);
     await frame.locator('#system').dblclick();
     await page.waitForFunction(() => !document.querySelector('iframe'));
 
@@ -296,6 +337,58 @@ async function checkBrowserSettings(frame) {
 }
 
 /**
+ * Checks the live PM button extents after the desktop scales a wide toolbar.
+ * @param {number} width Available desktop width in CSS pixels.
+ * @returns {boolean} Whether every button fits inside the visible frame.
+ */
+function toolbarFits(width) {
+    const bar = document.getElementById('toolbar');
+    const bounds = frameElement.getBoundingClientRect();
+    const buttons = Array.from(bar.querySelectorAll('button'));
+
+    return (
+        Math.abs(bounds.width - width) < 1 &&
+        !guest.busy &&
+        !guest.modal &&
+        buttons.length > 0 &&
+        buttons.every((button) => button.offsetLeft + button.offsetWidth <= bar.clientWidth)
+    );
+}
+
+/**
+ * Uses the original buttons on a desktop narrower than the PM toolbar.
+ * @param {import('playwright').Frame} frame File Browser or Editor+.
+ * @param {(frame: import('playwright').Frame) => Promise<void>} interact Checks a scaled button.
+ */
+async function checkNarrowToolbar(frame, interact) {
+    const page = frame.page();
+    const viewport = page.viewportSize();
+    const host = await frame.frameElement();
+    const original = await host.boundingBox();
+    const narrow = { width: 320, height: 690 };
+
+    await page.setViewportSize(narrow);
+    await frame.waitForFunction(toolbarFits, narrow.width);
+    await interact(frame);
+    await frame.waitForFunction(toolbarFits, narrow.width);
+
+    await page.setViewportSize(viewport);
+    await frame.waitForFunction(hasGuestSize, [original.width, original.height]);
+
+    assert.deepEqual(await host.boundingBox(), original);
+}
+
+/**
+ * Uses a button beyond the original clipping point to return to the file list.
+ * @param {import('playwright').Frame} frame File Browser viewing NOTES.TXT.
+ */
+async function goBack(frame) {
+    await frame.locator('#toolbar [aria-label="Back"]').click();
+    await frame.waitForFunction(() => guest.browser.runs.some((row) => row[3] === 'HELLO.XML'));
+    assert.equal(await frame.locator('#address').inputValue(), 'C:\\');
+}
+
+/**
  * Opens a virtual document, follows the guest's Back command and tests settings.
  * @param {import('playwright').Page} page Offline desktop.
  * @param {import('playwright').Frame} frame Active File Browser session.
@@ -310,10 +403,7 @@ async function fileBrowser(page, frame) {
         guest.browser.runs.some((row) => row[3].includes('PM Anywhere')),
     );
 
-    await frame.locator('#toolbar [aria-label="Back"]').click();
-    await frame.waitForFunction(() => guest.browser.runs.some((row) => row[3] === 'HELLO.XML'));
-    assert.equal(await address.inputValue(), 'C:\\');
-
+    await checkNarrowToolbar(frame, goBack);
     await checkBrowserSettings(frame);
 }
 
@@ -449,6 +539,90 @@ async function checkCalculator(page, frame) {
 }
 
 /**
+ * Checks the suspended document has the same scale as the live editor.
+ * @param {import('playwright').Frame} frame Editor+ with a narrow toolbar.
+ */
+async function openNarrowFind(frame) {
+    const owner = frame.page().locator('.ownerView');
+
+    await frame.locator('#toolbar [aria-label="Find..."]').click();
+    await owner.waitFor();
+
+    const outer = await owner.boundingBox();
+    const inner = await owner.locator('#frame').boundingBox();
+
+    assert.ok(Math.abs(inner.width - outer.width) < 1);
+    assert.ok(Math.abs(inner.height - outer.height) < 1);
+
+    await frame.page().keyboard.press('Escape');
+    await owner.waitFor({ state: 'detached' });
+}
+
+/**
+ * Confirms that a modal dialog can move over a maximized document. A drag
+ * to the workspace boundary and back must preserve its original grab point.
+ * @param {import('playwright').Page} page Desktop containing Editor+.
+ * @param {import('playwright').Frame} frame Editor window and its Find dialog.
+ */
+async function checkMaximizedEditor(page, frame) {
+    const host = await frame.frameElement();
+    const initial = await host.boundingBox();
+    const title = frame.locator('#title');
+
+    await frame.locator('#maximize').click();
+    await page.locator('.window.full:not(.ownerView)').waitFor();
+
+    const expanded = await host.boundingBox();
+
+    await frame.waitForFunction(hasGuestSize, [expanded.width, expanded.height]);
+    await choose(frame, 'Search', /^Find/);
+    await page.locator('.ownerView.full').waitFor();
+    await frame.locator('#frame.fixedDialog:not(.full)').waitFor();
+
+    const original = await host.boundingBox();
+    const bar = await title.boundingBox();
+    const x = bar.x + bar.width / 2;
+    const y = bar.y + bar.height / 2;
+    const dx = 85;
+    const dy = 45;
+
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 13 });
+    await page.mouse.up();
+    await page.waitForFunction(dialogAt, [original.x + dx, original.y + dy]);
+
+    await page.mouse.down();
+    await page.mouse.move(8, 8, { steps: 9 });
+    await page.mouse.move(x, y, { steps: 17 });
+    await page.mouse.up();
+    await page.waitForFunction(dialogAt, [original.x, original.y]);
+    assert.deepEqual(await host.boundingBox(), original);
+
+    await clickLabel(frame, 'Cancel');
+    await page.locator('.ownerView').waitFor({ state: 'detached' });
+    await frame.locator('#frame.full').waitFor();
+    await frame.waitForFunction(hasGuestSize, [expanded.width, expanded.height]);
+    assert.deepEqual(await host.boundingBox(), expanded);
+
+    await frame.locator('#maximize').click();
+    await frame.waitForFunction(hasGuestSize, [initial.width, initial.height]);
+    assert.deepEqual(await host.boundingBox(), initial);
+}
+
+/**
+ * Waits for the final cross-frame position after a drag with fractional scaling.
+ * @param {number[]} point Desired left and top in desktop CSS pixels.
+ * @returns {boolean} Whether the active dialog is within a pixel of the target.
+ */
+function dialogAt([left, top]) {
+    const dialog = document.querySelector('.window.fixedDialog:not(.ownerView)');
+    const box = dialog?.getBoundingClientRect();
+
+    return !!box && Math.abs(box.x - left) <= 1 && Math.abs(box.y - top) <= 1;
+}
+
+/**
  * Checks the caret around About, Find and Replace, F2 and repeated calculator launches.
  * @param {import('playwright').Page} page Desktop containing Editor+.
  * @param {import('playwright').Frame} frame Editor window.
@@ -485,6 +659,8 @@ async function editor(page, frame) {
     await page.locator('.ownerView').waitFor({ state: 'detached' });
     await checkEditorCaret(frame, true);
     await checkEditorSearch(frame);
+    await checkMaximizedEditor(page, frame);
+    await checkNarrowToolbar(frame, openNarrowFind);
 
     await choose(frame, 'File', /^Save as/);
 
@@ -560,6 +736,7 @@ function mixerSettingsPoint() {
 async function checkSmallMixer(page, frame) {
     const viewport = page.viewportSize();
     const host = await frame.frameElement();
+    const original = await host.boundingBox();
 
     await page.setViewportSize({ width: 390, height: 690 });
     await page.waitForFunction(mixerVisible);
@@ -580,6 +757,8 @@ async function checkSmallMixer(page, frame) {
     await frame.waitForFunction(() => !guest.modal);
     await page.locator('.ownerView').waitFor({ state: 'detached' });
     await frame.waitForFunction(mixerFits);
+
+    assert.deepEqual(await host.boundingBox(), original, 'A narrow desktop moved the mixer');
 }
 
 /**
@@ -1658,6 +1837,61 @@ function hasGuestSize([width, height]) {
 }
 
 /**
+ * Checks PMView's own full-screen command from both normal and maximized
+ * windows. A viewport change must leave the image and restore position intact.
+ * @param {import('playwright').Page} page Desktop containing the image.
+ * @param {import('playwright').Frame} frame PMView document.
+ * @param {string} original Initial image before any edit.
+ */
+async function checkPMViewScreen(page, frame, original) {
+    const viewport = page.viewportSize();
+    const workspace = page.locator('#workspace');
+    const host = await frame.frameElement();
+    const normal = await host.boundingBox();
+
+    for (const maximized of [false, true]) {
+        if (maximized) {
+            const area = await workspace.boundingBox();
+
+            await frame.locator('#maximize').click();
+            await frame.waitForFunction(hasGuestSize, [area.width, area.height]);
+        }
+
+        const before = await host.boundingBox();
+
+        await choose(frame, 'View', 'Full Screen');
+        await frame.waitForFunction(() => guest.fullScreen && !guest.busy);
+
+        for (const size of [{ width: 390, height: 690 }, viewport]) {
+            await page.setViewportSize(size);
+
+            const area = await workspace.boundingBox();
+
+            await frame.waitForFunction(hasGuestSize, [area.width, area.height]);
+
+            const view = await frame.evaluate(imagePlacement);
+
+            assert.deepEqual(await host.boundingBox(), area);
+            assert.deepEqual(view.displayed, view.destination);
+        }
+
+        await page.keyboard.press('Escape');
+        await frame.waitForFunction(() => !guest.fullScreen && !guest.busy);
+        await frame.waitForFunction(hasGuestSize, [before.width, before.height]);
+
+        assert.deepEqual(await host.boundingBox(), before);
+
+        if (maximized) {
+            await frame.locator('#maximize').click();
+            await frame.waitForFunction(hasGuestSize, [normal.width, normal.height]);
+        }
+
+        assert.deepEqual(await host.boundingBox(), normal);
+        assert.ok((await frame.evaluate(bitmap)) === original, 'Full Screen changed the image');
+    }
+}
+
+/**
  * Drags the desktop resize grip while the image stays at its natural size.
  * A moved image window can retain its existing pixels across every step.
  * @param {import('playwright').Frame} frame Independent PMView session.
@@ -1847,6 +2081,7 @@ async function pmview(page, frame) {
     assert.deepEqual(view.destination, [8, 0, 624, 409]);
     assert.deepEqual(view.displayed, view.destination);
 
+    await checkPMViewScreen(page, frame, original);
     await interruptSelection(frame, original);
     await checkPMViewSubmenus(frame);
     await selectionInfoItem(frame, true);
