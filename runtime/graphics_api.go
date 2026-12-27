@@ -452,3 +452,43 @@ func (m *Machine) graphicsAPI(api string, p params) int {
 
     return 1
 }
+
+// pointBytes is the packed size of POINTL. The guest uses signed
+// 32-bit coordinates and 16.16 fixed-point values independent of host DPI.
+const (
+    pointBytes       = 2 * dwordBytes
+    rectBytes        = 2 * pointBytes // RECTL stores lower-left and upper-right corners.
+    copyPointCount   = 3              // Two destination corners and the source origin.
+    ropSourceCopy    = 0xcc           // ROP_SRCCOPY
+    gpiAltError      = -1             // GPI_ALTERROR
+    maxGPITextBytes  = 4096           // Bound glyph work for one immediate text draw.
+    maxMeasuredBytes = wordMask       // Maximum input count for text measurement.
+    defaultSetID     = 0              // LCID_DEFAULT
+    maxSetID         = 254            // Last assignable logical font or bitmap identifier.
+)
+
+// clrBackground and the other OS/2 CLR_* values are signed logical color
+// indices. Keep the negative system colors separate from the default palette.
+const (
+    clrWhite      = -2 // CLR_WHITE.
+    clrBlack      = -1 // CLR_BLACK.
+    clrBackground = 0  // CLR_BACKGROUND.
+    clrBlue       = 1  // CLR_BLUE.
+    clrRed        = 2  // CLR_RED.
+    clrGreen      = 4  // CLR_GREEN.
+    clrYellow     = 6  // CLR_YELLOW.
+    clrNeutral    = 7  // CLR_NEUTRAL.
+)
+
+// textCenter and related flags are OS/2 character alignment and draw options.
+const (
+    textCenter     = 0x03   // TA_CENTER.
+    textTop        = 0x0200 // TA_TOP.
+    textHalf       = 0x0300 // TA_HALF.
+    textBaseline   = 0x0400 // TA_BASE.
+    textBottom     = 0x0500 // TA_BOTTOM.
+    textUnderscore = 0x0200 // CHS_UNDERSCORE.
+)
+
+// onePoint is the POINTL count for move and single-line requests.
+const onePoint = 1

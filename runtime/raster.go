@@ -262,6 +262,15 @@ func (m *Machine) rasterOp(api string, p params) bool {
     return true
 }
 
+// maxRasterWidth and maxRasterHeight limit the temporary worker image.
+// Larger or transformed presentations use the ordinary drawing path.
+const (
+    maxRasterWidth  = 2048 // Logical pixels.
+    maxRasterHeight = 1536 // Logical pixels.
+    solidPattern    = 16   // PATSYM_SOLID, above the device dither patterns.
+    rasterDPI       = 96   // The worker buffer uses one pixel per PM logical unit.
+)
+
 // rasterLine samples the nearest pixel on the major axis. Explicit overpaint
 // includes the last pixel of a nonempty stroke so a subsequent bitmap copy
 // retains both ends. A half-pixel tie goes to the larger coordinate in either

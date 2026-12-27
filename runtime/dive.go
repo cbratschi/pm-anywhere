@@ -114,6 +114,14 @@ func (m *Machine) diveAPI(api string, p params) int {
     return 0
 }
 
+// divePixelBytes is the stride of one BGR4 pixel. The virtual display has
+// a single linear plane and supports BGR4 as both input and output.
+const (
+    divePixelBytes  = dwordBytes
+    diveFormatBytes = 2 * dwordBytes // Input and output FOURCCs.
+    diveScreen      = 1              // One directly accessible display plane.
+)
+
 // seedVideo initializes the DIVE screen from the guest desktop. A direct
 // reader can transform existing PM pixels without capturing the host screen.
 func (m *Machine) seedVideo(w, h int) {

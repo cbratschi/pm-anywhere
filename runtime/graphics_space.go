@@ -81,6 +81,34 @@ func (p *Presentation) space(h int) *graphicsSpace {
     return s
 }
 
+// pageDefault and the PU_* values select the unit of an OS/2 presentation
+// page. GPIF_* controls the width of the coordinates supplied by the guest.
+const (
+    pageDefault        = 0      // Inherit the virtual device's pixel units.
+    pageArbitrary      = 0x04   // PU_ARBITRARY.
+    pagePixels         = 0x08   // PU_PELS.
+    pageLowMetric      = 0x0c   // PU_LOMETRIC.
+    pageHighMetric     = 0x10   // PU_HIMETRIC.
+    pageLowEnglish     = 0x14   // PU_LOENGLISH.
+    pageHighEnglish    = 0x18   // PU_HIENGLISH.
+    pageTwips          = 0x1c   // PU_TWIPS.
+    pageUnitMask       = 0xfc   // Bits 2 through 7 in flOptions.
+    formatMask         = 0xf00  // Bits 8 through 11 in flOptions.
+    defaultFormat      = 0      // GPIF_DEFAULT.
+    longFormat         = 0x200  // GPIF_LONG.
+    reservedOptions    = 0x03   // The low two option bits must be clear.
+    preserveAttributes = 0x8000 // PS_NORESET.
+)
+
+// capWidth and the other DevQueryCaps selectors describe the virtual display.
+const (
+    capWidth          = 4  // CAPS_WIDTH, pixels.
+    capHeight         = 5  // CAPS_HEIGHT, pixels.
+    capColors         = 14 // CAPS_COLORS, number of displayable colors.
+    capResolution     = 8  // CAPS_HORIZONTAL_RESOLUTION, pixels per meter.
+    capFontResolution = 37 // CAPS_HORIZONTAL_FONT_RES, pixels per inch.
+)
+
 // unitPixels returns display pixels per OS/2 presentation page unit.
 func unitPixels(units int) float64 {
     switch units {
@@ -422,6 +450,20 @@ func (m *Machine) spaceAPI(api string, p params) int {
 
     return 1
 }
+
+// maxPresentationSpaces bounds retained transforms and attribute stacks.
+// The flags below are the GpiCreatePS options carried into the new space.
+const (
+    maxPresentationSpaces = 2048
+    spaceOptions          = 0x7000 // Retained space type and association bits.
+    associateDevice       = 0x4000 // GPIA_ASSOC
+    firstDrawControl      = 1      // DCTL_ERASE, first valid selector.
+    displayControl        = 2      // DCTL_DISPLAY.
+    boundaryControl       = 3      // DCTL_BOUNDARY.
+    lastDrawControl       = 5      // DCTL_CORRELATE.
+    drawControlOff        = 0      // DCTL_OFF.
+    drawControlOn         = 1      // DCTL_ON.
+)
 
 // outputPoint collects inclusive model bounds before applying the viewport.
 // DCTL_DISPLAY can suppress output while boundary accumulation remains enabled.

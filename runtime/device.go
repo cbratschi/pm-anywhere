@@ -132,3 +132,10 @@ func (m *Machine) deviceAPI(api string, p params) int {
 
     return -1
 }
+
+// deviceError is the negative OS/2 DEV_ERROR result. Guest contexts
+// expose a private display and memory devices only.
+const deviceError = -1
+
+// memoryDevice selects an off-screen device context (OD_MEMORY).
+const memoryDevice = 8

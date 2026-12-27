@@ -65,3 +65,7 @@ func (m *Machine) metafileAPI(api string, p params) int {
 
     return handle
 }
+
+// maxMetafiles limits the number of guest handles sharing immutable
+// PM metafile data. No host GPI or metafile player runs.
+const maxMetafiles = 256

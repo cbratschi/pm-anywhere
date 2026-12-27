@@ -158,3 +158,13 @@ func (m *Machine) arcAPI(api string, p params) int {
 
     return m.outputContours(h, [][]pair{points}, mode != 2, mode != 1, 0)
 }
+
+// drawFill and related GPI modes select the interior, outline or both.
+const (
+    drawFill        = 1 // DRO_FILL
+    drawOutline     = 2 // DRO_OUTLINE
+    drawOutlineFill = 3 // DRO_OUTLINEFILL
+)
+
+// radiansPerDegree converts an OS/2 angle in degrees to Go trigonometric units.
+const radiansPerDegree = math.Pi / 180

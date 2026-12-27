@@ -190,6 +190,14 @@ func (m *Machine) buildTransform(api string, p params) int {
     return 1
 }
 
+// matrixEntries counts fixed-point words in the guest MATRIXLF. The
+// composition mode chooses replacement, pre- or post-multiplication.
+const (
+    matrixEntries = 9
+    matrixReplace = 0 // TRANSFORM_REPLACE
+    matrixPreempt = 2 // TRANSFORM_PREEMPT
+)
+
 // modelTransform reads or changes the world-to-model mapping of a PS.
 func (m *Machine) modelTransform(set bool, p params) int {
     s := m.space(p[0])

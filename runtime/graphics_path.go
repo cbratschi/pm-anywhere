@@ -278,3 +278,12 @@ func (m *Machine) pathAPI(api string, p params) int {
 
     return 0
 }
+
+// pathIdentifier is the single supported OS/2 path ID. FPATH_WINDING
+// selects the winding fill rule and FPATH_EXCL excludes boundary points.
+const (
+    pathIdentifier = 1
+    pathWinding    = 0x02
+    pathExclude    = 0x08
+    pathOptions    = pathWinding | pathExclude
+)

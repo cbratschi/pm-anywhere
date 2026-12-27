@@ -13,6 +13,39 @@ type logicalColors struct {
 // maxLogicalColors caps sparse guest color tables on the virtual display.
 const maxLogicalColors = 65536
 
+// defaultColorTable and the other LCOLF_* values identify a logical color
+// table's encoding. The PALETTE format is returned only for a selected palette.
+const (
+    defaultColorTable = 0 // LCOLF_DEFAULT
+    indexedRGB        = 1 // LCOLF_INDRGB
+    paletteRGB        = 2 // LCOLF_CONSECRGB
+    directRGB         = 3 // LCOLF_RGB
+    selectedPalette   = 4 // LCOLF_PALETTE
+)
+
+// resetColors and the other LCOL_* flags control table creation. GPI drops
+// the reset request when reporting the options of an installed table.
+const (
+    resetColors      = 0x0001 // LCOL_RESET
+    realizableColors = 0x0002 // LCOL_REALIZABLE
+    pureColors       = 0x0004 // LCOL_PURECOLOR
+    overrideColors   = 0x0008 // LCOL_OVERRIDE_DEFAULT_COLORS
+    realizedColors   = 0x0010 // LCOL_REALIZED
+    colorLoadOptions = resetColors | realizableColors | pureColors | overrideColors | realizedColors
+)
+
+// queryRealized and queryIndexes select the LCOLOPT_* query results. Indexed
+// results store two LONGs per entry and never return half a pair.
+const (
+    queryRealized  = 0x0001 // LCOLOPT_REALIZED
+    queryIndexes   = 0x0002 // LCOLOPT_INDEX
+    colorPairWords = 2      // Color index followed by its packed RGB value.
+    noColorIndex   = -254   // CLR_NOINDEX
+    unloadedColor  = -1     // QLCT_NOTLOADED
+    colorTableRGB  = -2     // QLCT_RGB
+    noColorOptions = 0      // The default table has no creation flags.
+)
+
 // colorEntries resolves a selected palette by handle so updates affect all
 // presentation spaces that refer to the same guest palette.
 func (p *Presentation) colorEntries(h int) ([]int, int, int) {
@@ -319,3 +352,13 @@ func (m *Machine) paletteAPI(api string, p params) int {
 
     return 1
 }
+
+// maxPalettes and maxPaletteEntries bound guest palette storage by
+// the number of handles and the range of one indexed pixel respectively.
+const (
+    maxPalettes       = 256
+    maxPaletteEntries = 1 << byteBits
+    paletteReserved   = 1 << 24              // PC_RESERVED marks an animatable entry.
+    paletteFlags      = dwordMask &^ rgbMask // Preserve entry flags during animation.
+    paletteError      = -1                   // PAL_ERROR
+)

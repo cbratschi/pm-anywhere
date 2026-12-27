@@ -8,6 +8,9 @@ import (
 // maxRegionParts bounds the number of independent rectangles held by a region.
 const maxRegionParts = 8192
 
+// maxRegionComparisons bounds work when intersecting or subtracting complex regions.
+const maxRegionComparisons = 4 << 20
+
 // regionParts returns disjoint device rectangles. Simple regions need no
 // second allocation. Callers must copy before sorting or changing coordinates.
 func (p *Presentation) regionParts(id int) []image.Rectangle {
@@ -126,6 +129,16 @@ func subtractRegion(src, cuts []image.Rectangle) ([]image.Rectangle, bool) {
 
     return parts, true
 }
+
+// regionUnion and the other CRGN_* constants are OS/2 region operations.
+// Preserve their nonconsecutive ABI values when combining paint damage.
+const (
+    regionUnion        = 1 // CRGN_OR
+    regionCopy         = 2 // CRGN_COPY
+    regionXOR          = 4 // CRGN_XOR
+    regionIntersection = 6 // CRGN_AND
+    regionDifference   = 7 // CRGN_DIFF
+)
 
 // combineParts evaluates OS/2 COPY, OR, XOR, AND and DIFF on independent inputs.
 // Source and destination handles may refer to the same region.
@@ -410,6 +423,16 @@ func (m *Machine) regionAPI(api string, p params) int {
 
     return 1
 }
+
+// maxRegions bounds handles separately from the per-region rectangle limit.
+// The complexity codes match OS/2 RGN_ERROR, RGN_NULL, RGN_RECT and RGN_COMPLEX.
+const (
+    maxRegions      = 1024
+    regionError     = 0
+    regionEmpty     = 1
+    regionRectangle = 2
+    regionComplex   = 3
+)
 
 // validDeviceRect rejects an offset that would wrap a signed OS/2 LONG.
 func validDeviceRect(r image.Rectangle) bool {
