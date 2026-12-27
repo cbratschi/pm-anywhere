@@ -82,6 +82,65 @@ async function checkLanguage(page, frame, german) {
 }
 
 /**
+ * Drags all eight grips, checking the opposite edges and the final guest size.
+ * @param {import('playwright').Frame} frame Resizable document.
+ */
+async function checkFrameEdges(frame) {
+    const page = frame.page();
+    const host = await frame.frameElement();
+    const original = await host.boundingBox();
+    const inset = 2;
+    const distance = 24;
+
+    for (const edge of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+        const box = await host.boundingBox();
+        const left = edge.includes('w');
+        const top = edge.includes('n');
+        const horizontal = left || edge.includes('e');
+        const vertical = top || edge.includes('s');
+        const x = box.x + (horizontal ? (left ? inset : box.width - inset) : box.width / 2);
+        const y = box.y + (vertical ? (top ? inset : box.height - inset) : box.height / 2);
+        const dx = horizontal ? (left ? -distance : distance) : 0;
+        const dy = vertical ? (top ? -distance : distance) : 0;
+
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x - dx, y - dy);
+        await page.mouse.move(x + dx, y + dy);
+        await page.mouse.up();
+        await frame.waitForFunction(hasGuestSize, [
+            box.width + Math.abs(dx),
+            box.height + Math.abs(dy),
+        ]);
+
+        const moved = await host.boundingBox();
+
+        assert.ok(
+            Math.abs(moved.x - box.x - Math.min(dx, 0)) <= 1,
+            edge + ' moved the opposite side',
+        );
+        assert.ok(
+            Math.abs(moved.y - box.y - Math.min(dy, 0)) <= 1,
+            edge + ' moved the opposite side',
+        );
+    }
+
+    const expanded = await host.boundingBox();
+    const title = frame.locator('#title');
+
+    assert.ok(expanded.width > original.width && expanded.height > original.height);
+
+    await title.dblclick();
+    await page.locator('.window.full').waitFor();
+    assert.equal(await page.locator('.window.full .resizeGrip:visible').count(), 0);
+
+    await title.dblclick();
+    await page.locator('.window.full').waitFor({ state: 'detached' });
+    await frame.waitForFunction(hasGuestSize, [expanded.width, expanded.height]);
+    assert.deepEqual(await host.boundingBox(), expanded);
+}
+
+/**
  * Navigates both ways through the image collection, then opens a separate image.
  */
 async function bitmapViewer(page, frame) {
@@ -99,8 +158,13 @@ async function bitmapViewer(page, frame) {
     await frame.locator('#picker button[value=open]').click();
     await frame.waitForFunction(() => guest.title.includes('JULIA.BMP'));
 
+    await checkFrameEdges(frame);
     await frame.locator('#system').dblclick();
     await page.waitForFunction(() => !document.querySelector('iframe'));
+
+    if (desktop && !online) {
+        await require('./test-progress.cjs').checkProgress(page);
+    }
 }
 
 /**
@@ -441,6 +505,84 @@ async function editor(page, frame) {
 }
 
 /**
+ * Waits for the current dialog and the disabled mixer to fit their PM clients.
+ * @returns {boolean} Whether a redraw and any parent messages have completed.
+ */
+function mixerFits() {
+    const mixer = frameElement.ownerViews.get(1)?.shadowRoot.getElementById('client');
+    const area = guest.canvas;
+
+    return (
+        area?.dialog &&
+        client.clientWidth === area.width &&
+        client.clientHeight === area.height &&
+        (!guest.modal || (mixer?.clientWidth === 602 && mixer.clientHeight === 344))
+    );
+}
+
+/**
+ * Checks that the active mixer fits the visible desktop after scaling.
+ * @returns {boolean} Whether all four edges are accessible on screen.
+ */
+function mixerVisible() {
+    const mixer = document.querySelector('.window.fixedDialog:not(.ownerView)');
+    const box = mixer?.getBoundingClientRect();
+
+    return (
+        !!box &&
+        box.width > 0 &&
+        box.height > 0 &&
+        box.left >= -1 &&
+        box.top >= -1 &&
+        box.right <= innerWidth + 1 &&
+        box.bottom <= innerHeight + 1
+    );
+}
+
+/**
+ * Locates Settings in the guest before the host scales the frame.
+ * @returns {number[]} Horizontal and vertical fractions of the original window.
+ */
+function mixerSettingsPoint() {
+    const label = guest.canvas.runs.find((row) => row[3].startsWith('Settings'));
+
+    return [
+        (client.offsetLeft + label[0] + 5) / innerWidth,
+        (client.offsetTop + label[1] + 6) / innerHeight,
+    ];
+}
+
+/**
+ * Checks the fixed mixer at a phone width without changing its PM coordinates.
+ * @param {import('playwright').Page} page Desktop containing the mixer.
+ * @param {import('playwright').Frame} frame Active guest session.
+ */
+async function checkSmallMixer(page, frame) {
+    const viewport = page.viewportSize();
+    const host = await frame.frameElement();
+
+    await page.setViewportSize({ width: 390, height: 690 });
+    await page.waitForFunction(mixerVisible);
+    await frame.waitForFunction(mixerFits);
+
+    const bounds = await host.boundingBox();
+    const target = await frame.evaluate(mixerSettingsPoint);
+
+    await page.mouse.click(
+        bounds.x + bounds.width * target[0],
+        bounds.y + bounds.height * target[1],
+    );
+    await frame.waitForFunction(() => guest.modal);
+    await frame.waitForFunction(mixerFits);
+    await page.setViewportSize(viewport);
+    await frame.waitForFunction(mixerFits);
+    await clickLabel(frame, 'Ok');
+    await frame.waitForFunction(() => !guest.modal);
+    await page.locator('.ownerView').waitFor({ state: 'detached' });
+    await frame.waitForFunction(mixerFits);
+}
+
+/**
  * Switches notebook pages and changes the guest mixer's controls.
  */
 async function mixomat(page, frame) {
@@ -458,6 +600,29 @@ async function mixomat(page, frame) {
     await frame.locator('#system').click();
     await frame.locator('.popup button:disabled').filter({ hasText: 'Maximize' }).waitFor();
     await page.keyboard.press('Escape');
+
+    const task = page.locator('#tasks button').last();
+
+    await task.click();
+    await page.locator('#stylePicker').selectOption('warp3');
+    await frame.waitForFunction(
+        () => document.getElementById('frame').classList.contains('warp3'),
+        null,
+        { polling: 50 },
+    );
+    await task.click();
+    await frame.waitForFunction(mixerFits);
+
+    //Warp 3 puts the launcher below the workspace, shifting page coordinates
+    await page.locator('#stylePicker').selectOption('warp4');
+    await frame.locator('#frame.warp4').waitFor();
+    await frame.waitForFunction(mixerFits);
+
+    for (const style of ['warp3', 'candybarz', 'native', 'ecs']) {
+        await selectStyle(frame, style);
+        await frame.waitForFunction(mixerFits);
+    }
+
     await clickLabel(frame, 'Refresh');
     assert.ok((await frame.evaluate(clientText)).includes('Master'));
 
@@ -466,9 +631,14 @@ async function mixomat(page, frame) {
     await frame.waitForFunction(() => !guest.modal && guest.title.includes('Mixomat'));
     await page.locator('.ownerView').waitFor({ state: 'detached' });
 
+    await frame.waitForFunction(mixerFits);
+    await selectStyle(frame, 'warp4');
+    await frame.waitForFunction(mixerFits);
+
     const restored = await frame.locator('#client').boundingBox();
 
     assert.deepEqual(restored, owner, 'Closing Settings must restore the original fixed mixer');
+    await checkSmallMixer(page, frame);
 
     const before = await frame.evaluate(() => JSON.stringify(guest.canvas.marks));
 
@@ -1797,6 +1967,7 @@ async function reopenVP(page, frame, preview) {
     assert.ok((await screen.textContent()).includes('MAIN.PAS'));
 
     await screen.focus();
+    await checkFailedBuild(reopened);
     await screen.press('Space');
     await screen.press('Alt+x');
     await reopened.waitForFunction(
@@ -1817,6 +1988,82 @@ async function reopenVP(page, frame, preview) {
 }
 
 /**
+ * Exercises a compiler diagnostic in a fresh private session. Correct the
+ * sample and verify that a second build uses the same working editor.
+ * @param {import('playwright').Frame} frame Reopened Virtual Pascal IDE.
+ */
+async function checkFailedBuild(frame) {
+    const screen = frame.locator('#vio');
+
+    await screen.press('x');
+    await screen.press('F9');
+    await frame.waitForFunction(() => !vpWindow.pending);
+    assert.match(await screen.textContent(), /Error 36: BEGIN expected/);
+    assert.equal(await screen.getAttribute('aria-busy'), null);
+
+    await screen.press('Escape');
+    await screen.press('Control+Home');
+    await screen.press('Delete');
+    await checkMake(frame);
+    await screen.press('Escape');
+    await frame.waitForFunction(() => !vpWindow.pending);
+}
+
+/**
+ * Checks the actual VP2 cells after a resize. Individual menu mnemonics share
+ * the same gray background as their labels, including at fractional zoom.
+ * @returns {boolean} All cells fit and the menu and status backgrounds are solid.
+ */
+function vioGridFits() {
+    const screen = document.querySelector('#vio');
+    const layer = screen.querySelector('canvas');
+    const rows = screen.textContent.split('\n');
+    const area = screen.parentElement;
+
+    if (
+        layer?.width !== 80 ||
+        layer.height !== 25 ||
+        rows.length !== layer.height ||
+        rows.some((line) => line.length !== layer.width) ||
+        screen.clientWidth > area.clientWidth + 1 ||
+        screen.clientHeight > area.clientHeight + 1
+    ) {
+        return false;
+    }
+
+    for (const index of [0, layer.height - 1]) {
+        const pixels = layer.getContext('2d').getImageData(0, index, layer.width, 1).data;
+
+        if (!pixels.every((value, i) => value === (i % 4 === 3 ? 255 : 170))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * Exercises a synchronous Make while the desktop continues to accept input.
+ * @param {import('playwright').Frame} frame Virtual Pascal terminal.
+ */
+async function checkMake(frame) {
+    const screen = frame.locator('#vio');
+    const task = frame.page().locator('#tasks button').last();
+
+    await screen.press('F9');
+    await frame.locator('#vio[aria-busy="true"]').waitFor();
+    await task.filter({ hasText: /^VP · / }).waitFor();
+    assert.match(await screen.textContent(), /Compiling\.\.\./);
+
+    await screen.press('Escape');
+    await screen.press('x');
+    await frame.waitForFunction(() => !vpWindow.pending);
+    await frame.page().waitForFunction(() => !document.querySelector('#tasks button[aria-busy]'));
+    assert.match(await screen.textContent(), /Success\./);
+    assert.equal(await screen.getAttribute('aria-busy'), null);
+}
+
+/**
  * Saves an edit in VP2, compiles the sample and launches the built LX in a new frame.
  */
 async function vpIDE(page, frame) {
@@ -1829,16 +2076,14 @@ async function vpIDE(page, frame) {
             (expected) => document.querySelector('#frame').classList.contains('full') === expected,
             full,
         );
+        await frame.waitForFunction(vioGridFits, null, { timeout: 5000 });
         assert.equal(await screen.textContent(), original);
     }
 
     await screen.focus();
     await screen.press('Space');
     await screen.press('F2');
-    await screen.press('F9');
-    await frame.waitForFunction(() =>
-        document.querySelector('#vio').textContent.includes('Success.'),
-    );
+    await checkMake(frame);
 
     await screen.press('Enter');
 
@@ -2320,6 +2565,7 @@ async function exercise(browser, check) {
 
         if (check !== playground) {
             await page.waitForFunction(() => !document.querySelector('.window.starting'));
+            await page.locator('#launches section').waitFor({ state: 'detached' });
         }
 
         if (check === bitmapViewer) {

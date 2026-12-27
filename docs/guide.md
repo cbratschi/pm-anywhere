@@ -16,6 +16,10 @@ I wrote Bitmap Viewer, File Browser, Editor+ and Mixomat for OS/2. I started wit
 4. Try **Start → Editor+** to edit a copy of the notes. In **Start → Mixomat**, accept port **220H** and move the volume sliders. The mixer is virtual.
 5. [Virtual Pascal](#virtual-pascal-playground-and-original-ide) is ready to use. Choose **Start → VP IDE** and press **F9** to compile the example offline.
 
+Drag an edge or corner of a resizable window. Double-click its title bar to maximize it or return to the previous size. A fixed dialog keeps its OS/2 dimensions. If the browser is too small, PM Anywhere scales the whole dialog so you can still reach every button.
+
+If a launch takes a moment, look at the lower right of the desktop. Each program has its own status. A transfer shows a percentage when the size is known or the amount received otherwise. After it reaches 100%, the runtime may still need to verify and unpack the program. You can use other windows while you wait.
+
 The browser needs WebAssembly, BigInt and Canvas 2D. All five examples work offline. [PMView Pro](#try-pmview-pro) and [SysBench](#try-sysbench) are optional downloads. PM Anywhere retrieves and verifies each file the first time you open the program.
 
 ### Try your own program
@@ -117,7 +121,7 @@ For native Windows examples, run these commands from the project directory after
 .\release\pm.exe -export 'C:\HELLO.XML=edited.xml' .\apps\edp101b2.zip .\examples\hello.xml
 ```
 
-**Mixomat 2.00** uses a private Sound Blaster 16 mixer. Its own check should show port 220, DSP 4.5 and status Ok! On first launch, confirm port **220H** with **OK**. Reopen **Settings** to navigate the notebook. Click the master meter, toggle L/R lock, then change one channel. The EXE reads and writes virtual registers. Host volume stays unchanged. The bundled `SCOPE.EXE` can refresh its trace using a silent signal. Direct audio playback and recording are future work.
+**Mixomat 2.00** uses a private Sound Blaster 16 mixer. Its own check should show port 220, DSP 4.5 and status Ok! On first launch, confirm port **220H** with **OK**. Reopen **Settings** to navigate the notebook. The mixer is a fixed dialog with a 602 × 344 client area. Changing the frame style or closing Settings keeps that size. Click the master meter, toggle L/R lock, then change one channel. The EXE reads and writes virtual registers. Host volume stays unchanged. The bundled `SCOPE.EXE` can refresh its trace using a silent signal. Direct audio playback and recording are future work.
 
 **Editor+ 1.00 and 1.01 beta 2** use the original text buffer, menu commands and GPI drawing. In 1.01 beta 2, open **Tools → Calc** or select a notebook page from **Options**. Press F2 to save. The example exports the virtual file to a new `edited.xml`. Choose a fresh destination on each run. The source XML stays untouched. For a new document, choose **File → Save as** and give it a virtual filename.
 

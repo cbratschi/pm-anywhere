@@ -287,11 +287,17 @@ Windows uses the [Unicorn 2.1.4 sources](https://github.com/unicorn-engine/unico
 
 ## Offline browser desktop
 
-[The offline packager](../scripts/offline.py) embeds the two Wasm binaries, the session template, worker code and selected guest data in `offline-data.js`. The HTML, styles and host scripts remain separate. [The transport](../web/transport.js) supplies fresh response bodies from this data, creates child documents using `srcdoc` and starts the compiler in a Blob worker. The desktop and each session share the data bundle but have separate guest machines and virtual drives. The file build disables network requests through its content security policy. A hosted build keeps its HTTP fetches and same-origin messaging.
+[The offline packager](../scripts/offline.py) embeds the two Wasm binaries, the session template, worker code and selected guest data in `offline-data.js`. The HTML, styles and host scripts remain separate. [The transport](../web/transport.js) supplies fresh response bodies from this data, creates child documents using `srcdoc` and starts the compiler in a Blob worker. The desktop and each session share the data bundle but have separate guest machines and virtual drives. The offline session and playground block network access. The desktop allows explicit downloads from two fixed archive URLs. The four bundled applications and VP need no network connection. A hosted build keeps its HTTP fetches and same-origin messaging.
+
+[Launch progress](../web/transport.js) belongs to the host. Each transfer hands its indicator to the session that consumes the bytes. The first complete frame, a failed transfer or a closed session clears it. A short delay keeps quick launches quiet. Catalog sizes and checksums still gate optional programs.
 
 The [browser adapter](../cmd/wasm/main_js.go) opts into `Machine.AsyncStartup` when opening an application. While the guest assembles its frame, the runtime checks whether it can yield between calls roughly every 45 ms. The browser can repaint the desktop, switch tasks or close the session. The adapter publishes the first full view when the guest is ready. It then applies any language or theme changes and sends the client size before accepting the first menu command. A long translated instruction block can delay a yield.
 
-A small transparent hit area on the lower right frame border captures a resize drag across the iframe. The session's resize observer sends the resulting bounds to the guest. Fixed dialogs, maximized windows and full-screen displays hide this area. The offline compiler keeps its local script URL alive until its first reply, a load error or termination. This lets a worker start on engines that read the script asynchronously.
+All four edges and corners capture resize drags outside the iframe. The opposite edges stay in place as the client reaches its minimum size. The session's resize observer sends bounds to the guest. Both hosts remeasure after a busy CPU slice so the final pointer position reaches the application.
+
+A dialog template supplies its client dimensions. The hosts add the current frame and caption around that client and refit each suspended owner on a theme change. The browser can scale an oversized fixed dialog as one unit, keeping its PM drawing and mouse coordinates intact. Fixed dialogs, maximized windows and full-screen displays hide the grips.
+
+The offline compiler keeps its local script URL alive until its first reply, a load error or termination. This lets a worker start on engines that read the script asynchronously.
 
 ### Touch and keyboard input
 
@@ -334,7 +340,7 @@ The host presents intermediate updates during long computations. On the web desk
 
 [Console programs](../runtime/console.go) pause on a blocking `KbdCharIn` with no key queued. A host can query `Machine.ConsoleWaiting()` and resume one character at a time with `Machine.ConsoleKey`. The native CLI requires `-stdin` before it forwards any input. Auditing stops at the prompt and records `waitingForKey` without reading standard input.
 
-[VP integration](../internal/vp/vp.go) creates an isolated compiler session or enables the [VIO terminal](../runtime/terminal.go). A VIO adapter reads the actual character and attribute bytes and converts keyboard events to OS/2 scan codes. The optional IDE can launch a single explicitly configured guest tool. The compiler runs synchronously while the IDE waits. Files share the virtual drive, standard handles can point to a bounded in-memory pipe, and the compiler can give a result segment to its suspended parent. There is no host process, system pipe or network access from these calls. These are limited compatibility implementations. The compiler integration and known limits are described in [Virtual Pascal](pascal.md).
+[VP integration](../internal/vp/vp.go) creates an isolated compiler session or enables the [VIO terminal](../runtime/terminal.go). A VIO adapter reads the actual character and attribute bytes and converts keyboard events to OS/2 scan codes. The optional IDE can launch a single explicitly configured guest tool. The compiler runs synchronously while the IDE waits. The browser keeps VPC on a worker. The native adapter uses `RunBatchWithEvents` to service Tk between CPU slices on the same thread. It preserves the batch deadline and blocks input to the suspended editor. Files share the virtual drive, standard handles can point to a bounded in-memory pipe, and the compiler can give a result segment to its suspended parent. There is no host process, system pipe or network access from these calls. These are limited compatibility implementations. The compiler integration and known limits are described in [Virtual Pascal](pascal.md).
 
 ## Independent PM sessions
 

@@ -59,11 +59,13 @@ Open the [desktop](../demo/index.html) and choose **Start → VP IDE** or click 
 
 VP2 starts with the Afterglow sample in `C:\MAIN.PAS`. Press **F10** for menus, **F2** to save on the virtual drive and **F9** to build. After **Success**, right-click the title bar and choose **Run EXE** to launch the last linked program alongside the IDE. Use **Ctrl+Esc** to switch tasks. The installation persists, but closing the IDE or refreshing the desktop discards its virtual drive. Before closing, press **F2** and choose **Export saved MAIN.PAS…** from the title bar menu.
 
-[Launch VP IDE on the desktop](https://cbratschi.github.io/pm-anywhere/#vp-ide) to start with the original editor. On a fresh visit, VP2 starts as soon as its editor files are ready. It waits until you choose **Make** or **Run** to build the compiler units. The desktop task button reports progress while the IDE continues to show its own compiler screen.
+[Launch VP IDE on the desktop](https://cbratschi.github.io/pm-anywhere/#vp-ide) to start with the original editor. On a fresh visit, VP2 starts as soon as its editor files are ready. It waits until you choose **Make** or **Run** to build the compiler units. The desktop task button reports elapsed time and the last completed unit while the IDE shows its own compiler screen.
+
+**Why does the editor pause?** VP2 waits for the original OS/2 compiler to return. The first build also prepares PMApp and the system units. Later builds reuse them. You can move or resize the window and use other programs during a build. The host discards typing during the compiler call so it cannot change the source or dismiss a diagnostic when the editor resumes. Press **Esc** to leave the compiler messages and return to your source.
 
 Inside the playground, choose **VP IDE** to open the current buffer. **F2** saves MAIN.PAS into the virtual drive and copies the saved file back to the playground. Press **F9**, wait for **Success** and choose **Run EXE** to launch the program. Save changes before using **Back** or closing the tab.
 
-The native host can also open VP2. Close the host window after saving and compiling to export the named files. The export switches are optional and accept new destinations only.
+The native host opens VP2 from the bundled distribution and waits for the first build to prepare any missing units. Its title bar shows elapsed time during compilation. Close the host window after saving and compiling to export the named files. The export switches are optional and accept new destinations only.
 
 ```powershell
 .\release\vpc.exe -ide -save-source .\edited.pas -o .\release\edited.exe .\web\demos\pascal\HELLO.PAS
@@ -72,7 +74,7 @@ The native host can also open VP2. Close the host window after saving and compil
 
 Press **Alt+X** in VP2 to exit. If you edited the current file, VP2 asks whether to save it. **Escape** cancels the exit. **F2** saves to the virtual drive. Export the source before leaving if you need the file outside the session.
 
-VP2 supports mouse input in the 80 × 25 VIO grid, including dragging and menu clicks. F9 displays the original **Compiling...** message while the compiler runs. **Ctrl+F9** can launch the current `C:\MAIN.EXE` in a separate sandbox. The runtime acknowledges VP2’s debugging session and announces the main module so the editor stays interactive. This lifecycle stub has no access to the child’s memory or registers. Breakpoints and stepping are unavailable. On the browser desktop, you can also press **F9** and choose **Run EXE** in the system menu.
+VP2 supports mouse input in the 80 × 25 VIO grid, including dragging and menu clicks. Both desktop hosts fit the full grid when you resize the window. The browser draws a single background behind the text so fractional display scaling leaves no gaps between adjoining cells. F9 displays the original **Compiling...** message while the compiler runs. **Ctrl+F9** can launch the current `C:\MAIN.EXE` in a separate sandbox. The runtime acknowledges VP2’s debugging session and announces the main module so the editor stays interactive. This lifecycle stub has no access to the child’s memory or registers. Breakpoints and stepping are unavailable. On the browser desktop, you can also press **F9** and choose **Run EXE** in the system menu.
 
 PM Anywhere 1.0 supports editing, building and running the supplied examples in VP2. Debugging, tracing, online help and multi-file projects are outside the tested subset. The other launchers VP.EXE and VPPM.EXE have additional dependencies. Opening a raw VP executable alone lacks the required units and DLLs.
 
