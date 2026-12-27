@@ -144,6 +144,7 @@ func (m *Machine) positionWindows(p params) int {
 }
 
 // showWindow updates WS_VISIBLE and reports whether the visibility changed.
+// Hiding a tool releases its input without posting a late click.
 func (m *Machine) showWindow(handle int, visible bool) int {
     key := pair{handle, qwlStyle}
     before := m.values[key]
@@ -152,6 +153,16 @@ func (m *Machine) showWindow(handle int, visible bool) int {
         m.values[key] |= wsVisible
     } else {
         m.values[key] &^= wsVisible
+
+        if handle != nullHandle && handle == m.floating {
+            if m.buttonTool == handle {
+                m.clearPress()
+            }
+
+            if m.isDescendant(m.focus, handle) {
+                m.focus = m.clientHWND
+            }
+        }
 
         if m.modal != nil && m.modal.frame == handle {
             m.modal.done = true

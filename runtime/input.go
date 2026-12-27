@@ -72,7 +72,19 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
         return nil
     }
 
-    if m.Modal() && (vk == vkEsc || vk == vkNewline || vk == vkEnter) {
+    if m.FixedDialog() && flags & (kcCtrl | kcAlt) == 0 {
+        if vk == vkTab || vk == vkBackTab {
+            return m.TabDialog(nullHandle, vk == vkBackTab || flags & kcShift != 0)
+        }
+
+        if handled, err := m.focusedButton(vk); handled {
+            return err
+        }
+    }
+
+    dialog := m.Modal() || m.standardDialogFrame() && m.FixedDialog()
+
+    if dialog && (vk == vkEsc || vk == vkNewline || vk == vkEnter) {
         if vk == vkEsc {
             return m.Quit()
         }
@@ -125,17 +137,32 @@ func (p *Presentation) Accelerator(code, vk, flags int) (int, bool) {
     return 0, false
 }
 
+// clearPress releases button and slider tracking without delivering a click.
+func (p *Presentation) clearPress() {
+    p.trackingButton = false
+    p.buttonOrigin = nullHandle
+    p.buttonTool = nullHandle
+    p.pressed = nullHandle
+    p.spinStep = spinIdle
+    p.sliderDrag = nullHandle
+}
+
 // PressButton starts tracking a dialog press in top-left client coordinates.
 // Negative coordinates cancel tracking. The result reports a bevel change.
 func (m *Machine) PressButton(x, y int) bool {
     before := m.pressed
 
-    m.trackingButton = x >= 0 && y >= 0
-    m.buttonOrigin = m.pushButtonAt(x, y)
-    m.pressed = m.buttonOrigin
-    m.sliderDrag = 0
+    m.clearPress()
 
-    if m.trackingButton && m.buttonOrigin == 0 {
+    if x < 0 || y < 0 {
+        return before != nullHandle
+    }
+
+    m.trackingButton = true
+    m.buttonOrigin, m.spinStep = m.buttonAt(x, y)
+    m.pressed = m.buttonOrigin
+
+    if m.buttonOrigin == nullHandle {
         row := m.sizes[m.clientHWND][1] - 1 - y
 
         for _, item := range m.dialogItems {
@@ -163,7 +190,9 @@ func (m *Machine) TrackButton(x, y int) bool {
 
     m.pressed = 0
 
-    if m.pushButtonAt(x, y) == m.buttonOrigin {
+    handle, step := m.buttonAt(x, y)
+
+    if handle == m.buttonOrigin && step == m.spinStep {
         m.pressed = m.buttonOrigin
     }
 
@@ -177,24 +206,65 @@ func (m *Machine) releaseButton(x, y int) bool {
         return true
     }
 
-    origin := m.buttonOrigin
+    origin, step := m.buttonOrigin, m.spinStep
+    target, direction := m.buttonAt(x, y)
 
-    m.PressButton(-1, -1)
+    m.clearPress()
 
-    return origin == m.pushButtonAt(x, y)
+    return origin == target && step == direction
 }
 
-// pushButtonAt returns the enabled push button at a top-left client position
-// on the dialog or its active notebook page. Zero means no button was hit.
-func (m *Machine) pushButtonAt(x, y int) int {
-    if x < 0 || y < 0 {
-        return 0
+// Spin direction is also the signed increment sent to SPBM_SETCURRENTVALUE.
+const (
+    spinIdle       = 0
+    spinUp         = 1
+    spinDown       = -1
+    spinArrowWidth = 16 // Logical pixels inside the outer entry border.
+    spinRim        = 1  // Recessed PM entry edge, in logical pixels.
+)
+
+// spinDirection returns the half of the diagonal button at a lower-left
+// PM point. The unused template space above the visible entry is inert.
+func (p *Presentation) spinDirection(item dialogItem, x, y int) int {
+    height := p.spinHeight(item) - 2 * spinRim
+    row := item.Y + spinRim + height - 1 - y
+    column := x - (item.X + item.W - spinArrowWidth - spinRim)
+
+    if row < 0 || row >= height || column < 0 || column >= spinArrowWidth {
+        return spinIdle
     }
 
-    y = m.sizes[m.clientHWND][1] - 1 - y
+    if column * height + row * spinArrowWidth >= spinArrowWidth * height {
+        return spinDown
+    }
+
+    return spinUp
+}
+
+// buttonAt returns the enabled push button or spin half at a top-left
+// client position on the captured tool, dialog or active notebook page.
+func (m *Machine) buttonAt(x, y int) (int, int) {
+    if x < 0 || y < 0 {
+        return nullHandle, spinIdle
+    }
+
+    client := m.clientHWND
     items := m.dialogItems
 
-    for _, item := range m.dialogItems {
+    if m.buttonTool != nullHandle {
+        if !m.activeTool(m.buttonTool) {
+            return nullHandle, spinIdle
+        }
+
+        client = m.buttonTool
+        items = m.frameItems(client)
+
+        m.locateItems(client, items)
+    }
+
+    y = m.sizes[client][1] - 1 - y
+
+    for _, item := range items {
         if book := m.books[item.Handle]; book != nil {
             _, page := m.bookLayout(item, book)
             items = append(items[:len(items):len(items)], page...)
@@ -202,15 +272,23 @@ func (m *Machine) pushButtonAt(x, y int) int {
     }
 
     for _, item := range items {
-        if item.Class == wcButton && item.Style & buttonKindMask == bsPushButton &&
-            item.Style & wsVisible != 0 &&
-            !m.Disabled[item.Handle] && x >= item.X && y >= item.Y &&
-            x < item.X + item.W && y < item.Y + item.H {
-            return item.Handle
+        if item.Style & wsVisible == 0 || m.Disabled[item.Handle] ||
+            x < item.X || y < item.Y || x >= item.X + item.W || y >= item.Y + item.H {
+            continue
+        }
+
+        if item.Class == wcButton && item.Style & buttonKindMask == bsPushButton {
+            return item.Handle, spinIdle
+        }
+
+        if item.Class == wcSpinButton {
+            if step := m.spinDirection(item, x, y); step != spinIdle {
+                return item.Handle, step
+            }
         }
     }
 
-    return 0
+    return nullHandle, spinIdle
 }
 
 // queuedButtonUp reserves a host-only event outside the unsigned PM message
@@ -248,10 +326,16 @@ func (m *Machine) frontEvent() event {
 // clickClient maps the host position into the guest window and preserves
 // the application's hit testing in subclassed controls.
 func (m *Machine) clickClient(x, y int) error {
+    if m.buttonTool != nullHandle {
+        m.clearPress()
+
+        return nil
+    }
+
     if m.sliderDrag != 0 {
         item, ok := m.activeDialogItem(m.sliderDrag)
 
-        m.PressButton(-1, -1)
+        m.clearPress()
 
         if ok {
             _, err := m.moveSlider(item, x, y, false)
@@ -343,9 +427,13 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
         if item.Class == wcContainer && m.containers[item.Handle] != nil {
             view := m.containers[item.Handle]
 
-            if view.attributes & 0x40 != 0 {
-                return m.clickTree(item.Handle, view, x - item.X, item.Y + item.H - 1 - y)
+            row := item.Y + item.H - 1 - y
+
+            if view.attributes & cvTree != 0 {
+                return m.clickTree(item.Handle, view, x - item.X, row)
             }
+
+            return m.clickRecord(item, view, row)
         }
 
         if item.Class == wcSlider {
@@ -359,21 +447,20 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
         }
 
         if spin := m.spins[item.Handle]; spin != nil {
-            step := 1
+            step := m.spinDirection(item, x, y)
 
-            height := m.spinHeight(item)
-            row := item.Y + height - 1 - y
-
-            if row < 0 {
-                continue
+            if step == spinIdle {
+                return nil
             }
 
-            if x >= item.X + item.W - 17 {
-                if (x - item.X - item.W + 17) * height + row * 16 >= 16 * height {
-                    step = -1
+            if m.focus != item.Handle {
+                if m.spins[m.focus] != nil {
+                    m.notifySpin(m.focus, spbnKillFocus)
                 }
-            } else if row >= height / 2 {
-                step = -1
+
+                m.focus = item.Handle
+
+                m.post(event{owner, wmControl, item.ID | spbnSetFocus << wordBits, item.Handle})
             }
 
             notification := spbnUpArrow // SPBN_UPARROW
@@ -394,23 +481,10 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
         }
 
         if item.Class == wcButton {
+            m.focus = item.Handle
+
             if item.Style & buttonKindMask != bsPushButton {
-                if item.Style & buttonKindMask == bsAutoCheckbox {
-                    m.checks[item.Handle] ^= 1
-                }
-
-                if item.Style & buttonKindMask == bsAutoRadioButton {
-                    for _, radio := range items {
-                        if radio.Class == wcButton &&
-                            radio.Style & buttonKindMask == bsAutoRadioButton &&
-                            m.parents[radio.Handle] == owner {
-                            m.checks[radio.Handle] = 0
-                        }
-                    }
-
-                    m.checks[item.Handle] = 1
-                }
-
+                m.updateCheck(item, items)
                 m.post(event{owner, wmControl, item.ID | bnClicked << wordBits, item.Handle})
             } else if item.Style & bsHelp != 0 {
                 m.post(event{client, wmHelp, item.ID, cmdSrcPushButton})

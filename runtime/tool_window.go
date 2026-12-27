@@ -28,25 +28,46 @@ func (tool *ToolWindow) Image(dpi int) *image.RGBA {
     return screen
 }
 
-// toolFrame recognizes an auxiliary desktop frame created while its document
-// has capture. A fixed, independently positioned palette may also open after
-// release. Only use that fallback for an enabled owner outside a modal loop.
-func (m *Machine) toolFrame(hwnd int) bool {
+// paletteFrame identifies a fixed, independently positioned tool window
+// by its PM frame styles, even before its owner makes it visible.
+func (p *Presentation) paletteFrame(hwnd int) bool {
     const (
         palette  = fsNoMoveWithOwner | fsDlgBorder
         excluded = fsSysModal | fsSizeBorder | fsTaskList
     )
 
+    return p.values[pair{hwnd, qwlStyle}] & (palette | excluded) == palette
+}
+
+// paletteControl reports whether the nearest enclosing PM frame is a
+// palette. Labels may live inside a client static and set their own font.
+func (p *Presentation) paletteControl(hwnd int) bool {
+    for range maxWindowDepth {
+        hwnd = p.parents[hwnd]
+
+        if hwnd == nullHandle || hwnd == hwndDesktop {
+            return false
+        }
+
+        if p.systemClasses[hwnd] == wcFrame {
+            return p.paletteFrame(hwnd)
+        }
+    }
+
+    return false
+}
+
+// toolFrame recognizes an auxiliary desktop frame created while its document
+// has capture. A fixed, independently positioned palette may also open after
+// release. Only use that fallback for an enabled owner outside a modal loop.
+func (m *Machine) toolFrame(hwnd int) bool {
     if m.capture != 0 &&
         (m.capture == m.clientHWND || m.isDescendant(m.capture, m.clientHWND)) {
         return true
     }
 
-    style := m.values[pair{hwnd, qwlStyle}]
-
     return m.owners[hwnd] == m.frameHWND &&
-        !m.Disabled[m.frameHWND] && !m.Disabled[m.clientHWND] &&
-        style & (palette | excluded) == palette
+        !m.Disabled[m.frameHWND] && !m.Disabled[m.clientHWND] && m.paletteFrame(hwnd)
 }
 
 // activeTool rejects stale input from a hidden, destroyed or covered tool.
@@ -85,10 +106,29 @@ func (m *Machine) FloatingWindow() *ToolWindow {
     return &ToolWindow{Handle: h, Title: m.titles[h], Client: view}
 }
 
+// PressTool captures the pressed half or push button of a modeless tool.
+// TrackButton and ClickTool then use that frame's coordinates. A document
+// drag keeps priority until its capture ends.
+func (m *Machine) PressTool(handle, x, y int) bool {
+    if !m.activeTool(handle) || m.capture != nullHandle {
+        return false
+    }
+
+    before, step := m.pressed, m.spinStep
+    m.buttonTool = handle
+    m.trackingButton = true
+    m.sliderDrag = nullHandle
+    m.buttonOrigin, m.spinStep = m.buttonAt(x, y)
+    m.pressed = m.buttonOrigin
+
+    return before != m.pressed || step != m.spinStep
+}
+
 // ClickTool sends a pointer click in top-left client coordinates. The
 // document retains capture until its drag finishes.
 func (m *Machine) ClickTool(handle, x, y int) error {
-    if !m.activeTool(handle) || m.capture != 0 {
+    if !m.activeTool(handle) || m.capture != nullHandle ||
+        m.trackingButton && m.buttonTool != handle || !m.releaseButton(x, y) {
         return nil
     }
 

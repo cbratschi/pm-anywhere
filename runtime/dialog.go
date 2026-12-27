@@ -5,6 +5,11 @@ import (
     "strconv"
 )
 
+// pixelsPerDialogUnit uses the virtual PM desktop's 8 by 16 system cell.
+// PM divides its width by four and its height by eight. Both axes therefore
+// have the same scale, independent of host DPI and the current control font.
+const pixelsPerDialogUnit = 2
+
 // dialogItem is one child from a PM DLGTEMPLATE. X and Y use PM's
 // lower-left origin. Widths and heights are converted from dialog units.
 // A static icon retains its RT_POINTER image separately from text captions.
@@ -75,8 +80,10 @@ func (m *Machine) loadDialog(p params) int {
         n, class := r.u16(), r.u16()
         length, off := r.u16(), r.u16()
         style := r.u32()
-        x, y := int(int16(r.u16())) * 2, int(int16(r.u16())) * 2
-        w, h := r.u16() * 2, r.u16() * 2
+        x := int(int16(r.u16())) * pixelsPerDialogUnit
+        y := int(int16(r.u16())) * pixelsPerDialogUnit
+        w := r.u16() * pixelsPerDialogUnit
+        h := r.u16() * pixelsPerDialogUnit
         id := r.u16()
 
         r.u16()
@@ -129,6 +136,7 @@ func (m *Machine) loadDialog(p params) int {
 
         handle := m.next()
         m.parents[handle] = root
+        m.values[pair{handle, qwlStyle}] = style
         m.children[pair{root, id}] = handle
         m.titles[handle] = text
         m.sizes[handle] = pair{w, h}
@@ -194,12 +202,29 @@ func (m *Machine) loadDialog(p params) int {
     return root
 }
 
+// spinEntryID identifies the spin button's built-in WC_ENTRYFIELD.
+const spinEntryID = 1
+
+// notifySpin posts a WM_CONTROL notification to the immediate PM owner.
+// The child ID and SPBN code occupy the low and high words of mp1.
+func (m *Machine) notifySpin(hwnd, code int) {
+    owner := m.owners[hwnd]
+
+    if owner == nullHandle {
+        owner = m.parents[hwnd]
+    }
+
+    if owner != nullHandle {
+        m.post(event{owner, wmControl, m.windowID(hwnd) | code << wordBits, hwnd})
+    }
+}
+
 // spinHeight fits the text and two inset borders into the template height.
 // PM anchors the visible spin field at the bottom of its allocated rectangle.
 func (p *Presentation) spinHeight(item dialogItem) int {
-    font := p.face(item.Handle)
+    const inset = 2 * spinRim // Recessed border and one clear pel on each side.
 
-    return min(item.H, max(font.Size() + 4, font.Metrics().Height()))
+    return min(item.H, p.face(item.Handle).Metrics().Height() + 2 * inset)
 }
 
 // spinControl holds an array or signed numeric WC_SPINBUTTON. The guest owns the
@@ -225,7 +250,7 @@ func (m *Machine) spinMessage(hwnd int, s *spinControl, msg, a, b int) int {
         case spbmSetTextLimit: // SPBM_SETTEXTLIMIT
             s.limit = min(a & wordMask, 1024)
 
-            if entry := m.controls[m.children[pair{hwnd, 1}]]; entry != nil {
+            if entry := m.controls[m.children[pair{hwnd, spinEntryID}]]; entry != nil {
                 entry.limit = s.limit
             }
 

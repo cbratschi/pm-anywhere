@@ -247,11 +247,21 @@ func (m *Machine) winSetOwner(p params) int {
     return pmTrue
 }
 
-// winSetWindowText changes the guest title and updates the associated frame or button
-// label.
+// winSetWindowText changes a title and updates the associated frame or
+// button label. An owner can implement custom stepping by replacing the
+// focused spin button's entry text in response to an arrow notification.
 func (m *Machine) winSetWindowText(p params) int {
     p[0] = m.controlTarget(p[0])
+
+    previous := m.titles[p[0]]
+    spin := m.parents[p[0]]
+
     m.titles[p[0]] = m.text(p[1])
+
+    if previous != m.titles[p[0]] && m.spins[spin] != nil &&
+        (m.focus == spin || m.focus == p[0]) && m.children[pair{spin, spinEntryID}] == p[0] {
+        m.notifySpin(spin, spbnChange)
+    }
 
     if p[0] == m.children[pair{m.frameHWND, fidTitleBar}] && p[0] != nullHandle {
         m.titles[m.frameHWND] = m.titles[p[0]]
