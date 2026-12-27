@@ -2,6 +2,7 @@ package pm
 
 import (
     "bytes"
+    "slices"
     "testing"
 )
 
@@ -239,6 +240,11 @@ type fontDialogProbe struct {
 
 // choose tries an invalid point size before committing a bold italic font.
 func (p *fontDialogProbe) choose(err error) bool {
+    const (
+        invalidSizeAttempt = iota + 1 // Each visit advances the counter before dispatch.
+        validSizeAttempt
+    )
+
     m, t := p.m, p.t
 
     p.attempts++
@@ -248,27 +254,41 @@ func (p *fontDialogProbe) choose(err error) bool {
     }
 
     switch p.attempts {
-        case 1:
-            family := m.children[pair{m.clientHWND, 301}]
-            style := m.children[pair{m.clientHWND, 302}]
+        case invalidSizeAttempt:
+            picker := m.modal.font
+            family := m.controls[picker.child(didName)]
+            style := m.controls[picker.child(didStyle)]
+            index := slices.Index(family.items, "Go Mono")
 
-            m.controlMessage(m.controls[family], 0x164, 2, 1)
-            m.controlMessage(m.controls[style], 0x164, 3, 1)
+            if index == litNone {
+                t.Fatal("missing bundled fixed-pitch family", family.items)
+            }
 
-            m.titles[m.children[pair{m.clientHWND, 305}]] = "0"
+            m.controlMessage(family, lmSelectItem, index, pmTrue)
+            picker.preview()
 
-        case 2:
-            if !m.Disabled[m.children[pair{m.clientHWND, 1}]] {
+            boldItalic := slices.Index(style.items, "Bold Italic")
+
+            if boldItalic == litNone {
+                t.Fatal("missing actual bold italic variant", style.items)
+            }
+
+            m.controlMessage(style, lmSelectItem, boldItalic, pmTrue)
+
+            m.titles[picker.child(didSize)] = "0"
+
+        case validSizeAttempt:
+            if !m.Disabled[m.modal.font.child(didOK)] {
                 t.Fatal("invalid zero point size was accepted")
             }
 
-            m.titles[m.children[pair{m.clientHWND, 305}]] = "14"
+            m.titles[m.modal.font.child(didSize)] = "14"
 
         default:
             t.Fatal("font dialog did not close")
     }
 
-    m.post(event{m.clientHWND, command, 1})
+    m.post(event{m.clientHWND, command, didOK})
 
     return true
 }
@@ -278,39 +298,55 @@ func (p *fontDialogProbe) choose(err error) bool {
 func TestScreenFontDialog(t *testing.T) {
     const (
         block = rasterPage
-        name  = block + 104
+        name  = block + fontNameOffset
+        attrs = block + fontAttrsOffset
+
+        //the point size in FIXED, the em in logical pixels and the nominal size in decipoints
+        initialEm       = 12 // 9 points at 96 dpi.
+        selectedPoints  = 14
+        expectedEm      = 19
+        expectedNominal = 140
     )
 
     m := newAPIMachine(t)
     original := m.Presentation
 
-    m.words(block, 168, m.clientHWND)
-    m.words(block + 28, name, 9 << 16, 0x81)
-    m.words(block + 96, 56)
-    m.putText(name, "WarpSans", 32)
-    m.words(block + 164, 32)
+    m.words(block, fontDialogBytes, m.clientHWND)
+    m.words(block + fontFamilyOffset, name, normalPoints << wordBits, fntsCenter | fntsInitFromFAttrs)
+    m.words(attrs, fontAttrsBytes)
+    m.putText(name, "WarpSans", fontNameBytes)
+    m.words(block + fontCapacityOffset, fontNameBytes)
 
     probe := fontDialogProbe{t: t, m: m, original: original}
     m.yieldUI = probe.choose
 
-    handle := callOrdinal(t, m, "PMCTLS.2", 1, m.clientHWND, block)
-    font := m.fontAttributes(block + 96, 12)
+    handle := callOrdinal(t, m, "PMCTLS.2", hwndDesktop, m.clientHWND, block)
+    font := m.fontAttributes(attrs, initialEm)
 
-    if handle == 0 || m.Presentation != original || m.word(block + 72) != 1 ||
-        m.word(block + 32) != 14 << 16 || font.Name != "Courier" || !font.Bold ||
-        !font.Italic || font.Size() != 19 || m.word(block + 152) & 65535 != 140 {
+    if handle == nullHandle || m.Presentation != original || m.word(block + fontResultOffset) != didOK ||
+        m.word(block + fontPointsOffset) != selectedPoints << wordBits ||
+        font.Name != "Go Mono" || !font.Bold || !font.Italic || font.Size() != expectedEm ||
+        m.word(block + fontNominalOffset) & wordMask != expectedNominal {
         t.Fatal("incorrect FONTDLG output", handle, font)
     }
 
-    before := m.read(block + 96, 56)
+    metrics := font.Metrics()
+
+    if !metrics.Fixed || !metrics.Italic || !metrics.Bold || metrics.Source != "Go Mono Bold Italic" {
+        t.Fatal("FONTDLG returned a substitute", metrics.Source)
+    }
+
+    before := m.read(attrs, fontAttrsBytes)
     m.yieldUI = func(error) bool {
         m.post(event{m.clientHWND, closeMsg})
 
         return true
     }
 
-    if callOrdinal(t, m, "PMCTLS.2", 1, m.clientHWND, block) == 0 ||
-        m.word(block + 72) != 2 || !bytes.Equal(m.read(block + 96, 56), before) {
+    handle = callOrdinal(t, m, "PMCTLS.2", hwndDesktop, m.clientHWND, block)
+
+    if handle == nullHandle || m.word(block + fontResultOffset) != didCancel ||
+        !bytes.Equal(m.read(attrs, fontAttrsBytes), before) {
         t.Fatal("cancel changed the selected font")
     }
 }

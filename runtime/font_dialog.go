@@ -8,128 +8,302 @@ import (
     "pmanywhere/internal/pmfont"
 )
 
-// fontPicker holds the caller's FONTDLG address while the standard screen
-// font dialog is open. The guest may alias pszFamilyname with FATTRS.szFacename.
+// FONTDLG and its embedded FATTRS use packed 32-bit OS/2 layouts. The size,
+// byte offsets and field capacities are independent of host pointer width.
+const (
+    fontDialogBytes    = 168
+    fontTitleOffset    = 12
+    fontPreviewOffset  = 16
+    fontProcOffset     = 24
+    fontFamilyOffset   = 28
+    fontPointsOffset   = 32
+    fontFlagsOffset    = 36
+    fontStateOffset    = 40
+    fontStyleOffset    = 52
+    fontResultOffset   = 72
+    fontMetricsOffset  = 80
+    fontAttrsOffset    = 96
+    fontAttrsBytes     = 56
+    fontNameOffset     = fontAttrsOffset + 2 * dwordBytes // Packed length and style, then lMatch.
+    fontNameBytes      = 32
+    fontCodePageOffset = fontNameOffset + fontNameBytes // Registry and code page follow szFacename.
+    fontNominalOffset  = fontAttrsOffset + fontAttrsBytes
+    fontWidthOffset    = fontNominalOffset + dwordBytes
+    fontCapacityOffset = 164
+)
+
+// Screen font selection flags, dialog result codes and standard control IDs
+// are defined by the OS/2 common dialog API.
+const (
+    fntsCenter              = 0x01
+    fntsCustom              = 0x02
+    fntsModeless            = 0x40
+    fntsInitFromFAttrs      = 0x80
+    fntsFixedWidthOnly      = 0x400
+    fntsProportionalOnly    = 0x800
+    fntfScreenFontSelected  = 4
+    fntfPrinterFontSelected = 8
+    fntsSuccessful          = 0
+    fntsErrInvalidDialog    = 3
+    fntsErrInvalidParm      = 5
+    didName                 = 301
+    didStyle                = 302
+    didSize                 = 305
+    didSample               = 306
+    didUnderscore           = 308
+    didStrikeout            = 309
+    didNamePrefix           = 313
+    didStylePrefix          = 314
+    didSizePrefix           = 315
+)
+
+// The virtual screen uses 96 logical pixels per inch. The input range
+// limits the em to two inches, independent of the current host scale.
+const (
+    pointsPerInch = 72
+    maximumPoints = 2 * pointsPerInch
+    normalPoints  = 9 // PM's default screen size.
+    invalidPoints = 0
+)
+
+// fontPicker holds the caller's FONTDLG while the standard screen font
+// dialog is open. Only its selected outline is loaded into the presentation.
 type fontPicker struct {
     *Machine
-    address int
+    address  int
+    families map[string][]pmfont.PickerFace
+    current  string             // Family whose styles are currently displayed.
+    selected *pmfont.PickerFace // Cached to avoid reopening a file on size changes.
 }
 
 // fontDialog runs the standard modal screen picker on the shared PM controls.
 // A canceled dialog returns a handle but leaves the input font unchanged.
 func (m *Machine) fontDialog(address int) int {
-    if address == 0 || m.word(address) < 168 {
-        return 0
+    const minCapacity = 2 // One CP850 character and the terminator.
+
+    if address == nullPointer || m.word(address) < fontDialogBytes {
+        return nullHandle
     }
 
-    flags := m.word(address + 36)
-    capacity := m.word(address + 164) & wordMask
+    flags := m.word(address + fontFlagsOffset)
+    capacity := m.word(address + fontCapacityOffset) & wordMask
+    widthFlags := fntsFixedWidthOnly | fntsProportionalOnly
 
-    if m.word(address + 28) == 0 || capacity < 2 || flags & 0xc00 == 0xc00 {
-        m.words(address + 72, 0, 5)
+    if m.word(address + fontFamilyOffset) == nullPointer || capacity < minCapacity ||
+        flags & widthFlags == widthFlags {
+        m.words(address + fontResultOffset, nullHandle, fntsErrInvalidParm)
 
-        return 0
+        return nullHandle
     }
 
-    if m.yieldUI == nil || flags & 0x42 != 0 || m.word(address + 24) != 0 {
-        m.words(address + 72, 0, 3)
+    if m.yieldUI == nil || flags & (fntsModeless | fntsCustom) != 0 ||
+        m.word(address + fontProcOffset) != nullPointer {
+        m.words(address + fontResultOffset, nullHandle, fntsErrInvalidDialog)
 
-        return 0
+        return nullHandle
     }
-
-    m.pushFrame()
 
     picker := fontPicker{Machine: m, address: address}
-    m.modal = &modalDialog{result: 2, system: picker.message}
 
     picker.create(flags)
 
     handle := m.clientHWND
     result := m.processDialog(handle, m.modal)
 
-    m.words(address + 72, result, 0)
+    m.words(address + fontResultOffset, result, fntsSuccessful)
 
     return handle
 }
 
-// create selects the initial screen family, size and emphasis and lays out
-// the standard DID_NAME, DID_STYLE, DID_SIZE and sample controls.
+// create reads the requested family and style before installing the modal
+// frame. The family buffer and FATTRS.szFacename can share the same address.
 func (p *fontPicker) create(flags int) {
-    title := p.text(p.word(p.address + 12))
-    sample := p.text(p.word(p.address + 16))
+    const (
+        width        = 454 // Logical PM pixels, wide enough for names and face variants.
+        height       = 236
+        margin       = 12
+        familyWidth  = 198
+        styleWidth   = 138
+        sizeWidth    = width - 4 * margin - familyWidth - styleWidth
+        styleX       = 2 * margin + familyWidth
+        sizeX        = styleX + styleWidth + margin
+        labelHeight  = 18
+        labelY       = height - margin - labelHeight
+        optionsY     = 148
+        optionHeight = 22
+        sampleY      = 48
+        sampleHeight = optionsY - sampleY - margin
+        buttonWidth  = 88
+        buttonHeight = 26
+        buttonY      = 10
+        cancelX      = (width + margin) / 2
+        okX          = width - cancelX - buttonWidth
+    )
+
+    title := p.text(p.word(p.address + fontTitleOffset))
+    sample := p.text(p.word(p.address + fontPreviewOffset))
 
     if title == "" {
-        title = "Font"
+        title = p.dialogLabel("Font", "Schriftart")
     }
 
     if sample == "" {
         sample = "AaBbCc 123"
     }
 
-    for _, h := range []int{p.frameHWND, p.clientHWND} {
-        p.titles[h] = title
-        p.sizes[h] = pair{416, 204}
-    }
+    family := p.word(p.address + fontFamilyOffset)
+    capacity := p.word(p.address + fontCapacityOffset) & wordMask
+    name := p.textLimit(family, min(fontNameBytes, capacity))
+    style := p.word(p.address + fontStyleOffset)
+    points := p.word(p.address + fontPointsOffset) >> wordBits
 
-    p.parents[p.frameHWND] = 1
-    p.parents[p.clientHWND] = p.frameHWND
-
-    name := p.textLimit(p.word(p.address + 28), min(32, p.word(p.address + 164) & wordMask))
-    style := p.word(p.address + 52)
-    points := p.word(p.address + 32) >> 16
-
-    if flags & 0x80 != 0 {
-        font := p.fontAttributes(p.address + 96, 12)
+    if flags & fntsInitFromFAttrs != 0 {
+        font := p.fontAttributes(p.address + fontAttrsOffset, pmfont.Default.Size())
         name = font.Name
-        style = p.word(p.address + 96) >> 16
+        style = p.word(p.address + fontAttrsOffset) >> wordBits
 
-        if points == 0 {
-            points = (font.Size() * 72 + 48) / 96
+        if points == invalidPoints {
+            points = (font.Size() * pointsPerInch + logicalDPI / 2) / logicalDPI
         }
     }
 
-    if points < 1 || points > 144 {
-        points = 9
+    if points <= invalidPoints || points > maximumPoints {
+        points = normalPoints
     }
 
-    families := fontFamilies(name, flags)
-    styles := []string{"Regular", "Italic", "Bold", "Bold Italic"}
+    families, initial := p.fontFamilies(name, flags)
     sizes := strings.Fields("6 7 8 9 10 11 12 14 16 18 20 22 24 28 32 36 48 72")
-    selected := style & fattrSelItalic | (style & fattrSelBold) >> 4
 
-    p.addSystemControl(313, 5, 0, "Name", 12, 174, 178, 18)
-    p.addSystemControl(314, 5, 0, "Style", 204, 174, 116, 18)
-    p.addSystemControl(315, 5, 0, "Size", 334, 174, 70, 18)
-    p.combo(301, 12, 178, families[0], families)
-    p.combo(302, 204, 116, styles[selected], styles)
-    p.combo(305, 334, 70, strconv.Itoa(points), sizes)
+    p.startSystemDialog(title, width, height, didCancel, p.message)
 
-    underline := p.addSystemControl(308, 3, 2, "Underscore", 12, 116, 152, 22)
-    strike := p.addSystemControl(309, 3, 2, "Strikeout", 204, 116, 152, 22)
-    p.checks[underline] = style >> 1 & 1
-    p.checks[strike] = style >> 4 & 1
+    p.modal.font = p
 
-    p.addSystemControl(306, 5, 0, sample, 12, 48, 392, 58)
-    p.addSystemControl(1, 3, 0x400, "~OK", 114, 10, 88, 26)
-    p.addSystemControl(2, 3, 0, "~Cancel", 214, 10, 88, 26)
+    styleLabel := p.dialogLabel("Style", "Schriftschnitt")
+    sizeLabel := p.dialogLabel("Size", "Grösse")
+    underscore := p.dialogLabel("Underscore", "Unterstrichen")
+    strikeout := p.dialogLabel("Strikeout", "Durchgestrichen")
+    cancel := p.dialogLabel("~Cancel", "~Abbrechen")
+
+    p.addSystemControl(didNamePrefix, wcStatic, ssText, "Name", margin, labelY, familyWidth, labelHeight)
+    p.addSystemControl(didStylePrefix, wcStatic, ssText, styleLabel, styleX, labelY, styleWidth, labelHeight)
+    p.addSystemControl(didSizePrefix, wcStatic, ssText, sizeLabel, sizeX, labelY, sizeWidth, labelHeight)
+    p.combo(didName, margin, familyWidth, initial, families)
+    p.combo(didStyle, styleX, styleWidth, "", nil)
+    p.combo(didSize, sizeX, sizeWidth, strconv.Itoa(points), sizes)
+    p.selectFamily(initial, style)
+
+    underline := p.addSystemControl(
+        didUnderscore,
+        wcButton,
+        bsAutoCheckbox,
+        underscore,
+        margin,
+        optionsY,
+        familyWidth,
+        optionHeight,
+    )
+    strike := p.addSystemControl(
+        didStrikeout,
+        wcButton,
+        bsAutoCheckbox,
+        strikeout,
+        styleX,
+        optionsY,
+        styleWidth,
+        optionHeight,
+    )
+
+    if style & fattrSelUnderscore != 0 {
+        p.checks[underline] = pmTrue
+    }
+
+    if style & fattrSelStrikeout != 0 {
+        p.checks[strike] = pmTrue
+    }
+
+    p.addSystemControl(didSample, wcStatic, ssText, sample, margin, sampleY, width - 2 * margin, sampleHeight)
+    p.addSystemControl(didOK, wcButton, bsDefault, "~OK", okX, buttonY, buttonWidth, buttonHeight)
+    p.addSystemControl(didCancel, wcButton, bsPushButton, cancel, cancelX, buttonY, buttonWidth, buttonHeight)
     p.preview()
 }
 
-// fontFamilies keeps an existing logical face first and applies the fixed
-// or proportional width filter to both that face and the screen catalog.
-func fontFamilies(name string, flags int) []string {
-    var choices []string
+// fontFamilies filters the physical catalog by the requested pitch. Logical
+// PM names select their resolved family without changing the guest's general
+// font enumeration or making the local system catalog available to it.
+func (p *fontPicker) fontFamilies(name string, flags int) ([]string, string) {
+    var names []string
+    var initial string
 
-    for _, f := range append([]pmfont.Face{logicalFace(name, 12)}, screenFonts()...) {
-        if f.Name == "" || flags & 0x400 != 0 && !f.Mono ||
-            flags & 0x800 != 0 && f.Mono || slices.Contains(choices, f.Name) {
+    p.families = make(map[string][]pmfont.PickerFace)
+
+    for _, item := range pmfont.PickerFaces() {
+        if flags & fntsFixedWidthOnly != 0 && !item.Fixed ||
+            flags & fntsProportionalOnly != 0 && item.Fixed {
             continue
         }
 
-        choices = append(choices, f.Name)
+        if len(p.families[item.Family]) == 0 {
+            names = append(names, item.Family)
+        }
+
+        p.families[item.Family] = append(p.families[item.Family], item)
+
+        if strings.EqualFold(item.Family, name) {
+            initial = item.Family
+        }
     }
 
-    return choices
+    if initial == "" {
+        face := logicalFace(name, pmfont.Default.Size())
+        source := face.Metrics().Source
+
+        for _, family := range names {
+            if source == family || strings.HasPrefix(source, family + " ") && len(family) > len(initial) {
+                initial = family
+            }
+        }
+    }
+
+    if initial == "" && len(names) != 0 {
+        initial = names[0]
+    }
+
+    return names, initial
+}
+
+// selectFamily replaces the style list with the actual subfamilies in the
+// selected font file. Prefer a regular cut over a light or condensed variant.
+func (p *fontPicker) selectFamily(name string, flags int) {
+    control := p.controls[p.child(didStyle)]
+    entries := p.families[name]
+    bold := flags & fattrSelBold != 0
+    italic := flags & fattrSelItalic != 0
+
+    p.current = name
+    control.items = nil
+    control.handles = make([]int, len(entries))
+    control.selection = litNone
+
+    if len(entries) == 0 {
+        p.titles[control.Handle] = ""
+
+        return
+    }
+
+    for index, item := range entries {
+        control.items = append(control.items, item.Style)
+
+        if item.Bold == bold && item.Italic == italic &&
+            (control.selection == litNone || item.Style == "Regular") {
+            control.selection = index
+        }
+    }
+
+    if control.selection == litNone {
+        control.selection = max(0, slices.Index(control.items, "Regular"))
+    }
+
+    p.titles[control.Handle] = control.items[control.selection]
 }
 
 // addSystemControl installs a child using the same coordinates and PM
@@ -139,6 +313,10 @@ func (p *Presentation) addSystemControl(
     label string,
     x, y, w, h int,
 ) int {
+    if class != wcStatic {
+        style |= wsTabStop
+    }
+
     handle := p.next()
     item := dialogItem{
         ID:     id,
@@ -152,6 +330,7 @@ func (p *Presentation) addSystemControl(
     }
 
     p.parents[handle] = p.clientHWND
+    p.values[pair{handle, qwlStyle}] = item.Style
     p.children[pair{p.clientHWND, id}] = handle
     p.origins[handle] = pair{x, y}
     p.sizes[handle] = pair{w, h}
@@ -163,13 +342,20 @@ func (p *Presentation) addSystemControl(
 
 // combo adds a selection list. Only the point size accepts typed numbers.
 func (p *fontPicker) combo(id, x, width int, text string, choices []string) {
-    style, limit := 0, 0
+    const (
+        y            = 182 // Logical baseline of the combo boxes above the option row.
+        height       = 22
+        pointDigits  = 3 // Maximum accepted point size is 144.
+        defaultLimit = 0 // Use the standard PM text capacity.
+    )
 
-    if id == 305 {
-        style, limit = 1, 3
+    style, limit := cbsDropdownList, defaultLimit
+
+    if id == didSize {
+        style, limit = cbsDropdown, pointDigits
     }
 
-    handle := p.addSystemControl(id, 2, style, text, x, 150, width, 22)
+    handle := p.addSystemControl(id, wcComboBox, style, text, x, y, width, height)
     p.controls[handle] = &standardControl{
         dialogItem: p.dialogItems[len(p.dialogItems) - 1],
         owner:      p.clientHWND,
@@ -185,28 +371,127 @@ func (p *fontPicker) child(id int) int {
     return p.children[pair{p.clientHWND, id}]
 }
 
-// preview updates the sample and returns the point size and selection flags.
-// Invalid input disables the default button until the user corrects it.
+// preview measures the same physical outline that DID_OK returns to the
+// caller. Reuse the loaded file when changing size or decoration only.
 func (p *fontPicker) preview() (int, int) {
-    points, err := strconv.Atoi(p.titles[p.child(305)])
+    const noStyle = 0 // No selectable FATTRS style for an invalid sample.
 
-    if err != nil || points < 1 || points > 144 {
-        p.Disabled[p.child(1)] = true
+    name := p.titles[p.child(didName)]
+    sample := pair{p.child(didSample), defaultSetID}
+    face := p.fonts[sample]
 
-        return 0, 0
+    if name != p.current {
+        p.selectFamily(name, p.styleFlags(face))
     }
 
-    p.Disabled[p.child(1)] = false
+    points, err := strconv.Atoi(p.titles[p.child(didSize)])
+    index := p.controls[p.child(didStyle)].selection
+    variants := p.families[name]
 
-    index := p.controls[p.child(302)].selection
-    style := index & 1 | (index & 2) << 4 | p.checks[p.child(308)] << 1 | p.checks[p.child(309)] << 4
-    face := logicalFace(p.titles[p.child(301)], (points * 96 + 36) / 72)
-    face.Bold = style & fattrSelBold != 0
-    face.Italic = style & fattrSelItalic != 0
-    face.Underscore = style & fattrSelUnderscore != 0
-    p.fonts[pair{p.child(306), 0}] = face
+    p.Disabled[p.child(didOK)] = true
 
-    return points, style
+    if err != nil || points <= invalidPoints || points > maximumPoints ||
+        index < 0 || index >= len(variants) {
+        return invalidPoints, noStyle
+    }
+
+    selected := &variants[index]
+    em := (points * logicalDPI + pointsPerInch / 2) / pointsPerInch
+
+    if selected != p.selected {
+        var ok bool
+
+        face, ok = selected.Face(em)
+
+        if !ok {
+            return invalidPoints, noStyle
+        }
+
+        p.selected = selected
+    }
+
+    face.Em = em
+    face.Underscore = p.checks[p.child(didUnderscore)] != pmFalse
+    p.fonts[sample] = face
+    p.Disabled[p.child(didOK)] = false
+
+    return points, p.styleFlags(face)
+}
+
+// styleFlags combines the physical cut and the two independent PM decorations.
+func (p *fontPicker) styleFlags(face pmfont.Face) int {
+    var style int
+
+    if face.Bold {
+        style |= fattrSelBold
+    }
+
+    if face.Italic {
+        style |= fattrSelItalic
+    }
+
+    if face.Underscore {
+        style |= fattrSelUnderscore
+    }
+
+    if p.checks[p.child(didStrikeout)] != pmFalse {
+        style |= fattrSelStrikeout
+    }
+
+    return style
+}
+
+// drawFontSample centers the physical face inside a recessed white field.
+// Decorations follow the displayed baseline. Oversized text stays within
+// the preview while the returned FATTRS retains the requested point size.
+func (p *Presentation) drawFontSample(
+    v *ClientView,
+    item dialogItem,
+    text string,
+    face pmfont.Face,
+    x, y int,
+) {
+    const (
+        padding     = 5 // Keep glyphs clear of the recess, in logical pixels.
+        paper       = 0xffffff
+        ink         = 0x000000
+        minSampleEm = 6 // Smallest logical character box in the PM renderer.
+    )
+
+    v.fillControl(x, y, item.W, item.H, paper)
+    v.controlEdge(x, y, item.W, item.H, scrollShadow, scrollHighlight)
+
+    width, height := item.W - 2 * padding, item.H - 2 * padding
+    metrics := face.Metrics()
+
+    if metrics.Height() > height {
+        face.Em = max(minSampleEm, face.Size() * height / metrics.Height())
+        metrics = face.Metrics()
+    }
+
+    length := min(width, metrics.Width(text))
+    left := x + (item.W - length) / 2
+    top := y + (item.H - metrics.Height()) / 2
+    baseline := top + metrics.Ascent
+    thickness := metrics.UnderlineSize()
+
+    v.Runs = append(v.Runs, TextRun{
+        Window:    item.Handle,
+        X:         left,
+        Y:         top,
+        Text:      text,
+        Color:     clrBlack,
+        Font:      face,
+        clipWidth: width,
+    })
+
+    if face.Underscore {
+        v.fillControl(left, baseline + metrics.Underline(), length, thickness, ink)
+    }
+
+    if p.checks[p.children[pair{p.clientHWND, didStrikeout}]] != pmFalse {
+        v.fillControl(left, baseline - metrics.XHeight / 2, length, thickness, ink)
+    }
 }
 
 // message handles field changes and dismissal without calling a guest
@@ -221,19 +506,19 @@ func (p *fontPicker) message(msg event) {
 
         case command:
             switch msg[2] & wordMask {
-                case 1:
+                case didOK:
                     points, style := p.preview()
 
-                    if points == 0 {
+                    if points == invalidPoints {
                         return
                     }
 
                     p.commit(points, style)
 
-                    p.modal.result = 1
+                    p.modal.result = didOK
                     p.modal.done = true
 
-                case 2:
+                case didCancel:
                     p.modal.done = true
             }
     }
@@ -242,22 +527,44 @@ func (p *fontPicker) message(msg event) {
 // commit writes the packed FONTDLG output, including a reusable FATTRS
 // match number. The caller owns the family buffer and its byte limit.
 func (p *fontPicker) commit(points, style int) {
+    const (
+        normalWeight   = 5   // FWEIGHT_NORMAL
+        boldWeight     = 7   // FWEIGHT_BOLD
+        normalWidth    = 5   // FWIDTH_NORMAL
+        fontCodePage   = 850 // OS/2 multilingual screen code page.
+        fontTypeAndUse = 0   // FATTRS.fsType and fsFontUse have no extra flags.
+        decipoints     = 10  // FONTDLG.sNominalPointSize uses tenths of a point.
+    )
+
     b := p.address
-    face := p.fonts[pair{p.child(306), 0}]
+    face := p.fonts[pair{p.child(didSample), defaultSetID}]
     metrics := face.Metrics()
-    weight := 5
+    weight := normalWeight
 
     if face.Bold {
-        weight = 7
+        weight = boldWeight
     }
 
-    p.words(b + 32, points << 16)
-    p.words(b + 40, p.word(b + 40) &^ 8 | 4)
-    p.words(b + 52, style)
-    p.words(b + 80, face.Size(), metrics.XHeight, max(0, metrics.Height() - face.Size()))
-    p.words(b + 96, 56 | style << 16, p.matchedFonts.match(face))
-    p.putText(b + 104, face.Name, 32)
-    p.words(b + 136, 850 << 16, metrics.Height(), metrics.Average, 0)
-    p.words(b + 152, points * 10 | weight << 16, p.word(b + 156) & 0xffff0000 | 5)
-    p.putText(p.word(b + 28), face.Name, p.word(b + 164) & wordMask)
+    p.words(b + fontPointsOffset, points << wordBits)
+    p.words(
+        b + fontStateOffset,
+        p.word(b + fontStateOffset) &^ fntfPrinterFontSelected | fntfScreenFontSelected,
+    )
+    p.words(b + fontStyleOffset, style)
+    p.words(b + fontMetricsOffset, face.Size(), metrics.XHeight, max(0, metrics.Height() - face.Size()))
+    p.words(b + fontAttrsOffset, fontAttrsBytes | style << wordBits, p.matchedFonts.match(face))
+    p.putText(b + fontNameOffset, face.Name, fontNameBytes)
+    p.words(
+        b + fontCodePageOffset,
+        fontCodePage << wordBits,
+        metrics.Height(),
+        metrics.Average,
+        fontTypeAndUse,
+    )
+    p.words(
+        b + fontNominalOffset,
+        points * decipoints | weight << wordBits,
+        p.word(b + fontWidthOffset) &^ wordMask | normalWidth,
+    )
+    p.putText(p.word(b + fontFamilyOffset), face.Name, p.word(b + fontCapacityOffset) & wordMask)
 }

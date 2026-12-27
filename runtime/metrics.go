@@ -9,6 +9,9 @@ import (
     "pmanywhere/internal/pmfont"
 )
 
+// verticalScrollWidth is SV_CXVSCROLL in logical pixels, shared with system dialogs.
+const verticalScrollWidth = 14
+
 // systemValue reports virtual PM dimensions in logical, unscaled coordinates.
 // No host desktop handles or per-monitor information enter the guest.
 func systemValue(index int) int {
@@ -23,7 +26,7 @@ func systemValue(index int) int {
             return 800
 
         case svCxVScroll: // SV_CXVSCROLL
-            return 14
+            return verticalScrollWidth
 
         case svCyVScrollArrow: // SV_CYVSCROLLARROW
             return 17
@@ -378,13 +381,27 @@ func logicalFace(name string, em int) pmfont.Face {
     }
 }
 
-// setWindowFont parses PM's point-size.face presentation parameter.
+// setWindowFont parses PM's point-size.face presentation parameter. The
+// PMView Selection Info palette uses a 15-pel cell for the 8-point Helv
+// screen strike. Ordinary dialog and container metrics use the point size.
 func (p *Presentation) setWindowFont(hwnd int, value string) {
     points, name, ok := strings.Cut(value, ".")
     n, err := strconv.Atoi(points)
 
-    if ok && err == nil && n > 0 && n <= 144 && name != "" {
-        p.fonts[pair{hwnd, 0}] = logicalFace(name, (n * 96 + 36) / 72)
+    if ok && err == nil && n > 0 && n <= maximumPoints && name != "" {
+        const (
+            helvScreenPoints = 8
+            helvScreenEm     = 13 // Em plus the two-pel line gap gives the Helv cell.
+        )
+
+        face := logicalFace(name, (n * logicalDPI + pointsPerInch / 2) / pointsPerInch)
+
+        if n == helvScreenPoints && strings.EqualFold(name, "Helv") && p.paletteControl(hwnd) {
+            face.Em = helvScreenEm
+            face.BoxWidth = helvScreenEm
+        }
+
+        p.fonts[pair{hwnd, defaultSetID}] = face
     }
 }
 
@@ -418,7 +435,8 @@ func (m *Machine) queryWindowFont(p params) int {
     return m.putText(p[5], value, p[4]) + 1
 }
 
-// screenFonts returns the screen families shared by GpiQueryFonts and WinFontDlg.
+// screenFonts returns the stable PM aliases exposed through GpiQueryFonts.
+// The standard chooser alone can browse additional local system families.
 func screenFonts() []pmfont.Face {
     return []pmfont.Face{
         pmfont.Default,
