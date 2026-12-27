@@ -99,6 +99,7 @@ func prepareTaskbar() {
     main := owner == 0 && call("wm", "attributes", ".", "-toolwindow") == "0"
 
     setTaskbarRole(hwnd, main)
+    updateMonitorArea(hwnd)
 }
 
 // setTaskbarRole keeps only application frames eligible for a taskbar button.

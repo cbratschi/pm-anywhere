@@ -16,6 +16,16 @@ set densityTimer ""
 
 proc px {value} {return [expr {round($value*$::scale)}]}
 
+# Minimum frame dimensions are in logical PM pixels. Reserve both edges
+# and the toolbar's trailing margin. Cap wide bars as in the web adapter.
+proc documentMinimum {{extent 0} {browser 0}} {
+    set toolbarInsets 14
+    set toolbarLimit 900
+    set width [expr {max(285,min($extent+$toolbarInsets,$toolbarLimit))}]
+    set height [expr {$browser ? 190 : 165}]
+    wm minsize . [px $width] [px $height]
+}
+
 proc setDensity {dpi} {
     set ::scale [expr {$dpi/96.0}]
     if {[winfo exists .paper.view]} {
@@ -23,7 +33,7 @@ proc setDensity {dpi} {
 
         if {!$::fixed && !$::screen} {
             .paper.view configure -width [px 640] -height [px 420]
-            wm minsize . [px 285] [px 165]
+            documentMinimum
         }
     }
 }
@@ -107,7 +117,7 @@ proc buildWindow {} {
     set ::zoomed 0
     wm resizable . 1 1
     wm geometry . ""
-    unset -nocomplain ::workerGeometry ::home ::ownerBounds ::ownerOrigin ::restoreDialog ::minimizedBounds
+    unset -nocomplain ::workerGeometry ::home ::ownerBounds ::ownerOrigin ::restoreDialog ::minimizedBounds ::resumeBounds
     set ::ownerLevel 0
     set ::dialogID 0
     set ::fieldRects {}
@@ -128,7 +138,7 @@ proc buildWindow {} {
             if {$name in [font names]} {font delete $name}
         }
     }
-    wm minsize . [px 285] [px 165]
+    documentMinimum
     wm protocol . WM_DELETE_WINDOW {post close}
     . configure -background $face -padx 0 -pady 0
     font create warpFont -family Arial -size -13 -weight bold
@@ -222,8 +232,8 @@ proc buildWindow {} {
 proc beginRestyle {} {
     set ::restyleFocus [focus]
     set ::restylePosition {}
-    if {[winfo ismapped .] && [wm state .] eq "normal" && !$::zoomed && !$::screen} {
-        regexp {[+-][0-9]+[+-][0-9]+$} [wm geometry .] ::restylePosition
+    if {[winfo ismapped .] && [wm state .] eq "normal" && ![frameMaximized] && !$::screen} {
+        set ::restylePosition +[winfo x .]+[winfo y .]
     }
 }
 
@@ -244,17 +254,21 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel} {
     unset -nocomplain ::drag ::menuDefault
     set ::windowLabel $windowLabel
     set ::refocus [expr {[winfo ismapped .] && ![info exists ::restyleFocus]}]
-    if {$::native && $theme ne "native" && [wm state .] eq "zoomed"} {
-        wm state . normal
-        update idletasks
+    set native [expr {$theme eq "native"}]
+
+    # A native menu changes the client height. Save normal geometry before
+    # replacing the wrapper, even when the document is currently maximized.
+    if {$::native != $native && !$::fixed && !$::screen && [winfo ismapped .] &&
+        ![info exists ::resumeBounds] && ![info exists ::minimizedBounds]} {
+        set ::resumeBounds [saveDocumentBounds]
     }
+
     set ::theme $theme
     set ::face [expr {$theme eq "ecs" ? "#d7d7d7" : "#cccccc"}]
     set ::blue [dict get {warp3 #400080 warp4 #210890 ecs #353692 candybarz #583995 native #195380} $theme]
     foreach region {. .caption .bar .fileStatus .pmPopup} {
         if {[winfo exists $region]} {$region configure -background $::face}
     }
-    set native [expr {$theme eq "native"}]
     set ::native $native
     set ::language $lang
     . configure -menu {}
@@ -279,10 +293,9 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel} {
     .system add command -label $close -accelerator Alt+F4 -command {post close}
 
     pack forget .caption .bar .tools .paper
-    if {$::zoomed && $native} { restoreWindow }
     set borderless [expr {!$native || $::screen}]
 
-    if {[wm overrideredirect .] != $borderless} {
+    if {[wm state .] ne "iconic" && [wm overrideredirect .] != $borderless} {
         wm overrideredirect . $borderless
     }
     if {$native} {
@@ -334,16 +347,23 @@ proc finishControls {} {
     }
 
     unset -nocomplain ::restoreDialog
+
     if {$::screen} {
         pack forget .caption .bar .tools
         if {[winfo exists .fileStatus]} {pack forget .fileStatus}
         . configure -menu {} -borderwidth 0
         .paper configure -borderwidth 0
-        wm geometry . [winfo screenwidth .]x[winfo screenheight .]+0+0
+        fillMonitor
+        # Complete the move before a taskbar style update can reset the origin.
+        update idletasks
         bind . <KeyPress> {clientKey %K %A %s}
         bind . <Escape> {post key 0 15 0}
     } else {
         .paper configure -borderwidth 1
+
+        if {[info exists ::resumeBounds]} {
+            restoreDocumentBounds
+        }
     }
 }
 
@@ -410,23 +430,22 @@ proc frameMode {fixed screen dialogID} {
     unset -nocomplain ::drag
     if {$locked} {
         if {[winfo ismapped .]} {
-            set ::home [list [wm geometry .] [wm minsize .] [.paper.view cget -width] [.paper.view cget -height] $::zoomed [wm state .]]
+            set ::home [list [saveDocumentBounds] [wm minsize .] \
+                [.paper.view cget -width] [.paper.view cget -height]]
         }
-        if {[wm state .] eq "zoomed"} {wm state . normal}
+
         set ::zoomed 0
         wm minsize . 1 1
         wm resizable . 0 0
     } else {
         wm resizable . 1 1
         if {[info exists ::home]} {
-            lassign $::home bounds minimum w h ::zoomed state
+            lassign $::home ::resumeBounds minimum w h
             unset ::home
             wm minsize . {*}$minimum
             .paper.view configure -width $w -height $h
-            wm geometry . $bounds
-            if {$state eq "zoomed"} {wm state . zoomed}
         } else {
-            wm minsize . [px 285] [px 165]
+            documentMinimum
             .paper.view configure -width [px 640] -height [px 420]
             wm geometry . ""
         }
@@ -445,21 +464,28 @@ proc resizeDialog {width height} {
     fitDialog
 }
 
+# On Windows, wm geometry reports the restore origin of a maximized window.
+# Use its current coordinates when centering a dialog over the visible owner.
+proc mappedFrameBounds {} {
+    return [format "%dx%d%+d%+d" [winfo width .] [winfo height .] [winfo x .] [winfo y .]]
+}
+
 # Center the first visible frame using its final minimum size and DPI.
 proc centerFrame {} {
     update idletasks
     lassign [wm minsize .] minW minH
     set w [expr {max($minW,[winfo reqwidth .])}]
     set h [expr {max($minH,[winfo reqheight .])}]
-    set x [expr {([winfo screenwidth .]-$w)/2}]
-    set y [expr {([winfo screenheight .]-$h)/2}]
+    lassign [monitorArea] left top width height
+    set x [expr {$left+($width-$w)/2}]
+    set y [expr {$top+($height-$h)/2}]
     if {$::fixed && [info exists ::ownerBounds($::ownerLevel)]} {
         scan $::ownerBounds($::ownerLevel) "%dx%d%d%d" ow oh ox oy
         set x [expr {$ox+($ow-$w)/2}]
         set y [expr {$oy+($oh-$h)/2}]
     }
-    set x [expr {max(0,min($x,[winfo screenwidth .]-$w))}]
-    set y [expr {max(0,min($y,[winfo screenheight .]-$h))}]
+    set x [expr {max($left,min($x,$left+$width-$w))}]
+    set y [expr {max($top,min($y,$top+$height-$h))}]
     if {$::fixed} {
         wm geometry . ${w}x${h}+$x+$y
     } else {
@@ -497,18 +523,18 @@ proc workerDisplay {width height} {
         return
     }
 
-    if {$::zoomed || [wm state .] eq "zoomed"} {return}
+    if {[frameMaximized]} {return}
     update idletasks
     if {![info exists ::workerGeometry]} {
         set ::workerGeometry [wm geometry .]
         layoutEdges
     }
 
-    lassign [wm maxsize .] maxWidth maxHeight
+    lassign [monitorArea] left top maxWidth maxHeight
     set w [expr {min($maxWidth, $width + [winfo width .] - [winfo width .paper.view])}]
     set h [expr {min($maxHeight, $height + [winfo height .] - [winfo height .paper.view])}]
-    set x [expr {max(0, ([winfo screenwidth .] - $w) / 2)}]
-    set y [expr {max(0, ([winfo screenheight .] - $h) / 2)}]
+    set x [expr {$left+($maxWidth-$w)/2}]
+    set y [expr {$top+($maxHeight-$h)/2}]
 
     wm geometry . ${w}x${h}+$x+$y
     update idletasks
@@ -719,8 +745,10 @@ proc setItemLabel {id label} {
     pmMenu::updateRow $m $index 1
 }
 
-proc toolbarHeight {height} {
+# Fixed dialogs and guest full-screen surfaces have their own geometry.
+proc toolbarSize {height extent browser} {
     if {$height > 0} {.tools configure -height [px $height]}
+    if {!$::fixed && !$::screen} {documentMinimum $extent $browser}
 }
 
 proc toolbarButton {handle command x y width height data text flat painted} {

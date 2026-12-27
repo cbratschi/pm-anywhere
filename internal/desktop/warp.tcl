@@ -19,48 +19,150 @@ proc minimize {} {
     if {[wm state .] eq "iconic"} {return}
 
     unset -nocomplain ::drag
+    if {$::native && !$::screen && !$::fixed} {
+        wm iconify .
+        return
+    }
+
     set bounds [wm geometry .]
+    if {$::zoomed} {set bounds $::normalSize}
     wm overrideredirect . 0
     wm iconify .
-    set ::minimizedBounds $bounds
+    set ::minimizedBounds [list $bounds $::zoomed]
 }
 
-# Restore custom chrome before applying the saved geometry. A dialog's
-# current template and theme determine its size even after a hidden restyle.
+# Ignore stale Map events from the temporary managed wrapper. A real
+# restore may use a different title bar or a new PM dialog template.
 proc restoreMappedFrame {} {
-    if {!$::native && ![wm overrideredirect .]} {
+    if {![winfo ismapped .]} {return}
+
+    if {[info exists ::minimizedBounds]} {
+        lassign $::minimizedBounds bounds maximized
+        unset ::minimizedBounds
+    } elseif {!$::native && [wm state .] eq "zoomed"} {
+        # The host restored a managed window after a hidden theme change.
+        nativeZoom 0
+        update idletasks
+        set bounds [wm geometry .]
+        set maximized 1
+    }
+
+    if {(!$::native || $::screen) && ![wm overrideredirect .]} {
         wm overrideredirect . 1
         post restored
     }
 
-    if {![info exists ::minimizedBounds]} {return}
+    if {![info exists bounds]} {return}
 
-    set bounds $::minimizedBounds
-    unset ::minimizedBounds
-
-    if {$::fixed} {
+    if {$::screen} {
+        fillMonitor
+    } elseif {$::fixed} {
         wm geometry . ""
-        regsub {^[0-9]+x[0-9]+} $bounds "" bounds
+        regsub {^[0-9]+x[0-9]+} $bounds "" position
+        wm geometry . $position
+    } elseif {$maximized} {
+        set ::zoomed 0
+        set ::resumeBounds [list $bounds 1]
+        restoreDocumentBounds
+    } else {
+        wm geometry . $bounds
+    }
+}
+
+# Use the current monitor for a guest screen and its work area for an
+# ordinary maximized window. Other hosts fall back to the Tk display.
+proc monitorArea {{screen 0}} {
+    if {$screen && [info exists ::monitorBounds]} {return $::monitorBounds}
+    if {!$screen && [info exists ::workBounds]} {return $::workBounds}
+    return [list 0 0 [winfo screenwidth .] [winfo screenheight .]]
+}
+
+# A frame can move to a second monitor without a DPI change. Only replace
+# its geometry when the available rectangle actually changes.
+proc setMonitorArea {x y width height sx sy sw sh} {
+    if {$width <= 0 || $height <= 0 || $sw <= 0 || $sh <= 0} {return}
+
+    set previous [monitorArea $::screen]
+    set ::workBounds [list $x $y $width $height]
+    set ::monitorBounds [list $sx $sy $sw $sh]
+
+    if {($::zoomed || $::screen) && [winfo ismapped .] && $previous ne [monitorArea $::screen]} {
+        fillMonitor
+    }
+}
+
+# Explicit plus signs make negative virtual desktop offsets absolute in Tk.
+proc fillMonitor {} {
+    lassign [monitorArea $::screen] x y width height
+    wm geometry . ${width}x${height}+$x+$y
+}
+
+# The host tracks maximization for managed windows. PM frames use our own
+# restore rectangle because the window manager does not decorate them.
+proc frameMaximized {} {
+    if {!$::native} {return $::zoomed}
+    if {[tk windowingsystem] eq "x11"} {return [wm attributes . -zoomed]}
+    return [expr {[wm state .] eq "zoomed"}]
+}
+
+# Tk exposes maximization through an attribute on X11 and a state elsewhere.
+proc nativeZoom {enabled} {
+    if {[tk windowingsystem] eq "x11"} {
+        wm attributes . -zoomed $enabled
+    } else {
+        wm state . [expr {$enabled ? "zoomed" : "normal"}]
+    }
+}
+
+# Capture the normal size and maximize state separately. Tk reports the
+# monitor dimensions while a managed frame is maximized. Unzoom it before
+# switching to a temporary full-screen frame or changing decorations.
+proc saveDocumentBounds {} {
+    if {$::zoomed} {
+        set ::zoomed 0
+        return [list $::normalSize 1]
     }
 
+    set maximized [frameMaximized]
+
+    if {$maximized} {
+        nativeZoom 0
+        update idletasks
+    }
+
+    return [list [wm geometry .] $maximized]
+}
+
+# Let Tk finish adding the menu before restoring the document so it cannot
+# deduct the menu height again. Restore the zoom using the current theme.
+proc restoreDocumentBounds {} {
+    lassign $::resumeBounds bounds maximized
+    unset ::resumeBounds
+    update idletasks
     wm geometry . $bounds
+    update idletasks
+
+    if {$maximized} {
+        maximizeWindow
+        update idletasks
+    }
 }
 
 proc maximizeWindow {} {
     if {$::fixed || $::screen} {return}
     unset -nocomplain ::drag
-    if {$::native} {wm state . zoomed; return}
+    if {$::native} {nativeZoom 1; return}
     if {$::zoomed} {return}
     set ::normalSize [wm geometry .]
     set ::zoomed 1
     layoutEdges
-    wm geometry . [winfo screenwidth .]x[winfo screenheight .]+0+0
+    fillMonitor
     glyph max 0
 }
 
 proc restoreWindow {} {
     unset -nocomplain ::drag
-    if {$::native && !$::zoomed} {wm state . normal; return}
+    if {$::native} {nativeZoom 0; return}
     if {!$::zoomed} {return}
     set ::zoomed 0
     layoutEdges
@@ -69,7 +171,7 @@ proc restoreWindow {} {
 }
 
 proc toggleZoom {} {
-    if {$::zoomed} {restoreWindow} else {maximizeWindow}
+    if {[frameMaximized]} {restoreWindow} else {maximizeWindow}
 }
 
 # Extend the lower and right hit areas without painting over guest pixels.

@@ -105,6 +105,10 @@ func checkClientWindow(archive, member string) (err error) {
     }
 
     if member == "EDITOR.EXE" {
+        if err := w.checkToolbarMinimum(); err != nil {
+            return err
+        }
+
         call("event", "generate", ".", "<KeyPress-a>")
     } else {
         call("event", "generate", ".paper.view", "<ButtonPress-1>", "-x", "210", "-y", "12")
@@ -291,6 +295,143 @@ func (w *window) checkEditorDialogs() error {
             call("info", "exists", "::caretTimer") != "1" {
             return fmt.Errorf("editor caret did not resume after About")
         }
+    }
+
+    if call("tk", "windowingsystem") == "win32" {
+        return w.checkEditorZoom(original)
+    }
+
+    return nil
+}
+
+// checkEditorZoom changes the frame around a maximized document and its
+// About dialog. The document must retain the user's normal bounds.
+func (w *window) checkEditorZoom(original string) error {
+    const aboutCommand = 999
+
+    call("maximizeWindow")
+    call("update")
+
+    if err := w.selectTheme([]string{"theme", "native"}); err != nil {
+        return err
+    }
+
+    call("update")
+
+    if call("wm", "state", ".") != "zoomed" {
+        return fmt.Errorf("switching to the host title bar restored the maximized editor")
+    }
+
+    x := number(call("winfo", "x", ".")) + number(call("winfo", "width", "."))/2
+    y := number(call("winfo", "y", ".")) + number(call("winfo", "height", "."))/2
+
+    if err := w.guest.Command(aboutCommand); err != nil {
+        return err
+    }
+
+    w.refresh()
+    call("update")
+
+    dx := number(call("winfo", "x", ".")) + number(call("winfo", "width", "."))/2 - x
+    dy := number(call("winfo", "y", ".")) + number(call("winfo", "height", "."))/2 - y
+
+    if dx < -1 || dx > 1 || dy < -1 || dy > 1 {
+        return fmt.Errorf("About missed the visible editor center by %d,%d pixels", dx, dy)
+    }
+
+    if err := w.selectTheme([]string{"theme", "warp4"}); err != nil {
+        return err
+    }
+
+    if err := w.guest.Quit(); err != nil {
+        return err
+    }
+
+    w.refresh()
+    call("update")
+
+    if err := checkMonitorBounds(false); err != nil {
+        return err
+    }
+
+    call("restoreWindow")
+    call("update")
+
+    if actual := call("wm", "geometry", "."); actual != original {
+        return fmt.Errorf("restoring after About changed %s to %s", original, actual)
+    }
+
+    return w.checkHiddenZoom(original)
+}
+
+// checkHiddenZoom checks a maximized document across title bar changes
+// while minimized. Only a real restore can consume the normal bounds.
+func (w *window) checkHiddenZoom(original string) error {
+    for _, theme := range []string{"native", "warp4"} {
+        call("maximizeWindow")
+        call("update")
+        call("minimize")
+        call("update")
+
+        if err := w.selectTheme([]string{"theme", theme}); err != nil {
+            return err
+        }
+
+        call("update")
+
+        if call("wm", "state", ".") != "iconic" {
+            return fmt.Errorf("switching to %s revealed the minimized editor", theme)
+        }
+
+        call("wm", "deiconify", ".")
+        call("update")
+
+        if call("frameMaximized") != "1" {
+            return fmt.Errorf("the editor lost maximization after switching to %s", theme)
+        }
+
+        call("restoreWindow")
+        call("update")
+
+        if actual := call("wm", "geometry", "."); actual != original {
+            return fmt.Errorf("restoring %s changed %s to %s", theme, original, actual)
+        }
+    }
+
+    return nil
+}
+
+// checkToolbarMinimum shrinks a real document to its allowed width and
+// checks the far edge of each PM button before restoring the original frame.
+func (w *window) checkToolbarMinimum() error {
+    original := call("wm", "geometry", ".")
+    height := call("winfo", "height", ".")
+
+    call("wm", "geometry", ".", "1x"+height)
+    call("update")
+
+    width := number(call("winfo", "width", ".tools"))
+    extent := 0
+
+    for _, button := range w.guest.Buttons {
+        path := ".tools.b" + num(button.Handle)
+        x := number(call("winfo", "x", path))
+        size := number(call("winfo", "width", path))
+
+        extent = max(extent, x+size)
+    }
+
+    call("wm", "geometry", ".", original)
+    call("update")
+
+    if extent == 0 || extent > width {
+        return fmt.Errorf(
+            "%s at %d dpi has a %d px toolbar for %d px of buttons",
+            w.Theme,
+            w.dpi,
+            width,
+            extent,
+        )
     }
 
     return nil

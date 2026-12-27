@@ -229,7 +229,74 @@ func checkPMViewWindow() (err error) {
         return fmt.Errorf("save did not restore the document window, got %q", m.Title())
     }
 
-    return w.checkImageDrag()
+    if err := w.checkImageDrag(); err != nil {
+        return err
+    }
+
+    if call("tk", "windowingsystem") == "win32" {
+        return w.checkPMViewScreenRestore(owner)
+    }
+
+    return nil
+}
+
+// checkPMViewScreenRestore exercises PMView's full-screen command, then
+// returns through Escape and Restore with both managed and custom frames.
+func (w *window) checkPMViewScreenRestore(owner string) error {
+    const (
+        fullScreenCommand = 1118
+        escapeKey         = 15
+    )
+
+    for _, theme := range []string{"native", "warp4"} {
+        if err := w.selectTheme([]string{"theme", theme}); err != nil {
+            return err
+        }
+
+        call("maximizeWindow")
+        call("update")
+
+        if err := w.guest.Command(fullScreenCommand); err != nil {
+            return err
+        }
+
+        w.refresh()
+        call("update")
+
+        if !w.guest.FullScreen() {
+            return fmt.Errorf("PMView did not enter full screen under %s", theme)
+        }
+
+        if err := checkMonitorBounds(true); err != nil {
+            return err
+        }
+
+        if err := w.guest.Key(0, escapeKey, 0); err != nil {
+            return err
+        }
+
+        w.refresh()
+        call("update")
+
+        if w.guest.FullScreen() || call("frameMaximized") != "1" {
+            return fmt.Errorf("Escape lost the maximized %s document", theme)
+        }
+
+        if theme == "warp4" {
+            if err := checkMonitorBounds(false); err != nil {
+                return err
+            }
+        }
+
+        call("restoreWindow")
+        call("update")
+
+        if actual := call("wm", "geometry", "."); actual != owner {
+            return fmt.Errorf("full screen in %s changed %s to %s", theme, owner, actual)
+        }
+    }
+
+    return nil
 }
 
 // checkPMViewHelp sends a real Tk F1 event to the preferences dialog and

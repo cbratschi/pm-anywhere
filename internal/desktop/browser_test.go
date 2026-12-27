@@ -104,6 +104,10 @@ func checkBrowserWindow() (err error) {
             call("showWindow")
             call("update")
 
+            if err := w.checkToolbarMinimum(); err != nil {
+                return err
+            }
+
             v := m.Browser()
             label := v.ToolText[0]
 

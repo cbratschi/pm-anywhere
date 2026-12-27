@@ -447,11 +447,18 @@ func (w *window) controls() {
     }
 }
 
-// toolbar updates PM controls independently from the desktop frame.
+// toolbar lays out the original PM buttons and reserves enough frame
+// width for the last one, including controls created after startup.
 func (w *window) toolbar() {
     height := w.guest.ToolbarHeight()
+    view := w.guest.Browser()
+    extent := 0
 
-    call("toolbarHeight", num(height))
+    for _, button := range w.guest.Buttons {
+        extent = max(extent, button.X+button.W)
+    }
+
+    call("toolbarSize", num(height), num(extent), strconv.FormatBool(view != nil))
 
     for _, button := range w.guest.Buttons {
         data := w.guest.Image.ButtonIcon(button.Resource)
@@ -481,13 +488,8 @@ func (w *window) toolbar() {
         )
     }
 
-    if view := w.guest.Browser(); view != nil {
+    if view != nil {
         entry, field := view.Entry, view.Field
-        extent := 0
-
-        for _, b := range w.guest.Buttons {
-            extent = max(extent, b.X+b.W)
-        }
 
         call(
             "browserTools",
@@ -498,7 +500,6 @@ func (w *window) toolbar() {
             num(entry.W),
             num(entry.H),
             num(field.X+field.W),
-            num(extent+4),
             num(view.Caption.X),
             num(view.Caption.W),
         )

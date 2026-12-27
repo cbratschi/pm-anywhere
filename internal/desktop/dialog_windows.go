@@ -110,7 +110,7 @@ func (w *window) openDialogWindow(view *pm.Presentation) dialogHost {
         panic(err)
     }
 
-    bounds := call("wm", "geometry", ".")
+    bounds := call("mappedFrameBounds")
     original := *w
     original.owners = nil
 
@@ -136,6 +136,7 @@ func (w *window) openDialogWindow(view *pm.Presentation) dialogHost {
     call("buildWindow")
     call("set", "::ownerLevel", "1")
     call("set", "::ownerBounds(1)", bounds)
+    updateMonitorArea(host.hwnd)
 
     return host
 }

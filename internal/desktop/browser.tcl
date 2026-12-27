@@ -1,7 +1,6 @@
 # PMApp supplies a toolbar, a status bar and an owner-drawn browser pane.
 # Keep the address in its own entry so paths containing spaces remain literal.
-proc browserTools {drives add x y w h right extent labelX labelW} {
-    wm minsize . [px [expr {min($extent+10,900)}]] [px 190]
+proc browserTools {drives add x y w h right labelX labelW} {
     if {"browserFont" ni [font names]} {
         font create browserFont -family Arial
     }
