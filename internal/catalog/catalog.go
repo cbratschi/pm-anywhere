@@ -157,7 +157,7 @@ func rejectRedirect(*http.Request, []*http.Request) error {
 // verify caps a read at one byte past the expected end, even with chunked
 // encoding or a concurrent file write. It returns only a complete hash match.
 func (e entry) verify(source io.Reader) ([]byte, error) {
-    data, err := io.ReadAll(io.LimitReader(source, e.size+1))
+    data, err := io.ReadAll(io.LimitReader(source, e.size + 1))
 
     switch {
         case err != nil:

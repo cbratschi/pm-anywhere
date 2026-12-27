@@ -97,12 +97,11 @@ func (s *fontSet) add(data []byte) error {
     }
 
     c, err := sfnt.ParseCollection(data)
-
     if err != nil {
         return fmt.Errorf("unsupported font, expected TrueType, OpenType or OS/2 bitmap data: %w", err)
     }
 
-    if c.NumFonts()+len(s.faces) > maxFaces {
+    if c.NumFonts() + len(s.faces) > maxFaces {
         return fmt.Errorf("at most %d font faces", maxFaces)
     }
 
@@ -110,7 +109,6 @@ func (s *fontSet) add(data []byte) error {
 
     for i := range c.NumFonts() {
         f, err := c.Font(i)
-
         if err != nil {
             return fmt.Errorf("font face %d: %w", i, err)
         }
@@ -171,9 +169,9 @@ func (s *fontSet) match(f Face, warp bool) *userFace {
 
     bold, italic := f.Bold || strings.EqualFold(f.Name, "WarpSans Bold"), f.Italic
 
-    if len(name) >= 5 && strings.EqualFold(name[len(name)-5:], " bold") {
+    if len(name) >= 5 && strings.EqualFold(name[len(name) - 5:], " bold") {
         bold = true
-        name = name[:len(name)-5]
+        name = name[:len(name) - 5]
     }
 
     var best *userFace
@@ -226,7 +224,7 @@ func (u *userFace) metrics(f Face) *Metrics {
     fm, _ := u.font.Metrics(nil, fixed.I(em), font.HintingFull)
     m := &Metrics{
         Source:  u.full,
-        Ascent:  min(2*em, max(1, fm.Ascent.Ceil())),
+        Ascent:  min(2 * em, max(1, fm.Ascent.Ceil())),
         Descent: min(em, max(1, fm.Descent.Ceil())),
         Bold:    u.bold,
         Italic:  u.italic,
@@ -238,8 +236,8 @@ func (u *userFace) metrics(f Face) *Metrics {
     if post := u.font.PostTable(); post != nil {
         units := int(u.font.UnitsPerEm())
         m.Fixed = post.IsFixedPitch
-        m.underline = min(m.Descent, max(1, (-int(post.UnderlinePosition)*em+units/2)/units))
-        m.thickness = min(m.Descent, max(1, (int(post.UnderlineThickness)*em+units/2)/units))
+        m.underline = min(m.Descent, max(1, (-int(post.UnderlinePosition) * em + units / 2) / units))
+        m.thickness = min(m.Descent, max(1, (int(post.UnderlineThickness) * em + units / 2) / units))
     }
 
     m.measureFace(u.font, width)

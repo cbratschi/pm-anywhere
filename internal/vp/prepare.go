@@ -70,13 +70,11 @@ func extract(archive []byte, ide bool, pending map[string][]byte) (map[string][]
     }
 
     z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
-
     if err != nil {
         return nil, err
     }
 
     licence, err := fs.ReadFile(z, "licence.txt")
-
     if err != nil {
         return nil, err
     }
@@ -85,7 +83,6 @@ func extract(archive []byte, ide bool, pending map[string][]byte) (map[string][]
 
     for part := range installationFiles {
         data, err := fs.ReadFile(z, part)
-
         if err != nil {
             return nil, err
         }
@@ -136,7 +133,7 @@ func addFramework(files map[string][]byte, source fs.FS) error {
         prefix = "pmapp/"
     }
 
-    _, err := fs.Stat(source, prefix+"src/PMAPP.PAS")
+    _, err := fs.Stat(source, prefix + "src/PMAPP.PAS")
     flat := err != nil
 
     for _, name := range strings.Fields("PMAPP.PAS PMAOBJ.PAS FORMAT.PAS WARP4.PAS PMAPP.RES") {
@@ -151,16 +148,15 @@ func addFramework(files map[string][]byte, source fs.FS) error {
         }
 
         f, err := source.Open(path)
-
         if err != nil {
             return fmt.Errorf("PMApp: %w", err)
         }
 
-        b, err := io.ReadAll(io.LimitReader(f, 1<<20+1))
+        b, err := io.ReadAll(io.LimitReader(f, 1 << 20 + 1))
 
         f.Close()
 
-        if err != nil || len(b) == 0 || len(b) > 1<<20 {
+        if err != nil || len(b) == 0 || len(b) > 1 << 20 {
             return fmt.Errorf("invalid PMApp input %s", path)
         }
 
@@ -206,11 +202,9 @@ func compileUnits(
     const entry = "program Build;\r\n{$PMTYPE PM}\r\nuses PMApp;\r\nbegin end.\r\n"
 
     m, err := compile(files, []byte(entry), "/M MAIN.PAS")
-
     if err != nil {
         return err
     }
-
     defer m.Close()
 
     if unitBuilt != nil {

@@ -17,9 +17,9 @@ func Control(theme, kind string, size int, down bool) *image.NRGBA {
 
     im := image.NewNRGBA(image.Rect(0, 0, size, size))
     // Snap each edge to a pixel boundary so bevels remain crisp at fractional DPI.
-    edge := func(p int) int { return (p*size + 9) / 18 }
+    edge := func(p int) int { return (p * size + 9) / 18 }
     fill := func(x, y, w, h int, shade uint8) {
-        rect := image.Rect(edge(x), edge(y), edge(x+w), edge(y+h))
+        rect := image.Rect(edge(x), edge(y), edge(x + w), edge(y + h))
 
         draw.Draw(im, rect, image.NewUniform(color.Gray{Y: shade}), image.Point{}, draw.Src)
     }
@@ -27,8 +27,8 @@ func Control(theme, kind string, size int, down bool) *image.NRGBA {
     outline := func(x, y, n int, hi, lo uint8) {
         fill(x, y, 1, n, hi)
         fill(x, y, n, 1, hi)
-        fill(x+n-1, y, 1, n, lo)
-        fill(x, y+n-1, n, 1, lo)
+        fill(x + n - 1, y, 1, n, lo)
+        fill(x, y + n - 1, n, 1, lo)
     }
 
     const face = 204
@@ -51,28 +51,28 @@ func Control(theme, kind string, size int, down bool) *image.NRGBA {
         box := func(x, y, n int) {
             fill(x, y, n, n, face)
             outline(x, y, n, 21, 21)
-            outline(x+1, y+1, n-2, 255, 128)
+            outline(x + 1, y + 1, n - 2, 255, 128)
         }
 
         switch kind {
             case "min":
-                box(7+d, 7+d, 4)
+                box(7 + d, 7 + d, 4)
 
             case "max":
-                box(5+d, 5+d, 8)
+                box(5 + d, 5 + d, 8)
 
             case "restore":
-                box(7+d, 3+d, 8)
-                box(3+d, 7+d, 8)
+                box(7 + d, 3 + d, 8)
+                box(3 + d, 7 + d, 8)
         }
 
         return im
     }
 
     if kind == "restore" {
-        outline(6+d, 2+d, 10, hi, lo)
-        fill(2+d, 6+d, 10, 10, face)
-        outline(2+d, 6+d, 10, hi, lo)
+        outline(6 + d, 2 + d, 10, hi, lo)
+        fill(2 + d, 6 + d, 10, 10, face)
+        outline(2 + d, 6 + d, 10, hi, lo)
 
         return im
     }
@@ -83,18 +83,18 @@ func Control(theme, kind string, size int, down bool) *image.NRGBA {
         n = 7
     }
 
-    x := (18-n)/2 + d
+    x := (18 - n) / 2 + d
 
     outline(x, x, n, hi, lo)
-    outline(x+2, x+2, n-4, lo, hi)
+    outline(x + 2, x + 2, n - 4, lo, hi)
 
     if kind == "close" {
-        for i := 1; i < n-1; i++ {
+        for i := 1; i < n - 1; i++ {
             y := x + n - 1 - i
 
-            fill(x+i, y-1, 1, 1, hi)
-            fill(x+i, y, 1, 1, face)
-            fill(x+i, y+1, 1, 1, lo)
+            fill(x + i, y - 1, 1, 1, hi)
+            fill(x + i, y, 1, 1, face)
+            fill(x + i, y + 1, 1, 1, lo)
         }
     }
 

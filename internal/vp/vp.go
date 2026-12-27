@@ -30,7 +30,6 @@ type Result struct {
 // Unit and linker outputs stay in its virtual C: drive.
 func compile(files map[string][]byte, src []byte, args string) (*pm.Machine, error) {
     m, err := pm.NewWithLibraries("VPC.EXE", files["VPC.EXE"], args, map[string][]byte{"VPCOMP21.DLL": files["VPCOMP21.DLL"]})
-
     if err != nil {
         return nil, err
     }
@@ -64,17 +63,14 @@ func compile(files map[string][]byte, src []byte, args string) (*pm.Machine, err
 // and linker. Only a successful build can return a MAIN.EXE.
 func Compile(pack []byte, source string) (Result, error) {
     files, src, err := inputs(pack, source, nil)
-
     if err != nil {
         return Result{}, err
     }
 
     m, err := compile(files, src, "MAIN.PAS")
-
     if err != nil {
         return Result{}, err
     }
-
     defer m.Close()
 
     err = m.RunBatch()
@@ -107,12 +103,11 @@ func unpack(data []byte) (map[string][]byte, error) {
     }
 
     z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-
     if err != nil {
         return nil, err
     }
 
-    if len(z.File) != len(components) && len(z.File) != len(components)+2 {
+    if len(z.File) != len(components) && len(z.File) != len(components) + 2 {
         return nil, fmt.Errorf("incomplete VP installation, use the bundled vp21b279.zip")
     }
 
@@ -120,7 +115,7 @@ func unpack(data []byte) (map[string][]byte, error) {
     limit := int64(maxPack)
 
     for _, f := range z.File {
-        optional := len(z.File) == len(components)+2 && (f.Name == "VP2.EXE" || f.Name == "VPDBGDLL.DLL")
+        optional := len(z.File) == len(components) + 2 && (f.Name == "VP2.EXE" || f.Name == "VPDBGDLL.DLL")
 
         if (!components[f.Name] && !optional) ||
             files[f.Name] != nil ||
@@ -130,12 +125,11 @@ func unpack(data []byte) (map[string][]byte, error) {
         }
 
         r, err := f.Open()
-
         if err != nil {
             return nil, err
         }
 
-        b, err := io.ReadAll(io.LimitReader(r, limit+1))
+        b, err := io.ReadAll(io.LimitReader(r, limit + 1))
 
         r.Close()
         if err != nil || int64(len(b)) > limit {
@@ -160,14 +154,14 @@ var components = func() map[string]bool {
     }
 
     for _, name := range strings.Fields("EXEHDR FORMAT OS2BASE OS2DEF OS2PMAPI PMAOBJ PMAPP STRINGS SYSTEM USE32 VPSYSLOW WARP4 WINDOS") {
-        files[name+".VPI"] = true
+        files[name + ".VPI"] = true
 
         switch name {
             case "EXEHDR", "OS2DEF", "USE32", "WARP4":
                 continue
         }
 
-        files[name+".LIB"] = true
+        files[name + ".LIB"] = true
     }
 
     return files
@@ -199,7 +193,6 @@ func inputs(
 
     text := strings.ReplaceAll(strings.TrimPrefix(source, "\ufeff"), "\r\n", "\n")
     src, err := charmap.CodePage850.NewEncoder().String(strings.ReplaceAll(text, "\n", "\r\n"))
-
     if err != nil {
         return nil, nil, fmt.Errorf("source contains characters outside OS/2 code page 850")
     }
@@ -232,7 +225,6 @@ func OpenIDEWithEvents(pack []byte, source string, events IDEEvents) (*pm.Machin
     }
 
     files, src, err := inputs(pack, source, pending)
-
     if err != nil {
         return nil, err
     }
@@ -246,7 +238,6 @@ func OpenIDEWithEvents(pack []byte, source string, events IDEEvents) (*pm.Machin
         "VPDBGDLL.DLL": files["VPDBGDLL.DLL"],
     }
     m, err := pm.NewWithLibraries("VP2.EXE", files["VP2.EXE"], "MAIN.PAS", dlls)
-
     if err != nil {
         return nil, err
     }

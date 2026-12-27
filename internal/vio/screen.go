@@ -36,20 +36,20 @@ func Render(cells []byte, cursor int) []Run {
     last := -1
     flush := func() {
         if span.Len() > 0 {
-            runs = append(runs, Run{span.String(), palette[last&15], palette[last>>4]})
+            runs = append(runs, Run{span.String(), palette[last & 15], palette[last >> 4]})
 
             span.Reset()
         }
     }
 
     for i := range 2000 {
-        b, attr := cells[2*i], int(cells[2*i+1])
+        b, attr := cells[2 * i], int(cells[2 * i + 1])
 
         if i == cursor {
             attr ^= 0x77
         }
 
-        if attr != last || i%80 == 0 {
+        if attr != last || i % 80 == 0 {
             flush()
 
             last = attr
@@ -65,7 +65,7 @@ func Render(cells []byte, cursor int) []Run {
 
         span.WriteRune(r)
 
-        if i%80 == 79 && i != 1999 {
+        if i % 80 == 79 && i != 1999 {
             span.WriteByte('\n')
         }
     }
@@ -109,13 +109,13 @@ func Key(name string, mods int) int {
         base := 0x3a
 
         switch {
-            case mods&8 != 0:
+            case mods & 8 != 0:
                 base = 0x67
 
-            case mods&4 != 0:
+            case mods & 4 != 0:
                 base = 0x5d
 
-            case mods&1 != 0:
+            case mods & 1 != 0:
                 base = 0x53
         }
 
@@ -132,23 +132,23 @@ func Key(name string, mods int) int {
         scan := 0
 
         if upper >= 'A' && upper <= 'Z' {
-            scan = []int{30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44}[upper-'A']
+            scan = []int{30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44}[upper - 'A']
 
-            if mods&8 != 0 {
+            if mods & 8 != 0 {
                 ch = 0
-            } else if mods&4 != 0 {
+            } else if mods & 4 != 0 {
                 ch = byte(upper - 'A' + 1)
             }
         } else if ch == ' ' {
             scan = 57
         }
 
-        value = scan<<8 | int(ch)
+        value = scan << 8 | int(ch)
     }
 
     if value == 0 {
         return 0
     }
 
-    return value | mods<<16
+    return value | mods << 16
 }

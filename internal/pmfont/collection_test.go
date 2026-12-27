@@ -23,7 +23,7 @@ func TestFontSelection(t *testing.T) {
     var opts Options
 
     for i, ttf := range [][]byte{goregular.TTF, gobold.TTF, goitalic.TTF, gomono.TTF} {
-        path := filepath.Join(dir, string(rune('a'+i))+".ttf")
+        path := filepath.Join(dir, string(rune('a' + i)) + ".ttf")
 
         if err := os.WriteFile(path, ttf, 0600); err != nil {
             t.Fatal(err)
@@ -33,7 +33,6 @@ func TestFontSelection(t *testing.T) {
     }
 
     data, err := opts.Load()
-
     if err != nil {
         t.Fatal(err)
     }
@@ -69,7 +68,7 @@ func TestFontSelection(t *testing.T) {
     paint := func() []byte { return p.Draw(Caption, "Größer", 0x123456, 144, 400).Pix }
     pixels := paint()
 
-    if err := Install(data[:len(data)-1]); err == nil || Default.Metrics() != regular {
+    if err := Install(data[:len(data) - 1]); err == nil || Default.Metrics() != regular {
         t.Fatal("accepted partial selection")
     }
 

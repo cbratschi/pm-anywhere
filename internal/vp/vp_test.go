@@ -14,7 +14,7 @@ import (
 
 // TestCompilerInputs keeps invalid editor submissions outside the emulator.
 func TestCompilerInputs(t *testing.T) {
-    for _, src := range []string{"", "a\x00b", strings.Repeat("x", MaxSource+1)} {
+    for _, src := range []string{"", "a\x00b", strings.Repeat("x", MaxSource + 1)} {
         if _, err := Compile(nil, src); err == nil || !strings.Contains(err.Error(), "source") {
             t.Fatal(err)
         }
@@ -32,7 +32,6 @@ func testDistribution(t *testing.T) []byte {
 
     if runtime.GOOS == "windows" && os.Getenv("PMANYWHERE_UNICORN") == "" {
         path, err := filepath.Abs("../../release/unicorn.dll")
-
         if err != nil {
             t.Fatal(err)
         }
@@ -41,7 +40,6 @@ func testDistribution(t *testing.T) []byte {
     }
 
     archive, err := os.ReadFile("../../web/pascal/vp21b279.zip")
-
     if err != nil {
         t.Fatal(err)
     }
@@ -55,7 +53,6 @@ func testInstallation(t *testing.T) []byte {
 
     archive := testDistribution(t)
     pack, err := Prepare(archive, nil, true)
-
     if err != nil {
         t.Fatal(err)
     }
@@ -98,7 +95,6 @@ func TestLocalVPC(t *testing.T) {
     for _, name := range []string{"CONSOLE", "HELLO", "COAST", "LIFE"} {
         t.Run(name, func(t *testing.T) {
             source, err := os.ReadFile("../../web/demos/pascal/" + name + ".PAS")
-
             if err != nil {
                 t.Fatal(err)
             }
@@ -109,12 +105,10 @@ func TestLocalVPC(t *testing.T) {
                 t.Fatal(err, r.Output)
             }
 
-            m, err := pm.New(name+".EXE", r.EXE, "")
-
+            m, err := pm.New(name + ".EXE", r.EXE, "")
             if err != nil {
                 t.Fatal(err)
             }
-
             defer m.Close()
 
             if err := m.Run(); err != nil {
@@ -200,16 +194,13 @@ func TestOriginalIDE(t *testing.T) {
     pack := testInstallation(t)
 
     m, err := OpenIDE(pack, "program Hello;\nbegin WriteLn('Hello World!'); end.\n")
-
     if err != nil {
         t.Fatal(err)
     }
-
     defer m.Close()
 
     screen := func() string {
         cells, _, err := m.TerminalScreen()
-
         if err != nil {
             t.Fatal(err)
         }
@@ -288,7 +279,6 @@ func TestOriginalIDE(t *testing.T) {
     }
 
     exe, err := m.Drive.CopyFile("MAIN.EXE")
-
     if err != nil {
         t.Fatal(err)
     }
@@ -322,11 +312,9 @@ func TestOriginalIDE(t *testing.T) {
     }
 
     h, err := pm.New("MAIN.EXE", launched, "")
-
     if err != nil {
         t.Fatal(err)
     }
-
     defer h.Close()
 
     if err := h.Run(); err != nil || h.Console() != "Hello World!\n" {

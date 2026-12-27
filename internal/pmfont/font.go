@@ -76,7 +76,6 @@ var tables [4][49][49]struct {
 // parse accepts only the compiled-in fonts, never guest data.
 func parse(data []byte) *sfnt.Font {
     f, err := sfnt.Parse(data)
-
     if err != nil {
         panic(err)
     }
@@ -127,7 +126,7 @@ func (f Face) font() *sfnt.Font {
             return regular()
 
         default:
-            return workplace[i-workplaceRegular].font()
+            return workplace[i - workplaceRegular].font()
     }
 }
 
@@ -155,7 +154,7 @@ func (f Face) HorizontalEm() int {
         return f.Width()
     }
 
-    return (5*f.Width() + 3) / 6
+    return (5 * f.Width() + 3) / 6
 }
 
 // Metrics returns an immutable, lazily built table shared by both hosts.
@@ -170,7 +169,7 @@ func (f Face) Metrics() *Metrics {
         }
 
         if useStrikes && warp && set.warp[0] != nil {
-            return set.warp[(i-workplaceRegular)*2+(em-12)/3]
+            return set.warp[(i - workplaceRegular) * 2 + (em - 12) / 3]
         }
     }
 
@@ -186,8 +185,8 @@ func (f Face) Metrics() *Metrics {
         m.Ascent = f.Size() + 2 - m.Descent
 
         if useStrikes {
-            m.Ascent, m.Descent = 12+(em-12)/3, 2+(em-12)/3
-            m.bitmap = workplace[i-workplaceRegular].screen(em, m.Ascent)
+            m.Ascent, m.Descent = 12 + (em - 12) / 3, 2 + (em - 12) / 3
+            m.bitmap = workplace[i - workplaceRegular].screen(em, m.Ascent)
         }
 
         m.Bold = i == workplaceBold
@@ -246,7 +245,7 @@ func (m *Metrics) Underline() int {
         return 2
     }
 
-    return max(1, m.Descent-1)
+    return max(1, m.Descent - 1)
 }
 
 // UnderlineSize is the stroke thickness in logical pixels.
@@ -294,7 +293,7 @@ type glyph struct {
 
 // px rounds a logical pixel distance to the nearest device pixel at the current DPI.
 func (p *Painter) px(n int) int {
-    return (n*p.dpi + 48) / 96
+    return (n * p.dpi + 48) / 96
 }
 
 // mask rasterizes a single cell at the final device density. Rounding the
@@ -317,14 +316,14 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
     if m.bitmap != nil {
         // Round at absolute cell boundaries, including fractional DPI.
         x0 := p.px(x)
-        a := image.NewAlpha(image.Rect(0, 0, p.px(x+m.widths[b])-x0, p.px(m.Height())))
+        a := image.NewAlpha(image.Rect(0, 0, p.px(x + m.widths[b]) - x0, p.px(m.Height())))
 
         for y := range m.Height() {
             row := m.bitmap.Rows[b][y]
 
-            for col := 0; row != 0; col, row = col+1, row<<1 {
-                if row&0x8000 != 0 {
-                    rect := image.Rect(p.px(x+col)-x0, p.px(y), p.px(x+col+1)-x0, p.px(y+1))
+            for col := 0; row != 0; col, row = col + 1, row << 1 {
+                if row & 0x8000 != 0 {
+                    rect := image.Rect(p.px(x + col) - x0, p.px(y), p.px(x + col + 1) - x0, p.px(y + 1))
 
                     draw.Draw(a, rect, image.Opaque, image.Point{}, draw.Src)
                 }
@@ -336,17 +335,16 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
         return a
     }
 
-    a := image.NewAlpha(image.Rect(0, 0, p.px(m.widths[b])+1, p.px(m.Height())))
+    a := image.NewAlpha(image.Rect(0, 0, p.px(m.widths[b]) + 1, p.px(m.Height())))
 
     var buf sfnt.Buffer
 
-    path, err := m.outline.LoadGlyph(&buf, m.glyphs[b], fixed.I(f.Size())*fixed.Int26_6(p.dpi)/96, nil)
-
+    path, err := m.outline.LoadGlyph(&buf, m.glyphs[b], fixed.I(f.Size()) * fixed.Int26_6(p.dpi) / 96, nil)
     if err != nil {
         return a
     }
 
-    xscale := float32(m.horizontal) / float32(f.Size()*64)
+    xscale := float32(m.horizontal) / float32(f.Size() * 64)
 
     //fit each outline to the guest cell so the next glyph is neither clipped nor displaced
     if m.fitAdvance {
@@ -354,7 +352,7 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
         advance, err := m.outline.GlyphAdvance(&buf, m.glyphs[b], em, font.HintingNone)
 
         if err == nil && advance > 0 {
-            xscale = float32(m.widths[b]*p.dpi) / float32(96*advance)
+            xscale = float32(m.widths[b] * p.dpi) / float32(96 * advance)
         }
     }
 
@@ -362,7 +360,7 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
     z := vector.NewRasterizer(a.Rect.Dx(), a.Rect.Dy())
 
     for _, part := range path {
-        x, y := float32(part.Args[0].X)*xscale, baseline+float32(part.Args[0].Y)/64
+        x, y := float32(part.Args[0].X) * xscale, baseline + float32(part.Args[0].Y) / 64
 
         switch part.Op {
             case sfnt.SegmentOpMoveTo:
@@ -372,16 +370,16 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
                 z.LineTo(x, y)
 
             case sfnt.SegmentOpQuadTo:
-                z.QuadTo(x, y, float32(part.Args[1].X)*xscale, baseline+float32(part.Args[1].Y)/64)
+                z.QuadTo(x, y, float32(part.Args[1].X) * xscale, baseline + float32(part.Args[1].Y) / 64)
 
             case sfnt.SegmentOpCubeTo:
                 z.CubeTo(
                     x,
                     y,
-                    float32(part.Args[1].X)*xscale,
-                    baseline+float32(part.Args[1].Y)/64,
-                    float32(part.Args[2].X)*xscale,
-                    baseline+float32(part.Args[2].Y)/64,
+                    float32(part.Args[1].X) * xscale,
+                    baseline + float32(part.Args[1].Y) / 64,
+                    float32(part.Args[2].X) * xscale,
+                    baseline + float32(part.Args[2].Y) / 64,
                 )
         }
     }
@@ -391,7 +389,7 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
     //preserve partial coverage on the edges of scaled screen glyphs
     if m.fitAdvance && p.dpi == 96 {
         for i, alpha := range a.Pix {
-            a.Pix[i] = byte(min(255, max(0, (int(alpha)-40)*255/164)))
+            a.Pix[i] = byte(min(255, max(0, (int(alpha) - 40) * 255 / 164)))
         }
     }
 
@@ -424,7 +422,7 @@ func (p *Painter) scalableFace(f Face, source *Metrics) *Metrics {
 
     raster := &Metrics{Ascent: source.Ascent, Descent: source.Descent}
 
-    raster.measureFace(workplace[index-workplaceRegular].font(), f.Width())
+    raster.measureFace(workplace[index - workplaceRegular].font(), f.Width())
 
     raster.widths = source.widths
     raster.fitAdvance = true
@@ -465,11 +463,11 @@ func (p *Painter) shearStrip(strip *image.RGBA, f Face, left, baseline int) {
     base := p.px(baseline)
 
     for y := range strip.Rect.Dy() {
-        shift := min(strip.Rect.Dx(), max(0, start+f.Slant(base-y)))
-        row := strip.Pix[y*strip.Stride : (y+1)*strip.Stride]
+        shift := min(strip.Rect.Dx(), max(0, start + f.Slant(base - y)))
+        row := strip.Pix[y * strip.Stride : (y + 1) * strip.Stride]
 
-        copy(row[4*shift:], row)
-        clear(row[:4*shift])
+        copy(row[4 * shift:], row)
+        clear(row[:4 * shift])
     }
 }
 
@@ -485,7 +483,7 @@ func (p *Painter) Draw(f Face, text string, ink, dpi, limit int) *image.RGBA {
 
     m := f.Metrics()
     left, right := f.Overhang()
-    w := max(1, min(8192, limit, left+m.Width(text)+right))
+    w := max(1, min(8192, limit, left + m.Width(text) + right))
     out := image.NewRGBA(image.Rect(0, 0, p.px(w), p.px(m.Height())))
     brush := image.NewUniform(color.RGBA{byte(ink >> 16), byte(ink >> 8), byte(ink), 255})
     raster := m
@@ -527,7 +525,7 @@ func (p *Painter) Draw(f Face, text string, ink, dpi, limit int) *image.RGBA {
 
         for y := range size.Y {
             for x := range size.X {
-                rotated.SetRGBA(y, size.X-1-x, out.RGBAAt(x, y))
+                rotated.SetRGBA(y, size.X - 1 - x, out.RGBAAt(x, y))
             }
         }
 

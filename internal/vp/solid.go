@@ -39,7 +39,7 @@ func (r *ranking) normalize() {
     clear(r.first[:])
 
     for i := range r.score {
-        r.score[i] = 7 - i/32
+        r.score[i] = 7 - i / 32
         r.first[r.score[i]] = i / 32 * 32
     }
 }
@@ -54,6 +54,7 @@ func (r *ranking) promote(index, limit int) int {
     head := r.first[score]
     value := r.symbols[index]
     r.symbols[index], r.symbols[head] = r.symbols[head], value
+
     r.first[score]++
     r.score[head]++
 
@@ -74,13 +75,13 @@ type memberBits struct {
 func (b *memberBits) peek() int {
     p := b.bit / 8
 
-    if p >= len(b.data)-2 {
+    if p >= len(b.data) - 2 {
         return 0
     }
 
-    window := int(b.data[p])<<16 | int(b.data[p+1])<<8 | int(b.data[p+2])
+    window := int(b.data[p]) << 16 | int(b.data[p + 1]) << 8 | int(b.data[p + 2])
 
-    return window >> (8 - b.bit%8) & 65535
+    return window >> (8 - b.bit % 8) & 65535
 }
 
 // take consumes the next width bits and returns their unsigned value.
@@ -112,7 +113,7 @@ var (
 
 // number returns one canonical symbol from the selected codebook.
 func (b *memberBits) number(table codebook) int {
-    value, width, base := b.peek()&0xfff0, table.width, 0
+    value, width, base := b.peek() & 0xfff0, table.width, 0
 
     for _, count := range table.counts {
         span := count << (16 - width)
@@ -123,6 +124,7 @@ func (b *memberBits) number(table codebook) int {
 
         value -= span
         base += count
+
         width++
     }
 
@@ -154,13 +156,13 @@ func (b *memberBits) placement(mean int) int {
 // flag consumes one mode bit, refilling the flag register as needed.
 func (s *solidStream) flag(b *memberBits) bool {
     if b.remaining == 0 {
-        b.flags = s.flags.promote(b.number(rank2)&255, 255)
+        b.flags = s.flags.promote(b.number(rank2) & 255, 255)
         b.remaining = 8
     }
 
     b.remaining--
 
-    return b.flags&(1<<b.remaining) != 0
+    return b.flags & (1 << b.remaining) != 0
 }
 
 // adjustWeight updates the relative likelihood of literal and match tokens.
@@ -188,7 +190,7 @@ func (s *solidStream) emit(b *memberBits) {
             }
 
             n := 3 + b.take(1)
-            distance := b.number(rank2)*32 + b.take(5)
+            distance := b.number(rank2) * 32 + b.take(5)
 
             s.copyMatch(distance, n)
 
@@ -198,6 +200,7 @@ func (s *solidStream) emit(b *memberBits) {
         at = (at + 255) & 255
     } else {
         b.plain = s.consecutive >= 16 && b.remaining == 0
+
         s.consecutive++
     }
 
@@ -218,7 +221,7 @@ func (s *solidStream) copyMatch(distance, n int) {
     }
 
     for range n {
-        s.history = append(s.history, s.history[len(s.history)-distance])
+        s.history = append(s.history, s.history[len(s.history) - distance])
     }
 }
 
@@ -250,7 +253,7 @@ func (s *solidStream) shortCode(b *memberBits) int {
     }
 
     for code, width := range sizes {
-        if (prefix^values[code])>>(8-width) == 0 {
+        if (prefix ^ values[code]) >> (8 - width) == 0 {
             b.bit += width
 
             return code
@@ -296,7 +299,7 @@ func (s *solidStream) shortMatch(b *memberBits) {
             s.copyMatch(s.distance, s.length)
 
         case code >= 10:
-            distance := s.recent[code-10]
+            distance := s.recent[code - 10]
             n := 2 + b.number(lengthA)
 
             if n == 257 && code == 10 {
@@ -323,10 +326,10 @@ func (s *solidStream) shortMatch(b *memberBits) {
             distance := s.near[at]
 
             if at > 0 {
-                s.near[at-1], s.near[at] = distance, s.near[at-1]
+                s.near[at - 1], s.near[at] = distance, s.near[at - 1]
             }
 
-            s.remember(distance+1, code+2)
+            s.remember(distance + 1, code + 2)
     }
 }
 
@@ -368,10 +371,11 @@ func (s *solidStream) longMatch(b *memberBits) {
     at := b.number(table)
     s.highMean += at
     s.highMean -= s.highMean >> 8
-    distance := s.high.promote(at&255, 255)*128 + b.take(7)
+    distance := s.high.promote(at & 255, 255) * 128 + b.take(7)
 
     if n == 0 && distance <= s.threshold {
         s.smallMean++
+
         s.smallMean -= s.smallMean >> 8
     } else if n != 1 && n != 4 && s.smallMean > 0 {
         s.smallMean--
@@ -402,7 +406,7 @@ func (s *solidStream) member(packed []byte, size int, checksum uint32) ([]byte, 
     start := len(s.history)
     end := start + size
 
-    for len(s.history) < end && b.bit < len(packed)*8 {
+    for len(s.history) < end && b.bit < len(packed) * 8 {
         if b.plain {
             s.emit(&b)
 
@@ -465,14 +469,13 @@ func readSolid(data []byte, wanted map[string]bool, files map[string][]byte) err
         nameEnd := 32 + int(order.Uint16(data[26:]))
 
         if data[2] != 116 || data[24] != 15 || data[25] != 53 ||
-            header < nameEnd || header > len(data) || size < 0 || size > len(data)-header ||
-            expanded < 0 || expanded > 4<<20-len(s.history) {
+            header < nameEnd || header > len(data) || size < 0 || size > len(data) - header ||
+            expanded < 0 || expanded > 4 << 20 - len(s.history) {
             return fmt.Errorf("invalid VP file header")
         }
 
         name := string(data[32:nameEnd])
-        contents, err := s.member(data[header:header+size], expanded, order.Uint32(data[16:]))
-
+        contents, err := s.member(data[header:header + size], expanded, order.Uint32(data[16:]))
         if err != nil {
             return fmt.Errorf("%s: %w", name, err)
         }
@@ -487,7 +490,7 @@ func readSolid(data []byte, wanted map[string]bool, files map[string][]byte) err
             }
         }
 
-        data = data[header+size:]
+        data = data[header + size:]
     }
 
     return fmt.Errorf("missing VP files: %v", wanted)

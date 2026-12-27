@@ -42,11 +42,11 @@ type Topic struct {
 // region returns a range inside data or nil for an invalid offset or length.
 // It avoids adding guest lengths before validating them on 32-bit Wasm.
 func region(data []byte, start, size int) []byte {
-    if start < 0 || size < 0 || start > len(data) || size > len(data)-start {
+    if start < 0 || size < 0 || start > len(data) || size > len(data) - start {
         return nil
     }
 
-    return data[start : start+size]
+    return data[start : start + size]
 }
 
 // offset reads a file position from an already validated header or table.
@@ -59,7 +59,7 @@ func offset(data []byte, pos int) int {
 func Open(data []byte) (*Book, error) {
     const headerSize = 155
 
-    if len(data) < headerSize || len(data) > 16<<20 ||
+    if len(data) < headerSize || len(data) > 16 << 20 ||
         string(data[:3]) != "HSP" || data[6] != 2 {
         return nil, errBook
     }
@@ -71,11 +71,11 @@ func Open(data []byte) (*Book, error) {
     }
 
     encoding := codePage(region(data, offset(data, 83), offset(data, 87)))
-    cells := region(data, offset(data, 64), 4*int(le.Uint16(data[62:])))
+    cells := region(data, offset(data, 64), 4 * int(le.Uint16(data[62:])))
     words := region(data, offset(data, 74), offset(data, 68))
     count := int(le.Uint16(data[72:]))
 
-    if len(cells) == 0 || count == 0 || len(words) < count || len(words) > 2<<20 {
+    if len(cells) == 0 || count == 0 || len(words) < count || len(words) > 2 << 20 {
         return nil, errBook
     }
 
@@ -162,35 +162,35 @@ func (b *Book) readTopics(encoding *charmap.Charmap) bool {
     count := int(le.Uint16(b.data[8:]))
     start := offset(b.data, 10)
     contents := region(b.data, start, offset(b.data, 14))
-    index := region(b.data, offset(b.data, 18), count*4)
+    index := region(b.data, offset(b.data, 18), count * 4)
 
-    if count == 0 || count > 8192 || index == nil || len(contents) < 3*count {
+    if count == 0 || count > 8192 || index == nil || len(contents) < 3 * count {
         return false
     }
 
     b.Topics = make([]Topic, count)
 
     for i := range b.Topics {
-        pos := offset(index, 4*i)
+        pos := offset(index, 4 * i)
 
-        if pos < start || pos-start >= len(contents) {
+        if pos < start || pos - start >= len(contents) {
             return false
         }
 
-        record := region(contents, pos-start, int(contents[pos-start]))
+        record := region(contents, pos - start, int(contents[pos - start]))
 
-        if len(record) < 3 || record[1]&0x20 != 0 {
+        if len(record) < 3 || record[1] & 0x20 != 0 {
             return false
         }
 
-        end := 3 + 2*int(record[2])
+        end := 3 + 2 * int(record[2])
 
         if end > len(record) {
             return false
         }
 
         for j := 3; j < end; j += 2 {
-            if int(le.Uint16(record[j:])) >= len(b.cells)/4 {
+            if int(le.Uint16(record[j:])) >= len(b.cells) / 4 {
                 return false
             }
         }
@@ -198,7 +198,7 @@ func (b *Book) readTopics(encoding *charmap.Charmap) bool {
         b.Topics[i] = Topic{
             Title:  decode(encoding, record[end:]),
             Level:  int(record[1] & 15),
-            Hidden: record[1]&0x40 != 0,
+            Hidden: record[1] & 0x40 != 0,
             cells:  record[3:end],
         }
     }
@@ -215,14 +215,14 @@ func (b *Book) readResources(header int) bool {
         return true
     }
 
-    table := region(b.data, offset(b.data, header+2), count*4)
+    table := region(b.data, offset(b.data, header + 2), count * 4)
 
     if table == nil {
         return false
     }
 
-    for i := 0; i < count*2; i += 2 {
-        topic := int(le.Uint16(table[2*count+i:]))
+    for i := 0; i < count * 2; i += 2 {
+        topic := int(le.Uint16(table[2 * count + i:]))
 
         if topic >= len(b.Topics) {
             return false

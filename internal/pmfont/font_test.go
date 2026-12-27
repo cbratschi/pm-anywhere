@@ -34,8 +34,8 @@ func TestMeasurements(t *testing.T) {
         for _, dpi := range []int{96, 120, 144, 192, 96} {
             im := p.Draw(Default, text, 0x80, dpi, 4096)
 
-            if im.Bounds().Dx() != (m.Width(text)*dpi+48)/96 ||
-                im.Bounds().Dy() != (m.Height()*dpi+48)/96 ||
+            if im.Bounds().Dx() != (m.Width(text) * dpi + 48) / 96 ||
+                im.Bounds().Dy() != (m.Height() * dpi + 48) / 96 ||
                 bytes.Equal(im.Pix, make([]byte, len(im.Pix))) {
                 t.Fatal(text, dpi, im.Bounds())
             }
@@ -79,7 +79,6 @@ func TestPersonalCache(t *testing.T) {
     }
 
     data, err := os.ReadFile(path)
-
     if err != nil {
         t.Fatal(err)
     }
@@ -118,7 +117,7 @@ func TestPersonalCache(t *testing.T) {
         t.Fatal("painter retained substituted glyphs")
     }
 
-    data[len(data)-8193] = 0
+    data[len(data) - 8193] = 0
 
     if InstallWarpSans(data) == nil || Default.Metrics().Source != "WarpSans" {
         t.Fatal("invalid cache replaced current font")

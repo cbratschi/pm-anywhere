@@ -31,7 +31,7 @@ func openCache(base string) *os.Root {
     info, err := parent.Lstat(folder)
 
     if err != nil || !info.IsDir() ||
-        runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+        runtime.GOOS != "windows" && info.Mode().Perm() & 0077 != 0 {
         return nil
     }
 

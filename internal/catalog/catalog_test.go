@@ -130,7 +130,7 @@ func TestLocalAndCachedArchives(t *testing.T) {
     checkLoad(t, item, apps, cache, server, 1)
     checkLoad(t, item, apps, cache, server, 1)
 
-    if server.calls[0] != "GET "+item.url+" identity" {
+    if server.calls[0] != "GET " + item.url + " identity" {
         t.Fatal(server.calls)
     }
 

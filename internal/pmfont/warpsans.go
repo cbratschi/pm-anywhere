@@ -23,7 +23,7 @@ type strike struct {
 type family [4]*Metrics
 
 // CacheSize is the exact on-disk and loopback payload size.
-var CacheSize = len(cacheMagic) + 4*binary.Size(strike{})
+var CacheSize = len(cacheMagic) + 4 * binary.Size(strike{})
 
 // EncodeWarpSans converts FOCA column-major bitmaps into row masks. No
 // executable pages, paths, or non-font resources are copied to the cache.
@@ -34,9 +34,8 @@ func EncodeWarpSans(resources [4][]byte) ([]byte, error) {
 
     for i, raw := range resources {
         s, err := decodeFOCA(raw, i)
-
         if err != nil {
-            return nil, fmt.Errorf("WarpSans resource %d: %w", 300+i, err)
+            return nil, fmt.Errorf("WarpSans resource %d: %w", 300 + i, err)
         }
 
         if err = binary.Write(&data, binary.LittleEndian, s); err != nil {
@@ -62,25 +61,25 @@ func decodeFOCA(raw []byte, i int) (*strike, error) {
         name += " Bold"
     }
 
-    if len(raw) < 216+256*6 || len(raw) > 65536 || long(0) != 0xfffffffe || long(4) != 20 ||
+    if len(raw) < 216 + 256 * 6 || len(raw) > 65536 || long(0) != 0xfffffffe || long(4) != 20 ||
         string(raw[8:17]) != "OS/2 FONT" || long(20) != 1 || long(24) != 168 ||
         string(bytes.TrimRight(raw[60:92], "\x00")) != name || long(188) != 2 ||
-        long(192) != len(raw)-216 || word(196) != 0x42 || word(198) != 0x81 || word(200) != 6 ||
-        long(len(raw)-8) != 0xffffffff || long(len(raw)-4) != 8 {
+        long(192) != len(raw) - 216 || word(196) != 0x42 || word(198) != 0x81 || word(200) != 6 ||
+        long(len(raw) - 8) != 0xffffffff || long(len(raw) - 4) != 8 {
         return nil, fmt.Errorf("unexpected bitmap format")
     }
 
     s := new(strike)
 
     for j := range s.Fields {
-        s.Fields[j] = uint16(word(92 + 2*j))
+        s.Fields[j] = uint16(word(92 + 2 * j))
     }
 
     h := word(204)
 
     if h < 1 ||
         h > 16 ||
-        (i >= 0 && h != 14+2*(i%2)) ||
+        (i >= 0 && h != 14 + 2 * (i % 2)) ||
         word(214) != word(100) ||
         word(134) != 0 ||
         word(136) < 255 {
@@ -88,19 +87,19 @@ func decodeFOCA(raw []byte, i int) (*strike, error) {
     }
 
     for c := range s.Advances {
-        off, w := long(216+6*c), word(220+6*c)
+        off, w := long(216 + 6 * c), word(220 + 6 * c)
 
-        if w < 1 || w > 16 || off < 216+256*6 || off+h*((w+7)/8) > len(raw)-8 {
+        if w < 1 || w > 16 || off < 216 + 256 * 6 || off + h * ((w + 7) / 8) > len(raw) - 8 {
             return nil, fmt.Errorf("invalid glyph %d", c)
         }
 
         s.Advances[c] = byte(w)
 
         for y := range h {
-            row := uint16(raw[off+y]) << 8
+            row := uint16(raw[off + y]) << 8
 
             if w > 8 {
-                row |= uint16(raw[off+h+y])
+                row |= uint16(raw[off + h + y])
             }
 
             s.Rows[c][y] = row & (0xffff << (16 - w))
@@ -120,8 +119,8 @@ func (s *strike) validate(i int) error {
     a := s.Fields
     hi := uint16(i % 2)
 
-    if a[1] != 850 || a[2] != 12+3*hi || a[4] != 12+hi || a[5] != 2+hi || a[13] != 14+2*hi ||
-        a[19] != 96+24*hi || a[20] != a[19] || a[25] != 90 || a[17] != uint16(5+2*(i/2)) ||
+    if a[1] != 850 || a[2] != 12 + 3 * hi || a[4] != 12 + hi || a[5] != 2 + hi || a[13] != 14 + 2 * hi ||
+        a[19] != 96 + 24 * hi || a[20] != a[19] || a[25] != 90 || a[17] != uint16(5 + 2 * (i / 2)) ||
         a[10] < 1 || a[11] > 16 || a[10] > a[11] || a[41] > a[5] {
         return fmt.Errorf("invalid WarpSans metrics")
     }
@@ -204,7 +203,6 @@ func (set *fontSet) addBitmap(raw []byte) error {
     }
 
     s, err := decodeFOCA(raw, -1)
-
     if err != nil {
         return err
     }
@@ -241,7 +239,7 @@ func (set *fontSet) addBitmap(raw []byte) error {
         MaxWidth: int(a[11]),
         Average:  int(a[10]),
         Bold:     a[17] >= 7,
-        Italic:   a[30]&1 != 0,
+        Italic:   a[30] & 1 != 0,
         bitmap:   s,
     }
 

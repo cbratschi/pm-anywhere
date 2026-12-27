@@ -8,9 +8,9 @@ import (
 // TestBitmapColumns exercises a synthetic nine-pixel cell, including its
 // second column of bytes. No glyph data comes from a real font.
 func TestBitmapColumns(t *testing.T) {
-    const start = 216 + 256*6
+    const start = 216 + 256 * 6
 
-    b := make([]byte, start+28+8)
+    b := make([]byte, start + 28 + 8)
     word := func(pos, n int) { binary.LittleEndian.PutUint16(b[pos:], uint16(n)) }
     long := func(pos, n int) { binary.LittleEndian.PutUint32(b[pos:], uint32(n)) }
 
@@ -36,11 +36,11 @@ func TestBitmapColumns(t *testing.T) {
         25: 90,
         41: 2,
     } {
-        word(92+j*2, n)
+        word(92 + j * 2, n)
     }
 
     long(188, 2)
-    long(192, len(b)-216)
+    long(192, len(b) - 216)
     word(196, 0x42)
     word(198, 0x81)
     word(200, 6)
@@ -48,17 +48,16 @@ func TestBitmapColumns(t *testing.T) {
     word(214, 12)
 
     for c := range 256 {
-        long(216+c*6, start)
-        word(220+c*6, 9)
+        long(216 + c * 6, start)
+        word(220 + c * 6, 9)
     }
 
-    b[start+1], b[start+15] = 0x80, 0xff
+    b[start + 1], b[start + 15] = 0x80, 0xff
 
-    long(len(b)-8, 0xffffffff)
-    long(len(b)-4, 8)
+    long(len(b) - 8, 0xffffffff)
+    long(len(b) - 4, 8)
 
     s, err := decodeFOCA(b, 0)
-
     if err != nil {
         t.Fatal(err)
     }
@@ -79,13 +78,13 @@ func TestBitmapColumns(t *testing.T) {
         t.Fatal("custom OS/2 bitmap font")
     }
 
-    for _, bad := range [][]byte{nil, b[:216], b[:len(b)-1]} {
+    for _, bad := range [][]byte{nil, b[:216], b[:len(b) - 1]} {
         if _, err := decodeFOCA(bad, 0); err == nil {
             t.Fatal("accepted truncated bitmap")
         }
     }
 
-    long(216, len(b)-2)
+    long(216, len(b) - 2)
 
     if _, err := decodeFOCA(b, 0); err == nil {
         t.Fatal("accepted invalid glyph offset")

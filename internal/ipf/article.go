@@ -42,7 +42,7 @@ func (b *Book) Article(index int) ([]Span, error) {
     for i := 0; i < len(cells); i += 2 {
         number := int(le.Uint16(cells[i:]))
 
-        if !d.cell(offset(b.cells, 4*number)) {
+        if !d.cell(offset(b.cells, 4 * number)) {
             return nil, errBook
         }
     }
@@ -59,10 +59,10 @@ func (d *decoder) cell(start int) bool {
         return false
     }
 
-    local := region(d.book.data, offset(header, 1), 2*int(header[5]))
-    text := region(d.book.data, start+8, int(le.Uint16(header[6:])))
+    local := region(d.book.data, offset(header, 1), 2 * int(header[5]))
+    text := region(d.book.data, start + 8, int(le.Uint16(header[6:])))
 
-    if local == nil || text == nil || d.consumed+len(text) > 1<<20 {
+    if local == nil || text == nil || d.consumed + len(text) > 1 << 20 {
         return false
     }
 
@@ -124,7 +124,7 @@ func (d *decoder) cell(start int) bool {
                 d.pending = d.automatic
         }
 
-        if d.expanded > 256<<10 || len(d.spans) > 32768 {
+        if d.expanded > 256 << 10 || len(d.spans) > 32768 {
             return false
         }
     }
@@ -152,7 +152,7 @@ func (d *decoder) escape(code byte, data []byte) bool {
                 return false
             }
 
-            d.style.Indent = max(0, int(data[0])-1)
+            d.style.Indent = max(0, int(data[0]) - 1)
 
         case 0x04:
             if len(data) == 0 {
@@ -186,13 +186,13 @@ func (d *decoder) escape(code byte, data []byte) bool {
 
             relative := offset(data, 1)
 
-            if relative < 0 || relative >= len(d.book.data)-base {
+            if relative < 0 || relative >= len(d.book.data) - base {
                 return false
             }
 
             part := d.style
             part.Picture = base + relative
-            part.Centered = data[0]&4 != 0
+            part.Centered = data[0] & 4 != 0
 
             d.spans = append(d.spans, part)
             d.pending = false

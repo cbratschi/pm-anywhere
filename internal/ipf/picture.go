@@ -24,14 +24,14 @@ func (b *Book) Picture(start, pixelLimit int) (*image.Paletted, error) {
     bits := int(le.Uint16(header[24:]))
 
     if width == 0 || height == 0 || width > 4096 || height > 4096 ||
-        width*height > pixelLimit || bits != 1 && bits != 4 && bits != 8 {
+        width * height > pixelLimit || bits != 1 && bits != 4 && bits != 8 {
         return nil, errBook
     }
 
     //the packed color table uses BGR triples even when offBits describes a newer header
-    palette := make(color.Palette, 1<<bits)
+    palette := make(color.Palette, 1 << bits)
     base := start + 26
-    colors := region(b.data, base, 3*len(palette))
+    colors := region(b.data, base, 3 * len(palette))
     blocks := base + len(colors)
     size := region(b.data, blocks, 4)
 
@@ -40,7 +40,7 @@ func (b *Book) Picture(start, pixelLimit int) (*image.Paletted, error) {
     }
 
     for i := range palette {
-        rgb := colors[3*i:]
+        rgb := colors[3 * i:]
         palette[i] = color.RGBA{
             R: rgb[2],
             G: rgb[1],
@@ -49,9 +49,9 @@ func (b *Book) Picture(start, pixelLimit int) (*image.Paletted, error) {
         }
     }
 
-    stride := (width*bits + 31) / 32 * 4
-    data := region(b.data, blocks+4, offset(size, 0))
-    pixels := make([]byte, stride*height)
+    stride := (width * bits + 31) / 32 * 4
+    data := region(b.data, blocks + 4, offset(size, 0))
+    pixels := make([]byte, stride * height)
 
     if !readBlocks(data, pixels) {
         return nil, errBook
@@ -60,12 +60,12 @@ func (b *Book) Picture(start, pixelLimit int) (*image.Paletted, error) {
     bitmap := image.NewPaletted(image.Rect(0, 0, width, height), palette)
 
     for y := range height {
-        row := pixels[(height-1-y)*stride:]
-        target := bitmap.Pix[y*bitmap.Stride:]
+        row := pixels[(height - 1 - y) * stride:]
+        target := bitmap.Pix[y * bitmap.Stride:]
 
         for x := range width {
-            shift := 8 - bits - (x*bits)%8
-            target[x] = row[x*bits/8] >> shift & byte(len(palette)-1)
+            shift := 8 - bits - (x * bits) % 8
+            target[x] = row[x * bits / 8] >> shift & byte(len(palette) - 1)
         }
     }
 
@@ -84,7 +84,7 @@ func readBlocks(data, pixels []byte) bool {
     blockSize := int(le.Uint16(data))
 
     //limit the number of decompressor allocations for very small blocks
-    if len(pixels) > blockSize*maxBlocks {
+    if len(pixels) > blockSize * maxBlocks {
         return false
     }
 
@@ -97,12 +97,12 @@ func readBlocks(data, pixels []byte) bool {
 
         size := int(le.Uint16(data))
 
-        if size < 1 || size > len(data)-2 {
+        if size < 1 || size > len(data) - 2 {
             return false
         }
 
         count := min(len(pixels), blockSize)
-        payload := data[3 : 2+size]
+        payload := data[3 : 2 + size]
 
         switch data[2] {
             case 0:
@@ -122,7 +122,7 @@ func readBlocks(data, pixels []byte) bool {
         }
 
         pixels = pixels[count:]
-        data = data[2+size:]
+        data = data[2 + size:]
     }
 
     return len(data) == 0
@@ -132,7 +132,6 @@ func readBlocks(data, pixels []byte) bool {
 // width one entry early, as in TIFF. Reject both short and excess output.
 func expandBlock(data, output []byte) bool {
     reader := lzw.NewReader(bytes.NewReader(data), lzw.MSB, 8)
-
     defer reader.Close()
 
     if _, err := io.ReadFull(reader, output); err != nil {

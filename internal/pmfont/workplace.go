@@ -46,7 +46,7 @@ func (f embeddedFace) screen(em, ascent int) *strike {
     var loc, data []byte
 
     for i := range word(f.data[4:]) {
-        e := f.data[12+16*i:]
+        e := f.data[12 + 16 * i:]
 
         switch string(e[:4]) {
             case "EBLC":
@@ -64,7 +64,7 @@ func (f embeddedFace) screen(em, ascent int) *strike {
     var size []byte
 
     for i := range long(loc[4:]) {
-        r := loc[8+48*i:]
+        r := loc[8 + 48 * i:]
 
         if int(r[44]) == em && int(r[45]) == em && r[46] == 1 {
             size = r
@@ -80,7 +80,7 @@ func (f embeddedFace) screen(em, ascent int) *strike {
     index := loc[long(size):]
     glyph := func(id int) []byte {
         for i := range long(size[8:]) {
-            r := index[i*8:]
+            r := index[i * 8:]
 
             if id < word(r) || id > word(r[2:]) {
                 continue
@@ -92,10 +92,10 @@ func (f embeddedFace) screen(em, ascent int) *strike {
                 return nil
             }
 
-            offsets := table[8+4*(id-word(r)):]
+            offsets := table[8 + 4 * (id - word(r)):]
             start := long(table[4:])
 
-            return data[start+long(offsets) : start+long(offsets[4:])]
+            return data[start + long(offsets) : start + long(offsets[4:])]
         }
 
         return nil
@@ -120,13 +120,13 @@ func (f embeddedFace) screen(em, ascent int) *strike {
         }
 
         h, w := int(g[0]), int(g[1])
-        left, top := int(int8(g[2])), ascent-int(int8(g[3]))
+        left, top := int(int8(g[2])), ascent - int(int8(g[3]))
         s.Advances[c] = max(1, g[4])
 
         for bit := range h * w {
-            x, y := left+bit%w, top+bit/w
+            x, y := left + bit % w, top + bit / w
 
-            if x >= 0 && x < 16 && y >= 0 && y < 16 && g[5+bit/8]&(0x80>>(bit%8)) != 0 {
+            if x >= 0 && x < 16 && y >= 0 && y < 16 && g[5 + bit / 8] & (0x80 >> (bit % 8)) != 0 {
                 s.Rows[c][y] |= 0x8000 >> x
             }
         }

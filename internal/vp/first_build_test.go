@@ -44,7 +44,7 @@ func (units *builtUnits) check(t *testing.T) {
     }
 
     for i, name := range units.names {
-        if !expected[name] || units.counts[i] != i+1 {
+        if !expected[name] || units.counts[i] != i + 1 {
             t.Fatalf("unexpected unit %q at index %d, counts %v", name, i, units.counts)
         }
 
