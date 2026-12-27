@@ -116,7 +116,7 @@ func (p benchmarkProgram) load() (*pm.Machine, error) {
     if p.gallery {
         var gallery []byte
 
-        if gallery, err = program.DemoGallery("../../"+p.files[0], "../../"+p.files[1]); err != nil {
+        if gallery, err = program.DemoGallery("../../" + p.files[0], "../../" + p.files[1]); err != nil {
             m.Close()
 
             return nil, err
@@ -130,7 +130,7 @@ func (p benchmarkProgram) load() (*pm.Machine, error) {
     }
 
     for _, file := range p.files {
-        if _, err := program.Import(m.Drive, "../../"+file); err != nil {
+        if _, err := program.Import(m.Drive, "../../" + file); err != nil {
             m.Close()
 
             return nil, err
@@ -251,7 +251,6 @@ func nextEvent(want string) ([]string, error) {
     const timeoutMS = "5000"
 
     token := call("after", timeoutMS, "post benchmarkTimeout")
-
     defer call("after", "cancel", token)
 
     for {
@@ -349,7 +348,7 @@ func (b *desktopBench) runs() []pm.TextRun {
 func (b *desktopBench) clickLabel(step, caption string) error {
     for _, row := range b.runs() {
         if row.Text == caption {
-            return b.action(step, "click", num(row.Left()+4), num(row.Y+5), "0")
+            return b.action(step, "click", num(row.Left() + 4), num(row.Y + 5), "0")
         }
     }
 
@@ -391,7 +390,7 @@ func verifyImage(before, after image.Image, step string) error {
                 case "negative":
                     const full = 0xffff
 
-                    if r+rr != full || g+gg != full || blue+bb != full || a != aa {
+                    if r + rr != full || g + gg != full || blue + bb != full || a != aa {
                         return fmt.Errorf("wrong negative pixel at %d,%d", x, y)
                     }
 
@@ -503,7 +502,7 @@ func (b *desktopBench) results() error {
 
         if len(before) == 0 || len(after) == 0 ||
             before[0].Text != after[0].Text ||
-            before[0].Y-after[0].Y != rowHeight {
+            before[0].Y - after[0].Y != rowHeight {
             return fmt.Errorf("results did not scroll by one line")
         }
     }
@@ -544,7 +543,7 @@ func (b *desktopBench) results() error {
         }
     }
 
-    last := &b.samples[len(b.samples)-1]
+    last := &b.samples[len(b.samples) - 1]
 
     for _, run := range b.runs() {
         last.Rows = append(last.Rows, run.Text)
@@ -567,9 +566,9 @@ func (b *desktopBench) resize() error {
     clientH := number(call("winfo", "height", ".paper.view"))
 
     for i := 1; i <= benchResizeSteps; i++ {
-        scale := min(i, benchResizeSteps-i)
-        x, y := pixels(dx*scale, b.window.dpi), pixels(dy*scale, b.window.dpi)
-        geometry := num(width+x) + "x" + num(height+y)
+        scale := min(i, benchResizeSteps - i)
+        x, y := pixels(dx * scale, b.window.dpi), pixels(dy * scale, b.window.dpi)
+        geometry := num(width + x) + "x" + num(height + y)
 
         call("set", "::pending", "")
 
@@ -583,8 +582,8 @@ func (b *desktopBench) resize() error {
             return err
         }
 
-        if number(call("winfo", "width", ".paper.view")) != clientW+x ||
-            number(call("winfo", "height", ".paper.view")) != clientH+y {
+        if number(call("winfo", "width", ".paper.view")) != clientW + x ||
+            number(call("winfo", "height", ".paper.view")) != clientH + y {
             return fmt.Errorf("client did not follow the native resize at step %d", i)
         }
     }
@@ -620,7 +619,7 @@ func (b *desktopBench) exercise(key string) error {
 
             for _, row := range m.Browser().Runs {
                 if row.Text == name {
-                    if err := b.action("hover", "move", num(row.X+4), num(row.Y+5)); err != nil {
+                    if err := b.action("hover", "move", num(row.X + 4), num(row.Y + 5)); err != nil {
                         return err
                     }
 
@@ -708,7 +707,7 @@ func TestBenchmarkImageChecks(t *testing.T) {
         t.Fatal(err)
     }
 
-    negative.Pix[len(negative.Pix)-1]--
+    negative.Pix[len(negative.Pix) - 1]--
 
     if verifyImage(original, negative, "undo") == nil ||
         verifyImage(original, nil, "undo") == nil ||

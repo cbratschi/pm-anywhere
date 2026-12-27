@@ -23,12 +23,12 @@ type stripKey struct {
 // intersecting fill determines the stroke color on each selected row.
 func paintOutline(view *pm.BrowserView) {
     for _, edge := range view.Outline {
-        strip := image.Rect(edge.X, edge.Y, edge.X+edge.W, edge.Y+edge.H)
+        strip := image.Rect(edge.X, edge.Y, edge.X + edge.W, edge.Y + edge.H)
         edge.RGB ^= 0xcccccc
         parts := []pm.Mark{edge}
 
         for _, fill := range view.Marks {
-            overlap := strip.Intersect(image.Rect(fill.X, fill.Y, fill.X+fill.W, fill.Y+fill.H))
+            overlap := strip.Intersect(image.Rect(fill.X, fill.Y, fill.X + fill.W, fill.Y + fill.H))
 
             if overlap.Empty() {
                 continue
@@ -97,7 +97,7 @@ func (w *window) renderClient() {
         }
     }
 
-    count, budget := 0, 512*1024
+    count, budget := 0, 512 * 1024
     stringsAt := func(canvas string, src []pm.TextRun) {
         for _, r := range src {
             width := min(8192, r.Width())
@@ -135,7 +135,7 @@ func (w *window) renderClient() {
 
             if view != nil && canvas == ".paper.view" {
                 treeLink := r.X < view.TreeWidth && r.Y >= view.TreeTop
-                fileLink := r.X >= view.TreeWidth+view.Split && (r.Color == 1 || r.Color == 9)
+                fileLink := r.X >= view.TreeWidth + view.Split && (r.Color == 1 || r.Color == 9)
 
                 if treeLink || fileLink {
                     tag = "link"
@@ -153,7 +153,7 @@ func (w *window) renderClient() {
     if content != nil {
         fields = content.Fields
 
-        call("armScroll", num(content.ScrollDelay), num(content.Width-content.ScrollWidth))
+        call("armScroll", num(content.ScrollDelay), num(content.Width - content.ScrollWidth))
         call(".paper.view", "delete", "guest")
 
         if layer := content.ControlLayer(w.dpi); layer != nil {
@@ -221,6 +221,7 @@ func (w *window) renderClient() {
         call("pointerTimer", num(view.HoverWindow), num(view.HoverSerial), num(view.HoverDelay))
 
         fields = view.Fields
+
         paintMarks(".paper.view", view.Marks)
         paintMarks(".tools.gpi", view.ToolMarks)
         paintMarks(".fileStatus", view.StatusMarks)
@@ -306,7 +307,7 @@ func (w *window) renderClient() {
     call("finishFields")
 
     for i := count; i < len(w.strips); i++ {
-        call("image", "delete", "pmText"+num(i))
+        call("image", "delete", "pmText" + num(i))
     }
 
     w.strips = w.strips[:count]
@@ -408,7 +409,7 @@ func (w *window) chooseDrive() error {
 
 // paintMarks batches a window's retained GPI primitives into a single Tcl call.
 func paintMarks(canvas string, marks []pm.Mark) {
-    args := make([]string, 0, 2+6*len(marks))
+    args := make([]string, 0, 2 + 6 * len(marks))
     args = append(args, "paintMarks", canvas)
 
     for _, r := range marks {

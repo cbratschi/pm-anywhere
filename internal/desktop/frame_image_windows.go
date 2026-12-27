@@ -35,7 +35,7 @@ func newFrameBitmap(dc uintptr, width, height int) (uintptr, []byte) {
 
     var bits *byte
 
-    header := [10]uint32{40, uint32(width), uint32(-height), 1 | 32<<16}
+    header := [10]uint32{40, uint32(width), uint32(-height), 1 | 32 << 16}
     bitmap, _, _ := frameBitmap.Call(
         dc,
         uintptr(unsafe.Pointer(&header[0])),
@@ -55,7 +55,7 @@ func newFrameBitmap(dc uintptr, width, height int) (uintptr, []byte) {
         return 0, nil
     }
 
-    return bitmap, unsafe.Slice(bits, width*height*4)
+    return bitmap, unsafe.Slice(bits, width * height * 4)
 }
 
 // frameImage retains the inactive PM chrome, menus, fields and status bar at
@@ -70,7 +70,7 @@ func frameImage(remaining int) *image.RGBA {
     width := number(call("winfo", "width", "."))
     height := number(call("winfo", "height", "."))
 
-    if width < 1 || height < 1 || width > 8192 || height > 8192 || width*height > remaining {
+    if width < 1 || height < 1 || width > 8192 || height > 8192 || width * height > remaining {
         return nil
     }
 
@@ -132,10 +132,10 @@ func frameImage(remaining int) *image.RGBA {
     frame := image.NewRGBA(image.Rect(0, 0, width, height))
 
     for i := 0; i < len(data); i += 4 {
-        frame.Pix[i] = data[i+2]
-        frame.Pix[i+1] = data[i+1]
-        frame.Pix[i+2] = data[i]
-        frame.Pix[i+3] = 255
+        frame.Pix[i] = data[i + 2]
+        frame.Pix[i + 1] = data[i + 1]
+        frame.Pix[i + 2] = data[i]
+        frame.Pix[i + 3] = 255
     }
 
     return frame

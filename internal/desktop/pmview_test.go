@@ -71,35 +71,29 @@ func checkPMViewWindow() (err error) {
     }()
 
     name, data, err := program.Read(path, "")
-
     if err != nil {
         return err
     }
 
     archive, err := program.ReadFile(path)
-
     if err != nil {
         return err
     }
 
     help, err := program.PMViewHelp(archive)
-
     if err != nil {
         return err
     }
 
     image, err := os.ReadFile("../../apps/SPIRAL.BMP")
-
     if err != nil {
         return err
     }
 
     m, err := pm.New(name, data, "C:\\SPIRAL.BMP")
-
     if err != nil {
         return err
     }
-
     defer m.Close()
 
     if _, err := m.Drive.Put("SPIRAL.BMP", image); err != nil {
@@ -204,7 +198,7 @@ func checkPMViewWindow() (err error) {
             continue
         }
 
-        if err := w.clickClient(field.X+12, field.Y+8); err != nil {
+        if err := w.clickClient(field.X + 12, field.Y + 8); err != nil {
             return err
         }
 
@@ -421,7 +415,7 @@ func (w *window) checkPMViewCopy(owner string, source []byte) error {
             continue
         }
 
-        if err := w.clickClient(field.X+8, field.Y+8); err != nil {
+        if err := w.clickClient(field.X + 8, field.Y + 8); err != nil {
             return err
         }
 
@@ -529,7 +523,7 @@ func (w *window) checkPMViewConversion(owner string, source []byte) error {
             continue
         }
 
-        if err := w.clickClient(field.X+8, field.Y+8); err != nil {
+        if err := w.clickClient(field.X + 8, field.Y + 8); err != nil {
             return err
         }
 
@@ -560,7 +554,6 @@ func (w *window) checkPMViewConversion(owner string, source []byte) error {
     }
 
     data, err := m.Drive.CopyFile("C:\\COPY.PNG")
-
     if err != nil {
         return err
     }
@@ -593,13 +586,11 @@ func (w *window) chooseOutputFormat(prefix string) error {
 // checkConvertedPNG decodes both images independently and compares all channels.
 func checkConvertedPNG(source, exported []byte) error {
     original, err := bmp.Decode(bytes.NewReader(source))
-
     if err != nil {
         return err
     }
 
     converted, err := png.Decode(bytes.NewReader(exported))
-
     if err != nil {
         return err
     }
@@ -791,7 +782,7 @@ apply {{} {
         {4, "Zoom"},
     }
 
-    if call("set", "::itemState("+num(paste)+")") != "false false" {
+    if call("set", "::itemState(" + num(paste) + ")") != "false false" {
         return fmt.Errorf("Paste is enabled with an empty clipboard")
     }
 
@@ -1159,7 +1150,7 @@ func (w *window) ownerGeometry(level int) string {
         return ""
     }
 
-    if host := w.owners[level-1].host; host != nil {
+    if host := w.owners[level - 1].host; host != nil {
         var bounds string
 
         host.withParent(func() {
@@ -1196,7 +1187,7 @@ func (w *window) ownerPixel(x, y int) ([3]byte, bool) {
             top := number(call("winfo", "rooty", ".paper.view")) - number(call("winfo", "rooty", "."))
 
             if frame := frameImage(16000000); frame != nil {
-                pixel := frame.RGBAAt(left+dx, top+dy)
+                pixel := frame.RGBAAt(left + dx, top + dy)
                 rgb = [3]byte{pixel.R, pixel.G, pixel.B}
                 sampled = pixel.A != 0
             }
@@ -1216,7 +1207,7 @@ func (w *window) ownerPixel(x, y int) ([3]byte, bool) {
 // its range. A stale, unfiltered image can match either sample in isolation.
 func (w *window) checkSolarizeOwner(source *pm.Drawing, bright bool) error {
     for _, point := range [][2]int{{6, 12}, {source.W / 2, source.H / 2}} {
-        rgb, sampled := w.ownerPixel(source.X+point[0], source.Y+point[1])
+        rgb, sampled := w.ownerPixel(source.X + point[0], source.Y + point[1])
 
         if !sampled {
             return fmt.Errorf("missing owner pixel at %v", point)
@@ -1327,7 +1318,7 @@ func (w *window) checkSaveOptions(outer string) error {
 func (w *window) clickGuestLabel(label string) error {
     for _, run := range w.guest.Canvas().Runs {
         if run.Text == label {
-            return w.clickClient(run.Left()+3, run.Y+4)
+            return w.clickClient(run.Left() + 3, run.Y + 4)
         }
     }
 

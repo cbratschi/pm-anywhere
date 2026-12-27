@@ -79,7 +79,6 @@ func verifyToolRoles() error {
         }
 
         id, err := strconv.ParseUint(call("winfo", "id", name), 0, 64)
-
         if err != nil {
             return err
         }
@@ -87,7 +86,7 @@ func verifyToolRoles() error {
         hwnd, _, _ := rootWindow.Call(uintptr(id), rootAncestor)
         style, _, _ := windowStyle.Call(hwnd, extendedStyle)
 
-        if hwnd == 0 || style&(appWindow|toolWindow) != toolWindow {
+        if hwnd == 0 || style & (appWindow | toolWindow) != toolWindow {
             return fmt.Errorf("popup %s can create a taskbar button, style %x", name, style)
         }
     }
@@ -107,7 +106,7 @@ func verifyWindowRole(hwnd, parent uintptr) error {
     style, _, _ := windowStyle.Call(hwnd, extendedStyle)
     owner, _, _ := getWindow.Call(hwnd, queryOwner)
 
-    if hwnd == 0 || style&(appWindow|toolWindow) != expected || owner != parent {
+    if hwnd == 0 || style & (appWindow | toolWindow) != expected || owner != parent {
         return fmt.Errorf(
             "window %x has style %x and owner %x, want role %x and owner %x",
             hwnd,

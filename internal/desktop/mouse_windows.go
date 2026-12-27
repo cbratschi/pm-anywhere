@@ -23,7 +23,6 @@ func installMouseNavigation() func() {
 
     for _, path := range []string{".paper.view", ".tools", "."} {
         value, err := strconv.ParseUint(call("winfo", "id", path), 0, 64)
-
         if err != nil {
             continue
         }
@@ -67,7 +66,7 @@ func mouseNavigation(hwnd, msg, wparam, lparam, id, data uintptr) uintptr {
             selectInterpreter(data)
         }
 
-        _, _ = evalWords("post", "navigate", num(101+int(key)))
+        _, _ = evalWords("post", "navigate", num(101 + int(key)))
 
         return 1
     }

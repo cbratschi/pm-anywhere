@@ -50,14 +50,14 @@ func TestBitmapLayerTransfer(t *testing.T) {
 
     defer layer.close()
 
-    bounds := image.Rect(13, 11, 13+476, 11+312)
+    bounds := image.Rect(13, 11, 13 + 476, 11 + 312)
     first := uintptr(0)
 
     for i := range 6 {
         top := color.RGBA{R: 17, G: byte(i + 1), B: 73, A: 255}
         source := image.NewRGBA(bounds)
         upper := bounds
-        upper.Max.Y = bounds.Min.Y + bounds.Dy()/2
+        upper.Max.Y = bounds.Min.Y + bounds.Dy() / 2
 
         draw.Draw(source, upper, image.NewUniform(top), image.Point{}, draw.Src)
 
@@ -76,7 +76,7 @@ func TestBitmapLayerTransfer(t *testing.T) {
         layer.drawDIB(dc)
         flushFrame.Call()
 
-        bottom := pixels[len(pixels)-4:]
+        bottom := pixels[len(pixels) - 4:]
 
         if !bytes.Equal(pixels[:3], []byte{top.B, top.G, top.R}) ||
             !bytes.Equal(bottom[:3], []byte{255, 255, 255}) {

@@ -35,7 +35,7 @@ func (o Options) requestedTheme(event []string) (string, error) {
     if len(event) > 1 {
         o.Theme = event[1]
     } else {
-        o.Theme = themes[(slices.Index(themes, o.Theme)+1)%len(themes)]
+        o.Theme = themes[(slices.Index(themes, o.Theme) + 1) % len(themes)]
     }
 
     return o.Theme, o.Validate()
@@ -45,7 +45,6 @@ func (o Options) requestedTheme(event []string) (string, error) {
 // It returns an error for an unknown theme before touching any widgets.
 func (w *window) selectTheme(event []string) error {
     theme, err := w.requestedTheme(event)
-
     if err != nil {
         return err
     }

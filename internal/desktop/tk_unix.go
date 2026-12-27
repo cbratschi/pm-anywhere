@@ -210,13 +210,11 @@ func newWindowInterpreter() (uintptr, error) {
 // package on the startup thread. An unpackaged build uses Tcl's package search.
 func initTk() error {
     path, err := os.Executable()
-
     if err != nil {
         return err
     }
 
     dir, err := hostlib.Directory(path)
-
     if err != nil {
         return err
     }
@@ -229,7 +227,7 @@ func initTk() error {
     }
 
     if dir != "" {
-        library = filepath.Join(dir, "libtcl9.0"+ext)
+        library = filepath.Join(dir, "libtcl9.0" + ext)
     }
 
     exe := C.CString(path)
@@ -269,7 +267,7 @@ func loadToolkit(dir, ext string) error {
             return fmt.Errorf("locate Tk scripts: %w", err)
         }
 
-        _, err = evalWords("load", filepath.Join(dir, "libtcl9tk9.0"+ext), "Tk")
+        _, err = evalWords("load", filepath.Join(dir, "libtcl9tk9.0" + ext), "Tk")
     }
 
     if err != nil {
@@ -293,7 +291,6 @@ func tkResult(rc C.int) (string, error) {
 // evalScript is reserved for trusted host code.
 func evalScript(script string) (string, error) {
     data := C.CString(script)
-
     defer C.free(unsafe.Pointer(data))
 
     return tkResult(C.eval_script(data, C.int(len(script))))
@@ -314,7 +311,7 @@ func evalWords(words ...string) (string, error) {
         n += len(word)
     }
 
-    data := make([]byte, 0, n+1)
+    data := make([]byte, 0, n + 1)
 
     for _, word := range words {
         data = append(data, word...)

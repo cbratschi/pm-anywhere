@@ -126,7 +126,7 @@ func (w *window) checkResultArrows() error {
         return fmt.Errorf("missing SysBench results or scrollbar")
     }
 
-    x := view.Width - view.ScrollWidth/2
+    x := view.Width - view.ScrollWidth / 2
     down := view.Height - arrowCenter
     top := view.Runs[0].Y
 
@@ -227,7 +227,7 @@ func (w *window) checkResultDialogs(geometry string) error {
 func (w *window) resultPixels(width, height int) []byte {
     const client = ".paper.view"
 
-    if width < 1 || height < 1 || width*height > 16000000 ||
+    if width < 1 || height < 1 || width * height > 16000000 ||
         call("winfo", "ismapped", client) != "1" ||
         number(call("winfo", "width", client)) != width ||
         number(call("winfo", "height", client)) != height {
@@ -260,7 +260,7 @@ func (w *window) resultPixels(width, height int) []byte {
     draw.Draw(dst, dst.Bounds(), frame, origin, draw.Src)
 
     //a blank capture would allow two failed draws to compare equal
-    if bytes.Equal(dst.Pix[4:], dst.Pix[:len(dst.Pix)-4]) {
+    if bytes.Equal(dst.Pix[4:], dst.Pix[:len(dst.Pix) - 4]) {
         return nil
     }
 

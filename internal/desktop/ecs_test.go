@@ -11,7 +11,7 @@ func TestECSArt(t *testing.T) {
         for _, kind := range []string{"min", "max", "restore", "close"} {
             im := chrome.Control("ecs", kind, size, false)
 
-            if im.Bounds().Dx() != size || im.NRGBAAt(0, 0).A != 0 || im.NRGBAAt(size/2, size/2).A != 255 {
+            if im.Bounds().Dx() != size || im.NRGBAAt(0, 0).A != 0 || im.NRGBAAt(size / 2, size / 2).A != 255 {
                 t.Fatalf("invalid %s control at %d pixels", kind, size)
             }
 

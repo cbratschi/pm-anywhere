@@ -26,7 +26,6 @@ func checkBrowserWindow() (err error) {
 
     if path != "" {
         data, err := os.ReadFile(path)
-
         if err != nil {
             return err
         }
@@ -46,7 +45,6 @@ func checkBrowserWindow() (err error) {
 
     if runtime.GOOS == "windows" && os.Getenv("PMANYWHERE_UNICORN") == "" {
         dll, err := filepath.Abs("../../release/unicorn.dll")
-
         if err != nil {
             return err
         }
@@ -65,17 +63,14 @@ func checkBrowserWindow() (err error) {
     }()
 
     name, data, err := program.Read(archive, "FBROWSER.EXE")
-
     if err != nil {
         return err
     }
 
     m, err := pm.New(name, data, "C:\\")
-
     if err != nil {
         return err
     }
-
     defer m.Close()
 
     if _, err = m.Drive.Put("NOTES.TXT", []byte("Hello")); err != nil {
@@ -134,8 +129,8 @@ func checkBrowserWindow() (err error) {
             sendPointer(
                 ".tools.gpi",
                 "<ButtonRelease-1>",
-                v.Field.X+v.Field.W-8,
-                m.ToolbarHeight()/2,
+                v.Field.X + v.Field.W - 8,
+                m.ToolbarHeight() / 2,
                 dpi,
             )
 
@@ -235,7 +230,7 @@ func (w *window) checkBookmarkCascade(root *pm.PopupView) error {
     defer call("bind", ".pmPopup", "<Unmap>", "")
 
     for _, row := range root.Runs {
-        if err := w.guest.PopupMove(root.Handle, row.X+1, row.Y+3); err != nil {
+        if err := w.guest.PopupMove(root.Handle, row.X + 1, row.Y + 3); err != nil {
             return err
         }
 
@@ -268,7 +263,7 @@ func (w *window) checkBookmarkCascade(root *pm.PopupView) error {
         first := child.Runs[0]
 
         for offset := 0; offset < 4; offset++ {
-            if err := w.guest.PopupMove(child.Handle, first.X+offset, first.Y+3); err != nil {
+            if err := w.guest.PopupMove(child.Handle, first.X + offset, first.Y + 3); err != nil {
                 return err
             }
 
@@ -384,7 +379,7 @@ func (w *window) checkBrowserMouse() error {
 
     fields := w.guest.Browser().Fields
 
-    if len(fields) < 2 || call("winfo", "ismapped", ".paper.view.f"+num(fields[0].Handle)) != "1" {
+    if len(fields) < 2 || call("winfo", "ismapped", ".paper.view.f" + num(fields[0].Handle)) != "1" {
         return fmt.Errorf("settings fields missing")
     }
 
@@ -398,7 +393,7 @@ func (w *window) checkBrowserMouse() error {
     fields = w.guest.Browser().Fields
 
     if len(fields) == 0 || !fields[0].List ||
-        call(".paper.view.f"+num(fields[0].Handle), "get", "0") != "localhost" {
+        call(".paper.view.f" + num(fields[0].Handle), "get", "0") != "localhost" {
         return fmt.Errorf("replace list is empty")
     }
 
@@ -424,7 +419,7 @@ func (w *window) checkBrowserFrames() error {
             continue
         }
 
-        if err := m.ContextAt(row.X+3, row.Y+4); err != nil {
+        if err := m.ContextAt(row.X + 3, row.Y + 4); err != nil {
             return err
         }
 

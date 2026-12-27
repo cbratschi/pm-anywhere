@@ -66,7 +66,6 @@ func (w *window) checkIndependentSession() error {
     }()
 
     image, err := os.ReadFile("../../apps/JULIA.BMP")
-
     if err != nil {
         return err
     }
@@ -76,7 +75,6 @@ func (w *window) checkIndependentSession() error {
     }
 
     command, err := requestPMViewWindow()
-
     if err != nil {
         return err
     }
@@ -145,8 +143,8 @@ func (w *window) checkIndependentSession() error {
     call("update")
 
     for _, axis := range []string{"width", "height"} {
-        available := number(call("winfo", "screen"+axis, "."))
-        requested := number(call("winfo", "req"+axis, "."))
+        available := number(call("winfo", "screen" + axis, "."))
+        requested := number(call("winfo", "req" + axis, "."))
         actual := number(call("winfo", axis, "."))
 
         if available >= requested && actual < requested {
@@ -250,10 +248,10 @@ func (s *nativeSession) checkSessionResize(bounds string) error {
         return fmt.Errorf("missing image after resizing the second frame")
     }
 
-    width := (number(call("winfo", "width", ".paper.view"))*96 + w.dpi/2) / w.dpi
-    height := (number(call("winfo", "height", ".paper.view"))*96 + w.dpi/2) / w.dpi
-    dx := width - d.W - 2*d.X
-    dy := height - d.H - 2*d.Y
+    width := (number(call("winfo", "width", ".paper.view")) * 96 + w.dpi / 2) / w.dpi
+    height := (number(call("winfo", "height", ".paper.view")) * 96 + w.dpi / 2) / w.dpi
+    dx := width - d.W - 2 * d.X
+    dy := height - d.H - 2 * d.Y
 
     if dx < -1 || dx > 1 || dy < -1 || dy > 1 {
         return fmt.Errorf("image off center in second frame (%d, %d)", dx, dy)

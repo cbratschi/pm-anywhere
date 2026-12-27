@@ -14,7 +14,7 @@ func (w *window) openDialogWindow(_ *pm.Presentation) dialogHost {
 func (w *window) restyleWindows(theme string) {
     for i, owner := range w.owners {
         if owner.pixels > 0 {
-            w.refreshOwnerClient(num(i+1), owner.view, owner.pixels)
+            w.refreshOwnerClient(num(i + 1), owner.view, owner.pixels)
         }
     }
 

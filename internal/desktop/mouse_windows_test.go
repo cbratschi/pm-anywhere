@@ -15,11 +15,9 @@ func init() {
 // A press and release must produce exactly one guest navigation.
 func checkWindowsNavigation(w *window) error {
     remove := installMouseNavigation()
-
     defer remove()
 
     hwnd, err := strconv.ParseUint(call("winfo", "id", ".paper.view"), 0, 64)
-
     if err != nil {
         return err
     }
@@ -52,10 +50,10 @@ func checkWindowsNavigation(w *window) error {
         call("set", "::pending", "")
 
         if tc.driver {
-            send.Call(uintptr(hwnd), 0x0319, uintptr(hwnd), tc.button<<16)
+            send.Call(uintptr(hwnd), 0x0319, uintptr(hwnd), tc.button << 16)
         } else {
-            send.Call(uintptr(hwnd), 0x020b, tc.button<<16, 0)
-            send.Call(uintptr(hwnd), 0x020c, tc.button<<16, 0)
+            send.Call(uintptr(hwnd), 0x020b, tc.button << 16, 0)
+            send.Call(uintptr(hwnd), 0x020c, tc.button << 16, 0)
         }
 
         events := call("set", "::pending")

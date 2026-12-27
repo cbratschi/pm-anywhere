@@ -120,8 +120,8 @@ func (w *window) checkDialogThemes() error {
                 actual = call("set", "::theme")
             })
 
-            if actual != theme || w.ownerGeometry(i+1) == "" {
-                return fmt.Errorf("owner %d retained %s after selecting %s", i+1, actual, theme)
+            if actual != theme || w.ownerGeometry(i + 1) == "" {
+                return fmt.Errorf("owner %d retained %s after selecting %s", i + 1, actual, theme)
             }
         }
     }

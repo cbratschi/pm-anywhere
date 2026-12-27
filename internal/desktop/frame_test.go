@@ -26,7 +26,6 @@ func TestMain(m *testing.M) {
 
         if runtime.GOOS == "windows" && os.Getenv("PMANYWHERE_TK_DIR") == "" {
             dir, err := filepath.Abs("../../release/tk")
-
             if err != nil {
                 panic(err)
             }
@@ -86,7 +85,6 @@ func checkLiteralArguments() error {
     }
 
     got, err := evalWords("set", "::pmLiteralTest", text)
-
     if err != nil {
         return err
     }

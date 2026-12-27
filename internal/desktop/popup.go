@@ -28,7 +28,7 @@ func (w *window) paintPopup(depth int, name string, layer *pm.PopupView) bool {
     cache := &w.popups[depth]
     width, height := pixels(layer.W, w.dpi), pixels(layer.H, w.dpi)
 
-    if width < 1 || height < 1 || width*height > 4<<20 {
+    if width < 1 || height < 1 || width * height > 4 << 20 {
         *cache = popupImage{}
 
         return false

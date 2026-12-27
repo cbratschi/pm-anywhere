@@ -86,11 +86,11 @@ func updateMonitorArea(hwnd uintptr) {
         "setMonitorArea",
         num(int(info.work.Left)),
         num(int(info.work.Top)),
-        num(int(info.work.Right-info.work.Left)),
-        num(int(info.work.Bottom-info.work.Top)),
+        num(int(info.work.Right - info.work.Left)),
+        num(int(info.work.Bottom - info.work.Top)),
         num(int(info.screen.Left)),
         num(int(info.screen.Top)),
-        num(int(info.screen.Right-info.screen.Left)),
-        num(int(info.screen.Bottom-info.screen.Top)),
+        num(int(info.screen.Right - info.screen.Left)),
+        num(int(info.screen.Bottom - info.screen.Top)),
     )
 }

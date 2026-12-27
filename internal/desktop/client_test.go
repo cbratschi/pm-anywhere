@@ -25,17 +25,14 @@ func checkClientWindow(archive, member string) (err error) {
     }()
 
     name, data, err := program.Read(path, member)
-
     if err != nil {
         return err
     }
 
     m, err := pm.New(name, data, "")
-
     if err != nil {
         return err
     }
-
     defer m.Close()
 
     if err = m.Run(); err != nil {
@@ -270,7 +267,7 @@ func (w *window) checkEditorDialogs() error {
         if id == 701 {
             fields := w.guest.Canvas().Fields
 
-            if len(fields) == 0 || call("winfo", "exists", ".paper.view.f"+num(fields[0].Handle)) != "1" {
+            if len(fields) == 0 || call("winfo", "exists", ".paper.view.f" + num(fields[0].Handle)) != "1" {
                 return fmt.Errorf("missing notebook field")
             }
         }
@@ -322,8 +319,8 @@ func (w *window) checkEditorZoom(original string) error {
         return fmt.Errorf("switching to the host title bar restored the maximized editor")
     }
 
-    x := number(call("winfo", "x", ".")) + number(call("winfo", "width", "."))/2
-    y := number(call("winfo", "y", ".")) + number(call("winfo", "height", "."))/2
+    x := number(call("winfo", "x", ".")) + number(call("winfo", "width", ".")) / 2
+    y := number(call("winfo", "y", ".")) + number(call("winfo", "height", ".")) / 2
 
     if err := w.guest.Command(aboutCommand); err != nil {
         return err
@@ -332,8 +329,8 @@ func (w *window) checkEditorZoom(original string) error {
     w.refresh()
     call("update")
 
-    dx := number(call("winfo", "x", ".")) + number(call("winfo", "width", "."))/2 - x
-    dy := number(call("winfo", "y", ".")) + number(call("winfo", "height", "."))/2 - y
+    dx := number(call("winfo", "x", ".")) + number(call("winfo", "width", ".")) / 2 - x
+    dy := number(call("winfo", "y", ".")) + number(call("winfo", "height", ".")) / 2 - y
 
     if dx < -1 || dx > 1 || dy < -1 || dy > 1 {
         return fmt.Errorf("About missed the visible editor center by %d,%d pixels", dx, dy)
@@ -407,7 +404,7 @@ func (w *window) checkToolbarMinimum() error {
     original := call("wm", "geometry", ".")
     height := call("winfo", "height", ".")
 
-    call("wm", "geometry", ".", "1x"+height)
+    call("wm", "geometry", ".", "1x" + height)
     call("update")
 
     width := number(call("winfo", "width", ".tools"))
@@ -418,7 +415,7 @@ func (w *window) checkToolbarMinimum() error {
         x := number(call("winfo", "x", path))
         size := number(call("winfo", "width", path))
 
-        extent = max(extent, x+size)
+        extent = max(extent, x + size)
     }
 
     call("wm", "geometry", ".", original)

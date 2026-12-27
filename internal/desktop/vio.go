@@ -19,7 +19,6 @@ var terminalScript string
 // before the synchronous compiler call. It returns any screen read error.
 func paintTerminal(m *pm.Machine) error {
     cells, cursor, err := m.TerminalScreen()
-
     if err != nil {
         return err
     }
@@ -41,11 +40,9 @@ func paintTerminal(m *pm.Machine) error {
 // Console output appears in a message box. PM programs use the native host.
 func runTerminalImage(image []byte) error {
     child, err := pm.New("MAIN.EXE", image, "")
-
     if err != nil {
         return err
     }
-
     defer child.Close()
 
     if err := child.Run(); err != nil {

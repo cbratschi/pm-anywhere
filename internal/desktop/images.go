@@ -27,11 +27,11 @@ func fitDisplay(width, height, availableWidth, availableHeight int) (int, int) {
         return width, height
     }
 
-    if width*availableHeight >= height*availableWidth {
-        return availableWidth, max(1, height*availableWidth/width)
+    if width * availableHeight >= height * availableWidth {
+        return availableWidth, max(1, height * availableWidth / width)
     }
 
-    return max(1, width*availableHeight/height), availableHeight
+    return max(1, width * availableHeight / height), availableHeight
 }
 
 // render replaces the cached Tk photo only when its pixels or size change.
@@ -58,7 +58,7 @@ func (s *surface) render(d *pm.Drawing, dpi int, worker bool) {
 
     width, height := pixels(d.W, dpi), pixels(d.H, dpi)
 
-    if width*height > 24000000 {
+    if width * height > 24000000 {
         panic("scaled image exceeds the display buffer limit")
     }
 

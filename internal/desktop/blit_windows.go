@@ -45,7 +45,7 @@ func positionWindow(hwnd uintptr, x, y, width, height int, flags uintptr) {
         uintptr(y),
         uintptr(width),
         uintptr(height),
-        flags|preserveOrder,
+        flags | preserveOrder,
     )
 }
 
@@ -87,7 +87,6 @@ type bitmapLayer struct {
 // render target. If no GPU is available, StretchDIBits still avoids PNG copies.
 func (b *bitmapLayer) init() bool {
     parent, err := strconv.ParseUint(call("winfo", "id", ".paper.view"), 0, 64)
-
     if err != nil {
         return false
     }
@@ -173,7 +172,7 @@ func (b *bitmapLayer) upload(im image.Image, worker bool) bool {
     }
 
     for i := 0; i < len(data.Pix); i += 4 {
-        data.Pix[i], data.Pix[i+2] = data.Pix[i+2], data.Pix[i]
+        data.Pix[i], data.Pix[i + 2] = data.Pix[i + 2], data.Pix[i]
     }
 
     b.source = im
@@ -265,14 +264,14 @@ func (b *bitmapLayer) hardware() bool {
 
     if b.texture == nil {
         size := b.source.Bounds().Size()
-        dims := uint64(size.X) | uint64(size.Y)<<32
+        dims := uint64(size.X) | uint64(size.Y) << 32
         props := [4]uint32{87, 3, math.Float32bits(96), math.Float32bits(96)}
 
         if !b.target.call(
             4,
             uintptr(dims),
             uintptr(unsafe.Pointer(&b.bgra[0])),
-            uintptr(size.X*4),
+            uintptr(size.X * 4),
             uintptr(unsafe.Pointer(&props)),
             uintptr(unsafe.Pointer(&b.texture)),
         ) {
@@ -304,7 +303,7 @@ func (b *bitmapLayer) hardware() bool {
     //keep the window's backing store current until Direct2D presents again
     state, _, _ := syscall.SyscallN(b.target.vtable[57], uintptr(unsafe.Pointer(b.target)))
 
-    return state&1 == 0
+    return state & 1 == 0
 }
 
 // drawDIB copies the current top-down source to a device context. Windows
@@ -315,7 +314,7 @@ func (b *bitmapLayer) drawDIB(dc uintptr) {
     }
 
     size := b.source.Bounds().Size()
-    info := [11]int32{40, int32(size.X), -int32(size.Y), 1 | 32<<16}
+    info := [11]int32{40, int32(size.X), -int32(size.Y), 1 | 32 << 16}
 
     stretchDIB.Call(
         dc,
@@ -348,7 +347,7 @@ func bitmapWindowProc(hwnd, msg, wp, lp uintptr) uintptr {
             return 1 // WM_ERASEBKGND
 
         case 0x317, 0x318: // WM_PRINT and WM_PRINTCLIENT
-            if msg == 0x318 || lp&4 != 0 {
+            if msg == 0x318 || lp & 4 != 0 {
                 layer.drawDIB(wp)
             }
 
