@@ -1,0 +1,192 @@
+program PMThreads;
+{$PMTYPE PM}
+{$Q-} { The job results wrap at 32 bits. }
+{$R-}
+
+{ Only the PM thread paints. Workers send progress and checksums back as
+  ordinary PM messages. A second click tests the owner's message loop. }
+
+uses
+    PMApp, OS2Def, OS2Base, OS2PMApi;
+
+const
+    JobCount = 4;
+    StackBytes = 16 * 1024;
+    BlockCount = 64;
+    StepCount = 24000;
+    SeedStep = 7919;
+    WordBits = 32;
+    RotateBits = 5;
+    ExpectedSum = -1147597809;
+    YieldToPeers = 0;
+    ProgressMsg = wm_User + 1;
+    FinishMsg = wm_User + 2;
+
+type
+    PJob = ^TJob;
+    TJob = record
+        Window: HWnd;
+        Index: LongInt;
+    end;
+
+    PView = ^TView;
+    TView = object(TWindow)
+        procedure Paint(PS: HPS; var R: RectL); virtual;
+        procedure Start;
+        procedure WMButton1Down(var Msg: TMessage); virtual wm_First + wm_Button1Down;
+        procedure Progress(var Msg: TMessage); virtual wm_First + ProgressMsg;
+        procedure Finish(var Msg: TMessage); virtual wm_First + FinishMsg;
+    end;
+
+    PFrame = ^TFrame;
+    TFrame = object(TFrameWindow)
+        procedure InitClientWindow; virtual;
+    end;
+
+    TDemo = object(TApplication)
+        procedure InitMainWindow; virtual;
+    end;
+
+var
+    App: TDemo;
+    Jobs: array[1..JobCount] of TJob;
+    Blocks: array[1..JobCount] of LongInt;
+    Active, Total: LongInt;
+    Started, Responded, Failed: Boolean;
+
+function Calculate(Argument: Pointer): LongInt;
+var
+    Window: HWnd;
+    Index, Sample, Block, Value, Seed: LongInt;
+begin
+    Window := PJob(Argument)^.Window;
+    Index := PJob(Argument)^.Index;
+    Seed := Index * SeedStep;
+    Value := Seed;
+
+    for Block := 1 to BlockCount do
+    begin
+        for Sample := 1 to StepCount do
+        begin
+            Value := (Value shl RotateBits) or (Value shr (WordBits - RotateBits));
+            Value := (Value + Sample) xor Seed;
+        end;
+
+        WinPostMsg(Window, ProgressMsg, Index, Block);
+        DosSleep(YieldToPeers);
+    end;
+
+    WinPostMsg(Window, FinishMsg, Index, Value);
+    Calculate := no_Error;
+end;
+
+procedure TView.Start;
+var
+    Index: LongInt;
+    ID: TID;
+begin
+    Started := True;
+    Responded := False;
+    Failed := False;
+    Total := 0;
+    Active := 0;
+
+    for Index := 1 to JobCount do
+    begin
+        Blocks[Index] := 0;
+        Jobs[Index].Window := HWindow;
+        Jobs[Index].Index := Index;
+
+        if BeginThread(nil, StackBytes, Calculate, @Jobs[Index], create_Ready, ID) = no_Error then
+            Inc(Active)
+        else
+            Failed := True;
+    end;
+end;
+
+procedure TView.WMButton1Down(var Msg: TMessage);
+begin
+    if Active = 0 then
+        Start
+    else
+        Responded := True;
+
+    WinInvalidateRect(HWindow, nil, True);
+end;
+
+procedure TView.Progress(var Msg: TMessage);
+begin
+    if (Msg.Param1 < 1) or (Msg.Param1 > JobCount) or (Msg.Param2 > BlockCount) then
+        Exit;
+
+    Blocks[Msg.Param1] := Msg.Param2;
+    WinInvalidateRect(HWindow, nil, True);
+end;
+
+procedure TView.Finish(var Msg: TMessage);
+begin
+    if (Active = 0) or (Msg.Param1 < 1) or (Msg.Param1 > JobCount) then
+        Exit;
+
+    Total := Total + Msg.Param2;
+    Dec(Active);
+    WinInvalidateRect(HWindow, nil, True);
+end;
+
+procedure TView.Paint(PS: HPS; var R: RectL);
+var
+    Bar, Line: RectL;
+    Title: PChar;
+    Index, Row, Margin: LongInt;
+begin
+    WinFillRect(PS, R, clr_DarkBlue);
+
+    if Failed then
+        Title := 'Could not start a worker'
+    else if not Started then
+        Title := 'Click to start four OS/2 threads'
+    else if Active = 0 then
+    begin
+        if Total = ExpectedSum then
+            Title := 'Checksum verified. Click to run again'
+        else
+            Title := 'Unexpected checksum';
+    end
+    else if Responded then
+        Title := 'Click received while computing'
+    else
+        Title := 'Computing. Click to test input';
+
+    Row := R.yTop div (JobCount + 3);
+    Margin := R.xRight div 10;
+    Line := R;
+    Line.yBottom := R.yTop - Row * 2;
+    WinDrawText(PS, -1, Title, Line, clr_White, 0, dt_Center or dt_VCenter);
+
+    for Index := 1 to JobCount do
+    begin
+        Bar.xLeft := Margin;
+        Bar.xRight := R.xRight - Margin;
+        Bar.yTop := R.yTop - (Index + 1) * Row;
+        Bar.yBottom := Bar.yTop - Row div 2;
+        WinFillRect(PS, Bar, clr_Blue);
+        Bar.xRight := Margin + (R.xRight - 2 * Margin) * Blocks[Index] div BlockCount;
+        WinFillRect(PS, Bar, clr_Cyan);
+    end;
+end;
+
+procedure TFrame.InitClientWindow;
+begin
+    ClientWnd := New(PView, Init(@Self, nil));
+end;
+
+procedure TDemo.InitMainWindow;
+begin
+    MainWindow := New(PFrame, Init(nil, 'PMApp worker threads'));
+end;
+
+begin
+    App.Init('PMThreads');
+    App.Run;
+    App.Done;
+end.
