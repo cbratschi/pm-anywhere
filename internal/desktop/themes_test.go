@@ -58,8 +58,8 @@ func TestPreferences(t *testing.T) {
 // when the host offers it. Other platforms use the Window menu.
 var checkHostMenu func() error
 
-// checkWindowRoles inspects the native owner chain on Windows. Other
-// platforms draw suspended owners inside the shared application frame.
+// checkWindowRoles inspects the native owner chain on Windows and macOS.
+// Other platforms draw suspended owners inside the shared application frame.
 var checkWindowRoles func(*window) error
 
 // checkDialogThemes changes the style with a live modal stack, including
@@ -80,7 +80,7 @@ func (w *window) checkDialogThemes() error {
                     return err
                 }
             } else {
-                call(".system", "invoke", "OS/2 Warp 4")
+                call(call("set", "::hostMenu"), "invoke", "OS/2 Warp 4")
             }
 
             event = strings.Fields(call("nextEvent", "0"))

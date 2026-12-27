@@ -13,11 +13,41 @@ import (
     pm "pmanywhere/runtime"
 )
 
-// checkMenuTracking verifies heading changes, delayed cascades and keyboard
-// dismissal on the actual PMView menu while preserving the client's focus.
+// checkMenuTracking verifies the Help position, heading changes, delayed
+// cascades and keyboard dismissal without disturbing PMView's client focus.
 func checkMenuTracking() error {
     const check = `
 set initial [focus]
+set help [lindex [winfo children .bar] end]
+if {[$help cget -text] ne "Help" || [winfo x $help]+[winfo width $help] != [winfo width .bar]} {
+    error "Help is not at the right edge of the action bar"
+}
+# The action-bar decoration shares the same SV_CYMENU budget as the guest.
+set actionHeight [px 21]
+if {[winfo height .bar] != $actionHeight} {error "action bar changed the client height"}
+lassign [.bar find withtag rule] shadow light
+if {[.bar cget -background] ne "#cecece" || [.bar itemcget $shadow -fill] ne "#828282" ||
+    [.bar itemcget $light -fill] ne "#fefefe" ||
+    [lindex [.bar coords $shadow] 3] != [lindex [.bar coords $light] 1]} {
+    error "missing Warp action bar shadow and highlight"
+}
+if {[tk windowingsystem] eq "aqua"} {
+    # Text-only Aqua labels have a one-point baseline adjustment.
+    set offset 1
+    set gap [px 2]
+    foreach heading [winfo children .bar] {
+        set text [$heading cget -text]
+        set font [$heading cget -font]
+        set top [expr {([winfo height $heading]-[font metrics $font -linespace])/2+$offset}]
+        set baseline [expr {$top+[font metrics $font -ascent]}]
+        if {![winfo ismapped $heading.mnemonic] ||
+            [winfo y $heading.mnemonic]-$baseline != $gap ||
+            [winfo width $heading.mnemonic] != [font measure $font [string index $text 0]] ||
+            [winfo height $heading.mnemonic] != 1} {
+            error "wrong underline for $text"
+        }
+    }
+}
 event generate .bar.b0 <ButtonPress-1> -x 8 -y 8
 event generate .bar.b0 <ButtonRelease-1> -x 8 -y 8
 update
@@ -895,8 +925,98 @@ func (w *window) checkImageDrag() error {
         return err
     }
 
-    call("set", "::pending", "")
-    call(".pmTool.bar.close", "invoke")
+    const toolMenu = `
+set ::pending {}
+set icon .pmTool.bar.icon
+set toolBounds [wm geometry .pmTool]
+set ownerBounds [wm geometry .]
+
+if {[$icon cget -image] ne "pm-system-0"} {error "missing tool system icon"}
+
+event generate $icon <Enter>
+if {[$icon cget -relief] ne "raised"} {error "tool icon did not respond to hover"}
+event generate $icon <ButtonPress-1>
+event generate $icon <ButtonRelease-1>
+update
+if {![winfo ismapped [pmMenu::panel 0]] || $::pmMenu::source(0) ne ".toolSystem"} {
+    error "tool icon opened the wrong menu"
+}
+pmMenu::key Escape
+if {[grab current .] ne "" || $::pmMenu::count} {error "tool menu kept capture"}
+
+if {[tk windowingsystem] eq "aqua"} {
+    set documentTags [bindtags .paper.view]
+    set toolTags [bindtags .pmTool.view]
+    set originalFocus [focus]
+
+    foreach action {escape image palette image escape palette} {
+        iconPress $icon
+        update
+        set panel [pmMenu::panel 0]
+        if {[winfo toplevel $panel] ne ".pmTool" || ![winfo ismapped $panel]} {
+            error "tool menu opened another transient"
+        }
+
+        if {$action eq "escape"} {
+            event generate [focus] <KeyPress-Escape>
+        } else {
+            set target [expr {$action eq "image" ? ".paper.view" : ".pmTool.view"}]
+            set right [expr {[winfo width $target]-[px 8]}]
+            set bottom [expr {[winfo height $target]-[px 8]}]
+            event generate $target <ButtonPress-1> -x $right -y $bottom
+            event generate $target <ButtonRelease-1> -x $right -y $bottom
+        }
+        update
+
+        if {[grab current .] ne "" || $::pmMenu::count || [winfo ismapped $panel] ||
+            $::pmMenu::pointerTimer ne "" || [bindtags .paper.view] ne $documentTags ||
+            [bindtags .pmTool.view] ne $toolTags || [focus] ne $originalFocus ||
+            [info exists ::toolPress]} {
+            error "tool menu blocked input after $action: grab=[grab current .], count=$::pmMenu::count,\
+                mapped=[winfo ismapped $panel], timer=$::pmMenu::pointerTimer,\
+                doc=[bindtags .paper.view] was $documentTags, tool=[bindtags .pmTool.view] was $toolTags,\
+                focus=[focus] was $originalFocus, press=[info exists ::toolPress]"
+        }
+
+        # Verify that a real action-bar mnemonic still opens after each dismissal.
+        set first [lindex [winfo children .bar] 0]
+        if {![winfo ismapped $first.mnemonic] || ![pmMenu::shortcut f] ||
+            $::pmMenu::heading ne $first} {
+            error "missing File mnemonic after $action"
+        }
+        pmMenu::key Escape
+        update
+    }
+}
+set ::pending {}
+
+iconPress $icon
+pmMenu::key Down
+pmMenu::key Return
+pmMenu::key Down
+update
+if {[wm geometry .pmTool] eq $toolBounds} {error "the Move command did not move the tool"}
+pmMenu::key Escape
+update
+if {[wm geometry .pmTool] ne $toolBounds || [wm geometry .] ne $ownerBounds} {
+    error "canceling Move changed the window bounds"
+}
+
+iconPress $icon
+pmMenu::key Up
+pmMenu::key Return
+if {[grab current .] ne "" || $::pmMenu::count || $::pmMenu::pointerTimer ne ""} {
+    error "the tool system menu kept tracking after Close"
+}
+`
+
+    if _, err := evalScript(toolMenu); err != nil {
+        return err
+    }
+
+    if call("llength", call("set", "::pending")) == "0" {
+        return fmt.Errorf("no Close command from the Selection Info menu")
+    }
 
     if err := w.dispatch(strings.Fields(call("nextEvent"))); err != nil {
         return err
@@ -1186,10 +1306,25 @@ func (w *window) ownerPixel(x, y int) ([3]byte, bool) {
             left := number(call("winfo", "rootx", ".paper.view")) - number(call("winfo", "rootx", "."))
             top := number(call("winfo", "rooty", ".paper.view")) - number(call("winfo", "rooty", "."))
 
-            if frame := frameImage(16000000); frame != nil {
+            const maxFramePixels = 16_000_000 // Existing frame capture budget for Windows.
+
+            if frame := frameImage(maxFramePixels); frame != nil {
                 pixel := frame.RGBAAt(left + dx, top + dy)
                 rgb = [3]byte{pixel.R, pixel.G, pixel.B}
                 sampled = pixel.A != 0
+            } else if call("tk", "windowingsystem") == "aqua" {
+                //the actual Mac owner draws a Tk photo at the guest's image origin
+                origin := call(".paper.view", "coords", "bitmap")
+
+                var ox, oy float64
+
+                if _, err := fmt.Sscan(origin, &ox, &oy); err != nil {
+                    return
+                }
+
+                value := call("picture", "get", num(dx - int(ox)), num(dy - int(oy)))
+                _, err := fmt.Sscan(value, &rgb[0], &rgb[1], &rgb[2])
+                sampled = err == nil
             }
         })
 
@@ -1328,6 +1463,12 @@ func (w *window) clickGuestLabel(label string) error {
 // clickClient delivers a physical click, including any edit committed by
 // the focus change. Synthetic configure events must not change the test DPI.
 func (w *window) clickClient(x, y int) error {
+    //an Aqua synthetic press alone does not activate a background test window
+    if call("tk", "windowingsystem") == "aqua" && call("focus") == "" {
+        call("focus", "-force", ".")
+        call("update")
+    }
+
     call("set", "::pending", "")
 
     for _, event := range []string{"<ButtonPress-1>", "<ButtonRelease-1>"} {
@@ -1351,7 +1492,10 @@ func (w *window) dispatchClientInput() error {
         if event[0] != "field" && event[0] != "press" &&
             event[0] != "click" && event[0] != "key" &&
             event[0] != "beginDrag" && event[0] != "drag" &&
-            event[0] != "repeatScroll" && event[0] != "submenu" {
+            event[0] != "repeatScroll" && event[0] != "submenu" &&
+            event[0] != "dialogTab" && event[0] != "toolPress" &&
+            event[0] != "toolClick" && event[0] != "trackButton" &&
+            event[0] != "command" {
             continue
         }
 

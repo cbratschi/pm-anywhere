@@ -179,7 +179,7 @@ func (w *window) checkResultDialogs(geometry string) error {
     expected := owner
 
     //portable hosts retain only the client while a dialog is open
-    if runtime.GOOS != "windows" {
+    if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
         expected = fmt.Sprintf(
             "%dx%d+%s+%s",
             width,
