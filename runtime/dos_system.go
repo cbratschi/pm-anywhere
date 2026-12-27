@@ -1,0 +1,317 @@
+package pm
+
+import (
+    "strings"
+    "time"
+    "unicode"
+
+    "golang.org/x/text/encoding/charmap"
+)
+
+// dosGetDateTime writes a packed local timestamp and minutes west of UTC.
+func (m *Machine) dosGetDateTime(p params) int {
+    const centisecond = time.Second / 100 // DATETIME.hundredths
+
+    now := time.Now()
+    _, zone := now.Zone()
+    year, month, day := now.Date()
+    minutes := -zone / int(time.Minute / time.Second)
+
+    m.write(p[0], []byte{
+        byte(now.Hour()),
+        byte(now.Minute()),
+        byte(now.Second()),
+        byte(time.Duration(now.Nanosecond()) / centisecond),
+        byte(day),
+        byte(month),
+        byte(year),
+        byte(year >> byteBits),
+        byte(minutes),
+        byte(minutes >> byteBits),
+        byte(now.Weekday()),
+    })
+
+    return rcOK
+}
+
+// dosQueryDBCSEnv writes an empty double-byte character range table for CP850.
+func (m *Machine) dosQueryDBCSEnv(p params) int {
+    //the virtual CP850 session has no double-byte lead ranges
+    if p[0] < wordBytes {
+        return rcBufferOverflow
+    }
+
+    m.putShort(p[2], 0)
+
+    return rcOK
+}
+
+// dosQueryCP reports the active single-byte code page.
+func (m *Machine) dosQueryCP(p params) int {
+    // The current code page is the only one installed in the virtual session.
+    if p[0] < dwordBytes {
+        return rcCodePageListTooSmall
+    } // ERROR_CPLIST_TOO_SMALL
+
+    m.words(p[1], guestCodePage)
+    m.words(p[2], dwordBytes)
+
+    return rcOK
+}
+
+// dosScanEnv returns a pointer into the guest environment or the missing-variable
+// error.
+func (m *Machine) dosScanEnv(p params) int {
+    name := m.text(p[0])
+
+    for pos := env; pos < env + page; {
+        entry := m.text(pos)
+
+        if entry == "" {
+            break
+        }
+
+        key, _, found := strings.Cut(entry, "=")
+
+        if found && strings.EqualFold(key, name) {
+            m.words(p[1], pos + len(key) + 1)
+
+            return rcOK
+        }
+
+        pos += len(entry) + 1
+    }
+
+    return rcEnvVarNotFound // ERROR_ENVVAR_NOT_FOUND
+}
+
+// dosTrueGetMessage returns an empty result when no message catalog is available.
+func (m *Machine) dosTrueGetMessage(p params) int {
+    if p[7] != nullPointer {
+        m.words(p[7], 0)
+    }
+
+    return rcMessageUnavailable // ERROR_MR_UN_ACC_MSGF
+}
+
+// dosQuerySysInfo copies a contiguous range of the one-based virtual system values.
+func (m *Machine) dosQuerySysInfo(p params) int {
+    const (
+        mibShift          = 20             // QSV_VIRTUALADDRESSLIMIT reports MiB.
+        availableMemory   = 32 << mibShift // Virtual memory available to the guest in bytes.
+        textSessions      = 128            // Virtual limit reported to VIO applications.
+        pmSessions        = 32             // Reported Presentation Manager session capacity.
+        dosSessions       = 1              // One advertised virtual DOS machine.
+        bootDrive         = 3              // QSV_BOOT_DRIVE numbers A through Z from one.
+        dynamicPriority   = 1              // Report dynamic priority variation enabled.
+        maxWaitSeconds    = 32             // QSV_MAX_WAIT before a priority boost.
+        minSliceMS        = 1              // Shortest advertised scheduler timeslice in milliseconds.
+        maxSliceMS        = 16             // Longest advertised scheduler timeslice in milliseconds.
+        warpMajor         = 20             // OS/2 2.x and Warp use major version 20.
+        warpMinor         = 40             // Warp 4 minor version.
+        timerInterval     = 160            // QSV_TIMER_INTERVAL in tenths of a millisecond.
+        foregroundSession = 1              // The guest's own foreground session.
+        virtualCPUs       = 1              // One serialized guest processor.
+        rootProcess       = 1              // Account for the owner of the child process slots.
+    )
+
+    if p[0] < qsvMaxPathLength || p[1] > qsvInt10Enabled ||
+        p[0] > p[1] || p[2] == nullPointer || p[3] < dwordBytes * (p[1] - p[0] + 1) {
+        return rcInvalidParameter
+    }
+
+    //QSV values model one Warp 4 session independently of host resources
+    info := [qsvInt10Enabled + 1]int{
+        qsvMaxPathLength:       guestPathBytes,
+        qsvMaxTextSessions:     textSessions,
+        qsvMaxPMSessions:       pmSessions,
+        qsvMaxVDMSessions:      dosSessions,
+        qsvBootDrive:           bootDrive,
+        qsvDynPriVariation:     dynamicPriority,
+        qsvMaxWait:             maxWaitSeconds,
+        qsvMinSlice:            minSliceMS,
+        qsvMaxSlice:            maxSliceMS,
+        qsvPageSize:            page,
+        qsvVersionMajor:        warpMajor,
+        qsvVersionMinor:        warpMinor,
+        qsvTotPhysMem:          physicalMemory,
+        qsvTotResMem:           availableMemory,
+        qsvTotAvailMem:         availableMemory,
+        qsvMaxPrMem:            availableMemory,
+        qsvMaxShMem:            availableMemory,
+        qsvTimerInterval:       timerInterval,
+        qsvMaxCompLength:       guestComponentBytes,
+        qsvForegroundFSSession: foregroundSession,
+        qsvForegroundProcess:   m.word(pib),
+        qsvNumProcessors:       virtualCPUs,
+        qsvMaxProcesses:        rootProcess + len(m.toolsRunning),
+        qsvVirtualAddressLimit: virtualAddressLimit >> mibShift,
+    }
+
+    now := time.Now()
+    info[qsvMSCount] = int(uint32(now.UnixMilli()))
+    info[qsvTimeLow] = int(now.Unix())
+
+    m.words(p[2], info[p[0]:p[1] + 1]...)
+
+    return rcOK
+}
+
+// dosQueryCollate returns the byte-order collation table.
+func (m *Machine) dosQueryCollate(p params) int {
+    const weightsCount = 1 << byteBits // One collation weight per OEM byte.
+
+    // Provide byte-order weights for the single-byte guest code page.
+    if p[0] < weightsCount {
+        return rcBufferOverflow
+    }
+
+    var weights [weightsCount]byte
+
+    for i := range weights {
+        weights[i] = byte(i)
+    }
+
+    m.write(p[2], weights[:])
+    m.words(p[3], len(weights))
+
+    return rcOK
+}
+
+// dosMapCase uppercases a bounded CP850 byte sequence in place.
+func (m *Machine) dosMapCase(p params) int {
+    if p[0] > maxFile {
+        return rcInvalidParameter
+    }
+
+    data := m.read(p[2], p[0])
+    cp := charmap.CodePage850
+
+    for i, b := range data {
+        if upper, ok := cp.EncodeRune(unicode.ToUpper(cp.DecodeByte(b))); ok {
+            data[i] = upper
+        }
+    }
+
+    m.write(p[2], data)
+
+    return rcOK
+}
+
+// dosQueryCtryInfo returns a bounded prefix of the virtual US country record.
+func (m *Machine) dosQueryCtryInfo(p params) int {
+    const (
+        prefix       = 3 * dwordBytes // COUNTRYINFO country, code page and date format.
+        countryBytes = 44             // Packed COUNTRYINFO for the virtual US session.
+        unitedStates = 1              // COUNTRY_USA
+        monthFirst   = 0              // Date format MM/DD/YY.
+        currency     = prefix         // szCurrency, five bytes including NUL.
+        thousands    = 17             // szThousandsSeparator.
+        decimal      = 19             // szDecimal.
+        date         = 21             // szDateSeparator.
+        clock        = 23             // szTimeSeparator.
+        precision    = 26             // cDecimalPlace.
+        list         = 28             // szDataSeparator.
+        cents        = 2              // Two fractional digits in US currency.
+    )
+
+    if p[0] < prefix {
+        return rcBufferOverflow
+    }
+
+    n := min(p[0], countryBytes)
+
+    //COUNTRYINFO for the virtual US English CP850 session
+    data := [countryBytes]byte{
+        currency:  '$',
+        thousands: ',',
+        decimal:   '.',
+        date:      '/',
+        clock:     ':',
+        precision: cents,
+        list:      ',',
+    }
+
+    m.write(p[2], data[:n])
+    m.words(p[2], unitedStates, guestCodePage, monthFirst)
+    m.words(p[3], n)
+
+    return rcOK
+}
+
+// dosPerfSysCall reads virtual CPU counters for either DOSCALLS module name.
+func (m *Machine) dosPerfSysCall(p params) int {
+    return m.cpuCounters(p)
+}
+
+// dosTmrQueryFreq reports microsecond timer ticks per second.
+func (m *Machine) dosTmrQueryFreq(p params) int {
+    m.words(p[0], int(time.Second / time.Microsecond))
+
+    return rcOK
+}
+
+// dosTmrQueryTime writes elapsed monotonic microseconds as a guest QWORD.
+func (m *Machine) dosTmrQueryTime(p params) int {
+    if m.timerOrigin.IsZero() {
+        m.timerOrigin = time.Now()
+    }
+
+    ticks := time.Since(m.timerOrigin).Microseconds()
+
+    m.words(p[0], int(uint32(ticks)), int(ticks >> dwordBits))
+
+    return rcOK
+}
+
+// dosDevIOCtl routes supported guest device controls through virtual media.
+func (m *Machine) dosDevIOCtl(p params) int {
+    return m.deviceControl(p)
+}
+
+// dosPhysicalDisk handles requests against read-only virtual disks.
+func (m *Machine) dosPhysicalDisk(p params) int {
+    return m.physicalDisk(p)
+}
+
+// dosDevConfig reports the virtual device as installed.
+func (m *Machine) dosDevConfig(p params) int {
+    const installed = 1 // The virtual device is present.
+
+    m.write(p[0], []byte{installed})
+
+    return rcOK
+}
+
+// dosError accepts the guest error mode without changing host settings.
+func (m *Machine) dosError(_ params) int {
+    return rcOK
+}
+
+// dosBeep acknowledges a tone request without playing host audio.
+func (m *Machine) dosBeep(_ params) int {
+    return rcOK
+}
+
+// splEnumQueue reports no installed virtual print queues.
+func (m *Machine) splEnumQueue(p params) int {
+    const (
+        firstResult = 4 // pcReturned, pcTotal and pcbNeeded follow the buffer size.
+        pastResults = 7
+        empty       = 0 // No installed queues and no required output storage.
+    )
+
+    //the sandbox has no printer queues or remote spooler connections
+    for _, out := range p[firstResult:pastResults] {
+        if out != nullPointer {
+            m.words(out, empty)
+        }
+    }
+
+    return rcOK
+}
+
+// mciSendCommand forwards an MCI command to the session's virtual audio device.
+func (m *Machine) mciSendCommand(p params) int {
+    return m.masterAudio(p)
+}
