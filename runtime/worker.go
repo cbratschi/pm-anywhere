@@ -136,7 +136,7 @@ const workerBase = 0x7000000
 // enqueueWorker returns to the creator before allowing a new thread to run.
 // PMApp assigns ThreadID and releases startup mutexes after DosCreateThread.
 func (m *Machine) enqueueWorker(p params) int {
-    count := len(m.workers) + len(m.blocked)
+    count := len(m.workers) + len(m.blocked) + m.nestedWorkers
 
     if m.workerTIB != 0 {
         count++
@@ -479,6 +479,46 @@ func (m *Machine) waitingForMessage() bool {
     }
 
     return false
+}
+
+// runEventWorker lets an owner waiting inside WinSendMsg dispatch the thread
+// that can signal its event. The interrupted sender's CPU and guest stack must
+// survive the nested dispatch. Only the receiving PM thread can enter here.
+func (m *Machine) runEventWorker() {
+    if m.workerTIB == nullPointer {
+        m.runWorker()
+
+        return
+    }
+
+    context := m.workerCtx
+    stack := m.mainSP
+    sender := m.workerTIB
+    depth := m.workerDepth
+    active := m.process.activeStack
+    dispatch := m.pump.dispatch
+
+    m.nestedWorkers++
+
+    m.workerCtx = nullHandle
+    m.pump.dispatch = false
+
+    defer func() {
+        if m.workerCtx != nullHandle {
+            freeContext(m.workerCtx)
+        }
+
+        m.nestedWorkers--
+
+        m.workerCtx = context
+        m.mainSP = stack
+        m.workerTIB = sender
+        m.workerDepth = depth
+        m.process.activeStack = active
+        m.pump.dispatch = dispatch
+    }()
+
+    m.runWorker()
 }
 
 // sendToOwner dispatches a synchronous worker message using the receiving

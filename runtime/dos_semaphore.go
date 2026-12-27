@@ -100,12 +100,12 @@ func (m *Machine) dosWaitEventSem(p params) int {
         return wait
     }
 
-    if count == 0 && p[1] != semImmediate && m.workerTIB == nullPointer && len(m.workers) > 0 {
+    if count == 0 && p[1] != semImmediate && m.workerID == mainThreadID && len(m.workers) > 0 {
         until := time.Now().Add(time.Duration(uint32(p[1])) * time.Millisecond)
 
         //a worker can yield before the thread posting the event runs
         for len(m.workers) > 0 && time.Now().Before(until) {
-            m.runWorker()
+            m.runEventWorker()
 
             count = m.events[p[0]]
 

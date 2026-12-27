@@ -82,6 +82,67 @@ func TestShortWorkerDelay(t *testing.T) {
     }
 }
 
+// TestOwnerEventDuringWorkerSend exercises a PM owner waiting in a worker's
+// synchronous send. A second thread must post the semaphore without overwriting
+// the suspended sender or the register snapshot used to resume the owner.
+func TestOwnerEventDuringWorkerSend(t *testing.T) {
+    const (
+        eventID       = 27         // Small enough for the push-immediate instruction below.
+        signaled      = 1          // One successful DosPostEventSem call.
+        senderSlot    = 1          // The first worker stack slot is occupied by the sender.
+        postingThread = 3          // TID 1 is the owner and TID 2 is the sender.
+        initialDepth  = 1          // The owner is inside the receiving window procedure.
+        marker        = 0x12345678 // Distinguish the two saved register sets.
+    )
+
+    //load DosPostEventSem into EBX, push the event handle, call and return
+    code := []byte{0xbb, 0, 0, 0, 0, 0x6a, eventID, 0xff, 0xd3, 0x83, 0xc4, 4, 0xc3}
+
+    le.PutUint32(code[1:], traps + flatStubBytes)
+
+    m := newCallbackMachine(t, code)
+
+    m.bindImports([]string{"DOSCALLS.328"})
+    m.set(bx, marker)
+    uc(ctxAlloc(m.handle, &m.workerCtx))
+    uc(ctxSave(m.handle, m.workerCtx))
+
+    context := m.workerCtx
+    originalSP := m.reg(sp)
+    m.workerTIB = workerBase
+    m.mainSP = originalSP
+    m.process.activeStack = minWorkerStack + workerOverhead
+    m.threadSlots = senderSlot
+    m.depth = initialDepth
+    m.pump.dispatch = true
+    m.events = map[int]int{eventID: 0}
+    m.workers = []worker{{
+        id:    postingThread,
+        entry: rasterPage,
+        stack: minWorkerStack,
+    }}
+
+    m.set(bx, eventID)
+
+    result := m.winWaitEventSem(params{eventID, semIndefinite})
+
+    if result != rcOK || m.events[eventID] != signaled || len(m.workers) != 0 {
+        t.Fatalf("nested event wait returned %d with %d workers", result, len(m.workers))
+    }
+
+    if m.workerCtx != context || m.workerTIB != workerBase || m.mainSP != originalSP ||
+        m.threadSlots != senderSlot || m.nestedWorkers != 0 || !m.pump.dispatch ||
+        m.process.activeStack != minWorkerStack + workerOverhead || m.reg(bx) != eventID {
+        t.Fatal("the posting thread replaced the suspended sender")
+    }
+
+    uc(ctxRestore(m.handle, context))
+
+    if m.reg(bx) != marker {
+        t.Fatal("the owner's saved registers were overwritten")
+    }
+}
+
 // TestConsecutiveWorkerSleeps runs a loader with two one-millisecond yields
 // and a polling loop that must give control back while it is still running.
 func TestConsecutiveWorkerSleeps(t *testing.T) {
