@@ -6,6 +6,10 @@ import (
     "pmanywhere/internal/pmfont"
 )
 
+// defaultMLELimit caps a new multiline entry at 65,535 guest bytes so
+// its length fits in a USHORT until the caller sends MLM_SETTEXTLIMIT.
+const defaultMLELimit = wordMask
+
 // multiline holds the text and transfer buffer of a PM multi-line entry field.
 // Selection and insertion positions count bytes in the guest code page.
 type multiline struct {
@@ -50,7 +54,7 @@ func (m *Machine) multilineMessage(h, msg, a, b int) int {
     e := m.entries[h]
 
     if e == nil {
-        e = &multiline{limit: 65535}
+        e = &multiline{limit: defaultMLELimit, readonly: m.values[pair{h, qwlStyle}] & mlsReadOnly != 0}
         m.entries[h] = e
     }
 

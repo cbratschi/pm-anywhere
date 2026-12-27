@@ -28,13 +28,14 @@ type standardControl struct {
 // A non-nil Choices slice identifies a combo or list box, even if empty.
 type FieldView struct {
     ControlBox
-    Handle   int
-    Limit    int // Maximum CP850 byte count, excluding the terminator.
-    Selected int // Zero-based choice index, or -1 for no selection.
-    Choices  []string
-    List     bool // Show all visible rows instead of a combo box.
-    Editable bool // CBS_SIMPLE or CBS_DROPDOWN has an entry alongside the list.
-    ReadOnly bool // Allow selection and copying while rejecting typed changes.
+    Handle    int
+    Limit     int // Maximum CP850 byte count, excluding the terminator.
+    Selected  int // Zero-based choice index, or -1 for no selection.
+    Choices   []string
+    List      bool // Show all visible rows instead of a combo box.
+    Editable  bool // CBS_SIMPLE or CBS_DROPDOWN has an entry alongside the list.
+    ReadOnly  bool // Allow selection and copying while rejecting typed changes.
+    Multiline bool // WC_MLE uses line feeds on the host and CRLF in the guest.
 }
 
 // OS/2 assigns these child IDs to the list and edit portions of a combo box.
@@ -366,7 +367,9 @@ func (m *Machine) drawControls(view *BrowserView, width, height int) {
         m.addField(&v, item)
     }
 
-    view.Marks, view.Runs = v.Marks, v.Runs
+    //CBXML pages share a display list with the file pane, including the
+    //vector strokes that carry checkbox crosses and radio button states
+    view.Marks, view.Runs = v.ControlMarks(), v.Runs
     view.Fields = v.Fields
 }
 
@@ -380,7 +383,7 @@ func (p *Presentation) addField(v *ClientView, item dialogItem) {
         return
     }
 
-    if p.Disabled[h] || !isFieldClass(item.Class) {
+    if p.Disabled[h] || !isFieldClass(item.Class) && item.Class != wcMLE {
         return
     }
 
@@ -396,6 +399,22 @@ func (p *Presentation) addField(v *ClientView, item dialogItem) {
         Selected: c.selection,
         Limit:    c.limit,
         ReadOnly: c.readOnly(),
+    }
+
+    if item.Class == wcMLE {
+        f.Multiline = true
+        f.Limit = defaultMLELimit
+        f.ReadOnly = item.Style & mlsReadOnly != 0
+
+        if entry := p.entries[h]; entry != nil {
+            f.ReadOnly, f.Limit = entry.readonly, entry.limit
+            f.Text = strings.ReplaceAll(decode([]byte(entry.text)), "\r\n", "\n")
+        }
+
+        //retain the guest's visible offset and formatted layout in a read-only MLE
+        if f.ReadOnly {
+            return
+        }
     }
 
     if f.Limit < 1 {
@@ -447,14 +466,19 @@ func (p *Presentation) visibleField(c *standardControl) bool {
     return book != nil && book.active > 0 && book.pages[book.active - 1].window == c.owner
 }
 
-// SetField commits an entry or list selection and notifies the original owner
-// with EN_CHANGE, CBN_EFCHANGE, LN_SELECT or CBN_LBSELECT. An inactive editor
-// or a pending change to a protected entry cannot overwrite guest text.
+// SetField commits text or a list selection and notifies the original owner
+// with EN_CHANGE, MLN_CHANGE, CBN_EFCHANGE, LN_SELECT or CBN_LBSELECT.
+// Multiline entries store CP850 text with CRLF line endings. An inactive
+// editor or pending change to a protected entry cannot overwrite guest text.
 func (m *Machine) SetField(handle int, value string, index int) error {
     c := m.controls[handle]
 
     if c == nil || !m.visibleField(c) || m.Disabled[handle] || c.Style & wsVisible == 0 {
         return nil
+    }
+
+    if c.Class == wcMLE {
+        return m.editMultiline(c, value)
     }
 
     notification := enChange
@@ -524,12 +548,110 @@ func (m *Machine) SetField(handle int, value string, index int) error {
     return m.Run()
 }
 
+// editMultiline commits an edited WC_MLE in one change notification.
+// Selection and the text limit refer to guest bytes, including both bytes
+// of each DOS line break. A rejected edit leaves the old contents intact.
+func (m *Machine) editMultiline(c *standardControl, value string) error {
+    const mlnChange = 7 // MLN_CHANGE in the high word of WM_CONTROL.
+
+    entry := m.entries[c.Handle]
+
+    if entry == nil {
+        entry = &multiline{limit: defaultMLELimit, readonly: c.Style & mlsReadOnly != 0}
+    }
+
+    if entry.readonly {
+        return nil
+    }
+
+    value = strings.ReplaceAll(strings.ReplaceAll(value, "\r\n", "\n"), "\n", "\r\n")
+    encoded, err := charmap.CodePage850.NewEncoder().String(value)
+
+    if err != nil || len(encoded) > entry.limit || strings.IndexByte(encoded, '\x00') >= 0 {
+        return fmt.Errorf("invalid OS/2 multiline text")
+    }
+
+    if encoded == entry.text {
+        return nil
+    }
+
+    if m.entries == nil {
+        m.entries = make(map[int]*multiline)
+    }
+
+    entry.text = encoded
+    entry.changed = true
+    entry.start, entry.end = len(encoded), len(encoded)
+    entry.top = min(entry.top, len(encoded))
+    m.entries[c.Handle] = entry
+    m.focus = c.Handle
+
+    m.post(event{c.owner, wmControl, c.ID & wordMask | mlnChange << wordBits, c.Handle})
+
+    return m.Run()
+}
+
+// updateCheck applies automatic button styles before BN_CLICKED. Radio groups
+// end at WS_GROUP and never cross into another PM parent.
+func (p *Presentation) updateCheck(item dialogItem, items []dialogItem) {
+    const (
+        unchecked = 0 // BM_QUERYCHECK states in cycling order.
+        checked   = 1
+        mixed     = 2
+    )
+
+    switch item.Style & buttonKindMask {
+        case bsAutoCheckbox:
+            p.checks[item.Handle] ^= checked
+
+        case bsAuto3State:
+            p.checks[item.Handle] = (p.checks[item.Handle] + 1) % (mixed + 1)
+
+        case bsAutoRadioButton:
+            parent := p.parents[item.Handle]
+            first := 0
+            found := false
+
+            for i, sibling := range items {
+                if p.parents[sibling.Handle] != parent {
+                    continue
+                }
+
+                if sibling.Style & wsGroup != 0 {
+                    if found {
+                        break
+                    }
+
+                    first = i
+                }
+
+                if sibling.Handle == item.Handle {
+                    found = true
+
+                    for _, other := range items[first:i] {
+                        if p.parents[other.Handle] == parent && other.Class == wcButton &&
+                            other.Style & buttonKindMask == bsAutoRadioButton {
+                            p.checks[other.Handle] = unchecked
+                        }
+                    }
+                } else if found && sibling.Class == wcButton &&
+                    sibling.Style & buttonKindMask == bsAutoRadioButton {
+                    p.checks[sibling.Handle] = unchecked
+                }
+            }
+
+            p.checks[item.Handle] = checked
+    }
+}
+
 // clickControl translates a hit on a standard button or value set into the corresponding
 // PM notification. Other hits continue to the guest's client procedure.
 func (m *Machine) clickControl(x, y int) (bool, error) {
     y = m.sizes[m.clientHWND][1] - 1 - y
 
-    for _, item := range m.formItems() {
+    items := m.formItems()
+
+    for _, item := range items {
         if item.Class != wcButton && item.Class != wcValueSet ||
             x < item.X ||
             x >= item.X + item.W ||
@@ -553,9 +675,7 @@ func (m *Machine) clickControl(x, y int) (bool, error) {
         if c.Style & buttonKindMask == bsPushButton {
             m.post(event{c.owner, command, c.ID, cmdSrcPushButton})
         } else {
-            if c.Style & buttonKindMask == bsAutoCheckbox {
-                m.checks[h] ^= 1
-            }
+            m.updateCheck(item, items)
 
             m.post(event{c.owner, wmControl, c.ID & wordMask | bnClicked << wordBits, h})
         }

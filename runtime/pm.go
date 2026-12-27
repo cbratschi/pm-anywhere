@@ -106,7 +106,9 @@ type Presentation struct {
     defaults                 map[int]int // Default item by PM menu handle.
     pointer                  pair        // Last pointer position in PM desktop coordinates.
     pressed                  int         // Push button currently drawn with a depressed bevel.
-    buttonOrigin             int         // Enabled push button under the initial press, or zero elsewhere.
+    buttonOrigin             int         // Enabled button under the initial press, or zero elsewhere.
+    buttonTool               int         // Modeless frame tracking this press, or zero for the main client.
+    spinStep                 int         // Pressed half of a WC_SPINBUTTON. Zero for a push button.
     trackingButton           bool        // Includes presses that began outside every push button.
     sliderDrag               int         // WC_SLIDER that owns the captured pointer.
     caret                    cursor
@@ -497,6 +499,11 @@ func (m *Machine) send(hwnd, msg, a, b int) int {
     if spin := m.spins[hwnd]; spin != nil &&
         msg >= spbmQueryLimits && msg <= spbmSetCurrentValue {
         return m.spinMessage(hwnd, spin, msg, a, b)
+    }
+
+    //stock children created with WinCreateWindow have no guest subclass
+    if m.procs[hwnd] == nullPointer && (m.systemClasses[hwnd] == wcMLE || m.systemClasses[hwnd] == wcSlider) {
+        return m.defaultMessage(params{hwnd, msg, a, b}, false)
     }
 
     if c := m.controls[m.controlTarget(hwnd)]; c != nil {
