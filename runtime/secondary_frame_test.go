@@ -4,6 +4,7 @@ import (
     "bytes"
     "image/png"
     "os"
+    "slices"
     "strings"
     "testing"
 
@@ -589,7 +590,7 @@ func TestPMViewSecondaryFrames(t *testing.T) {
                 }
 
             case 1003, 1007:
-                checkPMViewThumbnails(t, m, view.Picture)
+                checkPMViewThumbnails(t, m, view)
 
             case 1031:
                 requireDialogLabel(t, m, "Convert")
@@ -700,7 +701,7 @@ func checkPMViewFilter(t *testing.T, m *Machine) {
             }
         }
 
-        checkPMViewThumbnails(t, m, m.Canvas().Picture)
+        checkPMViewThumbnails(t, m, m.Canvas())
 
         return
     }
@@ -708,16 +709,41 @@ func checkPMViewFilter(t *testing.T, m *Machine) {
     t.Fatal("missing file type combo box")
 }
 
-// checkPMViewThumbnails checks both sides of the preview pane independently.
-// An opaque background or a single retained preview cannot satisfy these checks.
-func checkPMViewThumbnails(t *testing.T, m *Machine, picture *Drawing) {
+// checkPMViewThumbnails verifies the window fill beneath PMView's transparent
+// preview plane and checks both guest-drawn thumbnails independently.
+func checkPMViewThumbnails(t *testing.T, m *Machine, view *ClientView) {
     t.Helper()
+
+    const windowRGB = 0xffffff // SYSCLR_WINDOW in the default PM color scheme.
+
+    picture := view.Picture
 
     if picture == nil {
         t.Fatalf("missing bitmap plane in %s", m.Title())
     }
 
-    for _, label := range []string{"JULIA.BMP", "SPIRAL.BMP"} {
+    //File Save combines several child bitmaps into a larger transparent plane
+    labels := []string{"JULIA.BMP", "SPIRAL.BMP"}
+    thumbnail := requireDialogLabel(t, m, labels[0])
+    pane, found := m.activeDialogItem(thumbnail.Window)
+
+    if !found {
+        t.Fatalf("missing preview pane in %s", m.Title())
+    }
+
+    background := Mark{
+        X:   pane.X,
+        Y:   view.Height - pane.Y - pane.H,
+        W:   pane.W,
+        H:   pane.H,
+        RGB: windowRGB,
+    }
+
+    if !slices.Contains(view.Marks, background) {
+        t.Fatalf("missing white preview background in %s", m.Title())
+    }
+
+    for _, label := range labels {
         run := requireDialogLabel(t, m, label)
         middle := run.Left() + run.Width() / 2 - picture.X
         colors := make(map[int]bool)
@@ -869,7 +895,7 @@ func TestPMViewSaveCopy(t *testing.T) {
         t.Fatalf("lost file dialog after closing the options, title %q", m.Title())
     }
 
-    checkPMViewThumbnails(t, m, view.Picture)
+    checkPMViewThumbnails(t, m, view)
 
     name := requireDialogLabel(t, m, "SPIRAL.bmp")
 

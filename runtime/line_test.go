@@ -42,6 +42,12 @@ func TestAlternateLine(t *testing.T) {
 
 // TestPMColor checks palette limits, sparse system entries, and packed RGB fallback.
 func TestPMColor(t *testing.T) {
+    const (
+        windowIndex = -20      // SYSCLR_WINDOW.
+        pageIndex   = -43      // SYSCLR_PAGEBACKGROUND.
+        white       = 0xffffff // PM's default RGB for windows and notebook pages.
+    )
+
     type colorCase struct {
         index int
         want  int
@@ -60,11 +66,14 @@ func TestPMColor(t *testing.T) {
         index: -17,
         want:  0x000000,
     }, {
+        index: windowIndex,
+        want:  white,
+    }, {
         index: -32,
         want:  0x000080,
     }, {
-        index: -43,
-        want:  0xffffd5,
+        index: pageIndex,
+        want:  white,
     }, {
         index: -46,
         want:  0x808080,

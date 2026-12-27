@@ -53,6 +53,7 @@ var pmSpecialColors = [...]pmColorEntry{
     17: {0x000000, true}, // SYSCLR_WINDOWTEXT
     18: {0x000000, true}, // SYSCLR_MENUTEXT
     19: {0x000000, true}, // SYSCLR_WINDOWFRAME
+    20: {0xffffff, true}, // SYSCLR_WINDOW
     21: {0xcccccc, true}, // SYSCLR_MENU
     26: {0x000000, true}, // SYSCLR_WINDOWSTATICTEXT
     27: {0x000000, true}, // SYSCLR_OUTPUTTEXT
@@ -64,6 +65,7 @@ var pmSpecialColors = [...]pmColorEntry{
     40: {0xcccccc, true}, // SYSCLR_BUTTONMIDDLE
     41: {0xffffff, true}, // SYSCLR_BUTTONLIGHT
     42: {0xffffff, true}, // SYSCLR_FIELDBACKGROUND
+    43: {0xffffff, true}, // SYSCLR_PAGEBACKGROUND
     44: {0x000080, true}, // SYSCLR_MENUHILITEBGND
     45: {0xffffff, true}, // SYSCLR_MENUHILITE
     46: {0x808080, true}, // SYSCLR_MENUDISABLEDTEXT
