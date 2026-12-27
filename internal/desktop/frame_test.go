@@ -8,8 +8,19 @@ import (
     "testing"
 )
 
-// TestMain runs the optional frame check on the startup thread required by Tk.
+// TestMain keeps the optional benchmark and frame checks on Tk's startup thread.
 func TestMain(m *testing.M) {
+    if key := os.Getenv("PMANYWHERE_BENCH_APP"); key != "" {
+        runtime.LockOSThread()
+
+        if err := runDesktopBenchmark(key); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+            os.Exit(1)
+        }
+
+        os.Exit(0)
+    }
+
     if os.Getenv("PMANYWHERE_UI_TEST") == "1" {
         runtime.LockOSThread()
 
@@ -131,6 +142,30 @@ func TestWindowTransitions(t *testing.T) {
     if frameErr != nil {
         t.Fatal(frameErr)
     }
+}
+
+// checkMonitorBounds checks the visible origin as well as the size. A guest
+// screen covers the display and a maximized document uses its work area.
+func checkMonitorBounds(screen bool) error {
+    area := call("monitorArea")
+
+    if screen {
+        area = call("monitorArea", "1")
+    }
+
+    bounds := call(
+        "list",
+        call("winfo", "x", "."),
+        call("winfo", "y", "."),
+        call("winfo", "width", "."),
+        call("winfo", "height", "."),
+    )
+
+    if area != bounds {
+        return fmt.Errorf("frame covers %s, expected %s", bounds, area)
+    }
+
+    return nil
 }
 
 // frameTest exercises the enlarged grips and caption buttons in Tk. A pointer move
