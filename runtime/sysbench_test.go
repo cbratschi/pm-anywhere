@@ -466,12 +466,17 @@ func checkSysbenchAbout(t *testing.T, m *Machine) {
 // TestEventTimers covers one-shot posts, periodic wakeups and cancellation
 // without depending on the speed of the host or an installed benchmark.
 func TestEventTimers(t *testing.T) {
+    const (
+        oneShot  = 10 // Synthetic timer handles, separate from the events they post.
+        periodic = 11
+    )
+
     start := time.Unix(100, 0)
     m := Machine{
         events: map[int]int{1: 0, 2: 0},
         eventTimers: map[int]eventTimer{
-            10: {event: 1, next: start},
-            11: {event: 2, next: start, interval: time.Second},
+            oneShot:  {event: 1, next: start},
+            periodic: {event: 2, next: start, interval: time.Second},
         },
         blocked: []worker{{id: 4, event: 1}},
     }
@@ -494,7 +499,7 @@ func TestEventTimers(t *testing.T) {
         t.Fatal("one-shot repeated or missed periods were replayed")
     }
 
-    if code := m.dispatch("DosStopTimer", params{11}); code != 0 || len(m.eventTimers) != 0 {
+    if code := m.dosStopTimer(params{periodic}); code != rcOK || len(m.eventTimers) != 0 {
         t.Fatalf("DosStopTimer returned %d", code)
     }
 }

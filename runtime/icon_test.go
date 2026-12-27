@@ -132,7 +132,7 @@ func TestDialogIconIsolation(t *testing.T) {
 
     m := &Machine{Presentation: newPresentation()}
 
-    m.pmAPI("WinDefWindowProc", params{m.frameHWND, wmSetIcon, resourcePointerBase + appIcon})
+    m.winDefWindowProc(params{m.frameHWND, wmSetIcon, resourcePointerBase + appIcon})
 
     owner := *m.Presentation
     m.modal = &modalDialog{owner: &owner, frame: dialog}
@@ -142,16 +142,16 @@ func TestDialogIconIsolation(t *testing.T) {
         t.Fatal("program-built frame lost the original icon")
     }
 
-    m.pmAPI("WinDefDlgProc", params{dialog, wmSetIcon, resourcePointerBase + dialogIcon})
+    m.winDefDlgProc(params{dialog, wmSetIcon, resourcePointerBase + dialogIcon})
 
     if m.IconID() != dialogIcon || owner.IconID() != appIcon {
         t.Fatal("the dialog changed its owner's icon")
     }
 
-    m.pmAPI("WinDefDlgProc", params{dialog, wmSetIcon, 0})
+    m.winDefDlgProc(params{dialog, wmSetIcon, 0})
 
-    current := m.pmAPI("WinDefDlgProc", params{dialog, wmQueryIcon})
-    parent := m.pmAPI("WinDefWindowProc", params{m.frameHWND, wmQueryIcon})
+    current := m.winDefDlgProc(params{dialog, wmQueryIcon})
+    parent := m.winDefWindowProc(params{m.frameHWND, wmQueryIcon})
 
     if current != 0 || m.IconID() != 0 || parent != resourcePointerBase + appIcon {
         t.Fatal("an explicit clear affected the wrong frame", current, parent)

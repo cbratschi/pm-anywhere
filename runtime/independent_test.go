@@ -10,11 +10,12 @@ import (
 // verifies that only one matching request can consume a host reservation.
 func TestIndependentSession(t *testing.T) {
     const (
-        data   = rasterPage
-        path   = data + 64
-        sid    = data + 256
-        pid    = sid + 4
-        module = "C:\\SAMPLE.EXE"
+        approvedSessionID = 42 // Host reservation shared by the guest session and process.
+        data              = rasterPage
+        path              = data + 64
+        sid               = data + 256
+        pid               = sid + dwordBytes
+        module            = "C:\\SAMPLE.EXE"
     )
 
     m := newAPIMachine(t)
@@ -34,16 +35,16 @@ func TestIndependentSession(t *testing.T) {
     m.words(data, 60, 0, 0, path)
     m.putText(path, module, 128)
 
-    if m.dispatch("DosStartSession", p) != 5 {
+    if m.dosStartSession(p) != rcAccessDenied {
         t.Fatal("started without a user command")
     }
 
-    m.process.sessionID = 42
+    m.process.sessionID = approvedSessionID
 
     for _, wrong := range []string{"C:\\OTHER.EXE", "D:\\SAMPLE.EXE", "C:\\SUB\\SAMPLE.EXE"} {
         m.putText(path, wrong, 128)
 
-        if m.dispatch("DosStartSession", p) != 5 {
+        if m.dosStartSession(p) != rcAccessDenied {
             t.Fatal("accepted another program", wrong)
         }
     }
@@ -55,7 +56,7 @@ func TestIndependentSession(t *testing.T) {
 
         m.words(data + field, 1)
 
-        if m.dispatch("DosStartSession", p) != 5 || m.word(sid) != 0 || m.word(pid) != 0 {
+        if m.dosStartSession(p) != rcAccessDenied || m.word(sid) != 0 || m.word(pid) != 0 {
             t.Fatalf("accepted unsupported STARTDATA field at offset %d", field)
         }
 
@@ -64,11 +65,13 @@ func TestIndependentSession(t *testing.T) {
 
     m.words(data + 28, 3 << 16)
 
-    if m.dispatch("DosStartSession", p) != 0 || m.word(sid) != 42 || m.word(pid) != 42 {
+    if m.dosStartSession(p) != rcOK ||
+        m.word(sid) != approvedSessionID ||
+        m.word(pid) != approvedSessionID {
         t.Fatal("missing independent session identifiers")
     }
 
-    if m.dispatch("DosStartSession", p) != 5 {
+    if m.dosStartSession(p) != rcAccessDenied {
         t.Fatal("reused a session reservation")
     }
 }

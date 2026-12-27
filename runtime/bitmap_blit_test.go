@@ -331,12 +331,12 @@ func TestTreeBitmapMetrics(t *testing.T) {
     m := newRasterMachine(t, 32, 32)
 
     for _, id := range []int{18, 19} {
-        bitmap := m.pmAPI("WinGetSysBitmap", params{1, id})
+        bitmap := m.winGetSysBitmap(params{1, id})
         request := params{bitmap, header}
 
         m.words(header, 64, 0, 0, 0)
 
-        if m.graphicsAPI("GpiQueryBitmapParameters", request) != 1 ||
+        if m.gpiQueryBitmapParameters(request) != 1 ||
             m.word(header) != 12 || m.word(header + 4) != 16 | 16 << 16 ||
             m.word(header + 8) != 1 | 1 << 16 {
             t.Fatalf("invalid core header for tree bitmap %d", id)
@@ -344,7 +344,7 @@ func TestTreeBitmapMetrics(t *testing.T) {
 
         m.words(header, 64, 0, 0, 0)
 
-        if m.graphicsAPI("GpiQueryBitmapInfoHeader", request) != 1 ||
+        if m.gpiQueryBitmapInfoHeader(request) != 1 ||
             m.word(header) != 64 || m.word(header + 4) != 16 ||
             m.word(header + 8) != 16 || m.word(header + 12) != 1 | 1 << 16 {
             t.Fatalf("invalid extended header for tree bitmap %d", id)
@@ -368,7 +368,7 @@ func TestTreeBitmapColors(t *testing.T) {
     m.putGPIRect(source, image.Rect(6, 3, 13, 10))
     m.putGPIRect(dest, image.Rect(2, 4, 16, 18))
 
-    if m.pmAPI("WinDrawBitmap", request) != 1 {
+    if m.winDrawBitmap(request) != pmTrue {
         t.Fatal("unable to draw tree plus")
     }
 
@@ -379,10 +379,12 @@ func TestTreeBitmapColors(t *testing.T) {
         t.Fatal("source crop, stretch or foreground color changed")
     }
 
-    request[1] = treeMinus
-    request[6] |= 1
+    const invertBitmap = 0x0001 // DBM_INVERT swaps the foreground and background.
 
-    if m.pmAPI("WinDrawBitmap", request) != 1 || packedRGB(pixels.At(9, 8)) != red ||
+    request[1] = treeMinus
+    request[6] |= invertBitmap
+
+    if m.winDrawBitmap(request) != pmTrue || packedRGB(pixels.At(9, 8)) != red ||
         packedRGB(pixels.At(8, 2)) != green || packedRGB(pixels.At(7, 7)) != green {
         t.Fatal("inverted minus left stale pixels")
     }

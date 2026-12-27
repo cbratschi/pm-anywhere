@@ -32,9 +32,15 @@ func TestEmptyDetailView(t *testing.T) {
 // enforcement and byte-range lock ownership on two sandbox handles.
 func TestLargeFileCalls(t *testing.T) {
     const (
-        name   = rasterPage
-        output = rasterPage + 128
-        region = rasterPage + 192
+        name          = rasterPage
+        length        = 12 // Original byte length.
+        truncated     = 8  // Successful resize in the low ULONG.
+        oversizedLow  = 1  // Together the two ULONGs request 4 GiB plus one byte.
+        oversizedHigh = 1
+        actions       = openActionOpenIfExists | openActionCreateIfNew
+        mode          = openShareDenyNone | openAccessReadWrite
+        output        = rasterPage + 128
+        region        = rasterPage + 192
     )
 
     m := newRasterMachine(t, 16, 16)
@@ -42,23 +48,24 @@ func TestLargeFileCalls(t *testing.T) {
 
     m.write(name, []byte("C:\\TEST.BMP\x00"))
 
-    open := params{name, output, output + 4, 12, 0, 0, 0x11, 0x42}
+    open := params{name, output, output + dwordBytes, length, 0, 0, actions, mode}
 
-    if rc := m.dispatch("DosOpenL", open); rc != 0 {
+    if rc := m.dosOpenL(open); rc != rcOK {
         t.Fatalf("create returned %d", rc)
     }
 
     handle := m.word(output)
 
-    if m.word(output + 4) != 2 {
+    if m.word(output + dwordBytes) != fileCreated {
         t.Fatal("expected a new file")
     }
 
     m.words(output, 0, 1)
 
-    seek := params{handle, 0xfffffffd, 0xffffffff, 2, output}
+    //the signed 64-bit displacement is minus three bytes from the end
+    seek := params{handle, 0xfffffffd, 0xffffffff, seekFromEnd, output}
 
-    if rc := m.dispatch("DosSetFilePtrL", seek); rc != 0 {
+    if rc := m.dosSetFilePtrL(seek); rc != rcOK {
         t.Fatalf("seek returned %d", rc)
     }
 
@@ -66,15 +73,15 @@ func TestLargeFileCalls(t *testing.T) {
         t.Fatal("incorrect 64-bit seek result")
     }
 
-    if m.dispatch("DosSetFileSizeL", params{handle, 8, 0}) != 0 ||
-        m.dispatch("DosSetFileSizeL", params{handle, 1, 1}) != 112 ||
-        len(m.Drive.files["C:\\TEST.BMP"]) != 8 {
+    if m.dosSetFileSizeL(params{handle, truncated}) != rcOK ||
+        m.dosSetFileSizeL(params{handle, oversizedLow, oversizedHigh}) != rcDiskFull ||
+        len(m.Drive.files["C:\\TEST.BMP"]) != truncated {
         t.Fatal("invalid resize changed the file")
     }
 
     open[3] = 0
 
-    if rc := m.dispatch("DosOpenL", open); rc != 0 {
+    if rc := m.dosOpenL(open); rc != rcOK {
         t.Fatalf("second open returned %d", rc)
     }
 
@@ -82,10 +89,10 @@ func TestLargeFileCalls(t *testing.T) {
 
     m.words(region, 2, 0, 3, 0)
 
-    if m.dispatch("DosSetFileLocksL", params{handle, 0, region}) != 0 ||
-        m.dispatch("DosSetFileLocksL", params{second, 0, region}) != 33 ||
-        m.dispatch("DosSetFileLocksL", params{handle, region}) != 0 ||
-        m.dispatch("DosSetFileLocksL", params{second, 0, region}) != 0 {
+    if m.dosSetFileLocksL(params{handle, nullPointer, region}) != rcOK ||
+        m.dosSetFileLocksL(params{second, nullPointer, region}) != rcLockViolation ||
+        m.dosSetFileLocksL(params{handle, region}) != rcOK ||
+        m.dosSetFileLocksL(params{second, nullPointer, region}) != rcOK {
         t.Fatal("overlapping lock ownership failed")
     }
 }
@@ -132,34 +139,36 @@ func TestExtendedFileStatus(t *testing.T) {
 // TestPMErrorInfo checks consumption, isolation between guest threads and
 // ownership of the returned ERRINFO buffer without requiring an OS/2 app.
 func TestPMErrorInfo(t *testing.T) {
+    const invalidWindow = 0x7777 // Never assigned to the test presentation.
+
     m := newRasterMachine(t, 16, 16)
     m.alloc = make(map[int]int)
 
-    m.set(sp, rasterPage + 4096)
+    m.set(sp, rasterPage + page)
 
-    if m.pmAPI("WinSetActiveWindow", params{1, 0x7777}) != 0 {
+    if m.winSetActiveWindow(params{hwndDesktop, invalidWindow}) != pmFalse {
         t.Fatal("invalid window accepted")
     }
 
     m.workerID = 1
 
-    if m.pmAPI("WinGetLastError", params{}) != 0 {
+    if m.winGetLastError(params{}) != 0 {
         t.Fatal("worker saw the owner's PM error")
     }
 
     m.workerID = 0
-    address := m.pmAPI("WinGetErrorInfo", params{})
+    address := m.winGetErrorInfo(params{})
 
     if address == 0 || m.word(address) != 20 || m.word(address + 4) & 65535 != 0x1001 {
         t.Fatal("missing PMERR_INVALID_HWND details")
     }
 
-    if m.pmAPI("WinGetLastError", params{}) != 0 {
+    if m.winGetLastError(params{}) != 0 {
         t.Fatal("error remained pending after the query")
     }
 
-    if m.pmAPI("WinFreeErrorInfo", params{address}) != 1 ||
-        m.pmAPI("WinFreeErrorInfo", params{address}) != 0 || len(m.alloc) != 0 {
+    if m.winFreeErrorInfo(params{address}) != 1 ||
+        m.winFreeErrorInfo(params{address}) != 0 || len(m.alloc) != 0 {
         t.Fatal("incorrect error buffer ownership")
     }
 }

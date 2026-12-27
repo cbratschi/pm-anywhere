@@ -35,10 +35,7 @@ func TestEditorReopenCalculator(t *testing.T) {
         }
 
         if attempt == 0 {
-            m.pmAPI(
-                "WinSetWindowPos",
-                params{m.clientHWND, 0, position[0], position[1], 0, 0, swpMove},
-            )
+            m.winSetWindowPos(params{m.clientHWND, 0, position[0], position[1], 0, 0, swpMove})
         } else {
             if got := m.origins[m.clientHWND]; got != position {
                 t.Fatalf("reopened at %v, want %v", got, position)
