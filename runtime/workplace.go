@@ -238,3 +238,112 @@ func (m *Machine) workplaceAPI(api string, p params) int {
 
     return 0
 }
+
+// winQueryObject resolves a virtual object name or guest drive path.
+func (m *Machine) winQueryObject(p params) int {
+    return m.queryObject(m.text(p[0]))
+}
+
+// winOpenObject activates the current guest or navigates an existing virtual browser
+// to a directory.
+func (m *Machine) winOpenObject(p params) int {
+    const (
+        defaultView = 0   // Use the object's default view.
+        openView    = 1   // Request the standard view.
+        folderView  = 101 // Request a folder contents view.
+    )
+
+    obj := m.workplace[p[0]]
+
+    if obj == nil || !m.objectExists(obj.path) {
+        return pmFalse
+    }
+
+    if p[1] != defaultView && p[1] != openView && p[1] != folderView {
+        return pmFalse
+    }
+
+    if obj.path == m.Name {
+        m.activeWindow = m.frameHWND
+
+        return pmTrue
+    }
+
+    //files require an association. Resubmitting one to its caller loops
+    //through WinOpenObject when the caller delegates the file to WPS
+    if !m.InBrowser() || !m.Drive.dirs[obj.path] {
+        return pmFalse
+    }
+
+    //queue navigation on the existing virtual browser, never a host shell
+    m.queueAddress(obj.path)
+
+    return pmTrue
+}
+
+// winSetObjectData applies supported setup properties to a live guest object.
+func (m *Machine) winSetObjectData(p params) int {
+    obj := m.workplace[p[0]]
+
+    if obj == nil || !m.objectExists(obj.path) {
+        return pmFalse
+    }
+
+    return m.setObjectData(obj, m.text(p[1]))
+}
+
+// winMoveObject moves a virtual object to a validated guest folder.
+func (m *Machine) winMoveObject(p params) int {
+    obj := m.workplace[p[0]]
+
+    if obj == nil || !m.objectExists(obj.path) {
+        return pmFalse
+    }
+
+    if p[2] != 0 {
+        return pmFalse
+    }
+
+    return m.transferObject(p[0], p[1], true)
+}
+
+// winCopyObject copies an object inside the writable guest drive.
+func (m *Machine) winCopyObject(p params) int {
+    obj := m.workplace[p[0]]
+
+    if obj == nil || !m.objectExists(obj.path) {
+        return pmFalse
+    }
+
+    if p[2] != 0 {
+        return pmFalse
+    }
+
+    return m.transferObject(p[0], p[1], false)
+}
+
+// winDestroyObject removes a writable and unprotected object without touching any
+// host file.
+func (m *Machine) winDestroyObject(p params) int {
+    obj := m.workplace[p[0]]
+
+    if obj == nil || !m.objectExists(obj.path) {
+        return pmFalse
+    }
+
+    if obj.path[0] != 'C' || strings.EqualFold(obj.properties["NODELETE"], "YES") {
+        return pmFalse
+    }
+
+    if m.Drive.dirs[obj.path] {
+        if obj.path == "C:\\DESKTOP" || m.Drive.removeDirectory(obj.path) != rcOK {
+            return pmFalse
+        }
+    } else if m.Drive.changeFile(obj.path, "", false) != rcOK {
+        return pmFalse
+    }
+
+    delete(m.workplace, p[0])
+
+    return pmTrue
+}
