@@ -68,9 +68,8 @@ function controlLayer(pane, v) {
 
     // A new PM dialog can paint before the desktop resizes the owning iframe.
     // Its first backing store must already cover the entire guest client.
-    const layer = v.dialog
-        ? marksLayer(pane, v.marks, v.height, v.width)
-        : marksLayer(pane, v.marks);
+    // The same applies when the owner returns while the iframe still fits the dialog.
+    const layer = marksLayer(pane, v.marks, v.height, v.width);
 
     if (v.scrollBar) {
         const { data, width, height } = v.scrollBar;
