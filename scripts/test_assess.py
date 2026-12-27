@@ -88,6 +88,24 @@ class AssessmentTests(unittest.TestCase):
 
         run.assert_not_called()
 
+    def test_late_bindings(self):
+        """Separate resolved and invoked exports without inflating static coverage."""
+        send = {'key': 'PMWIN.920', 'name': 'WinSendMsg', 'calls': 0}
+        query = {'key': 'PMWIN.829', 'name': 'WinQuerySysValue', 'calls': 0}
+        runs = {
+            'static': {'imports': [send]},
+            'load': {'dynamic': [query, send]},
+            'invoke': {'dynamic': [{**send, 'calls': 3}]},
+        }
+
+        result = assess.summarize(runs)
+
+        self.assertEqual(result['static'], 1)
+        self.assertEqual(result['reached'], 0)
+        self.assertEqual(result['unobserved'], 1)
+        self.assertEqual(result['dynamicResolved'], ['PMWIN.829', 'PMWIN.920'])
+        self.assertEqual(result['dynamicReached'], ['PMWIN.920'])
+
     def test_union(self):
         """Keep failed dispatches while counting each static import only once."""
         data = {

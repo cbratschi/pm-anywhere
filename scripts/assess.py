@@ -80,6 +80,8 @@ def summarize(runs):
     reached = set()
     failed = {}
     lookups = set()
+    resolved = set()
+    invoked = set()
 
     for label, report in runs.items():
         if report.get('failure'):
@@ -90,6 +92,12 @@ def summarize(runs):
 
             if item['calls']:
                 reached.add(item['key'])
+
+        for item in report.get('dynamic', []):
+            resolved.add(item['key'])
+
+            if item['calls']:
+                invoked.add(item['key'])
 
         for request in report.get('lookups', {}):
             if not request.endswith(' rc=0'):
@@ -106,6 +114,8 @@ def summarize(runs):
         'reachedUnmapped': sorted(reached & unmapped),
         'otherUnmapped': sorted(pending),
         'otherUnmappedByModule': dict(sorted(groups.items())),
+        'dynamicResolved': sorted(resolved),
+        'dynamicReached': sorted(invoked),
         'lookupFailures': sorted(lookups),
         'failedRuns': failed,
     }
@@ -124,6 +134,10 @@ def show(runs, summary):
 
     print(f"Reached {summary['reached']} of {summary['static']} distinct static host imports.")
     print('Reached without a mapping:', ', '.join(summary['reachedUnmapped']) or 'none')
+    if summary['dynamicResolved']:
+        print(f"Called {len(summary['dynamicReached'])} of "
+              f"{len(summary['dynamicResolved'])} distinct late-bound system imports.")
+
     print('Failed dynamic lookups:', ', '.join(summary['lookupFailures']) or 'none')
     groups = summary['otherUnmappedByModule']
     detail = ', '.join(f'{key} {count}' for key, count in groups.items())

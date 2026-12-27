@@ -47,13 +47,16 @@ The first command runs the guest to its first idle point or exit. Start without 
 | --- | --- |
 | `stage`, `failure`, `lastAPI` | Distinguish a loader failure, a startup or command failure, idle and exit. The last API can be an error handler. |
 | `static`, `unmapped` | Total distinct host imports and the subset with no known dispatcher name. A mapped function can have incomplete behavior. |
-| `reached`, `reachedUnmapped` | Distinct attempted imports in this run, including a dispatch that failed. |
-| `imports[].calls` | Dispatch attempts per identifier, including retries. Far calls have their own counters. |
+| `reached`, `reachedUnmapped` | Distinct static imports attempted in this run, including a dispatch that failed. |
+| `imports[].calls` | Dispatch attempts per static identifier, including retries. Far calls have their own counters. |
+| `dynamic[].calls` | Calls to new system slots resolved at run time, in order of first resolution. Zero means the program obtained an address without invoking it. A lookup that reuses a static slot increments that slot’s counter when the guest calls it. |
 | `waitingForKey` | The guest paused at a blocking keyboard prompt. An audit never reads standard input. |
 | `messages` | Message numbers sent through WinSendMsg, WinPostMsg and WinSendDlgItemMsg. Inspect the target control in a trace for message-specific behavior. |
 | `lookups` | Observed DosLoadModule and DosQueryProcAddr requests, with OS/2 return codes. Failed optional probes can be harmless. |
 | `title`, `modal`, `exitCode` | Observable final state. Check size, redraw, focus and input separately in the native and browser hosts. |
 | `truncated` | One of the bounded message or lookup tables reached its limit of 4,096 distinct keys. |
+
+The same distinction applies across workflows. The summary counts each static import once. `dynamicResolved` lists distinct late-bound keys and `dynamicReached` lists those actually called. These lists stay separate from static coverage. A failed probe appears in `lookupFailures` and creates no slot.
 
 ## Compare independent workflows
 
