@@ -20,7 +20,7 @@ func (m *Machine) resetVideo() {
     cells := make([]byte, textBytes)
 
     for i := 0; i < len(cells); i += 2 {
-        cells[i], cells[i+1] = ' ', 7
+        cells[i], cells[i + 1] = ' ', 7
     }
 
     m.write(video, cells)
@@ -45,7 +45,7 @@ func (m *Machine) videoCall(api string, a farArgs) int {
 
         case "VioShowBuf":
             //the mapped buffer is already visible at the next host yield
-            if a.word(4)+a.word(2) > textBytes {
+            if a.word(4) + a.word(2) > textBytes {
                 return rcVIOInvalidLength
             }
 
@@ -63,8 +63,8 @@ func (m *Machine) videoCall(api string, a farArgs) int {
         case "VioGetCurPos":
             pos := max(0, device.cursor)
 
-            m.putShort(m.farPointer(a, 2), pos%textColumns)
-            m.putShort(m.farPointer(a, 6), pos/textColumns)
+            m.putShort(m.farPointer(a, 2), pos % textColumns)
+            m.putShort(m.farPointer(a, 6), pos / textColumns)
 
         case "VioSetCurPos":
             if a.word(4) >= textRows {
@@ -75,7 +75,7 @@ func (m *Machine) videoCall(api string, a farArgs) int {
                 return rcVIOCol
             }
 
-            device.cursor = a.word(4)*textColumns + a.word(2)
+            device.cursor = a.word(4) * textColumns + a.word(2)
 
         case "VioPopUp":
             if device.popup != nil {
@@ -84,14 +84,14 @@ func (m *Machine) videoCall(api string, a farArgs) int {
 
             flags := le.Uint16(m.read(m.farPointer(a, 2), 2))
 
-            if flags&^3 != 0 {
+            if flags &^ 3 != 0 {
                 return rcVIOInvalidMask
             }
 
             device.savedCursor = device.cursor
             device.popup = m.read(video, textBytes)
 
-            if flags&2 == 0 {
+            if flags & 2 == 0 {
                 device.cursor = 0
 
                 m.resetVideo()
@@ -159,7 +159,7 @@ func (m *Machine) videoInfo(api string, a farArgs) int {
 
             mode := farArgs(m.read(addr, 8))
 
-            if mode[2]&2 != 0 || mode.word(4) != textColumns || mode.word(6) != textRows {
+            if mode[2] & 2 != 0 || mode.word(4) != textColumns || mode.word(6) != textRows {
                 return rcVIOMode
             }
 
@@ -176,7 +176,7 @@ func (m *Machine) videoInfo(api string, a farArgs) int {
 
             data[2], data[4] = 3, 3
 
-            le.PutUint32(data[6:], 256*1024)
+            le.PutUint32(data[6:], 256 * 1024)
             le.PutUint32(data[16:], textBytes)
             le.PutUint32(data[20:], textBytes)
             le.PutUint32(data[24:], textBytes)
@@ -197,9 +197,9 @@ func (m *Machine) videoInfo(api string, a farArgs) int {
             font := terminalFont()
             out := m.farPointer(info, 8)
 
-            m.putShort(addr+4, 8)
-            m.putShort(addr+6, 16)
-            m.putShort(addr+12, len(font))
+            m.putShort(addr + 4, 8)
+            m.putShort(addr + 6, 16)
+            m.putShort(addr + 12, len(font))
 
             if out != 0 {
                 if info.word(12) < len(font) {
@@ -226,7 +226,7 @@ func rasterizeTerminalFont() []byte {
     var painter pmfont.Painter
 
     face := pmfont.Face{Mono: true, Em: 13}
-    data := make([]byte, 256*16)
+    data := make([]byte, 256 * 16)
 
     for code := 32; code < 256; code++ {
         glyph := painter.Draw(face, decode([]byte{byte(code)}), 0xffffff, 96, 8)
@@ -234,7 +234,7 @@ func rasterizeTerminalFont() []byte {
         for y := 0; y < 16; y++ {
             for x := 0; x < 8; x++ {
                 if glyph.RGBAAt(x, y).A >= 96 {
-                    data[16*code+y] |= 0x80 >> x
+                    data[16 * code + y] |= 0x80 >> x
                 }
             }
         }
@@ -252,7 +252,7 @@ func (m *Machine) videoCells(api string, a farArgs) int {
         start = 6
     }
 
-    col, row := a.word(start), a.word(start+2)
+    col, row := a.word(start), a.word(start + 2)
 
     if row >= textRows {
         return rcVIORow
@@ -262,13 +262,13 @@ func (m *Machine) videoCells(api string, a farArgs) int {
         return rcVIOCol
     }
 
-    offset := row*textColumns + col
-    addr := video + offset*2
+    offset := row * textColumns + col
+    addr := video + offset * 2
     left := textCells - offset
 
     if api == "VioReadCellStr" {
         length := m.farPointer(a, 6)
-        n := min(left*2, int(le.Uint16(m.read(length, 2)))) &^ 1
+        n := min(left * 2, int(le.Uint16(m.read(length, 2)))) &^ 1
 
         m.write(m.farPointer(a, 10), m.read(addr, n))
         m.putShort(length, n)
@@ -276,8 +276,8 @@ func (m *Machine) videoCells(api string, a farArgs) int {
         return 0
     }
 
-    n := min(left, a.word(start+4))
-    cells := m.read(addr, 2*n)
+    n := min(left, a.word(start + 4))
+    cells := m.read(addr, 2 * n)
 
     var attr byte
 
@@ -286,7 +286,7 @@ func (m *Machine) videoCells(api string, a farArgs) int {
         attr = m.read(m.farPointer(a, 2), 1)[0]
 
         for i, c := range text {
-            cells[2*i] = c
+            cells[2 * i] = c
         }
 
         if m.term == nil {
@@ -303,7 +303,7 @@ func (m *Machine) videoCells(api string, a farArgs) int {
     }
 
     for i := range n {
-        cells[2*i+1] = attr
+        cells[2 * i + 1] = attr
     }
 
     m.write(addr, cells)
@@ -315,7 +315,7 @@ func (m *Machine) videoCells(api string, a farArgs) int {
 // with the supplied character and attribute. A zero count clears the area.
 func (m *Machine) scrollVideo(a farArgs) int {
     top, left := a.word(14), a.word(12)
-    bottom, right := min(textRows-1, a.word(10)), min(textColumns-1, a.word(8))
+    bottom, right := min(textRows - 1, a.word(10)), min(textColumns - 1, a.word(8))
     lines := a.word(6)
 
     if left > right || top > bottom {
@@ -331,14 +331,14 @@ func (m *Machine) scrollVideo(a farArgs) int {
 
     for row := top; row <= bottom; row++ {
         for col := left; col <= right; col++ {
-            index := 2 * (row*textColumns + col)
+            index := 2 * (row * textColumns + col)
             source := fill
 
-            if row+lines <= bottom {
-                source = page[index+2*lines*textColumns:]
+            if row + lines <= bottom {
+                source = page[index + 2 * lines * textColumns:]
             }
 
-            page[index], page[index+1] = source[0], source[1]
+            page[index], page[index + 1] = source[0], source[1]
         }
     }
 
@@ -363,7 +363,7 @@ func (m *Machine) videoTTY(data []byte) {
                 continue
 
             case 8:
-                pos = max(0, pos-1)
+                pos = max(0, pos - 1)
 
             case 9:
                 pos = (pos + 8) &^ 7
@@ -375,15 +375,16 @@ func (m *Machine) videoTTY(data []byte) {
                 pos -= pos % textColumns
 
             default:
-                page[pos*2] = ch
+                page[pos * 2] = ch
+
                 pos++
         }
 
         if pos >= textCells {
-            copy(page, page[2*textColumns:])
+            copy(page, page[2 * textColumns:])
 
-            for i := textBytes - 2*textColumns; i < textBytes; i += 2 {
-                page[i], page[i+1] = ' ', 7
+            for i := textBytes - 2 * textColumns; i < textBytes; i += 2 {
+                page[i], page[i + 1] = ' ', 7
             }
 
             pos -= textColumns

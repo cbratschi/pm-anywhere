@@ -27,7 +27,7 @@ func expand(dst, src []byte, kind int) {
 
                 n := r.u16()
 
-                check(n > 0 && copies <= (len(dst)-written)/n, "invalid LX iterated page")
+                check(n > 0 && copies <= (len(dst) - written) / n, "invalid LX iterated page")
 
                 pattern := r.take(n)
 
@@ -53,28 +53,28 @@ func expand(dst, src []byte, kind int) {
                         return
                     }
 
-                    check(len(out)+n <= page, "run overflow")
+                    check(len(out) + n <= page, "run overflow")
 
                     out = append(out, bytes.Repeat(in.take(1), n)...)
 
                     continue
                 }
 
-                n, count, dist := tag>>2, 0, 0
+                n, count, dist := tag >> 2, 0, 0
 
                 switch tag & 3 {
                     case 1:
-                        n, count, dist = n&3, 3+((tag>>4)&7), tag>>7|in.u8()<<1
+                        n, count, dist = n & 3, 3 + ((tag >> 4) & 7), tag >> 7 | in.u8() << 1
 
                     case 2:
-                        n, count, dist = 0, 3+(n&3), tag>>4|in.u8()<<4
+                        n, count, dist = 0, 3 + (n & 3), tag >> 4 | in.u8() << 4
 
                     case 3:
                         b := in.u8()
-                        n, count, dist = n&15, tag>>6|(b&15)<<2, b>>4|in.u8()<<4
+                        n, count, dist = n & 15, tag >> 6 | (b & 15) << 2, b >> 4 | in.u8() << 4
                 }
 
-                check(len(out)+n+count <= page, "LX page overflow")
+                check(len(out) + n + count <= page, "LX page overflow")
 
                 out = append(out, in.take(n)...)
 
@@ -83,7 +83,7 @@ func expand(dst, src []byte, kind int) {
                 }
 
                 for range count {
-                    out = append(out, out[len(out)-dist])
+                    out = append(out, out[len(out) - dist])
                 }
             }
 

@@ -2,14 +2,14 @@ package pm
 
 // initCells decodes the row and column counts of a bounded WC_VALUESET.
 func (c *standardControl) initCells(size int) {
-    rows, cols := size&wordMask, size>>wordBits&wordMask
+    rows, cols := size & wordMask, size >> wordBits & wordMask
 
-    if rows == 0 || cols == 0 || rows > 64 || cols > 64 || rows*cols > 256 {
+    if rows == 0 || cols == 0 || rows > 64 || cols > 64 || rows * cols > 256 {
         return
     }
 
     c.rows, c.columns = rows, cols
-    c.cells = make([]int, rows*cols)
+    c.cells = make([]int, rows * cols)
 }
 
 // valueMessage translates the one-based PM row and column packed in MPARAM.
@@ -19,13 +19,13 @@ func (c *standardControl) valueMessage(msg, a, b int) (int, bool) {
         return max(0, c.selection), true
     }
 
-    row, col := a&wordMask, a>>wordBits&wordMask
+    row, col := a & wordMask, a >> wordBits & wordMask
 
     if row < 1 || row > c.rows || col < 1 || col > c.columns {
         return 0, false
     }
 
-    i := (row-1)*c.columns + col - 1
+    i := (row - 1) * c.columns + col - 1
 
     switch msg {
         case vmQueryItem:
@@ -54,9 +54,9 @@ func (m *Machine) selectCell(
         return nil
     }
 
-    row := ((y+1)*c.rows-1)/item.H + 1
-    col := ((x+1)*c.columns-1)/item.W + 1
-    address := row | col<<16
+    row := ((y + 1) * c.rows - 1) / item.H + 1
+    col := ((x + 1) * c.columns - 1) / item.W + 1
+    address := row | col << 16
 
     if address == c.selection {
         return nil
@@ -64,7 +64,7 @@ func (m *Machine) selectCell(
 
     c.selection = address
 
-    m.post(event{c.owner, 0x30, c.ID&wordMask | 120<<wordBits, address})
+    m.post(event{c.owner, 0x30, c.ID & wordMask | 120 << wordBits, address})
 
     return m.Run()
 }

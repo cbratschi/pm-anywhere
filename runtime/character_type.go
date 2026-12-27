@@ -17,7 +17,7 @@ func (m *Machine) characterType(ch rune) int {
         }
     }
 
-    address := m.nls.types + int(ch)*8
+    address := m.nls.types + int(ch) * 8
     flags, extended := characterFlags(ch)
     codePages := 0
 
@@ -40,8 +40,8 @@ func (m *Machine) characterType(ch rune) int {
 
     m.words(
         address,
-        flags|characterDirection(ch)<<16|characterSet(ch)<<24,
-        extended|codePages<<16,
+        flags | characterDirection(ch) << 16 | characterSet(ch) << 24,
+        extended | codePages << 16,
     )
 
     return address

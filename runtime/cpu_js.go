@@ -207,11 +207,11 @@ func attachPorts(handle uintptr, s *soundBlaster) (closePorts func()) {
         slot := module.Call("addFunction", fn, sig)
         slots = append(slots, slot)
 
-        module.Call("setValue", buf+8, insn, "i32")
+        module.Call("setValue", buf + 8, insn, "i32")
 
         one, zero := js.Global().Call("BigInt", 1), js.Global().Call("BigInt", 0)
 
-        uc(int32(module.Call("_uc_hook_add", handle, buf, hookInsn, slot, 0, one, zero, buf+8).Int()))
+        uc(int32(module.Call("_uc_hook_add", handle, buf, hookInsn, slot, 0, one, zero, buf + 8).Int()))
     }
 
     add(insnIn, "iiiii", js.FuncOf(func(_ js.Value, a []js.Value) any {

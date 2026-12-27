@@ -77,7 +77,7 @@ func (m *Machine) openQueue(create bool, p params) int {
             return rcQueueDuplicate
         }
 
-        if p[1]&^7 != 0 || p[1]&3 == 3 {
+        if p[1] &^ 7 != 0 || p[1] & 3 == 3 {
             return rcQueueInvalidPriority
         }
 
@@ -129,12 +129,13 @@ func (q *dosQueue) writeRequest(pid int, p params) int {
             index = 0
 
         case 2:
-            for index > 0 && q.entries[index-1].priority < p[4] {
+            for index > 0 && q.entries[index - 1].priority < p[4] {
                 index--
             }
     }
 
     q.sequence++
+
     q.entries = slices.Insert(q.entries, index, queueEntry{
         id:       q.sequence,
         pid:      pid,
@@ -225,7 +226,7 @@ func (m *Machine) readRequest(q *dosQueue, peek bool, p params) int {
     if peek {
         m.words(p[4], entry.id)
     } else {
-        q.entries = slices.Delete(q.entries, index, index+1)
+        q.entries = slices.Delete(q.entries, index, index + 1)
     }
 
     return 0

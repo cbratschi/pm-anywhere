@@ -28,7 +28,7 @@ func (p *Presentation) invertPicture(h int, part image.Rectangle) bool {
         return false
     }
 
-    r := image.Rect(part.Min.X, src.H-part.Max.Y, part.Max.X, src.H-part.Min.Y)
+    r := image.Rect(part.Min.X, src.H - part.Max.Y, part.Max.X, src.H - part.Min.Y)
     r = r.Add(bounds.Min).Intersect(bounds)
 
     if r.Empty() {
@@ -42,12 +42,13 @@ func (p *Presentation) invertPicture(h int, part image.Rectangle) bool {
     }
 
     if i := slices.Index(o.parts, r); i >= 0 {
-        o.parts = slices.Delete(o.parts, i, i+1)
+        o.parts = slices.Delete(o.parts, i, i + 1)
     } else if len(o.parts) < 256 {
         o.parts = append(o.parts, r)
     }
 
     o.result = nil
+
     p.paintSerial++
 
     return true
@@ -79,12 +80,12 @@ func (p *Presentation) DisplayDrawing() *Drawing {
     for _, part := range o.parts {
         for y := part.Min.Y; y < part.Max.Y; y++ {
             offset := dst.PixOffset(part.Min.X, y)
-            row := dst.Pix[offset : offset+4*part.Dx()]
+            row := dst.Pix[offset : offset + 4 * part.Dx()]
 
             for x := 0; x < len(row); x += 4 {
                 row[x] ^= 255
-                row[x+1] ^= 255
-                row[x+2] ^= 255
+                row[x + 1] ^= 255
+                row[x + 2] ^= 255
             }
         }
     }

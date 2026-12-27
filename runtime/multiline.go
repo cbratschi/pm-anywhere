@@ -65,7 +65,7 @@ func (m *Machine) multilineMessage(h, msg, a, b int) int {
 
     switch msg {
         case mlmSetTextLimit:
-            e.limit = min(1<<20, max(size, a))
+            e.limit = min(1 << 20, max(size, a))
 
         case mlmQueryTextLimit:
             return e.limit
@@ -74,7 +74,7 @@ func (m *Machine) multilineMessage(h, msg, a, b int) int {
             return m.queryEntryFont(h, a)
 
         case mlmSetFont: // MLM_SETFONT
-            if a == 0 || m.word(a)&wordMask < 56 {
+            if a == 0 || m.word(a) & wordMask < 56 {
                 return 0
             }
 
@@ -125,7 +125,7 @@ func (m *Machine) multilineMessage(h, msg, a, b int) int {
 
         case mlmSetImportExport:
             e.buffer = a
-            e.capacity = min(max(0, b), 1<<20)
+            e.capacity = min(max(0, b), 1 << 20)
 
         case mlmImport:
             if a == 0 || e.buffer == 0 || b <= 0 {
@@ -138,7 +138,7 @@ func (m *Machine) multilineMessage(h, msg, a, b int) int {
                 start = e.end
             }
 
-            n := min(b, e.capacity, e.limit-size)
+            n := min(b, e.capacity, e.limit - size)
 
             if n <= 0 || start > size {
                 return 0
@@ -169,21 +169,21 @@ func (m *Machine) multilineMessage(h, msg, a, b int) int {
                 return 0
             }
 
-            n := min(e.capacity, max(0, m.word(b)), size-start)
+            n := min(e.capacity, max(0, m.word(b)), size - start)
 
             if n != 0 {
-                m.write(e.buffer, []byte(e.text[start:start+n]))
+                m.write(e.buffer, []byte(e.text[start:start + n]))
             }
 
-            m.words(a, start+n)
+            m.words(a, start + n)
             m.words(b, n)
 
             return n
 
         case mlmDelete:
-            n := min(max(0, b), size-pos)
+            n := min(max(0, b), size - pos)
 
-            e.text = e.text[:pos] + e.text[pos+n:]
+            e.text = e.text[:pos] + e.text[pos + n:]
             e.top = min(e.top, len(e.text))
             e.start = min(e.start, len(e.text))
             e.end = min(e.end, len(e.text))
@@ -241,10 +241,10 @@ func (m *Machine) queryEntryFont(h, addr int) int {
         flags |= 32
     }
 
-    m.words(addr, 56|flags<<16, m.matchedFonts.match(f))
-    m.write(addr+8, make([]byte, 32))
-    m.putText(addr+8, f.Name, 32)
-    m.words(addr+40, 850<<16, metrics.Height(), metrics.Average, 0)
+    m.words(addr, 56 | flags << 16, m.matchedFonts.match(f))
+    m.write(addr + 8, make([]byte, 32))
+    m.putText(addr + 8, f.Name, 32)
+    m.words(addr + 40, 850 << 16, metrics.Height(), metrics.Average, 0)
 
     return 1
 }
@@ -263,17 +263,17 @@ func (v *ClientView) drawEntry(e *multiline, c dialogItem, f pmfont.Face, x, y i
     y += 2
     text := e.text[e.top:]
 
-    if c.Style&mlsWordWrap != 0 {
+    if c.Style & mlsWordWrap != 0 {
         //MLS_WORDWRAP reflows text within the visible entry rectangle
-        c.W = max(1, c.W-6)
-        c.H = max(1, end-y)
+        c.W = max(1, c.W - 6)
+        c.H = max(1, end - y)
 
-        v.wrapStatic(c, decode([]byte(text)), f, x+3, y)
+        v.wrapStatic(c, decode([]byte(text)), f, x + 3, y)
 
         return
     }
 
-    for text != "" && y+height <= end {
+    for text != "" && y + height <= end {
         line, rest, _ := strings.Cut(text, "\n")
         value := strings.ReplaceAll(decode([]byte(strings.TrimRight(line, "\r"))), "\t", "    ")
 
@@ -284,7 +284,7 @@ func (v *ClientView) drawEntry(e *multiline, c dialogItem, f pmfont.Face, x, y i
             Text:      value,
             Color:     -1,
             Font:      f,
-            clipWidth: max(1, c.W-6),
+            clipWidth: max(1, c.W - 6),
         })
 
         text = rest

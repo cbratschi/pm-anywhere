@@ -195,7 +195,7 @@ func (m *Machine) pipeAPI(api string, p params) int {
                 return rcInvalidHandle
             }
 
-            if p[2] > 1<<20-len(stream.data) {
+            if p[2] > 1 << 20 - len(stream.data) {
                 return rcDiskFull
             }
 

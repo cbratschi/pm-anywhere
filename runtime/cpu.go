@@ -29,7 +29,7 @@ const (
     fs     = 32
     gdt    = 0x2000000
     gis    = 0x2080000 // Global information segment in a tiled, read-only page.
-    tib    = gdt + 2*page
+    tib    = gdt + 2 * page
     pib    = tib + page
     cmd    = pib + page
     env    = cmd + page
@@ -98,10 +98,10 @@ func (c *cpu) write(addr int, b []byte) {
 
 // words packs adjacent OS/2 ULONG values into a single guest memory write.
 func (c *cpu) words(addr int, words ...int) {
-    b := make([]byte, 4*len(words))
+    b := make([]byte, 4 * len(words))
 
     for i, v := range words {
-        le.PutUint32(b[i*4:], uint32(v))
+        le.PutUint32(b[i * 4:], uint32(v))
     }
 
     c.write(addr, b)
@@ -135,7 +135,7 @@ func (c *cpu) textLimit(p, limit int) string {
     var data []byte
 
     for len(data) < limit {
-        b := c.read(p, min(page-p%page, limit-len(data)))
+        b := c.read(p, min(page - p % page, limit - len(data)))
 
         if i := bytes.IndexByte(b, 0); i >= 0 {
             return decode(append(data, b[:i]...))
@@ -156,9 +156,10 @@ func (c *cpu) putText(p int, s string, limit int) int {
     }
 
     b, err := charmap.CodePage850.NewEncoder().Bytes([]byte(s))
+
     must(err)
 
-    b = b[:min(len(b), limit-1)]
+    b = b[:min(len(b), limit - 1)]
 
     c.write(p, append(b, 0))
 
@@ -168,7 +169,7 @@ func (c *cpu) putText(p int, s string, limit int) int {
 // descriptor writes one eight-byte x86 segment descriptor to the guest GDT.
 // Flat selectors use page granularity. Tiled aliases cover exactly 64 KiB.
 func (c *cpu) descriptor(slot, base, access, mode int) {
-    c.write(gdt+slot, []byte{
+    c.write(gdt + slot, []byte{
         255, 255, byte(base), byte(base >> 8),
         byte(base >> 16), byte(access), byte(mode), byte(base >> 24),
     })
@@ -181,16 +182,16 @@ func (c *cpu) setup(im *Image, name, args string) {
     bindCPU()
     uc(openCPU(4, 4, &c.handle)) // UC_ARCH_X86, UC_MODE_32
     // UC_CTL_WRITE(UC_CTL_TCG_BUFFER_SIZE, 1) limits the translation cache.
-    uc(ctl(c.handle, 0x4400000d, 8<<20))
+    uc(ctl(c.handle, 0x4400000d, 8 << 20))
 
     for _, o := range im.objects {
-        uc(memMap(c.handle, uint64(o.addr), uintptr(len(o.data)), uint32(o.flags&7)))
+        uc(memMap(c.handle, uint64(o.addr), uintptr(len(o.data)), uint32(o.flags & 7)))
         c.write(o.addr, o.data)
     }
 
     uc(memMap(c.handle, gdt, 0x9000, 3))
     uc(memMap(c.handle, gis, page, 1))
-    c.descriptor(gis>>13, gis, 0x91, 0)
+    c.descriptor(gis >> 13, gis, 0x91, 0)
 
     now := time.Now()
 
@@ -214,12 +215,12 @@ func (c *cpu) setup(im *Image, name, args string) {
     c.set(es, 16)
     c.set(ss, 16)
     c.set(fs, 24)
-    c.words(tib, -1, im.stack-0x4000, im.stack, tib+64, 0, 1)
-    c.words(tib+64, 1, 0x200, 1, 0)
+    c.words(tib, -1, im.stack - 0x4000, im.stack, tib + 64, 0, 1)
+    c.words(tib + 64, 1, 0x200, 1, 0)
     c.words(pib, 1, 0, 1, cmd, env, 0, 3)
-    c.putText(cmd, name+"\x00"+args+"\x00", page)
+    c.putText(cmd, name + "\x00" + args + "\x00", page)
     c.putText(env, "PATH=C:\\\x00\x00", page)
-    c.words(im.stack-20, traps, 1, 0, env, cmd)
-    c.set(sp, im.stack-20)
+    c.words(im.stack - 20, traps, 1, 0, env, cmd)
+    c.set(sp, im.stack - 20)
     c.set(ip, im.entry)
 }

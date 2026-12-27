@@ -98,7 +98,7 @@ func (m *Machine) writeFileStatus(address, level, size, attributes, eaSize int) 
     }
 
     if level == 2 || level == 12 {
-        m.words(address+fileStatusSize(level)-4, max(4, eaSize))
+        m.words(address + fileStatusSize(level) - 4, max(4, eaSize))
     }
 }
 
@@ -182,7 +182,7 @@ func (m *Machine) findFirst(p params) int {
 
     var entries []directoryEntry
 
-    if p[2]&(16|16<<8) != 0 {
+    if p[2] & (16 | 16 << 8) != 0 {
         // Dot entries describe the virtual directory only. Never resolve a
         // guest traversal against the host or expose a parent above a root.
         if len(dirMask) > 3 &&
@@ -208,7 +208,7 @@ func (m *Machine) findFirst(p params) int {
     for _, name := range m.Drive.Names() {
         unix := strings.ReplaceAll(name, "\\", "/")
 
-        if p[2]&(16<<8) == 0 && matches(unix) {
+        if p[2] & (16 << 8) == 0 && matches(unix) {
             attr := 32
 
             if name[0] != 'C' {
@@ -271,20 +271,19 @@ func (m *Machine) findNext(handle, out, capacity, count int) int {
 
     e := s.remaining[0]
     name, err := charmap.CodePage850.NewEncoder().Bytes([]byte(e.name))
-
     if err != nil {
         return rcInvalidName
     }
 
     offset := 4 + fileStatusSize(s.level)
 
-    if capacity < offset+len(name)+2 {
+    if capacity < offset + len(name) + 2 {
         return rcBufferOverflow
     }
 
     m.words(out, 0)
-    m.writeFileStatus(out+4, s.level, e.size, e.attributes, e.eaSize)
-    m.write(out+offset, append(append([]byte{byte(len(name))}, name...), 0))
+    m.writeFileStatus(out + 4, s.level, e.size, e.attributes, e.eaSize)
+    m.write(out + offset, append(append([]byte{byte(len(name))}, name...), 0))
     m.words(count, 1)
 
     s.remaining = s.remaining[1:]
@@ -297,11 +296,11 @@ func (m *Machine) findNext(handle, out, capacity, count int) int {
 func (m *Machine) searchPath(p params) int {
     flags, dirs, name := p[0], m.text(p[1]), m.text(p[2])
 
-    if flags&^7 != 0 || name == "" {
+    if flags &^ 7 != 0 || name == "" {
         return rcInvalidParameter
     }
 
-    if flags&2 != 0 {
+    if flags & 2 != 0 {
         if !strings.EqualFold(dirs, "PATH") {
             return rcEnvVarNotFound
         }
@@ -309,7 +308,7 @@ func (m *Machine) searchPath(p params) int {
         dirs = m.text(env + len("PATH="))
     }
 
-    if flags&1 != 0 {
+    if flags & 1 != 0 {
         dirs = ".;" + dirs
     }
 

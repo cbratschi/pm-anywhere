@@ -74,15 +74,15 @@ func (m *Machine) switchAPI(api string, p params) int {
 
             const entrySize = switchControlSize + 4
 
-            count := min(len(entries), (p[2]-4)/entrySize)
+            count := min(len(entries), (p[2] - 4) / entrySize)
 
             m.words(p[1], count)
 
             for i, h := range slices.Sorted(maps.Keys(entries))[:count] {
-                addr := p[1] + 4 + i*entrySize
+                addr := p[1] + 4 + i * entrySize
 
                 m.words(addr, h)
-                m.write(addr+4, entries[h])
+                m.write(addr + 4, entries[h])
             }
 
             return count

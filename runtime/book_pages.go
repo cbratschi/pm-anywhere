@@ -60,8 +60,8 @@ func (m *Machine) collectBookPages() {
 
         item.X, item.Y = pos[0], pos[1]
         size := m.sizes[parent]
-        size[0] = max(size[0], item.X+item.W)
-        size[1] = max(size[1], item.Y+item.H)
+        size[0] = max(size[0], item.X + item.W)
+        size[1] = max(size[1], item.Y + item.H)
         m.sizes[parent] = size
         m.pages[parent] = append(m.pages[parent], item)
     }

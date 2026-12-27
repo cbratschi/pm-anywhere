@@ -76,7 +76,7 @@ func (m *Machine) cpuCounters(p params) int {
     }
 
     for i, v := range owner.usage.counters(time.Now()) {
-        le.PutUint64(data[i*8:], uint64(v))
+        le.PutUint64(data[i * 8:], uint64(v))
     }
 
     m.write(p[1], data[:])

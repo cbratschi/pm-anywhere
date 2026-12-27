@@ -146,7 +146,7 @@ func (m *Machine) localeAPI(api string, p params) int {
 
             data := wideBytes(name)
 
-            if p[2] < len(data)/2 {
+            if p[2] < len(data) / 2 {
                 return ulsBufferFull
             }
 
@@ -223,7 +223,7 @@ func (m *Machine) localeBuffer(out int, data []byte, info bool) int {
 
     if info {
         for _, offset := range []int{0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 60, 64, 68, 72} {
-            le.PutUint32(data[offset:], le.Uint32(data[offset:])+uint32(address))
+            le.PutUint32(data[offset:], le.Uint32(data[offset:]) + uint32(address))
         }
     }
 
@@ -298,11 +298,11 @@ func (m *Machine) collation(loc *guestLocale, api string, p params) int {
     key := loc.collator.KeyFromString(&buffer, source)
 
     if p[3] > 0 && p[1] != 0 {
-        length := min(len(key), p[3]-1)
-        data := make([]byte, (length+1)*2)
+        length := min(len(key), p[3] - 1)
+        data := make([]byte, (length + 1) * 2)
 
         for i, value := range key[:length] {
-            le.PutUint16(data[2*i:], uint16(value)+1)
+            le.PutUint16(data[2 * i:], uint16(value) + 1)
         }
 
         m.write(p[1], data)
@@ -324,7 +324,7 @@ func (loc *guestLocale) item(id int) (string, bool) {
         }
 
         if id < 20 {
-            day := strings.Fields(days)[(id-6)%7]
+            day := strings.Fields(days)[(id - 6) % 7]
 
             if id < 13 {
                 if loc.german {
@@ -337,7 +337,7 @@ func (loc *guestLocale) item(id int) (string, bool) {
             return day, true
         }
 
-        month := strings.Fields(months)[(id-20)%12]
+        month := strings.Fields(months)[(id - 20) % 12]
 
         if id < 32 {
             return string([]rune(month)[:3]), true

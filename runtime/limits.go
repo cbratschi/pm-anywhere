@@ -31,7 +31,7 @@ const (
 // Mask before shifting when the underlying coordinate can be negative.
 const (
     wordBits = 16              // Bits in a USHORT.
-    wordMask = 1<<wordBits - 1 // Low word of a packed 32-bit value.
+    wordMask = 1 << wordBits - 1 // Low word of a packed 32-bit value.
     rgbMask  = 0x00ffffff      // Red, green and blue channels without palette flags.
 )
 

@@ -49,6 +49,7 @@ var bindCPU = sync.OnceFunc(func() {
     check(unsafe.Sizeof(uintptr(0)) == 8, "native execution requires a 64-bit host")
 
     path, err := cpuLibraryPath(os.Getenv("PMANYWHERE_UNICORN"))
+
     must(err)
 
     loadCPU(path)
@@ -66,7 +67,6 @@ func cpuLibraryPath(override string) (string, error) {
     }
 
     exe, err := os.Executable()
-
     if err != nil {
         return "", err
     }
@@ -76,7 +76,6 @@ func cpuLibraryPath(override string) (string, error) {
     }
 
     dir, err := hostlib.Directory(exe)
-
     if err != nil {
         return "", err
     }

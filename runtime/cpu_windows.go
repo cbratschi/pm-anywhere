@@ -12,6 +12,7 @@ import (
 // returns uc_err directly, independently of the Windows last-error value.
 func loadCPU(path string) {
     dll, err := syscall.LoadDLL(path)
+
     must(err)
 
     ready := false
@@ -24,6 +25,7 @@ func loadCPU(path string) {
 
     resolve := func(name string) uintptr {
         proc, err := dll.FindProc("uc_" + name)
+
         must(err)
 
         return proc.Addr()

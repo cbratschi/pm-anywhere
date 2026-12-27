@@ -14,10 +14,10 @@ type ToolWindow struct {
 // It returns nil for surfaces outside the supported allocation budget.
 func (tool *ToolWindow) Image(dpi int) *image.RGBA {
     dpi = min(384, max(96, dpi))
-    width := (tool.Client.Width*dpi + 48) / 96
-    height := (tool.Client.Height*dpi + 48) / 96
+    width := (tool.Client.Width * dpi + 48) / 96
+    height := (tool.Client.Height * dpi + 48) / 96
 
-    if width <= 0 || height <= 0 || width*height > 4<<20 {
+    if width <= 0 || height <= 0 || width * height > 4 << 20 {
         return nil
     }
 
@@ -46,7 +46,7 @@ func (m *Machine) toolFrame(hwnd int) bool {
 
     return m.owners[hwnd] == m.frameHWND &&
         !m.Disabled[m.frameHWND] && !m.Disabled[m.clientHWND] &&
-        style&(palette|excluded) == palette
+        style & (palette | excluded) == palette
 }
 
 // activeTool rejects stale input from a hidden, destroyed or covered tool.
@@ -55,7 +55,7 @@ func (m *Machine) activeTool(h int) bool {
 
     return h != 0 && h == m.floating && !m.Modal() &&
         !m.destroying[h] && m.parents[h] == hwndDesktop &&
-        m.values[pair{h, qwlStyle}]&wsVisible != 0 &&
+        m.values[pair{h, qwlStyle}] & wsVisible != 0 &&
         size[0] > 0 && size[1] > 0 && size[0] <= maxSurfaceAxis && size[1] <= maxSurfaceAxis
 }
 

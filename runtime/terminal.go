@@ -62,14 +62,14 @@ func (m *Machine) debugDetached(addr int) int {
                 t.debugLoad = false
 
                 //the IDE indexes the main module before checking for debug symbols
-                m.words(addr+4, 1, moduleLoad, 0)
-                m.words(addr+32, 1)
+                m.words(addr + 4, 1, moduleLoad, 0)
+                m.words(addr + 32, 1)
 
                 return 0
             }
 
         case run, step, resume:
-            m.words(addr+4, 1, processTerm, 0)
+            m.words(addr + 4, 1, processTerm, 0)
 
             return 0
 
@@ -81,7 +81,7 @@ func (m *Machine) debugDetached(addr int) int {
             return 5
     }
 
-    m.words(addr+8, 0, 0)
+    m.words(addr + 8, 0, 0)
 
     return 0
 }
@@ -125,12 +125,12 @@ func (m *Machine) TerminalKey(key int) error {
 func (m *Machine) TerminalMouse(x, y, buttons int) error {
     t := m.term
 
-    if t == nil || m.stopped || x < 0 || x >= 80 || y < 0 || y >= 25 || buttons&^7 != 0 {
+    if t == nil || m.stopped || x < 0 || x >= 80 || y < 0 || y >= 25 || buttons &^ 7 != 0 {
         return fmt.Errorf("invalid terminal mouse input")
     }
 
     //MOUCALLS uses separate flags for a press and for motion with a button down
-    flags := (buttons&1)<<2 | (buttons&2)<<3 | (buttons&4)<<4
+    flags := (buttons & 1) << 2 | (buttons & 2) << 3 | (buttons & 4) << 4
 
     if buttons == t.buttons {
         flags >>= 1
@@ -147,7 +147,7 @@ func (m *Machine) TerminalMouse(x, y, buttons int) error {
     le.PutUint16(t.mouse[6:], uint16(y))
     le.PutUint16(t.mouse[8:], uint16(x))
 
-    t.queued = flags == 0 || flags&t.mask != 0
+    t.queued = flags == 0 || flags & t.mask != 0
 
     t.monitor.notifyMonitor("MOUSE$", t.mouse[:])
 

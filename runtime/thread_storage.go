@@ -20,7 +20,7 @@ func (m *Machine) threadMemory(count, out int) int {
         return rcInvalidParameter
     }
 
-    for i := 0; i+count <= len(slots); {
+    for i := 0; i + count <= len(slots); {
         if slots[i] != 0 {
             i += slots[i]
 
@@ -34,9 +34,9 @@ func (m *Machine) threadMemory(count, out int) int {
         }
 
         if i == end {
-            slots[i-count] = count
+            slots[i - count] = count
 
-            m.words(out, tlsBase+4*(i-count))
+            m.words(out, tlsBase + 4 * (i - count))
 
             return 0
         }
@@ -49,17 +49,17 @@ func (m *Machine) threadMemory(count, out int) int {
 func (m *Machine) freeThreadMemory(address int) int {
     start := address - tlsBase
 
-    if start < 0 || start >= 128 || start%4 != 0 || m.storage.lengths[start/4] == 0 {
+    if start < 0 || start >= 128 || start % 4 != 0 || m.storage.lengths[start / 4] == 0 {
         return rcInvalidParameter
     }
 
-    size := 4 * m.storage.lengths[start/4]
-    m.storage.lengths[start/4] = 0
+    size := 4 * m.storage.lengths[start / 4]
+    m.storage.lengths[start / 4] = 0
 
     m.write(address, make([]byte, size))
 
     for _, data := range m.storage.saved {
-        clear(data[start : start+size])
+        clear(data[start : start + size])
     }
 
     return 0

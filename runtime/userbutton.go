@@ -98,7 +98,7 @@ func (m *Machine) layoutUserButtons() {
 
 // userButton identifies a WC_BUTTON with BS_USERBUTTON after subclassing.
 func (p *Presentation) userButton(handle int) bool {
-    return p.systemClasses[handle] == wcButton && p.values[pair{handle, qwlStyle}]&15 == 7
+    return p.systemClasses[handle] == wcButton && p.values[pair{handle, qwlStyle}] & 15 == 7
 }
 
 // buttonPaint retains the drawing order of GPI strokes and bitmap copies
@@ -129,7 +129,7 @@ func (m *Machine) paintUserButton(handle int) int {
             state = 0x200
         }
 
-        ptr := frameSWP + frameScratchSize + notificationStride*m.depth + 40
+        ptr := frameSWP + frameScratchSize + notificationStride * m.depth + 40
         target := &buttonPaint{
             handle: handle,
             face:   image.NewRGBA(image.Rect(0, 0, button.W, button.H)),
@@ -142,7 +142,7 @@ func (m *Machine) paintUserButton(handle int) int {
         target.fill(target.face.Bounds(), pmColor(-40))
         m.words(ptr, handle, handle, state, state)
 
-        result := m.send(owner, wmControl, button.Command|3<<16, ptr)
+        result := m.send(owner, wmControl, button.Command | 3 << 16, ptr)
 
         m.buttonPaint = previous
 
@@ -172,7 +172,7 @@ func (target *buttonPaint) fill(rect image.Rectangle, rgb int) {
 // flush draws any pending solid rectangles before the next raster operation.
 func (target *buttonPaint) flush(marks []Mark) {
     for _, mark := range marks[min(target.consumed, len(marks)):] {
-        target.fill(image.Rect(mark.X, mark.Y, mark.X+mark.W, mark.Y+mark.H), mark.RGB)
+        target.fill(image.Rect(mark.X, mark.Y, mark.X + mark.W, mark.Y + mark.H), mark.RGB)
     }
 
     target.consumed = len(marks)
@@ -196,7 +196,7 @@ func (m *Machine) buttonBitBlt(p params) int {
     var xy [6]int
 
     for i := range xy {
-        xy[i] = int(int32(le.Uint32(points[i*4:])))
+        xy[i] = int(int32(le.Uint32(points[i * 4:])))
     }
 
     if mono, ok := source.(*image.Paletted); ok && len(mono.Palette) == 2 {
@@ -233,13 +233,13 @@ func (target *buttonPaint) blit(source image.Image, xy [6]int, op int) {
 
     for y := max(0, xy[1]); y < min(bounds.Dy(), xy[3]); y++ {
         for x := max(0, xy[0]); x < min(bounds.Dx(), xy[2]); x++ {
-            sx, sy := xy[4]+x-xy[0], xy[5]+y-xy[1]
+            sx, sy := xy[4] + x - xy[0], xy[5] + y - xy[1]
 
             if sx < 0 || sy < 0 || sx >= src.Dx() || sy >= src.Dy() {
                 continue
             }
 
-            r, g, b, _ := source.At(src.Min.X+sx, src.Max.Y-1-sy).RGBA()
+            r, g, b, _ := source.At(src.Min.X + sx, src.Max.Y - 1 - sy).RGBA()
             ink := color.RGBA{byte(r >> 8), byte(g >> 8), byte(b >> 8), 255}
             row := bounds.Max.Y - 1 - y
             dst := target.face.RGBAAt(x, row)

@@ -20,7 +20,6 @@ type Import struct {
 // describe only the distinct imports left for the host to handle.
 func StaticImports(data []byte, libraries map[string][]byte) ([]Import, error) {
     im, err := link(data, libraries)
-
     if err != nil {
         return nil, err
     }
@@ -137,8 +136,8 @@ func (m *Machine) lookupLabel(api string, p params) (label string) {
 
     module := fmt.Sprintf("handle=%#x", p[0])
 
-    if p[0] >= 2 && p[0]-2 < len(m.Image.libraries) {
-        module = m.Image.libraries[p[0]-2].name
+    if p[0] >= 2 && p[0] - 2 < len(m.Image.libraries) {
+        module = m.Image.libraries[p[0] - 2].name
     } else if name := systemModules[p[0]]; name != "" {
         module = name
     }

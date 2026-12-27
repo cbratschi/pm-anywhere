@@ -12,14 +12,14 @@ func (m *Machine) ddeAPI(api string, p params) int {
     switch api {
         case "WinDdePostMsg":
             if !m.ownsWindow(p[1]) || p[2] < 0xa1 || p[2] > 0xa8 ||
-                p[4]&^3 != 0 || p[2] != 0xa8 && p[3] == 0 || len(m.queue) >= 255 {
+                p[4] &^ 3 != 0 || p[2] != 0xa8 && p[3] == 0 || len(m.queue) >= 255 {
                 return 0
             }
 
             if p[3] != 0 {
                 size := m.word(p[3])
                 offsets := m.word(p[3] + 8)
-                item, data := offsets&65535, offsets>>16
+                item, data := offsets & 65535, offsets >> 16
 
                 if size > maxFile || item != 0 && item < 12 ||
                     data != 0 && data < 12 || size != 0 && data == 0 {
@@ -83,11 +83,11 @@ func (m *Machine) ddeHandshake(destination, sender, message, app, topic, context
 
     defer m.memoryAPI("DosFreeMem", ptr, 0, 0)
 
-    m.words(ptr, 16+size, app, topic, 0)
+    m.words(ptr, 16 + size, app, topic, 0)
 
     if size != 0 {
-        m.words(ptr+12, 16)
-        m.write(ptr+16, m.read(context, size))
+        m.words(ptr + 12, 16)
+        m.write(ptr + 16, m.read(context, size))
     }
 
     return m.send(destination, message, sender, ptr)

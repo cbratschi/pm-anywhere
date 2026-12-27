@@ -26,7 +26,7 @@ func (m *Machine) extLibraryPath(api string, p params) int {
         return rcInvalidParameter
     }
 
-    slot := &paths[p[1]-1]
+    slot := &paths[p[1] - 1]
 
     if api == "DosQueryExtLIBPATH" {
         if p[0] == 0 {
@@ -76,14 +76,14 @@ func (m *Machine) queryProcType(p params) int {
             return rcProcNotFound
         }
     } else {
-        if m.Image == nil || p[0] < 1 || p[0] > len(m.Image.libraries)+1 {
+        if m.Image == nil || p[0] < 1 || p[0] > len(m.Image.libraries) + 1 {
             return rcInvalidHandle
         }
 
         image := m.Image
 
         if p[0] > 1 {
-            image = image.libraries[p[0]-2].image
+            image = image.libraries[p[0] - 2].image
         }
 
         ordinal := p[1]
@@ -96,13 +96,13 @@ func (m *Machine) queryProcType(p params) int {
             return rcProcNotFound
         }
 
-        entry := image.entries[ordinal-1]
+        entry := image.entries[ordinal - 1]
 
         if entry.object == 0 {
             return rcProcNotFound
         }
 
-        if entry.gate || image.objects[entry.object-1].flags&0x2000 == 0 {
+        if entry.gate || image.objects[entry.object - 1].flags & 0x2000 == 0 {
             kind = 0
         }
     }
@@ -128,8 +128,8 @@ func (m *Machine) verifyThread(pid, tid int) int {
             case pid == root.word(pib):
                 target = root
 
-            case pid >= 2 && pid < len(root.toolsRunning)+2:
-                target = root.toolsRunning[pid-2]
+            case pid >= 2 && pid < len(root.toolsRunning) + 2:
+                target = root.toolsRunning[pid - 2]
 
             default:
                 return rcInvalidPID
@@ -168,7 +168,7 @@ func (m *Machine) suspendWorker(id int) int {
         if w.id == id {
             w.suspended = true
             m.blocked = append(m.blocked, w)
-            m.workers = append(m.workers[:i], m.workers[i+1:]...)
+            m.workers = append(m.workers[:i], m.workers[i + 1:]...)
 
             return 0
         }

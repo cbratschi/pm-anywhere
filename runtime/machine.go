@@ -133,7 +133,6 @@ func New(name string, data []byte, args string) (m *Machine, err error) {
 // are resolved in guest memory only. No host search path is consulted.
 func NewWithLibraries(name string, data []byte, args string, libraries map[string][]byte) (m *Machine, err error) {
     im, err := link(data, libraries)
-
     if err != nil {
         return nil, err
     }
@@ -164,10 +163,12 @@ func NewWithLibraries(name string, data []byte, args string, libraries map[strin
     }
 
     m.Name, err = m.Drive.Put(name, data)
+
     must(err)
 
     for filename, b := range libraries {
         _, err = m.Drive.Put(filename, b)
+
         must(err)
     }
 
@@ -261,11 +262,11 @@ func (m *Machine) Close() {
 // api resolves the INT3 address of an import stub. Unknown ordinals retain
 // their module and number so the host can identify the missing API.
 func (m *Machine) api(addr int) string {
-    if addr <= traps || addr&1 != 0 || addr > traps+len(m.imports)*2 {
+    if addr <= traps || addr & 1 != 0 || addr > traps + len(m.imports) * 2 {
         return ""
     }
 
-    return m.imports[(addr-traps)/2-1]
+    return m.imports[(addr - traps) / 2 - 1]
 }
 
 // wait retries a blocking import after the next input event or polling slice.
@@ -336,7 +337,7 @@ func (m *Machine) runStep() error {
         //a resize can coincide with a periodic repaint, each sampling and
         //drawing every column through several device and graphics calls
         width := m.sizes[m.clientHWND][0]
-        calls = max(calls, 32*min(width, maxSurfaceAxis))
+        calls = max(calls, 32 * min(width, maxSurfaceAxis))
     }
 
     return m.run(limits, calls, 3000000)
@@ -554,7 +555,7 @@ func (m *Machine) runSlice() (err error) {
 
     //a periodic invalidation can share the queued resize paint
     if len(m.blocked) > 0 && m.resumeSleepers(time.Now(), 0) &&
-        len(m.queue) > 0 && m.queue[len(m.queue)-1][1] == paint {
+        len(m.queue) > 0 && m.queue[len(m.queue) - 1][1] == paint {
         m.runWorker()
     }
 
@@ -602,6 +603,7 @@ func (m *Machine) invoke(proc int, args ...int) int {
     }
 
     ctx := m.contexts[m.depth]
+
     m.depth++
 
     defer func() { m.depth-- }()
@@ -610,7 +612,7 @@ func (m *Machine) invoke(proc int, args ...int) int {
 
     defer ctxRestore(m.handle, ctx)
 
-    stack := m.reg(sp) - 4*(1+len(args))
+    stack := m.reg(sp) - 4 * (1 + len(args))
 
     m.words(stack, append([]int{traps}, args...)...)
     m.set(sp, stack)
@@ -631,13 +633,13 @@ func (m *Machine) arguments() (p params) {
     n := len(p) * 4
 
     if start <= m.Image.stack {
-        n = min(n, m.Image.stack-start)
+        n = min(n, m.Image.stack - start)
     }
 
     raw := m.read(start, n)
 
     for i := range n / 4 {
-        p[i] = int(le.Uint32(raw[i*4:]))
+        p[i] = int(le.Uint32(raw[i * 4:]))
     }
 
     return p
@@ -718,7 +720,7 @@ func (m *Machine) execute() bool {
         check(m.budget >= 0 && now.Before(m.deadline), "execution budget exceeded")
 
         if (len(m.eventTimers) > 0 || len(m.blocked) > 0) &&
-            m.atThreadRoot() && (cooperative || m.budget&255 == 0) {
+            m.atThreadRoot() && (cooperative || m.budget & 255 == 0) {
             before := len(m.workers)
 
             m.pollTimers(now)
@@ -744,14 +746,14 @@ func (m *Machine) execute() bool {
 
         if cooperative && ran && m.workerID != 0 && m.atThreadRoot() &&
             (len(m.workers) > 0 || !m.toolUntil.IsZero()) &&
-            (m.budget&1023 == 0 || now.Sub(started) >= time.Millisecond) {
+            (m.budget & 1023 == 0 || now.Sub(started) >= time.Millisecond) {
             //a foreground I/O loop can otherwise starve its timer worker
             m.preempted = true
 
             return false
         }
 
-        if cooperative && m.budget&1023 == 0 {
+        if cooperative && m.budget & 1023 == 0 {
             //the global information segment exposes a live millisecond clock
             m.words(gis, int(now.Unix()), int(uint32(now.UnixMilli())))
         }
@@ -781,7 +783,7 @@ func (m *Machine) execute() bool {
                 timeout, count = cpuSlice(limit, false)
             }
 
-            if interactive && time.Since(started) >= 250*time.Millisecond {
+            if interactive && time.Since(started) >= 250 * time.Millisecond {
                 m.yieldJob()
 
                 started = time.Now()
@@ -792,12 +794,12 @@ func (m *Machine) execute() bool {
         }
 
         if rc == 0 {
-            panic(fmt.Errorf("guest stopped or instruction budget reached at %#x", addr+1))
+            panic(fmt.Errorf("guest stopped or instruction budget reached at %#x", addr + 1))
         }
 
         // UC_ERR_EXCEPTION is expected for the INT3 import stubs.
         if rc != 21 {
-            panic(fmt.Errorf("CPU stopped at %#x (%s)", addr+1, errorString(rc)))
+            panic(fmt.Errorf("CPU stopped at %#x (%s)", addr + 1, errorString(rc)))
         }
 
         if addr == traps {
@@ -808,7 +810,7 @@ func (m *Machine) execute() bool {
             code := m.termCall((addr - 0xfc01) / 8)
 
             if code == wait {
-                m.set(ip, addr-1)
+                m.set(ip, addr - 1)
 
                 return false
             }
@@ -823,6 +825,7 @@ func (m *Machine) execute() bool {
         check(api != "", "unexpected guest interrupt at %#x", addr)
 
         m.Calls++
+
         m.LastAPI = api
         p := m.arguments()
 
@@ -830,7 +833,7 @@ func (m *Machine) execute() bool {
             fmt.Fprintf(m.Trace, "%s%s %x\n", strings.Repeat("  ", m.depth), api, p[:5])
         }
 
-        result := m.handlers[(addr-traps)/2-1](m, api, p)
+        result := m.handlers[(addr - traps) / 2 - 1](m, api, p)
 
         if result == wait {
             check(m.atThreadRoot(), "nested wait unsupported")
@@ -845,7 +848,7 @@ func (m *Machine) execute() bool {
 
 // output appends redirected DOS or VIO bytes subject to the session quota.
 func (m *Machine) output(b []byte) {
-    check(len(m.outputBytes)+len(b) <= 1<<20, "console output limit")
+    check(len(m.outputBytes) + len(b) <= 1 << 20, "console output limit")
 
     m.outputBytes = append(m.outputBytes, b...)
 }

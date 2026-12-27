@@ -46,11 +46,11 @@ type reader struct {
 
 // take advances the cursor and returns a borrowed slice of the next n bytes.
 func (r *reader) take(n int) []byte {
-    check(n >= 0 && n <= len(r.data)-r.p, "short LX record at %#x", r.p)
+    check(n >= 0 && n <= len(r.data) - r.p, "short LX record at %#x", r.p)
 
     r.p += n
 
-    return r.data[r.p-n : r.p]
+    return r.data[r.p - n : r.p]
 }
 
 // u8 consumes an unsigned byte, such as an LX name length.
@@ -129,7 +129,7 @@ func (im *Image) ResourceCount() int {
 func (im *Image) obj(index, offset int) object {
     check(index >= 1 && index <= len(im.objects), "invalid object %d", index)
 
-    o := im.objects[index-1]
+    o := im.objects[index - 1]
 
     check(offset >= 0 && offset <= len(o.data), "invalid object offset")
 
@@ -158,7 +158,7 @@ func (l *linker) decode(data []byte, dll bool) *Image {
         start = int(le.Uint32(data[60:]))
     }
 
-    check(start <= len(data)-132, "short LX header")
+    check(start <= len(data) - 132, "short LX header")
 
     hdr := data[start:]
     u := func(n int) int { return int(le.Uint32(hdr[n:])) }
@@ -176,7 +176,7 @@ func (l *linker) decode(data []byte, dll bool) *Image {
             u(lxImportCount) <= maxLXImports,
         "invalid LX dimensions",
     )
-    check(dll == (u(lxModuleFlags)&lxDLLFlag != 0), "expected LX executable or matching DLL type")
+    check(dll == (u(lxModuleFlags) & lxDLLFlag != 0), "expected LX executable or matching DLL type")
 
     bias := l.nextBase
     im := &Image{
@@ -197,20 +197,20 @@ func (l *linker) decode(data []byte, dll bool) *Image {
         objects.u32()
 
         //resource-only objects may leave their load address to the loader
-        if base == 0 && flags&8 != 0 && flags&4 == 0 {
+        if base == 0 && flags & 8 != 0 && flags & 4 == 0 {
             base = max(65536, l.nextBase)
         } else {
             base += bias
         }
 
         size := (length + page - 1) & -page
-        l.nextBase = max(l.nextBase, (base+size+65535)&-65536)
+        l.nextBase = max(l.nextBase, (base + size + 65535) & -65536)
 
-        check(size > 0 && count*page <= size, "invalid LX object size")
-        check(base >= 65536 && base%page == 0 && base+size <= 32<<20, "invalid LX object base")
+        check(size > 0 && count * page <= size, "invalid LX object size")
+        check(base >= 65536 && base % page == 0 && base + size <= 32 << 20, "invalid LX object base")
 
         for _, o := range im.objects {
-            check(base+size <= o.addr || base >= o.addr+len(o.data), "overlapping objects")
+            check(base + size <= o.addr || base >= o.addr + len(o.data), "overlapping objects")
         }
 
         o := object{base, make([]byte, size), flags}
@@ -222,14 +222,14 @@ func (l *linker) decode(data []byte, dll bool) *Image {
             check(pages[index].obj.data == nil, "duplicate LX page")
 
             pages[index] = mapping{o, j * page}
-            rec := reader{hdr, u(lxPageTable) + index*lxPageEntryBytes}
-            p, n, k := u(lxDataPages)+(rec.u32()<<u(lxPageShift)), rec.u16(), rec.u16()
+            rec := reader{hdr, u(lxPageTable) + index * lxPageEntryBytes}
+            p, n, k := u(lxDataPages) + (rec.u32() << u(lxPageShift)), rec.u16(), rec.u16()
 
             if k == lxZeroPage {
                 continue
             }
 
-            expand(o.data[j*page:(j+1)*page], data[p:p+n], k)
+            expand(o.data[j * page:(j + 1) * page], data[p:p + n], k)
         }
     }
 
@@ -247,8 +247,8 @@ func (l *linker) decode(data []byte, dll bool) *Image {
 
     for range u(lxResourceCount) {
         k, id, n, idx, off := res.u16(), res.u16(), res.u32(), res.u16(), res.u32()
-        obj := im.obj(idx, off+n)
-        im.resources[resourceID{k, id}] = obj.data[off : off+n]
+        obj := im.obj(idx, off + n)
+        im.resources[resourceID{k, id}] = obj.data[off : off + n]
         im.resourceAddr[resourceID{k, id}] = obj.addr + off
     }
 
@@ -294,7 +294,7 @@ func readEntries(r reader) []entryPoint {
     var entries []entryPoint
 
     for n := r.u8(); n != 0; n = r.u8() {
-        check(len(entries)+n <= 65535, "oversized LX entry table")
+        check(len(entries) + n <= 65535, "oversized LX entry table")
 
         kind := r.u8()
         obj := 0
@@ -344,25 +344,25 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
             continue
         }
 
-        cursor := u(lxFixupPages) + pg*4
-        r := reader{hdr[u(lxFixupRecords)+u(cursor) : u(lxFixupRecords)+u(cursor+4)], 0}
+        cursor := u(lxFixupPages) + pg * 4
+        r := reader{hdr[u(lxFixupRecords) + u(cursor) : u(lxFixupRecords) + u(cursor + 4)], 0}
 
         for r.p < len(r.data) {
             src, flags := r.u8(), r.u8()
             mode := src & 15
             validMode := mode == 3 || mode == 6 || mode == 7 || mode == 8
 
-            check(validMode && flags&8 == 0, "unsupported LX relocation %#x/%#x", src, flags)
+            check(validMode && flags & 8 == 0, "unsupported LX relocation %#x/%#x", src, flags)
 
             repeats, pos := 1, 0
 
-            if src&32 != 0 {
+            if src & 32 != 0 {
                 repeats = r.u8()
             } else {
                 pos = int(int16(r.u16()))
             }
 
-            index := r.index(flags&64 != 0)
+            index := r.index(flags & 64 != 0)
 
             var target int
 
@@ -370,21 +370,21 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
                 case 0, 3:
                     var disp int
 
-                    if flags&3 == 3 {
+                    if flags & 3 == 3 {
                         if entries == nil {
                             entries = readEntries(reader{hdr, u(lxEntryTable)})
                         }
 
                         check(index > 0 && index <= len(entries), "invalid LX entry ordinal %d", index)
 
-                        entry := entries[index-1]
+                        entry := entries[index - 1]
                         index, disp = entry.object, entry.offset
 
                         if entry.gate {
                             im.portIO = true
                         }
                     } else {
-                        disp = r.offset(flags&16 != 0)
+                        disp = r.offset(flags & 16 != 0)
                     }
 
                     base := im.obj(index, disp).addr
@@ -392,34 +392,34 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
 
                     if mode == 3 {
                         if im.aliases[base] == 0 {
-                            im.aliases[base] = 32 + len(im.aliases)*8
+                            im.aliases[base] = 32 + len(im.aliases) * 8
                         }
 
                         check(disp <= 65535, "far offset too large")
 
-                        target = im.aliases[base]<<16 | disp
+                        target = im.aliases[base] << 16 | disp
                     }
 
                 case 1, 2:
-                    module := im.Modules[index-1]
+                    module := im.Modules[index - 1]
 
                     var key string
                     var ord int
 
-                    if flags&3 == 2 {
+                    if flags & 3 == 2 {
                         // Import names are length-prefixed and offsets are relative to
                         // the import procedure name table, independent of the module table.
-                        names := reader{hdr, u(lxImportProcedures) + r.offset(flags&16 != 0)}
+                        names := reader{hdr, u(lxImportProcedures) + r.offset(flags & 16 != 0)}
                         name := names.take(names.u8())
 
                         check(len(name) > 0, "empty import name")
 
                         key = module + "." + string(name)
                     } else {
-                        if flags&128 != 0 {
+                        if flags & 128 != 0 {
                             ord = r.u8()
                         } else {
-                            ord = r.offset(flags&16 != 0)
+                            ord = r.offset(flags & 16 != 0)
                         }
 
                         key = fmt.Sprintf("%s.%d", module, ord)
@@ -431,8 +431,8 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
                     panic("unsupported LX target")
             }
 
-            if flags&4 != 0 {
-                target += r.offset(flags&32 != 0)
+            if flags & 4 != 0 {
+                target += r.offset(flags & 32 != 0)
             }
 
             l.budget -= repeats + 1
@@ -440,7 +440,7 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
             check(l.budget >= 0, "too many LX fixups")
 
             for range repeats {
-                if src&32 != 0 {
+                if src & 32 != 0 {
                     pos = int(int16(r.u16()))
                 }
 
@@ -454,7 +454,7 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
                 le.PutUint32(m.obj.data[off:], uint32(value))
 
                 if mode == 6 {
-                    le.PutUint16(m.obj.data[off+4:], 8)
+                    le.PutUint16(m.obj.data[off + 4:], 8)
                 }
             }
         }

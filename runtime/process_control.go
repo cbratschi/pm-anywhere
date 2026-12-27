@@ -60,11 +60,11 @@ func (m *Machine) killProcess(scope, pid int) int {
         return 0
     }
 
-    if pid < 2 || pid >= 2+len(m.toolsRunning) {
+    if pid < 2 || pid >= 2 + len(m.toolsRunning) {
         return rcInvalidPID
     }
 
-    child := m.toolsRunning[pid-2]
+    child := m.toolsRunning[pid - 2]
 
     if child == nil || child.stopped {
         return rcInvalidPID
@@ -80,18 +80,18 @@ func (m *Machine) killProcess(scope, pid int) int {
 // A child can attach a gettable parent block as a private copy. This mirrors
 // the bounded transfer in DosGiveSharedMem without exposing host memory.
 func (m *Machine) getShared(base, flags int) int {
-    if base == 0 || flags == 0 || flags&^3 != 0 {
+    if base == 0 || flags == 0 || flags &^ 3 != 0 {
         return rcInvalidParameter
     }
 
     if size := m.alloc[base]; size != 0 {
         pages := m.allocationPages(base)
 
-        if pages.initial&pagShared == 0 {
+        if pages.initial & pagShared == 0 {
             return rcInvalidAddress
         }
 
-        if flags&^pages.initial != 0 {
+        if flags &^ pages.initial != 0 {
             return rcAccessDenied
         }
 
@@ -110,12 +110,12 @@ func (m *Machine) getShared(base, flags int) int {
         return rcNotEnoughMemory
     }
 
-    if flags&^parent.allocationPages(base).initial != 0 {
+    if flags &^ parent.allocationPages(base).initial != 0 {
         return rcAccessDenied
     }
 
     for addr, length := range m.alloc {
-        if addr < base+size && addr+length > base {
+        if addr < base + size && addr + length > base {
             return rcNotEnoughMemory
         }
     }

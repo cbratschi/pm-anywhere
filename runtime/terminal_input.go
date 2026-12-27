@@ -32,11 +32,11 @@ func (m *Machine) keyboardCall(api string, a farArgs) int {
                 data := m.read(out, 10)
                 mask := le.Uint16(data[2:])
 
-                if mask&3 == 3 {
+                if mask & 3 == 3 {
                     return rcKeyInvalidEchoMask
                 }
 
-                if mask&12 == 12 {
+                if mask & 12 == 12 {
                     return rcKeyInvalidInputMask
                 }
 
@@ -121,7 +121,7 @@ func (m *Machine) mouseCall(api string, a farArgs) int {
         case "MouSetEventMask":
             mask := int(le.Uint16(m.read(m.farPointer(a, 2), 2)))
 
-            if mask&^127 != 0 {
+            if mask &^ 127 != 0 {
                 return rcMouseInvalidMask
             }
 
@@ -134,7 +134,7 @@ func (m *Machine) mouseCall(api string, a farArgs) int {
                 n = 1
             }
 
-            m.words(m.farPointer(a, 2), n|1<<16)
+            m.words(m.farPointer(a, 2), n | 1 << 16)
 
         case "MouGetPtrPos":
             //pass only event bytes to cgo, outside the pointer-bearing terminal
@@ -273,7 +273,7 @@ func (mon *inputMonitor) notifyMonitor(source string, data []byte) {
         return
     }
 
-    mon.packet = make([]byte, len(data)+4)
+    mon.packet = make([]byte, len(data) + 4)
 
     copy(mon.packet[2:], data)
 }

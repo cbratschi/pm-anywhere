@@ -46,7 +46,7 @@ func (m *Machine) unicodeAPI(api string, p params) int {
             return m.localeAPI(api, p)
 
         case "UniStrlen":
-            return len(m.wideString(p[0], 1<<20))
+            return len(m.wideString(p[0], 1 << 20))
 
         case "UniStrncmp":
             left := m.wideString(p[0], p[2])
@@ -123,15 +123,15 @@ func (m *Machine) wideString(address, limit int) []uint16 {
         return nil
     }
 
-    limit = min(limit, 1<<20)
+    limit = min(limit, 1 << 20)
     units := make([]uint16, 0, min(limit, 64))
 
     for len(units) < limit {
-        count := min(limit-len(units), max(1, (page-address%page)/2))
-        data := m.read(address, count*2)
+        count := min(limit - len(units), max(1, (page - address % page) / 2))
+        data := m.read(address, count * 2)
 
         for i := range count {
-            unit := le.Uint16(data[2*i:])
+            unit := le.Uint16(data[2 * i:])
 
             if unit == 0 {
                 return units
@@ -149,10 +149,10 @@ func (m *Machine) wideString(address, limit int) []uint16 {
 // wideBytes encodes a Unicode string including a terminating guest NUL.
 func wideBytes(value string) []byte {
     units := utf16.Encode([]rune(value))
-    data := make([]byte, 2*(len(units)+1))
+    data := make([]byte, 2 * (len(units) + 1))
 
     for i, unit := range units {
-        le.PutUint16(data[2*i:], unit)
+        le.PutUint16(data[2 * i:], unit)
     }
 
     return data
@@ -298,12 +298,12 @@ func (m *Machine) queryConverter(p params) int {
 func (m *Machine) convertString(table *charmap.Charmap, p params, fromUCS bool) int {
     src, left := m.word(p[1]), m.word(p[2])
     dst, room := m.word(p[3]), m.word(p[4])
-    count := min(left, room, 1<<20)
-    consumed, produced := count, 2*count
+    count := min(left, room, 1 << 20)
+    consumed, produced := count, 2 * count
     substitutions := 0
 
     if fromUCS {
-        consumed, produced = 2*count, count
+        consumed, produced = 2 * count, count
     }
 
     input := m.read(src, consumed)
@@ -311,10 +311,11 @@ func (m *Machine) convertString(table *charmap.Charmap, p params, fromUCS bool) 
 
     if fromUCS {
         for i := range count {
-            ch, ok := table.EncodeRune(rune(le.Uint16(input[2*i:])))
+            ch, ok := table.EncodeRune(rune(le.Uint16(input[2 * i:])))
 
             if !ok {
                 ch = '?'
+
                 substitutions++
             }
 
@@ -328,15 +329,15 @@ func (m *Machine) convertString(table *charmap.Charmap, p params, fromUCS bool) 
                 substitutions++
             }
 
-            le.PutUint16(output[2*i:], uint16(ch))
+            le.PutUint16(output[2 * i:], uint16(ch))
         }
     }
 
     m.write(dst, output)
-    m.words(p[1], src+consumed)
-    m.words(p[2], left-count)
-    m.words(p[3], dst+produced)
-    m.words(p[4], room-count)
+    m.words(p[1], src + consumed)
+    m.words(p[2], left - count)
+    m.words(p[3], dst + produced)
+    m.words(p[4], room - count)
 
     if p[5] != 0 {
         m.words(p[5], substitutions)

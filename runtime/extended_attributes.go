@@ -62,7 +62,7 @@ func attributeNames(list []byte, start, count, capacity int) ([]byte, int, int) 
     written, previous := 0, 0
 
     for pos, i := 4, 1; written < count; i++ {
-        if pos > len(list)-9 {
+        if pos > len(list) - 9 {
             return nil, 0, rcEAListInconsistent
         }
 
@@ -71,15 +71,15 @@ func attributeNames(list []byte, start, count, capacity int) ([]byte, int, int) 
         length := 9 + int(data[5])
         valueSize := int(le.Uint16(data[6:]))
 
-        if length+valueSize > len(data) || data[length-1] != 0 ||
-            next != 0 && (next&3 != 0 || next < length+valueSize || next >= len(data)) {
+        if length + valueSize > len(data) || data[length - 1] != 0 ||
+            next != 0 && (next & 3 != 0 || next < length + valueSize || next >= len(data)) {
             return nil, 0, rcEAListInconsistent
         }
 
         if i >= start {
             offset := (len(result) + 3) &^ 3
 
-            if offset+length > capacity {
+            if offset + length > capacity {
                 if written == 0 {
                     return nil, 0, rcBufferOverflow
                 }
@@ -88,13 +88,13 @@ func attributeNames(list []byte, start, count, capacity int) ([]byte, int, int) 
             }
 
             if written != 0 {
-                le.PutUint32(result[previous:], uint32(offset-previous))
+                le.PutUint32(result[previous:], uint32(offset - previous))
             }
 
-            result = append(result, make([]byte, offset+length-len(result))...)
+            result = append(result, make([]byte, offset + length - len(result))...)
             previous = offset
 
-            copy(result[offset+4:], data[4:length])
+            copy(result[offset + 4:], data[4:length])
 
             written++
         }

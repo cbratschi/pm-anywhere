@@ -56,6 +56,7 @@ func link(data []byte, files map[string][]byte) (im *Image, err error) {
     }
 
     im = l.decode(data, false)
+
     // Explicit side modules can also be opened by DosLoadModule. They
     // are prelinked here in stable order, without consulting any host path.
     for _, name := range slices.Sorted(maps.Keys(l.files)) {
@@ -93,7 +94,7 @@ func (l *linker) resolve(module, key string, ord int) int {
         im := l.loadLibrary(module)
 
         if ord == 0 {
-            ord = im.names[strings.TrimPrefix(key, module+".")]
+            ord = im.names[strings.TrimPrefix(key, module + ".")]
         }
 
         addr := im.export(ord)
@@ -105,7 +106,7 @@ func (l *linker) resolve(module, key string, ord int) int {
         check(len(l.imports) < 32000, "too many imports")
 
         l.imports = append(l.imports, key)
-        l.addresses[key] = traps + 2*len(l.imports)
+        l.addresses[key] = traps + 2 * len(l.imports)
     }
 
     return l.addresses[key]
@@ -134,7 +135,7 @@ func (im *Image) export(ord int) int {
         return 0
     }
 
-    e := im.entries[ord-1]
+    e := im.entries[ord - 1]
 
     if e.object == 0 || e.gate {
         return 0

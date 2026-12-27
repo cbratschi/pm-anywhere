@@ -55,6 +55,7 @@ func (s *soundBlaster) input(port, size int) uint32 {
             if s.pending > 0 {
                 v := s.reply[0]
                 s.reply[0] = s.reply[1]
+
                 s.pending--
 
                 return uint32(v)
@@ -97,7 +98,7 @@ func (s *soundBlaster) output(port, size int, v byte) {
                 s.reply[0], s.pending = 0xaa, 1
             }
 
-            s.reset = v&1 != 0
+            s.reset = v & 1 != 0
 
         case 12:
             switch v {

@@ -20,7 +20,7 @@ func (m *Machine) exceptionAPI(api string, p params) int {
         return rcInvalidParameter
     }
 
-    if report != 0 && m.word(report+16) > 4 {
+    if report != 0 && m.word(report + 16) > 4 {
         return rcInvalidParameter
     }
 
@@ -45,24 +45,24 @@ func (m *Machine) exceptionAPI(api string, p params) int {
         }
     }
 
-    m.words(report+4, flags)
+    m.words(report + 4, flags)
 
-    if m.word(report+12) == 0 {
-        m.words(report+12, caller)
+    if m.word(report + 12) == 0 {
+        m.words(report + 12, caller)
     }
 
-    m.saveExceptionContext(context, caller, stack+4)
+    m.saveExceptionContext(context, caller, stack + 4)
 
     record := m.word(head)
     seen := make(map[int]bool)
 
     for record != 0 && record != 0xffffffff && record != target {
-        if record&3 != 0 || seen[record] || len(seen) >= 256 {
+        if record & 3 != 0 || seen[record] || len(seen) >= 256 {
             return rcInvalidParameter
         }
 
         seen[record] = true
-        next, handler := m.word(record), m.word(record+4)
+        next, handler := m.word(record), m.word(record + 4)
 
         if handler == 0 {
             return rcInvalidParameter
@@ -72,8 +72,8 @@ func (m *Machine) exceptionAPI(api string, p params) int {
 
         if unwind {
             m.words(head, next)
-        } else if result == 0xffffffff && flags&1 == 0 {
-            return m.resumeException(context, caller, stack+4)
+        } else if result == 0xffffffff && flags & 1 == 0 {
+            return m.resumeException(context, caller, stack + 4)
         } else if result != 0 {
             return rcInvalidParameter
         }
@@ -82,7 +82,7 @@ func (m *Machine) exceptionAPI(api string, p params) int {
     }
 
     if !unwind {
-        panic(fmt.Errorf("unhandled guest exception %#x at %#x", m.word(report), m.word(report+12)))
+        panic(fmt.Errorf("unhandled guest exception %#x at %#x", m.word(report), m.word(report + 12)))
     }
 
     if target != 0 && target != record {
@@ -91,7 +91,7 @@ func (m *Machine) exceptionAPI(api string, p params) int {
 
     if p[1] != 0 {
         m.set(ip, p[1])
-        m.set(sp, stack+4)
+        m.set(sp, stack + 4)
     }
 
     return 0
@@ -118,14 +118,14 @@ var exceptionRegisters = [...]int32{di, si, ax, bx, cx, dx, bp, ip, cs, eflags, 
 func (m *Machine) saveExceptionContext(addr, caller, stack int) {
     m.write(addr, make([]byte, 176))
     m.words(addr, 7)
-    m.words(addr+112, 0, m.reg(fs), m.reg(es), m.reg(ds))
+    m.words(addr + 112, 0, m.reg(fs), m.reg(es), m.reg(ds))
 
     for i, reg := range exceptionRegisters {
-        m.words(addr+128+4*i, m.reg(reg))
+        m.words(addr + 128 + 4 * i, m.reg(reg))
     }
 
-    m.words(addr+156, caller)
-    m.words(addr+168, stack)
+    m.words(addr + 156, caller)
+    m.words(addr + 168, stack)
 }
 
 // resumeException honors a handler's modified integer registers and resume
@@ -134,19 +134,19 @@ func (m *Machine) resumeException(addr, caller, stack int) int {
     flags := m.word(addr)
     result := 0
 
-    if flags&2 != 0 {
+    if flags & 2 != 0 {
         for i, reg := range exceptionRegisters[:6] {
-            m.set(reg, m.word(addr+128+4*i))
+            m.set(reg, m.word(addr + 128 + 4 * i))
         }
 
         result = m.reg(ax)
     }
 
-    if flags&1 != 0 {
-        next, top := m.word(addr+156), m.word(addr+168)
+    if flags & 1 != 0 {
+        next, top := m.word(addr + 156), m.word(addr + 168)
 
-        m.set(bp, m.word(addr+152))
-        m.set(eflags, m.word(addr+164))
+        m.set(bp, m.word(addr + 152))
+        m.set(eflags, m.word(addr + 164))
 
         if next != caller || top != stack {
             m.set(ip, next)

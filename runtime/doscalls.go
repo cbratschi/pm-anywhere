@@ -70,7 +70,7 @@ func (m *Machine) dispatch(api string, p params) int {
                 delta += int(int8(old))
             }
 
-            m.words(addr, class<<8|(min(31, max(-31, delta))&255))
+            m.words(addr, class << 8 | (min(31, max(-31, delta)) & 255))
 
         case "DosSuspendThread":
             return m.suspendWorker(p[0])
@@ -212,7 +212,7 @@ func (m *Machine) dispatch(api string, p params) int {
         case "DosScanEnv":
             name := m.text(p[0])
 
-            for pos := env; pos < env+page; {
+            for pos := env; pos < env + page; {
                 entry := m.text(pos)
 
                 if entry == "" {
@@ -222,7 +222,7 @@ func (m *Machine) dispatch(api string, p params) int {
                 key, _, found := strings.Cut(entry, "=")
 
                 if found && strings.EqualFold(key, name) {
-                    m.words(p[1], pos+len(key)+1)
+                    m.words(p[1], pos + len(key) + 1)
 
                     return 0
                 }
@@ -257,7 +257,7 @@ func (m *Machine) dispatch(api string, p params) int {
 
         case "DosQuerySysInfo":
             if p[0] < qsvMaxPathLength || p[1] > qsvInt10Enabled ||
-                p[0] > p[1] || p[2] == 0 || p[3] < 4*(p[1]-p[0]+1) {
+                p[0] > p[1] || p[2] == 0 || p[3] < 4 * (p[1] - p[0] + 1) {
                 return rcInvalidParameter
             }
 
@@ -292,7 +292,7 @@ func (m *Machine) dispatch(api string, p params) int {
             info[qsvMSCount] = int(now.UnixMilli() & 0xffffffff)
             info[qsvTimeLow] = int(now.Unix())
 
-            m.words(p[2], info[p[0]:p[1]+1]...)
+            m.words(p[2], info[p[0]:p[1] + 1]...)
 
         case "DosQueryCollate":
             // Provide byte-order weights for the single-byte guest code page.
@@ -372,7 +372,7 @@ func (m *Machine) dispatch(api string, p params) int {
         case "DosQueryFSInfo":
             if p[0] == 4 && m.media != nil && m.media.optical && p[1] == 1 && p[3] >= 18 {
                 m.words(p[2], 0, 1, cdSectors, 0)
-                m.write(p[2]+16, []byte{0, cdSectorBytes >> 8})
+                m.write(p[2] + 16, []byte{0, cdSectorBytes >> 8})
 
                 return 0
             }
@@ -388,13 +388,13 @@ func (m *Machine) dispatch(api string, p params) int {
                     used += (len(data) + diskBlockBytes - 1) / diskBlockBytes
                 }
 
-                blocks := (2*maxFile + m.Drive.scratch) / diskBlockBytes
+                blocks := (2 * maxFile + m.Drive.scratch) / diskBlockBytes
 
-                m.words(p[2], 0, 8, blocks, max(0, blocks-used))
-                m.write(p[2]+16, []byte{0, 2})
+                m.words(p[2], 0, 8, blocks, max(0, blocks - used))
+                m.write(p[2] + 16, []byte{0, 2})
             } else if p[1] == 2 && p[3] >= 16 {
                 m.words(p[2], 0)
-                m.write(p[2]+4, []byte("\x08PMANYWRE\x00"))
+                m.write(p[2] + 4, []byte("\x08PMANYWRE\x00"))
             } else {
                 return rcInvalidLevel
             }
@@ -444,7 +444,7 @@ func (m *Machine) dispatch(api string, p params) int {
                 m.recordAllocation(m.word(p[0]), api, p)
             }
 
-            if rc == 0 && api == "DosAllocSharedMem" && p[3]&0x100 != 0 {
+            if rc == 0 && api == "DosAllocSharedMem" && p[3] & 0x100 != 0 {
                 if m.process.gettable == nil {
                     m.process.gettable = make(map[int]bool)
                 }
@@ -452,7 +452,7 @@ func (m *Machine) dispatch(api string, p params) int {
                 m.process.gettable[m.word(p[0])] = true
             }
 
-            if rc == 0 && api == "DosAllocSharedMem" && p[3]&0x200 != 0 {
+            if rc == 0 && api == "DosAllocSharedMem" && p[3] & 0x200 != 0 {
                 if m.giveable == nil {
                     m.giveable = make(map[int]bool)
                 }
@@ -469,7 +469,7 @@ func (m *Machine) dispatch(api string, p params) int {
                 return 0
             }
 
-            return m.segment(a>>wordBits) + a&wordMask
+            return m.segment(a >> wordBits) + a & wordMask
 
         case "DosFlatToSel":
             return m.flatToSel(m.reg(ax))
@@ -480,11 +480,11 @@ func (m *Machine) dispatch(api string, p params) int {
             if module := systemModules[p[0]]; module != "" {
                 name = "C:\\OS2\\DLL\\" + module + ".DLL"
             } else if p[0] >= 2 {
-                if p[0]-2 >= len(m.Image.libraries) {
+                if p[0] - 2 >= len(m.Image.libraries) {
                     return rcInvalidHandle
                 }
 
-                name = m.Image.libraries[p[0]-2].name
+                name = m.Image.libraries[p[0] - 2].name
             }
 
             m.putText(p[2], name, p[1])
@@ -498,11 +498,11 @@ func (m *Machine) dispatch(api string, p params) int {
                 return m.systemProcedure(p)
             }
 
-            if p[0] < 2 || p[0]-2 >= len(m.Image.libraries) {
+            if p[0] < 2 || p[0] - 2 >= len(m.Image.libraries) {
                 return rcInvalidHandle
             }
 
-            lib := m.Image.libraries[p[0]-2].image
+            lib := m.Image.libraries[p[0] - 2].image
             ord := p[1]
 
             if ord == 0 {
@@ -523,7 +523,7 @@ func (m *Machine) dispatch(api string, p params) int {
             }
 
             // Prelinked modules are pinned until the process exits.
-            if p[0] < 2 || p[0]-2 >= len(m.Image.libraries) {
+            if p[0] < 2 || p[0] - 2 >= len(m.Image.libraries) {
                 return rcInvalidHandle
             }
 
@@ -539,7 +539,7 @@ func (m *Machine) dispatch(api string, p params) int {
             }
 
             for handle, module := range systemModules {
-                if name == module+".DLL" || name == "C:\\OS2\\DLL\\"+module+".DLL" {
+                if name == module + ".DLL" || name == "C:\\OS2\\DLL\\" + module + ".DLL" {
                     m.words(p[3], handle)
 
                     return 0
@@ -547,7 +547,7 @@ func (m *Machine) dispatch(api string, p params) int {
             }
 
             for _, lib := range m.Image.libraries {
-                if name == lib.name || "C:\\"+name == lib.name {
+                if name == lib.name || "C:\\" + name == lib.name {
                     m.words(p[3], lib.handle)
 
                     return 0
@@ -578,9 +578,9 @@ func (m *Machine) dispatch(api string, p params) int {
 
         case "DosSetRelMaxFH":
             delta := int(int32(m.word(p[0])))
-            limit := min(64, max(3, m.fileLimit+delta))
+            limit := min(64, max(3, m.fileLimit + delta))
 
-            m.words(p[0], limit-m.fileLimit)
+            m.words(p[0], limit - m.fileLimit)
             m.words(p[1], limit)
 
             m.fileLimit = limit
@@ -631,7 +631,7 @@ func (m *Machine) dispatch(api string, p params) int {
 
             ticks := time.Since(m.timerOrigin).Microseconds()
 
-            m.words(p[0], int(uint32(ticks)), int(ticks>>32))
+            m.words(p[0], int(uint32(ticks)), int(ticks >> 32))
 
         case "DosDevIOCtl":
             return m.deviceControl(p)
@@ -688,14 +688,14 @@ func (m *Machine) dispatch(api string, p params) int {
 
         case "DosSetFilePtrL":
             //the high word must be a sign extension in the bounded drive
-            if int32(p[2]) != int32(p[1])>>31 || p[4] == 0 {
+            if int32(p[2]) != int32(p[1]) >> 31 || p[4] == 0 {
                 return rcInvalidParameter
             }
 
             rc := m.dispatch("DosSetFilePtr", params{p[0], p[1], p[3], p[4]})
 
             if rc == 0 {
-                m.words(p[4]+4, 0)
+                m.words(p[4] + 4, 0)
             }
 
             return rc
@@ -852,7 +852,7 @@ func (m *Machine) dispatch(api string, p params) int {
             m.Drive.cwd[dir[0]] = strings.ReplaceAll(dir[3:], "\\", "/")
 
         case "DosQueryCurrentDisk":
-            m.words(p[0], int(m.Drive.current-'A')+1)
+            m.words(p[0], int(m.Drive.current - 'A') + 1)
             m.words(p[1], m.Drive.mask)
 
         case "DosQueryCurrentDir":
@@ -866,7 +866,7 @@ func (m *Machine) dispatch(api string, p params) int {
             limit := m.word(p[2])
 
             if limit <= len(dir) {
-                m.words(p[2], len(dir)+1)
+                m.words(p[2], len(dir) + 1)
 
                 return rcBufferOverflow
             }
@@ -926,7 +926,7 @@ func (m *Machine) dispatch(api string, p params) int {
 
             if m.workerID == 0 && m.workerTIB == 0 && len(m.blocked) > 0 && p[0] != 0 {
                 //a callback can wait for a drawing thread to acknowledge a pause
-                if m.resumeSleepers(time.Now(), time.Duration(uint32(p[0]))*time.Millisecond) {
+                if m.resumeSleepers(time.Now(), time.Duration(uint32(p[0])) * time.Millisecond) {
                     m.runWorker()
                 }
             }
@@ -994,20 +994,20 @@ func (m *Machine) memoryAPI(api string, address, sizeOrName, sharedSize int) int
             sort.Ints(keys)
 
             for _, k := range keys {
-                if k-start >= size {
+                if k - start >= size {
                     break
                 }
 
                 end := k + m.alloc[k]
 
                 if api == "DosAllocSharedMem" && m.parent != nil {
-                    end = max(end, k+m.parent.alloc[k])
+                    end = max(end, k + m.parent.alloc[k])
                 }
 
                 start = max(start, end)
             }
 
-            if start+size > heap+48<<20 || size > 32<<20 {
+            if start + size > heap + 48 << 20 || size > 32 << 20 {
                 return rcNotEnoughMemory
             }
 
@@ -1074,13 +1074,13 @@ func (m *Machine) systemExport(p params) string {
     name := ""
 
     if p[1] != 0 {
-        name = ordinals[module+strconv.Itoa(p[1])]
+        name = ordinals[module + strconv.Itoa(p[1])]
     } else {
         requested := strings.ToUpper(m.text(p[2]))
 
         for _, prefix := range []string{"WIN", "DOS", "PRF"} {
-            if strings.HasPrefix(requested, prefix+"32") {
-                requested = prefix + requested[len(prefix)+2:]
+            if strings.HasPrefix(requested, prefix + "32") {
+                requested = prefix + requested[len(prefix) + 2:]
 
                 break
             }
@@ -1109,7 +1109,7 @@ func (m *Machine) systemProcedure(p params) int {
 
     for i, api := range m.imports {
         if name == api {
-            m.words(p[3], traps+2*(i+1))
+            m.words(p[3], traps + 2 * (i + 1))
 
             return 0
         }
@@ -1122,7 +1122,7 @@ func (m *Machine) systemProcedure(p params) int {
     m.imports = append(m.imports, name)
     m.handlers = append(m.handlers, handlerFor(name))
 
-    m.words(p[3], traps+2*len(m.imports))
+    m.words(p[3], traps + 2 * len(m.imports))
 
     return 0
 }

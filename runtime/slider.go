@@ -28,14 +28,14 @@ func (p *Presentation) layoutSlider(item dialogItem) sliderLayout {
     scale := p.values[pair{h, sliderScale1}]
     second := p.values[pair{h, sliderScale2}]
 
-    if scale&wordMask == 0 || item.Style&slsPrimaryScale2 != 0 && second&wordMask != 0 {
+    if scale & wordMask == 0 || item.Style & slsPrimaryScale2 != 0 && second & wordMask != 0 {
         scale = second
     }
 
     s := sliderLayout{
-        vertical: item.Style&slsVertical != 0,
-        reversed: item.Style&slsHomeTop != 0,
-        limit:    max(1, (scale&wordMask)-1),
+        vertical: item.Style & slsVertical != 0,
+        reversed: item.Style & slsHomeTop != 0,
+        limit:    max(1, (scale & wordMask) - 1),
     }
     length, breadth := item.W, item.H
 
@@ -44,9 +44,9 @@ func (p *Presentation) layoutSlider(item dialogItem) sliderLayout {
     }
 
     dimensions := p.values[pair{h, sliderArmSize}]
-    armLength := min(length, max(10, dimensions&wordMask))
-    armBreadth := min(breadth, max(14, dimensions>>16))
-    shaftWidth := min(breadth, max(4, p.values[pair{h, sliderShaft}]&wordMask))
+    armLength := min(length, max(10, dimensions & wordMask))
+    armBreadth := min(breadth, max(14, dimensions >> 16))
+    shaftWidth := min(breadth, max(4, p.values[pair{h, sliderShaft}] & wordMask))
     center := breadth / 2
 
     switch item.Style & 6 {
@@ -54,39 +54,39 @@ func (p *Presentation) layoutSlider(item dialogItem) sliderLayout {
             center = armBreadth / 2
 
         case 4:
-            center = breadth - armBreadth/2
+            center = breadth - armBreadth / 2
     }
 
     start, end := 0, length
 
-    if item.Style&(slsButtonsBottom|slsButtonsTop) != 0 && length >= armLength+32 {
+    if item.Style & (slsButtonsBottom | slsButtonsTop) != 0 && length >= armLength + 32 {
         size := min(16, breadth)
-        position := length - 2*size
+        position := length - 2 * size
 
-        if item.Style&slsButtonsBottom != 0 {
+        if item.Style & slsButtonsBottom != 0 {
             position = 0
             start = 2 * size
         } else {
             end = position
         }
 
-        s.decrease = s.rect(position, center-size/2, size, size)
-        s.increase = s.rect(position+size, center-size/2, size, size)
+        s.decrease = s.rect(position, center - size / 2, size, size)
+        s.increase = s.rect(position + size, center - size / 2, size, size)
     }
 
-    travel := max(1, end-start-armLength)
+    travel := max(1, end - start - armLength)
     spacing := scale >> 16
 
-    if spacing > 0 && spacing <= travel/s.limit {
+    if spacing > 0 && spacing <= travel / s.limit {
         travel = s.limit * spacing
     }
 
-    s.low = start + (end-start-travel)/2
+    s.low = start + (end - start - travel) / 2
     s.high = s.low + travel
-    s.shaft = s.rect(s.low-armLength/2, center-shaftWidth/2, travel+armLength, shaftWidth)
+    s.shaft = s.rect(s.low - armLength / 2, center - shaftWidth / 2, travel + armLength, shaftWidth)
 
     if offset, ok := p.values[pair{h, sliderOffset}]; ok {
-        origin := image.Pt(offset&wordMask, offset>>wordBits)
+        origin := image.Pt(offset & wordMask, offset >> wordBits)
         shift := origin.Sub(s.shaft.Min)
         along, across := shift.X, shift.Y
 
@@ -101,7 +101,7 @@ func (p *Presentation) layoutSlider(item dialogItem) sliderLayout {
     }
 
     position := s.position(p.values[pair{h, sliderArmPos}] & wordMask)
-    s.arm = s.rect(position-armLength/2, center-armBreadth/2, armLength, armBreadth)
+    s.arm = s.rect(position - armLength / 2, center - armBreadth / 2, armLength, armBreadth)
 
     return s
 }
@@ -109,10 +109,10 @@ func (p *Presentation) layoutSlider(item dialogItem) sliderLayout {
 // rect converts distances along and across the slider to PM coordinates.
 func (s sliderLayout) rect(start, side, length, breadth int) image.Rectangle {
     if s.vertical {
-        return image.Rect(side, start, side+breadth, start+length)
+        return image.Rect(side, start, side + breadth, start + length)
     }
 
-    return image.Rect(start, side, start+length, side+breadth)
+    return image.Rect(start, side, start + length, side + breadth)
 }
 
 // position returns the arm center for a logical increment, including
@@ -124,7 +124,7 @@ func (s sliderLayout) position(value int) int {
         index = s.limit - index
     }
 
-    return s.low + (index*(s.high-s.low)+s.limit/2)/s.limit
+    return s.low + (index * (s.high - s.low) + s.limit / 2) / s.limit
 }
 
 // valueAt maps an OS/2 client point to a scale increment. A single click
@@ -137,7 +137,7 @@ func (s sliderLayout) valueAt(point image.Point, current int, tracking bool) int
     }
 
     span := s.high - s.low
-    value := (min(span, max(0, along-s.low))*s.limit + span/2) / span
+    value := (min(span, max(0, along - s.low)) * s.limit + span / 2) / span
 
     if s.reversed {
         value = s.limit - value
@@ -164,7 +164,7 @@ func (s sliderLayout) valueAt(point image.Point, current int, tracking bool) int
 
 // clientRect converts a slider component to a clipped top-left rectangle.
 func (s sliderLayout) clientRect(r image.Rectangle, item dialogItem, x, y int) image.Rectangle {
-    box := image.Rect(r.Min.X, item.H-r.Max.Y, r.Max.X, item.H-r.Min.Y)
+    box := image.Rect(r.Min.X, item.H - r.Max.Y, r.Max.X, item.H - r.Min.Y)
 
     return box.Intersect(image.Rect(0, 0, item.W, item.H)).Add(image.Pt(x, y))
 }
@@ -176,7 +176,7 @@ func (p *Presentation) drawSlider(v *ClientView, item dialogItem, x, y int) {
     s := p.layoutSlider(item)
     shaft := s.clientRect(s.shaft, item, x, y)
 
-    if item.Style&slsOwnerDraw != 0 && len(p.marks[h]) != 0 {
+    if item.Style & slsOwnerDraw != 0 && len(p.marks[h]) != 0 {
         v.Marks = offsetMarks(v.Marks, p.marks[h], x, y)
     } else {
         v.fillControl(shaft.Min.X, shaft.Min.Y, shaft.Dx(), shaft.Dy(), 0x808080)
@@ -213,9 +213,9 @@ func (p *Presentation) drawSlider(v *ClientView, item dialogItem, x, y int) {
 
         at := x + s.position(tick)
         width := metrics.Width(label)
-        start := max(x, min(x+item.W-width, at-width/2))
+        start := max(x, min(x + item.W - width, at - width / 2))
 
-        v.fillControl(at, top-2, 1, 3, 0)
+        v.fillControl(at, top - 2, 1, 3, 0)
 
         v.Runs = append(v.Runs, TextRun{
             Window:    h,
@@ -224,7 +224,7 @@ func (p *Presentation) drawSlider(v *ClientView, item dialogItem, x, y int) {
             Text:      label,
             Color:     -1,
             Font:      font,
-            clipWidth: max(1, x+item.W-start),
+            clipWidth: max(1, x + item.W - start),
         })
     }
 }
@@ -234,9 +234,9 @@ func (v *ClientView) sliderStep(box image.Rectangle, vertical, forward bool, fac
     v.fillControl(box.Min.X, box.Min.Y, box.Dx(), box.Dy(), face)
     v.controlEdge(box.Min.X, box.Min.Y, box.Dx(), box.Dy(), 0xffffff, 0x555555)
 
-    x, y := box.Min.X+box.Dx()/2, box.Min.Y+box.Dy()/2
+    x, y := box.Min.X + box.Dx() / 2, box.Min.Y + box.Dy() / 2
 
-    for i := 0; i < min(4, box.Dx()/2, box.Dy()/2); i++ {
+    for i := 0; i < min(4, box.Dx() / 2, box.Dy() / 2); i++ {
         offset := i - 2
 
         if forward {
@@ -244,9 +244,9 @@ func (v *ClientView) sliderStep(box image.Rectangle, vertical, forward bool, fac
         }
 
         if vertical {
-            v.fillControl(x-i, y-offset, 2*i+1, 1, 0)
+            v.fillControl(x - i, y - offset, 2 * i + 1, 1, 0)
         } else {
-            v.fillControl(x+offset, y-i, 1, 2*i+1, 0)
+            v.fillControl(x + offset, y - i, 1, 2 * i + 1, 0)
         }
     }
 }
@@ -257,7 +257,7 @@ func (m *Machine) prepareSliders() {
     for _, item := range m.dialogItems {
         h := item.Handle
 
-        if item.Class != wcSlider || item.Style&slsOwnerDraw == 0 ||
+        if item.Class != wcSlider || item.Style & slsOwnerDraw == 0 ||
             len(m.marks[h]) != 0 || item.W <= 0 || item.H <= 0 {
             continue
         }
@@ -270,10 +270,10 @@ func (m *Machine) prepareSliders() {
 
         s := m.layoutSlider(item)
         r := s.shaft.Intersect(image.Rect(0, 0, item.W, item.H))
-        ptr := frameSWP + frameScratchSize + notificationStride*m.depth
+        ptr := frameSWP + frameScratchSize + notificationStride * m.depth
 
         m.words(ptr, h, h, item.Style, 0, 0, 0)
-        m.words(ptr+24, r.Min.X, r.Min.Y, r.Max.X, r.Max.Y, 2, 0)
+        m.words(ptr + 24, r.Min.X, r.Min.Y, r.Max.X, r.Max.Y, 2, 0)
         m.send(owner, wmDrawItem, item.ID, ptr)
     }
 }
@@ -293,13 +293,13 @@ func (m *Machine) TrackControl(x, y int) (bool, error) {
 // moveSlider notifies the guest of intermediate positions (SLN_SLIDERTRACK)
 // and the final position (SLN_CHANGE), even if the pointer left the track.
 func (m *Machine) moveSlider(item dialogItem, x, y int, tracking bool) (bool, error) {
-    if item.Style&slsReadOnly != 0 || m.Disabled[item.Handle] {
+    if item.Style & slsReadOnly != 0 || m.Disabled[item.Handle] {
         return false, nil
     }
 
     h := item.Handle
     s := m.layoutSlider(item)
-    point := image.Pt(x-item.X, m.sizes[m.clientHWND][1]-1-y-item.Y)
+    point := image.Pt(x - item.X, m.sizes[m.clientHWND][1] - 1 - y - item.Y)
     key := pair{h, sliderArmPos}
     value := s.valueAt(point, m.values[key], tracking)
     code := 1
@@ -319,7 +319,7 @@ func (m *Machine) moveSlider(item dialogItem, x, y int, tracking bool) (bool, er
         owner = m.parents[h]
     }
 
-    m.post(event{owner, wmControl, item.ID | code<<16, value})
+    m.post(event{owner, wmControl, item.ID | code << 16, value})
 
     return true, m.Run()
 }
@@ -332,14 +332,14 @@ func fitStaticFont(f pmfont.Face, text string, width, height int) pmfont.Face {
         return f
     }
 
-    minimum := max(9, (f.Size()*3+3)/4)
+    minimum := max(9, (f.Size() * 3 + 3) / 4)
 
     for em := f.Size(); em >= minimum; em-- {
         next := f
         next.Em = em
         metrics := next.Metrics()
 
-        if metrics.Width(text) <= width && metrics.Height() <= height+2 {
+        if metrics.Width(text) <= width && metrics.Height() <= height + 2 {
             return next
         }
     }
@@ -389,11 +389,11 @@ func wrapLines(text string, metrics *pmfont.Metrics, width, rows int) []string {
 // The MLE shares line wrapping but keeps its editable text at the selected size.
 func (v *ClientView) wrapStatic(c dialogItem, text string, font pmfont.Face, x, y int) {
     metrics := font.Metrics()
-    rows := max(0, c.H/max(1, metrics.Height()))
+    rows := max(0, c.H / max(1, metrics.Height()))
     lines := wrapLines(text, metrics, c.W, rows)
 
     if c.Class == wcStatic && font.BoxWidth == 0 && len(lines) > rows {
-        minimum := max(9, (font.Size()*3+3)/4)
+        minimum := max(9, (font.Size() * 3 + 3) / 4)
 
         for em := font.Size() - 1; em >= minimum; em-- {
             candidate := font
