@@ -29,6 +29,8 @@ const (
     wmMouseMove         = 0x70  // WM_MOUSEMOVE
     wmButton1Down       = 0x71  // WM_BUTTON1DOWN
     wmButton1Up         = 0x72  // WM_BUTTON1UP
+    wmButton2Down       = 0x74  // WM_BUTTON2DOWN
+    wmButton2Up         = 0x75  // WM_BUTTON2UP
     wmChar              = 0x7a  // WM_CHAR
     wmButton1Click      = 0x413 // WM_BUTTON1CLICK
     wmContextMenu       = 0x424 // WM_CONTEXTMENU

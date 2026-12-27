@@ -1,5 +1,7 @@
 package pm
 
+import "math"
+
 // maxSurfaceAxis bounds a single logical dimension or drawing span, in pixels.
 // Area limits cap temporary storage separately so a valid width cannot exhaust the renderer.
 const (
@@ -30,9 +32,9 @@ const (
 // wordBits and wordMask describe the packed 16-bit halves of an OS/2 message parameter.
 // Mask before shifting when the underlying coordinate can be negative.
 const (
-    wordBits = 16              // Bits in a USHORT.
-    wordMask = 1 << wordBits - 1 // Low word of a packed 32-bit value.
-    rgbMask  = 0x00ffffff      // Red, green and blue channels without palette flags.
+    wordBits = 16             // Bits in a USHORT.
+    wordMask = math.MaxUint16 // Low word of a packed 32-bit value.
+    rgbMask  = 0x00ffffff     // Red, green and blue channels without palette flags.
 )
 
 // maxFrameButtons and the other UI bounds limit storage for guest controls.
@@ -65,4 +67,14 @@ const (
     maxBitmaps       = 128       // Resident bitmap handles.
     maxPictures      = 128       // Retained image draws.
     maxPicturePixels = 8_000_000 // Total pixels in retained images.
+)
+
+// wordBytes and dwordBytes are OS/2 ABI widths, independent of host pointer size.
+const (
+    byteBits   = 8                   // Bits in one packed guest byte.
+    wordBytes  = wordBits / byteBits // USHORT, including 16-bit selectors.
+    dwordBits  = 2 * wordBits        // Bit width of ULONG and signed LONG.
+    dwordMask  = math.MaxUint32      // All bits in a guest ULONG.
+    byteMask   = math.MaxUint8       // Low byte of a guest value.
+    dwordBytes = 2 * wordBytes       // ULONG and flat guest pointers.
 )

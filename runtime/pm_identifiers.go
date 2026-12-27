@@ -58,6 +58,7 @@ const (
     fcfMinMax     = 0x30   // FCF_MINMAX
     fcfVertScroll = 0x40   // FCF_VERTSCROLL
     fcfHorzScroll = 0x80   // FCF_HORZSCROLL
+    fcfDlgBorder  = 0x100  // FCF_DLGBORDER
     fcfAccelTable = 0x8000 // FCF_ACCELTABLE
 )
 
@@ -273,3 +274,21 @@ const (
     hwndDesktop = 1 // HWND_DESKTOP
     hwndTop     = 3 // HWND_TOP
 )
+
+// pmFalse and pmTrue encode the OS/2 BOOL results returned through EAX.
+// nullHandle denotes a missing PM object, while nullPointer is a guest address.
+const (
+    pmFalse     = 0
+    pmTrue      = 1
+    nullHandle  = 0
+    nullPointer = 0
+)
+
+// guestBool encodes a Go predicate as a 32-bit OS/2 Boolean result.
+func guestBool(value bool) int {
+    if value {
+        return pmTrue
+    }
+
+    return pmFalse
+}

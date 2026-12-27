@@ -1,8 +1,12 @@
 package pm
 
+// rcOK is the OS/2 APIRET success value (NO_ERROR).
+const rcOK = 0
+
 // rcFileNotFound and related file system return codes describe errors in the virtual drive.
 // Values are OS/2 APIRET results and never host errno values.
 const (
+    rcInvalidFunction       = 1   // ERROR_INVALID_FUNCTION
     rcFileNotFound          = 2   // ERROR_FILE_NOT_FOUND
     rcPathNotFound          = 3   // ERROR_PATH_NOT_FOUND
     rcTooManyOpenFiles      = 4   // ERROR_TOO_MANY_OPEN_FILES
@@ -61,6 +65,7 @@ const (
     rcPipeBusy         = 231 // ERROR_PIPE_BUSY
     rcPipeNotConnected = 233 // ERROR_PIPE_NOT_CONNECTED
     rcDuplicateName    = 285 // ERROR_DUPLICATE_NAME
+    rcNotOwner         = 288 // ERROR_NOT_OWNER
     rcAlreadyPosted    = 299 // ERROR_ALREADY_POSTED
     rcAlreadyReset     = 300 // ERROR_ALREADY_RESET
     rcTimerDateTime    = 327 // ERROR_TS_DATETIME
@@ -120,8 +125,11 @@ const (
 // The PM error path supplies the severity and stores it for the calling thread.
 const (
     pmerrInvalidHWND       = 0x1001 // PMERR_INVALID_HWND
+    pmerrParameterRange    = 0x1003 // PMERR_PARAMETER_OUT_OF_RANGE
     pmerrInvalidStringParm = 0x100b // PMERR_INVALID_STRING_PARM
+    pmerrHeapExhausted     = 0x1011 // PMERR_HEAP_OUT_OF_MEMORY
     pmerrInvHDC            = 0x207c // PMERR_INV_HDC
+    pmerrInvRegion         = 0x2080 // PMERR_INV_HRGN
 )
 
 // diveInvalidInstance and related DIVE results describe access to the virtual linear framebuffer.

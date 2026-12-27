@@ -35,14 +35,16 @@ const (
 // openActionOpenIfExists and related DosOpen flags distinguish creation, access and sharing.
 // No guest flag grants write access to a host directory.
 const (
-    openActionOpenIfExists    = 1    // OPEN_ACTION_OPEN_IF_EXISTS
-    openActionReplaceIfExists = 2    // OPEN_ACTION_REPLACE_IF_EXISTS
-    openActionCreateIfNew     = 16   // OPEN_ACTION_CREATE_IF_NEW
-    openAccessReadOnly        = 0    // OPEN_ACCESS_READONLY
-    openAccessWriteOnly       = 1    // OPEN_ACCESS_WRITEONLY
-    openAccessReadWrite       = 2    // OPEN_ACCESS_READWRITE
-    openShareDenyReadWrite    = 0x10 // OPEN_SHARE_DENYREADWRITE
-    openShareDenyNone         = 0x40 // OPEN_SHARE_DENYNONE
+    openActionOpenIfExists    = 1      // OPEN_ACTION_OPEN_IF_EXISTS
+    openActionReplaceIfExists = 2      // OPEN_ACTION_REPLACE_IF_EXISTS
+    openActionCreateIfNew     = 16     // OPEN_ACTION_CREATE_IF_NEW
+    openAccessReadOnly        = 0      // OPEN_ACCESS_READONLY
+    openAccessWriteOnly       = 1      // OPEN_ACCESS_WRITEONLY
+    openAccessReadWrite       = 2      // OPEN_ACCESS_READWRITE
+    openShareDenyReadWrite    = 0x10   // OPEN_SHARE_DENYREADWRITE
+    openShareDenyNone         = 0x40   // OPEN_SHARE_DENYNONE
+    openFailOnError           = 0x2000 // OPEN_FLAGS_FAIL_ON_ERROR
+    openDASD                  = 0x8000 // OPEN_FLAGS_DASD, direct access to a virtual device.
 )
 
 // fileExisted and related values report which operation DosOpen performed.
@@ -65,4 +67,16 @@ const (
 // diskBlockBytes is the allocation unit used by DosQueryFSInfo to report free and used space.
 const (
     diskBlockBytes = 4096 // Virtual file system block size in bytes.
+)
+
+// stdoutHandle and stderrHandle are the two guest streams accepting
+// redirected console output. The file table follows the standard handles.
+const (
+    stdoutHandle        = 1
+    stderrHandle        = 2
+    seekFromStart       = 0   // FILE_BEGIN, offset from the first byte.
+    seekFromEnd         = 2   // FILE_END, the highest valid seek origin.
+    guestCodePage       = 850 // Western European OEM session encoding.
+    guestPathBytes      = 260 // CCHMAXPATH including the terminator.
+    guestComponentBytes = 255 // CCHMAXPATHCOMP excluding the terminator.
 )
