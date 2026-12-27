@@ -50,6 +50,40 @@ var segmented = map[string]farImport{
     "VIOCALLS.48": {"VioWrtCharStrAtt", 16, (*Machine).videoCall},
 }
 
+// farBinding records a Pascal method and its original LX slot. Use the
+// index so growing the flat table never detaches an observation counter.
+type farBinding struct {
+    index int
+    spec  farImport
+}
+
+// farStubBase reserves a separate part of the trap tile for Pascal calls.
+// INT imm8 advances IP by two bytes. The CPU loop reports the last byte of
+// the interrupt, so retrying rewinds one byte to the instruction boundary.
+const (
+    farStubBase       = 0xfc00
+    farStubBytes      = 8  // Seven instruction bytes plus padding.
+    maxFarImports     = 64 // Keep the original half-kilobyte stub reservation.
+    farStubEnd        = farStubBase + maxFarImports * farStubBytes
+    farInterruptDelta = 1
+    interruptOpcode   = 0xcd // INT imm8 enters the host dispatcher.
+    farVector         = 0xfd // Private vector for the segmented OS/2 entry points.
+    xorRegister       = 0x31 // XOR r/m16, r16 in a 16-bit code segment.
+    bothDX            = 0xd2 // ModR/M byte selecting DX for both operands.
+    farReturnOpcode   = 0xca // RETF imm16 releases the guest's Pascal argument block.
+    firstFarInterrupt = farStubBase + farInterruptDelta
+    farReturnBytes    = 2 * wordBytes // IP and CS on the guest stack.
+)
+
+// farInterruptIndex checks the offset of the INT FDh instruction inside
+// a 16-bit tiled stub. Only exact interrupt boundaries select a binding.
+func farInterruptIndex(offset int) (int, bool) {
+    delta := offset - firstFarInterrupt
+
+    return delta / farStubBytes, offset >= firstFarInterrupt &&
+        offset < farStubEnd && delta % farStubBytes == 0
+}
+
 // consoleDevice creates one private 80 by 25 text display on demand.
 func (m *Machine) consoleDevice() *terminal {
     if m.console == nil {
@@ -123,6 +157,22 @@ type farArgs []byte
 // word reads one unsigned 16-bit value at a byte offset.
 func (a farArgs) word(offset int) int {
     return int(le.Uint16(a[offset:]))
+}
+
+// popWord consumes the next USHORT or handle from a Pascal call.
+func (a *farArgs) popWord() int {
+    value := int(le.Uint16(*a))
+    *a = (*a)[wordBytes:]
+
+    return value
+}
+
+// popPointer consumes one offset and selector without changing the guest SP.
+func (m *Machine) popPointer(a *farArgs) int {
+    addr := m.farPointer(*a, 0)
+    *a = (*a)[dwordBytes:]
+
+    return addr
 }
 
 // farPointer resolves a selector and offset, preserving a null far pointer.
