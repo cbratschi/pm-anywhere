@@ -194,9 +194,27 @@ async function bitmapViewer(page, frame) {
     assert.ok((await frame.evaluate(bitmap)) === original);
 
     await choose(frame, 'File', /^Open/);
-    await frame.locator('#files').selectOption('C:\\JULIA.BMP');
-    await frame.locator('#picker button[value=open]').click();
+
+    const filter = frame.locator('#filePane select.pmField').filter({
+        has: frame.locator('option').filter({ hasText: /^\*\.BMP$/ }),
+    });
+
+    await filter.click();
+    assert.equal(await filter.getAttribute('aria-expanded'), 'true');
+    await filter.press('ArrowDown');
+    await clickLabel(frame, 'Cancel');
+    assert.equal(await filter.getAttribute('aria-expanded'), 'false');
+    assert.equal(await filter.inputValue(), '*.BMP');
+
+    const files = frame.locator('#filePane select.pmField').filter({
+        has: frame.locator('option').filter({ hasText: /^JULIA\.BMP$/ }),
+    });
+
+    await files.selectOption({ label: 'JULIA.BMP' });
+    await frame.waitForFunction(() => !guest.busy && guest.modal);
+    await clickLabel(frame, 'Open');
     await frame.waitForFunction(() => guest.title.includes('JULIA.BMP'));
+    await page.locator('.ownerView').waitFor({ state: 'detached' });
 
     await checkFrameEdges(frame);
     await checkConstrainedFrame(frame);
@@ -902,15 +920,23 @@ async function editor(page, frame) {
 
     await choose(frame, 'File', /^Save as/);
 
-    const name = frame.locator('#newName');
+    const name = frame.locator('#filePane input.pmField');
 
     for (const invalid of ['D:TEST.TXT', 'sub/TEST.TXT', 'sub\\TEST.TXT']) {
         await name.fill(invalid);
-        assert.equal(await name.evaluate((input) => input.checkValidity()), false);
+        await name.press('Tab');
+        await clickLabel(frame, 'Save');
+        await frame.waitForFunction(
+            () =>
+                !guest.busy &&
+                guest.modal &&
+                guest.canvas.runs.some((r) => r[3] === 'Enter a file name.'),
+        );
     }
 
     await name.fill('SECOND.TXT');
-    await frame.locator('#saveName button[value=save]').click();
+    await name.press('Tab');
+    await clickLabel(frame, 'Save');
     await frame.waitForFunction(() => guest.title.includes('SECOND.TXT'));
 
     //the second launch exercises the guest's cleanup of its first calculator
@@ -1190,10 +1216,26 @@ async function selectStyle(frame, style) {
         document.addEventListener('click', checkVisible, { once: true });
     }
 
+    const iconBox = await system.boundingBox();
+
+    await system.hover();
+
+    const hover = await system.evaluate((button) => getComputedStyle(button).boxShadow);
+
+    assert.notEqual(hover, 'none', 'Missing system button hover bevel');
     await frame.evaluate(watchMenu);
     await system.click();
     assert.equal(await frame.evaluate(() => window.menuWasImmediate), true, 'Delayed system menu');
-    await frame.locator('.popup button').filter({ hasText: caption }).click();
+    assert.deepEqual(await system.boundingBox(), iconBox, 'The menu moved its button');
+
+    const item = frame.locator('.popup button').filter({ hasText: caption });
+
+    await item.hover();
+    assert.equal(
+        await item.evaluate((button) => getComputedStyle(button).color),
+        'rgb(255, 255, 255)',
+    );
+    await item.click();
     await frame.locator('#frame.' + style).waitFor();
 
     const states = await frame.evaluate(() =>
@@ -1215,12 +1257,23 @@ async function selectStyle(frame, style) {
  * @param {import('playwright').Frame} frame Active dialog.
  */
 async function checkDialogStyles(frame) {
+    /** Waits for the desktop's fit message to resize the outer iframe. */
+    function clientFits() {
+        const area = document.querySelector('#client');
+
+        return area.clientWidth === guest.canvas.width && area.clientHeight === guest.canvas.height;
+    }
+
     const host = await frame.frameElement();
+
+    await frame.waitForFunction(clientFits);
+
     const bounds = await host.boundingBox();
     const title = await frame.evaluate(() => guest.title);
 
     for (const style of ['warp3', 'ecs', 'candybarz', 'native', 'warp4']) {
         await selectStyle(frame, style);
+        await frame.waitForFunction(clientFits);
         assert.equal(await frame.evaluate(() => guest.title), title);
     }
 
@@ -1596,6 +1649,13 @@ async function checkPMViewHelp(frame) {
     await frame.waitForFunction(() => !guest.busy && guest.canvas.runs[0][3] === 'General keys');
 
     const first = await frame.evaluate(() => guest.canvas.runs[1][3]);
+    const [bar] = await frame.evaluate(() => guest.canvas.scrollControls ?? []);
+
+    assert.ok(bar, 'Missing Help scrollbar');
+    assert.ok(
+        bar.x + bar.width <= (await pane.boundingBox()).width,
+        'Help scrollbar outside client',
+    );
 
     await pane.hover();
     await page.mouse.wheel(0, 120);
@@ -2060,7 +2120,23 @@ async function checkPMViewSelection(frame, original) {
     assert.equal(await frame.locator('.pmTool .toolName').textContent(), 'Selection Info');
     assert.ok((await frame.evaluate(bitmap)) === selected);
 
-    await frame.locator('.pmTool button').click();
+    const panel = frame.locator('.pmTool');
+    const system = panel.locator('.toolSystem');
+    const originalTool = await panel.boundingBox();
+    const keyboard = frame.page().keyboard;
+
+    await system.click();
+    await frame.locator('.popup button').filter({ hasText: 'Move' }).click();
+    await keyboard.press('ArrowDown');
+
+    const movedTool = await panel.boundingBox();
+
+    assert.ok(movedTool.y > originalTool.y, 'Move did not reach the tool');
+    await keyboard.press('Escape');
+    assert.deepEqual(await panel.boundingBox(), originalTool);
+    assert.deepEqual(await pane.boundingBox(), bounds);
+    await system.click();
+    await frame.locator('.popup button').filter({ hasText: 'Close' }).click();
     await frame.waitForFunction(() => !guest.tool && !guest.busy);
     await checkImagePointers(frame);
     await choose(frame, 'Edit', /^Crop/);
@@ -2222,6 +2298,41 @@ function interruptResize(host, reason) {
 }
 
 /**
+ * Watches the client size across a held grip, including pauses between moves.
+ * @returns {() => string} Stops tracking and reports the first unexpected size change, if any.
+ */
+function watchPMViewResize() {
+    const host = frameElement;
+    const border = host.parentElement;
+
+    let accepted = currentSize;
+    let failure = '';
+
+    /** Capture the previous step before the grip clears its stationary flag. */
+    function sample() {
+        if (!host.resizing || currentSize === accepted) {
+            return;
+        }
+
+        if (!host.resizeSettled && !failure) {
+            failure = 'Client changed from ' + accepted + ' to ' + currentSize + ' during motion';
+        }
+
+        accepted = currentSize;
+    }
+
+    border.addEventListener('pointermove', sample, true);
+
+    /** Include the final move, which has no subsequent pointer motion. */
+    return function finish() {
+        border.removeEventListener('pointermove', sample, true);
+        sample();
+
+        return host.resizing ? failure : 'The grip lost capture before release';
+    };
+}
+
+/**
  * Drags the desktop resize grip while the image stays at its natural size.
  * A moved image window can retain its existing pixels across every step.
  * @param {import('playwright').Frame} frame Independent PMView session.
@@ -2242,7 +2353,9 @@ async function checkPMViewResize(frame) {
         const bounds = await host.boundingBox();
         const x = bounds.x + bounds.width - right;
         const y = bounds.y + bounds.height - bottom;
-        const initialSize = await frame.evaluate(() => currentSize);
+
+        // The restored owner can still be measuring its client after File Open.
+        await frame.waitForFunction(hasGuestSize, [bounds.width, bounds.height]);
 
         if (interruption) {
             await host.evaluate(rememberResizePointer);
@@ -2250,15 +2363,28 @@ async function checkPMViewResize(frame) {
 
         await mouse.move(x, y);
         await mouse.down();
+
+        const tracking = await frame.evaluateHandle(watchPMViewResize);
+
+        if (!interruption) {
+            // A stationary grip can repaint. Resume from that size on the same press.
+            const halfX = Math.round(dx / 2);
+            const halfY = Math.round(dy / 2);
+
+            await mouse.move(x + halfX, y + halfY);
+            await frame.waitForFunction(hasGuestSize, [
+                bounds.width + halfX,
+                bounds.height + halfY,
+            ]);
+        }
+
         await mouse.move(x + dx, y + dy, { steps: dragSteps });
 
-        //a slow host may have already delivered the stationary grip repaint
-        const held = await frame.evaluate(
-            (size) => frameElement.resizing && (frameElement.resizeSettled || currentSize === size),
-            initialSize,
-        );
+        const failure = await tracking.evaluate((finish) => finish());
 
-        assert.ok(held, 'The client resized during continuous motion');
+        await tracking.dispose();
+
+        assert.equal(failure, '', interruption || 'Pause and resume');
 
         if (interruption) {
             await host.evaluate(interruptResize, interruption);
@@ -2316,7 +2442,36 @@ async function checkPMViewWindow(page, frame) {
 
     await selectStyle(second, 'warp4');
     await frame.locator('#frame.warp4').waitFor({ state: 'attached' });
-    await clickLabel(second, 'OK');
+    await second.locator('body').focus();
+
+    // The About dialog groups the two order buttons separately from OK.
+    const buttons = ['OK', 'Order now', 'How to order'];
+    const focus = new Set();
+    const dotted = 5; // PM mark flag after the rectangle and foreground color.
+    const sides = 4; // One mark on each side of the focus rectangle.
+
+    for (const caption of buttons) {
+        await page.keyboard.press('Tab');
+
+        const view = await second.evaluate(
+            (index) => ({
+                handle: guest.canvas.focus,
+                edges: guest.canvas.marks.filter((mark) => mark[index]).length,
+            }),
+            dotted,
+        );
+
+        assert.equal(view.edges, sides, caption);
+        assert.ok(view.handle && !focus.has(view.handle), caption);
+        focus.add(view.handle);
+    }
+
+    await page.keyboard.press('Tab');
+    assert.equal(await second.evaluate(() => guest.canvas.focus), [...focus][0]);
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await second.evaluate(() => guest.canvas.focus), [...focus].at(-1));
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
     await second.waitForFunction(() => guest.modal && guest.title === 'Tip of the Day');
     await clickLabel(second, 'Close');
     await second.waitForFunction(() => !guest.modal && !guest.busy);
@@ -2412,6 +2567,14 @@ async function checkPMViewSubmenus(frame) {
 
     for (const [heading, branch, caption, key, sibling] of cases) {
         await headings.getByRole('menuitem', { name: heading, exact: true }).click();
+
+        if (heading === 'Edit') {
+            assert.equal(
+                await parent.locator(':scope > :last-child').getAttribute('aria-label'),
+                'Crop',
+            );
+        }
+
         await parent.getByRole('menuitem', { name: branch, exact: true }).hover();
 
         const row = child.locator('button[aria-label="' + caption + '"]');
@@ -2442,6 +2605,12 @@ async function pmview(page, frame) {
     assert.deepEqual([view.width, view.height], [640, 409]);
     assert.deepEqual(view.destination, [8, 0, 624, 409]);
     assert.deepEqual(view.displayed, view.destination);
+
+    const bar = frame.locator('#menus');
+    const help = bar.getByRole('menuitem', { name: 'Help', exact: true });
+    const right = await bar.evaluate((item) => item.getBoundingClientRect().right);
+
+    assert.equal(await help.evaluate((item) => item.getBoundingClientRect().right), right);
 
     await checkPMViewScreen(page, frame, original);
     await interruptSelection(frame, original);
@@ -2840,12 +3009,160 @@ async function playground(page, frame) {
     await frame.locator('#filePane').click({ position: { x: 130, y: 105 } });
     assert.ok((await frame.evaluate(clientText)).includes('Hallo Welt!'));
 
+    await examples.selectOption('CONTROLS');
+    await frame.waitForFunction(() => guest?.title === 'PM Controls 1.0' && !guest.busy);
+    await checkPascalMenus(frame);
+    await checkPascalControls(frame);
+
     await examples.selectOption('CONSOLE');
     await frame.locator('#console').getByText('Hello World!').waitFor();
 
     if (online) {
         await checkCompilerCache(page);
     }
+}
+
+/**
+ * Checks the guest-built action bar, its disabled command, both halves of
+ * a conditional cascade and dismissal of a regular submenu by keyboard.
+ * @param {import('playwright').Frame} frame Live PM Controls preview.
+ */
+async function checkPascalMenus(frame) {
+    const page = frame.page();
+    const bar = frame.locator('#menus');
+    const heading = bar.getByRole('menuitem', { name: 'Menu tests' });
+    const toggle = frame.locator('.popup button[aria-label="Check mark"]');
+    const action = frame.locator('.popup button.conditional');
+
+    await heading.click();
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+    assert.ok(await frame.locator('.popup button[aria-label="Disabled item"]').isDisabled());
+    assert.equal(await frame.locator('.popup hr').count(), 1);
+
+    await toggle.click();
+    assert.ok((await frame.evaluate(clientText)).includes('Menu check mark: off'));
+    await heading.click();
+    assert.equal(await toggle.getAttribute('aria-checked'), null);
+    await toggle.click();
+    assert.ok((await frame.evaluate(clientText)).includes('Menu check mark: on'));
+
+    await heading.click();
+    await action.click();
+    assert.ok((await frame.evaluate(clientText)).includes('Menu: first command (default)'));
+
+    await heading.click();
+
+    const arrow = await action.locator('canvas.cascadeArrow').boundingBox();
+
+    await page.mouse.click(arrow.x + arrow.width / 2, arrow.y + arrow.height / 2);
+    assert.equal(await frame.locator('.popup .defaultItem').textContent(), 'First command');
+    await frame.locator('.popup button[aria-label="Second command"]').click();
+    assert.ok((await frame.evaluate(clientText)).includes('Menu: second command'));
+
+    await heading.click();
+    await page.keyboard.press('s');
+    await frame.locator('.popup button[aria-label="Font..."]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await frame.locator('.popup').waitFor({ state: 'hidden' });
+    assert.ok((await frame.evaluate(clientText)).includes('Menu: second command'));
+
+    await bar.getByRole('menuitem', { name: 'Help' }).click();
+    await frame.locator('.popup button[aria-label="How to test menus"]').click();
+    await frame.waitForFunction(() => guest.modal && !guest.busy);
+    await page.keyboard.press('Escape');
+    await frame.waitForFunction(() => !guest.modal && guest.title === 'PM Controls 1.0');
+    await frame.locator('.popup').waitFor({ state: 'hidden' });
+    await clickLabel(frame, 'Push button');
+    assert.ok((await frame.evaluate(clientText)).includes('Push button: default action'));
+}
+
+/**
+ * Drives the same PM controls and notifications as the native Pascal sample.
+ * @param {import('playwright').Frame} frame Live, newly compiled preview.
+ */
+async function checkPascalControls(frame) {
+    const panel = frame.locator('#filePane');
+    const entry = panel.locator('input.pmField').first();
+    const initial = await entry.boundingBox();
+
+    await entry.fill('Grüsse aus Basel');
+    assert.deepEqual(await entry.boundingBox(), initial);
+    await entry.press('Tab');
+    assert.ok((await frame.evaluate(clientText)).includes('Entry field: Grüsse aus Basel'));
+    assert.equal(await panel.locator('select:focus').inputValue(), 'Mercury');
+    await frame.page().keyboard.press('Shift+Tab');
+    assert.equal(await panel.locator('input:focus').inputValue(), 'Grüsse aus Basel');
+    assert.deepEqual(await entry.boundingBox(), initial);
+    await frame.page().keyboard.press('Shift+Tab');
+    assert.equal(await panel.locator('select:focus').inputValue(), 'Classic, right tabs');
+    await frame.page().keyboard.press('Shift+Tab');
+    assert.equal(await panel.evaluate((pane) => pane === document.activeElement), true);
+    await frame.page().keyboard.press('Space');
+    assert.ok((await frame.evaluate(clientText)).includes('Push button: default action'));
+
+    const memo = panel.locator('textarea.pmField');
+
+    await memo.fill('Alpha\nBeta\nGamma');
+    await memo.press('Control+Enter');
+    assert.ok((await frame.evaluate(clientText)).includes('Multiline entry: 3 lines'));
+
+    await clickLabel(frame, 'Document');
+    assert.ok((await frame.evaluate(clientText)).includes('Container selection: Document'));
+
+    const styles = panel.locator('select.pmField').first();
+
+    await styles.press('F4');
+    await styles.press('ArrowDown');
+    await styles.press('Enter');
+    assert.ok((await frame.evaluate(clientText)).includes('Notebook style: Classic, left tabs'));
+
+    await clickLabel(frame, 'Two');
+    assert.ok((await frame.evaluate(clientText)).includes('Notebook page: 2'));
+
+    for (const name of ['Open...', 'Save as...', 'Font...', 'Message...']) {
+        await clickLabel(frame, name);
+        await frame.waitForFunction(() => guest.modal && !guest.busy);
+
+        if (name === 'Font...') {
+            await checkFontSample(frame);
+        } else {
+            await frame.page().keyboard.press('Escape');
+        }
+
+        await frame.waitForFunction(() => !guest.modal && guest.title === 'PM Controls 1.0');
+
+        if (name === 'Font...') {
+            assert.ok((await frame.evaluate(clientText)).includes('Font: Go Mono'));
+        }
+    }
+}
+
+/**
+ * Checks the family, genuine bold italic cut and rasterized height of the
+ * on-screen sample before returning the chosen family to FONTDLG.
+ * @param {import('playwright').Frame} frame Active standard font dialog.
+ */
+async function checkFontSample(frame) {
+    const combos = frame.locator('#filePane select.pmField');
+    const name = combos.first();
+    const style = combos.nth(1);
+    const size = combos.last();
+
+    /** Reads the logical height from the final glyph strip in the sample row. */
+    function sampleHeight() {
+        return guest.canvas.runs.find((row) => row[3] === 'AaBbCc 123').at(-1).h;
+    }
+
+    const before = await frame.evaluate(sampleHeight);
+
+    assert.equal(await name.inputValue(), 'Workplace Sans');
+    await name.selectOption('Go Mono');
+    await style.selectOption('Bold Italic');
+    await size.selectOption('18');
+    assert.equal(await style.inputValue(), 'Bold Italic');
+    assert.ok((await frame.evaluate(sampleHeight)) > before);
+    await clickLabel(frame, 'OK');
 }
 
 /**
