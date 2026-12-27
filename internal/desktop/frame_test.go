@@ -49,6 +49,10 @@ func TestMain(m *testing.M) {
             }
 
             if frameErr == nil {
+                frameErr = checkBrowserDocuments()
+            }
+
+            if frameErr == nil {
                 frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_CONTROLS"))
             }
 

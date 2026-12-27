@@ -295,6 +295,73 @@ func TestFileBrowserFrames(t *testing.T) {
     }
 }
 
+// TestFileBrowserSharedHome applies a setting in a second frame and uses
+// the new destination from the original frame without reopening the program.
+func TestFileBrowserSharedHome(t *testing.T) {
+    const (
+        newWindow = 100 // File Browser 1.01 New Window command.
+        home      = 104 // Home toolbar button.
+        apply     = 140 // Accept edits on the settings page.
+        root      = "C:\\"
+        notes     = "NOTES.TXT"
+    )
+
+    m := loadTest(t, "fbrowser.zip", "FBROWSER.EXE", root)
+    _, err := m.Drive.Put(notes, []byte("test"))
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    if err := m.Run(); err != nil {
+        t.Fatal(err)
+    }
+
+    first := m.FrameHandle()
+    row := browserLine(t, m, notes)
+
+    if err := m.ContextAt(row.X + row.Width() / 2, row.Y + row.Font.Metrics().Height() / 2); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := m.Command(newWindow); err != nil {
+        t.Fatal(err)
+    }
+
+    if m.FrameHandle() == first {
+        t.Fatal("New Window did not activate a second frame")
+    }
+
+    if err := m.EnterAddress("about:settings(general)"); err != nil {
+        t.Fatal(err)
+    }
+
+    for _, field := range m.Browser().Fields {
+        if field.Text == "about:help" {
+            if err := m.SetField(field.Handle, root + notes, litNone); err != nil {
+                t.Fatal(err)
+            }
+
+            break
+        }
+    }
+
+    if err := m.Command(apply); err != nil {
+        t.Fatal(err)
+    }
+
+    if !m.ActivateFrame(first) || m.Browser().Address != root {
+        t.Fatal("setting Home changed the first address")
+    }
+
+    if err := m.Command(home); err != nil {
+        t.Fatal(err)
+    }
+
+    if got := m.Browser().Address; got != root + notes {
+        t.Fatal("first window did not pick up the new Home setting", got)
+    }
+}
+
 // TestFileBrowserHover verifies that text is replaced on a sibling window
 // and that the original plus-sign animation receives recurring WM_TIMERs.
 func TestFileBrowserHover(t *testing.T) {

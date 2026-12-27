@@ -53,7 +53,13 @@ func (w *window) checkIndependentSession() error {
     original := activeInterpreter()
     title := w.guest.Title()
     geometry := call("wm", "geometry", ".")
-    first := &nativeSession{window: w, interp: original}
+    first := &nativeSession{
+        documentWindow: documentWindow{
+            window: w,
+            interp: original,
+        },
+    }
+
     group := sessionGroup{
         sessions: []*nativeSession{first},
         nextID:   16,

@@ -1190,7 +1190,7 @@ func (w *window) checkImagePointers() error {
         move   = "fleur"
     )
 
-    session := nativeSession{window: w}
+    session := nativeSession{documentWindow: documentWindow{window: w}}
     drawing := w.guest.DisplayDrawing()
     focus := call("focus")
     horizontal, vertical := "sb_h_double_arrow", "sb_v_double_arrow"
