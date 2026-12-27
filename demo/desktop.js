@@ -142,6 +142,7 @@ function toggleMenu(button, panel) {
  */
 function updateOwners(task, depth) {
     const { frame, node, owners } = task;
+    const restoring = owners.at(-1)?.depth > depth;
 
     while (owners.length && owners.at(-1).depth > depth) {
         const state = owners.pop();
@@ -156,6 +157,10 @@ function updateOwners(task, depth) {
         if (!state.full) {
             placeWindow(node);
         }
+    }
+
+    if (restoring) {
+        sendTo(task, 'measureClient');
     }
 
     if (depth <= (owners.at(-1)?.depth || 0)) {
@@ -493,13 +498,19 @@ function resizeGrip(task, edge) {
      * @param {PointerEvent} event Primary press on this border.
      */
     function begin(event) {
-        if (event.button !== 0 || !event.isPrimary || drag) {
+        const primaryButton = 0; // Pointer Events uses the main mouse button for resize drags.
+
+        if (event.button !== primaryButton || !event.isPrimary || drag || task.frame.resizing) {
             return;
         }
 
         event.preventDefault();
         setActive(task);
         grip.setPointerCapture(event.pointerId);
+
+        task.frame.resizing = true;
+
+        window.addEventListener('blur', finish);
 
         drag = {
             id: event.pointerId,
@@ -510,7 +521,8 @@ function resizeGrip(task, edge) {
     }
 
     /**
-     * Leaves the guest resize notification to its existing ResizeObserver.
+     * Moves the frame immediately. The guest can keep its last painted client
+     * until release without sending a synchronous WM_SIZE for every move.
      * @param {PointerEvent} event Current or final position in CSS pixels.
      */
     function resize(event) {
@@ -545,10 +557,10 @@ function resizeGrip(task, edge) {
 
     /**
      * Restores the original CSS size for unchanged axes, including canceled drags.
-     * @param {PointerEvent} event Release, cancellation or loss of pointer capture.
+     * @param {PointerEvent|FocusEvent} event Release, cancellation, capture loss or window blur.
      */
     function finish(event) {
-        if (drag?.id !== event.pointerId) {
+        if (!drag || (event.type !== 'blur' && drag.id !== event.pointerId)) {
             return;
         }
 
@@ -560,7 +572,20 @@ function resizeGrip(task, edge) {
             node.style.height = drag.normal.height;
         }
 
+        const { id } = drag;
+
         drag = null;
+        task.frame.resizing = false;
+
+        window.removeEventListener('blur', finish);
+
+        if (grip.hasPointerCapture(id)) {
+            grip.releasePointerCapture(id);
+        }
+
+        if (node.isConnected) {
+            sendTo(task, 'measureClient');
+        }
     }
 
     grip.onpointerdown = begin;
@@ -642,6 +667,7 @@ function launch(key, { file, libraries, owner, handle, kit, start, family, progr
         //only guest-created windows share style, never two independent launches
         family: owner?.family || family || { style: stylePicker.value },
         kit,
+        installation: key === 'pmview' && kit ? downloads.prepareTrial(kit) : null,
         start,
         owners: [],
         ready: false,
@@ -818,6 +844,40 @@ function presentTask(task) {
 }
 
 /**
+ * Starts a session after its runtime and any installer worker are ready.
+ * Older clients and browsers without workers receive the original installer.
+ * @param {object} task One desktop session.
+ * @param {boolean} acceptsTrialFiles Whether the session accepts unpacked files.
+ * @returns {Promise<void>} Resolves once started or if the frame already closed.
+ */
+async function startSession(task, acceptsTrialFiles) {
+    const files = acceptsTrialFiles && task.installation ? await task.installation : null;
+
+    if (sessions.get(task.frame.contentWindow) !== task) {
+        return;
+    }
+
+    sendTo(task, 'start', {
+        key: task.key,
+        file: task.file,
+        libraries: task.libraries,
+        font: fontFile,
+        kit: files ? null : task.kit,
+        trial: files,
+        start: task.start,
+    });
+
+    if (downloads?.optional(task.key)) {
+        task.kit = null;
+    }
+
+    task.installation = null;
+    task.start = null;
+    task.file = null;
+    task.libraries = null;
+}
+
+/**
  * Handles window management requests from known sessions.
  * @param {MessageEvent} event Frame message with a session-specific payload.
  */
@@ -850,22 +910,7 @@ function onSessionMessage(event) {
 
             preferences(task);
             sendTo(task, 'active', { selected: task === active });
-            sendTo(task, 'start', {
-                key: task.key,
-                file: task.file,
-                libraries: task.libraries,
-                font: fontFile,
-                kit: task.kit,
-                start: task.start,
-            });
-
-            if (downloads?.optional(task.key)) {
-                task.kit = null;
-            }
-
-            task.start = null;
-            task.file = null;
-            task.libraries = null;
+            startSession(task, data.acceptsTrialFiles);
 
             break;
 

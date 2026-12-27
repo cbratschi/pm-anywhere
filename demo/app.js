@@ -624,7 +624,34 @@ function updatePreview(result) {
 // A message yields to rendering and input without accumulating the nested
 // timer delay on each CPU slice. Ignore outstanding work from a closed session.
 const jobs = new MessageChannel();
+const background = new MessageChannel();
 
+let queuedSession;
+
+/** Queues one idle CPU turn per guest, even if input arrives before it runs. */
+function scheduleWorker() {
+    if (queuedSession !== session) {
+        queuedSession = session;
+
+        background.port2.postMessage(session);
+    }
+}
+
+/**
+ * Keeps the latest frame interactive until its runnable workers finish.
+ * @param {MessageEvent} event Session ID associated with the pending CPU turn.
+ */
+function runBackground({ data }) {
+    if (data === queuedSession) {
+        queuedSession = undefined;
+
+        if (guest?.background) {
+            wakeWorker(data);
+        }
+    }
+}
+
+background.port1.onmessage = runBackground;
 jobs.port1.onmessage = (event) => {
     if (event.data === session && running && guest?.busy) {
         send('resume');
@@ -695,7 +722,18 @@ function send(...args) {
         scheduleSize();
     }
 
+    if (result.paused) {
+        //a synchronous callback still owns the guest frame
+        guest.busy = true;
+
+        return;
+    }
+
     if (result.unchanged) {
+        if (result.background) {
+            scheduleWorker();
+        }
+
         if (result.imageCursor !== undefined && guest?.canvas) {
             guest.canvas.imageCursor = result.imageCursor;
             guest.hidePointer = result.hidePointer;
@@ -736,15 +774,16 @@ function send(...args) {
     if (transition) {
         touchKeyboard.toggle(false);
 
-        currentSize = '';
+        const ownerSize = currentSize;
 
+        currentSize = '';
         drag = null;
 
         if (depth > previousDepth) {
             const editor = suspendEditor();
             const full = frame.classList.contains('full');
 
-            suspendedFrames.set(previousDepth, { editor, full });
+            suspendedFrames.set(previousDepth, { editor, full, ownerSize });
             suspendOwner(depth, editor);
 
             //a new dialog has its own title bar, even over a maximized owner
@@ -752,7 +791,11 @@ function send(...args) {
                 frame.classList.remove('full');
             }
         } else if (desktop && depth < previousDepth) {
-            frame.classList.toggle('full', !!suspendedFrames.get(depth)?.full);
+            const owner = suspendedFrames.get(depth);
+
+            currentSize = owner?.ownerSize || '';
+
+            frame.classList.toggle('full', !!owner?.full);
         }
 
         if (depth !== previousDepth) {
@@ -767,7 +810,9 @@ function send(...args) {
 
     clearTimeout(workerTimer);
 
-    if (running && guest.workerDelay > 0) {
+    if (running && guest.background) {
+        scheduleWorker();
+    } else if (running && guest.workerDelay > 0) {
         workerTimer = setTimeout(wakeWorker, guest.workerDelay, session);
     }
 
@@ -931,6 +976,12 @@ function applyClientSize() {
     const size = w + 'x' + h + '@' + devicePixelRatio;
 
     if (!running || !w || !h) {
+        return;
+    }
+
+    // The desktop acknowledges the final frame after a drag or modal restore.
+    // Sending the dialog's old size to its owner would trigger two full repaints.
+    if (desktop && (frameElement.resizing || frameElement.ownerViews.size > guest.modalDepth)) {
         return;
     }
 
@@ -1598,7 +1649,7 @@ async function boot() {
     }
 
     const go = new Go();
-    const instance = await WebAssembly.instantiate(runtime, go.importObject);
+    const instance = await instantiatePM(go, runtime);
 
     go.run(instance);
 
@@ -1676,7 +1727,7 @@ function bindSession(demos) {
         document.body.classList.add('desktop');
         window.addEventListener('message', onDesktopMessage);
         document.addEventListener('pointerdown', () => notifyDesktop('activate'), true);
-        notifyDesktop('ready', { deferred: true });
+        notifyDesktop('ready', { deferred: true, acceptsTrialFiles: true });
     } else if (sessionMode === '#preview' && parent !== window) {
         document.body.classList.add('preview');
 
@@ -1797,9 +1848,12 @@ async function startProgram(data) {
             }
 
             const [program, tips, help, spiral, julia] = await Promise.all([
-                asset('local/pmview', { headers: { 'X-PM-Guest': 'PMView' } }),
-                asset('local/pmview.tip', { headers: { 'X-PM-Guest': 'PMView' } }),
-                asset('local/pmview.hlp', { headers: { 'X-PM-Guest': 'PMView' } }),
+                data.trial?.program ??
+                    asset('local/pmview', { headers: { 'X-PM-Guest': 'PMView' } }),
+                data.trial?.tips ??
+                    asset('local/pmview.tip', { headers: { 'X-PM-Guest': 'PMView' } }),
+                data.trial?.help ??
+                    asset('local/pmview.hlp', { headers: { 'X-PM-Guest': 'PMView' } }),
                 asset('demos/bitmap-viewer/spiral.bmp'),
                 asset('demos/bitmap-viewer/julia.bmp'),
             ]);
@@ -1852,6 +1906,11 @@ function onDesktopMessage(event) {
                     notifyDesktop('error', { message: String(error) }),
                 );
             }
+
+            break;
+
+        case 'measureClient':
+            scheduleSize();
 
             break;
 

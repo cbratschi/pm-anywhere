@@ -513,17 +513,31 @@ function pmCompiler(url, shared = false) {
         { type: 'text/javascript' },
     );
 
-    return new OfflineCompiler(script);
+    return new OfflineWorker(script);
+}
+
+/**
+ * Starts a short-lived archive reader using the same code offline and on HTTP.
+ * @returns {Worker} Isolated worker that receives the shared Go module.
+ */
+function pmUnpacker() {
+    if (!offlineKit) {
+        return new Worker('unpack.js');
+    }
+
+    const script = new Blob([offlineKit.unpack], { type: 'text/javascript' });
+
+    return new OfflineWorker(script);
 }
 
 /**
  * Keeps the local script alive until the worker reads it. WebKit can still
  * be loading the blob when the Worker constructor returns.
  */
-class OfflineCompiler extends Worker {
+class OfflineWorker extends Worker {
     /**
-     * Starts a private compiler and releases the URL if creation fails.
-     * @param {Blob} script Compiler scripts and optional Wasm modules.
+     * Starts a private worker and releases the URL if creation fails.
+     * @param {Blob} script Packaged scripts and optional Wasm modules.
      */
     constructor(script) {
         const source = URL.createObjectURL(script);
