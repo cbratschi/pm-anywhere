@@ -11,8 +11,11 @@ type modalDialog struct {
     result     int
     frame      int         // Program-built WC_FRAME, if any.
     modeless   bool        // The main message loop owns this secondary frame.
+    font       *fontPicker // Supplies the selected face and preview decorations.
+    files      *filePicker // Active virtual file selector, including explicit host imports.
     system     func(event) // Message procedure for a runtime-supplied standard dialog.
     scrollable bool        // This system dialog accepts WM_VSCROLL directly.
+    handlesTab bool        // Its client uses WM_CHAR for navigation within the content.
 }
 
 // ScrollableDialog reports whether wheel input belongs to the active dialog.
@@ -253,11 +256,11 @@ func (m *Machine) locateItems(frame int, items []dialogItem) {
     }
 }
 
-// standardDialogFrame recognizes a secondary WinCreateStdWindow with a dialog
+// standardDialogFrame recognizes a WinCreateStdWindow with a dialog
 // border. It has a separate client, unlike a WinLoadDlg template or WC_FRAME
 // created directly with WinCreateWindow.
 func (p *Presentation) standardDialogFrame() bool {
-    return p.previous != nil && !p.manualFrame && !p.workerFrame &&
+    return !p.manualFrame && !p.workerFrame &&
         p.frameFlags & fcfDlgBorder != 0
 }
 
