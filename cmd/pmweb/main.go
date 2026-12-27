@@ -58,6 +58,8 @@ var assets = map[string]string{
     "vp-window.js":                    "text/javascript",
     "vp.svg":                          "image/svg+xml",
     "transport.js":                    "text/javascript",
+    "wasm.js":                         "text/javascript",
+    "unpack.js":                       "text/javascript",
     "downloads.js":                    "text/javascript",
     "icons/pmview.png":                "image/png",
     "icons/sysbench.png":              "image/png",

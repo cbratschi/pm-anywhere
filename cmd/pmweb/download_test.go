@@ -5,6 +5,7 @@ import (
     "errors"
     "net/http"
     "net/http/httptest"
+    "os"
     "strings"
     "testing"
 
@@ -60,6 +61,35 @@ func TestDownloadDiscovery(t *testing.T) {
         assets["icons/pmview.png"] != "image/png" ||
         assets["icons/sysbench.png"] != "image/png" {
         t.Fatal("missing download assets")
+    }
+}
+
+// TestBrowserScripts serves the actual CPU loader and installer worker through
+// the local host. These scripts must work even with all optional apps disabled.
+func TestBrowserScripts(t *testing.T) {
+    const (
+        host       = "127.0.0.1:8888"
+        scriptType = "text/javascript"
+    )
+
+    root, err := os.OpenRoot("../../web")
+    if err != nil {
+        t.Fatal(err)
+    }
+    defer root.Close()
+
+    server := handler(root, host, demoSet{}, nil)
+
+    for _, name := range []string{"wasm.js", "unpack.js"} {
+        request := httptest.NewRequest(http.MethodGet, "http://" + host + "/" + name, nil)
+        response := httptest.NewRecorder()
+
+        server.ServeHTTP(response, request)
+
+        if response.Code != http.StatusOK || response.Header().Get("Content-Type") != scriptType ||
+            response.Body.Len() == 0 {
+            t.Errorf("%s was not served as JavaScript (status %d)", name, response.Code)
+        }
     }
 }
 
