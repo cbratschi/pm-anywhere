@@ -282,3 +282,109 @@ func (m *Machine) queueAPI(api string, p params) int {
 
     return 0
 }
+
+// dosCreateQueue creates a named queue owned by the calling process.
+func (m *Machine) dosCreateQueue(p params) int {
+    return m.openQueue(true, p)
+}
+
+// dosOpenQueue returns a writer handle to an existing guest queue.
+func (m *Machine) dosOpenQueue(p params) int {
+    return m.openQueue(false, p)
+}
+
+// dosCloseQueue releases a handle and invalidates writers when the owner closes its
+// last handle.
+func (m *Machine) dosCloseQueue(p params) int {
+    q := m.queues[p[0]]
+
+    if q == nil || q.owner == nil {
+        return rcQueueInvalidHandle
+    }
+
+    delete(m.queues, p[0])
+
+    if q.owner == m {
+        for _, other := range m.queues {
+            if other == q {
+                return rcOK
+            }
+        }
+
+        q.owner = nil
+        q.entries = nil
+    }
+
+    return rcOK
+}
+
+// dosWriteQueue submits an element with the current guest PID.
+func (m *Machine) dosWriteQueue(p params) int {
+    q := m.queues[p[0]]
+
+    if q == nil || q.owner == nil {
+        return rcQueueInvalidHandle
+    }
+
+    return q.writeRequest(m.word(pib), p)
+}
+
+// dosQueryQueue writes the number of pending entries to guest memory.
+func (m *Machine) dosQueryQueue(p params) int {
+    q := m.queues[p[0]]
+
+    if q == nil || q.owner == nil {
+        return rcQueueInvalidHandle
+    }
+
+    m.words(p[1], len(q.entries))
+
+    return rcOK
+}
+
+// dosPurgeQueue discards all entries if the caller owns the queue.
+func (m *Machine) dosPurgeQueue(p params) int {
+    q := m.queues[p[0]]
+
+    if q == nil || q.owner == nil {
+        return rcQueueInvalidHandle
+    }
+
+    if q.owner != m {
+        return rcQueueNotOwned
+    }
+
+    q.entries = nil
+
+    return rcOK
+}
+
+// dosReadQueue removes one entry from an owned queue or requests notification.
+func (m *Machine) dosReadQueue(p params) int {
+    q := m.queues[p[0]]
+
+    if q == nil || q.owner == nil {
+        return rcQueueInvalidHandle
+    }
+
+    if q.owner != m {
+        return rcQueueNotOwned
+    }
+
+    return m.readRequest(q, false, p)
+}
+
+// dosPeekQueue inspects a queue entry without removing it.
+func (m *Machine) dosPeekQueue(p params) int {
+    q := m.queues[p[0]]
+
+    if q == nil || q.owner == nil {
+        return rcQueueInvalidHandle
+    }
+
+    if q.owner != m {
+        return rcQueueNotOwned
+    }
+
+    return m.readRequest(q, true, p)
+}
