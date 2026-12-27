@@ -144,6 +144,8 @@ When you drag the sun, you’re using code I wrote in the ’90s. I called my Pa
 
 To try the original text-mode IDE, choose **VP IDE**. Press **F2** to save, **F9** to build, **Ctrl+F9** to run and **Alt+X** to exit. VP2 can ask to save changes before it closes. The debugger session is a stub. Breakpoints and single stepping are unavailable. The [Pascal guide](docs/pascal.md) walks through the complete example.
 
+**Try two more Pascal examples in a native build from source.** In [PMTHREAD.PAS](examples/pascal/PMTHREAD.PAS), a PMApp window keeps taking input while four workers calculate in parallel. Click again while the bars are moving, then resize the window. The [command-line version](examples/pascal/THREADS.PAS) lets you compare one, two, four and eight processors with the same executable. [Build and run both examples](docs/performance.md#run-the-same-os2-program-on-multiple-cpus). The `-cpus` option was added after 1.0.
+
 ## Choose a package
 
 **PM Anywhere 1.0** is the first release. Download your package below or browse [GitHub Releases](https://github.com/cbratschi/pm-anywhere/releases). Verify the archive against [SHA256SUMS](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/SHA256SUMS) before extracting it.

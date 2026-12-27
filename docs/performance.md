@@ -72,3 +72,64 @@ A large frame gap with very few widths means the frame did not track the mouse. 
 The default is three fresh runs per application, or one with `--extended`. Use `--web-root` to measure another trusted offline build. The runner uses the packaged files there, so rebuild after changing Go or web code. To compare two versions, alternate the order and hold browser, zoom, DPI, inputs and power settings constant. A fresh context may still benefit from OS file caching and a warm browser process.
 
 `--out` requires a new file. JSON contains full-precision measurements, browser or Go versions and selected numeric guest results. It excludes screenshots, documents, application binaries and local paths. Run `node --test scripts/benchmark.test.cjs` to check validation and statistics without starting any program.
+
+## Run the same OS/2 program on multiple CPUs
+
+Start with a [native build from source](../README.md#build-from-source). The `-cpus` option was added after 1.0. One processor is the default. The browser still uses one guest processor.
+
+[THREADS.PAS](../examples/pascal/THREADS.PAS) asks OS/2 how many processors are available, starts eight workers with `BeginThread` and waits on event semaphores. Each worker runs 16 blocks of 24,000 iterations. The total stays at 3,072,000 iterations for every processor count. Only the worker limit changes.
+
+[PMTHREAD.PAS](../examples/pascal/PMTHREAD.PAS) uses [PMApp](../internal/vp/pmapp/README.md). Click the client area to start four workers. Click again during the run and resize the window. Look for **Click received while computing** and then **Checksum verified**. Each worker posts progress to the window. Only the PM thread draws. Click once more to repeat the test.
+
+Run these commands from the repository root. The original OS/2 Virtual Pascal compiler is included. Use fresh output names if the files already exist.
+
+### Windows
+
+```powershell
+.\release\vpc.exe -o release\THREADS.EXE examples\pascal\THREADS.PAS
+.\release\vpc.exe -o release\PMTHREAD.EXE examples\pascal\PMTHREAD.PAS
+
+foreach ($count in 1, 2, 4, 8) {
+    .\release\pm.exe -headless -cpus $count release\THREADS.EXE
+}
+
+.\release\PMAnywhere.exe -cpus 4 release\PMTHREAD.EXE
+```
+
+### Linux and macOS
+
+```sh
+CGO_ENABLED=1 go build -o release/vpc ./cmd/vpc
+./release/vpc -o release/THREADS.EXE examples/pascal/THREADS.PAS
+./release/vpc -o release/PMTHREAD.EXE examples/pascal/PMTHREAD.PAS
+
+for count in 1 2 4 8
+do
+    ./release/pm -headless -cpus "$count" release/THREADS.EXE
+done
+
+./release/pm -cpus 4 release/PMTHREAD.EXE
+```
+
+The first line should show the processor count you requested. All eight job values must stay the same. The last line should read `Checksum: 438575873`.
+
+### Measure the difference
+
+```sh
+go test ./internal/vp -run '^TestVirtualPascalThreads$' -bench 'VirtualPascalThreads|NativeThreadCalculation' -benchtime=7x -count=1 -v
+```
+
+The test compiles both programs, checks the calculation against an independent Go implementation, sends input to the PMApp window during a run and verifies its final state. The Pascal benchmark measures a fresh guest from load to shutdown inside the Go process. It excludes compilation. The Go benchmark times only the arithmetic on a single host thread.
+
+On a Ryzen 9 3900X running Windows x64 with Go 1.27.5 and Unicorn 2.1.4, I measured the same `THREADS.EXE` at each setting. The table reports medians from seven fresh launches per setting. I alternated the order between rounds. Elapsed time includes launching and closing `pm.exe`. CPU time sums user and kernel time across the process using Windows `GetProcessTimes`.
+
+| Guest processors | Elapsed | Host CPU time | Speedup |
+| ---: | ---: | ---: | ---: |
+| 1 | 337.4 ms | 312.5 ms | 1.00× |
+| 2 | 220.3 ms | 359.4 ms | 1.53× |
+| 4 | 140.4 ms | 359.4 ms | 2.40× |
+| 8 | 120.0 ms | 406.3 ms | 2.81× |
+
+At eight processors, the median ratio of CPU time to elapsed time was 3.37. The workers share the process and take turns at OS/2 API calls. Repeating the test inside the Go benchmark took 309, 180, 105 and 86 ms per guest respectively. Each run verified all eight results, with zero retries. The native Go loop took 2.26 ms. The guest still pays for x86 emulation, OS/2 process setup and synchronization.
+
+For an application to benefit, at least two workers must have enough independent x86 work between imports. With PMView Pro 3.23, startup, the request to open a file and one resize produced no parallel groups. The Open measurement ends at the request to the host, before any thumbnail decoding. I keep one processor as the default. See [how the scheduler validates shared memory and when it runs serially](runtime.md#multiple-processors-in-one-os2-process).
