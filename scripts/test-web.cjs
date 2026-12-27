@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const { File } = require('node:buffer');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { folderEntries, sideButton } = require('../web/file-browser.js');
+const { instantiatePM } = require('../web/wasm.js');
 const path = require('node:path');
 const root = path.join(__dirname, '..');
 /**
@@ -412,7 +413,7 @@ async function test() {
     checkBlockBudget(pmCPU);
 
     const go = new Go();
-    const { instance } = await WebAssembly.instantiate(read('web/vendor/pm.wasm'), go.importObject);
+    const instance = await instantiatePM(go, read('web/vendor/pm.wasm'));
 
     go.run(instance);
     assert.equal(run('font').source, 'Workplace Sans');

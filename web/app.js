@@ -1609,7 +1609,7 @@ async function boot() {
     }
 
     const go = new Go();
-    const instance = await WebAssembly.instantiate(runtime, go.importObject);
+    const instance = await instantiatePM(go, runtime);
 
     go.run(instance);
 

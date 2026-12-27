@@ -6,7 +6,7 @@ const workerKitBytes = 8 * 1024 * 1024;
 // Both engines live in the worker. VPC receives an isolated C: for each job.
 // No source, diagnostic or executable is sent to a server.
 if (!self.pmBinaries) {
-    importScripts('../vendor/wasm_exec.js', '../vendor/cpu.js');
+    importScripts('../vendor/wasm_exec.js', '../vendor/cpu.js', '../wasm.js');
 }
 
 /**
@@ -47,7 +47,7 @@ async function boot(data) {
         pmCPU._uc_emu_start(handle, BigInt(start), BigInt(end), BigInt(timeout), count);
 
     const go = new Go();
-    const instance = await WebAssembly.instantiate(runtime, go.importObject);
+    const instance = await instantiatePM(go, runtime);
 
     go.run(instance);
 }

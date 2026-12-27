@@ -27,7 +27,7 @@ TARGETS = ('linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64')
 STATIC = (
     'app.js', 'chrome.js', 'client.js', 'desktop.css', 'desktop.js', 'file-browser.js',
     'index.html', 'keyboard.css', 'keyboard.js', 'logo.svg', 'transport.js', 'menus.js', 'session.html', 'style.css',
-    'touch.js', 'vio.js', 'downloads.js', 'icons/pmview.png', 'icons/sysbench.png',
+    'touch.js', 'vio.js', 'wasm.js', 'downloads.js', 'icons/pmview.png', 'icons/sysbench.png',
     'vp-launcher.js', 'vp-window.js', 'vp.svg', 'playground/index.html',
     'playground/editor.js', 'playground/editor.css', 'playground/compiler.js',
     'pascal/vp21b279.zip', 'pascal/PMAPP-LICENSE.txt', 'pascal/VP-LICENCE.txt',

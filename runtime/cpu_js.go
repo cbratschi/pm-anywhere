@@ -63,69 +63,96 @@ func toJS(data []byte) js.Value {
     return b
 }
 
-// memRead fills the caller's buffer in bounded chunks and returns the first
-// Unicorn error. The shared view is valid only until the next CPU operation.
+// readGuestMemory reads one bounded chunk into Go memory. The host uses the
+// pointer only during this call and returns the first Unicorn status code.
+//
+//go:noescape
+//go:wasmimport pmcpu readMemory
+func readGuestMemory(handle uint32, addr uint64, out unsafe.Pointer, size uint32) int32
+
+// writeGuestMemory copies a chunk to the CPU without retaining a Go pointer.
+// The target is a guest virtual address checked by Unicorn.
+//
+//go:noescape
+//go:wasmimport pmcpu writeMemory
+func writeGuestMemory(handle uint32, addr uint64, data unsafe.Pointer, size uint32) int32
+
+// readGuestRegister returns a scalar register. The bridge clears the unused
+// high word of segment registers before reading the value.
+//
+//go:wasmimport pmcpu readRegister
+func readGuestRegister(handle uint32, id int32) uint32
+
+// writeGuestRegister sets a scalar register and returns the Unicorn status.
+//
+//go:wasmimport pmcpu writeRegister
+func writeGuestRegister(handle uint32, id int32, value uint32) int32
+
+// runGuest executes a bounded slice on the selected x86 engine. Keep the
+// instruction addresses and timeout as i64 values across the Wasm boundary.
+//
+//go:wasmimport pmcpu run
+func runGuest(handle uint32, start, end, timeout uint64, count uint32) int32
+
+// memRead reads mapped guest bytes in chunks that fit the CPU scratch buffer.
+// It stops at the first Unicorn error and never copies a failed read.
 func memRead(handle uintptr, addr uint64, out *byte, n uintptr) int32 {
     buffer := unsafe.Slice(out, n)
-    module := js.Global().Get("pmCPU")
 
     for len(buffer) > 0 {
         size := min(len(buffer), transferSize)
-        result := module.Call("pmRead", handle, addr, size).Int()
+        status := readGuestMemory(uint32(handle), addr, unsafe.Pointer(&buffer[0]), uint32(size))
 
-        if result != 0 {
-            return int32(result)
+        if status != ucSuccess {
+            return status
         }
-
-        js.CopyBytesToGo(buffer[:size], module.Call("pmTransfer"))
 
         buffer = buffer[size:]
         addr += uint64(size)
     }
 
-    return 0
+    return ucSuccess
 }
 
-// memWrite copies a Go buffer into mapped guest memory through the reusable
-// CPU transfer buffer. It stops on the first Unicorn error.
+// memWrite writes mapped guest bytes through the CPU scratch buffer.
+// It stops at the first Unicorn error.
 func memWrite(handle uintptr, addr uint64, data *byte, n uintptr) int32 {
     buffer := unsafe.Slice(data, n)
-    module := js.Global().Get("pmCPU")
 
     for len(buffer) > 0 {
         size := min(len(buffer), transferSize)
+        status := writeGuestMemory(uint32(handle), addr, unsafe.Pointer(&buffer[0]), uint32(size))
 
-        js.CopyBytesToJS(module.Call("pmTransfer"), buffer[:size])
-
-        result := module.Call("pmWrite", handle, addr, size).Int()
-
-        if result != 0 {
-            return int32(result)
+        if status != ucSuccess {
+            return status
         }
 
         buffer = buffer[size:]
         addr += uint64(size)
     }
 
-    return 0
+    return ucSuccess
 }
 
-// regRead transfers one little-endian general or segment register.
+// regRead stores one scalar CPU register in the caller's little-endian word.
 func regRead(handle uintptr, id int32, out unsafe.Pointer) int32 {
-    *(*uint32)(out) = uint32(js.Global().Get("pmCPU").Call("pmReadRegister", handle, id).Int())
+    *(*uint32)(out) = readGuestRegister(uint32(handle), id)
 
-    return 0
+    return ucSuccess
 }
 
-// regWrite handles both scalar registers and the packed descriptor table.
+// regWrite writes a scalar or the packed Unicorn x86 memory management
+// register used by GDTR. The latter includes padding in the Unicorn ABI.
 func regWrite(handle uintptr, id int32, data unsafe.Pointer) int32 {
     if id != gdtr {
-        return int32(js.Global().Get("pmCPU").Call("pmWriteRegister", handle, id, *(*uint32)(data)).Int())
+        return writeGuestRegister(uint32(handle), id, *(*uint32)(data))
     }
 
-    engines[handle].Call("reg_write", id, toJS(unsafe.Slice((*byte)(data), 24)))
+    const descriptorRegisterBytes = 24 // Size of uc_x86_mmr in the Wasm engine.
 
-    return 0
+    engines[handle].Call("reg_write", id, toJS(unsafe.Slice((*byte)(data), descriptorRegisterBytes)))
+
+    return ucSuccess
 }
 
 // cpuSlice charges the maximum 16 instructions for each translated block.
@@ -142,7 +169,7 @@ func cpuSlice(instructions uintptr, _ bool) (uint64, uintptr) {
 // emuStart uses the low-level entry point so the INT3 yield returns an error
 // code without constructing a JavaScript exception for every OS/2 import.
 func emuStart(handle uintptr, start, end, timeout uint64, count uintptr) int32 {
-    return int32(js.Global().Call("pmEmulate", handle, start, end, timeout, count).Int())
+    return runGuest(uint32(handle), start, end, timeout, uint32(count))
 }
 
 // ctxAlloc reserves an x86 register snapshot for a nested PM callback.

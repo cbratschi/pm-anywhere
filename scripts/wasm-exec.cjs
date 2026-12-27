@@ -8,13 +8,41 @@
  * @module wasm-exec
  */
 const { execFileSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
+const { instantiatePM } = require('../web/wasm.js');
 
 const sdk = execFileSync('go', ['env', 'GOROOT'], { encoding: 'utf8' }).trim();
-const runner = path.join(sdk, 'lib', 'wasm', 'wasm_exec_node.js');
-const temp = tmpdir();
+const failed = 1; // Unhandled host error or premature event-loop exit.
 
-process.env = { TEMP: temp, TMPDIR: temp };
+globalThis.fs = require('node:fs');
+globalThis.crypto ??= require('node:crypto').webcrypto;
 
-require(runner);
+require(path.join(sdk, 'lib', 'wasm', 'wasm_exec.js'));
+
+/**
+ * Starts the test module with the same CPU imports as the desktop and compiler.
+ * @returns {Promise<void>} Resolves after the Go test binary exits.
+ */
+async function runTests() {
+    const go = new Go();
+    const temp = tmpdir();
+    const args = process.argv.slice(2);
+    const instance = await instantiatePM(go, readFileSync(args[0]));
+
+    go.argv = args;
+    go.env = { TEMP: temp, TMPDIR: temp };
+    go.exit = process.exit;
+
+    // A stalled Go promise must never report a passing test to the parent.
+    process.exitCode = failed;
+
+    await go.run(instance);
+}
+
+runTests().catch((error) => {
+    console.error(error);
+
+    process.exitCode = failed;
+});

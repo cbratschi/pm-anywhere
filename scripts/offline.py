@@ -57,7 +57,7 @@ def offline_files(inputs, output):
     """Create two entry points and a single data file from an explicit input map."""
     session = offline_page(inputs['session.html'])
     preview = session.replace('src="', 'src="../').replace('href="', 'href="../')
-    scripts = ('vendor/wasm_exec.js', 'vendor/cpu.js', 'playground/compiler.js')
+    scripts = ('vendor/wasm_exec.js', 'vendor/cpu.js', 'wasm.js', 'playground/compiler.js')
     worker = '\n;\n'.join(inputs[name].read_text(encoding='utf-8') for name in scripts)
     assets = {}
     result = {}
