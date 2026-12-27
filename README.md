@@ -66,7 +66,7 @@ In File Browser, expand `C:\` and open `NOTES.TXT`. Switch to Bitmap Viewer and 
 
 **Browse a folder from your computer.** Each launch starts with a private virtual `C:`. Try `.\examples\FileBrowser.cmd -mount "D=examples"` on Windows or `sh examples/run.sh files -mount "D=examples"` on macOS and Linux. File Browser opens a read-only copy of the package’s examples folder as `D:`. Changes on your computer appear the next time you launch it.
 
-**Multiple windows.** PMView’s **New PMView Window** starts another independent session. File Browser’s **New window…** opens a second view in the same session. In seamless mode, use the system menu to switch between those views. The [browser desktop](https://cbratschi.github.io/pm-anywhere/) can show both views side by side.
+**Multiple windows.** PMView’s **New PMView Window** starts another independent session. File Browser’s **New window…** opens a second window in the same session. In a 1.1 native package or on the [browser desktop](https://cbratschi.github.io/pm-anywhere/), you can move the two windows side by side. They share the virtual drive. In the 1.0 native packages, use the system menu to switch views.
 
 ### Already have a program?
 

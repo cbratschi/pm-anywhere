@@ -50,7 +50,7 @@ long pages, including File Browser directories and settings.
 - Each launch gets its own Wasm runtime, CPU and in-memory drive. The desktop supports up to eight independently launched sessions, subject to available memory. Files and folder snapshots stay in the browser. The local server supplies static assets and an optional screen font.
 - Click a task button to minimize or restore its window. Use the adjacent window-list button or **Ctrl+Esc** to switch tasks. Drag the title bar to move a window. Drag its right edge, lower edge or bottom-right corner to resize it. Double-click the title bar to maximize and restore.
 - Warp 4 uses a WarpCenter-style strip at the top. Warp 3 uses a compact LaunchPad-style strip at the bottom. These are host controls. They do not provide Workplace Shell objects or services.
-- In File Browser, right-click a file and choose **New window…**. Both windows share the same process and virtual drive. In the browser they can sit side by side. The native host displays one guest frame at a time. Select another frame in the system menu or close the active frame to return to the previous one.
+- In File Browser, right-click a file and choose **New window…**. Both windows share the same process and virtual drive. Move them side by side and open a different file in each. Closing either window leaves the other open. The native system menu also lists the open documents.
 - To try the guest settings, enter `about:settings(color)` or `about:settings(replacelist)` in the address field. Hover over a bookmark category to open its submenu. Hold the pointer near a clipped menu's upper or lower edge to scroll.
 
 For a static site, serve the [web build](../web/demos/README.md) over HTTP or HTTPS with `application/wasm` for both Wasm files. You can also build the loopback launcher beside the web directory with `go build -o pmweb ./cmd/pmweb`. The first browser build downloads and checks the pinned Unicorn.js package. It needs neither the native CPU library nor Tk.
@@ -103,7 +103,7 @@ These commands open the Windows and browser versions from a source build. Both r
 
 Drag from empty space around a complete row, including its icon, to select a file. Shift-click toggles individual selections. The circular directory icon remains above the selected file information. Drag the right edge of the tree or the address control to resize it. Hover over a clipped tree label to see File Browser's full text.
 
-Click **Address** to open File Browser Bookmarks. Hover over **Settings** and choose **General**. File Browser creates the controls inside its file pane. The green check applies changes and the red cross cancels them. Changes last for this session.
+Click **Address** to open File Browser Bookmarks. Hover over **Settings** and choose **General**. File Browser creates the controls inside its file pane. The green check applies changes and the red cross cancels them. Changes last for this session. For example, set **Home** in one window, accept it, then click the Home button in the other. Both windows use the new destination. The native host also applies the theme, language and Mac scale to all windows in this session.
 
 Right-click the tree, file list, text document or Address label for the corresponding guest menu. Right-click an enabled Back or Forward button to see its history. Mouse side buttons navigate where the host delivers them to the window. Alt+Left and Alt+Right also work.
 

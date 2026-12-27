@@ -65,6 +65,20 @@ with `node scripts/test-offline.cjs demo --pascal`. The reference for the
 menu rules, conditional cascade and selection palette is the original
 English PMView Pro 3.23 help artwork.
 
+The [native document test](../internal/desktop/documents_test.go) selects
+**New window…** from the original File Browser context menu. It checks that
+both windows stay mapped, enters a new address in the second window,
+switches through the system menu and closes the pair in both orders.
+The surviving window must keep its own address and lose the closed entry.
+Changing the theme, language or Mac scale must update both windows.
+The [guest test](../runtime/browser_test.go) applies a new Home location in
+the second window and uses it in the first.
+
+Keep the pointer over a tree folder, then move to the address field.
+The [folder test](../runtime/browser_folder_test.go) checks pixel positions
+across the wrapped edges and compares the resting image after pointer exit.
+The native and offline browser tests check that the displayed pixels change.
+
 ### Pending comparison in an OS/2 VM — File Browser year fields
 
 Use the original File Browser 1.01 and its `FBCHOOK.DLL` on virtual drive

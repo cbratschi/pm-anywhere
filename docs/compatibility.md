@@ -9,7 +9,7 @@ The initial startup checks ran on Windows x64. Individual entries identify addit
 | Executable | Verified behavior or first observed limitation |
 | --- | --- |
 | BITMAP.EXE 1.20 | Opens files from the virtual drive. New, Open, Stretch, Next, Previous, About and Quit run guest code. Tested in Windows and WebAssembly. |
-| FBROWSER.EXE 1.01 | Windows and WebAssembly show the expandable drive tree, directory listing, file and folder icons, text, XML and built-in help. Tests cover navigation, mounting, rectangle selection, Shift-click, tree and toolbar resizing, clipped tree tips, hover redraw, tree animation, conditional right-click menus, bookmark cascades, the Replace List and Colors pages and opening and closing a second frame. The web desktop gives each frame a window. The native host switches guest frames in the system menu. |
+| FBROWSER.EXE 1.01 | Windows and WebAssembly show the expandable drive tree, directory listing, file and folder icons, text, XML and built-in help. Tests cover navigation, mounting, rectangle selection, Shift-click, tree and toolbar resizing, clipped tree tips, hover redraw, tree animation, conditional right-click menus, bookmark cascades, the Replace List and Colors pages and opening and closing a second frame. Both hosts give each standard frame its own window. The native system menu can also switch between them. |
 | SDK/XMLCHECK.EXE | Parses the supplied hello.xml and produces console output. |
 | FBTHUMB.EXE | Reaches the File Browser Thumb Nail message loop. Custom controls need work. |
 | FBCENTER.EXE | Reaches its PM message loop with the original FBCHOOK.DLL. A virtual master volume is available. Full integration with the Workplace Shell is unverified. |
