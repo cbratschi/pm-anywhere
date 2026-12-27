@@ -101,3 +101,13 @@ func (m *Machine) systemAtom(api string, p params) int {
 
     return entry.id
 }
+
+// systemAtomTable and the atom range describe one private OS/2 table.
+// Integer atoms are below the range reserved for case-insensitive text.
+const (
+    systemAtomTable = 1
+    firstStringAtom = 0xc000
+    maxStringAtoms  = wordMask - firstStringAtom // Leave the all-ones value unused.
+    maxAtomBytes    = 255                        // Atom names fit a single-byte length.
+    noAtom          = 0                          // Missing or invalid atom.
+)

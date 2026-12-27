@@ -206,6 +206,10 @@ func (m *Machine) presentationParameter(api string, p params) int {
     return 1
 }
 
+// ppFontNameSize identifies the PP_FONTNAMESIZE text parameter used by
+// the guest font resolver. Removing a local value restores inheritance.
+const ppFontNameSize = 15
+
 // queryParameter tries both requested IDs at each ancestor. QPF_NOINHERIT
 // restricts the search to one window. Color indices can be returned as RGB.
 func (m *Machine) queryParameter(p params) int {

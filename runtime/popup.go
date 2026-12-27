@@ -2,6 +2,9 @@ package pm
 
 import "sort"
 
+// maxPopupParents bounds retained menu layers in deeply nested guest cascades.
+const maxPopupParents = 8
+
 // popupTimer is the latest timer requested by a PM popup or hover target.
 // The serial invalidates host callbacks when a row is left or the timer restarts.
 type popupTimer struct {

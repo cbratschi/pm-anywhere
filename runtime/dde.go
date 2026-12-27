@@ -62,6 +62,15 @@ func (m *Machine) ddeAPI(api string, p params) int {
     return 0
 }
 
+// wmDDEInitiate and related OS/2 messages control dynamic data exchange
+// between guest windows. Keep host window handles outside the conversation.
+const (
+    wmDDEInitiate    = 0xa0 // WM_DDE_INITIATE
+    wmDDERequest     = 0xa1 // WM_DDE_REQUEST
+    wmDDETerminate   = 0xa8 // WM_DDE_TERMINATE
+    wmDDEInitiateAck = 0xa9 // WM_DDE_INITIATEACK
+)
+
 // ddeHandshake keeps a DDEINIT and optional conversation context live
 // through synchronous initiation or acknowledgment callbacks.
 func (m *Machine) ddeHandshake(destination, sender, message, app, topic, context int) int {

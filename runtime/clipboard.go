@@ -140,3 +140,16 @@ func (m *Machine) clipboardAPI(api string, p params) int {
 
     return 1
 }
+
+// cfiOwnerFree and related CFI_* flags describe format data ownership.
+// Keep this clipboard private to guest threads in the current machine.
+const (
+    cfiOwnerFree    = 0x0001
+    cfiOwnerDisplay = 0x0002
+    cfiHandle       = 0x0200
+    cfiPointer      = 0x0400
+    cfiStorage      = cfiHandle | cfiPointer
+    cfiAllowed      = cfiOwnerFree | cfiOwnerDisplay | cfiStorage
+    noClipFormat    = 0   // No further formats, or the start of enumeration.
+    maxClipFormats  = 128 // Bound the number of payloads retained per session.
+)

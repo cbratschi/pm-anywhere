@@ -120,6 +120,10 @@ func (m *Machine) switchAPI(api string, p params) int {
     return 0
 }
 
+// switchPID is the process field of the packed SWCNTRL structure.
+// The list is private to the virtual session and never contains host tasks.
+const switchPID = 12
+
 // ownsWindow accepts only live frame and child handles from this process.
 func (m *Machine) ownsWindow(handle int) bool {
     for view := m.Presentation; view != nil; view = view.previous {

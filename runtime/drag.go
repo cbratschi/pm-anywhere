@@ -268,3 +268,11 @@ func (m *Machine) dragAPI(api string, p params) int {
 
     return 1
 }
+
+// dragTypeOffset through dragTargetOffset delimit the five DRAGITEM
+// string handles. Each field occupies a four-byte guest HSTR.
+const (
+    dragTypeOffset   = 8  // hstrType
+    dragRMFOffset    = 12 // hstrRMF
+    dragTargetOffset = 24 // hstrTargetName
+)
