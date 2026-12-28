@@ -282,6 +282,8 @@ Supported inputs include TrueType, OpenType outlines supported by Go's sfnt read
 
 ### Optional original WarpSans
 
+**First test version in 1.1.** The scalable outlines can still show differences in letter shapes and spacing at small sizes. To compare the same File Browser window with the bundled fallback, run `./pm -workplace -file-browser` on macOS or Linux, or `pm.exe -workplace -file-browser` on Windows. This leaves your private font cache intact.
+
 If you have a licensed OS/2 or eComStation installation with the supported display resources, copy its `DSPRES.DLL` to a private folder outside this repository. Run the importer once, then restart the native application or the local web launcher.
 
 ```powershell

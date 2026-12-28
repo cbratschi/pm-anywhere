@@ -33,6 +33,10 @@ In **Start → Editor+**, edit a copy of `NOTES.TXT`. In **Start → Mixomat**, 
 
 The **PM Controls** launcher uses the included compiler to build a temporary executable. Try **Menu tests → Default action**, then click the framed arrow to pick the other command. Select **Help → How to test menus** to open the standard message box.
 
+## Check the screen font
+
+With a private WarpSans cache, 1.1 uses the first test version of the scalable WarpSans renderer. Some curves and letter pairs still differ from OS/2. Run `./pm -font-info` on macOS or Linux, or `pm.exe -font-info` on Windows, to check the active font. To compare the bundled fallback, try `sh examples/run.sh files -workplace` or `pm.exe -file-browser -workplace`. The package includes no IBM font data.
+
 ## Try PMView Pro or SysBench
 
 Click the original **PMView Pro** or **SysBench** shortcut, or choose either program from **Start**. PM Anywhere downloads the original file on first use and checks its SHA-256 digest. The offline browser desktop can fetch the unchanged PMView installer from GitHub Pages while connected. If you’re offline or a download is blocked, select an unchanged local copy when prompted.
