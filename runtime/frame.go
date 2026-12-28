@@ -52,6 +52,16 @@ func (p *Presentation) sizeDialogFrame(width, height int) {
     }
 }
 
+// TakeClientSize consumes a standard window's explicit request for a new
+// drawing area. The host adds its own borders once and keeps the window
+// resizable. Returning zeroes leaves a user-adjusted size unchanged.
+func (p *Presentation) TakeClientSize() (int, int) {
+    request := p.clientRequest
+    p.clientRequest = pair{}
+
+    return request[0], request[1]
+}
+
 // FullScreen reports whether a guest has detached its title bar and
 // requested the desktop bounds. The host supplies its actual client size.
 func (p *Presentation) FullScreen() bool {
@@ -112,7 +122,17 @@ func (m *Machine) positionDialogControl(p params) {
 func (m *Machine) setWindowPosition(p params) {
     beforeSize, beforePos := m.sizes[p[0]], m.origins[p[0]]
 
-    if m.manualFrame && p[6] & (swpShow | swpHide) != 0 {
+    _, clientSubscribed := m.visibility[m.clientHWND]
+    _, frameSubscribed := m.visibility[m.frameHWND]
+    tracksFrame := clientSubscribed || frameSubscribed
+
+    if len(m.visibility) != 0 && p[6] & (swpMove | swpSize) != 0 {
+        m.changeVisibility(p[0], false)
+
+        defer m.changeVisibility(p[0], true)
+    }
+
+    if (m.manualFrame || len(m.visibility) != 0) && p[6] & (swpShow | swpHide) != 0 {
         m.showWindow(p[0], p[6] & swpHide == 0)
     }
 
@@ -168,9 +188,14 @@ func (m *Machine) setWindowPosition(p params) {
         m.sizeDialogFrame(p[4], p[5])
     }
 
-    if m.workerFrame && p[0] == m.frameHWND && p[6] & swpSize != 0 &&
-        p[4] > 0 && p[4] <= 2048 && p[5] > 0 && p[5] <= 1536 {
+    if (m.workerFrame || !m.manualFrame && tracksFrame) &&
+        p[0] == m.frameHWND && p[6] & swpSize != 0 &&
+        p[4] > 0 && p[4] <= maxRasterWidth && p[5] > 0 && p[5] <= maxRasterHeight {
         m.resize(p[4], p[5])
+
+        if tracksFrame && !m.workerFrame {
+            m.clientRequest = m.sizes[m.clientHWND]
+        }
     }
 
     if p[6] & swpSize != 0 && p[0] != m.clientHWND && p[0] != m.frameHWND {

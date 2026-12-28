@@ -80,6 +80,22 @@ func (m *Machine) winQueryWindowPos(p params) int {
 
 // winSetWindowPos applies the requested movement, size and visibility flags.
 func (m *Machine) winSetWindowPos(p params) int {
+    active := m.Presentation
+    owner := active.messageFrame(p[0])
+
+    if owner != active {
+        previous := owner.sender
+        owner.sender = active.messageSource()
+        owner.serial, owner.timerSerial = active.serial, active.timerSerial
+        m.Presentation = owner
+
+        defer func() {
+            active.serial, active.timerSerial = owner.serial, owner.timerSerial
+            owner.sender = previous
+            m.Presentation = active
+        }()
+    }
+
     m.setWindowPosition(p)
 
     return pmTrue

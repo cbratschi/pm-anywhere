@@ -344,6 +344,7 @@ func (c exportCatalog) registerPM() {
     pmwin.add(971, "WinSetPointerOwner", (*Machine).winSetPointerOwner)
     pmwin.add(978, "WinWaitEventSem", (*Machine).winWaitEventSem)
     pmwin.add(979, "WinRequestMutExSem", (*Machine).winRequestMutExSem)
+    pmwin.add(1000, "WinQueryVisibleRegion", (*Machine).winQueryVisibleRegion)
     pmwin.add(1001, "WinSetVisibleRegionNotify", (*Machine).winSetVisibleRegionNotify)
 
     pmctls := c.module("PMCTLS")

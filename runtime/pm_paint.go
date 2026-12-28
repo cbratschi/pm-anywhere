@@ -111,11 +111,6 @@ func (m *Machine) winLockWindowUpdate(_ params) int {
     return pmTrue
 }
 
-// winSetVisibleRegionNotify acknowledges the visibility notification request.
-func (m *Machine) winSetVisibleRegionNotify(_ params) int {
-    return pmTrue
-}
-
 // winScrollWindow invalidates the window after its logical scroll origin changes.
 func (m *Machine) winScrollWindow(p params) int {
     // Repaint from the new logical scroll origin instead of blitting the

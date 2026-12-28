@@ -163,6 +163,12 @@ func (m *Machine) showWindow(handle int, visible bool) int {
     key := pair{handle, qwlStyle}
     before := m.values[key]
 
+    if len(m.visibility) != 0 && visible != (before & wsVisible != 0) {
+        m.changeVisibility(handle, false)
+
+        defer m.changeVisibility(handle, true)
+    }
+
     if visible {
         m.values[key] |= wsVisible
     } else {

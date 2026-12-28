@@ -203,7 +203,7 @@ func (m *Machine) clipWindow(p params) int {
 }
 
 // clipWindowRect converts the guest desktop or window bounds to a local PS.
-func (m *Machine) clipWindowRect(h int, base pair) image.Rectangle {
+func (m *Presentation) clipWindowRect(h int, base pair) image.Rectangle {
     origin, size := m.origin(h), m.sizes[h]
 
     if h == 1 {

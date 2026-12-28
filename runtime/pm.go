@@ -175,6 +175,8 @@ type Presentation struct {
     attributes    map[int]int         // PM menu flags keyed by command ID.
     dialogs       []Dialog
     queue         []event
+    clientRequest pair                 // Pending logical client size requested by a subscribed PM frame.
+    visibility    map[int]bool         // WinSetVisibleRegionNotify subscriptions and their last enabled state.
     updates       map[int]windowUpdate // Pending PM damage survives removal of WM_PAINT.
     serial        int                  // Last handle assigned by next.
     inks          map[int]int          // Current foreground color per presentation space.
@@ -383,6 +385,12 @@ func (p *Presentation) enqueue(e event) {
 // resize packs width and height into the low and high words of WM_SIZE.
 // The old dimensions precede the new ones. Repainting follows the size change.
 func (p *Presentation) resize(w, h int) {
+    if len(p.visibility) > 0 && p.sizes[p.frameHWND] != (pair{w, h}) {
+        p.changeVisibility(p.frameHWND, false)
+
+        defer p.changeVisibility(p.frameHWND, true)
+    }
+
     if p.formatted {
         p.sizes[p.frameHWND] = pair{w, h}
         p.pendingLayout = true

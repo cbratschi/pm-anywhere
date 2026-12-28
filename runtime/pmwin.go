@@ -204,7 +204,8 @@ func (m *Machine) standardWindow(p params) int {
     m.parents[m.menuHWND] = m.frameHWND
     m.ResourceID = resourceID
     m.values[pair{m.frameHWND, qwlStyle}] = p[1]
-    m.values[pair{m.clientHWND, qwlStyle}] = p[5]
+    //the frame controls initial visibility of its standard client
+    m.values[pair{m.clientHWND, qwlStyle}] = p[5] | wsVisible
 
     if p[2] != 0 {
         m.frameFlags = m.word(p[2])
@@ -237,11 +238,14 @@ func (m *Machine) standardWindow(p params) int {
         m.children[pair{m.frameHWND, fidMenu}] = m.menuHWND
     }
 
-    m.words(clientOut, m.clientHWND)
-    m.send(m.clientHWND, create, 0, 0)
-    m.resize(bounds[0], bounds[1])
+    //WM_CREATE can open a modeless dialog with a different frame and queue
+    owner := m.Presentation
 
-    return m.frameHWND
+    m.words(clientOut, owner.clientHWND)
+    m.send(owner.clientHWND, create, unusedParam, unusedParam)
+    owner.resize(bounds[0], bounds[1])
+
+    return owner.frameHWND
 }
 
 // childWindow creates a PM control or a registered child window. A WC_MENU
@@ -522,7 +526,7 @@ func (m *Machine) nextMessage(p params, blocking bool) int {
     qmsg, flags := p[1], p[5]
 
     //resume only after WM_DESTROY and all nested guest callbacks return
-    if blocking && m.previous != nil && m.destroying[m.frameHWND] {
+    if (blocking || m.depth == rootDepth) && m.previous != nil && m.destroying[m.frameHWND] {
         m.previous.serial = m.serial
         m.previous.timerSerial = m.timerSerial
         m.Presentation = m.previous
@@ -531,7 +535,7 @@ func (m *Machine) nextMessage(p params, blocking bool) int {
     }
 
     if blocking && len(m.queue) == 0 && m.manualFrame &&
-        m.modal == nil && m.depth == 0 && m.workerID == mainThreadID && m.yieldUI != nil {
+        m.modal == nil && m.atMainRoot() && m.yieldUI != nil {
         m.discoverFrame()
     }
 
@@ -555,7 +559,8 @@ func (m *Machine) nextMessage(p params, blocking bool) int {
 
     m.words(qmsg, msg[0], msg[1], msg[2], msg[3], 0, 0, 0, 0)
 
-    if msg[1] == quit {
+    //WinPeekMsg callers must inspect WM_QUIT in QMSG themselves
+    if blocking && msg[1] == quit {
         return pmFalse
     }
 
@@ -625,6 +630,12 @@ func (m *Machine) destroyWindow(hwnd int) {
     }
 
     m.destroying[hwnd] = true
+
+    delete(m.visibility, hwnd)
+
+    if hwnd == m.frameHWND {
+        delete(m.visibility, m.clientHWND)
+    }
 
     //a modeless desktop dialog saves its state while its guest object is still live
     if hwnd == m.clientHWND && m.FixedDialog() && m.modal == nil &&
@@ -756,7 +767,7 @@ func (m *Machine) loadString(id, capacity, destination int) int {
 }
 
 // origin accumulates parent coordinates, bounding guest-created cycles.
-func (m *Machine) origin(hwnd int) pair {
+func (m *Presentation) origin(hwnd int) pair {
     var point pair
 
     for range 64 {
