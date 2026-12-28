@@ -17,8 +17,8 @@ const windowPositions = new WeakMap();
 // Older loopback launchers only serve assets known to their build.
 // Keep installed applications usable if they omit the optional download host.
 const downloads = typeof createDownloads === 'function' ? createDownloads() : null;
-// Hash links select bundled examples. A separate launch request can open a
-// same-site download. Third-party sources always require a desktop click.
+// Preserve the original hash links alongside the catalog launch URLs.
+// Third-party sources always require a desktop click.
 const preparedLinks = new Map([
     ['#bitmap-viewer', 'bitmapViewer'],
     ['#file-browser', 'fileBrowser'],
@@ -32,6 +32,7 @@ const catalog = {
     mixomat: 'Mixomat',
     pmview: 'PMView Pro',
     sysbench: 'SysBench',
+    doom: 'DOOM for OS/2',
     vpIDE: 'Virtual Pascal',
 };
 /**
@@ -1234,8 +1235,16 @@ async function init() {
 
     const requested = new URLSearchParams(location.search).get('launch');
 
-    if (downloads?.canLaunchFromLink?.(requested)) {
-        return downloads.open(requested);
+    if (window === window.top && Object.hasOwn(catalog, requested)) {
+        document.title = catalog[requested] + ' · ' + document.title;
+
+        if (downloads?.optional(requested)) {
+            return downloads.open(requested, { fromLink: true });
+        }
+
+        if (demos[requested]) {
+            return launch(requested);
+        }
     }
 
     const initial = preparedLinks.get(location.hash) || 'bitmapViewer';

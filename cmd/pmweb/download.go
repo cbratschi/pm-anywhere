@@ -17,8 +17,8 @@ type downloadHandler struct {
     load func(context.Context, string, string) (catalog.Archive, error)
 }
 
-// ServeHTTP returns an entire verified original archive for one of two exact
-// routes. It rejects navigation, cross-site requests and arbitrary targets.
+// ServeHTTP returns a verified original archive for an exact catalog route.
+// It rejects navigation, cross-site requests and arbitrary targets.
 // A failed download does not expose private host paths to the browser.
 func (h downloadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
     name, download := strings.CutPrefix(r.URL.Path, "/local/download/")
@@ -35,7 +35,7 @@ func (h downloadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
     w.Header().Set("Cache-Control", "no-store")
 
-    if (name != "pmview" && name != "sysbench") ||
+    if !catalog.Known(name) ||
         r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery {
         http.NotFound(w, r)
 
@@ -59,6 +59,6 @@ func (h downloadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
     if archive, err := h.load(r.Context(), h.apps, name); err == nil {
         serveKit(w, archive.Data)
     } else {
-        http.Error(w, "Unable to get a verified archive from Hobbes.", http.StatusBadGateway)
+        http.Error(w, "Unable to retrieve a verified original archive.", http.StatusBadGateway)
     }
 }

@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OPTIONAL_DOWNLOADS = (
     'https://archive.org/cors/hobbes-archive-2020-02/os2/util/benchmark/sysb095d.zip',
+    'https://archive.org/cors/hobbes-archive-2020-02/os2/games/action/doom/dmos219s.zip',
     'https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe',
 )
 DEMOS = {
@@ -31,7 +32,7 @@ def offline_page(path, prefix=None):
         "connect-src 'none'; worker-src blob:; frame-src 'self' about:; "
         "base-uri 'none'; form-action 'none'"
     )
-    # Only an explicit host shortcut can contact these two archive URLs.
+    # Only an explicit host shortcut can contact these archive URLs.
     # Guest sessions, the playground and its compiler keep the offline policy.
     if prefix == '':
         connection = page.split('connect-src ', 1)[1].split(';', 1)[0]

@@ -26,7 +26,7 @@ func (c *testCatalog) load(_ context.Context, _, name string) (catalog.Archive, 
 }
 
 // TestDownloadDiscovery verifies that opening the desktop or the static
-// download assets never contacts Hobbes or advertises to a foreign host.
+// download assets never contacts a remote archive or advertises to a foreign host.
 func TestDownloadDiscovery(t *testing.T) {
     const host = "127.0.0.1:8888"
 
@@ -44,6 +44,7 @@ func TestDownloadDiscovery(t *testing.T) {
         {"HEAD", host, "/demos/index.json", ""},
         {"GET", "example.org", "/demos/index.json", ""},
         {"GET", host, "/downloads.js", ""},
+        {"GET", host, "/icons/doom.png", ""},
         {"GET", host, "/icons/pmview.png", ""},
         {"GET", host, "/icons/sysbench.png", ""},
     } {
@@ -58,13 +59,14 @@ func TestDownloadDiscovery(t *testing.T) {
     }
 
     if assets["downloads.js"] != "text/javascript" ||
+        assets["icons/doom.png"] != "image/png" ||
         assets["icons/pmview.png"] != "image/png" ||
         assets["icons/sysbench.png"] != "image/png" {
         t.Fatal("missing download assets")
     }
 }
 
-// TestBrowserScripts serves the actual CPU loader and installer worker through
+// TestBrowserScripts serves the CPU, audio and archive scripts through
 // the local host. These scripts must work even with all optional apps disabled.
 func TestBrowserScripts(t *testing.T) {
     const (
@@ -80,7 +82,16 @@ func TestBrowserScripts(t *testing.T) {
 
     server := handler(root, host, demoSet{}, nil)
 
-    for _, name := range []string{"wasm.js", "unpack.js"} {
+    for _, name := range []string{
+        "wasm.js",
+        "x86-decode.js",
+        "x86.js",
+        "x86-wasm.js",
+        "processors.js",
+        "cpu-worker.js",
+        "audio.js",
+        "unpack.js",
+    } {
         request := httptest.NewRequest(http.MethodGet, "http://" + host + "/" + name, nil)
         response := httptest.NewRecorder()
 
@@ -112,6 +123,10 @@ func TestDownloadRequests(t *testing.T) {
     }{
         {"GET", host, "pmview", "1", "same-origin", "", 200},
         {"GET", host, "sysbench", "1", "same-origin", origin, 200},
+        {"GET", host, "doom", "1", "same-origin", origin, http.StatusOK},
+        {"GET", host, "doom", "", "same-origin", origin, http.StatusForbidden},
+        {"GET", host, "doom", "1", "cross-site", origin, http.StatusForbidden},
+        {"GET", host, "dmos219s.zip", "1", "same-origin", origin, http.StatusNotFound},
         {"GET", host, "pmview", "", "same-origin", origin, 403},
         {"GET", host, "pmview", "1", "same-origin", "https://example.org", 403},
         {"GET", "example.org", "pmview", "1", "same-origin", "", 403},

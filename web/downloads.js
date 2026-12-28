@@ -2,7 +2,7 @@
 
 // Only these public, byte-for-byte verified versions have prepared launch paths.
 // The loopback host can fetch the originals directly. Browsers use the full
-// PMView trial on Pages and the SysBench ZIP at the Internet Archive.
+// PMView trial on Pages and the original ZIPs at the Internet Archive.
 const optionalPrograms = {
     pmview: {
         name: 'PMView Pro 3.23 (English trial)',
@@ -11,6 +11,14 @@ const optionalPrograms = {
         mirror: 'https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe',
         bytes: 4571708,
         sha256: 'ee4af351f3a68621e1b77ee7e8ddaf8976555287f5b1b9b9c25614516a690f80',
+    },
+    doom: {
+        name: 'DOOM for OS/2 Warp 1.9b (shareware)',
+        file: 'dmos219s.zip',
+        original: 'https://ecsoft2.org/system/files/repository/dmos219s.zip',
+        mirror: 'https://archive.org/cors/hobbes-archive-2020-02/os2/games/action/doom/dmos219s.zip',
+        bytes: 2437561,
+        sha256: 'cb2f8ef6e806dc7b05d156c5f0a148966e5d49e4b4b6e990fd654238f4bc81d5',
     },
     sysbench: {
         name: 'SysBench 0.9.5d',
@@ -86,16 +94,19 @@ async function readArchive(response, size, progress) {
  */
 function createDownloads() {
     const cacheName = 'pm-anywhere-programs-v1';
-    const timeoutMS = 95000;
+    const timeoutMS = 95000; // Bounds the PMView installer worker.
+    const archiveTimeoutMS = 150000; // Allow for a cold Internet Archive mirror.
     const available = new Map();
     const installations = new WeakMap();
     const pending = new Set();
     const installed = new Set();
+    const prompt = byId('launchDialog');
     const dialog = byId('downloadDialog');
     const picker = byId('downloadFile');
 
     let loopback = false;
     let choosing;
+    let offered;
 
     /**
      * Notes which programs the local build already has. No network I/O here.
@@ -122,19 +133,49 @@ function createDownloads() {
     }
 
     /**
-     * Allows an explicit launch link only for an archive served by this desktop.
-     * A link can name a catalog entry, never an external host or arbitrary URL.
-     * @param {string|null} key Program requested by a top-level navigation.
-     * @returns {boolean} True if the archive lives in this site's downloads folder.
+     * Identifies an archive served by the desktop itself. A loopback proxy
+     * can contact a third party and also needs an explicit click on a cache miss.
+     * @param {object} program Fixed catalog entry.
+     * @returns {boolean} True only for a mirror in this site's downloads folder.
      */
-    function canLaunchFromLink(key) {
-        if (!key || window !== window.top || !optional(key)) {
-            return false;
-        }
-
+    function sameSite(program) {
         const directory = new URL('downloads/', location.href).href;
 
-        return optionalPrograms[key].mirror?.startsWith(directory) === true;
+        return !loopback && program.mirror?.startsWith(directory) === true;
+    }
+
+    /**
+     * Offers a single launch action for a shared link. The browser only
+     * contacts the fixed external source after the visitor confirms.
+     * @param {string} key Known program without a verified local copy.
+     */
+    function offer(key) {
+        offered = key;
+        byId('launchIcon').src = 'icons/' + key + '.png';
+        byId('launchName').textContent = optionalPrograms[key].name;
+
+        describeOffer();
+        prompt.showModal();
+    }
+
+    /** Localizes the launch prompt, including the actual download source. */
+    function describeOffer() {
+        const bytesPerMB = 1_000_000; // Decimal transfer sizes, as in the browser.
+        const decimals = 1; // Round to tenths of a megabyte in the small dialog.
+        const program = optionalPrograms[offered];
+        const name = catalog[offered];
+        const source = new URL(loopback ? program.original : program.mirror).hostname;
+        const size = (program.bytes / bytesPerMB).toFixed(decimals);
+
+        byId('launchTitle').textContent = local('Start ' + name, name + ' starten');
+        byId('launchSource').textContent = size + local(' MB from ', ' MB von ') + source;
+    }
+
+    /** Continues an explicit download from the host dialog, never from a URL. */
+    function confirmLaunch() {
+        prompt.close();
+
+        return open(offered);
     }
 
     /**
@@ -150,6 +191,10 @@ function createDownloads() {
 
     /** Updates the host tooltips after a launch or language change. */
     function refreshLabels() {
+        if (prompt.open) {
+            describeOffer();
+        }
+
         for (const button of document.querySelectorAll('[data-program]')) {
             const key = button.dataset.program;
 
@@ -168,11 +213,11 @@ function createDownloads() {
      * @returns {Promise<Uint8Array|undefined>} Verified bytes on a cache hit.
      */
     async function cache(program, bytes, progress) {
-        if (location.protocol === 'file:') {
-            return;
-        }
-
-        const url = new URL('local/' + program.sha256, location.href).href;
+        //key the local archive by content hash without storing its original path
+        const url =
+            location.protocol === 'file:'
+                ? 'file:///pm-anywhere/' + program.sha256
+                : new URL('local/' + program.sha256, location.href).href;
 
         try {
             if (bytes) {
@@ -350,14 +395,15 @@ function createDownloads() {
     }
 
     /**
-     * Fetches only after a user clicks a program. Do not forward cookies, local
-     * paths, guest data or redirections to external sites.
+     * Checks local data before any transfer. A launch link may open a cached
+     * or same-site program immediately. Never send local paths or cookies.
      * @param {string} key Desktop catalog ID.
+     * @param {object} [options] Whether a shared URL initiated the request.
      */
-    async function open(key) {
+    async function open(key, { fromLink = false } = {}) {
         closeMenus();
 
-        if (pending.has(key)) {
+        if (!optional(key) || pending.has(key)) {
             return;
         }
 
@@ -387,6 +433,12 @@ function createDownloads() {
                 return;
             }
 
+            if (fromLink && !sameSite(program)) {
+                offer(key);
+
+                return;
+            }
+
             progress.update('downloading', 0, program.bytes);
 
             const response = await fetch(loopback ? 'local/download/' + key : program.mirror, {
@@ -396,7 +448,7 @@ function createDownloads() {
                 referrerPolicy: 'no-referrer',
                 redirect: 'error',
                 cache: 'no-store',
-                signal: AbortSignal.timeout(timeoutMS),
+                signal: AbortSignal.timeout(archiveTimeoutMS),
             });
             const bytes = await readArchive(response, program.bytes, progress);
 
@@ -440,10 +492,12 @@ function createDownloads() {
         accept(event.dataTransfer.files[0]);
     }
 
+    byId('confirmLaunch').onclick = confirmLaunch;
+    byId('cancelLaunch').onclick = () => prompt.close();
     byId('chooseDownload').onclick = () => picker.click();
     byId('cancelDownload').onclick = () => dialog.close();
     picker.onchange = selectArchive;
     dialog.ondrop = dropArchive;
 
-    return { init, optional, canLaunchFromLink, open, label, refreshLabels, prepareTrial };
+    return { init, optional, open, label, refreshLabels, prepareTrial };
 }

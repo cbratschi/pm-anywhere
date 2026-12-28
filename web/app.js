@@ -2011,6 +2011,9 @@ async function startProgram(data) {
             );
         }
 
+        case 'doom':
+            return load('dmos219s.zip', data.kit, 'DOOM.EXE');
+
         case 'sysbench':
             return load(
                 'sysb095d.zip',

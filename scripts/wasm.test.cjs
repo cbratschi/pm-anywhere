@@ -4,6 +4,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { webcrypto } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
@@ -181,7 +182,137 @@ async function trialCache() {
     assert.equal(new Set(stopped).size, issued.length);
 }
 
+/**
+ * Checks launch consent and the offline cache with a tiny synthetic archive.
+ * A pasted URL cannot choose a server, bypass verification or trigger a
+ * third-party request before the visitor clicks the host's start button.
+ */
+async function sharedLaunch() {
+    const key = 'doom';
+    const valid = 'abc';
+    const digest = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+    const dialog = {
+        open: false,
+
+        /** Records when a visitor must confirm a transfer. */
+        showModal() {
+            this.open = true;
+        },
+
+        /** Simulates leaving the host prompt. */
+        close() {
+            this.open = false;
+        },
+    };
+    const nodes = new Map([['launchDialog', dialog]]);
+    const requests = [];
+    const launches = [];
+    const location = new URL('file:///test/index.html?launch=doom');
+
+    let saved = 'bad';
+
+    /** Returns a persistent fake element for each host ID. */
+    function element(id) {
+        if (!nodes.has(id)) {
+            nodes.set(id, {});
+        }
+
+        return nodes.get(id);
+    }
+
+    /** Captures the only transfer allowed in the test. */
+    async function fetchArchive(url, options) {
+        requests.push({ url, options });
+
+        return new Response(valid);
+    }
+
+    /** Stores a copy that survives replacing the desktop's in-memory cache. */
+    async function saveArchive(name, url, bytes) {
+        assert.equal(url, 'file:///pm-anywhere/' + digest);
+
+        saved = new TextDecoder().decode(bytes);
+    }
+
+    /** The fixture needs to exercise both progress and completion paths. */
+    class Progress {
+        /** Accepts transfer events without painting a progress bar. */
+        update() {}
+
+        /** Ends the mock progress indicator. */
+        finish() {}
+    }
+
+    const host = script('downloads.js', {
+        AbortSignal,
+        URL,
+        byId: element,
+        catalog: { doom: 'Test program' },
+
+        /** There are no desktop menus in this fixture. */
+        closeMenus() {},
+        crypto: webcrypto,
+        document: { querySelectorAll: () => [] },
+        fetch: fetchArchive,
+        launch: (name, options) => launches.push([name, new TextDecoder().decode(options.kit)]),
+        LaunchProgress: Progress,
+        local: (english) => english,
+        location,
+        navigator: { onLine: true },
+        storeArchive: saveArchive,
+        storedArchive: async () => new Response(saved),
+    });
+    const program = vm.runInContext('optionalPrograms.doom', host);
+
+    program.bytes = valid.length;
+    program.sha256 = digest;
+
+    const downloads = host.createDownloads();
+    const link = { fromLink: true };
+
+    await downloads.open('https://example.org/injected.zip', link);
+    await downloads.open('__proto__', link);
+
+    assert.equal(dialog.open, false);
+
+    await downloads.open(key, link);
+
+    assert.equal(dialog.open, true);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(launches, []);
+
+    element('cancelLaunch').onclick();
+
+    assert.equal(dialog.open, false);
+    assert.deepEqual(requests, []);
+
+    await downloads.open(key, link);
+    await element('confirmLaunch').onclick();
+
+    const [request] = requests;
+    const expectedTransfers = 1; // Reopening a verified copy works offline.
+
+    assert.equal(request.url, program.mirror);
+    assert.equal(request.options.credentials, 'omit');
+    assert.equal(request.options.referrerPolicy, 'no-referrer');
+    assert.equal(request.options.redirect, 'error');
+    assert.deepEqual(launches, [[key, valid]]);
+    assert.equal(saved, valid);
+
+    host.navigator.onLine = false;
+
+    await host.createDownloads().open(key, link);
+
+    assert.deepEqual(launches, [
+        [key, valid],
+        [key, valid],
+    ]);
+    assert.equal(requests.length, expectedTransfers);
+    assert.equal(dialog.open, false);
+}
+
 test('Wasm transfers follow live memory and engine changes', typedImports);
+test('A shared link waits for consent and reuses verified offline bytes', sharedLaunch);
 test('A desktop reuses successful extractions and retries failures', trialCache);
 
 /**

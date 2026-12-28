@@ -5,9 +5,9 @@
         <meta name="viewport" content="width=device-width,initial-scale=1" />
         <meta
             http-equiv="Content-Security-Policy"
-            content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' https://archive.org/cors/hobbes-archive-2020-02/os2/util/benchmark/sysb095d.zip https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
+            content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' https://archive.org/cors/hobbes-archive-2020-02/os2/util/benchmark/sysb095d.zip https://archive.org/cors/hobbes-archive-2020-02/os2/games/action/doom/dmos219s.zip https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
         />
-        <title>PM Anywhere 1.1</title>
+        <title>PM Anywhere 1.2 preview</title>
         <link rel="icon" href="logo.svg" />
         <link rel="stylesheet" href="desktop.css" />
     </head>
@@ -90,6 +90,22 @@
             accept=".zip,.exe,.dll,.ttf,.otf,.ttc,.otc,.fnt"
         />
         <input id="vpArchive" type="file" accept=".zip" hidden />
+        <dialog id="launchDialog" aria-labelledby="launchTitle" aria-describedby="launchSource">
+            <div class="brand" id="launchTitle"></div>
+            <section>
+                <img id="launchIcon" alt="" width="32" height="32" />
+                <div>
+                    <strong id="launchName"></strong>
+                    <div id="launchSource"></div>
+                </div>
+            </section>
+            <div>
+                <button id="confirmLaunch" autofocus data-de="Herunterladen und starten">
+                    Download and start
+                </button>
+                <button id="cancelLaunch" data-de="Abbrechen">Cancel</button>
+            </div>
+        </dialog>
         <dialog id="downloadDialog" aria-labelledby="downloadTitle">
             <div class="brand" id="downloadTitle"></div>
             <p
@@ -105,7 +121,7 @@
                     This program is a separate download.
                 </span>
                 <a id="downloadLink" target="_blank" rel="noopener noreferrer">
-                    <span data-de="Von Hobbes herunterladen">Download from Hobbes</span>
+                    <span data-de="Original herunterladen">Download original</span>
                 </a>
             </p>
             <p>
@@ -125,8 +141,8 @@
             <input type="file" hidden id="downloadFile" />
         </dialog>
         <script src="transport.js"></script>
-        <script src="downloads.js?launch=1"></script>
+        <script src="downloads.js?launch=2"></script>
         <script src="vp-launcher.js"></script>
-        <script src="desktop.js?launch=1"></script>
+        <script src="desktop.js?launch=2"></script>
     </body>
 </html>
