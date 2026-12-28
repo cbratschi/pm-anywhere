@@ -153,6 +153,11 @@ func (p *Presentation) windowAt(parent int, point image.Point, descend bool) int
             candidate := children[i]
             rect := p.windowRect(candidate)
 
+            //the stored combo height includes the list even when it is closed
+            if p.systemClasses[candidate] == wcComboBox && point.Y < rect.Max.Y - comboFieldHeight {
+                continue
+            }
+
             if !p.hiddenWindow(candidate) && point.In(rect) {
                 point = point.Sub(rect.Min)
                 found = candidate

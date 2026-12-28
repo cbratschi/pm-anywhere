@@ -170,6 +170,7 @@ type Presentation struct {
     inks          map[int]int          // Current foreground color per presentation space.
     scrollbars    map[int]scrollbar    // WC_SCROLLBAR ranges, positions and thumb proportions.
     thumbDrag     *scrollDrag          // Captured arrow, page or thumb of the vertical frame control.
+    choiceDrag    *scrollDrag          // Temporary capture in the host combo list, independent of its owner.
     restoreBars   int                  // Combined bar height before the frame detached its controls.
     fullScreen    bool                 // A borderless frame has requested the entire desktop.
     pointerHidden bool                 // WinShowPointer can hide the host pointer over the guest client.

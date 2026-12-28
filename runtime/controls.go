@@ -38,6 +38,9 @@ type FieldView struct {
     Multiline bool // WC_MLE uses line feeds on the host and CRLF in the guest.
 }
 
+// comboFieldHeight limits the collapsed editor to one row in logical pixels.
+const comboFieldHeight = 22
+
 // OS/2 assigns these child IDs to the list and edit portions of a combo box.
 const (
     comboListID = 0x29a
@@ -67,7 +70,7 @@ func (p *Presentation) controlChild(parent, id int) int {
     p.owners[handle] = parent
 
     size := p.sizes[parent]
-    height := min(22, size[1])
+    height := min(comboFieldHeight, size[1])
 
     if id == comboListID {
         p.systemClasses[handle] = wcListBox
@@ -427,7 +430,7 @@ func (p *Presentation) addField(v *ClientView, item dialogItem) {
     }
 
     if item.Class == wcComboBox {
-        f.H = min(f.H, 22)
+        f.H = min(f.H, comboFieldHeight)
         f.Editable = item.Style & (cbsSimple | cbsDropdown) != 0
     }
 
