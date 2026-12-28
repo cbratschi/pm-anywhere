@@ -56,6 +56,11 @@ func scanCode(ch rune, vk int) int {
         vkBackspace: 14,
         vkTab:       15,
         vkNewline:   28,
+        vkShift:     scanShiftLeft,
+        vkCtrl:      scanCtrl,
+        vkAlt:       scanAlt,
+        vkF11:       scanF11,
+        vkF12:       scanF12,
         vkEsc:       1,
         vkSpace:     57,
         vkPageUp:    73,
@@ -92,6 +97,10 @@ func scanCode(ch rune, vk int) int {
 // physical keystrokes outside the guest session.
 func (m *Machine) physicalKey(code int) int {
     mods := m.dragModifiers | m.windows.keyModifiers
+
+    if _, down := m.display.held[code]; down {
+        return keyPressed
+    }
 
     if code != 0 && code == m.windows.scan ||
         (code == scanShiftLeft || code == scanShiftRight) && mods & kcShift != 0 ||

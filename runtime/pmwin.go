@@ -144,6 +144,10 @@ func (m *Machine) createCaret(p params) int {
 // pushFrame isolates window procedures and drawing state while keeping the
 // guest's registered classes, resources and handle sequence process-wide.
 func (m *Machine) pushFrame() {
+    if m.VideoInput() {
+        m.releaseVideoInput()
+    }
+
     old := m.Presentation
     m.Presentation = newPresentation()
     m.previous = old

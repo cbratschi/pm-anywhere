@@ -229,15 +229,19 @@ const (
 
 // kcChar and kcVirtualKey identify valid halves of WM_CHAR. The modifier bits also accompany mouse input.
 const (
-    kcChar       = 1             // KC_CHAR
-    kcVirtualKey = 2             // KC_VIRTUALKEY
-    kcShift      = 8             // KC_SHIFT
-    kcCtrl       = 16            // KC_CTRL
-    kcAlt        = 32            // KC_ALT
-    singleKey    = 1 << wordBits // WM_CHAR repeat count in the third byte.
-    noCharacter  = 0             // A virtual key without a CP850 character.
-    noVirtualKey = 0             // A character without a virtual key.
-    noModifiers  = 0             // No Shift, Ctrl or Alt input flags.
+    kcChar       = 1                   // KC_CHAR
+    kcVirtualKey = 2                   // KC_VIRTUALKEY
+    kcScanCode   = 4                   // KC_SCANCODE
+    kcKeyUp      = 0x40                // KC_KEYUP
+    kcPrevDown   = 0x80                // KC_PREVDOWN
+    scanShift    = wordBits + byteBits // WM_CHAR high byte of mp1.
+    kcShift      = 8                   // KC_SHIFT
+    kcCtrl       = 16                  // KC_CTRL
+    kcAlt        = 32                  // KC_ALT
+    singleKey    = 1 << wordBits       // WM_CHAR repeat count in the third byte.
+    noCharacter  = 0                   // A virtual key without a CP850 character.
+    noVirtualKey = 0                   // A character without a virtual key.
+    noModifiers  = 0                   // No Shift, Ctrl or Alt input flags.
 )
 
 // afChar and afVirtualKey choose how to match an ACCEL entry against WM_CHAR.
@@ -260,6 +264,7 @@ const (
     vkBackTab   = 7  // VK_BACKTAB
     vkNewline   = 8  // VK_NEWLINE
     vkShift     = 9  // VK_SHIFT
+    vkCtrl      = 10 // VK_CTRL
     vkAlt       = 11 // VK_ALT
     vkEsc       = 15 // VK_ESC
     vkSpace     = 16 // VK_SPACE
@@ -277,6 +282,8 @@ const (
     vkF1        = 32 // VK_F1
     vkF9        = 40 // VK_F9
     vkF10       = 41 // VK_F10
+    vkF11       = 42 // VK_F11
+    vkF12       = 43 // VK_F12
 )
 
 // hkHelp identifies the only local PM hook accepted by the runtime.
@@ -293,6 +300,8 @@ const (
 // scanF1 and related values are set 1 make codes used by the virtual keyboard.
 const (
     scanF1         = 59 // First of the ten contiguous function key scan codes.
+    scanF11        = 87 // The enhanced keyboard puts F11 and F12 after the keypad.
+    scanF12        = 88
     scanShiftLeft  = 42 // Left Shift.
     scanShiftRight = 54 // Right Shift.
     scanCtrl       = 29 // Control.

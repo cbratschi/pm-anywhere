@@ -35,6 +35,8 @@ const (
     wmButton1DblClk      = 0x73  // WM_BUTTON1DBLCLK
     wmButton2Down        = 0x74  // WM_BUTTON2DOWN
     wmButton2Up          = 0x75  // WM_BUTTON2UP
+    wmButton3Down        = 0x77  // WM_BUTTON3DOWN
+    wmButton3Up          = 0x78  // WM_BUTTON3UP
     wmChar               = 0x7a  // WM_CHAR
     wmButton1MotionStart = 0x411 // WM_BUTTON1MOTIONSTART
     wmButton1MotionEnd   = 0x412 // WM_BUTTON1MOTIONEND

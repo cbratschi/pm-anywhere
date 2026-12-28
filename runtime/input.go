@@ -46,6 +46,8 @@ func (m *Machine) setInsertMode(insert bool) int {
 // Use zero for an absent character or key. Modifiers are KC_SHIFT (8),
 // KC_CTRL (16) and KC_ALT (32). Unrepresentable characters are ignored.
 func (m *Machine) Key(ch rune, vk, modifiers int) error {
+    const noScanCode = 0 // No PC make code for this key.
+
     if m.windows.inputDisabled {
         return nil
     }
@@ -61,7 +63,7 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
     state.keyModifiers = modifiers & keyModifiers
 
     defer func() {
-        state.scan, state.keyModifiers = 0, 0
+        state.scan, state.keyModifiers = noScanCode, noModifiers
     }()
 
     flags, code := modifiers & keyModifiers, 0
@@ -131,7 +133,13 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
         m.queryHelp(m.commandTarget()) != 0 {
         m.post(event{m.commandTarget(), wmHelp, 0, cmdSrcAccelerator})
     } else {
-        m.post(event{m.focus, wmChar, flags | singleKey, code | vk << wordBits})
+        msg := event{m.focus, wmChar, flags | singleKey, code | vk << wordBits}
+
+        if m.VideoInput() && state.scan != noScanCode {
+            msg = m.videoPress(msg, state.scan)
+        }
+
+        m.post(msg)
 
         if m.hasCaret {
             m.repaintClient()
