@@ -13,6 +13,28 @@ Use the issue form only for a failure of a verified feature in a
 Please do not open issues for unlisted software, known limitations or
 unimplemented APIs.
 
+## Help shape WarpSans
+
+I’m looking for a type designer to help create a vector version of WarpSans
+that feels like the original OS/2 screen font. The first version needs work
+on curves, stroke weight and spacing, especially in small menu labels.
+You can also help by improving just one character.
+
+Start with a word you see often. Is the `C` in “Cancel” open enough?
+Does its curve match the `O` in “Open”? How does the `a` sit next to its
+neighbors in “Save as”? Compare regular and bold at 100% and 150% in
+the native window and the local browser desktop. If you don’t write Go,
+a sketch and a few words about what you would change are welcome.
+
+For a code change, start with the [letter shapes](internal/pmfont/warp_letters.go)
+and the [shared pen](internal/pmfont/warp_pen.go). Keep the original
+character advances and baseline so the text still fits OS/2 controls.
+Run `go test ./internal/pmfont`. To check the four original screen fonts,
+set `PMANYWHERE_TEST_FONT` to the path of your
+[private WarpSans cache](docs/guide.md#optional-original-warpsans).
+Submit your own design or code in a focused pull request. Keep IBM font
+files, extracted glyphs and the cache on your machine.
+
 ## Bringing your own program to PM Anywhere
 
 Contributors are welcome to get their own OS/2 programs running and submit

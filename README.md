@@ -285,6 +285,8 @@ The [native CPU](docs/runtime.md#native-instruction-limits) keeps the standard U
 
 I’d love to see your favorite OS/2 program running here. Start with [an EXE you know well](docs/assessment.md). Pick one action, trace the first missing call and [implement it in the shared runtime](docs/runtime.md#adding-support-for-an-api). A focused test helps keep that program working as we add more.
 
+**Can you help draw WarpSans?** I’m looking for a type designer to help capture the look of the original OS/2 screen font in a vector typeface. You can also [improve a single character](CONTRIBUTING.md#help-shape-warpsans) that catches your eye in a menu or dialog.
+
 Contributions are welcome. Please follow the [contribution guide](CONTRIBUTING.md) and [project rules](AGENTS.md). The [release guide](docs/release.md) describes how to package local binaries and prepare a separate static site.
 
 | Path | Responsibility |
