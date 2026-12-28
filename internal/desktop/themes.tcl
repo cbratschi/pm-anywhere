@@ -9,7 +9,7 @@ proc applyChrome {} {
     if {$::pmOutlines && $::theme eq "warp4"} {
         font configure warpFont -weight normal -size -[px $::pmFontEm]
     }
-    set size [px 18]
+    set size [px $::captionCell]
     if {$::theme eq "ecs"} {set size $::controlSize}
     .caption configure -height [expr {$size+1}]
     font configure warpTitle -size [expr {$::theme eq "ecs" ? -round($size*0.6) : -[px 13]}]
@@ -83,13 +83,9 @@ proc paintTitle {} {
     }
     set color $::blue
     set ink white
-    switch $::theme {
-        warp3 {
-            set color #400080
-            if {!$::active} {set color $::face; set ink #777777}
-        }
-        warp4 {if {!$::active} {set color #777799}}
-        ecs {set color [expr {$::active ? "#353692" : "#838385"}]}
+    if {!$::active} {
+        set color $::inactiveBlue
+        if {$::theme eq "warp3"} {set ink #777777}
     }
     $c configure -background $color
     if {$::theme eq "warp4" && !$::outlineTitle && "warpCaption" in [image names]} {

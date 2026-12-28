@@ -5,8 +5,7 @@ set native 0
 set zoomed 0
 set fixed 0
 set screen 0
-set face #cccccc
-set blue #210890
+lassign $pmFrame(warp4) face blue inactiveBlue captionCell
 set titleText ""
 set resizeTimer ""
 set workerTimer ""
@@ -334,8 +333,7 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel} {
     }
 
     set ::theme $theme
-    set ::face [expr {$theme eq "ecs" ? "#d7d7d7" : "#cccccc"}]
-    set ::blue [dict get {warp3 #400080 warp4 #210890 ecs #353692 candybarz #583995 native #195380} $theme]
+    lassign $::pmFrame($theme) ::face ::blue ::inactiveBlue ::captionCell
     foreach region {. .caption .bar .fileStatus .pmPopup} {
         if {[winfo exists $region]} {$region configure -background $::face}
     }
@@ -402,7 +400,7 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel} {
         . configure -borderwidth 0 -relief flat
         .tools configure -background [ttk::style lookup TFrame -background] -borderwidth 0
     } else {
-        . configure -borderwidth [px 4] -relief raised
+        . configure -borderwidth [px $::pmFrameInset] -relief raised
         .tools configure -background $::face -borderwidth 1
         pack .caption .bar -fill x
         if {[tk windowingsystem] eq "aqua"} {
@@ -738,7 +736,7 @@ proc hideTool {} {
 
 proc showTool {handle title data} {
     if {![winfo exists .pmTool]} {
-        toplevel .pmTool -relief raised -borderwidth 2 -takefocus 0
+        toplevel .pmTool -relief raised -borderwidth $::pmPaletteInset -takefocus 0
         wm withdraw .pmTool
         transientWindow .pmTool
         wm overrideredirect .pmTool 1

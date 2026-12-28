@@ -175,16 +175,24 @@ func stageDesktop(local bool) demoManifest {
     return manifest
 }
 
-// main verifies the CPU backend and pairs Go's support script with its compiler.
+// main stages the shared PM frame definitions and, for a full build, verifies
+// the CPU backend and pairs Go's support script with its compiler.
 func main() {
     demo := flag.Bool("demo", false, "also stage an installed SysBench for private tests")
     trial := flag.String("private-trial", "", "extract the verified local trial for an offline test")
+    frames := flag.Bool("frames-only", false, "refresh only the shared Seamless frame stylesheet")
 
     flag.Parse()
 
     if *trial != "" {
         stageTrial(*trial)
 
+        return
+    }
+
+    write("web/vendor/frame.css", frameCSS())
+
+    if *frames {
         return
     }
 

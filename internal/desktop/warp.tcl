@@ -320,7 +320,7 @@ proc makeEdges {} {
 proc layoutEdges {} {
     releaseResizeCursor
     unset -nocomplain ::resizeDrag
-    set border [px 4]
+    set border [px $::pmFrameInset]
     foreach edge {n s e w ne se nw sw} {
         set w .edge$edge
         if {$::native || $::fixed || $::zoomed || $::screen || [info exists ::workerGeometry]} {
@@ -330,6 +330,7 @@ proc layoutEdges {} {
         set x [expr {[string first e $edge]>=0}]
         set y [expr {[string first s $edge]>=0}]
         set anchor [lindex {nw ne sw se} [expr {2*$y+$x}]]
+        $w configure -background $::face
         place $w -bordermode outside -relx $x -rely $y -anchor $anchor -width $border -height $border
         if {$edge in {n s}} {place configure $w -relwidth 1 -width [expr {-2*$border}] -x $border}
         if {$edge in {w e}} {place configure $w -relheight 1 -height [expr {-2*$border}] -y $border}

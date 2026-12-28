@@ -347,12 +347,10 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "chrome":
             theme, size := args[1].String(), max(12, min(120, args[2].Int()))
 
-            const ecsCaption = 24 // eComStation caption buttons are larger than the PM menu cell.
-
             arrowSize := size
 
             if theme == "ecs" {
-                arrowSize = (size * chrome.MenuCell + ecsCaption / 2) / ecsCaption
+                arrowSize = (size * chrome.MenuCell + chrome.ECSCell / 2) / chrome.ECSCell
             }
 
             art := map[string]any{

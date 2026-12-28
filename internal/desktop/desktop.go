@@ -13,6 +13,7 @@ import (
     "strings"
     "sync"
 
+    "pmanywhere/internal/chrome"
     "pmanywhere/internal/diagnostic"
     "pmanywhere/internal/pmfont"
     "pmanywhere/program"
@@ -102,8 +103,26 @@ var initialize = sync.OnceValue(func() error {
     return loadWindowScripts()
 })
 
-// loadWindowScripts installs the trusted host commands for one Tk interpreter.
+// loadWindowScripts installs the shared frame definitions and trusted host
+// commands for one Tk interpreter. It returns the first initialization error.
 func loadWindowScripts() error {
+    for _, style := range chrome.FrameStyles() {
+        key := "pmFrame(" + style.Theme + ")"
+        values := []string{style.Face, style.Active, style.Inactive, num(style.Cell)}
+
+        if _, err := evalWords("set", key, strings.Join(values, " ")); err != nil {
+            return err
+        }
+    }
+
+    if _, err := evalWords("set", "pmFrameInset", num(chrome.FrameInset)); err != nil {
+        return err
+    }
+
+    if _, err := evalWords("set", "pmPaletteInset", num(chrome.PaletteInset)); err != nil {
+        return err
+    }
+
     source := strings.Join([]string{script, warp, themeScript, browserScript, menuScript}, "\n")
     _, err := evalScript(strings.ReplaceAll(source, "\r\n", "\n"))
 

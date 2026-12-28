@@ -280,8 +280,9 @@ func checkMonitorBounds(screen bool) error {
     return nil
 }
 
-// frameTest exercises the enlarged grips and caption buttons in Tk. A pointer move
-// after the second double-click used to reapply the full-screen drag geometry.
+// frameTest exercises the shared frame metrics, enlarged grips and caption
+// buttons in Tk. A pointer move after the second double-click used to
+// reapply the full-screen drag geometry.
 const frameTest = `
 proc doubleClick {time} {
     foreach phase {ButtonPress ButtonRelease ButtonPress ButtonRelease} {
@@ -297,6 +298,21 @@ finishControls
 showWindow
 update
 set original [wm geometry .]
+
+# The flat resize grips cover the full document edge. A single recessed
+# title uses the same active and inactive colors as the web package.
+set inset [px $::pmFrameInset]
+if {[winfo width .edgew] != $inset || [winfo height .edgen] != $inset ||
+    [.edgew cget -relief] ne "flat" || [.edgew cget -background] ne $::face ||
+    [.caption.title cget -relief] ne "sunken" ||
+    [winfo width .caption.close] != [px $::captionCell]} {
+    error "inconsistent PM frame geometry"
+}
+set wasActive [captionState false]
+if {[.caption.title cget -background] ne $::inactiveBlue} {error "inactive caption color"}
+captionState true
+if {[.caption.title cget -background] ne $::blue} {error "active caption color"}
+captionState $wasActive
 
 # Drag from inside the client, beyond the small visible frame. The corner
 # moves both sides and a side grip must keep the other dimension fixed.

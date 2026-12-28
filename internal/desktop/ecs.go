@@ -4,11 +4,17 @@ import "pmanywhere/internal/chrome"
 
 // prepareCaption caches caption controls and menu arrows at monitor DPI.
 func prepareCaption(theme string, dpi int) {
-    size := pixels(18, dpi)
+    cell := chrome.CaptionCell
 
-    if theme == "ecs" {
-        size = pixels(24, dpi)
+    for _, style := range chrome.FrameStyles() {
+        if style.Theme == theme {
+            cell = style.Cell
+
+            break
+        }
     }
+
+    size := pixels(cell, dpi)
 
     if call("setControlSize", theme, num(size)) == "cached" {
         return
