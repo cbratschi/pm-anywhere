@@ -168,6 +168,7 @@ func TestBitmapStandardDialogs(t *testing.T) {
     }
 
     file, err := m.Drive.Put(name, m.Image.Resource(rtBitmap, bitmapID))
+
     if err != nil {
         t.Fatal(err)
     }

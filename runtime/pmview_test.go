@@ -27,6 +27,7 @@ func checkPMView(t *testing.T, file string) {
 
     m := loadTest(t, program.PMViewInstaller, "", "C:\\" + file)
     src, err := os.ReadFile("../apps/" + file)
+
     if err != nil {
         t.Fatal(err)
     }

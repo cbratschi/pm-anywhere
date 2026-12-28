@@ -43,6 +43,7 @@ func TestScreenFonts(t *testing.T) {
     copy(b[2 * page - 1:], "aabbccdd")
 
     res, err := ScreenFonts(b)
+
     if err != nil {
         t.Fatal(err)
     }

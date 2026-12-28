@@ -20,6 +20,7 @@ func TestDemoLifecycle(t *testing.T) {
 
     m := loadTest(t, "bitmap.zip", "", "C:\\SPIRAL.BMP")
     name, err := m.Drive.Put("SPIRAL.BMP", data)
+
     if err != nil {
         t.Fatal(err)
     }

@@ -24,6 +24,7 @@ func TestLibraryBoundary(t *testing.T) {
 
         l.loadLibrary("A")
     }()
+
     if err == nil {
         t.Fatal("accepted a cycle")
     }

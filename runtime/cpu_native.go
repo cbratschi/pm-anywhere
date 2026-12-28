@@ -80,6 +80,7 @@ func cpuLibraryPath(override string) (string, error) {
     }
 
     exe, err := os.Executable()
+
     if err != nil {
         return "", err
     }
@@ -89,6 +90,7 @@ func cpuLibraryPath(override string) (string, error) {
     }
 
     dir, err := hostlib.Directory(exe)
+
     if err != nil {
         return "", err
     }

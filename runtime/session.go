@@ -144,6 +144,7 @@ func (s *SessionStart) Arguments() string {
 // leave no live guest.
 func (s *SessionStart) Open() (*Machine, error) {
     m, err := NewWithLibraries(s.Name, s.Image, s.Arguments(), s.Libraries)
+
     if err != nil {
         return nil, err
     }
@@ -218,6 +219,7 @@ func (d *Drive) PutSessionFile(name string, content, status []byte) error {
     }
 
     key, err := d.Put(name, content)
+
     if err != nil {
         return err
     }
@@ -273,6 +275,7 @@ func (m *Machine) startSession(p params) int {
         }
 
         image, err := m.Drive.CopyFile(name)
+
         if err != nil {
             return rcFileNotFound
         }

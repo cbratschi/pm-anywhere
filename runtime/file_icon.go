@@ -78,6 +78,7 @@ func (m *Machine) loadIconFile(key string) *image.RGBA {
     } else if bytes.HasPrefix(data, []byte("MZ")) || bytes.HasPrefix(data, []byte("LX")) {
         if key != m.Name {
             other, err := Load(data)
+
             if err != nil {
                 return nil
             }

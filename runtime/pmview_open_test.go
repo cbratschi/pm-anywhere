@@ -96,6 +96,7 @@ func TestPMViewOpenMenus(t *testing.T) {
 
         if target.command == pmViewThumbSize {
             sizes, err := m.TrackSubmenu(target.command, true)
+
             if err != nil {
                 t.Fatal(err)
             }
@@ -275,6 +276,7 @@ func checkPMViewNewWindows(t *testing.T, gesture string) {
     pmViewStep(t, m.ContextAt(pmViewJuliaX, pmViewJuliaY))
 
     starts, err := m.SessionStarts(pmViewNewWindow, firstChildSession, sessions)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -290,9 +292,11 @@ func checkPMViewNewWindows(t *testing.T, gesture string) {
 
         if gesture == "Control" {
             child, err := starts[i].Open()
+
             if err != nil {
                 t.Fatal(err)
             }
+
             defer child.Close()
 
             pmViewStep(t, child.Run())

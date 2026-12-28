@@ -30,6 +30,7 @@ type ChildProgram struct {
 // setup work. Its separate execution budget cannot extend the job limit.
 func (m *Machine) prepareChild(tool *ChildProgram) error {
     started := time.Now()
+
     defer func() {
         m.deadline = m.deadline.Add(time.Since(started))
 
@@ -94,6 +95,7 @@ func (m *Machine) execGuest(p params) int {
     }
 
     child, err := NewWithLibraries(tool.Name, tool.Image, args, tool.Libraries)
+
     if err != nil {
         return rcBadEXEFormat
     }

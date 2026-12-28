@@ -71,6 +71,7 @@ func TestFrameWorkerBudget(t *testing.T) {
     }
 
     changed, err := m.WakeWorker()
+
     if err != nil {
         t.Fatal(err)
     }

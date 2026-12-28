@@ -11,14 +11,17 @@ import (
 // ExampleNew shows the first idle boundary of an interactive guest.
 func ExampleNew() {
     name, data, err := program.Read("apps/bitmap.zip", "")
+
     if err != nil {
         log.Fatal(err)
     }
 
     m, err := pm.New(name, data, "")
+
     if err != nil {
         log.Fatal(err)
     }
+
     defer m.Close()
 
     if err := m.Run(); err != nil {
@@ -40,6 +43,7 @@ func ExampleNew() {
 func ExampleDrive_Put() {
     drive := pm.NewDrive()
     name, err := drive.Put("docs/Grüße.txt", []byte("Hello"))
+
     if err != nil {
         log.Fatal(err)
     }

@@ -182,6 +182,7 @@ func TestFileAndPipeServices(t *testing.T) {
     }
 
     key, err := m.Drive.Put("NOTES.TXT", nil)
+
     if err != nil {
         t.Fatal(err)
     }

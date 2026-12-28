@@ -132,6 +132,7 @@ import (
 // loadCPU publishes the typed calls only after all symbols resolve.
 func loadCPU(path string) {
     name := C.CString(path)
+
     defer C.free(unsafe.Pointer(name))
 
     var message [1024]C.char

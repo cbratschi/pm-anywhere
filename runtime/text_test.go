@@ -142,6 +142,7 @@ func TestOpaqueTextClip(t *testing.T) {
 func TestPMTextMetrics(t *testing.T) {
     if path := os.Getenv("PMANYWHERE_TEST_FONT"); path != "" {
         data, err := os.ReadFile(path)
+
         if err != nil {
             t.Fatal(err)
         }

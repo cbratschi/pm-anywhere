@@ -271,11 +271,13 @@ func TestFileBrowserInfo(t *testing.T) {
 
     m := loadTest(t, archive, programName, root)
     data, err := program.ReadFile("../apps/" + archive)
+
     if err != nil {
         t.Fatal(err)
     }
 
     modules, dates, err := program.ArchiveModules(data, programName)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -364,6 +366,7 @@ func TestFileBrowserFrames(t *testing.T) {
     for _, closeFirst := range []bool{false, true} {
         m := loadTest(t, "fbrowser.zip", "FBROWSER.EXE", "C:\\")
         _, err := m.Drive.Put("NOTES.TXT", []byte("test"))
+
         if err != nil {
             t.Fatal(err)
         }
@@ -449,6 +452,7 @@ func TestFileBrowserSharedHome(t *testing.T) {
 
     m := loadTest(t, "fbrowser.zip", "FBROWSER.EXE", root)
     _, err := m.Drive.Put(notes, []byte("test"))
+
     if err != nil {
         t.Fatal(err)
     }
@@ -527,6 +531,7 @@ func TestFileBrowserHover(t *testing.T) {
     for _, name := range []string{"HELLO.XML", "NOTES.TXT", "HELLO.XML"} {
         row := browserLine(t, m, name)
         changed, err := m.MovePointer(row.X + 4, row.Y + 6)
+
         if err != nil {
             t.Fatal(err)
         }

@@ -83,6 +83,7 @@ func TestPMViewNewSession(t *testing.T) {
     m, _ := pmViewPair(t)
     title := m.Title()
     original, err := m.Drive.CopyFile(m.Name)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -125,9 +126,11 @@ func TestPMViewNewSession(t *testing.T) {
     }
 
     child, err := request.Open()
+
     if err != nil {
         t.Fatal(err)
     }
+
     defer child.Close()
 
     if err := child.Run(); err != nil {

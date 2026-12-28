@@ -19,14 +19,17 @@ func TestAfterglowDrag(t *testing.T) {
     )
 
     data, err := os.ReadFile("../web/demos/pascal/COAST.EXE")
+
     if err != nil {
         t.Fatal(err)
     }
 
     m, err := New("COAST.EXE", data, "")
+
     if err != nil {
         t.Fatal(err)
     }
+
     defer m.Close()
 
     if err := m.Run(); err != nil {

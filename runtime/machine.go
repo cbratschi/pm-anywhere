@@ -179,6 +179,7 @@ func NewWithDirectory(
     directory map[string][]byte,
 ) (m *Machine, err error) {
     im, err := link(data, libraries)
+
     if err != nil {
         return nil, err
     }
@@ -701,6 +702,7 @@ func (m *Machine) invoke(proc int, args ...int) int {
     }
 
     check(m.depth < len(m.contexts), "callback depth limit")
+
     // Nested PM calls need separate contexts. Reuse them across messages.
     if m.contexts[m.depth] == 0 {
         uc(ctxAlloc(m.handle, &m.contexts[m.depth]))

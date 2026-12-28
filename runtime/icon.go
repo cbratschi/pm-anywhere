@@ -342,6 +342,7 @@ func resourceBitmap(raw []byte) image.Image {
     }
 
     img, err := bmp.Decode(bytes.NewReader(raw))
+
     if err != nil {
         return nil
     }

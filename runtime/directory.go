@@ -307,6 +307,7 @@ func (m *Machine) findNext(handle, out, capacity, count int) int {
 
     e := s.remaining[0]
     name, err := charmap.CodePage850.NewEncoder().Bytes([]byte(e.name))
+
     if err != nil {
         return rcInvalidName
     }

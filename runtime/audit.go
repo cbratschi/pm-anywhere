@@ -20,6 +20,7 @@ type Import struct {
 // describe only the distinct imports left for the host to handle.
 func StaticImports(data []byte, libraries map[string][]byte) ([]Import, error) {
     im, err := link(data, libraries)
+
     if err != nil {
         return nil, err
     }

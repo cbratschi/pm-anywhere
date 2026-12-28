@@ -24,6 +24,7 @@ func TestCPULibraryPath(t *testing.T) {
     }
 
     exe, err := os.Executable()
+
     if err != nil {
         t.Fatal(err)
     }
@@ -52,6 +53,7 @@ func TestCPULibraryPath(t *testing.T) {
 // Packaged tests use the adjacent engine without an environment override.
 func TestNativeCPU(t *testing.T) {
     path, err := cpuLibraryPath(os.Getenv("PMANYWHERE_UNICORN"))
+
     if err != nil {
         t.Fatal(err)
     }

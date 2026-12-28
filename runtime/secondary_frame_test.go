@@ -20,6 +20,7 @@ func pmViewPair(t *testing.T) (*Machine, *Observations) {
 
     for _, name := range []string{"SPIRAL.BMP", "JULIA.BMP"} {
         data, err := os.ReadFile("../apps/" + name)
+
         if err != nil {
             t.Fatal(err)
         }
@@ -784,6 +785,7 @@ func clickPMViewLabel(t *testing.T, m *Machine, label string) {
 func TestPMViewFolderTree(t *testing.T) {
     m, _ := pmViewPair(t)
     data, err := m.Drive.CopyFile("JULIA.BMP")
+
     if err != nil {
         t.Fatal(err)
     }
@@ -1028,11 +1030,13 @@ func checkPMViewPNG(t *testing.T, m *Machine, source []byte) {
     const width, height = 640, 420
 
     data, err := m.Drive.CopyFile("C:\\COPY.PNG")
+
     if err != nil {
         t.Fatal(err)
     }
 
     img, err := png.Decode(bytes.NewReader(data))
+
     if err != nil {
         t.Fatal(err)
     }
@@ -1061,6 +1065,7 @@ func pmViewBMPPixels(t *testing.T, m *Machine, name string) []byte {
     t.Helper()
 
     data, err := m.Drive.CopyFile(name)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -1146,6 +1151,7 @@ func checkPreferencePages(t *testing.T, m *Machine) {
 func TestPMViewPicker(t *testing.T) {
     m := loadTest(t, program.PMViewInstaller, "", "C:\\SPIRAL.BMP")
     data, err := os.ReadFile("../apps/SPIRAL.BMP")
+
     if err != nil {
         t.Fatal(err)
     }

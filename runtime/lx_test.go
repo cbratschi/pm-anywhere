@@ -54,6 +54,7 @@ func TestIteratedPage(t *testing.T) {
 
             expand(dst, bad, 1)
         }()
+
         if err == nil {
             t.Fatalf("accepted %x", bad)
         }

@@ -62,6 +62,7 @@ func TestEntryProtection(t *testing.T) {
 func TestPMViewFileOperations(t *testing.T) {
     m, _ := pmViewPair(t)
     source, err := m.Drive.CopyFile("SPIRAL.BMP")
+
     if err != nil {
         t.Fatal(err)
     }

@@ -160,6 +160,7 @@ func (m *Machine) helpMessage(h *helpInstance, msg, a, b int) int {
     }
 
     book, err := ipf.Open(data)
+
     if err != nil {
         return helpInvalidBook
     }

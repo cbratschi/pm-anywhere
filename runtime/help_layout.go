@@ -164,6 +164,7 @@ func (p *helpPage) text(text string, x, y int, face pmfont.Face, link int) {
 // pixel count so repeated image records share one allocation budget.
 func (p *helpPage) figure(book *ipf.Book, span ipf.Span, remaining int) int {
     source, err := book.Picture(span.Picture, remaining)
+
     if err != nil {
         return 0
     }

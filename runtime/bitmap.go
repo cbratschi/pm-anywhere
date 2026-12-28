@@ -203,6 +203,7 @@ func (m *Machine) storeImage(raw []byte) int {
         width, height = int(le.Uint16(raw[18:])), int(le.Uint16(raw[20:]))
     } else {
         cfg, err := bmp.DecodeConfig(bytes.NewReader(raw))
+
         if err != nil {
             return 0
         }

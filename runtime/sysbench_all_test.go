@@ -99,9 +99,11 @@ func TestSysbenchAll(t *testing.T) {
     }
 
     f, err := os.OpenFile(path, os.O_WRONLY | os.O_CREATE | os.O_EXCL, 0600)
+
     if err != nil {
         t.Fatal(err)
     }
+
     defer f.Close()
 
     if err := json.NewEncoder(f).Encode(result); err != nil {

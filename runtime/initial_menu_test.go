@@ -35,6 +35,7 @@ func TestPMViewActionBar(t *testing.T) {
 
     initial := path[0].Children
     live, err := m.TrackSubmenu(editMenu, true)
+
     if err != nil {
         t.Fatal(err)
     }

@@ -244,6 +244,7 @@ func TestApplicationName(t *testing.T) {
 // sibling path. Returning a launch error must release only the new machine.
 func TestRejectedApplicationDirectory(t *testing.T) {
     name, data, err := program.Read("../apps/bitmap.zip", "BITMAP.EXE")
+
     if err != nil {
         t.Fatal(err)
     }

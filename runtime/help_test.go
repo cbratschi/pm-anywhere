@@ -30,11 +30,13 @@ func pmViewBook(t *testing.T, m *Machine) *ipf.Book {
     t.Helper()
 
     archive, err := program.ReadFile("../apps/" + program.PMViewInstaller)
+
     if err != nil {
         t.Fatal(err)
     }
 
     data, err := program.PMViewHelp(archive)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -44,6 +46,7 @@ func pmViewBook(t *testing.T, m *Machine) *ipf.Book {
     }
 
     book, err := ipf.Open(data)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -68,6 +71,7 @@ func TestPMViewHelpBook(t *testing.T) {
 
     for i := range book.Topics {
         spans, err := book.Article(i)
+
         if err != nil {
             t.Fatalf("topic %d, %v", i, err)
         }

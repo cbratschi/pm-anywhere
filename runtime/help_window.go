@@ -169,6 +169,7 @@ func (w *helpWindow) open(pos helpPosition) bool {
 
         default:
             parts, err := w.book.Article(pos.topic)
+
             if err != nil {
                 return false
             }

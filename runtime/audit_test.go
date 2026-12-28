@@ -12,19 +12,23 @@ func TestAfterglowImports(t *testing.T) {
     useTestEngine(t)
 
     data, err := os.ReadFile("../web/demos/pascal/COAST.EXE")
+
     if err != nil {
         t.Fatal(err)
     }
 
     imports, err := StaticImports(data, nil)
+
     if err != nil {
         t.Fatal(err)
     }
 
     m, err := New("COAST.EXE", data, "")
+
     if err != nil {
         t.Fatal(err)
     }
+
     defer m.Close()
 
     stats := m.ObserveImports()
