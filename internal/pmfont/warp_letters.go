@@ -1,5 +1,7 @@
 package pmfont
 
+import "math"
+
 // capital draws the upright and curved capitals with the same pen and
 // cap line. B, P and R share the spine and shoulder of their upper bowl.
 func (p *warpPen) capital(r rune) bool {
@@ -32,7 +34,10 @@ func (p *warpPen) capital(r rune) bool {
             p.block(0, 0, s, h)
             p.stroke(p.capRadius, left, top, right, top, right, base, left, base)
 
-        case 'C', 'G':
+        case 'C':
+            p.capitalC()
+
+        case 'G':
             p.openBowl(r)
 
         case 'E', 'F':
@@ -183,6 +188,42 @@ func (p *warpPen) straightLetter(r rune) bool {
     }
 
     return true
+}
+
+// capitalC keeps the curvature of O on the left and stops the two right
+// arcs partway through their turns. Inset symbols have no separate bitmap
+// measurement and keep the common bowl.
+func (p *warpPen) capitalC() {
+    const (
+        noTip         = 0           // No right edge in the upper half of the cell.
+        quarterCircle = math.Pi / 2 // A complete turn from a bar to an upright.
+    )
+
+    w, h, s, t := p.width, p.height, p.stem, p.bar
+    radius := min(p.capRadius, (w - s) / 2, (h - t) / 2)
+    rx, ry := radius + s / 2, radius + t / 2
+    ix, iy := radius - s / 2, radius - t / 2
+
+    if p.upperTip == noTip || ix <= 0 || iy <= 0 {
+        p.openBowl('C')
+
+        return
+    }
+
+    //split the angle between the last ink row and a full turn to preserve
+    //a rounded shoulder even when the bold bitmap ends on the first row
+    terminal := math.Acos(max(0, 1 - p.upperTip / ry))
+    angle := (terminal + quarterCircle) / 2
+    center := w - rx * math.Sin(angle)
+
+    p.terminalArc(center, ry, rx, -ry, angle, 0)
+    p.quarterTurn(0, 0, -rx, 0, 0, ry)
+    p.quarterTurn(0, h, 0, ry, rx, 0)
+    p.terminalArc(center, h - ry, rx, ry, 0, angle)
+    p.terminalArc(center, h - ry, ix, iy, angle, 0)
+    p.quarterTurn(s, h - t, -ix, 0, 0, -iy)
+    p.quarterTurn(s, t, 0, -iy, ix, 0)
+    p.terminalArc(center, ry, ix, -iy, 0, angle)
 }
 
 // openBowl cuts the common C stroke at the measured x-height or capital

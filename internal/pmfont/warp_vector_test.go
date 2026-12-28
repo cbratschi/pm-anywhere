@@ -57,6 +57,20 @@ func syntheticWarpCache(t *testing.T) []byte {
 
             //project the foot one column beyond the upright in the hollow test cell
             s.Rows['a'][11] = 0x3a00
+
+            //give the smaller C flat ends and the larger one a short hook
+            s.Rows['C'] = [strikeSide]uint16{
+                4: 0x3e00, 0x4000, 0x4000, 0x4000,
+                0x4000, 0x4000, 0x4000, 0x3e00,
+            }
+
+            if em == warpLargeEm {
+                s.Rows['C'] = [strikeSide]uint16{
+                    4: 0x3c00, 0x4200, 0x4000, 0x4000,
+                    0x4000, 0x4000, 0x4200, 0x3c00,
+                }
+            }
+
             s.Rows['I'] = [16]uint16{4: 0x1000, 0x1000}
             s.Rows['-'] = [16]uint16{8: 0x7c00}
             s.Rows['y'] = [16]uint16{6: 0x8000}
@@ -166,6 +180,7 @@ func TestWarpVector(t *testing.T) {
             m := f.Metrics()
 
             checkWarpGlyphs(t, m)
+            checkWarpCapitalC(t, m.bitmap)
             checkWarpFoot(t, m.bitmap)
             checkWarpSpacing(t, f, sourceWidth)
 
@@ -183,6 +198,47 @@ func TestWarpVector(t *testing.T) {
 
     if family != "" || data != nil || WarpDisplayFonts() != nil {
         t.Fatal("private display fonts survived deselection")
+    }
+}
+
+// checkWarpCapitalC checks that both tips stop at the same depth. The
+// shoulder should round past the final pixel at the right edge without
+// adding an entire extra row or closing the opening like a capital O.
+func checkWarpCapitalC(t *testing.T, s *strike) {
+    t.Helper()
+
+    box := s.inkBounds('C')
+    edge := box.Max.X * warpUnits
+    top := (int(s.Fields[warpAscent]) - box.Min.Y) * warpUnits
+    bottom := top - box.Dy() * warpUnits
+    depth := 0
+
+    for y := box.Min.Y; y < box.Min.Y + box.Dy() / 2; y++ {
+        if s.Rows['C'][y] & (firstDot >> (box.Max.X - 1)) != 0 {
+            depth = (y - box.Min.Y + 1) * warpUnits
+        }
+    }
+
+    paths, fitted := s.fittedContours('C')
+    upper, lower := bottom, top
+
+    for _, path := range paths {
+        for _, point := range path {
+            if !point.control && point.X == edge {
+                upper = max(upper, point.Y)
+                lower = min(lower, point.Y)
+            }
+        }
+    }
+
+    if !fitted || upper <= lower || top - upper != lower - bottom ||
+        top - upper <= depth || top - upper >= depth + warpUnits {
+        t.Fatalf(
+            "capital C tip depths %d and %d, expected a partial turn past %d font units",
+            top - upper,
+            lower - bottom,
+            depth,
+        )
     }
 }
 

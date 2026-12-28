@@ -108,6 +108,7 @@ func TestPersonalCache(t *testing.T) {
             }
 
             checkWarpGlyphs(t, m)
+            checkWarpCapitalC(t, m.bitmap)
             t.Log(em, bold, m.Width("Address: "), m.Width("Unregistered"))
         }
     }

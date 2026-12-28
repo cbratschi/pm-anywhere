@@ -112,6 +112,30 @@ func (p *warpPen) quarterTurn(x, y, dx, dy, ex, ey float64) {
     p.bend(x + ex * control, y + ey * control, x + ex, y + ey)
 }
 
+// terminalArc joins two angles in radians on an ellipse centered at x, y.
+// The angles start on the vertical axis toward the signed radius ry.
+// Each quadratic control point is the intersection of the endpoint tangents.
+func (p *warpPen) terminalArc(x, y, rx, ry, start, end float64) {
+    const sections = 2 // Match quarterTurn with at most 45 degrees per quadratic.
+
+    step := (end - start) / sections
+    scale := math.Cos(step / 2)
+
+    p.line(x + rx * math.Sin(start), y + ry * math.Cos(start))
+
+    for i := range sections {
+        tip := start + float64(i + 1) * step
+        mid := tip - step / 2
+
+        p.bend(
+            x + rx * math.Sin(mid) / scale,
+            y + ry * math.Cos(mid) / scale,
+            x + rx * math.Sin(tip),
+            y + ry * math.Cos(tip),
+        )
+    }
+}
+
 // slant draws a straight oblique with horizontal terminals. The centerline
 // joins the given points and the weight is measured perpendicular to it.
 func (p *warpPen) slant(x, y, end, bottom, weight float64) {

@@ -23,6 +23,7 @@ type warpPen struct {
     foot                  float64 // Width of the final scanline, for optional terminals.
     dot                   float64 // Height of the leading dot on i and j.
     upperWidth            float64 // Width of the first half, before a leg or tail.
+    upperTip              float64 // Depth in rows of the last upper pixel at the right edge.
     flatTop, flatBase     bool    // Open terminals that finish on the first or final row.
     paths                 [][]outlinePoint
     active                []outlinePoint
@@ -186,6 +187,10 @@ func (s *strike) fitLetter(code byte, r rune) ([][]outlinePoint, bool) {
     for y := bounds.Min.Y; y < bounds.Min.Y + bounds.Dy() / 2; y++ {
         right := strikeSide - bits.TrailingZeros16(s.Rows[code][y])
         p.upperWidth = max(p.upperWidth, float64(right - bounds.Min.X))
+
+        if right == bounds.Max.X {
+            p.upperTip = float64(y - bounds.Min.Y + 1)
+        }
     }
 
     if !p.capital(r) && !p.lowercase(r) && !p.numeral(r) && !p.punctuation(r) {
