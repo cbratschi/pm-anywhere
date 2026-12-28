@@ -238,6 +238,14 @@ func NewWithDirectory(
 
     m.setup(im, m.Name, args)
 
+    if len(im.farImports) != 0 {
+        m.segments[traps] = im.aliases[traps]
+
+        for _, index := range im.farImports {
+            m.termStub(index)
+        }
+    }
+
     if im.portIO {
         m.sound.resetMixer()
 

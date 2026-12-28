@@ -108,7 +108,8 @@ type Image struct {
     resources          map[resourceID][]byte
     resourceAddr       map[resourceID]int // Mapped pointer returned by DosGetResource.
     aliases            map[int]int
-    portIO             bool // Image has 16-bit IOPL call gates.
+    farImports         []int // Flat import indexes in the order of fixed 16:16 entry points.
+    portIO             bool  // Image has IOPL call gates.
     entry, stack, kind int
     libraries          []library // Dependency order for DLL initialization.
     Pages              int       // Logical pages described by the LX page table.
@@ -265,6 +266,15 @@ func (l *linker) decode(data []byte, dll bool) *Image {
         check(u(lxEntryTable) > 0, "missing DLL entry table")
 
         im.entries = readEntries(reader{hdr, u(lxEntryTable)})
+
+        for _, entry := range im.entries {
+            if entry.gate {
+                im.portIO = true
+
+                break
+            }
+        }
+
         im.names = map[string]int{}
 
         if u(lxResidentNames) != 0 {
@@ -335,8 +345,21 @@ func readEntries(r reader) []entryPoint {
     return entries
 }
 
-// Internal fixups point into guest objects. Imported calls target two-byte
-// stubs that pass control back to Machine.execute.
+// LX source record types from the linear executable fixup format. A split
+// selector and offset must modify only the indicated word of the image.
+const (
+    lxSourceMask = 0x0f
+    lxSelector   = 2
+    lxPointer16  = 3
+    lxOffset16   = 5
+    lxPointer32  = 6
+    lxOffset32   = 7
+    lxRelative32 = 8
+)
+
+// relocate patches internal fixups and imported functions. Flat imports
+// target two-byte stubs. Far references retain their segmented calling
+// convention, including those split across separate selector and offset records.
 func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
     u := func(n int) int { return int(le.Uint32(hdr[n:])) }
 
@@ -352,8 +375,10 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
 
         for r.p < len(r.data) {
             src, flags := r.u8(), r.u8()
-            mode := src & 15
-            validMode := mode == 3 || mode == 6 || mode == 7 || mode == 8
+            mode := src & lxSourceMask
+            segmentedTarget := mode == lxSelector || mode == lxPointer16 || mode == lxOffset16
+            validMode := segmentedTarget || mode == lxPointer32 ||
+                mode == lxOffset32 || mode == lxRelative32
 
             check(validMode && flags & 8 == 0, "unsupported LX relocation %#x/%#x", src, flags)
 
@@ -386,21 +411,16 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
                         if entry.gate {
                             im.portIO = true
                         }
-                    } else {
+                    } else if mode != lxSelector {
+                        //a selector-only internal fixup has no target offset
                         disp = r.offset(flags & 16 != 0)
                     }
 
                     base := im.obj(index, disp).addr
                     target = base + disp
 
-                    if mode == 3 {
-                        if im.aliases[base] == 0 {
-                            im.aliases[base] = aliasSelector(len(im.aliases))
-                        }
-
-                        check(disp <= wordMask, "far offset too large")
-
-                        target = im.aliases[base] << wordBits | disp
+                    if segmentedTarget {
+                        target = l.farAddress(base, disp)
                     }
 
                 case 1, 2:
@@ -428,7 +448,11 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
                         key = fmt.Sprintf("%s.%d", module, ord)
                     }
 
-                    target = l.resolve(module, key, ord)
+                    if segmentedTarget {
+                        target = l.resolveFar(module, key, ord)
+                    } else {
+                        target = l.resolve(module, key, ord)
+                    }
 
                 default:
                     panic("unsupported LX target")
@@ -450,14 +474,25 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
                 off := m.offset + pos
                 value := target
 
-                if mode == 8 {
-                    value -= m.obj.addr + off + 4
+                if mode == lxRelative32 {
+                    value -= m.obj.addr + off + dwordBytes
                 }
 
-                le.PutUint32(m.obj.data[off:], uint32(value))
+                field := m.obj.data[off:]
 
-                if mode == 6 {
-                    le.PutUint16(m.obj.data[off + 4:], 8)
+                switch mode {
+                    case lxSelector:
+                        le.PutUint16(field, uint16(value >> wordBits))
+
+                    case lxOffset16:
+                        le.PutUint16(field, uint16(value))
+
+                    case lxPointer32:
+                        le.PutUint32(field, uint32(value))
+                        le.PutUint16(field[dwordBytes:], flatCodeSelector)
+
+                    default:
+                        le.PutUint32(field, uint32(value))
                 }
             }
         }

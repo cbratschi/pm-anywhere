@@ -11,7 +11,7 @@ const apiSurfaceExtent = 64
 
 // newAPIMachine maps the process information block and a small scratch stack
 // for direct ordinal calls. It does not need a proprietary guest executable.
-func newAPIMachine(t *testing.T) *Machine {
+func newAPIMachine(t testing.TB) *Machine {
     t.Helper()
 
     m := newRasterMachine(t, apiSurfaceExtent, apiSurfaceExtent)

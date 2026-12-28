@@ -68,11 +68,34 @@ func (m *Machine) fileInfo(k string, p params) int {
         return rcInvalidLevel
     }
 
+    //older runtimes pass FILESTATUS with a USHORT attribute field
+    const shortStatus = statusAttributes + wordBytes
+
+    entry := m.Drive.directoryEntry(k, "")
+
+    if p[1] == filStandard && p[3] == shortStatus && p[2] != nullPointer {
+        m.words(
+            p[2],
+            entry.created,
+            entry.accessed,
+            entry.written,
+            entry.size,
+            allocatedBytes(entry.size),
+        )
+
+        var attributes [wordBytes]byte
+
+        le.PutUint16(attributes[:], uint16(entry.attributes))
+        m.write(p[2] + statusAttributes, attributes[:])
+
+        return rcOK
+    }
+
     if p[3] < size || p[2] == nullPointer {
         return rcBufferOverflow
     }
 
-    m.writeFileStatus(p[2], p[1], m.Drive.directoryEntry(k, ""))
+    m.writeFileStatus(p[2], p[1], entry)
 
     return 0
 }

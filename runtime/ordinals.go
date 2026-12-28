@@ -516,6 +516,7 @@ func (c exportCatalog) registerServices() {
     pmshapi.add(117, "PrfQueryProfileData", (*Machine).prfQueryProfileData)
     pmshapi.add(118, "PrfWriteProfileData", (*Machine).prfWriteProfileData)
     pmshapi.add(119, "WinStartApp", (*Machine).winStartApp)
+    pmshapi.add(120, "WinAddSwitchEntry", (*Machine).winAddSwitchEntry)
     pmshapi.add(121, "WinCreateSwitchEntry", (*Machine).winCreateSwitchEntry)
     pmshapi.add(123, "WinChangeSwitchEntry", (*Machine).winChangeSwitchEntry)
     pmshapi.add(124, "WinQuerySwitchEntry", (*Machine).winQuerySwitchEntry)

@@ -12,6 +12,11 @@ const switchControlSize = 96
 // The list is private to the virtual session and never contains host tasks.
 const switchPID = 12
 
+// winAddSwitchEntry registers the caller's SWCNTRL without a HAB argument.
+func (m *Machine) winAddSwitchEntry(p params) int {
+    return m.updateSwitch(params{nullHandle, p[0]}, false)
+}
+
 // winCreateSwitchEntry creates a validated SWCNTRL record for the current process.
 func (m *Machine) winCreateSwitchEntry(p params) int {
     return m.updateSwitch(p, false)

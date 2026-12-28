@@ -12,7 +12,7 @@ const rasterPage = 0x1000000
 
 // newRasterMachine gives each test an isolated worker frame and a guest page
 // for the GPI parameter buffers. The test owns the guest CPU until cleanup.
-func newRasterMachine(t *testing.T, width, height int) *Machine {
+func newRasterMachine(t testing.TB, width, height int) *Machine {
     t.Helper()
     useTestEngine(t)
     bindCPU()

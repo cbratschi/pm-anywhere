@@ -255,10 +255,15 @@ func (c *cpu) putText(p int, s string, limit int) int {
 // descriptor writes one eight-byte x86 segment descriptor to the guest GDT.
 // Flat selectors use page granularity. Tiled aliases cover exactly 64 KiB.
 func (c *cpu) descriptor(slot, base, access, mode int) {
-    c.write(gdt + slot, []byte{
+    c.write(gdt + slot, segmentBytes(base, access, mode))
+}
+
+// segmentBytes encodes a GDT entry for the owner or an isolated worker.
+func segmentBytes(base, access, mode int) []byte {
+    return []byte{
         byteMask, byteMask, byte(base), byte(base >> byteBits),
         byte(base >> wordBits), byte(access), byte(mode), byte(base >> (wordBits + byteBits)),
-    })
+    }
 }
 
 // setup maps LX objects and builds the initial OS/2 process environment.
@@ -302,7 +307,21 @@ func (c *cpu) setup(im *Image, name, args string) {
     c.descriptor(threadInfoSelector, tib, writableData, flatMode)
 
     for base, slot := range im.aliases {
-        c.descriptor(slot, base, readableCode, tileMode)
+        bits := readableCode
+
+        for _, object := range im.objects {
+            if object.addr == base && object.flags & executeAccess == 0 {
+                bits = readOnlyData
+
+                if object.flags & writeAccess != 0 {
+                    bits = writableData
+                }
+
+                break
+            }
+        }
+
+        c.descriptor(slot, base, bits, tileMode)
     }
 
     c.segments = map[int]int{}

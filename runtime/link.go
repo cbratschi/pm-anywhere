@@ -24,6 +24,7 @@ type linker struct {
     libraries        []library
     aliases          map[int]int
     imports          []string
+    farImports       []int // Flat import indexes in the order of fixed 16:16 entry points.
     addresses        map[string]int
     budget, nextBase int
 }
@@ -70,6 +71,7 @@ func link(data []byte, files map[string][]byte) (im *Image, err error) {
 
     im.libraries = l.libraries
     im.Imports = l.imports
+    im.farImports = l.farImports
 
     for _, lib := range im.libraries {
         im.objects = append(im.objects, lib.image.objects...)
@@ -81,6 +83,61 @@ func link(data []byte, files map[string][]byte) (im *Image, err error) {
 
 // firstDLLHandle follows the executable's reserved process module handle.
 const firstDLLHandle = mainModule + 1
+
+// farAddress reuses a single 64 KiB selector for all references to a tile.
+func (l *linker) farAddress(base, offset int) int {
+    check(uint(offset) <= wordMask, "far offset too large")
+
+    if l.aliases[base] == nullHandle {
+        l.aliases[base] = aliasSelector(len(l.aliases))
+    }
+
+    return l.aliases[base] << wordBits | offset
+}
+
+// resolveFar links guest DLL entry points into virtual 16-bit segments.
+// Imported call gates execute with the same virtual devices as internal
+// gates. A system function instead receives one packed Pascal return stub.
+func (l *linker) resolveFar(module, key string, ord int) int {
+    if l.files[module] != nil {
+        im := l.loadLibrary(module)
+
+        if ord == lookupByName {
+            ord = im.names[strings.TrimPrefix(key, module + ".")]
+        }
+
+        check(ord > 0 && ord <= len(im.entries), "missing guest DLL export %s", key)
+
+        entry := im.entries[ord - 1]
+        object := im.obj(entry.object, entry.offset)
+
+        if entry.gate {
+            im.portIO = true
+        }
+
+        return l.farAddress(object.addr, entry.offset)
+    }
+
+    flat := l.resolve(module, key, ord)
+
+    if flat < traps {
+        //absolute DOSCALLS selector exports have no associated procedure
+        return flat << wordBits
+    }
+
+    index := (flat - trapAddress(0)) / flatStubBytes
+    slot := slices.Index(l.farImports, index)
+
+    if slot < 0 {
+        slot = len(l.farImports)
+
+        check(slot < maxFarImports, "too many segmented imports")
+
+        l.farImports = append(l.farImports, index)
+    }
+
+    return l.farAddress(traps, farStubBase + slot * farStubBytes)
+}
 
 // resolve binds a DLL ordinal directly to emulated code. System APIs use
 // two-byte import stubs, with a single slot per symbol across all modules.
@@ -137,7 +194,11 @@ func (l *linker) loadLibrary(name string) *Image {
     return im
 }
 
-// export resolves a one-based ordinal to a guest address.
+// bigObject identifies a 32-bit default operand size in the LX object table.
+const bigObject = 0x2000
+
+// export resolves a one-based ordinal to a flat guest address. A call-gate
+// bundle can point to a 32-bit object. Only a 16-bit gate requires a far call.
 func (im *Image) export(ord int) int {
     if ord <= 0 || ord > len(im.entries) {
         return 0
@@ -145,11 +206,17 @@ func (im *Image) export(ord int) int {
 
     e := im.entries[ord - 1]
 
-    if e.object == 0 || e.gate {
-        return 0
+    if e.object == nullHandle {
+        return nullPointer
     }
 
-    return im.obj(e.object, e.offset).addr + e.offset
+    object := im.obj(e.object, e.offset)
+
+    if e.gate && object.flags & bigObject == 0 {
+        return nullPointer
+    }
+
+    return object.addr + e.offset
 }
 
 // readNames reads length-prefixed LX export names and their ordinals.

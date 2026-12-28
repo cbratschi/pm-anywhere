@@ -13,41 +13,44 @@ type farImport struct {
 // segmented lists APIs entered through 16-bit selectors. Keep these keys
 // distinct from the flat handlers selected by the LX import traps.
 var segmented = map[string]farImport{
-    "KBDCALLS.4":  {"KbdCharIn", 8, (*Machine).kbdCharIn},
-    "KBDCALLS.10": {"KbdGetStatus", 6, (*Machine).kbdGetStatus},
-    "KBDCALLS.11": {"KbdSetStatus", 6, (*Machine).kbdSetStatus},
-    "KBDCALLS.22": {"KbdPeek", 6, (*Machine).kbdPeek},
-    "MONCALLS.2":  {"DosMonRead", 14, (*Machine).dosMonRead},
-    "MONCALLS.3":  {"DosMonClose", 2, (*Machine).dosMonClose},
-    "MONCALLS.4":  {"DosMonOpen", 8, (*Machine).dosMonOpen},
-    "MONCALLS.5":  {"DosMonReg", 14, (*Machine).dosMonReg},
-    "MOUCALLS.8":  {"MouGetNumButtons", 6, (*Machine).mouGetNumButtons},
-    "MOUCALLS.9":  {"MouClose", 2, (*Machine).mouClose},
-    "MOUCALLS.13": {"MouGetNumQueEl", 6, (*Machine).mouGetNumQueEl},
-    "MOUCALLS.15": {"MouGetEventMask", 6, (*Machine).mouGetEventMask},
-    "MOUCALLS.16": {"MouSetEventMask", 6, (*Machine).mouSetEventMask},
-    "MOUCALLS.17": {"MouOpen", 8, (*Machine).mouOpen},
-    "MOUCALLS.18": {"MouRemovePtr", 6, (*Machine).mouRemovePtr},
-    "MOUCALLS.19": {"MouGetPtrPos", 6, (*Machine).mouGetPtrPos},
-    "MOUCALLS.20": {"MouReadEventQue", 10, (*Machine).mouReadEventQue},
-    "MOUCALLS.26": {"MouDrawPtr", 2, (*Machine).mouDrawPtr},
-    "VIOCALLS.1":  {"VioEndPopUp", 2, (*Machine).vioEndPopUp},
-    "VIOCALLS.7":  {"VioScrollUp", 16, (*Machine).vioScrollUp},
-    "VIOCALLS.9":  {"VioGetCurPos", 10, (*Machine).vioGetCurPos},
-    "VIOCALLS.11": {"VioPopUp", 6, (*Machine).vioPopUp},
-    "VIOCALLS.15": {"VioSetCurPos", 6, (*Machine).vioSetCurPos},
-    "VIOCALLS.19": {"VioWrtTTY", 8, (*Machine).vioWrtTTY},
-    "VIOCALLS.21": {"VioGetMode", 6, (*Machine).vioGetMode},
-    "VIOCALLS.22": {"VioSetMode", 6, (*Machine).vioSetMode},
-    "VIOCALLS.24": {"VioReadCellStr", 14, (*Machine).vioReadCellStr},
-    "VIOCALLS.26": {"VioWrtNAttr", 12, (*Machine).vioWrtNAttr},
-    "VIOCALLS.27": {"VioGetCurType", 6, (*Machine).vioGetCurType},
-    "VIOCALLS.29": {"VioGetFont", 6, (*Machine).vioGetFont},
-    "VIOCALLS.31": {"VioGetBuf", 10, (*Machine).vioGetBuf},
-    "VIOCALLS.32": {"VioSetCurType", 6, (*Machine).vioSetCurType},
-    "VIOCALLS.43": {"VioShowBuf", 6, (*Machine).vioShowBuf},
-    "VIOCALLS.46": {"VioGetConfig", 8, (*Machine).vioGetConfig},
-    "VIOCALLS.48": {"VioWrtCharStrAtt", 16, (*Machine).vioWrtCharStrAtt},
+    "DOSCALLS.790": {"VioGetMode", 6, (*Machine).vioGetMode},
+    "DOSCALLS.791": {"VioSetMode", 6, (*Machine).vioSetMode},
+    "DOSCALLS.814": {"VioGetConfig", 8, (*Machine).vioGetConfig},
+    "KBDCALLS.4":   {"KbdCharIn", 8, (*Machine).kbdCharIn},
+    "KBDCALLS.10":  {"KbdGetStatus", 6, (*Machine).kbdGetStatus},
+    "KBDCALLS.11":  {"KbdSetStatus", 6, (*Machine).kbdSetStatus},
+    "KBDCALLS.22":  {"KbdPeek", 6, (*Machine).kbdPeek},
+    "MONCALLS.2":   {"DosMonRead", 14, (*Machine).dosMonRead},
+    "MONCALLS.3":   {"DosMonClose", 2, (*Machine).dosMonClose},
+    "MONCALLS.4":   {"DosMonOpen", 8, (*Machine).dosMonOpen},
+    "MONCALLS.5":   {"DosMonReg", 14, (*Machine).dosMonReg},
+    "MOUCALLS.8":   {"MouGetNumButtons", 6, (*Machine).mouGetNumButtons},
+    "MOUCALLS.9":   {"MouClose", 2, (*Machine).mouClose},
+    "MOUCALLS.13":  {"MouGetNumQueEl", 6, (*Machine).mouGetNumQueEl},
+    "MOUCALLS.15":  {"MouGetEventMask", 6, (*Machine).mouGetEventMask},
+    "MOUCALLS.16":  {"MouSetEventMask", 6, (*Machine).mouSetEventMask},
+    "MOUCALLS.17":  {"MouOpen", 8, (*Machine).mouOpen},
+    "MOUCALLS.18":  {"MouRemovePtr", 6, (*Machine).mouRemovePtr},
+    "MOUCALLS.19":  {"MouGetPtrPos", 6, (*Machine).mouGetPtrPos},
+    "MOUCALLS.20":  {"MouReadEventQue", 10, (*Machine).mouReadEventQue},
+    "MOUCALLS.26":  {"MouDrawPtr", 2, (*Machine).mouDrawPtr},
+    "VIOCALLS.1":   {"VioEndPopUp", 2, (*Machine).vioEndPopUp},
+    "VIOCALLS.7":   {"VioScrollUp", 16, (*Machine).vioScrollUp},
+    "VIOCALLS.9":   {"VioGetCurPos", 10, (*Machine).vioGetCurPos},
+    "VIOCALLS.11":  {"VioPopUp", 6, (*Machine).vioPopUp},
+    "VIOCALLS.15":  {"VioSetCurPos", 6, (*Machine).vioSetCurPos},
+    "VIOCALLS.19":  {"VioWrtTTY", 8, (*Machine).vioWrtTTY},
+    "VIOCALLS.21":  {"VioGetMode", 6, (*Machine).vioGetMode},
+    "VIOCALLS.22":  {"VioSetMode", 6, (*Machine).vioSetMode},
+    "VIOCALLS.24":  {"VioReadCellStr", 14, (*Machine).vioReadCellStr},
+    "VIOCALLS.26":  {"VioWrtNAttr", 12, (*Machine).vioWrtNAttr},
+    "VIOCALLS.27":  {"VioGetCurType", 6, (*Machine).vioGetCurType},
+    "VIOCALLS.29":  {"VioGetFont", 6, (*Machine).vioGetFont},
+    "VIOCALLS.31":  {"VioGetBuf", 10, (*Machine).vioGetBuf},
+    "VIOCALLS.32":  {"VioSetCurType", 6, (*Machine).vioSetCurType},
+    "VIOCALLS.43":  {"VioShowBuf", 6, (*Machine).vioShowBuf},
+    "VIOCALLS.46":  {"VioGetConfig", 8, (*Machine).vioGetConfig},
+    "VIOCALLS.48":  {"VioWrtCharStrAtt", 16, (*Machine).vioWrtCharStrAtt},
 }
 
 // farBinding records a Pascal method and its original LX slot. Use the
@@ -122,8 +125,7 @@ func (m *Machine) termStub(index int) int {
     key := m.imports[index].key
     spec := segmented[key]
 
-    check(spec.call != nil, "unsupported 16-bit import %s", key)
-
+    //an unused static import may be absent from the host ABI
     device := m.consoleDevice()
 
     for pos, installed := range device.calls {
@@ -157,6 +159,9 @@ func (m *Machine) termCall(index int) int {
     binding := m.console.calls[index]
     slot := &m.imports[binding.index]
     spec := binding.spec
+
+    check(spec.call != nil, "unsupported 16-bit import %s", slot.key)
+
     ptr := m.segment(m.reg(ss)) + (m.reg(sp) & wordMask)
     args := farArgs(m.read(ptr + farReturnBytes, spec.bytes))
 

@@ -78,9 +78,8 @@ func (m *Machine) queryProcType(p params) int {
     }
 
     const (
-        procedure16 = 0      // PT_16BIT
-        procedure32 = 1      // PT_32BIT
-        bigObject   = 0x2000 // 32-bit default operand size in the LX object table.
+        procedure16 = 0 // PT_16BIT
+        procedure32 = 1 // PT_32BIT
     )
 
     kind := procedure32
@@ -116,7 +115,7 @@ func (m *Machine) queryProcType(p params) int {
             return rcProcNotFound
         }
 
-        if entry.gate || image.objects[entry.object - 1].flags & bigObject == 0 {
+        if image.objects[entry.object - 1].flags & bigObject == 0 {
             kind = procedure16
         }
     }
