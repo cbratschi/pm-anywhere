@@ -8,6 +8,7 @@ import (
     "image/draw"
     "strings"
     "sync"
+    "unicode/utf8"
 
     "golang.org/x/image/font"
     "golang.org/x/image/font/gofont/gomono"
@@ -43,6 +44,8 @@ var Caption = Face{Name: "WarpSans", Em: 12, Bold: true}
 type Metrics struct {
     Source                             string // Physical family, independent of the name requested by the guest.
     bitmap                             *strike
+    vector                             *vectorData // In-memory outlines of the selected FOCA resource.
+    positioning                        warpPairs   // Pair offsets in private font units at any character box size.
     outline                            *sfnt.Font
     horizontal                         int
     fitAdvance                         bool // High-DPI substitution for a measured bitmap strike.
@@ -187,15 +190,27 @@ func (f Face) Metrics() *Metrics {
 
     i, warp := f.resolve()
     em := f.Size()
-    useStrikes := i >= workplaceRegular && f.Width() == em && (em == 12 || em == 15)
+    useStrikes := i >= workplaceRegular && f.Width() == em && (em == warpSmallEm || em == warpLargeEm)
 
     if set := active.Load(); set != nil {
         if custom := set.match(f, warp); custom != nil {
             return custom.metrics(f)
         }
 
-        if useStrikes && warp && set.warp[0] != nil {
-            return set.warp[(i - workplaceRegular) * 2 + (em - 12) / 3]
+        if warp && set.warp[0] != nil {
+            index := (i - workplaceRegular) * warpStrikes
+
+            if em >= warpLargeEm {
+                index++
+            }
+
+            screen := set.warp[index]
+
+            if useStrikes {
+                return screen
+            }
+
+            return screen.vector.face.metrics(f)
         }
     }
 
@@ -314,8 +329,12 @@ type Painter struct {
 type glyph struct {
     face  *Metrics
     phase int
+    shift int // Horizontal optical correction in private outline units.
     code  byte
 }
+
+// logicalDPI is the guest's baseline screen resolution.
+const logicalDPI = 96
 
 // px rounds a logical pixel distance to the nearest device pixel at the current DPI.
 func (p *Painter) px(n int) int {
@@ -324,11 +343,11 @@ func (p *Painter) px(n int) int {
 
 // mask rasterizes a single cell at the final device density. Rounding the
 // baseline once keeps adjacent characters level even at fractional scaling.
-func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
-    k := glyph{face: m, code: b}
+func (p *Painter) mask(f Face, m *Metrics, b byte, x, shift int) *image.Alpha {
+    k := glyph{face: m, code: b, shift: shift}
 
-    if m.bitmap != nil {
-        k.phase = x * p.dpi % 96
+    if m.bitmap != nil || m.positioning != nil {
+        k.phase = x * p.dpi % logicalDPI
     }
 
     if a := p.masks[k]; a != nil {
@@ -339,7 +358,7 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
         clear(p.masks)
     }
 
-    if m.bitmap != nil {
+    if m.bitmap != nil && m.vector == nil {
         // Round at absolute cell boundaries, including fractional DPI.
         x0 := p.px(x)
         a := image.NewAlpha(image.Rect(0, 0, p.px(x + m.widths[b]) - x0, p.px(m.Height())))
@@ -361,24 +380,39 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
         return a
     }
 
-    a := image.NewAlpha(image.Rect(0, 0, p.px(m.widths[b]) + 1, p.px(m.Height())))
+    const (
+        edgePixel  = 1      // Extra coverage at a fractional glyph boundary.
+        fixedScale = 1 << 6 // Fractional units per pixel in sfnt's signed 26.6 coordinates.
+    )
+
+    width := p.px(m.widths[b]) + edgePixel
+    offset := float32(0)
+
+    if m.positioning != nil {
+        //GpiSetCharBox can change the width independently of the height
+        units := int(m.outline.UnitsPerEm())
+        offset = float32(k.phase * units + shift * m.horizontal * p.dpi) / float32(logicalDPI * units)
+        width += max(0, int(offset) + edgePixel)
+    }
+
+    a := image.NewAlpha(image.Rect(0, 0, width, p.px(m.Height())))
 
     var buf sfnt.Buffer
 
-    path, err := m.outline.LoadGlyph(&buf, m.glyphs[b], fixed.I(f.Size()) * fixed.Int26_6(p.dpi) / 96, nil)
+    em := fixed.I(f.Size()) * fixed.Int26_6(p.dpi) / logicalDPI
+    path, err := m.outline.LoadGlyph(&buf, m.glyphs[b], em, nil)
     if err != nil {
         return a
     }
 
-    xscale := float32(m.horizontal) / float32(f.Size() * 64)
+    xscale := float32(m.horizontal) / float32(f.Size() * fixedScale)
 
     //fit each outline to the guest cell so the next glyph is neither clipped nor displaced
     if m.fitAdvance {
-        em := fixed.I(f.Size()) * fixed.Int26_6(p.dpi) / 96
         advance, err := m.outline.GlyphAdvance(&buf, m.glyphs[b], em, font.HintingNone)
 
         if err == nil && advance > 0 {
-            xscale = float32(m.widths[b] * p.dpi) / float32(96 * advance)
+            xscale = float32(m.widths[b] * p.dpi) / float32(logicalDPI * advance)
         }
     }
 
@@ -386,7 +420,7 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
     z := vector.NewRasterizer(a.Rect.Dx(), a.Rect.Dy())
 
     for _, part := range path {
-        x, y := float32(part.Args[0].X) * xscale, baseline + float32(part.Args[0].Y) / 64
+        x, y := offset + float32(part.Args[0].X) * xscale, baseline + float32(part.Args[0].Y) / fixedScale
 
         switch part.Op {
             case sfnt.SegmentOpMoveTo:
@@ -396,16 +430,21 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
                 z.LineTo(x, y)
 
             case sfnt.SegmentOpQuadTo:
-                z.QuadTo(x, y, float32(part.Args[1].X) * xscale, baseline + float32(part.Args[1].Y) / 64)
+                z.QuadTo(
+                    x,
+                    y,
+                    offset + float32(part.Args[1].X) * xscale,
+                    baseline + float32(part.Args[1].Y) / fixedScale,
+                )
 
             case sfnt.SegmentOpCubeTo:
                 z.CubeTo(
                     x,
                     y,
-                    float32(part.Args[1].X) * xscale,
-                    baseline + float32(part.Args[1].Y) / 64,
-                    float32(part.Args[2].X) * xscale,
-                    baseline + float32(part.Args[2].Y) / 64,
+                    offset + float32(part.Args[1].X) * xscale,
+                    baseline + float32(part.Args[1].Y) / fixedScale,
+                    offset + float32(part.Args[2].X) * xscale,
+                    baseline + float32(part.Args[2].Y) / fixedScale,
                 )
         }
     }
@@ -413,7 +452,7 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
     z.Draw(a, a.Rect, image.Opaque, image.Point{})
 
     //preserve partial coverage on the edges of scaled screen glyphs
-    if m.fitAdvance && p.dpi == 96 {
+    if m.fitAdvance && p.dpi == logicalDPI {
         for i, alpha := range a.Pix {
             a.Pix[i] = byte(min(255, max(0, (int(alpha) - 40) * 255 / 164)))
         }
@@ -424,9 +463,8 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x int) *image.Alpha {
     return a
 }
 
-// scalableFace bypasses both WarpSans and Workplace Sans embedded bitmap
-// strikes at every DPI. Preserve the guest's measured advances and baseline.
-// Explicit host outlines never take this path.
+// scalableFace fits a bundled face's own outlines to its screen advances.
+// Private WarpSans and standalone FOCA bitmaps use their own glyphs.
 func (p *Painter) scalableFace(f Face, source *Metrics) *Metrics {
     if raster := p.outlines[source]; raster != nil {
         return raster
@@ -440,15 +478,9 @@ func (p *Painter) scalableFace(f Face, source *Metrics) *Metrics {
         clear(p.outlines)
     }
 
-    index, _ := f.resolve()
-
-    if index != workplaceBold {
-        index = workplaceRegular
-    }
-
     raster := &Metrics{Ascent: source.Ascent, Descent: source.Descent}
 
-    raster.measureFace(workplace[index - workplaceRegular].font(), f.Width())
+    raster.measureFace(source.outline, f.Width())
 
     raster.widths = source.widths
     raster.fitAdvance = true
@@ -514,23 +546,34 @@ func (p *Painter) Draw(f Face, text string, ink, dpi, limit int) *image.RGBA {
     brush := image.NewUniform(color.RGBA{byte(ink >> 16), byte(ink >> 8), byte(ink), 255})
     raster := m
 
-    if m.bitmap != nil {
+    if m.bitmap != nil && m.outline != nil && m.vector == nil {
         raster = p.scalableFace(f, m)
     }
 
     x := 0
 
-    for _, r := range text {
-        if x >= w {
-            break
+    for len(text) > 0 && x < w {
+        r, size := utf8.DecodeRuneInString(text)
+        b, _ := charmap.CodePage850.EncodeRune(r)
+        origin, shift := p.px(x), 0
+        text = text[size:]
+
+        if m.positioning != nil {
+            //the mask carries the fractional part of the original PM position
+            origin = x * p.dpi / logicalDPI
+
+            if len(text) > 0 {
+                next, _ := utf8.DecodeRuneInString(text)
+                code, _ := charmap.CodePage850.EncodeRune(next)
+                shift = m.positioning[b][code]
+            }
         }
 
-        b, _ := charmap.CodePage850.EncodeRune(r)
-        mask := p.mask(f, raster, b, x)
+        mask := p.mask(f, raster, b, x, shift)
 
         draw.DrawMask(
             out,
-            mask.Rect.Add(image.Pt(p.px(x), 0)),
+            mask.Rect.Add(image.Pt(origin, 0)),
             brush,
             image.Point{},
             mask,

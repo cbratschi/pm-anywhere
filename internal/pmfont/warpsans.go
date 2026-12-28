@@ -135,8 +135,8 @@ func (s *strike) validate(i int) error {
 }
 
 // InstallWarpSans selects a private cache for subsequently created windows.
-// Decode all four sizes before replacing the active family. A nil cache
-// selects the independently bundled Workplace Sans fallback.
+// Decode and trace both sizes and weights before replacing the active family.
+// A nil cache selects the independently bundled fallback.
 func InstallWarpSans(data []byte) error {
     if data == nil {
         active.Store(nil)
@@ -164,17 +164,21 @@ func InstallWarpSans(data []byte) error {
 
         a := s.Fields
         m := &Metrics{
-            Ascent:   int(a[4]),
-            Descent:  int(a[5]),
-            MaxWidth: int(a[11]),
-            Average:  int(a[10]),
+            Ascent:   int(a[warpAscent]),
+            Descent:  int(a[warpDescent]),
+            MaxWidth: int(a[warpMaximum]),
+            Average:  int(a[warpAverage]),
             bitmap:   s,
-            Source:   "WarpSans",
-            Bold:     i >= 2,
+            Source:   warpFamily,
+            Bold:     a[warpWeight] == warpBold,
         }
 
         for j, w := range s.Advances {
             m.widths[j] = int(w)
+        }
+
+        if err := m.buildWarpVector(); err != nil {
+            return err
         }
 
         fonts[i] = m

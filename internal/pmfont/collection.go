@@ -41,7 +41,8 @@ type userFace struct {
     fixedPitch   bool // True for monospaced faces, including collections without a post flag.
     font         *sfnt.Font
     screen       *Metrics
-    sizes        sync.Map // [em, horizontal em] -> *Metrics
+    positioning  warpPairs // Source-unit offsets for rescaled private screen faces.
+    sizes        sync.Map  // [em, horizontal em] -> *Metrics
 }
 
 // Install accepts a single font, a bounded set of length-prefixed files or
@@ -280,12 +281,13 @@ func (u *userFace) metrics(f Face) *Metrics {
 
     fm, _ := u.font.Metrics(nil, fixed.I(em), font.HintingFull)
     m := &Metrics{
-        Source:  u.full,
-        Fixed:   u.fixedPitch,
-        Ascent:  min(2 * em, max(1, fm.Ascent.Ceil())),
-        Descent: min(em, max(1, fm.Descent.Ceil())),
-        Bold:    u.bold,
-        Italic:  u.italic,
+        Source:      u.full,
+        positioning: u.positioning,
+        Fixed:       u.fixedPitch,
+        Ascent:      min(2 * em, max(1, fm.Ascent.Ceil())),
+        Descent:     min(em, max(1, fm.Descent.Ceil())),
+        Bold:        u.bold,
+        Italic:      u.italic,
     }
 
     m.XHeight = min(m.Ascent, max(1, fm.XHeight.Round()))
