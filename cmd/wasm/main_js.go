@@ -293,6 +293,33 @@ func action(_ js.Value, args []js.Value) (result any) {
 
             return nil
 
+        case "choiceBar":
+            if guest == nil {
+                return nil
+            }
+
+            viewport := pm.ChoiceViewport{
+                First:   args[1].Int(),
+                Visible: args[2].Int(),
+                Total:   args[3].Int(),
+                Height:  args[4].Int(),
+            }
+            action := args[5].String()
+            x, y := args[6].Int(), args[7].Int()
+
+            layer, first, delay := guest.ChoiceBar(viewport, displayDPI(), action, x, y)
+
+            if layer == nil {
+                return nil
+            }
+
+            return map[string]any{
+                "image": pixels(layer),
+                "width": pm.ChoiceBarWidth,
+                "first": first,
+                "delay": delay,
+            }
+
         case "caption":
             if guest == nil {
                 return nil
@@ -356,10 +383,22 @@ func action(_ js.Value, args []js.Value) (result any) {
 
         case "load", "loadSession":
             independent := args[0].String() == "loadSession"
+            member := args[3].String()
+            start := pm.SessionStart{}
+            stride := loadPair
+
+            if independent {
+                start.Document, member = member, ""
+                stride = sessionStride
+
+                if (len(args) - loadInputStart) % sessionStride != 0 {
+                    return "incomplete session input"
+                }
+            }
 
             lastBitmap, lastPreview = nil, nil
             archive := bytesFrom(args[2])
-            name, data, e := program.Decode(args[1].String(), archive, args[3].String())
+            name, data, e := program.Decode(args[1].String(), archive, member)
             if e != nil {
                 return e.Error()
             }
@@ -374,31 +413,31 @@ func action(_ js.Value, args []js.Value) (result any) {
                 line = "C:\\"
             }
 
-            libraries, e := program.ArchiveLibraries(archive, args[3].String())
+            libraries, dates, e := program.ArchiveModules(archive, member)
             if e != nil {
                 return e.Error()
             }
 
-            for i := 4; i + 1 < len(args); i += 2 {
+            for i := loadInputStart; i + 1 < len(args); i += stride {
                 file := args[i].String()
 
                 if strings.HasSuffix(strings.ToUpper(file), ".DLL") {
                     if err := libraries.Add(file, bytesFrom(args[i + 1])); err != nil {
                         return err.Error()
                     }
-                } else if line == "" {
+                } else if independent && file == start.Document {
+                    line = start.Arguments()
+                } else if !independent && line == "" {
                     line = "C:\\" + file
                 }
-            }
-
-            if independent {
-                line = ""
             }
 
             guest, err = pm.NewWithLibraries(name, data, line, libraries)
             if err != nil {
                 return err.Error()
             }
+
+            dates.Apply(guest.Drive)
 
             guest.AsyncFiles = true
             guest.StandardDialogs = true
@@ -416,8 +455,8 @@ func action(_ js.Value, args []js.Value) (result any) {
                 }
             }
 
-            if len(args) == 7 && args[4].String() == "GALLERY.BMP" {
-                first, second := bytesFrom(args[5]), bytesFrom(args[6])
+            if !independent && len(args) == galleryArgs && args[loadInputStart].String() == "GALLERY.BMP" {
+                first, second := bytesFrom(args[galleryFirst]), bytesFrom(args[gallerySecond])
                 gallery, e := program.BitmapArray(first, second)
                 if e != nil {
                     return e.Error()
@@ -432,7 +471,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                         return err.Error()
                     }
                 }
-            } else if len(args) > 4 {
+            } else if len(args) > loadInputStart {
                 // The File Browser sample passes its optional input files here.
                 // Opening an archive from the picker selects only its executable.
                 if name == "FBROWSER.EXE" && !independent {
@@ -441,12 +480,22 @@ func action(_ js.Value, args []js.Value) (result any) {
                     }
                 }
 
-                for i := 4; i + 1 < len(args); i += 2 {
-                    if libraries[strings.ToUpper(args[i].String())] != nil {
+                for i := loadInputStart; i + 1 < len(args); i += stride {
+                    path := args[i].String()
+
+                    if libraries[strings.ToUpper(path)] != nil {
                         continue
                     }
 
-                    if _, err = guest.Drive.Put(args[i].String(), bytesFrom(args[i + 1])); err != nil {
+                    var status []byte
+
+                    if independent {
+                        status = bytesFrom(args[i + sessionStatusOffset])
+                    }
+
+                    content := bytesFrom(args[i + 1])
+
+                    if err = guest.Drive.PutSessionFile(path, content, status); err != nil {
                         return err.Error()
                     }
                 }
@@ -469,11 +518,6 @@ func action(_ js.Value, args []js.Value) (result any) {
 
             return out
 
-        case "press":
-            if !guest.PressButton(args[1].Int(), args[2].Int()) {
-                return map[string]any{"unchanged": true}
-            }
-
         case "trackButton":
             var changed bool
 
@@ -493,20 +537,20 @@ func action(_ js.Value, args []js.Value) (result any) {
             return nil
 
         case "desktopCommand":
-            start, err := guest.SessionCommand(args[1].Int(), nextSessionID)
+            starts, err := guest.SessionStarts(args[1].Int(), nextSessionID, pm.MaxSessions - 1)
             if err != nil {
                 return err.Error()
             }
 
-            if start == nil {
+            if len(starts) == 0 {
                 //most desktop commands use the same suspended frame path as other input
                 break
             }
 
-            nextSessionID++
+            nextSessionID += len(starts)
 
             result := view(false)
-            result["newSession"] = sessionView(start)
+            result["newSession"] = sessionView(starts)
 
             return result
 
@@ -564,6 +608,9 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "scroll":
             err = guest.Scroll(args[1].Bool(), args[2].Bool())
 
+        case "editDone":
+            err = guest.FinishEdit(args[1].Int(), args[2].String(), args[3].Bool())
+
         case "field":
             err = guest.SetField(args[1].Int(), args[2].String(), args[3].Int())
 
@@ -572,7 +619,11 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
         case "toolPress":
-            if !guest.PressTool(args[1].Int(), args[2].Int(), args[3].Int()) {
+            var changed bool
+
+            changed, err = guest.PressToolControl(args[1].Int(), args[2].Int(), args[3].Int())
+
+            if !changed && err == nil {
                 return map[string]any{"unchanged": true}
             }
 
@@ -605,7 +656,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             changed, err = guest.MovePointer(args[1].Int(), args[2].Int())
 
             if err == nil && !changed {
-                if guest.TracksImagePointer() &&
+                if guest.TracksClientPointer() &&
                     (prior != guest.ResizeCursor() || hidden != guest.PointerHidden()) {
                     return map[string]any{
                         "unchanged":   true,
@@ -662,14 +713,38 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "key":
             err = guest.Key(rune(args[1].Int()), args[2].Int(), args[3].Int())
 
-        case "click":
+        case "press", "click", "doubleClick":
+            paused := guest.Busy()
+
             var flags int
 
             if len(args) > 3 {
                 flags = args[3].Int()
             }
 
-            err = guest.ClickWithModifiers(args[1].Int(), args[2].Int(), flags)
+            x, y := args[1].Int(), args[2].Int()
+
+            switch args[0].String() {
+                case "press":
+                    var changed bool
+
+                    changed, err = guest.PressControl(x, y, flags)
+
+                    if !changed && err == nil {
+                        return map[string]any{"unchanged": true}
+                    }
+
+                case "doubleClick":
+                    err = guest.DoubleClick(x, y, flags)
+
+                default:
+                    err = guest.ClickWithModifiers(x, y, flags)
+            }
+
+            //the interrupted callback already has a scheduled resume
+            if paused && err == nil {
+                return map[string]any{"unchanged": true}
+            }
 
         case "address":
             err = guest.EnterAddress(args[1].String())

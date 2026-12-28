@@ -13,6 +13,24 @@ import (
 // lastBitmap identifies the browser texture that is already resident.
 var lastBitmap image.Image
 
+// baseDPI specifies the PM density. The rasterizer scales up to four pixels per
+// axis. Limit RGBA text transfer to 2 MiB at base density per paint batch.
+const (
+    baseDPI         = 96 // PM pels per logical inch.
+    maxDPI          = 4 * baseDPI
+    textPixelBudget = 512 * 1024 // Logical pixels before device scaling.
+)
+
+// displayDPI returns the logical PM density scaled for the browser's
+// backing store, bounded by the control rasterizer's supported range.
+func displayDPI() int {
+    if ratio := js.Global().Get("devicePixelRatio"); ratio.Type() == js.TypeNumber {
+        return min(maxDPI, max(baseDPI, int(ratio.Float() * baseDPI + 0.5)))
+    }
+
+    return baseDPI
+}
+
 // lastPreview tracks the image frozen beneath the active modal dialog.
 var lastPreview *pm.Drawing
 
@@ -193,6 +211,7 @@ func fields(src []pm.FieldView) []any {
         data["handle"], data["limit"], data["selected"] = f.Handle, f.Limit, f.Selected
         data["readOnly"] = f.ReadOnly
         data["multiline"] = f.Multiline
+        data["inPlace"] = f.InPlace
 
         if f.Choices != nil {
             choices := make([]any, len(f.Choices))
@@ -229,6 +248,7 @@ func (batch *paintBatch) client(c *pm.ClientView) map[string]any {
         "statusHeight": c.StatusHeight,
         "statusMarks":  marks(c.StatusMarks),
         "statusText":   batch.textRuns(c.StatusText),
+        "outline":      marks(c.Outline),
     }
 
     if len(c.ScrollControls) > 0 {
@@ -241,7 +261,7 @@ func (batch *paintBatch) client(c *pm.ClientView) map[string]any {
         data["scrollControls"] = areas
     }
 
-    if guest.TracksImagePointer() {
+    if guest.TracksClientPointer() {
         data["imageCursor"] = guest.ResizeCursor()
     }
 
@@ -292,7 +312,7 @@ func ownerStyle(depth, dpi int) map[string]any {
         guest.Presentation = guest.ModalOwner()
     }
 
-    batch := paintBatch{dpi: min(384, max(96, dpi)), budget: 512 * 1024}
+    batch := paintBatch{dpi: min(maxDPI, max(baseDPI, dpi)), budget: textPixelBudget}
     title := guest.Title()
     style := map[string]any{
         "title":   title,
@@ -338,11 +358,7 @@ func view(first bool) map[string]any {
         }
     }
 
-    batch := paintBatch{dpi: 96, budget: 512 * 1024}
-
-    if ratio := js.Global().Get("devicePixelRatio"); ratio.Type() == js.TypeNumber {
-        batch.dpi = min(384, max(96, int(ratio.Float() * 96 + 0.5)))
-    }
+    batch := paintBatch{dpi: displayDPI(), budget: textPixelBudget}
 
     if view := guest.Browser(); view != nil {
         var cells []any
@@ -431,6 +447,7 @@ func view(first bool) map[string]any {
     result["notice"] = diagnostic.Notice(guest, "en")
     result["noticeDE"] = diagnostic.Notice(guest, "de")
     result["toolbarHeight"] = guest.ToolbarHeight()
+    result["toolbarMarks"] = marks(guest.ToolbarMarks())
 
     var controls, dialogs, files []any
 
