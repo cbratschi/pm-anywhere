@@ -83,7 +83,7 @@ type Machine struct {
     AsyncFiles   bool // Yield WinFileDlg to a host that cannot block while picking a path.
     AsyncStartup bool // Yield between startup calls until the host can display the first view.
     AsyncFrames  bool // Keep manual PM frames interactive while their workers run.
-    AsyncWorkers bool // Native host schedules WakeDelay between parallel turns after startup.
+    AsyncWorkers bool // Host accepts input between parallel turns after startup.
     pump         framePump
     fileRequest  string // Pending virtual picker mode, empty when idle.
     fileReply    string // Path passed back to the suspended WinFileDlg call.
@@ -113,7 +113,7 @@ type Machine struct {
 
     sound         soundBlaster
     releasePorts  func()
-    parallel      *processorGroup // Nil for the standard single-processor guest.
+    parallel      *processorGroup // Nil for a single-processor guest.
     workers       []worker
     blocked       []worker // Suspended or waiting for a semaphore.
     pmErrors      pmErrorState
@@ -163,6 +163,7 @@ func New(name string, data []byte, args string) (m *Machine, err error) {
 
 // NewWithLibraries loads explicit OS/2 DLLs by base filename. Dependencies
 // are resolved in guest memory only. No host search path is consulted.
+// The guest starts with DefaultProcessors unless overridden before Run.
 func NewWithLibraries(name string, data []byte, args string, libraries map[string][]byte) (m *Machine, err error) {
     return NewWithDirectory(name, data, args, libraries, nil)
 }
@@ -249,6 +250,7 @@ func NewWithDirectory(
         }
     }
 
+    must(m.SetProcessors(DefaultProcessors()))
 
     m.sound.resetMixer()
 
@@ -515,12 +517,14 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
     if m.parallel != nil {
         m.parallel.pending = false
 
-        if m.AsyncWorkers {
+        if m.AsyncWorkers && !m.computing {
             m.sliceEnd = now.Add(inputSlice)
         }
     }
 
-    if !m.canOpenModal && !m.AsyncStartup && len(m.Tools) == 0 {
+    workerFrames := runtime.GOOS == "js" && m.parallel != nil && m.AsyncFrames
+
+    if !m.canOpenModal && !m.AsyncStartup && !workerFrames && len(m.Tools) == 0 {
         return m.runSlice()
     }
 
@@ -619,10 +623,6 @@ func (m *Machine) runSlice() (err error) {
     }()
 
     if !m.initialized {
-        if m.parallel != nil && len(m.Tools) > 0 {
-            return fmt.Errorf("child tools require a single guest processor")
-        }
-
         m.initialized = true
 
         if len(m.Tools) > 0 {
@@ -839,8 +839,7 @@ func (m *Machine) execute() bool {
     pc := m.reg(ip)
     started := time.Now()
     ran := false
-    parallel := m.parallel != nil && m.workerID != mainThreadID && m.atThreadRoot() &&
-        !cooperative && !m.AsyncStartup && m.parent == nil && len(m.Tools) == 0
+    parallel := m.parallel != nil && m.workerID != mainThreadID && m.atThreadRoot()
 
     for {
         now := time.Now()
@@ -949,6 +948,12 @@ func (m *Machine) execute() bool {
                 remaining: count - size,
                 eligible:  true,
             }
+
+            if runtime.GOOS == "js" {
+                m.parallel.current.entry = pc
+                m.parallel.current.stack = m.reg(sp)
+            }
+
             m.preempted = true
 
             return false

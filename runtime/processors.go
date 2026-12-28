@@ -2,18 +2,17 @@ package pm
 
 import (
     "fmt"
-    "runtime"
     "time"
 )
 
-// SingleProcessor is the default DOSCALLS processor count. A guest can have
-// many threads even when their x86 instructions execute on one processor.
+// SingleProcessor is the explicit serial mode and fallback on single-core hosts.
+// A guest can have many threads even on a single processor.
 const SingleProcessor = 1
 
-// MaxProcessors caps the native CPU pool at one engine per guest worker slot.
+// MaxProcessors caps the CPU pool at one engine per guest worker slot.
 const MaxProcessors = maxWorkerThreads
 
-// ParallelStats reports completed native compute turns for one guest. The
+// ParallelStats reports completed compute turns for one guest. The
 // host thread dispatching DOS and PM calls is never counted as a second CPU.
 type ParallelStats struct {
     Batches   uint64        // Groups of at least two concurrently dispatched x86 calls.
@@ -24,7 +23,7 @@ type ParallelStats struct {
 }
 
 // ParallelStats returns a snapshot between Run calls. A serial machine has
-// zero counters. Intervals include native scheduler and memory fault time.
+// zero counters. Intervals include host scheduler and memory fault time.
 func (m *Machine) ParallelStats() ParallelStats {
     if m.parallel == nil {
         return ParallelStats{}
@@ -33,8 +32,8 @@ func (m *Machine) ParallelStats() ParallelStats {
     return m.parallel.stats
 }
 
-// processorCount returns the DOSCALLS processor count for this guest.
-func (m *Machine) processorCount() int {
+// Processors returns the DOSCALLS processor count for this guest.
+func (m *Machine) Processors() int {
     if m.parallel == nil {
         return SingleProcessor
     }
@@ -45,8 +44,9 @@ func (m *Machine) processorCount() int {
 // computeTurn retains the unused part of one already charged instruction
 // budget. A replay must resume on the process CPU without a second probe.
 type computeTurn struct {
-    remaining uintptr
-    eligible  bool
+    remaining    uintptr
+    eligible     bool
+    entry, stack int // Wasm page hints from EIP and ESP at the end of a probe.
 }
 
 // processorGroup owns secondary CPU state. Only the machine's calling
@@ -60,9 +60,14 @@ type processorGroup struct {
     pool     processorPool
 }
 
+// DefaultProcessors returns the host's available parallelism, bounded by
+// the guest thread arena. Engines are allocated only for runnable peers.
+func DefaultProcessors() int {
+    return min(MaxProcessors, max(SingleProcessor, hostProcessors()))
+}
+
 // SetProcessors selects how many independent worker threads can compute
 // together. Call it before Run. Unsupported counts leave the machine unchanged.
-// Browser sessions, port devices and guest tool processes use one processor.
 func (m *Machine) SetProcessors(count int) error {
     if m.initialized || m.stopped || m.parent != nil {
         return fmt.Errorf("select processors before starting a root process")
@@ -76,10 +81,6 @@ func (m *Machine) SetProcessors(count int) error {
         m.parallel = nil
 
         return nil
-    }
-
-    if runtime.GOOS == "js" || m.releasePorts != nil || len(m.Tools) != 0 {
-        return fmt.Errorf("parallel execution requires a native guest without port devices or child tools")
     }
 
     m.parallel = &processorGroup{
@@ -104,9 +105,7 @@ const (
 func (m *Machine) canShareCPU() bool {
     if m.parallel.critical != 0 ||
         m.nestedWorkers != 0 ||
-        m.process.mustComplete[m.workerID] != 0 ||
-        m.releasePorts != nil ||
-        len(m.Tools) > 0 {
+        m.process.mustComplete[m.workerID] != 0 {
         return false
     }
 
@@ -119,8 +118,9 @@ func (m *Machine) canShareCPU() bool {
     return true
 }
 
-// turnSize selects a resumed instruction allowance or probes a new compute
-// burst if another worker could run. A zero allowance is never a probe.
+// turnSize selects a resumed allowance or probes a new compute burst if
+// another worker could run. Both the probe and the remaining budget use
+// the backend's counter units (instructions or bounded translation blocks).
 func (m *Machine) turnSize(count uintptr) (uintptr, bool) {
     g := m.parallel
 
@@ -131,11 +131,13 @@ func (m *Machine) turnSize(count uintptr) (uintptr, bool) {
         return remaining, false
     }
 
-    probe := uintptr(probeInstructions)
+    instructions := uintptr(probeInstructions)
 
     if m.manualFrame {
-        probe = frameProbeInstructions
+        instructions = frameProbeInstructions
     }
+
+    _, probe := cpuSlice(instructions, false)
 
     if len(m.workers) > 0 && count > probe && m.canShareCPU() {
         return probe, true
@@ -144,13 +146,14 @@ func (m *Machine) turnSize(count uintptr) (uintptr, bool) {
     return count, false
 }
 
-// yieldWorkers lets the native host service input between compute groups.
+// yieldWorkers lets the host service input between compute groups.
 // Only an empty owner queue can yield. A synchronous sender or a modal
 // callback must return to its caller before a host event can run.
 func (m *Machine) yieldWorkers() {
     if len(m.workers) == 0 ||
         m.frameHWND == nullHandle || m.modal != nil || m.depth != 0 ||
-        m.workerID != mainThreadID || m.workerTIB != nullPointer || m.pump.driving {
+        m.workerID != mainThreadID || m.workerTIB != nullPointer ||
+        m.manualFrame && m.pump.driving {
         return
     }
 

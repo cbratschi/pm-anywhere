@@ -89,7 +89,7 @@ func (m *Machine) cpuCounters(p params) int {
     }
 
     now := time.Now()
-    data := make([]byte, owner.processorCount() * cpuCounterBytes)
+    data := make([]byte, owner.Processors() * cpuCounterBytes)
 
     owner.usage.writeCounters(data, now)
 

@@ -17,8 +17,12 @@ type assessment struct {
     *pm.Observations
     Program         string    `json:"program"`
     Stage           string    `json:"stage"`
-    Title           string    `json:"title,omitempty"`         // Final guest title at idle, useful for assertions.
-    WaitingForKey   bool      `json:"waitingForKey,omitempty"` // A blocking console prompt is idle.
+    Processors      int       `json:"processors,omitempty"`      // Configured CPU count for an executed guest.
+    ParallelBatches uint64    `json:"parallelBatches,omitempty"` // Concurrent execution groups dispatched.
+    ReplayedTurns   uint64    `json:"replayedTurns,omitempty"`   // Worker turns repeated on the process CPU.
+    PeakWorkers     int       `json:"peakWorkers,omitempty"`     // Maximum overlap among accepted worker turns.
+    Title           string    `json:"title,omitempty"`           // Final guest title at idle, useful for assertions.
+    WaitingForKey   bool      `json:"waitingForKey,omitempty"`   // A blocking console prompt is idle.
     Modal           bool      `json:"modal,omitempty"`
     Menu            []pm.Menu `json:"menu,omitempty"` // Initial PM command IDs, including submenus.
     Static          int       `json:"static"`
@@ -97,7 +101,11 @@ func (a *assessment) exercise(m *pm.Machine, commands string) (int, error) {
     a.Stage = "startup"
 
     defer func() {
+        stats := m.ParallelStats()
         a.LastAPI = m.LastAPI
+        a.ParallelBatches = stats.Batches
+        a.ReplayedTurns = stats.Replayed
+        a.PeakWorkers = stats.Peak
     }()
 
     if err := m.Run(); err != nil {

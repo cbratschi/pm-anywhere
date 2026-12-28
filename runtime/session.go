@@ -12,9 +12,10 @@ import (
 // only ordinary documents from C:, never a mounted drive or a host path.
 type SessionStart struct {
     ChildProgram
-    Files    map[string][]byte
-    Status   map[string][]byte // Read-only timestamps, flags and EAs for the copied documents.
-    Document string            // Canonical virtual C: path, or empty for a blank window.
+    Files      map[string][]byte
+    Status     map[string][]byte // Read-only timestamps, flags and EAs for the copied documents.
+    Document   string            // Canonical virtual C: path, or empty for a blank window.
+    processors int               // Inherit the launcher's selection across independent windows.
 }
 
 // sessionSource retains the trusted LX and its explicitly linked DLLs for
@@ -105,6 +106,7 @@ func (m *Machine) SessionStarts(id, firstID, slots int) ([]*SessionStart, error)
             Files:        files,
             Status:       status,
             Document:     document,
+            processors:   m.Processors(),
         })
     }
 
@@ -137,12 +139,21 @@ func (s *SessionStart) Arguments() string {
 }
 
 // Open creates the requested PM process with its selected document, new handles
-// and a private drive. The caller owns the machine and must close it even
-// if its first Run fails. Loading errors leave no live guest.
+// and a private drive. It inherits the processor count. The caller owns
+// the machine and must close it even if its first Run fails. Loading errors
+// leave no live guest.
 func (s *SessionStart) Open() (*Machine, error) {
     m, err := NewWithLibraries(s.Name, s.Image, s.Arguments(), s.Libraries)
     if err != nil {
         return nil, err
+    }
+
+    if s.processors >= SingleProcessor {
+        if err := m.SetProcessors(s.processors); err != nil {
+            m.Close()
+
+            return nil, err
+        }
     }
 
     for name, content := range s.Files {

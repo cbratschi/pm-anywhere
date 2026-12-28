@@ -32,7 +32,7 @@ func (m *Machine) FramePending() bool {
     return m.computing && m.pump.incomplete
 }
 
-// BackgroundReady reports pending frame or native worker turns. Hosts can
+// BackgroundReady reports pending frame or parallel worker turns. Hosts can
 // deliver input first. Either path resumes the existing execution budget.
 func (m *Machine) BackgroundReady() bool {
     return !m.stopped && !m.computing &&

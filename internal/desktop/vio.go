@@ -36,14 +36,18 @@ func paintTerminal(m *pm.Machine) error {
     return nil
 }
 
-// runTerminalImage runs the IDE output on a fresh virtual drive and CPU.
+// runTerminalImage runs the IDE output on a fresh drive with the IDE processor count.
 // Console output appears in a message box. PM programs use the native host.
-func runTerminalImage(image []byte) error {
+func runTerminalImage(image []byte, processors int) error {
     child, err := pm.New("MAIN.EXE", image, "")
     if err != nil {
         return err
     }
     defer child.Close()
+
+    if err := child.SetProcessors(processors); err != nil {
+        return err
+    }
 
     if err := child.Run(); err != nil {
         return err
@@ -151,7 +155,7 @@ func RunTerminal(m *pm.Machine) (err error) {
         }
 
         if image := m.TakeTerminalLaunch(); image != nil {
-            if err := runTerminalImage(image); err != nil {
+            if err := runTerminalImage(image, m.Processors()); err != nil {
                 call(
                     "tk_messageBox",
                     "-parent", ".terminal",

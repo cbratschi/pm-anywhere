@@ -101,6 +101,14 @@ func (m *Machine) execGuest(p params) int {
     drive := *m.Drive
     drive.handles = make(map[int]*file)
     child.Drive = &drive
+
+    //child processes share CPU accounting but never guest mappings or engines
+    if m.parallel == nil {
+        child.parallel = nil
+    } else {
+        child.parallel = &processorGroup{extra: m.parallel.extra}
+    }
+
     child.parent = m
     child.timerOrigin = m.timerOrigin
     child.process.extPath = m.process.extPath

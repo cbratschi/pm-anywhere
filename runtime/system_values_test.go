@@ -187,7 +187,7 @@ func TestVirtualSystemInfo(t *testing.T) {
     if value(qsvTotPhysMem) != physicalMemory ||
         value(qsvTotResMem) + value(qsvTotAvailMem) != physicalMemory ||
         value(qsvMaxPrMem) != maxAllocationBytes || value(qsvMaxShMem) != maxAllocationBytes ||
-        value(qsvVirtualAddressLimit) != limitMiB || value(qsvNumProcessors) != m.processorCount() ||
+        value(qsvVirtualAddressLimit) != limitMiB || value(qsvNumProcessors) != m.Processors() ||
         value(qsvMaxProcesses) != maxChildProcesses + 1 {
         t.Fatal("inconsistent virtual machine capacities")
     }

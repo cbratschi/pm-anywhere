@@ -177,6 +177,16 @@ func regWrite(handle uintptr, id int32, data unsafe.Pointer) int32 {
     return ucSuccess
 }
 
+// hostProcessors reports the browser's worker capacity when the CPU bridge
+// has been initialized. A host without workers keeps its serial engine.
+func hostProcessors() int {
+    if count := js.Global().Get("pmProcessors"); count.Type() == js.TypeNumber {
+        return count.Int()
+    }
+
+    return SingleProcessor
+}
+
 // cpuSlice charges the maximum 16 instructions for each translated block.
 // The pinned packweb engine counts blocks. A zero count would disable the
 // limit, so reject requests smaller than a single block.

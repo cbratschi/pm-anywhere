@@ -1,24 +1,14 @@
-//go:build !js
-
 package pm
 
 import (
     "slices"
-    "sync"
     "time"
 )
-
-// processorPool lends isolated x86 engines to ready guest threads. The process
-// CPU stays parked until all engines have returned to the scheduler.
-type processorPool struct {
-    read  sync.Mutex // Serialize reads from the parked process CPU.
-    lanes []*workerCPU
-}
 
 // workerCPU owns one Unicorn engine and private copies of the pages accessed
 // in a single turn. Only the scheduler may write to the original guest.
 type workerCPU struct {
-    cpu
+    replica
     pool    *processorPool
     machine *Machine
     thread  *worker
@@ -32,128 +22,10 @@ type workerCPU struct {
     valid   bool
 }
 
-// open prepares a native x86 engine on demand. A missing hook or insufficient
-// memory falls back to the original serial CPU.
-func (lane *workerCPU) open() bool {
-    if lane.handle != nullHandle {
-        return true
-    }
-
-    var handle uintptr
-
-    if installPageHandler == nil || openCPU(ucArchX86, ucMode32, &handle) != ucSuccess {
-        return false
-    }
-
-    if ctl(handle, ucSetCacheSize, translationBytes) != ucSuccess ||
-        installPageHandler(handle) != ucSuccess {
-        closeCPU(handle)
-
-        return false
-    }
-
-    lane.handle = handle
-
-    pageHandlers.Store(handle, lane.mapPage)
-
-    return true
-}
-
-// close unregisters the memory hook and disposes of the native CPU.
-func (lane *workerCPU) close() {
-    pageHandlers.Delete(lane.handle)
-    lane.cpu.Close()
-}
-
-// close releases every engine after the last synchronous group has joined.
-func (pool *processorPool) close() {
-    for _, lane := range pool.lanes {
-        lane.close()
-    }
-
-    pool.lanes = nil
-}
-
-// finalInstruction keeps one instruction in the process CPU's allowance.
-// A zero instruction count would remove Unicorn's execution bound.
+// finalInstruction reserves one counter unit for the process CPU. A unit is
+// one native instruction or one bounded browser block. A zero counter would
+// remove Unicorn's execution bound.
 const finalInstruction = 1
-
-// compute executes a bounded part of a single worker's x86 allowance. Leave
-// the final instruction or INT3 to the process CPU so its normal checks,
-// return handling and API dispatch still apply.
-func (lane *workerCPU) compute() {
-    const (
-        maxBurst  = 1_000_000 // Poll the shared wall deadline between long filters.
-        countOnly = 0         // Bound execution by instructions without a timeout thread.
-    )
-
-    lane.valid = false
-    lane.entry = nullPointer
-
-    if !lane.open() || ctxRestore(lane.handle, lane.thread.ctx) != ucSuccess {
-        return
-    }
-
-    if lane.reg(cs) != flatCodeSelector {
-        return
-    }
-
-    lane.entry = lane.reg(ip)
-    remaining := lane.thread.turn.remaining
-    count := min(remaining - finalInstruction, maxBurst)
-
-    if lane.machine.AsyncWorkers {
-        //limit the interval between opportunities to service the PM queue
-        count = min(count, frameInstructions)
-    }
-
-    lane.start = time.Now()
-
-    rc := emuStart(lane.handle, uint64(lane.entry), untilTrap, countOnly, count)
-
-    lane.end = time.Now()
-    pc := lane.reg(ip)
-
-    switch rc {
-        case ucSuccess:
-            if pc == nullPointer {
-                return
-            }
-
-            lane.next = computeTurn{
-                remaining: remaining - count,
-                eligible:  remaining - count > finalInstruction,
-            }
-
-        case ucException:
-            address := pc - breakpointBytes
-
-            if address != traps && lane.machine.importAt(address) == nil {
-                return
-            }
-
-            lane.set(ip, address)
-
-            lane.next = computeTurn{remaining: finalInstruction}
-
-        default:
-            return
-    }
-
-    lane.valid = true
-}
-
-// runSafely confines a failed replica to its own disposable turn. The process
-// CPU will reproduce a genuine guest error with the normal diagnostics.
-func (lane *workerCPU) runSafely() {
-    defer func() {
-        if recover() != nil {
-            lane.valid = false
-        }
-    }()
-
-    lane.compute()
-}
 
 // advance runs the leading ready threads in queue order. A conflict replays
 // only the affected turn. Checking whole pages also covers unaligned accesses
@@ -169,7 +41,7 @@ func (pool *processorPool) advance(m *Machine) bool {
     for _, w := range m.workers {
         if !w.turn.eligible ||
             w.turn.remaining <= finalInstruction ||
-            count == m.processorCount() ||
+            count == m.Processors() ||
             m.process.mustComplete[w.id] != 0 {
             break
         }
@@ -190,16 +62,9 @@ func (pool *processorPool) advance(m *Machine) bool {
         })
     }
 
-    var jobs sync.WaitGroup
-
-    for index, lane := range pool.lanes[:count] {
-        lane.thread = &m.workers[index]
-        lane.machine = m
-
-        jobs.Go(lane.runSafely)
+    if !pool.compute(m, count) {
+        return false
     }
-
-    jobs.Wait()
 
     stats := &m.parallel.stats
 
@@ -241,7 +106,7 @@ func (pool *processorPool) advance(m *Machine) bool {
     return true
 }
 
-// cpuBoundary describes a measured native call entering or leaving the engine.
+// cpuBoundary describes a measured CPU call entering or leaving the engine.
 type cpuBoundary struct {
     at     time.Time
     change int

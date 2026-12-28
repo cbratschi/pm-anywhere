@@ -3,6 +3,7 @@
 package pm
 
 import (
+    "runtime"
     "strings"
     "testing"
     "time"
@@ -213,7 +214,7 @@ func TestProcessorConfiguration(t *testing.T) {
 
     m := newCallbackMachine(t, []byte{nearReturn})
 
-    if m.processorCount() != SingleProcessor {
+    if m.Processors() != SingleProcessor {
         t.Fatal("unexpected default processor count")
     }
 
@@ -222,7 +223,7 @@ func TestProcessorConfiguration(t *testing.T) {
     }
 
     for _, count := range []int{invalidCount, MaxProcessors + 1} {
-        if err := m.SetProcessors(count); err == nil || m.processorCount() != pairedCPUs {
+        if err := m.SetProcessors(count); err == nil || m.Processors() != pairedCPUs {
             t.Fatalf("invalid processor count %d changed the machine", count)
         }
     }
@@ -455,29 +456,77 @@ func TestWorkerLongQueue(t *testing.T) {
     }
 }
 
-// TestProcessorDevices keeps guest port callbacks and child process state
-// confined to the original CPU, even if tools are attached after selection.
+// TestProcessorDevices lets two workers compute beside attached devices
+// and tools. Only the process CPU may consume the pending DSP byte.
 func TestProcessorDevices(t *testing.T) {
-    m := newCallbackMachine(t, []byte{nearReturn})
-    m.releasePorts = func() {}
+    const (
+        pendingByte = 1           // Exactly one reply can be consumed.
+        portByte    = 1           // Byte-wide x86 IN operation.
+        dspRead     = sbBase + 10 // DSP data port.
+        answer      = 0xaa        // A single pending DSP reset response.
+        empty       = 0xff        // An empty DSP returns the open bus.
+    )
 
-    if err := m.SetProcessors(pairedCPUs); err == nil {
-        t.Fatal("port callbacks cannot be shared")
+    //mov edx,dspRead / in al,dx / mov [esp+4],al / ret
+    read := []byte{0xba, 0, 0, 0, 0, 0xec, 0x88, 0x44, 0x24, 0x04, nearReturn}
+
+    le.PutUint32(read[1:], dspRead)
+
+    for _, access := range []bool{false, true} {
+        code := []byte{nearReturn}
+
+        if access {
+            code = read
+        }
+
+        m := workerPair(t, code)
+        m.Drive = NewDrive()
+        m.Tools = map[string][]byte{"tool": nil}
+        m.releasePorts = attachPorts(m.handle, &m.sound)
+        m.sound.reply[0] = answer
+        m.sound.pending = pendingByte
+
+        if err := m.SetProcessors(pairedCPUs); err != nil {
+            t.Fatal(err)
+        }
+
+        if err := m.Run(); err != nil {
+            t.Fatal(err)
+        }
+
+        stats := m.ParallelStats()
+        value := m.sound.input(dspRead, portByte)
+
+        if access {
+            if stats.Replayed != pairedCPUs || stats.Committed != 0 || value != empty {
+                t.Fatalf("port access: stats %+v, remaining value %#x", stats, value)
+            }
+        } else if stats.Committed != pairedCPUs || stats.Replayed != 0 || value != answer {
+            t.Fatalf("pure compute: stats %+v, remaining value %#x", stats, value)
+        }
+    }
+}
+
+// TestDefaultProcessors respects both the host scheduler and the bounded
+// guest stack arena. An explicit serial launch remains available.
+func TestDefaultProcessors(t *testing.T) {
+    want := min(runtime.GOMAXPROCS(querySchedulerLimit), runtime.NumCPU(), MaxProcessors)
+
+    if count := DefaultProcessors(); count != want {
+        t.Fatalf("selected %d CPUs, want %d", count, want)
     }
 
-    m.releasePorts = nil
+    m := workerPair(t, []byte{nearReturn})
 
-    if err := m.SetProcessors(pairedCPUs); err != nil {
+    if err := m.SetProcessors(SingleProcessor); err != nil {
         t.Fatal(err)
     }
 
-    m.Tools = map[string][]byte{"tool": nil}
-
-    if err := m.SetProcessors(pairedCPUs); err == nil {
-        t.Fatal("child tool sessions cannot be shared")
+    if err := m.Run(); err != nil {
+        t.Fatal(err)
     }
 
-    if err := m.Run(); err == nil {
-        t.Fatal("tools attached after processor selection started a parallel process")
+    if m.Processors() != SingleProcessor || m.ParallelStats() != (ParallelStats{}) {
+        t.Fatal("serial override ignored")
     }
 }

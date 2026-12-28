@@ -158,7 +158,7 @@ func (m *Machine) dosQuerySysInfo(p params) int {
         qsvMaxCompLength:       guestComponentBytes,
         qsvForegroundFSSession: foregroundSession,
         qsvForegroundProcess:   m.word(pib),
-        qsvNumProcessors:       m.processorCount(),
+        qsvNumProcessors:       m.Processors(),
         qsvMaxHighPrMem:        noHighArena,
         qsvMaxHighShMem:        noHighArena,
         qsvMaxProcesses:        rootProcess + len(m.toolsRunning),

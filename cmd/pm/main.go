@@ -21,6 +21,9 @@ import (
 // The Windows GUI build reports launch errors in a dialog.
 var windowed string
 
+// launchFailure reports a host error before the guest starts.
+const launchFailure = 1
+
 // options separates host file selections from the command line seen by OS/2.
 type options struct {
     desktop.Options
@@ -67,9 +70,9 @@ func main() {
 
     o.processors = flag.Int(
         "cpus",
-        pm.SingleProcessor,
+        pm.DefaultProcessors(),
         fmt.Sprintf(
-            "guest processors for native worker threads (%d to %d)",
+            "guest processor count (%d to %d, defaults to host capacity)",
             pm.SingleProcessor,
             pm.MaxProcessors,
         ),
@@ -473,15 +476,15 @@ func start(o options) (int, error) {
         }
     }
 
-    if o.processors != nil {
-        const invalidConfiguration = 1 // Report a launcher error before the guest starts.
-
+    if o.processors != nil && *o.processors != m.Processors() {
         if err := m.SetProcessors(*o.processors); err != nil {
-            return invalidConfiguration, err
+            return launchFailure, err
         }
     }
 
     if o.audit != nil {
+        o.audit.Processors = m.Processors()
+
         return o.audit.exercise(m, o.commands)
     }
 
