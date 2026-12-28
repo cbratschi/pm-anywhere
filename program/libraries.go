@@ -7,6 +7,7 @@ import (
     "io"
     "path"
     "strings"
+    "time"
 )
 
 // Libraries maps explicitly supplied OS/2 module names to private LX bytes.
@@ -52,15 +53,36 @@ func (libs Libraries) Add(name string, data []byte) error {
 // ArchiveLibraries collects application DLLs beside the executable selected
 // by Decode. Subdirectories, system modules and links are never searched.
 func ArchiveLibraries(archive []byte, member string) (Libraries, error) {
+    libs, _, err := ArchiveModules(archive, member)
+
+    return libs, err
+}
+
+// ModuleTimes contains only the modification times of the selected
+// executable and its eligible sibling libraries, indexed by leaf name.
+type ModuleTimes map[string]time.Time
+
+// Apply records ZIP wall times after the modules have been staged.
+// DOS timestamps are already local to their source system.
+func (times ModuleTimes) Apply(dst interface{ SetModified(string, time.Time) }) {
+    for name, modified := range times {
+        dst.SetModified(name, modified)
+    }
+}
+
+// ArchiveModules reads the same modules as ArchiveLibraries and retains
+// their modification dates for the virtual drive. Raw inputs have no ZIP dates.
+// It returns an error for unreadable ZIP data, invalid DLLs or an oversized set.
+func ArchiveModules(archive []byte, member string) (Libraries, ModuleTimes, error) {
     libs := Libraries{}
 
     if !bytes.HasPrefix(archive, []byte("PK")) {
-        return libs, nil
+        return libs, nil, nil
     }
 
     z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
     if err != nil {
-        return nil, err
+        return nil, nil, err
     }
 
     if member == "" {
@@ -73,39 +95,45 @@ func ArchiveLibraries(archive []byte, member string) (Libraries, error) {
         }
     }
 
-    dir, _ := path.Split(strings.ReplaceAll(member, "\\", "/"))
+    dir, selected := path.Split(strings.ReplaceAll(member, "\\", "/"))
+    times := ModuleTimes{}
     remaining := maxFile
 
     for _, f := range z.File {
         folder, file := path.Split(strings.ReplaceAll(f.Name, "\\", "/"))
 
-        if !strings.EqualFold(folder, dir) ||
-            !strings.EqualFold(path.Ext(file), ".dll") ||
-            !f.Mode().IsRegular() {
+        if !strings.EqualFold(folder, dir) || !f.Mode().IsRegular() {
             continue
         }
 
-        if systemModule(file) {
+        if strings.EqualFold(file, selected) {
+            times[file] = f.Modified
+
+            continue
+        }
+
+        if !strings.EqualFold(path.Ext(file), ".dll") || systemModule(file) {
             continue
         }
 
         if f.UncompressedSize64 > uint64(remaining) {
-            return nil, fmt.Errorf("application DLLs exceed 16 MiB")
+            return nil, nil, fmt.Errorf("application DLLs exceed 16 MiB")
         }
 
         data, err := readLibrary(f, remaining)
         if err != nil {
-            return nil, err
+            return nil, nil, err
         }
 
         if err := libs.Add(file, data); err != nil {
-            return nil, err
+            return nil, nil, err
         }
 
+        times[file] = f.Modified
         remaining -= len(data)
     }
 
-    return libs, nil
+    return libs, times, nil
 }
 
 // readLibrary verifies an application module's ZIP checksum before linking.

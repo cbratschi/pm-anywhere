@@ -45,7 +45,7 @@ func FileBrowserExamples(dst Destination, archive []byte) error {
                 return fmt.Errorf("oversized sample %s", name)
             }
 
-            if _, err = dst.Put(name, data); err != nil {
+            if _, err = putDated(dst, name, data, member.Modified); err != nil {
                 return err
             }
 

@@ -10,6 +10,7 @@ import (
     "os"
     "path/filepath"
     "strings"
+    "time"
 )
 
 // maxFile caps each archive and the selected uncompressed executable.
@@ -17,28 +18,37 @@ const maxFile = 16 << 20
 
 // ReadFile reads a bounded regular file for import into a private drive.
 func ReadFile(path string) ([]byte, error) {
+    data, _, err := readDatedFile(path)
+
+    return data, err
+}
+
+// readDatedFile takes the modification time from the same open descriptor
+// as the imported bytes. No other host metadata is passed to the drive.
+// It reports open, stat and read errors and rejects nonregular or oversized files.
+func readDatedFile(path string) ([]byte, time.Time, error) {
     f, err := os.Open(path)
     if err != nil {
-        return nil, err
+        return nil, time.Time{}, err
     }
     defer f.Close()
 
     st, err := f.Stat()
     if err != nil {
-        return nil, err
+        return nil, time.Time{}, err
     }
 
     if !st.Mode().IsRegular() || st.Size() > maxFile {
-        return nil, fmt.Errorf("expected a regular file up to 16 MiB")
+        return nil, time.Time{}, fmt.Errorf("expected a regular file up to 16 MiB")
     }
 
     b, err := io.ReadAll(io.LimitReader(f, maxFile + 1))
 
     if len(b) > maxFile {
-        return nil, fmt.Errorf("file too large")
+        return nil, time.Time{}, fmt.Errorf("file too large")
     }
 
-    return b, err
+    return b, st.ModTime().Local(), err
 }
 
 // DataRoot finds application data next to an installed executable or one

@@ -6,6 +6,7 @@ import (
     "os"
     "path/filepath"
     "testing"
+    "time"
 )
 
 // TestMemberSelection checks ambiguous archives and nested EXE display names.
@@ -89,6 +90,7 @@ func TestRunSelection(t *testing.T) {
 func TestArchiveLibraries(t *testing.T) {
     var buf bytes.Buffer
 
+    modified := time.Date(2001, time.February, 10, 17, 47, 48, 0, time.UTC)
     archive := zip.NewWriter(&buf)
     names := []string{
         "tools/view.exe",
@@ -101,7 +103,7 @@ func TestArchiveLibraries(t *testing.T) {
     }
 
     for _, name := range names {
-        file, err := archive.Create(name)
+        file, err := archive.CreateHeader(&zip.FileHeader{Name: name, Modified: modified})
         if err != nil {
             t.Fatal(err)
         }
@@ -116,10 +118,17 @@ func TestArchiveLibraries(t *testing.T) {
     }
 
     for _, member := range []string{"", "TOOLS/VIEW.EXE"} {
-        libs, err := ArchiveLibraries(buf.Bytes(), member)
+        libs, times, err := ArchiveModules(buf.Bytes(), member)
 
         if err != nil || len(libs) != 1 || string(libs["PAINT.DLL"]) != "Tools/paint.dll" {
             t.Fatalf("member %q returned %v, %v", member, libs, err)
+        }
+
+        const selectedFiles = 2 // Only the program and its sibling library.
+
+        if len(times) != selectedFiles || !times["view.exe"].Equal(modified) ||
+            !times["paint.dll"].Equal(modified) {
+            t.Fatalf("member %q returned incorrect module times %v", member, times)
         }
 
         invalidNames := []string{
