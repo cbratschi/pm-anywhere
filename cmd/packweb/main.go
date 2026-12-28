@@ -20,6 +20,7 @@ import (
 // read fails the build rather than producing a partially functional demo.
 func read(path string) []byte {
     data, err := os.ReadFile(path)
+
     if err != nil {
         log.Fatal(err)
     }
@@ -42,26 +43,31 @@ func write(path string, data []byte) {
 // directory. The public web build never includes these files.
 func stageTrial(dir string) {
     archive, err := program.ReadFile("apps/" + program.PMViewInstaller)
+
     if err != nil {
         log.Fatal(err)
     }
 
     tips, err := program.PMViewTips(archive)
+
     if err != nil {
         log.Fatal(err)
     }
 
     help, err := program.PMViewHelp(archive)
+
     if err != nil {
         log.Fatal(err)
     }
 
     _, data, err := program.Decode(program.PMViewInstaller, archive, "")
+
     if err != nil {
         log.Fatal(err)
     }
 
     source, err := pm.Load(data)
+
     if err != nil {
         log.Fatal(err)
     }
@@ -99,11 +105,13 @@ func stageProgram(name, archive, member, folder string, id int) {
     path := "apps/" + archive
 
     _, data, err := program.Read(path, member)
+
     if err != nil {
         log.Fatal(err)
     }
 
     source, err := pm.Load(data)
+
     if err != nil {
         log.Fatal(err)
     }
@@ -189,6 +197,7 @@ func main() {
 
     engine := read("web/vendor/unicorn_x86.js")
     loader, cpu, err := splitCPU(engine)
+
     if err != nil {
         log.Fatal(err)
     }

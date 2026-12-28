@@ -16,9 +16,11 @@ func TestLocalServer(t *testing.T) {
     }
 
     root, err := os.OpenRoot(dir)
+
     if err != nil {
         t.Fatal(err)
     }
+
     defer root.Close()
 
     h := handler(root, "127.0.0.1:8888", demoSet{}, nil)
@@ -70,9 +72,11 @@ func TestLauncherAssets(t *testing.T) {
 // a browser. A static build and the forced fallback have no font endpoint.
 func TestLocalFont(t *testing.T) {
     root, err := os.OpenRoot(t.TempDir())
+
     if err != nil {
         t.Fatal(err)
     }
+
     defer root.Close()
 
     const host = "127.0.0.1:8888"

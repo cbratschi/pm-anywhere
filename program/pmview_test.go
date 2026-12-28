@@ -55,21 +55,25 @@ func TestUnpackPMView(t *testing.T) {
     }
 
     first, err := UnpackPMView(archive)
+
     if err != nil {
         t.Fatal(err)
     }
 
     _, executable, err := Decode(PMViewInstaller, archive, "")
+
     if err != nil {
         t.Fatal(err)
     }
 
     tips, err := PMViewTips(archive)
+
     if err != nil {
         t.Fatal(err)
     }
 
     help, err := PMViewHelp(archive)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -79,6 +83,7 @@ func TestUnpackPMView(t *testing.T) {
     first.Help[0]++
 
     next, err := UnpackPMView(archive)
+
     if err != nil {
         t.Fatal(err)
     }

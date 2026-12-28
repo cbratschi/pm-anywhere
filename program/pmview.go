@@ -38,16 +38,19 @@ type PMViewPayload struct {
 // the partial result so the browser cannot cache an incomplete installation.
 func UnpackPMView(archive []byte) (PMViewPayload, error) {
     image, err := pmViewTrial(archive)
+
     if err != nil {
         return PMViewPayload{}, err
     }
 
     tips, err := readTrialMember(archive, "PMView.tip", trialTipBytes)
+
     if err != nil {
         return PMViewPayload{}, err
     }
 
     help, err := readTrialMember(archive, "PMView.HLP", trialHelpBytes)
+
     if err != nil {
         return PMViewPayload{}, err
     }
@@ -147,6 +150,7 @@ func pmViewTrial(archive []byte) ([]byte, error) {
     }
 
     data, err := readTrialMember(archive, "PMView.exe", trialExeBytes)
+
     if err != nil {
         return nil, err
     }

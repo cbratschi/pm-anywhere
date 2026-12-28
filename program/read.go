@@ -30,12 +30,15 @@ func ReadFile(path string) ([]byte, error) {
 // It reports open, stat and read errors and rejects nonregular or oversized files.
 func readDatedFile(path string) ([]byte, time.Time, error) {
     f, err := os.Open(path)
+
     if err != nil {
         return nil, time.Time{}, err
     }
+
     defer f.Close()
 
     st, err := f.Stat()
+
     if err != nil {
         return nil, time.Time{}, err
     }
@@ -71,6 +74,7 @@ func DataRoot(exe string) string {
 // Read accepts a raw executable or a ZIP file with one selected executable.
 func Read(path, member string) (string, []byte, error) {
     b, err := ReadFile(path)
+
     if err != nil {
         return "", nil, err
     }
@@ -88,6 +92,7 @@ func Decode(name string, b []byte, member string) (string, []byte, error) {
 
     if strings.EqualFold(name, PMViewInstaller) {
         data, err := pmViewTrial(b)
+
         if err != nil {
             return "", nil, err
         }
@@ -97,6 +102,7 @@ func Decode(name string, b []byte, member string) (string, []byte, error) {
 
     if bytes.HasPrefix(b, []byte("PK")) {
         z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+
         if err != nil {
             return "", nil, err
         }
@@ -126,12 +132,15 @@ func Decode(name string, b []byte, member string) (string, []byte, error) {
         }
 
         r, err := found.Open()
+
         if err != nil {
             return "", nil, err
         }
+
         defer r.Close()
 
         b, err = io.ReadAll(io.LimitReader(r, maxFile + 1))
+
         if err != nil {
             return "", nil, err
         }

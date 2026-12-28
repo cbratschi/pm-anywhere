@@ -38,12 +38,14 @@ func (c Companions) DocumentArgument(name string) string {
 // empty directory. An invalid member rejects the whole selection.
 func ArchiveInputs(archive []byte, member string) (Companions, error) {
     z, folder, selected, err := applicationZIP(archive, member)
+
     if err != nil {
         return Companions{}, err
     }
 
     if z == nil || !hasDataFiles(z, folder, selected) {
         libs, times, err := siblingModules(z, folder, selected)
+
         if err != nil {
             return Companions{}, err
         }
@@ -52,6 +54,7 @@ func ArchiveInputs(archive []byte, member string) (Companions, error) {
     }
 
     files, times, err := readDirectory(z, folder)
+
     if err != nil {
         return Companions{}, err
     }
@@ -83,6 +86,7 @@ func applicationZIP(archive []byte, member string) (*zip.Reader, string, string,
     }
 
     z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+
     if err != nil {
         return nil, "", "", err
     }
@@ -167,6 +171,7 @@ func readDirectory(z *zip.Reader, folder string) (map[string][]byte, ModuleTimes
         }
 
         data, err := readLibrary(file, remaining)
+
         if err != nil {
             return nil, nil, err
         }

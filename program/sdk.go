@@ -13,6 +13,7 @@ import (
 // Neither archive names nor guest paths are ever resolved on the host.
 func FileBrowserExamples(dst Destination, archive []byte) error {
     reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+
     if err != nil {
         return err
     }
@@ -30,6 +31,7 @@ func FileBrowserExamples(dst Destination, archive []byte) error {
             }
 
             f, err := member.Open()
+
             if err != nil {
                 return err
             }
@@ -37,6 +39,7 @@ func FileBrowserExamples(dst Destination, archive []byte) error {
             data, err := io.ReadAll(io.LimitReader(f, limit + 1))
 
             f.Close()
+
             if err != nil {
                 return err
             }

@@ -228,6 +228,7 @@ func browse(url string) error {
 // main resolves the website relative to the launcher, independent of cwd.
 func main() {
     exe, err := os.Executable()
+
     if err != nil {
         log.Fatal(err)
     }
@@ -244,6 +245,7 @@ func main() {
     flag.Parse()
 
     localFont, err := fonts.Load()
+
     if err != nil {
         if fonts.Explicit() {
             log.Fatal("Font selection: ", err)
@@ -255,12 +257,15 @@ func main() {
     fmt.Println("PM screen font:", pmfont.Default.Metrics().Source)
 
     root, err := os.OpenRoot(*folder)
+
     if err != nil {
         log.Fatal(err)
     }
+
     defer root.Close()
 
     manifest, err := root.ReadFile("demos/index.json")
+
     if err != nil {
         log.Fatal("Run scripts/build-web.ps1 first. ", err)
     }
@@ -276,6 +281,7 @@ func main() {
     }
 
     ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", *port))
+
     if err != nil {
         log.Fatal(err)
     }

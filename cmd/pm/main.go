@@ -242,12 +242,14 @@ func saveExample(key string) error {
     }
 
     exe, err := os.Executable()
+
     if err != nil {
         return err
     }
 
     apps := filepath.Join(program.DataRoot(exe), "apps")
     name, err := catalog.Save(context.Background(), apps, key)
+
     if err != nil {
         return err
     }
@@ -326,6 +328,7 @@ func start(o options) (int, error) {
 
     if o.fileBrowser {
         exe, err := os.Executable()
+
         if err != nil {
             return 1, err
         }
@@ -345,6 +348,7 @@ func start(o options) (int, error) {
 
     if o.path == "" {
         exe, err := os.Executable()
+
         if err != nil {
             return 1, err
         }
@@ -377,12 +381,14 @@ func start(o options) (int, error) {
     }
 
     name, data, err := program.Decode(filepath.Base(o.path), archive, o.member)
+
     if err != nil {
         return 1, err
     }
 
     if o.inspect && !o.apis {
         im, err := pm.Load(data)
+
         if err != nil {
             return 1, err
         }
@@ -400,6 +406,7 @@ func start(o options) (int, error) {
     }
 
     inputs, err := program.ArchiveInputs(archive, o.member)
+
     if err != nil {
         return 1, err
     }
@@ -414,6 +421,7 @@ func start(o options) (int, error) {
         }
 
         content, err := program.ReadFile(file)
+
         if err != nil {
             return 1, err
         }
@@ -431,6 +439,7 @@ func start(o options) (int, error) {
 
     if o.apis || o.audit != nil && !o.headless {
         imports, err := pm.StaticImports(data, inputs.Libraries)
+
         if err != nil {
             return 1, err
         }
@@ -459,9 +468,11 @@ func start(o options) (int, error) {
     }
 
     m, err := pm.NewWithDirectory(name, data, o.guestArgs, inputs.Libraries, inputs.Directory)
+
     if err != nil {
         return 1, err
     }
+
     defer m.Close()
 
     inputs.Times.Apply(m.Drive)
@@ -490,6 +501,7 @@ func start(o options) (int, error) {
 
     if name == "SYSBENCH.EXE" {
         m.Tools, err = program.SysbenchFiles(m.Drive, archive)
+
         if err != nil {
             return 1, err
         }
@@ -504,6 +516,7 @@ func start(o options) (int, error) {
     for _, spec := range o.mounts {
         letter, folder, _ := strings.Cut(spec, "=")
         entries, err := program.Snapshot(folder)
+
         if err != nil {
             return 1, err
         }
@@ -544,6 +557,7 @@ func start(o options) (int, error) {
         }
 
         printed, err = answerPrompts(m, os.Stdin, os.Stdout)
+
         if err != nil {
             return 1, err
         }
@@ -611,11 +625,13 @@ func exportCopy(d *pm.Drive, spec string) error {
     }
 
     data, err := d.CopyFile(name)
+
     if err != nil {
         return err
     }
 
     f, err := os.OpenFile(path, os.O_WRONLY | os.O_CREATE | os.O_EXCL, 0600)
+
     if err != nil {
         return err
     }

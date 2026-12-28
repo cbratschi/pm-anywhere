@@ -22,6 +22,7 @@ func TestExportCopy(t *testing.T) {
     }
 
     data, err := d.CopyFile("INBOX")
+
     if err != nil {
         t.Fatal(err)
     }

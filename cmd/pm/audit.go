@@ -89,6 +89,7 @@ func (a *assessment) exercise(m *pm.Machine, commands string) (int, error) {
     if commands != "" {
         for _, value := range strings.Split(commands, ",") {
             id, err := strconv.ParseUint(strings.TrimSpace(value), 10, 16)
+
             if err != nil {
                 return 1, fmt.Errorf("expected comma-separated 16-bit command IDs: %w", err)
             }

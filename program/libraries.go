@@ -74,6 +74,7 @@ func (times ModuleTimes) Apply(dst interface{ SetModified(string, time.Time) }) 
 // It returns an error for unreadable ZIP data, invalid DLLs or an oversized set.
 func ArchiveModules(archive []byte, member string) (Libraries, ModuleTimes, error) {
     z, folder, selected, err := applicationZIP(archive, member)
+
     if err != nil {
         return nil, nil, err
     }
@@ -115,6 +116,7 @@ func siblingModules(z *zip.Reader, dir, selected string) (Libraries, ModuleTimes
         }
 
         data, err := readLibrary(f, remaining)
+
         if err != nil {
             return nil, nil, err
         }
@@ -134,9 +136,11 @@ func siblingModules(z *zip.Reader, dir, selected string) (Libraries, ModuleTimes
 // error. The caller rejects a result longer than limit before using it.
 func readLibrary(f *zip.File, limit int) ([]byte, error) {
     r, err := f.Open()
+
     if err != nil {
         return nil, err
     }
+
     defer r.Close()
 
     return io.ReadAll(io.LimitReader(r, int64(limit) + 1))

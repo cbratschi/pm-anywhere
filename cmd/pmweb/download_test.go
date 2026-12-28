@@ -75,9 +75,11 @@ func TestBrowserScripts(t *testing.T) {
     )
 
     root, err := os.OpenRoot("../../web")
+
     if err != nil {
         t.Fatal(err)
     }
+
     defer root.Close()
 
     server := handler(root, host, demoSet{}, nil)

@@ -60,11 +60,13 @@ func BitmapArray(files ...[]byte) ([]byte, error) {
 // DemoGallery builds the two-image sample without writing to the host drive.
 func DemoGallery(spiral, julia string) ([]byte, error) {
     first, err := ReadFile(spiral)
+
     if err != nil {
         return nil, err
     }
 
     second, err := ReadFile(julia)
+
     if err != nil {
         return nil, err
     }

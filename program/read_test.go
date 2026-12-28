@@ -17,6 +17,7 @@ func TestMemberSelection(t *testing.T) {
 
     for _, name := range []string{"A.EXE", "tools/demo.exe"} {
         part, err := zw.Create(name)
+
         if err != nil {
             t.Fatal(err)
         }
@@ -56,6 +57,7 @@ func TestRunSelection(t *testing.T) {
 
     for _, name := range []string{"MAIN.EXE", "Tools/Helper.Run", "OTHER.DAT"} {
         entry, err := archive.Create(name)
+
         if err != nil {
             t.Fatal(err)
         }
@@ -104,6 +106,7 @@ func TestArchiveLibraries(t *testing.T) {
 
     for _, name := range names {
         file, err := archive.CreateHeader(&zip.FileHeader{Name: name, Modified: modified})
+
         if err != nil {
             t.Fatal(err)
         }

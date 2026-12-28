@@ -33,6 +33,7 @@ func resourceArchive(t *testing.T, stamp time.Time, files ...resourceFixture) []
         header.SetMode(file.mode)
 
         writer, err := archive.CreateHeader(header)
+
         if err != nil {
             t.Fatal(err)
         }
@@ -76,6 +77,7 @@ func TestArchiveDirectory(t *testing.T) {
     )
 
     inputs, err := ArchiveInputs(archive, "BIN/VIEW.EXE")
+
     if err != nil {
         t.Fatal(err)
     }
