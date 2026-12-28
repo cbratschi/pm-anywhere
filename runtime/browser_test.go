@@ -29,6 +29,44 @@ func browserLine(t *testing.T, m *Machine, text string) TextRun {
     return TextRun{}
 }
 
+// browserTreeRow finds a visible guest tree label independent of drive order.
+func browserTreeRow(t *testing.T, view *BrowserView, name string) TextRun {
+    t.Helper()
+
+    for _, row := range view.Runs {
+        if row.X < view.TreeWidth && row.Y >= view.TreeTop && row.Text == name {
+            return row
+        }
+    }
+
+    t.Fatalf("missing tree row %q at %s", name, view.Address)
+
+    return TextRun{}
+}
+
+// checkBrowserDrives checks the guest's drive buttons after the four
+// navigation controls and its registration label, in DOS drive order.
+func checkBrowserDrives(t *testing.T, m *Machine, letters string) {
+    t.Helper()
+
+    const (
+        driveStart   = 5   // First drive control in the File Browser toolbar.
+        driveCommand = 150 // Command for drive A:.
+    )
+
+    if len(m.Buttons) != driveStart + len(letters) || m.Buttons[driveStart - 1].Label != "Unregistered" {
+        t.Fatal("missing drive controls", m.Buttons)
+    }
+
+    for i, letter := range letters {
+        button := m.Buttons[driveStart + i]
+
+        if button.Label != string(letter) + ":" || button.Command != driveCommand + int(letter - 'A') {
+            t.Fatalf("wrong drive button for %c: %+v", letter, button)
+        }
+    }
+}
+
 // TestFileBrowserNavigation drives the original app through mouse, toolbar,
 // keyboard, scroll and shutdown events. Each command must reach the next idle.
 func TestFileBrowserNavigation(t *testing.T) {
@@ -71,9 +109,7 @@ func TestFileBrowserNavigation(t *testing.T) {
         t.Fatal("guest address layout", view)
     }
 
-    if len(m.Buttons) != 6 || m.Buttons[4].Label != "Unregistered" || m.Buttons[5].Label != "C:" {
-        t.Fatal("missing PM text buttons", m.Buttons)
-    }
+    checkBrowserDrives(t, m, "ABC")
 
     for _, b := range m.Buttons[:4] {
         icon := m.Image.ButtonIcon(b.Resource)
@@ -407,7 +443,14 @@ func TestFileBrowserHover(t *testing.T) {
         t.Fatal("status text survived pointer leave")
     }
 
-    if _, err := m.MovePointer(18, 36); err != nil {
+    const (
+        expanderX = 18 // Center of the root's plus sign in client pixels.
+        rowOffset = 7  // Vertical center relative to the text.
+    )
+
+    drive := browserTreeRow(t, m.Browser(), "C:\\")
+
+    if _, err := m.MovePointer(expanderX, drive.Y + rowOffset); err != nil {
         t.Fatal(err)
     }
 

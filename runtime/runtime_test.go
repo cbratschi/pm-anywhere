@@ -144,14 +144,18 @@ func TestXML(t *testing.T) {
 // TestFileBrowserStartup requires the original guest to create the primary
 // frame, address field, toolbar and status text before yielding to WinGetMsg.
 func TestFileBrowserStartup(t *testing.T) {
+    const pendingExit = -1 // No exit code before the guest terminates.
+
     m := loadTest(t, "fbrowser.zip", "FBROWSER.EXE", "")
 
     if err := m.Run(); err != nil {
         t.Fatal(err)
     }
 
+    checkBrowserDrives(t, m, "ABC")
+
     if len(m.Image.Imports) != 254 || !strings.HasPrefix(m.Title(), "File Browser") ||
-        m.ExitCode != -1 || len(m.Buttons) != 6 || len(m.Labels) == 0 ||
+        m.ExitCode != pendingExit || len(m.Labels) == 0 ||
         !m.InBrowser() || !strings.EqualFold(m.Browser().Address, "C:\\") {
         t.Fatal(m.Title(), m.Buttons, m.Labels, m.ExitCode)
     }

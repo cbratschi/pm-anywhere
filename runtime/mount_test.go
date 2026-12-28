@@ -28,21 +28,7 @@ func TestFileBrowserMount(t *testing.T) {
         t.Fatal("missing frame layout", view)
     }
 
-    treeRow := func(name string) TextRun {
-        t.Helper()
-
-        for _, r := range m.Browser().Runs {
-            if r.X < m.Browser().TreeWidth && r.Y >= m.Browser().TreeTop && r.Text == name {
-                return r
-            }
-        }
-
-        t.Fatalf("tree row missing %q in %v", name, m.Browser().Runs)
-
-        return TextRun{}
-    }
-
-    drive := treeRow("D:\\")
+    drive := browserTreeRow(t, view, "D:\\")
 
     check(m.Click(drive.X + 4, drive.Y + 6))
 
@@ -52,7 +38,7 @@ func TestFileBrowserMount(t *testing.T) {
 
     check(m.Click(18, drive.Y + 6))
 
-    long := treeRow("A LONG DIRECTORY NAME FOR THE TREE")
+    long := browserTreeRow(t, m.Browser(), "A LONG DIRECTORY NAME FOR THE TREE")
 
     if long.Width() >= long.Font.Metrics().Width(long.Text) ||
         long.Left() + long.Width() > view.TreeWidth ||
@@ -78,7 +64,7 @@ func TestFileBrowserMount(t *testing.T) {
         t.Fatal("tree tip remained after leave")
     }
 
-    sub := treeRow("MANUALS")
+    sub := browserTreeRow(t, m.Browser(), "MANUALS")
 
     check(m.Click(sub.X + 2, sub.Y + 6))
     browserLine(t, m, "NOTE.TXT")
@@ -113,11 +99,9 @@ func TestFileBrowserMount(t *testing.T) {
     check(m.EnterAddress("C:\\"))
     browserLine(t, m, "FBROWSER.EXE")
 
-    if len(m.Buttons) != 7 || m.Buttons[6].Label != "D:" || m.Buttons[6].Command != 153 {
-        t.Fatal("missing drive controls", m.Buttons)
-    }
+    checkBrowserDrives(t, m, "ABCD")
 
-    check(m.Command(153))
+    check(m.Command(m.Buttons[len(m.Buttons) - 1].Command))
     browserLine(t, m, "MANUALS")
     check(m.Quit())
 }

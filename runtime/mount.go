@@ -111,10 +111,12 @@ func (d *Drive) Mount(letter string, entries map[string][]byte) error {
 
     for dir := range dirs {
         d.dirs[dir] = true
+        d.metadata[dir] = newFileMetadata(fileDirectory)
     }
 
     for name, data := range files {
         d.files[name] = append([]byte(nil), data...)
+        d.metadata[name] = newFileMetadata(fileReadOnly | fileArchived)
     }
 
     d.mask |= 1 << (letter[0] - 'A')

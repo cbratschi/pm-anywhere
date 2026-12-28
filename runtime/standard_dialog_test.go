@@ -81,15 +81,13 @@ func TestBrowserDialogSpacing(t *testing.T) {
 // WinFileDlg and WinMessageBox, including cancel, import and guest resumption.
 func TestBitmapStandardDialogs(t *testing.T) {
     const (
-        open        = 24330 // PMApp File Open.
-        about       = 999   // Bitmap Viewer Help About.
-        original    = "Bitmap Viewer 1.20"
-        name        = "IMAGE.BMP"
-        bitmapID    = 100 // Embedded 16 by 15 toolbar resource.
-        width       = 16
-        height      = 15
-        noCharacter = 0 // Virtual key only.
-        noModifiers = 0
+        open     = 24330 // PMApp File Open.
+        about    = 999   // Bitmap Viewer Help About.
+        original = "Bitmap Viewer 1.20"
+        name     = "IMAGE.BMP"
+        bitmapID = 100 // Embedded 16 by 15 toolbar resource.
+        width    = 16
+        height   = 15
     )
 
     m := loadTest(t, "bitmap.zip", "", "")
@@ -144,6 +142,29 @@ func TestBitmapStandardDialogs(t *testing.T) {
 
     if !m.Modal() || m.titles[m.modal.files.notice] != "Enter a file name." {
         t.Fatal("empty name dismissed the picker")
+    }
+
+    picker := m.modal.files
+
+    if !slices.Equal(picker.drive.items, []string{"A:", "B:", "C:"}) {
+        t.Fatalf("unexpected drive list %v", picker.drive.items)
+    }
+
+    for index, letter := range []string{"A:", "B:"} {
+        if err := m.SetField(picker.drive.Handle, letter, index); err != nil {
+            t.Fatal(err)
+        }
+
+        if picker.folder != "C:\\" || m.titles[picker.drive.Handle] != "C:" ||
+            m.titles[picker.notice] != letter + " Drive not ready." {
+            t.Fatalf(
+                "selected %s, got folder %q, drive %q and notice %q",
+                letter,
+                picker.folder,
+                m.titles[picker.drive.Handle],
+                m.titles[picker.notice],
+            )
+        }
     }
 
     file, err := m.Drive.Put(name, m.Image.Resource(rtBitmap, bitmapID))

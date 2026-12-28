@@ -14,14 +14,15 @@ type Drive struct {
     // handle closes a nonempty file. It runs synchronously after DosClose.
     OutputClosed func(string)
 
-    scratch int               // Extra volatile bytes reserved for sessions with virtual benchmark media.
-    ea      map[string][]byte // Packed FEA2 lists owned by the virtual C: drive.
-    files   map[string][]byte
-    dirs    map[string]bool
-    current byte
-    mask    int
-    cwd     map[byte]string
-    handles map[int]*file
+    scratch  int                     // Extra volatile bytes reserved for sessions with virtual benchmark media.
+    ea       map[string][]byte       // Packed FEA2 lists owned by the virtual C: drive.
+    metadata map[string]fileMetadata // OS/2 timestamps and DOS attributes by canonical name.
+    files    map[string][]byte
+    dirs     map[string]bool
+    current  byte
+    mask     int
+    cwd      map[byte]string
+    handles  map[int]*file
 }
 
 // file tracks the access mode and seek position of a single open handle.
@@ -129,12 +130,13 @@ func (m *Machine) setFileLocks(p params) int {
 // NewDrive creates an empty, volatile C: drive with no host mounts.
 func NewDrive() *Drive {
     return &Drive{
-        files:   make(map[string][]byte),
-        dirs:    map[string]bool{"C:\\": true},
-        current: 'C',
-        mask:    4,
-        cwd:     make(map[byte]string),
-        handles: make(map[int]*file),
+        files:    make(map[string][]byte),
+        dirs:     map[string]bool{"C:\\": true},
+        metadata: map[string]fileMetadata{"C:\\": newFileMetadata(fileDirectory)},
+        current:  'C',
+        mask:     4,
+        cwd:      make(map[byte]string),
+        handles:  make(map[int]*file),
     }
 }
 
@@ -209,9 +211,11 @@ func (d *Drive) fits(name string, n int) bool {
         return false
     }
 
+    n = allocatedBytes(n)
+
     for k, b := range d.files {
-        if k != name {
-            n += len(b)
+        if k != name && k[0] == name[0] {
+            n += allocatedBytes(len(b))
         }
     }
 
@@ -241,11 +245,13 @@ func (d *Drive) Put(name string, b []byte) (string, error) {
 
     for p := parentDir(k); !d.dirs[p]; p = parentDir(p) {
         d.dirs[p] = true
+        d.metadata[p] = newFileMetadata(fileDirectory)
     }
 
     delete(d.ea, k)
 
     d.files[k] = append([]byte{}, b...)
+    d.metadata[k] = newFileMetadata(fileArchived)
 
     return k, nil
 }
@@ -296,7 +302,14 @@ func (m *Machine) openRegularFile(name string, p params) int {
 
     rc, handle, action := m.Drive.openSized(name, p[5], mode, p[3])
 
-    if rc == rcPathNotFound || rc == rcOpenFailed {
+    if rc == rcOK && (action == fileCreated || action == fileTruncated) {
+        key := m.Drive.handles[handle].key
+        entry := m.Drive.metadata[key]
+        entry.attributes |= p[4] & fileMutable
+        m.Drive.metadata[key] = entry
+    }
+
+    if rc == rcPathNotFound || rc == rcOpenFailed || rc == rcNotReady {
         action = fileActionFailed
     }
 
@@ -316,10 +329,16 @@ func (d *Drive) open(name string, flags, mode int) (int, int, int) {
 // Only creation and replacement apply the initial byte count. A failed open
 // leaves the existing data and handle ownership unchanged.
 func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
+    if diskettePath(name) {
+        return rcNotReady, nullHandle, fileActionFailed
+    }
+
     k := d.resolve(name)
 
+    readOnly := k != "" && (k[0] != 'C' || d.metadata[k].attributes & fileReadOnly != 0)
+
     if k == "" || d.dirs[k] ||
-        k[0] != 'C' && (mode & fileAccessBits != 0 || flags & openActionReplaceIfExists != 0) {
+        readOnly && (mode & fileAccessBits != openAccessReadOnly || flags & openActionReplaceIfExists != 0) {
         return rcAccessDenied, 0, 0
     }
 
@@ -360,6 +379,7 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
         }
 
         d.files[k] = make([]byte, size)
+        d.metadata[k] = newFileMetadata(fileArchived)
     }
 
     h := firstFileHandle
@@ -397,9 +417,14 @@ func (d *Drive) resizedFile(f *file, size int) ([]byte, int) {
 // changeFile renames or deletes a closed file on virtual C: only. Mounted
 // snapshots are immutable, and no OS/2 path can reach a host operation.
 func (d *Drive) changeFile(name, dest string, move bool) int {
+    if diskettePath(name) || move && diskettePath(dest) {
+        return rcNotReady
+    }
+
     key := d.resolve(name)
 
-    if key == "" || key[0] != 'C' || d.dirs[key] {
+    if key == "" || key[0] != 'C' || d.dirs[key] ||
+        !move && d.metadata[key].attributes & fileReadOnly != 0 {
         return rcAccessDenied
     }
 
@@ -431,6 +456,7 @@ func (d *Drive) changeFile(name, dest string, move bool) int {
         }
 
         d.files[target] = b
+        d.metadata[target] = d.metadata[key]
 
         if attributes := d.ea[key]; attributes != nil {
             d.ea[target] = attributes
@@ -438,6 +464,7 @@ func (d *Drive) changeFile(name, dest string, move bool) int {
     }
 
     delete(d.ea, key)
+    delete(d.metadata, key)
     delete(d.files, key)
 
     return 0

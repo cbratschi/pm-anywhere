@@ -220,7 +220,7 @@ func (p *filePicker) visit(folder string) {
 
     var drives, folders, files []string
 
-    for _, letter := range p.Drive.Letters() {
+    for _, letter := range disketteLetters + p.Drive.Letters() {
         if !p.save || letter == 'C' {
             drives = append(drives, string(letter) + ":")
         }
@@ -289,7 +289,22 @@ func (p *filePicker) message(msg event) {
         case wmControl:
             switch id {
                 case didDriveCB:
-                    p.visit(p.titles[p.drive.Handle] + "\\")
+                    //CBN_ENTER follows CBN_LBSELECT and must not clear a drive error
+                    if msg[2] >> wordBits & wordMask != cbnLBSelect {
+                        return
+                    }
+
+                    selected := p.titles[p.drive.Handle]
+
+                    if diskettePath(selected) {
+                        p.choices(p.drive, p.drive.items, string(p.folder[0]) + ":")
+
+                        p.titles[p.notice] = selected + " " + p.dialogLabel("Drive not ready.", "Laufwerk nicht bereit.")
+
+                        return
+                    }
+
+                    p.visit(selected + "\\")
 
                 case didDirectoryLB:
                     name := p.titles[p.folders.Handle]

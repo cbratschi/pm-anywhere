@@ -24,7 +24,7 @@ func (m *Machine) dosSearchPath(p params) int {
     return m.searchPath(p)
 }
 
-// dosSetFileInfo updates metadata for an open file.
+// dosSetFileInfo updates metadata only through a writable open handle.
 func (m *Machine) dosSetFileInfo(p params) int {
     f := m.Drive.handles[p[0]]
 
@@ -32,12 +32,22 @@ func (m *Machine) dosSetFileInfo(p params) int {
         return rcInvalidHandle
     }
 
+    if f.mode & openAccessMask == openAccessReadOnly {
+        return rcAccessDenied
+    }
+
     return m.setFileInfo(f.key, p)
 }
 
 // dosSetPathInfo resolves a guest path and updates its metadata.
 func (m *Machine) dosSetPathInfo(p params) int {
-    return m.setFileInfo(m.Drive.resolve(m.text(p[0])), p)
+    name := m.text(p[0])
+
+    if diskettePath(name) {
+        return rcNotReady
+    }
+
+    return m.setFileInfo(m.Drive.resolve(name), p)
 }
 
 // dosQueryFileInfo checks the requested status level and returns open file metadata.
@@ -48,7 +58,7 @@ func (m *Machine) dosQueryFileInfo(p params) int {
         return rcInvalidHandle
     }
 
-    if fileStatusSize(p[1]) == 0 {
+    if p[1] != filQueryEAsFromList && fileStatusSize(p[1]) == 0 {
         return rcInvalidLevel
     }
 
@@ -150,7 +160,9 @@ func (m *Machine) dosMove(p params) int {
 
 // dosSetDefaultDisk selects a mounted guest drive for relative paths.
 func (m *Machine) dosSetDefaultDisk(p params) int {
-    const currentDisk = 0 // Valid for queries only, never for choosing a new drive.
+    if disketteNumber(p[0]) {
+        return rcNotReady
+    }
 
     letter := m.Drive.disk(p[0])
 
@@ -165,7 +177,13 @@ func (m *Machine) dosSetDefaultDisk(p params) int {
 
 // dosSetCurrentDir updates the working directory of a single guest drive.
 func (m *Machine) dosSetCurrentDir(p params) int {
-    dir := m.Drive.resolve(m.text(p[0]))
+    name := m.text(p[0])
+
+    if diskettePath(name) {
+        return rcNotReady
+    }
+
+    dir := m.Drive.resolve(name)
 
     if !m.Drive.dirs[dir] {
         return rcPathNotFound
@@ -176,11 +194,11 @@ func (m *Machine) dosSetCurrentDir(p params) int {
     return rcOK
 }
 
-// dosQueryCurrentDisk returns the one-based current drive number and mounted drive
-// bitmap.
+// dosQueryCurrentDisk returns the one-based current drive and the logical
+// drive bitmap. Installed diskette drives are visible even without media.
 func (m *Machine) dosQueryCurrentDisk(p params) int {
     m.words(p[0], int(m.Drive.current - 'A') + 1)
-    m.words(p[1], m.Drive.mask)
+    m.words(p[1], m.Drive.mask | disketteMask)
 
     return rcOK
 }
@@ -188,6 +206,10 @@ func (m *Machine) dosQueryCurrentDisk(p params) int {
 // dosQueryCurrentDir writes the directory relative to a drive root or reports the
 // required byte count.
 func (m *Machine) dosQueryCurrentDir(p params) int {
+    if disketteNumber(p[0]) {
+        return rcNotReady
+    }
+
     letter := m.Drive.disk(p[0])
 
     if letter == unmountedDrive {
@@ -223,7 +245,6 @@ func (m *Machine) dosQueryFSInfo(p params) int {
         allocationBytes = sectorOffset + wordBytes
         volumeBytes     = 16 // Minimum FSINFO buffer for the virtual label.
         fileSystemID    = 0  // No real disk identifier is exposed.
-        noSerial        = 0  // Volume creation stamp for the in-memory drive.
         sectorsPerUnit  = diskBlockBytes / sectorBytes
         opticalUnit     = 1           // One sector per read-only allocation unit.
         fixedCapacity   = 2 * maxFile // Base virtual capacity before tool scratch space.
@@ -237,7 +258,13 @@ func (m *Machine) dosQueryFSInfo(p params) int {
         return rcOK
     }
 
-    if m.Drive.disk(p[0]) == unmountedDrive {
+    if disketteNumber(p[0]) {
+        return rcNotReady
+    }
+
+    drive := m.Drive.disk(p[0])
+
+    if drive == unmountedDrive {
         return rcInvalidDrive
     }
 
@@ -245,8 +272,10 @@ func (m *Machine) dosQueryFSInfo(p params) int {
         case p[1] == allocationLevel && p[3] >= allocationBytes:
             used := 0
 
-            for _, data := range m.Drive.files {
-                used += (len(data) + diskBlockBytes - 1) / diskBlockBytes
+            for key, data := range m.Drive.files {
+                if key[0] == drive {
+                    used += allocatedBytes(len(data)) / diskBlockBytes
+                }
             }
 
             blocks := (fixedCapacity + m.Drive.scratch) / diskBlockBytes
@@ -255,7 +284,9 @@ func (m *Machine) dosQueryFSInfo(p params) int {
             m.putShort(p[2] + sectorOffset, sectorBytes)
 
         case p[1] == volumeLevel && p[3] >= volumeBytes:
-            m.words(p[2], noSerial)
+            root := string(drive) + ":\\"
+
+            m.words(p[2], m.Drive.metadata[root].created)
             m.write(p[2] + dwordBytes, []byte("\x08PMANYWRE\x00"))
 
         default:
@@ -273,7 +304,13 @@ func (m *Machine) dosQueryFSAttach(p params) int {
         fsName     = "HPFS"
     )
 
-    root := m.Drive.resolve(m.text(p[0]))
+    name := m.text(p[0])
+
+    if diskettePath(name) {
+        return rcNotReady
+    }
+
+    root := m.Drive.resolve(name)
 
     if len(root) != driveBytes + 1 {
         return rcInvalidDrive

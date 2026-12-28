@@ -112,6 +112,7 @@ func (m *Machine) dosRead(p params) int {
 
     if n > 0 {
         m.write(p[1], buf[f.pos:f.pos + n])
+        drive.touchFile(f.key, false)
 
         if m.readAllowance > 0 {
             m.useAllowance(time.Now(), &m.readAllowance)
@@ -183,6 +184,10 @@ func (m *Machine) dosWrite(p params) int {
 
     drive.files[f.key] = data
 
+    if count > 0 || len(data) != previous {
+        drive.touchFile(f.key, true)
+    }
+
     return rcOK
 }
 
@@ -214,6 +219,10 @@ func (m *Machine) dosSetFileSize(p params) int {
 
     if code != rcOK {
         return code
+    }
+
+    if len(data) != len(drive.files[f.key]) {
+        drive.touchFile(f.key, true)
     }
 
     drive.files[f.key] = data

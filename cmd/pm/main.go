@@ -359,7 +359,7 @@ func start(o options) (int, error) {
         return 0, nil
     }
 
-    libraries, err := program.ArchiveLibraries(archive, o.member)
+    libraries, dates, err := program.ArchiveModules(archive, o.member)
     if err != nil {
         return 1, err
     }
@@ -423,6 +423,8 @@ func start(o options) (int, error) {
         return 1, err
     }
     defer m.Close()
+
+    dates.Apply(m.Drive)
 
     if strings.EqualFold(filepath.Base(o.path), program.PMViewInstaller) {
         if err := program.PMViewFiles(m.Drive, archive); err != nil {

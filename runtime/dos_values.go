@@ -67,10 +67,8 @@ const (
     firstFileHandle  = 3      // Standard input, output and error reserve handles zero through two.
 )
 
-// diskBlockBytes is the allocation unit used by DosQueryFSInfo to report free and used space.
-const (
-    diskBlockBytes = 4096 // Virtual file system block size in bytes.
-)
+// diskBlockBytes is one physical sector per HPFS allocation unit.
+const diskBlockBytes = sectorBytes
 
 // stdoutHandle and stderrHandle are the two guest streams accepting
 // redirected console output. The file table follows the standard handles.

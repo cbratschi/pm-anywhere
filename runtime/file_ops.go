@@ -17,6 +17,10 @@ const (
 // createDirectory adds one directory under an existing writable parent.
 // Reject a malformed EA list before exposing the new directory to the guest.
 func (m *Machine) createDirectory(name string, attributes int) int {
+    if diskettePath(name) {
+        return rcNotReady
+    }
+
     d := m.Drive
     key := d.resolve(name)
 
@@ -46,12 +50,18 @@ func (m *Machine) createDirectory(name string, attributes int) int {
         }
     }
 
-    return 0
+    d.metadata[key] = newFileMetadata(fileDirectory)
+
+    return rcOK
 }
 
 // removeDirectory removes an empty directory and its extended attributes.
 // A mounted snapshot, drive root or current directory cannot be removed.
 func (d *Drive) removeDirectory(name string) int {
+    if diskettePath(name) {
+        return rcNotReady
+    }
+
     key := d.resolve(name)
 
     if !d.dirs[key] {
@@ -80,13 +90,16 @@ func (d *Drive) removeDirectory(name string) int {
 
     delete(d.dirs, key)
     delete(d.ea, key)
+    delete(d.metadata, key)
 
     return 0
 }
 
-// copyAttributes gives a new or replaced entry its own copy of the
-// packed FEA2 list. Appending bytes leaves the destination's list intact.
+// copyAttributes preserves the source file status and gives a new or
+// replaced entry its own copy of the packed FEA2 list.
 func (d *Drive) copyAttributes(from, to string) {
+    d.metadata[to] = d.metadata[from]
+
     if ea := d.ea[from]; ea != nil {
         d.ea[to] = slices.Clone(ea)
     } else {
@@ -113,7 +126,7 @@ func (d *Drive) copyVirtualFile(from, to string, flags int) int {
 
     previous, exists := d.files[to]
 
-    if exists && flags & (copyExisting | copyAppend) == 0 {
+    if exists && (flags & (copyExisting | copyAppend) == 0 || d.metadata[to].attributes & fileReadOnly != 0) {
         return rcAccessDenied
     }
 
@@ -141,6 +154,8 @@ func (d *Drive) copyVirtualFile(from, to string, flags int) int {
         copy(result[len(previous):], data)
 
         d.files[to] = result
+
+        d.touchFile(to, true)
     } else {
         d.files[to] = slices.Clone(data)
 
@@ -155,6 +170,10 @@ func (d *Drive) copyVirtualFile(from, to string, flags int) int {
 func (d *Drive) copyPath(source, target string, flags int) int {
     if flags &^ (copyExisting | copyAppend | copyFailEAs) != 0 {
         return rcInvalidParameter
+    }
+
+    if diskettePath(source) || diskettePath(target) {
+        return rcNotReady
     }
 
     from, to := d.resolve(source), d.resolve(target)
@@ -199,6 +218,7 @@ func (d *Drive) copyTree(from, to string, flags int) int {
     next.dirs = maps.Clone(d.dirs)
     next.files = maps.Clone(d.files)
     next.ea = maps.Clone(d.ea)
+    next.metadata = maps.Clone(d.metadata)
 
     for dir := range d.dirs {
         if dir != from && !strings.HasPrefix(dir, prefix) {
@@ -251,6 +271,7 @@ func (d *Drive) copyTree(from, to string, flags int) int {
     }
 
     d.dirs, d.files, d.ea = next.dirs, next.files, next.ea
+    d.metadata = next.metadata
 
     return 0
 }

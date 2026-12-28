@@ -28,7 +28,10 @@ func (m *Machine) queryObject(name string) int {
             return 0
         }
 
-        m.Drive.dirs[name] = true
+        if !m.Drive.dirs[name] {
+            m.Drive.dirs[name] = true
+            m.Drive.metadata[name] = newFileMetadata(fileDirectory)
+        }
     } else if strings.HasPrefix(name, "<") {
         for handle, obj := range m.workplace {
             if obj.properties["OBJECTID"] == name && m.objectExists(obj.path) {

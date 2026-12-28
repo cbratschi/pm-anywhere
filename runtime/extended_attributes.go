@@ -26,7 +26,13 @@ func (m *Machine) enumAttributes(p params) int {
 
         key = f.key
     } else {
-        key = m.Drive.resolve(m.text(p[1]))
+        name := m.text(p[1])
+
+        if diskettePath(name) {
+            return rcNotReady
+        }
+
+        key = m.Drive.resolve(name)
 
         if _, exists := m.Drive.files[key]; !exists && !m.Drive.dirs[key] {
             return rcFileNotFound
