@@ -21,17 +21,30 @@ const (
 // diveDisplay owns one linear guest framebuffer. Only the guest CPU ever
 // sees its address. A host snapshot contains no reference to mapped memory.
 type diveDisplay struct {
-    handle    int
-    acquired  bool
-    nextFrame time.Time
+    handle              int
+    acquired            bool
+    nextFrame           time.Time
+    images              map[int]*diveImage
+    source, destination divePalette
+    presented           bool      // A complete blit is ready for the host.
+    pending             bool      // A polling guest yielded between frames.
+    polls               int       // Consecutive DosGetDateTime calls between host turns.
+    lastClockCall       int       // Process import count at the previous clock read.
+    clockWake           time.Time // Next DATETIME tick if the caller is polling.
+    uninterrupted       uintptr   // Instructions since the last main-thread import.
+    blitter             diveBlitter
+    held                map[int]event       // WM_CHAR presses awaiting release, keyed by PC scan code.
+    buttons             [mouseButtons]event // Button releases owed to the video client.
 }
 
 // divePixelBytes is the stride of one BGR4 pixel. The virtual display has
-// a single linear plane and supports BGR4 as both input and output.
+// a single linear plane, LUT8 or BGR4 input and BGR4 output.
 const (
     divePixelBytes  = dwordBytes
-    diveFormatBytes = 2 * dwordBytes // Input and output FOURCCs.
-    diveScreen      = 1              // One directly accessible display plane.
+    diveInputs      = 2 // BGR4 and LUT8.
+    diveOutputs     = 1 // BGR4.
+    diveFormatBytes = (diveInputs + diveOutputs) * dwordBytes
+    diveScreen      = 1 // One directly accessible display plane.
 )
 
 // diveGeometry returns the logical screen dimensions and guest byte count.
@@ -45,12 +58,11 @@ func diveGeometry() (width, height, size int) {
 // the guest buffer.
 func (m *Machine) diveQueryCaps(p params) int {
     const (
-        capacityOffset      = 48 // DIVE_CAPS.ulFormatLength
-        formatsOffset       = 52 // DIVE_CAPS.pFormatData
-        capsBytes           = formatsOffset + dwordBytes
-        linear              = 1 // The framebuffer is directly accessible.
-        unbanked            = 0 // It does not require bank switching.
-        formatsPerDirection = 1 // BGR4 only.
+        capacityOffset = 48 // DIVE_CAPS.ulFormatLength
+        formatsOffset  = 52 // DIVE_CAPS.pFormatData
+        capsBytes      = formatsOffset + dwordBytes
+        linear         = 1 // The framebuffer is directly accessible.
+        unbanked       = 0 // It does not require bank switching.
     )
 
     out := p[0]
@@ -77,8 +89,8 @@ func (m *Machine) diveQueryCaps(p params) int {
         width * divePixelBytes,
         diveBGR4,
         size,
-        formatsPerDirection,
-        formatsPerDirection,
+        diveInputs,
+        diveOutputs,
         diveFormatBytes,
     )
 
@@ -87,7 +99,7 @@ func (m *Machine) diveQueryCaps(p params) int {
             return diveBufferTooSmall
         }
 
-        m.words(formats, diveBGR4, diveBGR4)
+        m.words(formats, diveBGR4, diveLUT8, diveBGR4)
     }
 
     return rcOK
@@ -116,6 +128,9 @@ func (m *Machine) diveOpen(p params) int {
 
     m.seedVideo(width, height)
 
+    d.source.reset()
+    d.destination.reset()
+
     d.handle = m.next()
 
     m.words(p[0], d.handle)
@@ -131,7 +146,7 @@ func (m *Machine) diveOpen(p params) int {
 func (m *Machine) diveAcquireFrameBuffer(p params) int {
     d := &m.display
 
-    if d.handle == nullHandle || d.handle != p[0] {
+    if !d.valid(p[0]) {
         return diveInvalidInstance
     }
 
@@ -149,7 +164,7 @@ func (m *Machine) diveAcquireFrameBuffer(p params) int {
 func (m *Machine) diveDeacquireFrameBuffer(p params) int {
     d := &m.display
 
-    if d.handle == nullHandle || d.handle != p[0] {
+    if !d.valid(p[0]) {
         return diveInvalidInstance
     }
 
@@ -170,7 +185,7 @@ func (m *Machine) diveDeacquireFrameBuffer(p params) int {
 func (m *Machine) diveSwitchBank(p params) int {
     d := &m.display
 
-    if d.handle == nullHandle || d.handle != p[0] {
+    if !d.valid(p[0]) {
         return diveInvalidInstance
     }
 
@@ -181,8 +196,14 @@ func (m *Machine) diveSwitchBank(p params) int {
 func (m *Machine) diveClose(p params) int {
     d := &m.display
 
-    if d.handle == nullHandle || d.handle != p[0] {
+    if !d.valid(p[0]) {
         return diveInvalidInstance
+    }
+
+    for _, buffer := range d.images {
+        if buffer.owned {
+            m.freePages(buffer.address)
+        }
     }
 
     _, _, size := diveGeometry()
@@ -331,7 +352,59 @@ func (m *Machine) presentVideo() {
         W:       min(w, size[0]),
         H:       min(h, size[1]),
         Stretch: true,
+        Opaque:  true,
     })
 
     d.nextFrame = time.Now().Add(80 * time.Millisecond)
+}
+
+// VideoPending reports a runnable DIVE client after a frame or time slice.
+// A browser message can resume it without accumulating nested timer delays.
+// Clock polling still waits for the next guest tick or audio deadline.
+func (m *Machine) VideoPending() bool {
+    return m.display.pending && m.display.clockWake.IsZero() && !m.stopped && !m.Busy() && !m.Modal()
+}
+
+// extendVideo lets the root DIVE client prepare a frame or load a scene
+// across host turns. The batch allowance remains finite even if the guest
+// never calls another OS/2 API. Worker and callback budgets are unchanged.
+func (m *Machine) extendVideo(limit uintptr) bool {
+    d := &m.display
+
+    if len(d.images) == 0 || !m.atMainRoot() {
+        return false
+    }
+
+    d.uninterrupted += limit
+
+    return d.uninterrupted < batchInstructions
+}
+
+// yieldVideo gives a polling DIVE application the same input and worker
+// opportunities as a client that waits in WinGetMsg. Stop only at a root
+// thread boundary. Nested callbacks retain their original bounded budget.
+func (m *Machine) yieldVideo(started, now time.Time) bool {
+    const (
+        pollInterval = 6 * time.Millisecond     // Shorter than one OS/2 clock centisecond.
+        reserveCalls = interactiveCallLimit / 4 // Leave room for the next audio worker.
+    )
+
+    d := &m.display
+
+    polling := !d.presented && d.clockWake.IsZero() &&
+        now.Sub(started) < pollInterval && m.budget > reserveCalls
+
+    if len(d.images) == 0 || m.process.mustComplete[mainThreadID] != 0 || polling {
+        return false
+    }
+
+    if d.presented {
+        d.clockWake = time.Time{}
+    }
+
+    d.presented = false
+    d.polls = 0
+    d.pending = true
+
+    return true
 }

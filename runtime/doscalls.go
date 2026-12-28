@@ -14,6 +14,7 @@ const (
     dosModule      = 0xff04
     pmwinModule    = 0xff05
     pmshapiModule  = 0xff06
+    diveModule     = 0xff07
 )
 
 // systemModules restricts dynamic OS/2 module probes to supported handles.
@@ -24,6 +25,7 @@ var systemModules = map[int]string{
     dosModule:      "DOSCALLS",
     pmwinModule:    "PMWIN",
     pmshapiModule:  "PMSHAPI",
+    diveModule:     "DIVE",
 }
 
 // dosLoadModule resolves a virtual system module or explicitly supplied LX library

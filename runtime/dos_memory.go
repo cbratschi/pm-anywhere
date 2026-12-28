@@ -180,6 +180,13 @@ func (m *Machine) freePages(address int) int {
         m.audio.clearBuffers()
     }
 
+    //a guest can release an image directly and later reuse its address
+    for id, buffer := range m.display.images {
+        if buffer.address >= address && buffer.address < address + size {
+            delete(m.display.images, id)
+        }
+    }
+
     delete(m.process.pages, address)
     delete(m.process.gettable, address)
     delete(m.nls.blocks, address)

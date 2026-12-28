@@ -100,6 +100,16 @@ func (m *Machine) WakeDelay() int {
         return nextTurn
     }
 
+    if m.display.pending {
+        if m.display.clockWake.IsZero() || len(m.workers) != 0 {
+            return nextTurn
+        }
+
+        if next.IsZero() || m.display.clockWake.Before(next) {
+            next = m.display.clockWake
+        }
+    }
+
     if len(m.audio.waiting) != 0 && (next.IsZero() || m.audio.waiting[0].due.Before(next)) {
         next = m.audio.waiting[0].due
     }

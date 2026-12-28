@@ -53,6 +53,7 @@ type Drawing struct {
     X, Y    int         // Top-left destination, converted from PM coordinates.
     W, H    int         // Destination size, which may differ from the source size.
     Stretch bool        // The guest requested DBM_STRETCH.
+    Opaque  bool        // The producer has verified every pixel is fully opaque.
 }
 
 // Dialog contains a decoded WinMessageBox caption and body for the host.

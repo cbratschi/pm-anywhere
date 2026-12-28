@@ -35,6 +35,12 @@ func ctl(handle uintptr, option, value uint32) int32 {
 func closeCPU(handle uintptr) int32 {
     defer delete(engines, handle)
 
+    module := js.Global().Get("pmCPU")
+
+    if module.Get("pmCloseX86").Truthy() {
+        module.Call("pmCloseX86", handle)
+    }
+
     engines[handle].Call("close")
 
     return 0
@@ -44,12 +50,27 @@ func closeCPU(handle uintptr) int32 {
 func memMap(handle uintptr, addr uint64, length uintptr, flags uint32) int32 {
     engines[handle].Call("mem_map", addr, length, flags)
 
-    return int32(js.Global().Get("pmCPU").Call("pmClear", handle, addr, length).Int())
+    module := js.Global().Get("pmCPU")
+    status := int32(module.Call("pmClear", handle, addr, length).Int())
+
+    if status == ucSuccess && module.Get("pmMapX86").Truthy() {
+        module.Call("pmMapX86", handle, addr, length, flags)
+    }
+
+    return status
 }
 
 // memUnmap releases a virtual address range.
 func memUnmap(handle uintptr, addr uint64, length uintptr) int32 {
+    const noAccess = 0
+
     engines[handle].Call("mem_unmap", addr, length)
+
+    module := js.Global().Get("pmCPU")
+
+    if module.Get("pmMapX86").Truthy() {
+        module.Call("pmMapX86", handle, addr, length, noAccess)
+    }
 
     return 0
 }
@@ -88,11 +109,12 @@ func readGuestRegister(handle uint32, id int32) uint32
 //go:wasmimport pmcpu writeRegister
 func writeGuestRegister(handle uint32, id int32, value uint32) int32
 
-// runGuest executes a bounded slice on the selected x86 engine. Keep the
-// instruction addresses and timeout as i64 values across the Wasm boundary.
+// runGuest executes up to count translated x86 blocks. The video flag
+// permits the fast path for a polling display client. Keep addresses and
+// the timeout as i64 values across the Wasm boundary.
 //
 //go:wasmimport pmcpu run
-func runGuest(handle uint32, start, end, timeout uint64, count uint32) int32
+func runGuest(handle uint32, start, end, timeout uint64, count uint32, video bool) int32
 
 // memRead reads mapped guest bytes in chunks that fit the CPU scratch buffer.
 // It stops at the first Unicorn error and never copies a failed read.
@@ -166,10 +188,12 @@ func cpuSlice(instructions uintptr, _ bool) (uint64, uintptr) {
     return 0, instructions / blockSize
 }
 
-// emuStart uses the low-level entry point so the INT3 yield returns an error
-// code without constructing a JavaScript exception for every OS/2 import.
-func emuStart(handle uintptr, start, end, timeout uint64, count uintptr) int32 {
-    return runGuest(uint32(handle), start, end, timeout, uint32(count))
+// emulate selects the bounded integer path for the main DIVE loop only.
+// Leave speculative turns and nested callbacks on the original engine.
+func (m *Machine) emulate(start, timeout uint64, count uintptr) int32 {
+    video := m.atMainRoot() && len(m.display.images) != 0
+
+    return runGuest(uint32(m.handle), start, untilTrap, timeout, uint32(count), video)
 }
 
 // ctxAlloc reserves an x86 register snapshot for a nested PM callback.

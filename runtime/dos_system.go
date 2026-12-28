@@ -10,9 +10,27 @@ import (
 
 // dosGetDateTime writes a packed local timestamp and minutes west of UTC.
 func (m *Machine) dosGetDateTime(p params) int {
-    const centisecond = time.Second / 100 // DATETIME.hundredths
+    const (
+        centisecond = time.Second / 100 // DATETIME.hundredths
+        clockReads  = 8                 // Repeated timestamp reads without other imports indicate a busy wait.
+    )
 
     now := time.Now()
+
+    if d := &m.display; len(d.images) != 0 && m.atMainRoot() {
+        if d.lastClockCall + 1 != m.Calls {
+            d.polls = 0
+        }
+
+        d.lastClockCall = m.Calls
+
+        d.polls++
+
+        if d.polls >= clockReads {
+            d.clockWake = now.Truncate(centisecond).Add(centisecond)
+        }
+    }
+
     _, zone := now.Zone()
     year, month, day := now.Date()
     minutes := -zone / int(time.Minute / time.Second)

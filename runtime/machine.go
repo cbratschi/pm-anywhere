@@ -635,6 +635,9 @@ func (m *Machine) runSlice() (err error) {
     }
 
     m.shortYields = shortYieldLimit
+    m.display.pending = false
+    m.display.clockWake = time.Time{}
+
     m.completeAudio(time.Now())
     m.playMusic(time.Now())
 
@@ -658,6 +661,14 @@ func (m *Machine) runSlice() (err error) {
 
                 continue
             }
+        }
+
+        if m.display.pending {
+            if len(m.workers) > 0 {
+                m.runFrameWorker()
+            }
+
+            break
         }
 
         if m.parallel != nil && m.parallel.pending {
@@ -791,6 +802,9 @@ func (m *Machine) execute() bool {
 
     if polling {
         limit = frameInstructions
+    } else if runtime.GOOS == "js" && m.atMainRoot() && len(m.display.images) != 0 {
+        //allow audio refills and key releases during expensive software rendering
+        limit = min(limit, frameInstructions)
     } else if interactive && runtime.GOOS == "js" {
         //keep the desktop responsive during compression on slower Wasm engines
         limit = cooperativeInstructions
@@ -849,6 +863,10 @@ func (m *Machine) execute() bool {
             now = time.Now()
             started = now
             m.sliceEnd = now.Add(hostSlice)
+        }
+
+        if ran && m.atMainRoot() && m.yieldVideo(started, now) {
+            return false
         }
 
         if !parallel || m.parallel.current.remaining == 0 {
@@ -921,7 +939,7 @@ func (m *Machine) execute() bool {
             size, probe = m.turnSize(count)
         }
 
-        rc := emuStart(m.handle, uint64(pc), untilTrap, timeout, size)
+        rc := m.emulate(uint64(pc), timeout, size)
         ran = true
         pc = m.reg(ip)
         addr := pc - breakpointBytes
@@ -937,7 +955,8 @@ func (m *Machine) execute() bool {
         }
 
         //a translation block may end before the next PM call
-        if rc == ucSuccess && pc != nullPointer && (cooperative || interactive) {
+        if rc == ucSuccess && pc != nullPointer &&
+            (cooperative || interactive || m.extendVideo(limit)) {
             if interactive && limit > encodingInstructions {
                 //subsequent chunks bound host latency during a long encoding pass
                 limit = encodingInstructions
@@ -991,6 +1010,10 @@ func (m *Machine) execute() bool {
         check(slot != nil, "unexpected guest interrupt at %#x", addr)
 
         m.Calls++
+
+        if m.display.uninterrupted != 0 && m.atMainRoot() {
+            m.display.uninterrupted = 0
+        }
 
         m.LastAPI = slot.name
         p := m.arguments()

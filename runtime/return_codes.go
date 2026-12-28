@@ -135,12 +135,23 @@ const (
 
 // diveInvalidInstance and related DIVE results describe access to the virtual linear framebuffer.
 const (
-    diveInvalidInstance = 0x1001 // No matching open DIVE instance.
-    diveBufferTooSmall  = 0x1004 // Insufficient capability or format storage.
-    diveAlreadyOpen     = 0x1005 // The virtual display already has an owner.
-    diveInvalidOpen     = 0x1006 // Unsupported open mode or missing output pointer.
-    diveBankUnavailable = 0x1007 // A linear framebuffer has no switchable bank.
-    diveNotAcquired     = 0x1009 // Release requested before acquisition.
-    diveAlreadyAcquired = 0x100a // The caller still holds its previous acquisition.
-    diveInvalidPlane    = 0x1010 // The requested plane is outside the virtual display.
+    diveInvalidInstance   = 0x1000 // No matching open DIVE instance.
+    diveSourceFormat      = 0x1001 // DIVE_ERR_SOURCE_FORMAT
+    diveDestinationFormat = 0x1002 // DIVE_ERR_DESTINATION_FORMAT
+    diveNotSetup          = 0x1003 // DIVE_ERR_BLITTER_NOT_SETUP
+    diveBufferTooSmall    = 0x1004 // Insufficient capability or format storage.
+    diveAlreadyOpen       = 0x1005 // The virtual display already has an owner.
+    diveInvalidOpen       = 0x1006 // Unsupported open mode or missing output pointer.
+    diveBankUnavailable   = 0x1007 // A linear framebuffer has no switchable bank.
+    diveNotAcquired       = 0x1009 // Release requested before acquisition.
+    diveAlreadyAcquired   = 0x100a // The caller still holds its previous acquisition.
+    diveInvalidPalette    = 0x100e // DIVE_ERR_INVALID_PALETTE
+    diveInvalidRects      = 0x100f // DIVE_ERR_INVALID_DESTINATION_RECTL
+    diveInvalidPlane      = 0x1010 // DIVE_ERR_INVALID_BUFFER_NUMBER
+    diveBufferBusy        = 0x1012 // DIVE_ERR_BUFFER_ALREADY_ACCESSED
+    diveBufferIdle        = 0x1013 // DIVE_ERR_BUFFER_NOT_ACCESSED
+    diveTooManyBuffers    = 0x1014 // DIVE_ERR_TOO_MANY_BUFFERS
+    diveAllocationError   = 0x1015 // DIVE_ERR_ALLOCATION_ERROR
+    diveInvalidStride     = 0x1016 // DIVE_ERR_INVALID_LINESIZE
+    diveOutOfRange        = 0x101b // DIVE_ERR_OUT_OF_RANGE
 )

@@ -499,9 +499,17 @@ func (c exportCatalog) registerGraphics() {
     dive.add(1, "DiveQueryCaps", (*Machine).diveQueryCaps)
     dive.add(2, "DiveOpen", (*Machine).diveOpen)
     dive.add(3, "DiveClose", (*Machine).diveClose)
+    dive.add(4, "DiveSetupBlitter", (*Machine).diveSetupBlitter)
+    dive.add(5, "DiveBlitImage", (*Machine).diveBlitImage)
     dive.add(6, "DiveAcquireFrameBuffer", (*Machine).diveAcquireFrameBuffer)
     dive.add(7, "DiveSwitchBank", (*Machine).diveSwitchBank)
     dive.add(8, "DiveDeacquireFrameBuffer", (*Machine).diveDeacquireFrameBuffer)
+    dive.add(9, "DiveSetDestinationPalette", (*Machine).diveSetDestinationPalette)
+    dive.add(10, "DiveSetSourcePalette", (*Machine).diveSetSourcePalette)
+    dive.add(12, "DiveAllocImageBuffer", (*Machine).diveAllocImageBuffer)
+    dive.add(13, "DiveFreeImageBuffer", (*Machine).diveFreeImageBuffer)
+    dive.add(14, "DiveBeginImageBufferAccess", (*Machine).diveBeginImageBufferAccess)
+    dive.add(15, "DiveEndImageBufferAccess", (*Machine).diveEndImageBufferAccess)
 }
 
 // registerServices maps shell, help, drag and drop, multimedia and REXX services to their guest ordinals.

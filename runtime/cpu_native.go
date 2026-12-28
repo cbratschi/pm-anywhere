@@ -31,6 +31,19 @@ var (
     errorString           func(int32) string
 )
 
+// querySchedulerLimit asks GOMAXPROCS for its current value without changing it.
+const querySchedulerLimit = 0
+
+// hostProcessors respects both the scheduler limit and available logical CPUs.
+func hostProcessors() int {
+    return min(runtime.NumCPU(), runtime.GOMAXPROCS(querySchedulerLimit))
+}
+
+// emulate runs a bounded turn on the native Unicorn translator.
+func (m *Machine) emulate(start, timeout uint64, count uintptr) int32 {
+    return emuStart(m.handle, start, untilTrap, timeout, count)
+}
+
 // cpuSlice returns the Unicorn timeout in microseconds and instruction count.
 // Only isolated cooperative helpers can use timed slices. Their tight loops
 // avoid an instruction callback, while the parent retains its own deadline.
