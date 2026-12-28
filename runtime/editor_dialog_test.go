@@ -111,7 +111,7 @@ func TestEditorSearchAfterCalculator(t *testing.T) {
         view := m.Canvas()
 
         if view == nil || view.Caret == nil || len(view.Runs) != 2 ||
-            view.Caret.X != view.Runs[0].X + 6 * view.Caret.W {
+            view.Caret.X != view.Runs[0].X + view.Runs[0].Font.Metrics().Width("Hello ") {
             t.Fatal("Find did not move the caret to the match")
         }
 

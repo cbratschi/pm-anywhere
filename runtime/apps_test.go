@@ -10,85 +10,131 @@ import (
 // and file writer. No host text widget participates in the edit.
 func TestEditor(t *testing.T) {
     for _, archive := range []string{"edp100.zip", "edp101b2.zip"} {
-        t.Run(archive, func(t *testing.T) {
-            m := loadTest(t, archive, "", "")
-
-            const file = "C:\\NOTES.TXT"
-
-            original := []byte("Hallo Welt!\r\nSecond Line\r\n")
-
-            if _, err := m.Drive.Put(file, original); err != nil {
-                t.Fatal(err)
-            }
-
-            if err := m.Run(); err != nil {
-                t.Fatal(err)
-            }
-
-            if m.Canvas() == nil || len(m.Menu) != 6 {
-                t.Fatalf("missing editor controls for %q", m.Title())
-            }
-
-            for _, button := range m.Buttons {
-                if button.Resource != 0 && m.Image.ButtonIcon(button.Resource) == nil {
-                    t.Errorf("missing toolbar bitmap %d", button.Resource)
-                }
-            }
-
-            m.Choose = func() string { return file }
-
-            if err := m.Command(24330); err != nil {
-                t.Fatal(err)
-            }
-
-            v := m.Canvas()
-
-            if v.Caret == nil || len(v.Runs) != 2 || v.Runs[1].Text != "Second Line" {
-                t.Fatal("open failed", m.Title(), v.Runs)
-            }
-
-            if v.CaretStyle & 6 != 4 {
-                t.Fatalf("expected a solid blinking caret, got flags %#x", v.CaretStyle)
-            }
-
-            if err := m.Click(v.Runs[1].X + 2 * v.Caret.W, v.Runs[1].Y + 3); err != nil {
-                t.Fatal(err)
-            }
-
-            if err := m.Key(0, 21, 0); err != nil {
-                t.Fatal(err)
-            } // VK_LEFT
-
-            if err := m.Key('ä', 0, 0); err != nil {
-                t.Fatal(err)
-            }
-
-            v = m.Canvas()
-
-            if len(v.Runs) != 2 || v.Runs[1].Text != "Säcond Line" || len(v.StatusText) == 0 {
-                t.Fatal("edit", v.Runs, v.StatusText)
-            }
-
-            if err := m.Key(0, 33, 0); err != nil {
-                t.Fatal(err)
-            } // F2
-
-            data, err := m.Drive.CopyFile(file)
-
-            if err != nil || decode(data) != "Hallo Welt!\r\nSäcond Line\r\n" {
-                t.Fatalf("saved %q: %v", data, err)
-            }
-
-            backup, err := m.Drive.CopyFile("C:\\NOTES.BAK")
-
-            if err != nil || !bytes.Equal(backup, original) {
-                t.Fatalf("backup %q: %v", backup, err)
-            }
-
-            if err = m.Quit(); err != nil || m.ExitCode != 0 {
-                t.Fatal(m.ExitCode, err)
-            }
+        t.Run(archive + "/insert", func(t *testing.T) {
+            checkEditorMode(t, archive, false)
         })
+
+        t.Run(archive + "/overwrite", func(t *testing.T) {
+            checkEditorMode(t, archive, true)
+        })
+    }
+}
+
+// checkEditorMode verifies that the original editor distinguishes inserting
+// from replacing one CP850 character and preserves the unedited backup.
+func checkEditorMode(t *testing.T, archive string, overwrite bool) {
+    t.Helper()
+
+    const (
+        file             = "C:\\NOTES.TXT"
+        menuCount        = 6     // Top-level menus in both editor versions.
+        openFile         = 24330 // Editor File > Open command.
+        saveKey          = 33    // VK_F2, the editor's save accelerator.
+        lines            = 2     // The text fixture has two lines.
+        cursorFrame      = 0x02  // CURSOR_FRAME
+        cursorFlash      = 0x04  // CURSOR_FLASH
+        insertWidth      = 1     // The editor selects a one-pel insert caret.
+        noBitmapResource = 0     // A toolbar button with no bitmap ID.
+    )
+
+    m := loadTest(t, archive, "", "")
+    original := []byte("Hallo Welt!\r\nSecond Line\r\n")
+
+    if _, err := m.Drive.Put(file, original); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := m.Run(); err != nil {
+        t.Fatal(err)
+    }
+
+    if m.Canvas() == nil || len(m.Menu) != menuCount {
+        t.Fatalf("missing editor controls for %q", m.Title())
+    }
+
+    for _, button := range m.Buttons {
+        if button.Resource != noBitmapResource && m.Image.ButtonIcon(button.Resource) == nil {
+            t.Errorf("missing toolbar bitmap %d", button.Resource)
+        }
+    }
+
+    m.Choose = func() string { return file }
+
+    if err := m.Command(openFile); err != nil {
+        t.Fatal(err)
+    }
+
+    v := m.Canvas()
+
+    if v.Caret == nil || len(v.Runs) != lines || v.Runs[1].Text != "Second Line" {
+        t.Fatal("open failed", m.Title(), v.Runs)
+    }
+
+    if v.CaretStyle & (cursorFrame | cursorFlash) != cursorFlash {
+        t.Fatalf("expected a solid blinking caret, got flags %#x", v.CaretStyle)
+    }
+
+    if v.Caret.W != v.Runs[1].Font.Metrics().Width("e") {
+        t.Fatal("missing initial overwrite caret")
+    }
+
+    want := "Säcond Line"
+
+    if !overwrite {
+        if err := m.Key(noCharacter, vkInsert, noModifiers); err != nil {
+            t.Fatal(err)
+        }
+
+        v = m.Canvas()
+        want = "Säecond Line"
+
+        if v.Caret == nil || v.Caret.W != insertWidth ||
+            m.winQuerySysValue(params{hwndDesktop, svInsertMode}) != pmTrue {
+            t.Fatal("Insert did not switch to a narrow insert caret")
+        }
+    }
+
+    //an insert caret is one pel wide. Hit the text after "Se"
+    //using the guest's actual monospaced advance in either mode
+    line := v.Runs[1]
+    metrics := line.Font.Metrics()
+
+    if err := m.Click(line.X + metrics.Width("Se"), line.Y + metrics.Height() / 2); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := m.Key(noCharacter, vkLeft, noModifiers); err != nil {
+        t.Fatal(err)
+    } // VK_LEFT
+
+    if err := m.Key('ä', noVirtualKey, noModifiers); err != nil {
+        t.Fatal(err)
+    }
+
+    v = m.Canvas()
+
+    if len(v.Runs) != lines || v.Runs[1].Text != want || len(v.StatusText) == 0 {
+        t.Fatal("edit", v.Runs, v.StatusText)
+    }
+
+    if err := m.Key(noCharacter, saveKey, noModifiers); err != nil {
+        t.Fatal(err)
+    } // F2
+
+    data, err := m.Drive.CopyFile(file)
+
+    if err != nil || decode(data) != "Hallo Welt!\r\n" + want + "\r\n" {
+        t.Fatalf("saved %q: %v", data, err)
+    }
+
+    backup, err := m.Drive.CopyFile("C:\\NOTES.BAK")
+
+    if err != nil || !bytes.Equal(backup, original) {
+        t.Fatalf("backup %q: %v", backup, err)
+    }
+
+    if err = m.Quit(); err != nil || m.ExitCode != rcOK {
+        t.Fatal(m.ExitCode, err)
     }
 }
 
