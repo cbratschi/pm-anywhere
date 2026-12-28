@@ -107,6 +107,7 @@ func TestPersonalCache(t *testing.T) {
                 t.Fatal("wrong 96 dpi advances")
             }
 
+            checkWarpGlyphs(t, m)
             t.Log(em, bold, m.Width("Address: "), m.Width("Unregistered"))
         }
     }
