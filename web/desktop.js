@@ -235,7 +235,8 @@ function setActive(task, focus = true) {
     task.node.style.zIndex = String(++nextLayer);
 
     if (focus) {
-        task.frame.focus();
+        //focusing the iframe element alone can leave keys in the previous guest
+        task.frame.contentWindow.focus();
     }
 }
 
@@ -991,9 +992,20 @@ function onSessionMessage(event) {
             break;
         }
 
-        case 'frame':
-            launch(task.key, { owner: task, handle: data.handle });
+        case 'frame': {
+            //WinSetFocus can return to a live window in the same guest process
+            const existing = [...sessions.values()].find(
+                (other) => other.engine === task.engine && other.frame.handle === data.handle,
+            );
+
+            if (existing) {
+                setActive(existing);
+            } else {
+                launch(task.key, { owner: task, handle: data.handle });
+            }
+
             break;
+        }
 
         case 'activate':
             if (task !== active || openMenu) {

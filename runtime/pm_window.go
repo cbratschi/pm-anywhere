@@ -329,21 +329,57 @@ func (m *Machine) winFocusChange(p params) int {
     return pmTrue
 }
 
-// winSetFocus records keyboard focus and posts a client focus notification when
-// needed.
+// winSetFocus assigns focus to a local window or requests activation of
+// a sibling frame. The current callback still owns its window procedure,
+// so its document must retain its own input target for the next activation.
 func (m *Machine) winSetFocus(p params) int {
-    old := m.focus
-    m.focus = p[1]
+    hwnd := p[1]
+    target := m.messageFrame(hwnd)
 
-    if p[1] == m.clientHWND && m.procs[m.clientHWND] != nullPointer && !m.hasCaret {
+    if target != m.Presentation && m.sender == nil && m.modal == nil && !m.workerFrame {
+        if !target.liveWindow(hwnd) || target.destroying[target.frameHWND] {
+            return pmFalse
+        }
+
+        m.pendingFocus = hwnd
+
+        return pmTrue
+    }
+
+    old := m.focus
+    m.pendingFocus = nullHandle
+    m.focus = hwnd
+
+    if hwnd == m.clientHWND && m.procs[m.clientHWND] != nullPointer && !m.hasCaret {
         m.post(event{m.clientHWND, wmSetFocus, old, pmTrue})
     }
 
     return pmTrue
 }
 
-// winQueryFocus returns the current guest keyboard focus.
+// activatePendingFocus switches to a live sibling between messages. A target
+// destroyed by the requesting callback must not displace the current frame.
+func (m *Machine) activatePendingFocus() {
+    hwnd := m.pendingFocus
+    m.pendingFocus = nullHandle
+    target := m.messageFrame(hwnd)
+
+    if target == m.Presentation || !target.liveWindow(hwnd) || target.destroying[target.frameHWND] {
+        return
+    }
+
+    if m.ActivateFrame(target.frameHWND) {
+        m.winSetFocus(params{hwndDesktop, hwnd})
+    }
+}
+
+// winQueryFocus returns the requested keyboard focus even before the
+// caller yields the message queue to a different frame.
 func (m *Machine) winQueryFocus(_ params) int {
+    if m.pendingFocus != nullHandle {
+        return m.pendingFocus
+    }
+
     return m.focus
 }
 

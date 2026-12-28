@@ -194,6 +194,7 @@ type Presentation struct {
     dragTarget    int    // Window that accepted the current primary-button drag.
     capture       int    // Mouse capture within the guest window tree.
     focus         int    // HWND that receives keyboard input.
+    pendingFocus  int    // Sibling HWND requested before the current callback returns.
 }
 
 // defaultClientWidth and defaultClientHeight are the initial dimensions in

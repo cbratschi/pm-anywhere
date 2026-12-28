@@ -538,6 +538,10 @@ func (m *Machine) nextMessage(p params, blocking bool) int {
         m.post(event{m.clientHWND, paint})
     }
 
+    if m.pendingFocus != nullHandle && len(m.queue) == 0 && m.atMainRoot() {
+        m.activatePendingFocus()
+    }
+
     if blocking && len(m.queue) == 0 && m.manualFrame &&
         m.modal == nil && m.atMainRoot() && m.yieldUI != nil {
         m.discoverFrame()

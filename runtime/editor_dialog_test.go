@@ -2,6 +2,112 @@ package pm
 
 import "testing"
 
+// TestPendingFrameFocus checks the focus reported to a callback, a later
+// local request and the loss of the requested window before dispatch ends.
+func TestPendingFrameFocus(t *testing.T) {
+    m := &Machine{Presentation: newPresentation()}
+    document := m.Presentation
+
+    m.pushFrame()
+
+    tool := m.Presentation
+    request := params{hwndDesktop, tool.clientHWND}
+
+    if !m.ActivateFrame(document.frameHWND) || m.winSetFocus(request) != pmTrue {
+        t.Fatal("could not request focus on the modeless tool")
+    }
+
+    if m.Presentation != document || m.winQueryFocus(params{hwndDesktop}) != tool.clientHWND {
+        t.Fatal("the callback lost its context or could not query the new focus")
+    }
+
+    m.winSetFocus(params{hwndDesktop, document.clientHWND})
+    m.activatePendingFocus()
+
+    if m.Presentation != document || m.winQueryFocus(params{hwndDesktop}) != document.clientHWND {
+        t.Fatal("a later local focus request did not supersede the first one")
+    }
+
+    m.winSetFocus(request)
+
+    tool.destroying[tool.frameHWND] = true
+
+    m.activatePendingFocus()
+
+    if m.Presentation != document || m.winQueryFocus(params{hwndDesktop}) != document.clientHWND {
+        t.Fatal("a destroyed frame took focus from the document")
+    }
+}
+
+// TestEditorRaiseCalculator reselects a live modeless tool and returns to
+// the document before opening both a guest and a system dialog.
+func TestEditorRaiseCalculator(t *testing.T) {
+    const (
+        calculator  = 601   // Editor+ Tools > Calc.
+        preferences = 701   // Editor+ Options > Preferences.
+        open        = 24330 // PMApp File > Open.
+        frameCount  = 2     // One editor and one modeless calculator.
+    )
+
+    m := loadTest(t, "edp101b2.zip", "", "")
+    m.StandardDialogs = true
+
+    if err := m.Run(); err != nil {
+        t.Fatal(err)
+    }
+
+    editor, focus := m.FrameHandle(), m.focus
+
+    if err := m.Command(calculator); err != nil {
+        t.Fatal(err)
+    }
+
+    tool := m.FrameHandle()
+
+    if tool == editor || m.Title() != "Calc" || !m.ActivateFrame(editor) {
+        t.Fatal("missing modeless calculator or editor")
+    }
+
+    for _, dialog := range []struct {
+        command int
+        title   string
+    }{{
+        command: preferences,
+        title:   "Editor Options",
+    }, {
+        command: open,
+        title:   "Open",
+    }} {
+        if err := m.Command(calculator); err != nil {
+            t.Fatal(err)
+        }
+
+        if m.FrameHandle() != tool || len(m.Frames()) != frameCount || m.Modal() {
+            t.Fatalf("expected the existing calculator in front, got %v", m.Frames())
+        }
+
+        if !m.ActivateFrame(editor) || m.winQueryFocus(params{hwndDesktop}) != focus {
+            t.Fatal("the calculator displaced the editor's input focus")
+        }
+
+        if err := m.Command(dialog.command); err != nil {
+            t.Fatal(err)
+        }
+
+        if !m.Modal() || m.HostFrame() != editor || m.Title() != dialog.title {
+            t.Fatalf("expected %q above the editor, got %v", dialog.title, m.Frames())
+        }
+
+        if err := m.Command(didCancel); err != nil {
+            t.Fatal(err)
+        }
+
+        if m.Modal() || m.FrameHandle() != editor || len(m.Frames()) != frameCount {
+            t.Fatalf("closing %q lost the document or tool", dialog.title)
+        }
+    }
+}
+
 // TestEditorReopenCalculator closes the original modeless tool twice in one
 // process. The editor must receive its close notification and retain its position.
 func TestEditorReopenCalculator(t *testing.T) {
