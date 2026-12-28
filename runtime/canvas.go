@@ -48,18 +48,20 @@ func (p *Presentation) documentPane() int {
 }
 
 // usesCanvas includes owner-drawn PM clients without a caret or dialog.
-// A bitmap blit and the file manager have their own rendering paths.
+// A full-screen image can lose its status bar while its child still handles
+// pointer input. Plain bitmap viewers and file managers use separate paths.
 func (m *Machine) usesCanvas() bool {
     if m.InBrowser() {
         return false
     }
 
-    if m.hasCaret || len(m.dialogItems) > 0 {
+    if m.hasCaret || len(m.dialogItems) > 0 || m.documentPane() != nullHandle {
         return true
     }
 
     if m.Drawing != nil {
-        return m.manualFrame && m.statusHandle() != 0
+        return m.manualFrame && (m.statusHandle() != nullHandle ||
+            m.bandTarget != nullHandle && m.isDescendant(m.bandTarget, m.clientHWND))
     }
 
     marks := m.marks[m.clientHWND]
@@ -98,10 +100,6 @@ func (m *Machine) Canvas() *ClientView {
 
     if m.Drawing == nil {
         v.Marks = append(v.Marks, m.marks[m.clientHWND]...)
-    }
-
-    if m.windows.tracking != nil {
-        v.Marks = append(v.Marks, m.dragBorder...)
     }
 
     if bar := m.frameBar(); bar.width > 0 {
@@ -147,6 +145,16 @@ func (m *Machine) Canvas() *ClientView {
         v.Caret = &Mark{X: c.x, Y: v.Height - c.y - c.height, W: c.width, H: c.height}
     }
 
+    if pane := m.documentPane(); pane != nullHandle {
+        m.drawItem(v, dialogItem{
+            Handle: pane,
+            X:      m.origins[pane][0],
+            Y:      m.origins[pane][1],
+            W:      m.sizes[pane][0],
+            H:      m.sizes[pane][1],
+        })
+    }
+
     for _, item := range m.dialogItems {
         if item.Style & wsVisible != 0 {
             if book := m.books[item.Handle]; book != nil {
@@ -170,6 +178,13 @@ func (m *Machine) Canvas() *ClientView {
                 break
             }
         }
+    }
+
+    if track := m.windows.tracking; track != nil {
+        parent, child := m.origin(m.clientHWND), m.origin(track.window)
+        x := child[0] - parent[0]
+        y := v.Height - m.sizes[track.window][1] - child[1] + parent[1]
+        v.Outline = offsetMarks(nil, m.dragBorder, x, y)
     }
 
     return v
@@ -246,6 +261,22 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
         return
     }
 
+    if p.paintsSurface(c) {
+        v.Marks = offsetMarks(v.Marks, p.marks[c.Handle], x, y)
+
+        for _, run := range p.Labels {
+            if run.Window != c.Handle {
+                continue
+            }
+
+            run.X += x
+            run.Y = y + h - run.Y - run.Font.Metrics().Height()
+            v.Runs = append(v.Runs, run)
+        }
+
+        return
+    }
+
     const (
         dark  = 0x555555
         light = 0xffffff
@@ -272,21 +303,6 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
     left, top := x, y + (h - th) / 2
 
     switch c.Class {
-        case 0: // registered, owner-drawn child
-            v.Marks = offsetMarks(v.Marks, p.marks[c.Handle], x, y)
-
-            for _, run := range p.Labels {
-                if run.Window != c.Handle {
-                    continue
-                }
-
-                run.X += x
-                run.Y = y + h - run.Y - run.Font.Metrics().Height()
-                v.Runs = append(v.Runs, run)
-            }
-
-            return
-
         case wcMLE: // WC_MLE
             v.drawEntry(p.entries[c.Handle], c, font, x, y)
 
@@ -431,7 +447,13 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             }
 
         case wcButton: // WC_BUTTON
-            if c.Style & buttonKindMask == bsPushButton {
+            if c.Style & buttonKindMask == bsUserButton && len(p.marks[c.Handle]) != 0 {
+                v.Marks = offsetMarks(v.Marks, p.marks[c.Handle], x, y)
+
+                return
+            }
+
+            if c.pushButton() {
                 if c.Style & bsDefault != 0 {
                     edge(x - 1, y - 1, w + 2, h + 2, 0, 0)
                 }
@@ -502,7 +524,7 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                 h = p.spinHeight(c)
                 y += c.H - h
             } else {
-                h = min(h, 22)
+                h = min(h, comboFieldHeight)
             }
 
             top = y + (h - th) / 2
@@ -525,9 +547,13 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
 
                 v.spinArrows(arrowX, arrowY, spinArrowWidth, arrowHeight, step)
             } else {
-                for i := range 4 {
-                    fill(x + w - 13 + i, y + h / 2 - 2 + i, 7 - 2 * i, 1, 0)
-                }
+                v.scrollArrow(
+                    arrowX + spinArrowWidth / 2,
+                    arrowY + arrowHeight / 2,
+                    true,
+                    p.Disabled[c.Handle],
+                    false,
+                )
             }
 
             const inputInset = 4 // Text padding inside the left edge, in PM pels.
@@ -536,7 +562,7 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
     }
 
     if c.Class == wcEntryField || c.Class == wcComboBox || c.Class == wcSpinButton ||
-        c.Class == wcButton && c.Style & buttonKindMask != bsPushButton {
+        c.Class == wcButton && !c.pushButton() {
         limit := x + w - left
 
         switch c.Class {

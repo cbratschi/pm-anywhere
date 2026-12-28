@@ -63,6 +63,82 @@ func TestDialogButtonCapture(t *testing.T) {
     }
 }
 
+// TestDeferredDialogRelease retains the first release and its original
+// modifiers. A nested dialog can reuse both PM handles during a callback.
+func TestDeferredDialogRelease(t *testing.T) {
+    const (
+        x = 18 // Client-relative position in the synthetic dialog.
+        y = 12
+    )
+
+    m := &Machine{Presentation: newPresentation(), computing: true}
+    m.modal = &modalDialog{}
+
+    if err := m.Click(x, y); err != nil {
+        t.Fatal(err)
+    }
+
+    if m.pendingRelease != nil {
+        t.Fatal("queued an unpaired release while the guest was busy")
+    }
+
+    m.PressButton(x, y)
+
+    if err := m.DoubleClick(x, y, kcShift); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := m.Click(x, y); err != nil {
+        t.Fatal(err)
+    }
+
+    release := m.pendingRelease
+
+    if release == nil || release.kind != releaseDoubleClick || release.modifiers != kcShift ||
+        release.x != x || release.y != y || !m.trackingButton {
+        t.Fatalf("lost the first pending release: %+v", release)
+    }
+
+    m.computing = false
+    m.modal = &modalDialog{}
+
+    if err := m.finishRelease(release); err != nil {
+        t.Fatal(err)
+    }
+
+    if !m.trackingButton {
+        t.Fatal("a stale release ended a press in a replacement dialog")
+    }
+}
+
+// TestDeferredDialogCancel checks that losing capture cancels a suspended
+// press without activating the control or leaving it depressed on resume.
+func TestDeferredDialogCancel(t *testing.T) {
+    const outside = -1 // Negative coordinates cancel the host's active press.
+
+    m := &Machine{Presentation: newPresentation(), computing: true}
+
+    m.PressButton(0, 0)
+
+    if _, err := m.PressControl(outside, outside, noModifiers); err != nil {
+        t.Fatal(err)
+    }
+
+    if !m.trackingButton || m.pendingRelease == nil {
+        t.Fatal("capture loss interrupted a suspended press")
+    }
+
+    m.computing = false
+
+    if err := m.finishRelease(m.pendingRelease); err != nil {
+        t.Fatal(err)
+    }
+
+    if m.trackingButton || len(m.queue) != 0 {
+        t.Fatal("canceling the press left a gesture or posted a command")
+    }
+}
+
 // TestQueuedButtonRelease verifies that capture applies at delivery time.
 // An explicit application post and a nonremoving peek retain their targets.
 func TestQueuedButtonRelease(t *testing.T) {

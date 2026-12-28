@@ -502,6 +502,10 @@ func (m *Machine) send(hwnd, msg, a, b int) int {
         return m.containerMessage(hwnd, msg, a, b)
     }
 
+    if m.systemClasses[hwnd] == wcContainer && msg == wmContextMenu && m.procs[hwnd] == nullPointer {
+        return m.containerContext(hwnd, a)
+    }
+
     if book := m.books[hwnd]; book != nil &&
         msg >= bkmCalcPageRect && msg <= bkmQueryStatusLineText {
         return m.bookMessage(book, msg, a, b)

@@ -104,6 +104,16 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
     dialog := m.Modal() || m.standardDialogFrame() && m.FixedDialog()
 
     if dialog && (vk == vkEsc || vk == vkNewline || vk == vkEnter) {
+        if m.inlineEditor(m.focus) {
+            if vk == vkNewline {
+                vk = vkEnter
+            }
+
+            m.post(event{m.focus, wmChar, flags | singleKey, code | vk << wordBits})
+
+            return m.Run()
+        }
+
         if vk == vkEsc {
             return m.Quit()
         }
@@ -374,6 +384,20 @@ func (m *Machine) clickClient(x, y int) error {
         return nil
     }
 
+    if m.documentPane() != nullHandle {
+        target, point := m.dialogSurface(x, y)
+
+        if target != nullHandle {
+            flags := m.dragModifiers << wordBits
+
+            m.post(event{target, wmButton1Down, point, flags})
+            m.post(event{target, queuedButtonUp, point, flags})
+            m.post(event{target, wmButton1Click, point, flags})
+
+            return m.Run()
+        }
+    }
+
     return m.clickControls(m.clientHWND, m.dialogItems, x, y)
 }
 
@@ -430,7 +454,7 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
             continue
         }
 
-        if item.Class == wcComboBox && y < item.Y + item.H - 22 {
+        if item.Class == wcComboBox && y < item.Y + item.H - comboFieldHeight {
             continue
         }
 
@@ -505,9 +529,11 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
         }
 
         if item.Class == wcButton {
-            m.focus = item.Handle
+            if item.Style & bsNoPointerFocus == 0 {
+                m.focus = item.Handle
+            }
 
-            if item.Style & buttonKindMask != bsPushButton {
+            if !item.pushButton() {
                 m.updateCheck(item, items)
                 m.post(event{owner, wmControl, item.ID | bnClicked << wordBits, item.Handle})
             } else if item.Style & bsHelp != 0 {
@@ -529,9 +555,11 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
     m.pointer = pair{x, y}
     pt := x | y << wordBits
 
-    m.post(event{target, wmButton1Down, pt, 0})
-    m.post(event{target, queuedButtonUp, pt, 0})
-    m.post(event{target, wmButton1Click, pt, 0})
+    flags := m.dragModifiers << wordBits
+
+    m.post(event{target, wmButton1Down, pt, flags})
+    m.post(event{target, queuedButtonUp, pt, flags})
+    m.post(event{target, wmButton1Click, pt, flags})
 
     if m.hasCaret {
         m.repaintClient()

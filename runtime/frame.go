@@ -244,26 +244,37 @@ const (
     queryFrameCtlCount = 0x59
 )
 
-// defaultFrame handles the frame layout messages forwarded by PM subclasses.
-func (m *Machine) defaultFrame(msg, swp, rect int) int {
+// defaultFrame supplies the initial FID_CLIENT position for WM_FORMATFRAME.
+// A secondary frame has its own client and an independent layout request.
+func (m *Machine) defaultFrame(frame, msg, swp, rect int) int {
+    const (
+        clientCount = 1 // PM supplies one SWP before the subclass adds controls.
+        swpReserved = 0 // Both reserved DWORDs in the guest SWP must be clear.
+    )
+
     switch msg {
         case updateFrame:
-            m.pendingLayout = true
+            if frame == m.frameHWND {
+                m.pendingLayout = true
+            } else {
+                m.modal.layout = true
+            }
 
-            return 1
+            return pmTrue
 
         case queryFrameCtlCount:
-            return 1
+            return clientCount
 
         case formatFrame:
-            w, h := m.sizes[m.frameHWND][0], m.sizes[m.frameHWND][1]
+            w, h := m.sizes[frame][0], m.sizes[frame][1]
+            client := m.children[pair{frame, fidClient}]
 
             // The host reports the drawing area without the upper and lower bars.
-            if !m.fullScreen && m.restoreBars > 0 {
+            if frame == m.frameHWND && !m.fullScreen && m.restoreBars > 0 {
                 //the restored controls have no measured height until WM_FORMATFRAME returns
                 h += m.restoreBars
                 m.restoreBars = 0
-            } else if !m.fullScreen {
+            } else if frame == m.frameHWND && !m.fullScreen {
                 h += m.ToolbarHeight()
 
                 if s := m.sizes[m.statusHandle()][1]; s > 0 && s < 128 {
@@ -271,16 +282,76 @@ func (m *Machine) defaultFrame(msg, swp, rect int) int {
                 }
             }
 
-            m.words(swp, swpMove | swpSize, h, w, 0, 0, 0, m.clientHWND, 0, 0)
+            m.words(swp, swpMove | swpSize, h, w, 0, 0, nullHandle, client, swpReserved, swpReserved)
 
             if rect != 0 {
                 m.words(rect, 0, 0, w, h)
             }
 
-            return 1
+            return clientCount
     }
 
-    return 0
+    return unhandledMessage
+}
+
+// framePositions asks the frame subclass to lay out its controls. It returns
+// the number of valid SWP records at frameSWP, or zero for an invalid reply.
+func (m *Machine) framePositions(frame int) int {
+    const (
+        invalidLayout = 0   // No SWP records can be applied.
+        clientOnly    = 1   // A frame can drop its last optional control.
+        maxRecords    = 100 // Reserve space for the trailing RECTL in the scratch page.
+    )
+
+    if m.procs[frame] == nullPointer {
+        return invalidLayout
+    }
+
+    count := m.send(frame, queryFrameCtlCount, unusedParam, unusedParam) & wordMask
+
+    //a full-screen frame can leave only FID_CLIENT in the layout
+    if count < clientOnly || count > maxRecords ||
+        count == clientOnly && frame == m.frameHWND && !m.fullScreen {
+        return invalidLayout
+    }
+
+    m.write(frameSWP, make([]byte, frameScratchSize))
+
+    n := m.send(frame, formatFrame, frameSWP, frameRect) & wordMask
+
+    if n > count {
+        return invalidLayout
+    }
+
+    return n
+}
+
+// syncFrameClient follows FID_CLIENT after a document changes mode. The
+// application can exchange clients by reparenting windows and changing IDs
+// during a nested dialog. A detached bitmap must not cover its replacement.
+func (p *Presentation) syncFrameClient() {
+    if !p.manualFrame || p.modal != nil {
+        return
+    }
+
+    client := p.children[pair{p.frameHWND, fidClient}]
+
+    if client == nullHandle || p.destroying[client] || p.parents[client] != p.frameHWND ||
+        client == p.clientHWND {
+        return
+    }
+
+    p.clientHWND = client
+
+    if p.focus != client && !p.isDescendant(p.focus, client) && !p.paletteControl(p.focus) {
+        p.focus = client
+    }
+
+    if p.Drawing != nil && p.bandTarget != client && !p.isDescendant(p.bandTarget, client) {
+        p.setClientDrawing(nil)
+    }
+
+    p.paintSerial++
 }
 
 // formatControls asks the original frame procedure to allocate its client
@@ -288,27 +359,16 @@ func (m *Machine) defaultFrame(msg, swp, rect int) int {
 func (m *Machine) formatControls() {
     m.pendingLayout = false
 
-    if m.procs[m.frameHWND] == 0 {
-        return
-    }
+    m.syncFrameClient()
 
-    count := m.send(m.frameHWND, queryFrameCtlCount, 0, 0) & wordMask
+    n := m.framePositions(m.frameHWND)
 
-    //a full-screen frame can leave only FID_CLIENT in the layout
-    if count < 1 || count == 1 && !m.fullScreen || count > 100 {
-        return
-    }
-
-    m.write(frameSWP, make([]byte, frameScratchSize))
-
-    n := m.send(m.frameHWND, formatFrame, frameSWP, frameRect) & wordMask
-
-    if n < 1 || n > count {
+    if n == 0 {
         return
     }
 
     for i := range n {
-        addr := frameSWP + 36 * i
+        addr := frameSWP + swpBytes * i
         h := m.word(addr + 24)
 
         if m.parents[h] != m.frameHWND || m.destroying[h] {

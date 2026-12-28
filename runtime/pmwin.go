@@ -285,9 +285,9 @@ func (m *Machine) childWindow(p params) int {
         m.loadedMenus[handle] = nil
 
         if parent == m.frameHWND && id == fidMenu && p[3] & msActionBar != 0 {
-            m.menuHWND = handle
+            m.attachMenu(handle)
+
             m.frameFlags |= fcfMenu
-            m.Menu = nil
         }
 
         return handle
@@ -351,7 +351,7 @@ func (m *Machine) childWindow(p params) int {
             m.books[handle] = &notebook{handle: handle, id: id}
         }
 
-        if parent == m.frameHWND && id == fidClient {
+        if parent == m.frameHWND && id == fidClient && m.modal == nil {
             m.clientHWND = handle
             m.focus = handle
             m.sizes[handle] = m.sizes[parent]

@@ -36,6 +36,7 @@ type FieldView struct {
     Editable  bool // CBS_SIMPLE or CBS_DROPDOWN has an entry alongside the list.
     ReadOnly  bool // Allow selection and copying while rejecting typed changes.
     Multiline bool // WC_MLE uses line feeds on the host and CRLF in the guest.
+    InPlace   bool // The parent hosts a temporary editor for a guest-drawn item.
 }
 
 // comboFieldHeight limits the collapsed editor to one row in logical pixels.
@@ -380,12 +381,13 @@ func (m *Machine) drawControls(view *BrowserView, width, height int) {
 }
 
 // addField exports the visible entry area and its current protection state.
-// The expanded combo list has its own hit target.
+// The expanded combo list has its own hit target. A zero-sized editor stays
+// dormant until its owner positions it over the item being renamed.
 func (p *Presentation) addField(v *ClientView, item dialogItem) {
     h := item.Handle
     c := p.controls[h]
 
-    if c == nil {
+    if c == nil || item.W <= 0 || item.H <= 0 {
         return
     }
 
@@ -409,6 +411,7 @@ func (p *Presentation) addField(v *ClientView, item dialogItem) {
 
     if item.Class == wcMLE {
         f.Multiline = true
+        f.InPlace = p.inlineEditor(h)
         f.Limit = defaultMLELimit
         f.ReadOnly = item.Style & mlsReadOnly != 0
 
@@ -470,6 +473,44 @@ func (p *Presentation) visibleField(c *standardControl) bool {
     book := p.books[p.parents[c.owner]]
 
     return book != nil && book.active > 0 && book.pages[book.active - 1].window == c.owner
+}
+
+// inlineEditor recognizes a subclassed MLE over a custom pane. The pane's
+// owner receives notifications while the pane remains the editor's parent.
+func (p *Presentation) inlineEditor(h int) bool {
+    if p.modal == nil || p.modal.frame == nullHandle || p.focus != h ||
+        p.procs[h] == nullPointer || p.owners[h] == nullHandle || p.owners[h] == p.parents[h] {
+        return false
+    }
+
+    editor, visible := p.activeDialogItem(h)
+    parent, found := p.activeDialogItem(p.parents[h])
+
+    return visible && editor.Class == wcMLE && editor.Style & (wsVisible | mlsReadOnly) == wsVisible &&
+        found && p.paintsSurface(parent) && !p.Disabled[h]
+}
+
+// FinishEdit delivers Enter or Escape to the active in-place editor. A delayed
+// notification for a dismissed field must never close the surrounding dialog.
+// It returns errors from committing the text or running the guest.
+func (m *Machine) FinishEdit(handle int, value string, commit bool) error {
+    if !m.inlineEditor(handle) {
+        return nil
+    }
+
+    if !commit {
+        return m.Key(noCharacter, vkEsc, noModifiers)
+    }
+
+    if err := m.SetField(handle, value, litNone); err != nil {
+        return err
+    }
+
+    if !m.inlineEditor(handle) {
+        return nil
+    }
+
+    return m.Key(noCharacter, vkEnter, noModifiers)
 }
 
 // SetField commits text or a list selection and notifies the original owner

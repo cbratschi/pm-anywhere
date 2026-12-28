@@ -178,19 +178,21 @@ func (m *Machine) winLoadAccelTable(p params) int {
     return m.resourceAccelerator(p[2], false)
 }
 
-// winLoadMenu loads a guest menu and attaches it to a manually managed frame when
-// applicable.
+// winLoadMenu creates a WC_MENU owned by the supplied window. A subsequent
+// WinSetParent can move the popup to the desktop without changing its owner.
 func (m *Machine) winLoadMenu(p params) int {
     h := m.loadMenu(m.Image.Resource(rtMenu, p[2]))
 
-    if h != nullHandle && m.manualFrame {
-        m.parents[h] = p[0]
+    if h == nullHandle {
+        return nullHandle
     }
 
-    if h != nullHandle && m.manualFrame && p[0] == m.frameHWND {
-        m.menuHWND = h
-        m.Menu = m.loadedMenus[h]
-        m.children[pair{p[0], fidMenu}] = h
+    m.systemClasses[h] = wcMenu
+    m.parents[h] = p[0]
+    m.owners[h] = p[0]
+
+    if m.manualFrame && p[0] == m.frameHWND {
+        m.attachMenu(h)
     }
 
     return h

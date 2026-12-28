@@ -6,6 +6,30 @@ import (
     "unicode"
 )
 
+// trackRectOffset follows the three POINTL pairs in TRACKINFO.
+// The remaining fields hold two RECTLs, two size pairs and a ULONG.
+// These byte offsets are independent of host word size.
+const (
+    trackRectOffset   = 3 * pointBytes
+    trackBoundsOffset = trackRectOffset + rectBytes
+    trackMinOffset    = trackBoundsOffset + rectBytes
+    trackMaxOffset    = trackMinOffset + pointBytes
+    trackFlagsOffset  = trackMaxOffset + pointBytes
+    trackInfoBytes    = trackFlagsOffset + dwordBytes
+)
+
+// tfLeft and the other TF_* flags identify movable edges and tracking
+// restrictions in TRACKINFO.fs.
+const (
+    tfLeft          = 0x0001
+    tfTop           = 0x0002
+    tfRight         = 0x0004
+    tfBottom        = 0x0008
+    tfMove          = tfLeft | tfTop | tfRight | tfBottom
+    tfGrid          = 0x0020
+    tfAllInBoundary = 0x0080
+)
+
 // rectangleTrack holds the absolute constraints from TRACKINFO and a
 // relative pointer delta. Only an accepted gesture modifies guest memory.
 type rectangleTrack struct {
@@ -108,7 +132,7 @@ func (t *rectangleTrack) update(point image.Point) {
     t.position = point
     delta := point.Sub(t.anchor)
 
-    if t.flags & 0x20 != 0 {
+    if t.flags & tfGrid != 0 {
         delta.X = delta.X / max(1, t.grid.X) * max(1, t.grid.X)
         delta.Y = delta.Y / max(1, t.grid.Y) * max(1, t.grid.Y)
     }
@@ -120,8 +144,8 @@ func (t *rectangleTrack) update(point image.Point) {
         delta.X,
         t.minSize.X,
         t.maxSize.X,
-        t.flags & 1 != 0,
-        t.flags & 4 != 0,
+        t.flags & tfLeft != 0,
+        t.flags & tfRight != 0,
     )
     r.Min.Y, r.Max.Y = constrainAxis(
         r.Min.Y,
@@ -129,22 +153,22 @@ func (t *rectangleTrack) update(point image.Point) {
         delta.Y,
         t.minSize.Y,
         t.maxSize.Y,
-        t.flags & 8 != 0,
-        t.flags & 2 != 0,
+        t.flags & tfBottom != 0,
+        t.flags & tfTop != 0,
     )
 
     if !t.bounds.Empty() {
-        if t.flags & 15 == 15 {
+        if t.flags & tfMove == tfMove {
             dx := min(t.bounds.Max.X - r.Max.X, max(t.bounds.Min.X - r.Min.X, 0))
             dy := min(t.bounds.Max.Y - r.Max.Y, max(t.bounds.Min.Y - r.Min.Y, 0))
 
-            if t.flags & 0x80 == 0 {
+            if t.flags & tfAllInBoundary == 0 {
                 dx = min(t.bounds.Max.X - r.Min.X - 1, max(t.bounds.Min.X - r.Max.X + 1, 0))
                 dy = min(t.bounds.Max.Y - r.Min.Y - 1, max(t.bounds.Min.Y - r.Max.Y + 1, 0))
             }
 
             r = r.Add(image.Pt(dx, dy))
-        } else if t.flags & 0x80 != 0 {
+        } else if t.flags & tfAllInBoundary != 0 {
             r = r.Intersect(t.bounds)
         }
     }
@@ -162,27 +186,27 @@ func (m *Machine) trackRectangle(hwnd, address int) int {
         return 0
     }
 
-    block := m.read(address, 76)
+    block := m.read(address, trackInfoBytes)
     point := func(offset int) image.Point {
         x := int(int32(le.Uint32(block[offset:])))
-        y := int(int32(le.Uint32(block[offset + 4:])))
+        y := int(int32(le.Uint32(block[offset + dwordBytes:])))
 
         return image.Pt(x, y)
     }
     track := &rectangleTrack{
         window:  hwnd,
         border:  point(0),
-        grid:    point(8),
-        step:    point(16),
-        initial: image.Rectangle{Min: point(24), Max: point(32)},
-        bounds:  image.Rectangle{Min: point(40), Max: point(48)},
-        minSize: point(56),
-        maxSize: point(64),
-        flags:   int(le.Uint32(block[72:])),
+        grid:    point(pointBytes),
+        step:    point(2 * pointBytes),
+        initial: image.Rectangle{Min: point(trackRectOffset), Max: point(trackRectOffset + pointBytes)},
+        bounds:  image.Rectangle{Min: point(trackBoundsOffset), Max: point(trackBoundsOffset + pointBytes)},
+        minSize: point(trackMinOffset),
+        maxSize: point(trackMaxOffset),
+        flags:   int(le.Uint32(block[trackFlagsOffset:])),
         anchor:  image.Pt(m.pointer[0], m.pointer[1]),
     }
 
-    if track.initial.Empty() || track.flags & 15 == 0 {
+    if track.initial.Empty() || track.flags & tfMove == 0 {
         return 0
     }
 
@@ -217,7 +241,7 @@ func (m *Machine) trackRectangle(hwnd, address int) int {
 
     rect := track.current
 
-    m.words(address + 24, rect.Min.X, rect.Min.Y, rect.Max.X, rect.Max.Y)
+    m.words(address + trackRectOffset, rect.Min.X, rect.Min.Y, rect.Max.X, rect.Max.Y)
 
     return 1
 }

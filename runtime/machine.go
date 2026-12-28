@@ -50,7 +50,7 @@ type Machine struct {
     pipes           map[int]*pipe
     queues          queueTable
     drag            dragState
-    pendingRelease  *dragRelease // Final pointer position received during a suspended CPU job.
+    pendingRelease  *pointerRelease // First release received during a suspended CPU job.
     clipboard       privateClipboard
     alarm           int           // Pending WinAlarm type plus one. Zero means no sound at this yield.
     services        guestServices // Machine-local PM, multimedia and scripting state.
@@ -312,9 +312,7 @@ func (m *Machine) Run() error {
     if release := m.pendingRelease; release != nil && !m.Busy() {
         m.pendingRelease = nil
 
-        if !m.Stopped() && release.frame == m.frameHWND && release.client == m.clientHWND {
-            return m.DragTo(release.x, release.y, true)
-        }
+        return m.finishRelease(release)
     }
 
     return nil
@@ -636,6 +634,7 @@ func (m *Machine) runSlice() (err error) {
     }
 
     if !m.stopped && m.toolUntil.IsZero() {
+        m.syncFrameClient()
         m.prepareMenuLabels()
     }
 

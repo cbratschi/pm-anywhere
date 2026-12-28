@@ -30,6 +30,10 @@ func (m *Machine) defaultMessage(p params, dialog bool) int {
         return m.contextHelp(p[0], p[2] & wordMask)
     }
 
+    if p[1] == wmContextMenu && m.systemClasses[p[0]] == wcContainer {
+        return m.containerContext(p[0], p[2])
+    }
+
     if m.systemClasses[p[0]] == wcMLE &&
         p[1] >= mlmSetTextLimit && p[1] <= mlmQueryImportExport {
         return m.multilineMessage(p[0], p[1], p[2], p[3])
@@ -93,8 +97,19 @@ func (m *Machine) defaultMessage(p params, dialog bool) int {
         }
     }
 
-    if p[0] == m.frameHWND {
-        return m.defaultFrame(p[1], p[2], p[3])
+    if m.modal != nil && m.modal.frame == p[0] && p[0] != nullHandle {
+        switch p[1] {
+            case wmTrackFrame:
+                return m.trackDialogFrame(p[2])
+
+            case wmQueryTrackInfo:
+                return m.dialogTrackInfo(p[2], p[3])
+        }
+    }
+
+    if p[0] == m.frameHWND || m.modal != nil && m.modal.frame == p[0] &&
+        (p[1] == updateFrame || p[1] == queryFrameCtlCount || p[1] == formatFrame) {
+        return m.defaultFrame(p[0], p[1], p[2], p[3])
     }
 
     if m.modal != nil && m.modal.frame == p[0] &&

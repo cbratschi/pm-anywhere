@@ -5,31 +5,73 @@ import (
     "slices"
 )
 
-// clickRecord selects one visible text or detail row. CM_SETRECORDEMPHASIS
-// updates the original record before its owner receives CN_EMPHASIS.
-func (m *Machine) clickRecord(item dialogItem, view *containerView, y int) error {
-    const (
-        emphasis    = craSelected | craCursored
-        craDisabled = 0x1000 // CRA_DISABLED in RECORDCORE.flRecordAttr.
-    )
+// recordAt returns the visible record under a top-down container point.
+// Empty space, filtered records and detail headings have no RECORDCORE.
+func (m *Machine) recordAt(item dialogItem, view *containerView, point image.Point) int {
+    const craDisabled = 0x1000 // CRA_DISABLED in RECORDCORE.flRecordAttr.
+
+    if view.attributes & cvTree != 0 {
+        for _, row := range view.tree {
+            if row.flags & craDisabled == 0 && (point.In(row.icon) || point.In(row.text)) {
+                return row.address
+            }
+        }
+
+        return nullPointer
+    }
 
     height := m.face(item.Handle).Metrics().Height()
     first, pitch := view.rowLayout(height)
 
-    if y < first || pitch <= 0 {
-        return nil
+    if point.Y < first || pitch <= 0 {
+        return nullPointer
     }
 
-    row := (y - first) / pitch
+    row := (point.Y - first) / pitch
 
     if row >= len(view.rowRecords) || first + row * pitch + height > item.H ||
         view.rowFlags[row] & (craDisabled | craFiltered) != 0 {
+        return nullPointer
+    }
+
+    return view.rowRecords[row]
+}
+
+// containerContext forwards WM_CONTEXTMENU to the owner as CN_CONTEXTMENU.
+// MPARAM1 packs signed, bottom-up window coordinates. The record pointer
+// remains valid for the duration of the synchronous WM_CONTROL callback.
+func (m *Machine) containerContext(h, position int) int {
+    const cnContextMenu = 119 // CN_CONTEXTMENU in PMSTDDLG.H.
+
+    item, ok := m.activeDialogItem(h)
+    view := m.containers[h]
+
+    if !ok || view == nil {
+        return unhandledMessage
+    }
+
+    point := image.Pt(int(int16(position)), item.H - 1 - int(int16(position >> wordBits)))
+
+    m.notifyContainer(h, cnContextMenu, m.recordAt(item, view, point))
+
+    return pmTrue
+}
+
+// clickRecord selects one visible text or detail row. CM_SETRECORDEMPHASIS
+// updates the original record before its owner receives CN_EMPHASIS.
+// It returns any error from dispatching the guest messages.
+func (m *Machine) clickRecord(item dialogItem, view *containerView, y int) error {
+    const emphasis = craSelected | craCursored
+
+    record := m.recordAt(item, view, image.Point{Y: y})
+
+    if record == nullPointer {
         return nil
     }
 
     m.focus = item.Handle
 
-    m.post(event{item.Handle, cmSetRecordEmphasis, view.rowRecords[row], emphasis << wordBits | pmTrue})
+    m.post(event{item.Handle, cmSetRecordEmphasis, record, emphasis << wordBits | pmTrue})
 
     return m.Run()
 }

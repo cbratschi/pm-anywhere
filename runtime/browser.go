@@ -435,12 +435,22 @@ func (m *Machine) Click(x, y int) error {
 
 // ClickWithModifiers preserves KC_SHIFT, KC_CTRL and KC_ALT in the high
 // word of the PM button messages. Selection policy belongs to the guest.
+// Immediate dispatch returns any guest error. A suspended dialog returns
+// nil and lets Run complete the accepted press and report errors on resume.
 func (m *Machine) ClickWithModifiers(x, y, modifiers int) error {
+    if m.Busy() {
+        m.deferRelease(releaseClick, x, y, modifiers)
+
+        return nil
+    }
+
     if m.windows.inputDisabled {
         return nil
     }
 
-    if m.windows.tracking != nil {
+    if m.windows.tracking != nil || m.modal != nil && m.dragTarget != nullHandle {
+        m.clearPress()
+
         return m.DragTo(x, y, true)
     }
 
@@ -449,11 +459,20 @@ func (m *Machine) ClickWithModifiers(x, y, modifiers int) error {
     }
 
     if m.usesCanvas() {
+        m.dragModifiers = modifiers & keyModifiers
+
+        defer func() {
+            m.dragModifiers = noModifiers
+        }()
+
         return m.clickClient(x, y)
     }
 
     if !m.InBrowser() {
-        return fmt.Errorf("no interactive file pane")
+        //a queued release can outlive an interactive client or a dialog
+        m.clearPress()
+
+        return nil
     }
 
     if m.popupWindow() != 0 {

@@ -29,6 +29,10 @@ type PopupView struct {
 // popupWindow identifies a transient window reparented from HWND_OBJECT
 // to HWND_DESKTOP. The main frame is always rendered by the host.
 func (m *Machine) popupWindow() int {
+    if m.modal != nil && m.modal.frame == m.focus {
+        return nullHandle
+    }
+
     return m.desktopChild(m.focus)
 }
 

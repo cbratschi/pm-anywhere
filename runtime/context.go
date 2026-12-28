@@ -60,15 +60,35 @@ func (m *Machine) refreshMenuHandles(items []Menu) {
     }
 }
 
+// actionBar returns the frame's menu tree while WinProcessDlg borrows its
+// presentation. A nested program-built dialog can replace the owner's menu.
+func (p *Presentation) actionBar() *[]Menu {
+    for p.modal != nil && p.modal.owner != nil {
+        p = p.modal.owner
+    }
+
+    return &p.Menu
+}
+
+// attachMenu binds a newly created FID_MENU to its frame, including the
+// suspended owner restored when a nested WinProcessDlg returns.
+func (p *Presentation) attachMenu(handle int) {
+    p.menuHWND = handle
+    p.children[pair{p.frameHWND, fidMenu}] = handle
+    *p.actionBar() = p.loadedMenus[handle]
+}
+
+// MenuHandle identifies the installed action bar so a host can rebuild the
+// headings after a replacement without disturbing ordinary caption changes.
+func (p *Presentation) MenuHandle() int {
+    return p.menuHWND
+}
+
 // replaceMenuItems publishes a changed slice header to both the MENUITEM
 // tree and its HWND. A shorter submenu must not expose the cleared tail of
 // its former backing array as extra separators on the next host snapshot.
 func (m *Machine) replaceMenuItems(h int, items []Menu) {
-    frameMenu := &m.Menu
-
-    if m.modal != nil && m.modal.owner != nil {
-        frameMenu = &m.modal.owner.Menu
-    }
+    frameMenu := m.actionBar()
 
     if _, loaded := m.loadedMenus[h]; loaded || h != m.menuHWND {
         m.loadedMenus[h] = items
@@ -200,11 +220,7 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
     items := m.loadedMenus[h]
 
     if h == m.menuHWND {
-        items = m.Menu
-
-        if m.modal != nil && m.modal.owner != nil {
-            items = m.modal.owner.Menu
-        }
+        items = *m.actionBar()
     }
 
     switch msg {
@@ -214,7 +230,7 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
         case mmSetDefaultItemID:
             m.defaults[h] = a & wordMask
 
-            m.syncMenu(m.Menu)
+            m.syncMenu(*m.actionBar())
 
             return pmTrue
 
@@ -385,21 +401,30 @@ func (m *Machine) submenuHandle(parent int, item *Menu) int {
     return item.submenu
 }
 
-// TrackSubmenu notifies the guest when a frame cascade opens or closes.
+// TrackSubmenu notifies the guest when a frame or popup cascade opens or closes.
 // It returns the current entries after WM_INITMENU, or nil on dismissal
 // or a stale request. Any guest execution error is returned to the host.
 func (m *Machine) TrackSubmenu(id int, opening bool) ([]Menu, error) {
-    if m.Busy() || m.Stopped() || m.Modal() || m.Context != nil || m.menuHWND == 0 {
+    if m.Busy() || m.Stopped() {
         return nil, nil
     }
 
-    path := submenuPath(m.Menu, id)
+    root, owner, items := m.menuHWND, m.clientHWND, m.Menu
+    popup := m.Context
+
+    if popup != nil {
+        root, owner, items = popup.Handle, popup.Owner, popup.Items
+    } else if m.Modal() || root == nullHandle {
+        return nil, nil
+    }
+
+    path := submenuPath(items, id)
 
     if len(path) == 0 || !opening && path[0].submenu == 0 {
         return nil, nil
     }
 
-    handle := m.menuHWND
+    handle := root
 
     for _, item := range slices.Backward(path) {
         handle = m.submenuHandle(handle, item)
@@ -415,7 +440,7 @@ func (m *Machine) TrackSubmenu(id int, opening bool) ([]Menu, error) {
         message = wmInitMenu
     }
 
-    m.post(event{m.clientHWND, message, id, handle})
+    m.post(event{owner, message, id, handle})
 
     //submenu requests return the final branch synchronously, without a frame message
     for {
@@ -428,7 +453,17 @@ func (m *Machine) TrackSubmenu(id int, opening bool) ([]Menu, error) {
         }
     }
 
-    if !opening || m.Stopped() {
+    if m.Context != popup || m.Stopped() {
+        return nil, nil
+    }
+
+    if popup != nil {
+        popup.Items = m.loadedMenus[root]
+
+        m.syncMenu(popup.Items)
+    }
+
+    if !opening {
         return nil, nil
     }
 
@@ -475,6 +510,8 @@ func (m *Machine) releaseMenu(h int) {
     }
 
     delete(m.parents, h)
+    delete(m.owners, h)
+    delete(m.systemClasses, h)
     delete(m.loadedMenus, h)
     delete(m.defaults, h)
 }
@@ -500,7 +537,7 @@ func (m *Machine) contextTarget(x, y int) (int, int) {
         return m.browserPoint(x, y)
     }
 
-    if !m.usesCanvas() || len(m.dialogItems) != 0 {
+    if !m.usesCanvas() || m.modal != nil && m.modal.system != nil {
         return 0, 0
     }
 
@@ -555,32 +592,63 @@ func (m *Machine) postMenu(p params) int {
         return 0
     }
 
+    m.send(p[1], wmInitMenu, m.windowID(p[2]), p[2])
+
+    items = m.loadedMenus[p[2]]
+
+    if len(items) == 0 {
+        return pmFalse
+    }
+
     m.syncMenu(items)
 
     pos, base := m.origin(p[0]), m.origin(m.clientHWND)
-    x := pos[0] + int(int32(p[3])) - base[0] + m.origins[m.clientHWND][0]
+    x := pos[0] + int(int32(p[3])) - base[0]
     y := m.sizes[m.clientHWND][1] - 1 - (pos[1] + int(int32(p[4])) - base[1])
+
+    //the browser canvas includes the tree to the left of FID_CLIENT
+    if m.InBrowser() {
+        x += m.origins[m.clientHWND][0]
+    }
+
     m.Context = &ContextMenu{Handle: p[2], Owner: p[1], X: x, Y: y, Items: items}
 
     return 1
 }
 
-// DismissContext lets PMApp release the popup and remove its highlighting.
-func (m *Machine) DismissContext() error {
-    if c := m.Context; c != nil {
+// endContext retires the active menu and queues its owner's notification
+// before any selected command can replace the view that opened it.
+func (m *Machine) endContext() *ContextMenu {
+    c := m.Context
+
+    if c != nil {
         m.Context = nil
 
-        m.post(event{c.Owner, wmMenuEnd, 0, c.Handle})
+        m.post(event{c.Owner, wmMenuEnd, m.windowID(c.Handle), c.Handle})
+    }
 
+    return c
+}
+
+// DismissContext lets PMApp release the popup and remove its highlighting.
+// It returns any guest error during menu teardown.
+func (m *Machine) DismissContext() error {
+    if m.endContext() != nil {
         return m.Run()
     }
 
     return nil
 }
 
-// contextCommand dispatches a leaf or a cascade's default to its owner.
+// contextCommand resolves a leaf or cascade default while the menu is
+// still loaded. PM finishes tracking before dispatching WM_COMMAND.
+// It returns any guest error while closing the menu or processing the command.
 func (m *Machine) contextCommand(id int) error {
-    c := m.Context
+    c := m.endContext()
+
+    if c == nil {
+        return nil
+    }
 
     if sub, i := findMenuItem(&c.Items, id, true); i >= 0 {
         item := (*sub)[i]
@@ -593,9 +661,9 @@ func (m *Machine) contextCommand(id int) error {
         }
 
         if len(item.Children) == 0 && item.Label != "" && item.attributes & miaDisabled == 0 {
-            m.post(event{c.Owner, command, id, 2})
+            m.post(event{c.Owner, command, id, cmdSrcMenu})
         }
     }
 
-    return m.DismissContext()
+    return m.Run()
 }

@@ -138,6 +138,13 @@ func (m *Machine) controlPointer(h int) {
     }
 }
 
+// TracksClientPointer includes program-built frames whose children supply
+// their own splitter and resize pointers.
+func (m *Machine) TracksClientPointer() bool {
+    return m.TracksImagePointer() || m.documentPane() != nullHandle ||
+        m.modal != nil && m.modal.frame != nullHandle
+}
+
 // MovePointer delivers pointer motion to the guest's own hit tester.
 // A stationary hot item needs neither a new paint nor a new host snapshot.
 func (m *Machine) MovePointer(x, y int) (bool, error) {
@@ -155,6 +162,10 @@ func (m *Machine) MovePointer(x, y int) (bool, error) {
 
     if m.TracksImagePointer() {
         return m.moveImagePointer(x, y)
+    }
+
+    if m.documentPane() != nullHandle || m.modal != nil && m.modal.frame != nullHandle {
+        return m.moveDialogPointer(x, y)
     }
 
     if !m.InBrowser() || m.popupWindow() != 0 || len(m.formItems()) != 0 {
@@ -235,9 +246,12 @@ func (p *Presentation) ResizeCursor() string {
             return "ns-resize"
     }
 
-    if p.pointerShape &^ wordMask == resourcePointerBase && p.hotWindow != 0 &&
-        p.hotWindow == p.children[pair{p.frameHWND, toolbarID}] {
-        return "ew-resize"
+    if p.pointerShape &^ wordMask == resourcePointerBase && p.hotWindow != nullHandle {
+        if p.hotWindow == p.children[pair{p.frameHWND, toolbarID}] ||
+            p.modal != nil && p.hotWindow == p.children[pair{p.modal.frame, fidClient}] &&
+                p.systemClasses[p.hotWindow] == wcStatic {
+            return "ew-resize"
+        }
     }
 
     return ""
@@ -256,6 +270,18 @@ func (m *Machine) BeginDrag(x, y, modifiers int) error {
 
     if hit, err := m.pressScroll(x, y, true); hit {
         return err
+    }
+
+    if m.documentPane() != nullHandle || m.modal != nil && m.modal.frame != nullHandle {
+        h, point := m.dialogSurface(x, y)
+
+        if h != nullHandle {
+            m.hotWindow = h
+
+            return m.pressTarget(h, point, modifiers)
+        }
+
+        return nil
     }
 
     if !m.InBrowser() {
@@ -292,10 +318,17 @@ func (m *Machine) BeginDrag(x, y, modifiers int) error {
     return m.pressTarget(h, point, modifiers)
 }
 
-// clientPoint converts host coordinates to signed PM client coordinates.
+// clientPoint packs signed client coordinates and keeps the desktop pointer
+// relative to the same origin as the initial dialog press.
 func (m *Machine) clientPoint(x, y int) int {
     y = m.sizes[m.clientHWND][1] - 1 - y
     m.pointer = pair{x, y}
+
+    if m.documentPane() != nullHandle || m.modal != nil && m.modal.frame != nullHandle {
+        origin := m.origin(m.clientHWND)
+
+        m.pointer = pair{origin[0] + x, origin[1] + y}
+    }
 
     return x & wordMask | (y & wordMask) << wordBits
 }
@@ -311,20 +344,89 @@ func (m *Machine) pressTarget(h, point, modifiers int) error {
         return err
     }
 
+    if m.windows.tracking != nil {
+        return nil
+    }
+
     if m.capture == h || m.capture != 0 && m.isDescendant(m.capture, h) {
         m.dragTarget = m.capture
     } else {
-        m.dragModifiers = 0
+        m.dragModifiers = noModifiers
     }
 
     return nil
 }
 
-// dragRelease records the client and final logical coordinates of a drag.
-// A new dialog can reuse the frame while changing its client handle.
-type dragRelease struct {
+// releaseKind distinguishes the host events that end a primary button gesture.
+type releaseKind uint8
+
+// releaseDrag ends a captured drag. The other release kinds require an
+// accepted dialog press and preserve the original host action on resume.
+const (
+    releaseDrag releaseKind = iota
+    releaseClick
+    releaseDoubleClick
+    releaseCancel
+)
+
+// pointerRelease identifies the original client and retains its logical
+// coordinates and key flags while the guest finishes a synchronous callback.
+type pointerRelease struct {
     frame, client int
+    dialog        *modalDialog
+    kind          releaseKind
     x, y          int
+    modifiers     int
+}
+
+// deferRelease retains only the first release of an accepted gesture.
+// Further presses are ignored until the guest reaches its next input wait.
+func (m *Machine) deferRelease(kind releaseKind, x, y, modifiers int) {
+    if m.pendingRelease != nil ||
+        kind != releaseDrag && (!m.trackingButton || m.buttonTool != nullHandle) {
+        return
+    }
+
+    m.pendingRelease = &pointerRelease{
+        frame:     m.frameHWND,
+        client:    m.clientHWND,
+        dialog:    m.modal,
+        kind:      kind,
+        x:         x,
+        y:         y,
+        modifiers: modifiers,
+    }
+}
+
+// finishRelease completes the original gesture after the CPU resumes and
+// returns any guest input error. Stale releases return nil so a discarded
+// press cannot turn into a direct click on a new control.
+func (m *Machine) finishRelease(release *pointerRelease) error {
+    if m.Stopped() || release.frame != m.frameHWND ||
+        release.client != m.clientHWND || release.dialog != m.modal {
+        return nil
+    }
+
+    if release.kind == releaseDrag {
+        return m.DragTo(release.x, release.y, true)
+    }
+
+    if !m.trackingButton || m.buttonTool != nullHandle {
+        return nil
+    }
+
+    switch release.kind {
+        case releaseDoubleClick:
+            return m.DoubleClick(release.x, release.y, release.modifiers)
+
+        case releaseCancel:
+            _, err := m.PressControl(release.x, release.y, noModifiers)
+
+            return err
+
+        default:
+            return m.ClickWithModifiers(release.x, release.y, release.modifiers)
+    }
 }
 
 // DragTo sends captured motion and optionally releases the primary button.
@@ -334,12 +436,7 @@ type dragRelease struct {
 func (m *Machine) DragTo(x, y int, finish bool) error {
     if m.Busy() {
         if finish && (m.dragTarget != 0 || m.thumbDrag != nil || m.windows.tracking != nil) {
-            m.pendingRelease = &dragRelease{
-                frame:  m.frameHWND,
-                client: m.clientHWND,
-                x:      x,
-                y:      y,
-            }
+            m.deferRelease(releaseDrag, x, y, noModifiers)
         }
 
         return nil
@@ -367,7 +464,7 @@ func (m *Machine) DragTo(x, y int, finish bool) error {
 
     if h == 0 || m.capture != h || m.destroying[h] {
         m.dragTarget = 0
-        m.dragModifiers = 0
+        m.dragModifiers = noModifiers
         m.dragBorder = nil
 
         return nil
@@ -378,17 +475,23 @@ func (m *Machine) DragTo(x, y int, finish bool) error {
 
         if h != m.clientHWND {
             origin, child := m.origin(m.clientHWND), m.origin(h)
-            dx, dy := m.pointer[0] + origin[0] - child[0], m.pointer[1] + origin[1] - child[1]
+            dx := x + origin[0] - child[0]
+            dy := m.sizes[m.clientHWND][1] - 1 - y + origin[1] - child[1]
             point = dx & wordMask | (dy & wordMask) << wordBits
         }
 
-        m.post(event{h, wmMouseMove, point})
+        flags := m.dragModifiers << wordBits
+
+        m.post(event{h, wmMouseMove, point, flags})
 
         if finish {
             m.dragTarget = 0
-            m.dragModifiers = 0
 
-            m.post(event{h, wmButton1Up, point})
+            m.post(event{h, wmButton1Up, point, flags})
+
+            defer func() {
+                m.dragModifiers = noModifiers
+            }()
         }
 
         if err := m.Run(); err != nil {
@@ -437,7 +540,7 @@ func (m *Machine) DragTo(x, y int, finish bool) error {
     if finish {
         m.dragTarget = 0
         m.pointerShape = 0
-        m.dragModifiers = 0
+        m.dragModifiers = noModifiers
         m.dragBorder = nil
     }
 

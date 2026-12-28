@@ -122,6 +122,23 @@ func (p *Presentation) isDescendant(hwnd, ancestor int) bool {
     return false
 }
 
+// swpBytes is the packed OS/2 SWP size, including its two reserved DWORDs.
+const swpBytes = 9 * dwordBytes
+
+// swpRequest converts the packed fl, cy, cx, y, x, hwndInsertBehind and
+// hwnd fields to WinSetWindowPos arguments in the reverse order.
+func swpRequest(record []byte) params {
+    var request params
+
+    const lastField = 6 // HWND is the seventh DWORD in SWP.
+
+    for i := range lastField + 1 {
+        request[lastField - i] = int(le.Uint32(record[i * dwordBytes:]))
+    }
+
+    return request
+}
+
 // positionWindows applies the guest SWP array in order. Read the records
 // before invoking callbacks because they can reenter WinSetMultWindowPos.
 func (m *Machine) positionWindows(p params) int {
@@ -129,15 +146,12 @@ func (m *Machine) positionWindows(p params) int {
         return 0
     }
 
-    records := m.read(p[1], 36 * p[2])
+    records := m.read(p[1], swpBytes * p[2])
 
     for len(records) > 0 {
-        word := func(i int) int { return int(le.Uint32(records[i * 4:])) }
-        request := params{word(6), word(5), word(4), word(3), word(2), word(1), word(0)}
+        m.setWindowPosition(swpRequest(records))
 
-        m.setWindowPosition(request)
-
-        records = records[36:]
+        records = records[swpBytes:]
     }
 
     return 1
@@ -171,6 +185,17 @@ func (m *Machine) showWindow(handle int, visible bool) int {
 
     if m.values[key] == before {
         return 0
+    }
+
+    if c := m.controls[handle]; c != nil {
+        c.Style = m.values[key]
+    }
+
+    if visible && m.modal != nil && m.modal.frame != nullHandle &&
+        m.isDescendant(handle, m.modal.frame) {
+        if _, found := m.activeDialogItem(handle); !found {
+            m.dialogItems = m.frameItems(m.modal.frame)
+        }
     }
 
     return 1

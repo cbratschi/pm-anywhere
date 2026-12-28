@@ -10,6 +10,7 @@ type modalDialog struct {
     done       bool
     result     int
     frame      int         // Program-built WC_FRAME, if any.
+    layout     bool        // WM_UPDATEFRAME requested a fresh client and frame control layout.
     modeless   bool        // The main message loop owns this secondary frame.
     font       *fontPicker // Supplies the selected face and preview decorations.
     files      *filePicker // Active virtual file selector, including explicit host imports.
@@ -120,6 +121,12 @@ func (m *Machine) processDialog(hwnd int, d *modalDialog) int {
 func (m *Machine) dialogLoop(hwnd int, d *modalDialog) int {
     for !d.done && !m.destroying[hwnd] {
         if len(m.queue) == 0 {
+            if d.layout {
+                m.formatDialogFrame(d)
+
+                continue
+            }
+
             if d.frame != nullHandle && m.workerTIB == nullPointer &&
                 len(m.workers) > 0 && !m.frameTurnDone() {
                 //a reused file dialog can request a fresh directory scan
@@ -133,6 +140,16 @@ func (m *Machine) dialogLoop(hwnd int, d *modalDialog) int {
             }
 
             if d.frame != 0 {
+                //a command in a modeless frame can show another WC_FRAME
+                //before control returns to the application's main message loop
+                if d.modeless && len(m.workers) == 0 {
+                    if child := m.secondaryFrame(); child != nullHandle {
+                        m.processFrame(child, true)
+
+                        continue
+                    }
+                }
+
                 m.positionDialogItems(hwnd)
             }
 
@@ -173,13 +190,22 @@ func (m *Machine) dialogLoop(hwnd int, d *modalDialog) int {
     return d.result
 }
 
-// secondaryFrame locates the newest visible desktop frame while the main
-// queue is idle. Modeless tools must leave their document interactive even
-// if the user reopens a tool after releasing the mouse.
+// secondaryFrame locates the newest visible desktop frame at a message wait.
+// A nested loop can surface a window owned by its active frame or a child,
+// but must never suspend the frame in favor of one of its own ancestors.
 func (m *Machine) secondaryFrame() int {
     var top int
 
     for hwnd, class := range m.systemClasses {
+        if m.modal != nil && class == wcFrame {
+            owner := m.owners[hwnd]
+
+            if owner != m.modal.frame && !m.isDescendant(owner, m.modal.frame) ||
+                m.activeFrameAncestor(hwnd) {
+                continue
+            }
+        }
+
         if class == wcFrame && hwnd != m.frameHWND && hwnd > top &&
             m.parents[hwnd] == hwndDesktop && !m.destroying[hwnd] &&
             m.titles[hwnd] != "" && m.values[pair{hwnd, qwlStyle}] & wsVisible != 0 &&
@@ -193,8 +219,7 @@ func (m *Machine) secondaryFrame() int {
                 m.floating = hwnd
 
                 for _, item := range m.frameItems(hwnd) {
-                    if item.Class == wcStatic && item.Style & staticKindMask == ssBkgndRect &&
-                        m.procs[item.Handle] != 0 {
+                    if m.paintsSurface(item) || m.userButton(item.Handle) {
                         m.send(item.Handle, paint, 0, 0)
                     }
                 }
@@ -207,6 +232,24 @@ func (m *Machine) secondaryFrame() int {
     }
 
     return top
+}
+
+// activeFrameAncestor rejects cyclic owner chains and limits nested dispatch
+// to the same depth as a PM window hierarchy.
+func (p *Presentation) activeFrameAncestor(hwnd int) bool {
+    for range maxWindowDepth {
+        if p == nil || p.modal == nil {
+            return false
+        }
+
+        if p.modal.frame == hwnd {
+            return true
+        }
+
+        p = p.ModalOwner()
+    }
+
+    return true
 }
 
 // positionDialogItems maps each live child into client coordinates. A PM
@@ -253,6 +296,11 @@ func (m *Machine) locateItems(frame int, items []dialogItem) {
 
         item.X, item.Y = pos[0] - base[0], pos[1] - base[1]
         item.W, item.H = size[0], size[1]
+
+        //an in-place editor can be hidden without destroying or resizing it
+        if style, ok := m.values[pair{item.Handle, qwlStyle}]; ok {
+            item.Style = style
+        }
     }
 }
 
@@ -279,11 +327,51 @@ func (m *Machine) processStandardDialog() int {
     return result
 }
 
+// formatDialogFrame applies the frame subclass's SWPs to live children.
+// A menu can add or remove a status bar while the owner is suspended.
+func (m *Machine) formatDialogFrame(d *modalDialog) {
+    d.layout = false
+
+    if m.children[pair{d.frame, fidClient}] == nullHandle {
+        return
+    }
+
+    count := m.framePositions(d.frame)
+
+    if count == 0 {
+        return
+    }
+
+    records := m.read(frameSWP, swpBytes * count)
+
+    for i := range count {
+        request := swpRequest(records[i * swpBytes:])
+        child := request[0]
+
+        if m.parents[child] == d.frame && !m.destroying[child] &&
+            request[4] <= maxSurfaceAxis && request[5] <= maxSurfaceAxis {
+            m.setWindowPosition(request)
+        }
+    }
+
+    m.dialogItems = m.frameItems(d.frame)
+
+    m.positionDialogItems(d.frame)
+}
+
+// paintsSurface reports whether a guest procedure paints this child directly.
+// Subclassed background rectangles can frame a pane or draw a splitter.
+func (p *Presentation) paintsSurface(item dialogItem) bool {
+    return item.Class == registeredClass ||
+        item.Class == wcStatic && item.Style & staticKindMask == ssBkgndRect &&
+            p.procs[item.Handle] != nullPointer
+}
+
 // processFrame dispatches a program-built dialog without destroying it.
 // The guest owns the frame and its child controls after WinProcessDlg returns.
 func (m *Machine) processFrame(hwnd int, modeless bool) int {
     owner, focus := m.clientHWND, m.focus
-    menu, buttons := m.Menu, m.Buttons
+    buttons := m.Buttons
     items, modal, queue := m.dialogItems, m.modal, m.queue
     snapshot := *m.Presentation
     snapshot.bandSurface = nil
@@ -300,10 +388,11 @@ func (m *Machine) processFrame(hwnd int, modeless bool) int {
     m.queue = nil
     m.dialogItems = m.frameItems(hwnd)
 
+    m.formatDialogFrame(d)
     m.positionDialogItems(hwnd)
 
     for _, item := range m.dialogItems {
-        if item.Class == wcEntryField && m.controls[item.Handle] == nil {
+        if (item.Class == wcEntryField || item.Class == wcMLE) && m.controls[item.Handle] == nil {
             m.controls[item.Handle] = &standardControl{
                 dialogItem: item,
                 owner:      m.owners[item.Handle],
@@ -314,9 +403,8 @@ func (m *Machine) processFrame(hwnd int, modeless bool) int {
 
     //owner-drawn static controls need their initial paint before the first yield
     for _, item := range m.dialogItems {
-        if (item.Class == 0 || item.Class == wcStatic && item.Style & staticKindMask == ssBkgndRect) &&
-            item.W > 0 && item.H > 0 &&
-            m.procs[item.Handle] != 0 {
+        if item.W > 0 && item.H > 0 &&
+            (m.paintsSurface(item) || m.userButton(item.Handle)) {
             m.send(item.Handle, paint, 0, 0)
         }
     }
@@ -331,9 +419,11 @@ func (m *Machine) processFrame(hwnd int, modeless bool) int {
     m.pump.work = noFrameWork
 
     m.modal, m.clientHWND, m.focus = modal, owner, focus
-    m.Menu, m.Buttons, m.Drawing = menu, buttons, snapshot.Drawing
+    m.Menu, m.Buttons, m.Drawing = snapshot.Menu, buttons, snapshot.Drawing
     m.bandSurface, m.bandTarget = nil, snapshot.bandTarget
     m.queue, m.dialogItems = append(queue, m.queue...), items
+
+    m.syncFrameClient()
 
     return result
 }
