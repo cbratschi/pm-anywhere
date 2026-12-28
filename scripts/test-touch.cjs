@@ -84,7 +84,8 @@ async function edit(frame, locale) {
     await keys(frame, ['close']);
     await frame.locator('.pmKeyboard').waitFor({ state: 'hidden' });
 
-    await frame.page().locator('#language').selectOption('de');
+    await frame.page().locator('#languageButton').tap();
+    await frame.page().locator('#languageList-de').tap();
     await frame.waitForFunction(() => document.documentElement.lang === 'de');
     await frame.locator('#system').tap();
     await frame

@@ -79,15 +79,16 @@ function bitmap() {
  * @param {string[]} german Expected menu bar when the host uses German.
  */
 async function checkLanguage(page, frame, german) {
-    const picker = page.locator('#language');
     const labels = frame.locator('#menus button');
     const original = await labels.allTextContents();
 
-    await picker.selectOption('de');
+    await page.locator('#languageButton').click();
+    await page.locator('#languageList-de').click();
     await frame.waitForFunction(() => document.documentElement.lang === 'de');
     assert.deepEqual(await labels.allTextContents(), german);
 
-    await picker.selectOption('en');
+    await page.locator('#languageButton').click();
+    await page.locator('#languageList-en').click();
     await frame.waitForFunction(() => document.documentElement.lang === 'en');
     assert.deepEqual(await labels.allTextContents(), original);
 }
@@ -192,10 +193,12 @@ async function checkFrameEdges(frame) {
 }
 
 /**
- * Checks that a PM caption reverses the raised outer frame's light and shadow.
+ * Checks flat document grips, a single raised dialog border and the
+ * independently shaded caption shared by the host and guest.
  * @param {import('playwright').Locator} dialog Host dialog or guest PM frame.
+ * @param {boolean} fixed Whether a fixed border should be visible.
  */
-async function checkDialogBevels(dialog) {
+async function checkPMFrame(dialog, fixed = true) {
     /** Reads the actual edges, including the guest frame's noninteractive border. */
     function edges(node) {
         const guestFrame = node.id === 'frame';
@@ -205,18 +208,77 @@ async function checkDialogBevels(dialog) {
         );
 
         return {
+            border: parseFloat(frame.borderTopWidth),
+            inset: parseFloat(frame.getPropertyValue('--pm-inset')),
             frame: [frame.borderTopColor, frame.borderBottomColor],
             caption: [caption.borderBottomColor, caption.borderTopColor],
             relief: frame.boxShadow,
         };
     }
 
-    const { frame, caption, relief } = await dialog.evaluate(edges);
-    const [highlight, shadow] = frame;
+    const { frame, caption, border, inset, relief } = await dialog.evaluate(edges);
+    const seamlessInset = 4; // Warp document grips and dialog borders in logical PM pixels.
+    const flatBorder = 0; // A flat grip covers the entire raised edge.
 
-    assert.notEqual(highlight, shadow);
-    assert.deepEqual(caption, frame);
-    assert.match(relief, /inset/);
+    assert.equal(inset, seamlessInset);
+    assert.equal(relief, 'none');
+    assert.notEqual(caption[0], caption[1]);
+    assert.notDeepEqual(caption, frame);
+
+    if (fixed) {
+        assert.equal(border, inset);
+        assert.notEqual(frame[0], frame[1]);
+    } else {
+        assert.equal(border, flatBorder);
+    }
+}
+
+/**
+ * Confirms that the desktop settings use the same menu as Start.
+ * Test cancellation by key and by a click in the guest's separate document.
+ * @param {import('playwright').Page} page Application desktop.
+ * @param {import('playwright').Frame} frame Active File Browser.
+ */
+async function checkDesktopPickers(page, frame) {
+    const theme = page.locator('#stylePickerButton');
+    const list = page.locator('#stylePickerList');
+    const active = list.locator('[aria-checked=true]');
+    const model = page.locator('#stylePicker');
+
+    await theme.click();
+    await list.waitFor();
+    assert.equal(await active.textContent(), 'OS/2 Warp 4');
+    assert.equal(await model.isVisible(), false);
+
+    /**
+     * Checks that the PM arrow stays inside the ordinary Start button padding.
+     * @param {HTMLButtonElement} button Desktop theme selector.
+     */
+    function matchesStart(button) {
+        const start = getComputedStyle(document.getElementById('start'));
+        const arrow = getComputedStyle(button, '::after');
+        const panel = document.getElementById(button.getAttribute('aria-controls'));
+
+        return (
+            panel.className === document.getElementById('programs').className &&
+            arrow.clipPath.startsWith('polygon(') &&
+            getComputedStyle(button).gap === start.gap &&
+            parseFloat(getComputedStyle(button).paddingRight) > 0
+        );
+    }
+
+    assert.ok(await theme.evaluate(matchesStart));
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await list.locator('button:focus').textContent(), 'OS/2 Warp 3');
+    assert.equal(await model.inputValue(), 'warp4');
+    await page.keyboard.press('Escape');
+    await list.waitFor({ state: 'hidden' });
+
+    await theme.press('Alt+ArrowDown');
+    await list.waitFor();
+    await frame.locator('#title').click();
+    await list.waitFor({ state: 'hidden' });
+    assert.equal(await model.inputValue(), 'warp4');
 }
 
 /**
@@ -230,7 +292,7 @@ async function checkProgramDialog(frame) {
         void chooseMember('test.zip', ['first.exe', 'test.exe']);
     });
     await dialog.waitFor();
-    await checkDialogBevels(dialog);
+    await checkPMFrame(dialog);
     assert.equal(await dialog.locator('#members').inputValue(), 'test.exe');
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     await dialog.waitFor({ state: 'hidden' });
@@ -257,7 +319,7 @@ async function bitmapViewer(page, frame) {
 
     await choose(frame, 'File', /^Open/);
     await frame.waitForFunction(() => guest.modal);
-    await checkDialogBevels(frame.locator('#frame'));
+    await checkPMFrame(frame.locator('#frame'));
 
     const filter = frame.locator('#filePane select.pmField').filter({
         has: frame.locator('option').filter({ hasText: /^\*\.BMP$/ }),
@@ -293,7 +355,7 @@ async function bitmapViewer(page, frame) {
 
         const dialog = page.locator('.pmDialog[open]');
 
-        await checkDialogBevels(dialog);
+        await checkPMFrame(dialog);
         await dialog.getByRole('button', { name: 'Close', exact: true }).click();
         await dialog.waitFor({ state: 'hidden' });
         assert.equal(await page.evaluate(() => document.querySelector('iframe') === null), true);
@@ -715,6 +777,15 @@ async function checkBookmarkEdit(frame, link, edit) {
     const name = fields.first();
     const captions = ['Name:', 'Link:', 'Description:'];
     const renamed = 'Local Bookmark';
+    const original = await frame.evaluate(() => [innerWidth, innerHeight]);
+    const popup = frame.locator('#pmPopup');
+
+    /** Returns the bookmark popup's origin within the restored document. */
+    function menuOrigin(node) {
+        return [node.offsetLeft, node.offsetTop];
+    }
+
+    const origin = await popup.evaluate(menuOrigin);
 
     for (const command of ['Cancel', 'Ok']) {
         await link.click({ button: 'right', force: true });
@@ -736,6 +807,10 @@ async function checkBookmarkEdit(frame, link, edit) {
         await name.fill(renamed);
         await clickLabel(frame, command);
         await fields.first().waitFor({ state: 'detached' });
+
+        //the menu is visible before the desktop restores the document height
+        await frame.waitForFunction(hasGuestSize, original);
+        assert.deepEqual(await popup.evaluate(menuOrigin), origin);
     }
 
     await frame.locator('#pmPopup .pmText[aria-label="' + renamed + '"]').waitFor();
@@ -816,7 +891,7 @@ async function checkFileDownloads(page, frame) {
             .filter({ hasText: /^Export…$/ })
             .click();
         await picker.waitFor();
-        await checkDialogBevels(picker);
+        await checkPMFrame(picker);
         assert.ok(await files.evaluate((list) => list.multiple));
     }
 
@@ -872,6 +947,8 @@ async function checkFileDownloads(page, frame) {
 async function fileBrowser(page, frame) {
     const address = frame.locator('#address');
 
+    await checkPMFrame(frame.locator('#frame'), false);
+    await checkDesktopPickers(page, frame);
     await checkFileDownloads(page, frame);
     await checkFolderHover(frame);
     await fileSelection(page, frame);
@@ -1324,7 +1401,8 @@ async function mixomat(page, frame) {
     const task = page.locator('#tasks button').last();
 
     await task.click();
-    await page.locator('#stylePicker').selectOption('warp3');
+    await page.locator('#stylePickerButton').click();
+    await page.locator('#stylePickerList-warp3').click();
     await frame.waitForFunction(
         () => document.getElementById('frame').classList.contains('warp3'),
         null,
@@ -1334,7 +1412,21 @@ async function mixomat(page, frame) {
     await frame.waitForFunction(mixerFits);
 
     //Warp 3 puts the launcher below the workspace, shifting page coordinates
-    await page.locator('#stylePicker').selectOption('warp4');
+    const theme = page.locator('#stylePickerButton');
+
+    await theme.click();
+
+    const panel = await page.locator('#stylePickerList').boundingBox();
+    const button = await theme.boundingBox();
+
+    //fractional CSS coordinates must meet on the same device pixel
+    assert.equal(
+        Math.round((panel.y + panel.height) * testDensity),
+        Math.round(button.y * testDensity),
+    );
+
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Enter');
     await frame.locator('#frame.warp4').waitFor();
     await frame.waitForFunction(mixerFits);
 

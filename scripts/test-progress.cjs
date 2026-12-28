@@ -45,7 +45,8 @@ async function checkProgress(page) {
         assert.equal(await bar.evaluate((element) => element.position), 0.5);
         assert.equal(await second.locator('progress').getAttribute('value'), null);
 
-        await page.locator('#language').selectOption('de');
+        await page.locator('#languageButton').click();
+        await page.locator('#languageList-de').click();
         assert.equal(await first.getByRole('status').innerText(), 'First · Herunterladen');
 
         await jobs.evaluate(({ known }) => known.finish());
@@ -60,7 +61,8 @@ async function checkProgress(page) {
             unknown.finish();
         });
         await jobs.dispose();
-        await page.locator('#language').selectOption('en');
+        await page.locator('#languageButton').click();
+        await page.locator('#languageList-en').click();
     }
 
     assert.equal(await panels.count(), 0);
