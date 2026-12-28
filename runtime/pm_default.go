@@ -126,6 +126,9 @@ func (m *Machine) defaultSliderMessage(p params) (int, bool) {
     key := pair{p[0], sliderShaft - (p[2] & sliderSelector)}
 
     switch p[1] {
+        case wmSetWindowParams:
+            return m.setSliderParams(p[0], p[2]), true
+
         case wmQueryWindowParams:
             return m.sliderParams(p[0], p[2]), true
 
@@ -134,6 +137,12 @@ func (m *Machine) defaultSliderMessage(p params) (int, bool) {
 
         case slmQuerySliderInfo:
             return m.values[key], true
+
+        case slmQueryScaleText:
+            return m.sliderText(p[0], p[2], p[3]), true
+
+        case slmQueryTickSize:
+            return m.sliderTickSize(p[0], p[2] & wordMask), true
 
         case slmSetSliderInfo:
             m.values[key] = p[3]
@@ -146,6 +155,19 @@ func (m *Machine) defaultSliderMessage(p params) (int, bool) {
             return pmTrue, true
 
         case slmSetTickSize:
+            tick := p[2] & wordMask
+
+            if tick == smaSetAllTicks {
+                for prior := range m.sliderTicks {
+                    if prior[0] == p[0] {
+                        delete(m.sliderTicks, prior)
+                    }
+                }
+            }
+
+            //MPARAM1 packs usTickNum and usTickSize while MPARAM2 is reserved
+            m.sliderTicks[pair{p[0], tick}] = p[2] >> wordBits & wordMask
+
             return pmTrue, true
     }
 

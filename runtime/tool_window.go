@@ -121,14 +121,57 @@ func (m *Machine) PressTool(handle, x, y int) bool {
     m.buttonOrigin, m.spinStep = m.buttonAt(x, y)
     m.pressed = m.buttonOrigin
 
+    if m.buttonOrigin == nullHandle {
+        items := m.frameItems(handle)
+
+        m.locateItems(handle, items)
+
+        m.sliderDrag = m.sliderAt(handle, items, x, y)
+    }
+
     return before != m.pressed || step != m.spinStep
+}
+
+// PressToolControl begins a tool gesture, including any synchronous drawing
+// requested by the owner of the pressed control. It reports whether the
+// pressed state changed and returns any error from repainting the button.
+func (m *Machine) PressToolControl(handle, x, y int) (bool, error) {
+    previous := m.pressed
+    changed := m.PressTool(handle, x, y)
+
+    return changed, m.redrawButton(previous)
 }
 
 // ClickTool sends a pointer click in top-left client coordinates. The
 // document retains capture until its drag finishes.
 func (m *Machine) ClickTool(handle, x, y int) error {
     if !m.activeTool(handle) || m.capture != nullHandle ||
-        m.trackingButton && m.buttonTool != handle || !m.releaseButton(x, y) {
+        m.trackingButton && m.buttonTool != handle {
+        return nil
+    }
+
+    if m.sliderDrag != nullHandle {
+        item, ok := m.toolSlider(handle)
+
+        m.clearPress()
+
+        if ok {
+            _, err := m.moveSlider(handle, item, x, y, false)
+
+            return err
+        }
+
+        return nil
+    }
+
+    previous := m.pressed
+    released := m.releaseButton(x, y)
+
+    if err := m.redrawButton(previous); err != nil {
+        return err
+    }
+
+    if !released || !m.activeTool(handle) {
         return nil
     }
 

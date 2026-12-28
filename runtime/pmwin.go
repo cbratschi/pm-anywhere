@@ -251,7 +251,6 @@ func (m *Machine) childWindow(p params) int {
     const (
         buttonCommandOffset = 0x2000 // Added to command IDs by PMApp.
         frameDataSize       = 10     // Size of the packed FRAMECDATA in bytes.
-        sliderDataSize      = 12     // The two scales must fit in SLDCDATA.
         valueSetDataSize    = 8      // Header followed by the grid dimensions.
     )
 
@@ -312,8 +311,7 @@ func (m *Machine) childWindow(p params) int {
         m.owners[handle] = p[8]
 
         if classID == wcSlider && p[11] != 0 && m.word(p[11]) >= sliderDataSize {
-            m.values[pair{handle, sliderScale1}] = m.word(p[11] + 4)
-            m.values[pair{handle, sliderScale2}] = m.word(p[11] + 8)
+            m.readSliderData(handle, p[11])
         }
 
         if class >= systemClassPrefix {
@@ -680,6 +678,11 @@ func (m *Machine) destroyWindow(hwnd int) {
     }
 
     m.clearText(hwnd)
+
+    if m.systemClasses[hwnd] == wcSlider {
+        m.clearSliderScale(hwnd)
+    }
+
     delete(m.spaces, hwnd)
     delete(m.owners, hwnd)
     delete(m.systemClasses, hwnd)

@@ -85,6 +85,7 @@ type cursor struct {
 // after Run returns and send changes through the Machine event methods.
 type Presentation struct {
     sliderLabels                    map[pair]string       // Scale text by slider handle and increment.
+    sliderTicks                     map[pair]int          // Tick length in pels, with SMA_SETALLTICKS as the default.
     workerFrame                     bool                  // Temporary PM window owned by a cooperative worker.
     entries                         map[int]*multiline    // Text buffers for WC_MLE controls.
     surface                         *rasterSurface        // Active offscreen or full-window GPI target.
@@ -204,6 +205,7 @@ func newPresentation() *Presentation {
 
     return &Presentation{
         sliderLabels:  make(map[pair]string),
+        sliderTicks:   make(map[pair]int),
         owners:        make(map[int]int),
         systemClasses: make(map[int]int),
         pointers:      make(map[int][]byte),

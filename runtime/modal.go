@@ -338,24 +338,24 @@ func (m *Machine) processFrame(hwnd int, modeless bool) int {
     return result
 }
 
-// sliderParams copies the packed scale definitions from SLDCDATA into a
-// WM_QUERYWINDOWPARAMS buffer when its capacity is sufficient.
+// sliderParams writes WNDPARAMS.cbCtlData and copies SLDCDATA if requested.
+// It returns PM success or failure for an absent or undersized buffer.
 func (m *Machine) sliderParams(h, ptr int) int {
-    if ptr == 0 {
-        return 0
+    if ptr == nullPointer {
+        return pmFalse
     }
 
-    if m.word(ptr) & 2 != 0 {
-        data := m.word(ptr + 24)
+    if m.word(ptr) & wpmCtlData != 0 {
+        data := m.word(ptr + wndCtlData)
 
-        if data == 0 || m.word(ptr + 20) < 12 {
-            return 0
+        if data == nullPointer || m.word(ptr + wndCbCtlData) < sliderDataSize {
+            return pmFalse
         }
 
-        m.words(data, 12, m.values[pair{h, sliderScale1}], m.values[pair{h, sliderScale2}])
+        m.words(data, sliderDataSize, m.values[pair{h, sliderScale1}], m.values[pair{h, sliderScale2}])
     }
 
-    m.words(ptr + 20, 12)
+    m.words(ptr + wndCbCtlData, sliderDataSize)
 
-    return 1
+    return pmTrue
 }

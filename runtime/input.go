@@ -182,17 +182,7 @@ func (m *Machine) PressButton(x, y int) bool {
     m.pressed = m.buttonOrigin
 
     if m.buttonOrigin == nullHandle {
-        row := m.sizes[m.clientHWND][1] - 1 - y
-
-        for _, item := range m.dialogItems {
-            if item.Class == wcSlider && item.Style & (wsVisible | slsReadOnly) == wsVisible &&
-                !m.Disabled[item.Handle] && x >= item.X && x < item.X + item.W &&
-                row >= item.Y && row < item.Y + item.H {
-                m.sliderDrag = item.Handle
-
-                break
-            }
-        }
+        m.sliderDrag = m.sliderAt(m.clientHWND, m.dialogItems, x, y)
     }
 
     return before != m.pressed
@@ -260,6 +250,14 @@ func (p *Presentation) spinDirection(item dialogItem, x, y int) int {
     return spinUp
 }
 
+// pushButton includes owner-painted push buttons. They receive WM_COMMAND
+// on release even though their appearance comes from WM_CONTROL.
+func (item dialogItem) pushButton() bool {
+    kind := item.Style & buttonKindMask
+
+    return item.Class == wcButton && (kind == bsPushButton || kind == bsUserButton)
+}
+
 // buttonAt returns the enabled push button or spin half at a top-left
 // client position on the captured tool, dialog or active notebook page.
 func (m *Machine) buttonAt(x, y int) (int, int) {
@@ -296,7 +294,7 @@ func (m *Machine) buttonAt(x, y int) (int, int) {
             continue
         }
 
-        if item.Class == wcButton && item.Style & buttonKindMask == bsPushButton {
+        if item.pushButton() {
             return item.Handle, spinIdle
         }
 
@@ -357,7 +355,7 @@ func (m *Machine) clickClient(x, y int) error {
         m.clearPress()
 
         if ok {
-            _, err := m.moveSlider(item, x, y, false)
+            _, err := m.moveSlider(m.clientHWND, item, x, y, false)
 
             return err
         }
@@ -365,7 +363,14 @@ func (m *Machine) clickClient(x, y int) error {
         return nil
     }
 
-    if !m.releaseButton(x, y) {
+    previous := m.pressed
+    released := m.releaseButton(x, y)
+
+    if err := m.redrawButton(previous); err != nil {
+        return err
+    }
+
+    if !released {
         return nil
     }
 
@@ -456,7 +461,7 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
         }
 
         if item.Class == wcSlider {
-            _, err := m.moveSlider(item, x, s[1] - 1 - y, false)
+            _, err := m.moveSlider(client, item, x, s[1] - 1 - y, false)
 
             return err
         }

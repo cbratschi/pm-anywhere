@@ -3,9 +3,92 @@ package pm
 import (
     "image"
     "strings"
+    "unicode/utf8"
 
     "pmanywhere/internal/pmfont"
 )
+
+// wpmCtlData requests control data in WNDPARAMS. Two flat addresses and
+// three lengths precede pCtlData.
+// SLDCDATA contains a ULONG size and two USHORT increment/spacing pairs.
+const (
+    wpmCtlData              = 0x0002 // WPM_CTLDATA
+    wndCbCtlData            = 5 * dwordBytes
+    wndCtlData              = wndCbCtlData + dwordBytes
+    sliderDataSize          = 3 * dwordBytes
+    smaSetAllTicks          = 0xffff // SMA_SETALLTICKS applies to the primary scale.
+    sldErrInvalidParameters = -1     // SLDERR_INVALID_PARAMETERS
+)
+
+// readSliderData installs the two packed scales from a validated SLDCDATA.
+func (m *Machine) readSliderData(h, data int) {
+    m.values[pair{h, sliderScale1}] = m.word(data + dwordBytes)
+    m.values[pair{h, sliderScale2}] = m.word(data + 2 * dwordBytes)
+}
+
+// setSliderParams replaces an existing scale when the application learns
+// the range after creating the control. Reject incomplete buffers atomically.
+func (m *Machine) setSliderParams(h, ptr int) int {
+    if ptr == nullPointer || m.word(ptr) & wpmCtlData == 0 ||
+        m.word(ptr + wndCbCtlData) < sliderDataSize {
+        return pmFalse
+    }
+
+    data := m.word(ptr + wndCtlData)
+
+    if data == nullPointer || m.word(data) < sliderDataSize {
+        return pmFalse
+    }
+
+    m.clearSliderScale(h)
+    m.readSliderData(h, data)
+    delete(m.values, pair{h, sliderArmPos})
+
+    return pmTrue
+}
+
+// clearSliderScale discards labels and tick overrides on a replaced scale.
+func (p *Presentation) clearSliderScale(h int) {
+    for key := range p.sliderLabels {
+        if key[0] == h {
+            delete(p.sliderLabels, key)
+        }
+    }
+
+    for key := range p.sliderTicks {
+        if key[0] == h {
+            delete(p.sliderTicks, key)
+        }
+    }
+}
+
+// sliderTickSize returns the requested tick length, initially zero (hidden).
+func (p *Presentation) sliderTickSize(h, tick int) int {
+    if length, found := p.sliderTicks[pair{h, tick}]; found {
+        return length
+    }
+
+    return p.sliderTicks[pair{h, smaSetAllTicks}]
+}
+
+// sliderText returns the CP850 byte count for a length query or copies up to
+// the caller's USHORT capacity, including room for the terminating NUL.
+func (m *Machine) sliderText(h, param, buffer int) int {
+    const lengthOnly = 0 // A zero capacity requests the label size without copying.
+
+    text := m.sliderLabels[pair{h, param & wordMask}]
+    capacity := param >> wordBits & wordMask
+
+    if capacity == lengthOnly {
+        return utf8.RuneCountInString(text)
+    }
+
+    if buffer == nullPointer {
+        return sldErrInvalidParameters
+    }
+
+    return m.putText(buffer, text, capacity)
+}
 
 // sliderLayout holds logical pixel geometry for one PM slider. Along-axis
 // distances increase to the right or upward. Rectangles use PM coordinates.
@@ -24,6 +107,15 @@ type sliderLayout struct {
 // layoutSlider uses the primary SLDCDATA scale and the sizes requested
 // through SLM_SETSLIDERINFO for both display and hit testing.
 func (p *Presentation) layoutSlider(item dialogItem) sliderLayout {
+    const (
+        minArmLength  = 10 // Minimum logical dimensions of the standard slider grip.
+        minArmBreadth = 14
+        minShaftWidth = 4  // Room for both recessed edges.
+        stepButton    = 12 // Standard PM slider step buttons in logical pels.
+        buttonGap     = 2  // Flat margin between the button pair and the shaft.
+        shaftEnd      = 2  // Recessed end outside the arm at each extreme.
+    )
+
     h := item.Handle
     scale := p.values[pair{h, sliderScale1}]
     second := p.values[pair{h, sliderScale2}]
@@ -44,46 +136,65 @@ func (p *Presentation) layoutSlider(item dialogItem) sliderLayout {
     }
 
     dimensions := p.values[pair{h, sliderArmSize}]
-    armLength := min(length, max(10, dimensions & wordMask))
-    armBreadth := min(breadth, max(14, dimensions >> 16))
-    shaftWidth := min(breadth, max(4, p.values[pair{h, sliderShaft}] & wordMask))
+    armLength := min(length, max(minArmLength, dimensions & wordMask))
+    armBreadth := min(breadth, max(minArmBreadth, dimensions >> wordBits))
+    shaftWidth := min(breadth, max(minShaftWidth, p.values[pair{h, sliderShaft}] & wordMask))
     center := breadth / 2
 
-    switch item.Style & 6 {
-        case 2:
+    switch item.Style & slsAlignment {
+        case slsBottom:
             center = armBreadth / 2
 
-        case 4:
+        case slsTop:
             center = breadth - armBreadth / 2
     }
 
     start, end := 0, length
+    buttonSize := min(stepButton, breadth)
+    buttons := item.Style & (slsButtonsBottom | slsButtonsTop) != 0 &&
+        length >= armLength + 2 * (buttonSize + shaftEnd) + buttonGap
+    margin := 0
 
-    if item.Style & (slsButtonsBottom | slsButtonsTop) != 0 && length >= armLength + 32 {
-        size := min(16, breadth)
-        position := length - 2 * size
+    if buttons {
+        margin = shaftEnd
 
         if item.Style & slsButtonsBottom != 0 {
-            position = 0
-            start = 2 * size
+            start = 2 * buttonSize + buttonGap
         } else {
-            end = position
+            end -= 2 * buttonSize + buttonGap
         }
-
-        s.decrease = s.rect(position, center - size / 2, size, size)
-        s.increase = s.rect(position + size, center - size / 2, size, size)
     }
 
-    travel := max(1, end - start - armLength)
-    spacing := scale >> 16
+    const automaticSpacing = 0 // Use the available travel to space tick marks in pels.
 
-    if spacing > 0 && spacing <= travel / s.limit {
+    travel := max(1, end - start - armLength - 2 * margin)
+    spacing := scale >> wordBits
+
+    if spacing == automaticSpacing && item.Style & slsSnapToIncrement != 0 {
+        //fit a whole number of pels between each pair of adjoining ticks
+        spacing = travel / s.limit
+    }
+
+    if spacing > automaticSpacing && spacing <= travel / s.limit {
         travel = s.limit * spacing
     }
 
     s.low = start + (end - start - travel) / 2
     s.high = s.low + travel
-    s.shaft = s.rect(s.low - armLength / 2, center - shaftWidth / 2, travel + armLength, shaftWidth)
+    shaftStart := s.low - armLength / 2 - margin
+    shaftLength := travel + armLength + 2 * margin
+    s.shaft = s.rect(shaftStart, center - shaftWidth / 2, shaftLength, shaftWidth)
+
+    if buttons {
+        position := shaftStart + shaftLength + buttonGap
+
+        if item.Style & slsButtonsBottom != 0 {
+            position = shaftStart - buttonGap - 2 * buttonSize
+        }
+
+        s.decrease = s.rect(position, center - buttonSize / 2, buttonSize, buttonSize)
+        s.increase = s.rect(position + buttonSize, center - buttonSize / 2, buttonSize, buttonSize)
+    }
 
     if offset, ok := p.values[pair{h, sliderOffset}]; ok {
         origin := image.Pt(offset & wordMask, offset >> wordBits)
@@ -178,77 +289,27 @@ func (p *Presentation) drawSlider(v *ClientView, item dialogItem, x, y int) {
 
     if item.Style & slsOwnerDraw != 0 && len(p.marks[h]) != 0 {
         v.Marks = offsetMarks(v.Marks, p.marks[h], x, y)
+
+        v.controlEdge(shaft.Min.X, shaft.Min.Y, shaft.Dx(), shaft.Dy(), scrollShadow, scrollHighlight)
     } else {
-        v.fillControl(shaft.Min.X, shaft.Min.Y, shaft.Dx(), shaft.Dy(), 0x808080)
+        v.sliderShaft(shaft, p.controlFace())
     }
 
-    v.controlEdge(shaft.Min.X, shaft.Min.Y, shaft.Dx(), shaft.Dy(), 0x555555, 0xffffff)
-
     if !s.decrease.Empty() {
-        v.sliderStep(s.clientRect(s.decrease, item, x, y), s.vertical, false, p.controlFace())
-        v.sliderStep(s.clientRect(s.increase, item, x, y), s.vertical, true, p.controlFace())
+        decrease := s.clientRect(s.decrease, item, x, y)
+        increase := s.clientRect(s.increase, item, x, y)
+
+        v.sliderStep(decrease, s.vertical, false, p.controlFace(), p.Disabled[h])
+        v.sliderStep(increase, s.vertical, true, p.controlFace(), p.Disabled[h])
     }
 
     arm := s.clientRect(s.arm, item, x, y)
 
     if !arm.Empty() {
-        v.fillControl(arm.Min.X, arm.Min.Y, arm.Dx(), arm.Dy(), p.controlFace())
-        v.controlEdge(arm.Min.X, arm.Min.Y, arm.Dx(), arm.Dy(), 0xffffff, 0x555555)
+        v.sliderGrip(arm, s.vertical, p.controlFace())
     }
 
-    if s.vertical {
-        return
-    }
-
-    font := p.face(h)
-    metrics := font.Metrics()
-    top := y + item.H - metrics.Height()
-
-    for _, tick := range []int{0, s.limit / 2, s.limit} {
-        label := p.sliderLabels[pair{h, tick}]
-
-        if label == "" {
-            continue
-        }
-
-        at := x + s.position(tick)
-        width := metrics.Width(label)
-        start := max(x, min(x + item.W - width, at - width / 2))
-
-        v.fillControl(at, top - 2, 1, 3, 0)
-
-        v.Runs = append(v.Runs, TextRun{
-            Window:    h,
-            X:         start,
-            Y:         top,
-            Text:      label,
-            Color:     -1,
-            Font:      font,
-            clipWidth: max(1, x + item.W - start),
-        })
-    }
-}
-
-// sliderStep paints the arrow pointing along the requested physical axis.
-func (v *ClientView) sliderStep(box image.Rectangle, vertical, forward bool, face int) {
-    v.fillControl(box.Min.X, box.Min.Y, box.Dx(), box.Dy(), face)
-    v.controlEdge(box.Min.X, box.Min.Y, box.Dx(), box.Dy(), 0xffffff, 0x555555)
-
-    x, y := box.Min.X + box.Dx() / 2, box.Min.Y + box.Dy() / 2
-
-    for i := 0; i < min(4, box.Dx() / 2, box.Dy() / 2); i++ {
-        offset := i - 2
-
-        if forward {
-            offset = -offset
-        }
-
-        if vertical {
-            v.fillControl(x - i, y - offset, 2 * i + 1, 1, 0)
-        } else {
-            v.fillControl(x + offset, y - i, 1, 2 * i + 1, 0)
-        }
-    }
+    p.drawSliderScale(v, item, s, x, y)
 }
 
 // prepareSliders lets a program paint an owner-drawn shaft while its PM
@@ -278,38 +339,87 @@ func (m *Machine) prepareSliders() {
     }
 }
 
-// TrackControl routes pointer motion to the initially pressed dialog
-// control. Slider notifications can execute guest code and return its error.
-func (m *Machine) TrackControl(x, y int) (bool, error) {
-    if m.sliderDrag != 0 {
-        if item, ok := m.activeDialogItem(m.sliderDrag); ok {
-            return m.moveSlider(item, x, y, true)
+// sliderAt returns the enabled slider under a top-left client press.
+func (p *Presentation) sliderAt(client int, items []dialogItem, x, y int) int {
+    row := p.sizes[client][1] - 1 - y
+
+    for _, item := range items {
+        if item.Class == wcSlider && item.Style & (wsVisible | slsReadOnly) == wsVisible &&
+            !p.Disabled[item.Handle] && x >= item.X && x < item.X + item.W &&
+            row >= item.Y && row < item.Y + item.H {
+            return item.Handle
         }
     }
 
-    return m.TrackButton(x, y), nil
+    return nullHandle
+}
+
+// toolSlider refreshes the captured slider's position after a palette resize.
+func (m *Machine) toolSlider(handle int) (dialogItem, bool) {
+    if m.activeTool(handle) {
+        items := m.frameItems(handle)
+
+        m.locateItems(handle, items)
+
+        for _, item := range items {
+            if item.Handle == m.sliderDrag && item.Class == wcSlider {
+                return item, true
+            }
+        }
+    }
+
+    return dialogItem{}, false
+}
+
+// TrackControl routes pointer motion to the initially pressed dialog
+// control. Slider notifications can execute guest code and return its error.
+func (m *Machine) TrackControl(x, y int) (bool, error) {
+    if m.modal != nil && (m.windows.tracking != nil || m.dragTarget != nullHandle) {
+        return true, m.DragTo(x, y, false)
+    }
+
+    if m.sliderDrag != nullHandle {
+        if item, ok := m.toolSlider(m.buttonTool); ok {
+            return m.moveSlider(m.buttonTool, item, x, y, true)
+        }
+
+        if item, ok := m.activeDialogItem(m.sliderDrag); ok {
+            return m.moveSlider(m.clientHWND, item, x, y, true)
+        }
+    }
+
+    previous := m.pressed
+    changed := m.TrackButton(x, y)
+
+    return changed, m.redrawButton(previous)
 }
 
 // moveSlider notifies the guest of intermediate positions (SLN_SLIDERTRACK)
 // and the final position (SLN_CHANGE), even if the pointer left the track.
-func (m *Machine) moveSlider(item dialogItem, x, y int, tracking bool) (bool, error) {
+// It reports whether it posted a notification and returns any guest error.
+func (m *Machine) moveSlider(client int, item dialogItem, x, y int, tracking bool) (bool, error) {
+    const (
+        slnChange      = 1 // SLN_CHANGE commits the final arm position.
+        slnSliderTrack = 2 // SLN_SLIDERTRACK follows pointer motion.
+    )
+
     if item.Style & slsReadOnly != 0 || m.Disabled[item.Handle] {
         return false, nil
     }
 
     h := item.Handle
     s := m.layoutSlider(item)
-    point := image.Pt(x - item.X, m.sizes[m.clientHWND][1] - 1 - y - item.Y)
+    point := image.Pt(x - item.X, m.sizes[client][1] - 1 - y - item.Y)
     key := pair{h, sliderArmPos}
     value := s.valueAt(point, m.values[key], tracking)
-    code := 1
+    code := slnChange
 
     if tracking {
         if value == m.values[key] {
             return false, nil
         }
 
-        code = 2
+        code = slnSliderTrack
     }
 
     m.values[key] = value
@@ -319,7 +429,7 @@ func (m *Machine) moveSlider(item dialogItem, x, y int, tracking bool) (bool, er
         owner = m.parents[h]
     }
 
-    m.post(event{owner, wmControl, item.ID | code << 16, value})
+    m.post(event{owner, wmControl, item.ID | code << wordBits, value})
 
     return true, m.Run()
 }
