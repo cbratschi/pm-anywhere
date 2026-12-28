@@ -412,7 +412,13 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                 }
 
                 if c.Style & dtWordBreak != 0 {
+                    start := len(v.Runs)
+
                     v.wrapStatic(c, caption, font, x, y)
+
+                    for i := start; i < len(v.Runs); i++ {
+                        p.controlTextColor(c, &v.Runs[i])
+                    }
 
                     return
                 }
@@ -476,6 +482,15 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                 kind := c.Style & buttonKindMask
                 radio := kind == bsRadioButton || kind == bsAutoRadioButton
                 gap := 18
+
+                //a choice button can occupy the caption of a separate SS_GROUPBOX
+                background := face
+
+                if rgb, ok := p.presentationColor(c.Handle, ppBackgroundColor, ppBackgroundColorIndex); ok {
+                    background = rgb
+                }
+
+                fill(x, y, w, h, background)
 
                 //PMApp can size a checkbox to the measured label plus a narrow indicator
                 if available := w - tw; available >= 12 && !radio {

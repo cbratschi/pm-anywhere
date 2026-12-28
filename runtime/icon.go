@@ -80,7 +80,8 @@ const systemFrameIcon = -1
 func (p *Presentation) FrameIconID() int {
     id := p.IconID()
 
-    if id == nullHandle && p.iconPointer(p.iconWindow()) == nullPointer && p.FixedDialog() {
+    if (id == nullHandle || p.missingDialogIcon) &&
+        p.iconPointer(p.iconWindow()) == nullPointer && p.FixedDialog() {
         return systemFrameIcon
     }
 

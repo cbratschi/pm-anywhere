@@ -35,8 +35,65 @@ func (p *Presentation) setDialogSize(size pair) {
     }
 }
 
-// loadDialog creates a top-level dialog or a child page. All controls are
-// addressable through WinWindowFromID before WM_INITDLG runs.
+// dialogParameters decodes DLGTITEM.offPresParams relative to the template.
+// PRESPARAMS.cb excludes its own ULONG. Each packed PARAM has a ULONG ID,
+// a ULONG byte count and an unaligned payload. Ignore malformed lists as
+// a unit so a truncated child cannot partially replace inherited settings.
+func (p *Presentation) dialogParameters(hwnd int, template []byte, offset int) {
+    const (
+        absent = wordMask       // OS/2 resource compilers use 0xffff for an absent list.
+        header = 2 * dwordBytes // PARAM.id and PARAM.cb.
+    )
+
+    if offset == absent || offset <= 0 || offset > len(template) - dwordBytes {
+        return
+    }
+
+    length := int(le.Uint32(template[offset:]))
+    start := offset + dwordBytes
+
+    if length < header || length > len(template) - start {
+        return
+    }
+
+    //apply validated entries in resource order, including at the presentation limit
+    type parameter struct {
+        id    int
+        value []byte
+    }
+
+    data := template[start : start + length]
+
+    var entries []parameter
+
+    for len(data) > 0 {
+        if len(data) < header {
+            return
+        }
+
+        id := int(le.Uint32(data))
+        size := int(le.Uint32(data[dwordBytes:]))
+        data = data[header:]
+
+        if size <= 0 || size > maxParameterBytes || size > len(data) {
+            return
+        }
+
+        entries = append(entries, parameter{id: id, value: data[:size:size]})
+        data = data[size:]
+    }
+
+    for _, entry := range entries {
+        key := pair{hwnd, entry.id}
+
+        if p.acceptsParameter(key, len(entry.value)) {
+            p.storeParameter(key, entry.value)
+        }
+    }
+}
+
+// loadDialog creates a top-level dialog or a child page. All controls and
+// their presentation parameters are available before WM_INITDLG runs.
 func (m *Machine) loadDialog(p params) int {
     b := m.Image.Resource(rtDialog, p[4])
 
@@ -65,6 +122,7 @@ func (m *Machine) loadDialog(p params) int {
         m.books = make(map[int]*notebook)
         m.pages = make(map[int][]dialogItem)
         m.ResourceID = p[4]
+        m.missingDialogIcon = len(m.Image.Resource(rtPointer, m.ResourceID)) == 0
         m.accels[m.frameHWND] = m.resourceAccelerator(p[4], true)
     }
 
@@ -86,8 +144,7 @@ func (m *Machine) loadDialog(p params) int {
         h := r.u16() * pixelsPerDialogUnit
         id := r.u16()
 
-        r.u16()
-
+        presParams := r.u16()
         data := r.u16()
 
         check(n == 0, "custom dialog class unsupported")
@@ -124,6 +181,8 @@ func (m *Machine) loadDialog(p params) int {
             m.titles[root] = text
             m.sizes[root] = pair{w, h}
 
+            m.dialogParameters(root, b, presParams)
+
             if root == m.clientHWND {
                 m.titles[m.frameHWND] = text
                 m.sizes[m.frameHWND] = pair{w, h}
@@ -142,6 +201,8 @@ func (m *Machine) loadDialog(p params) int {
         m.sizes[handle] = pair{w, h}
         m.origins[handle] = pair{x, y}
         m.Disabled[handle] = style & wsDisabled != 0
+
+        m.dialogParameters(handle, b, presParams)
 
         if class == wcSpinButton {
             m.spins[handle] = &spinControl{}

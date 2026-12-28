@@ -186,39 +186,52 @@ func (m *Machine) winQueryPresParam(p params) int {
     return m.queryParameter(p)
 }
 
-// winSetPresParam stores a changed binary parameter and refreshes the selected font
-// when needed.
+// Bound both resource and API presentation parameters in the same window table.
+const (
+    maxParameterBytes = page // Limit a single caller-supplied value to one guest page.
+    maxParameters     = 2048 // Bound the number of retained window and parameter pairs.
+)
+
+// acceptsParameter checks the byte count and remaining window table capacity.
+func (p *Presentation) acceptsParameter(key pair, size int) bool {
+    values := p.windows.parameters
+
+    return size > 0 && size <= maxParameterBytes &&
+        (len(values) < maxParameters || values[key] != nil)
+}
+
+// storeParameter retains validated, immutable bytes and updates the window
+// font. Only API changes after creation need to notify a window procedure.
+func (p *Presentation) storeParameter(key pair, data []byte) {
+    values := p.windows.parameters
+
+    if values == nil {
+        values = make(map[pair][]byte)
+        p.windows.parameters = values
+    }
+
+    values[key] = data
+
+    if key[1] == ppFontNameSize {
+        p.setWindowFont(key[0], decode(bytes.TrimRight(data, "\x00")))
+    }
+}
+
+// winSetPresParam updates a binary parameter and notifies the owner of changes.
 func (m *Machine) winSetPresParam(p params) int {
-    const (
-        maxParameterBytes = page // Limit a single caller-supplied value to one guest page.
-        maxParameters     = 2048 // Bound the number of retained window and parameter pairs.
-    )
-
     key := pair{p[0], p[1]}
-    values := m.windows.parameters
 
-    if p[2] == 0 || p[2] > maxParameterBytes || p[3] == nullPointer ||
-        len(values) >= maxParameters && values[key] == nil {
+    if p[3] == nullPointer || !m.acceptsParameter(key, p[2]) {
         return pmFalse
     }
 
     data := m.read(p[3], p[2])
 
-    if bytes.Equal(values[key], data) {
+    if bytes.Equal(m.windows.parameters[key], data) {
         return pmTrue
     }
 
-    if values == nil {
-        values = make(map[pair][]byte)
-        m.windows.parameters = values
-    }
-
-    values[key] = data
-
-    if p[1] == ppFontNameSize {
-        m.setWindowFont(p[0], decode(bytes.TrimRight(data, "\x00")))
-    }
-
+    m.storeParameter(key, data)
     m.notifyParameter(p[0], p[1])
 
     return pmTrue

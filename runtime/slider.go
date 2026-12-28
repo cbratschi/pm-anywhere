@@ -494,7 +494,8 @@ func wrapLines(text string, metrics *pmfont.Metrics, width, rows int) []string {
     return lines
 }
 
-// wrapStatic lays out SS_TEXT with DT_WORDBREAK inside the guest rectangle.
+// wrapStatic aligns each line of SS_TEXT with DT_WORDBREAK inside the
+// guest rectangle and positions the whole text block vertically.
 // Fallback fonts may need a smaller size to fit the complete final line.
 // The MLE shares line wrapping but keeps its editable text at the selected size.
 func (v *ClientView) wrapStatic(c dialogItem, text string, font pmfont.Face, x, y int) {
@@ -520,16 +521,40 @@ func (v *ClientView) wrapStatic(c dialogItem, text string, font pmfont.Face, x, 
         }
     }
 
-    for _, line := range lines[:min(rows, len(lines))] {
+    lines = lines[:min(rows, len(lines))]
+
+    if c.Class == wcStatic {
+        free := c.H - len(lines) * metrics.Height()
+
+        if c.Style & dtVCenter != 0 {
+            y += free / 2
+        } else if c.Style & dtBottom != 0 {
+            y += free
+        }
+    }
+
+    for _, line := range lines {
         if line != "" {
+            inset := 0
+
+            if c.Class == wcStatic {
+                free := max(0, c.W - metrics.Width(line))
+
+                if c.Style & dtCenter != 0 {
+                    inset = free / 2
+                } else if c.Style & dtRight != 0 {
+                    inset = free
+                }
+            }
+
             v.Runs = append(v.Runs, TextRun{
                 Window:    c.Handle,
-                X:         x,
+                X:         x + inset,
                 Y:         y,
                 Text:      line,
-                Color:     -1,
+                Color:     clrBlack,
                 Font:      font,
-                clipWidth: c.W,
+                clipWidth: c.W - inset,
             })
         }
 

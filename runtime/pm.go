@@ -147,6 +147,7 @@ type Presentation struct {
     Buttons                  []Button     // Toolbar layout in creation order.
     Disabled                 map[int]bool // Control state keyed by HWND.
     ResourceID               int          // Frame ID shared by RT_MENU and RT_POINTER.
+    missingDialogIcon        bool         // The dialog template ID has no matching RT_POINTER.
     Drawing                  *Drawing     // Most recent client paint. Nil denotes a blank client.
 
     enumerations  map[int][]int             // Snapshot of child HWNDs for WinGetNextWindow.
