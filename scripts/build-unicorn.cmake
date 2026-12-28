@@ -87,13 +87,18 @@ if(CMAKE_HOST_WIN32)
         file(WRITE "${source}/${unit}" "#line 1 \"${unit}\"\n${contents}")
     endforeach()
 else()
-    list(APPEND platform "-DCMAKE_C_FLAGS=-ffile-prefix-map=${work}=.")
+    set(compile_flags "-ffile-prefix-map=${work}=.")
 
     if(CMAKE_HOST_APPLE)
         # Both QEMU and Unicorn probe the compiler outside CMake. Pass the
         # selected architecture to those probes too, including on Apple Silicon.
         if(PM_TARGET STREQUAL "darwin-amd64")
             set(cpu x86_64)
+
+            # Unicorn 2.1.4 selects MAP_JIT automatically only on Apple Arm.
+            # Signed Intel hosts also need it for the translation buffer
+            # when the hardened runtime permits JIT execution.
+            string(APPEND compile_flags " -DUSE_MAP_JIT")
         else()
             set(cpu arm64)
         endif()
@@ -103,6 +108,8 @@ else()
         file(CHMOD "${work}/cc" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
         list(APPEND platform "-DCMAKE_C_COMPILER=${work}/cc" "-DCMAKE_OSX_ARCHITECTURES=${cpu}")
     endif()
+
+    list(APPEND platform "-DCMAKE_C_FLAGS=${compile_flags}")
 endif()
 
 execute_process(

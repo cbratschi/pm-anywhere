@@ -79,6 +79,35 @@ the page and open `playground/index.html`. Run Afterglow,
 edit the source, compile and open VP2. The original VP ZIP stays
 unchanged. Include the VP and PMApp notices in `pascal/`.
 
+### Signed Mac packages
+
+Verify each original archive and its Unicorn build record before signing a
+separate copy. Sign all five libraries in `lib/pm-anywhere/` and the three
+programs with the same Developer ID Application identity, a secure timestamp
+and the hardened runtime. Only `pm` and `vpc` run the CPU emulator and need
+the [JIT entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-jit).
+Keep library validation enabled.
+
+After signing, update `library_sha256` in `unicorn-build.json` to match
+the distributed library. Retain the original build record separately.
+Repack each Mac archive with the original file modes, regenerate
+`SHA256SUMS` and test a fresh extraction on both architectures.
+
+Verify every signature with `codesign --verify --strict`. Run the following
+checks inside each extracted package with no library overrides. The font
+query checks startup. File Browser and the Pascal compiler also exercise
+the translator's first allocation under the hardened runtime.
+
+```sh
+./pm -font-info
+sh examples/run.sh files -headless -audit
+sh examples/run.sh controls -headless -audit
+```
+
+Both applications should reach `idle` with zero unmapped calls. Record
+[notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+separately from signature verification.
+
 ### Repository demo
 
 After a clean web build run `python -B scripts/demo.py`. This generates

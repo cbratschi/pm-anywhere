@@ -25,6 +25,8 @@ cmake "-DPM_TARGET=$target" -P scripts/build-unicorn.cmake
 
 Linux and macOS accept `linux-amd64`, `linux-arm64`, `darwin-amd64` and `darwin-arm64` on the corresponding operating system. Set `CC` to the target compiler when cross-compiling on Linux. On macOS the script passes the selected architecture to Clang and to the architecture probes used by Unicorn and QEMU.
 
+Unicorn 2.1.4 selects `MAP_JIT` automatically on Apple silicon. The recipe defines `USE_MAP_JIT` for `darwin-amd64` so the Intel translator also requests JIT memory. Without this flag, a signed host with the hardened runtime can start and report its font but fails when it allocates the first translation buffer. See the [signed Mac package checks](../../docs/release.md#signed-mac-packages).
+
 Use `-DPM_SOURCE_ZIP=/absolute/path/to/unicorn-2.1.4.zip` to supply a local archive. Set `-DPM_OUTPUT=/absolute/output/directory` to choose another destination. The defaults are `release/` on Windows and `release/hosts/<target>/` on Unix. Run from the project root.
 
 Each build writes a library and `unicorn-build.json`. The [packager](../../scripts/native_cpu.py) verifies the target, executable header, source pin, patch, recipe and library hashes. The record detects stale build inputs. It is not a digital signature.
