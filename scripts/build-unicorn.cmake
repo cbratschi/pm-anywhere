@@ -17,7 +17,9 @@ file(SHA256 "${CMAKE_CURRENT_LIST_FILE}" recipe_hash)
 if(PM_TARGET STREQUAL "windows-amd64" AND CMAKE_HOST_WIN32)
     set(library unicorn.dll)
     set(config Release/)
-    set(platform -A x64)
+    # Keep the Win64 setjmp and longjmp implementations in the x64 DLL.
+    # The ARM64X system runtime can fail to unwind translated guest code.
+    set(platform -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded)
     set(default_output "${root}/release")
     file(TO_CMAKE_PATH "$ENV{TEMP}" temp)
 elseif(PM_TARGET MATCHES "^(darwin|linux)-(amd64|arm64)$" AND CMAKE_HOST_UNIX)

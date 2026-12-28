@@ -47,6 +47,13 @@ selected Go dependencies from `go mod vendor`. Rebuild after source changes.
    Record the host architecture, OS version, runtime libraries and results.
    A successful cross-build alone does not establish interactive support.
 
+The Windows x64 build links the [MSVC runtime statically](https://learn.microsoft.com/en-us/cpp/build/reference/md-mt-ld-use-run-time-library)
+inside `unicorn.dll`. This keeps the emulator's nonlocal jumps in x64 code
+under Windows on Arm. When Microsoft ships a relevant runtime security fix,
+update the build tools and rebuild the DLL. The project maintainer should
+retest the packaged compiler, guest startup and window transitions on x64
+and under x64 emulation on Windows on Arm.
+
 Each native archive uses the [package quick start](desktop-package.md) as
 its root README. Check the launchers against the extracted directory.
 The package includes both architecture diagrams and the two tracked sample
