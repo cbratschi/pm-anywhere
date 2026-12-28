@@ -79,6 +79,12 @@ The [folder test](../runtime/browser_folder_test.go) checks pixel positions
 across the wrapped edges and compares the resting image after pointer exit.
 The native and offline browser tests check that the displayed pixels change.
 
+### File Browser status, file information and fonts
+
+- Open File Info for `C:\FBCHOOK.DLL` from its context menu. Check the write time against the entry in the original ZIP. Compare the logical and allocated sizes, then return to the file pane and repeat. Generated `C:\AUTOEXEC.BAT` should have a session date. Verify both empty diskette drives report unavailable media.
+- Compare `about:pm`, `about:system` and `about:viewers` at 100% and 150%. Check lowercase `a` in words and pairs such as `aa`, `at`, `av`, `Ta` and `Wa`, including bold text. Check that adjacent file attributes remain distinct and that the status bar keeps `KB` together. Use `-font-info` to record the active family.
+- Run `go test ./internal/pmfont -run 'TestWarpVector|TestPersonalCache' -count=1` with `PMANYWHERE_TEST_FONT` pointing to a private, validated cache to include all four IBM strikes. The private test skips when the variable is unset. Keep the cache and comparison images outside public artifacts.
+
 ### Pending comparison in an OS/2 VM — File Browser year fields
 
 Use the original File Browser 1.01 and its `FBCHOOK.DLL` on virtual drive
@@ -114,6 +120,9 @@ The original executable owns its menus, resources, file readers and filters.
 | --- | --- |
 | File → New → PMView Window | Follow the New cascade. Close the trial's About and Tip dialogs, open JULIA.BMP in the new instance, then close it. The first instance keeps its image and geometry. |
 | File → Open | Both BMPs have different colored thumbnails. Filtering changes the displayed records. Expand Drive C and an imported subfolder. Select the nested image and open it. |
+| File Open context menus | Right-click the thumbnails. Open Info with the file selector still visible. Change Thumbnail Size, start Rename and press Escape. Check the temporary editor disappears. Drag the divider and resize the dialog. Compare the tracking pattern on an OS/2 system. |
+| Multiple images | Ctrl-click and Shift-click thumbnails. Double-click one image and check it opens. Repeat with Open in New Window for two images. Confirm each window shows the intended file. |
+| Slideshow | Create a thumbnail and refresh. Open the slideshow. Check File, View and Help in the original frame and four buttons, a position slider and the thumbnail in the separate controller. Play, pause, close the controller and click the main window. |
 | File → Save as | Open Options and cancel. Type a new BMP name, save it and reopen the copy. Compare the pixels with the source. |
 | File → Copy to, Save and Move to | Try to edit the source directory. It must stay read-only while the target accepts a path. Copy SPIRAL.BMP to another folder, apply Negative and save over the original. Move that file and check the backup, the destination and the next image. |
 | File → Convert | Open each enabled format's options and return to the original selection. Cancel Browse for Folder. Write a PNG on the virtual drive and decode the result. Compare all 268,800 pixels with the 640 × 420 source. |

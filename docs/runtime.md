@@ -130,6 +130,8 @@ Each fatal runtime diagnostic preserves the guest name, raw failure and last OS/
 
 ## File Browser and mounted folders
 
+A: and B: are empty removable devices. Their drive types identify a 3½-inch and a 5¼-inch diskette drive respectively. Opening a disk without media returns `ERROR_NOT_READY`. C: supplies the virtual HPFS volume. D: through Z: are available for snapshots.
+
 Create the machine with `C:\` as its argument. To stage a host-selected folder, call `entries, err := program.Snapshot(folder)`, check the error and then call `m.Drive.Mount("D", entries)`. Use `m.EnterAddress("D:\\")` after startup. Only the native host opens the selected root. The web adapter sends relative paths and file bytes from the directory picker. `Mount` checks every entry before changing the drive mask. Mounted drives reject file creation, replacement and write access. A host cannot mount on C or replace another mount.
 
 `DosCreateThread` queues a worker. The scheduler can run it when a thread waits for a message, an event or another thread to exit. The runtime saves the main thread, maps a bounded stack and switches FS to the worker's thread information block. It restores the main thread on worker exit. The worker shares the guest heap, files, window handles and execution budget. A blocking WinGetMsg saves the worker's CPU context. A post to the corresponding presentation queue makes it runnable again. A one-millisecond `DosSleep` can yield to a peer up to eight times per turn. This lets image loaders finish short handshakes before the first menu command. Longer waits save the thread and its deadline. `Machine.WakeDelay()` tells Tk and the browser when to resume. Each host keeps one outstanding wake. When a timer and a resize coincide, the worker can invalidate the same queued paint. A sampled trace can make several device and drawing calls per column. A session with a pending sleep scales its call allowance with the client width, up to 262,144 calls within the same three-second deadline. Event timers are polled during execution. Deadlines and finite call budgets still apply.
@@ -142,9 +144,19 @@ For an active session call `m.Mount(letter, entries)`. File Browser builds its t
 
 ### Virtual file metadata
 
+[File status](../runtime/file_status.go) records creation, last access and last write times separately. The guest sees local `FDATE` and `FTIME` fields in two-second steps. Files extracted from supported ZIP archives retain their modification time. Generated files such as `AUTOEXEC.BAT` start at the session clock. A successful transfer updates access time. Writes also update the last write time and archive bit.
+
+Directory searches and file status queries report the data length and allocated size separately. Allocation rounds up to a 512-byte HPFS sector. Empty files use no data sectors. File status changes validate the dates and attributes before applying them. A zero timestamp leaves the corresponding field unchanged.
+
 The [virtual drive](../runtime/drive.go) keeps packed OS/2 extended attribute lists alongside guest files. File status queries report the list size. [DosEnumAttribute](../runtime/extended_attributes.go) returns names and value lengths by handle or guest path, with a one-based starting index and a caller-supplied byte limit. A move carries the list to the new name. Deleting a file removes the list.
 
-Session shutdown discards this metadata. An exported copy contains file contents only. Persistence is deferred. A future virtual drive could keep metadata in its own database or in sidecar files under its control. Host mounts remain read-only snapshots.
+An independent PM session receives its own copy of document metadata and extended attributes. An exported copy contains file contents only. Metadata expires when the session closes. Mounted folders remain read-only snapshots.
+
+### File Browser system information
+
+`about:system` reads [virtual system values](../runtime/dos_system.go). The memory totals describe 64 MiB of virtual RAM with a 48 MiB allocation arena. Free memory and the largest allocation depend on the remaining gaps. `QSV_VIRTUALADDRESSLIMIT` uses MiB, so a value of 512 represents 512 MiB even if the guest labels it as bytes. `QSV_MS_COUNT` counts milliseconds since virtual boot. The two wall-clock fields hold seconds since the Unix epoch.
+
+`about:pm` reads [PM system values](../runtime/metrics.go). Timer availability, cursor and pointer visibility and insert mode reflect session state. Input assignments describe the supported virtual mouse and keyboard. Unsupported settings can read as zero. These pages report the virtual environment independently of the host hardware.
 
 ## Text measurement and popup windows
 
@@ -159,6 +171,8 @@ strikes, proportional fonts and requests for outline or transformable fonts.
 A subsequent `GpiSetCharBox` can still change the character dimensions.
 
 The [optional importer](../cmd/warpfont/main.go) reads type 1000 resources 300 through 303 from a resource-only LX display DLL. It validates the OS/2 FOCA metrics, converts the first 256 column-major glyphs to row masks and stores both weights and sizes in a private cache. The reader validates the entire family before enabling it. A square 12-pixel em selects the 96 dpi strike and a 15-pixel em selects the 120 dpi strike. Bold requests use `FATTR_SEL_BOLD` or the face name. `GpiQueryFontMetrics` widens the physical font fields into the guest structure while reporting the supported CP850 range.
+
+With that cache, the [outline builder](../internal/pmfont/warp_vector.go) derives stroke placement, weight, round joins and counters from the selected strike. The reconstructed outlines exist only in memory. [Pair positioning](../internal/pmfont/warp_spacing.go) adjusts ink within the first cell of a pair while preserving both advances. The shared painter retains fractional device positions and the process-local font exposes the same offsets through an OpenType `GPOS` table. Explicitly selected fonts keep their own metrics.
 
 Without a private cache, [Workplace Sans](../internal/pmfont/workplace.go) supplies measurements from its embedded EBLC/EBDT bitmaps at the same sizes. At every host scale, the painter uses its scalable outlines and fits them to the selected advances and baseline. Go Regular and Go Mono handle remaining proportional and fixed-pitch requests. The renderer caches masks by metric table, character and fractional position. The Warp 4 frame uses a bold strip from the same painter. Editable text and toolkit controls can still differ from OS/2.
 
@@ -303,6 +317,8 @@ The [selection overlay](../runtime/picture_overlay.go) applies the guest's inver
 
 The file selector uses [container records](../runtime/container_tree.go) in guest memory. The control sends expansion, selection and owner-draw notifications to PMView. Its handler selects the drive and folder bitmaps and combines their masks. The [blitter](../runtime/bitmap_blit.go) accounts for inclusive world coordinates, exclusive device rectangles, per-band clipping and the original pattern origin. Editable dropdowns expose PM's entry field and keep pending edits through focus changes. A waiting thumbnail worker resumes on its own stack. The palette editor draws its slider shafts through the same PM callback path and receives intermediate tracking notifications before a final change.
 
+Context menus track the clicked child. File information can open above the selector and return to it. The rename field follows the lifetime of its guest editor. Opening a slideshow replaces the image in the main frame. PMView supplies its own File, View and Help menus, a separate controller, the button bitmaps and the thumbnail preview. Stored thumbnails travel with the document's extended attributes. The guest timer advances playback. Closing the controller releases its controls without requiring a file pane.
+
 The [graphics state](../runtime/graphics_space.go) separates draw controls and path brackets from the stack saved by GpiSavePS. Each snapshot includes the model transform, page viewport, primitive attributes, local IDs, clip and selected palette. Bitmap readback supports bottom-up 1-, 4-, 8-, 16-, 24- and 32-bit rows. The [shared font painter](../internal/pmfont/font.go) applies character shear at the requested DPI while preserving the baseline advance.
 
 The OS/2 C runtime uses absolute TIB and global information selectors, CP850 conversion and the Unicode character predicates. The sandbox provides a partial system environment. It supports up to 16 worker stacks, a 48 MiB heap with a 32 MiB limit per allocation, and bounded execution for manually assembled frames. A worker waiting indefinitely for an event keeps its own stack and registers. Posting the semaphore makes it runnable at the next idle point. Synchronous window messages use the receiving main thread's stack and information block. Full thread preemption and persistent OS/2 system profiles remain outside this implementation.
@@ -426,11 +442,13 @@ The host presents intermediate updates during long computations. On the web desk
 
 ## Independent PM sessions
 
-[SessionCommand](../runtime/session.go) reserves one session ID while the host delivers a user command. A 60-byte `STARTDATA` request for the current executable can consume it once. The caller must request an independent foreground session with the default or PM session type, no arguments, no environment override and no other options. A headless command, a timer or a guest startup has no reservation. The VP IDE has its own limited path for a compiled program.
+[SessionStarts](../runtime/session.go) reserves a bounded set of session IDs during delivery of a user command. Each accepted 60-byte `STARTDATA` request consumes one ID. The caller must request an independent foreground session for the original executable with the default or PM session type. It may pass one existing ordinary file on virtual C: with an absolute path. Environment overrides and additional arguments are rejected. Unused reservations expire when the command returns. A timer, guest startup or headless command has no reservation. The VP IDE has its own limited path for a compiled program.
 
 The [native host](../internal/desktop/sessions.go) uses one UI thread. Each standard document window has a separate Tcl interpreter and event queue. The host visits the queues in turn and blocks in Tcl when all are empty. A modal window can suspend one frame while other sessions continue to process input. The [browser desktop](../web/desktop.js) gives the new task a fresh Wasm instance. Each desktop limits the number of independent programs to eight.
 
-Both hosts use the originally selected LX and its original application DLLs. The new process receives copies of ordinary files on virtual C:. It does not inherit guest handles, mounts, extended attributes or additional EXE, DLL and RUN files. The snapshot has no live link to its source. Guest edits cannot replace the code that starts the next session. No host process is started. File Browser's New Window command creates another standard frame within the existing process. The [native host](../internal/desktop/documents.go) keeps the two widget trees alive and activates the correct PM frame before delivering an event. Closing a frame releases its widgets while the other documents keep their shared virtual drive. Host changes to the theme, language and macOS scale repaint sibling frames without changing which document receives input.
+Both hosts use the originally selected LX and its original application DLLs. The new process receives copies of ordinary files on virtual C: with their timestamps, attribute flags and extended attributes. Guest handles, mounts and additional EXE, DLL and RUN files stay in the parent. The snapshot has no live link to its source. Guest edits cannot replace the code that starts the next session. No host process is started.
+
+File Browser's New Window command creates another standard frame within the existing process. The [native host](../internal/desktop/documents.go) keeps the two widget trees alive and activates the correct PM frame before delivering an event. Closing a frame releases its widgets while the other documents keep their shared virtual drive. Host changes to the theme, language and macOS scale repaint sibling frames without changing which document receives input.
 
 ## Benchmark devices and processes
 
