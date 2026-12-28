@@ -179,3 +179,55 @@ func TestDirectoryFileStatus(t *testing.T) {
         t.Fatal("MUST_HAVE_HIDDEN did not restrict the result")
     }
 }
+
+// TestSessionFileStatus verifies independent copies across process launches,
+// including binary extended attributes and malformed transfer rejection.
+func TestSessionFileStatus(t *testing.T) {
+    const (
+        name     = "C:\\ALBUM\\FRAME.BMP"
+        copyName = "C:\\ALBUM\\COPY.BMP"
+        moved    = "C:\\MOVED.BMP"
+    )
+
+    parent, child := NewDrive(), NewDrive()
+    data := []byte("picture")
+
+    if _, err := parent.Put(name, data); err != nil {
+        t.Fatal(err)
+    }
+
+    parent.SetModified(name, time.Date(2001, time.February, 10, 17, 47, 48, 0, time.UTC))
+
+    icon := packAttributes([]fileAttribute{{
+        name:  ".ICON",
+        value: []byte{1, 0, 2},
+    }})
+    parent.ea = map[string][]byte{name: bytes.Clone(icon)}
+    status := parent.sessionStatus(name)
+
+    if err := child.PutSessionFile(name, data, status); err != nil {
+        t.Fatal(err)
+    }
+
+    status[len(status) - 1]++
+    parent.ea[name][len(icon) - 1]++
+
+    if child.metadata[name] != parent.metadata[name] || !bytes.Equal(child.ea[name], icon) ||
+        child.copyVirtualFile(name, copyName, copyFailEAs) != rcOK ||
+        child.changeFile(copyName, moved, true) != rcOK || child.metadata[moved] != parent.metadata[name] ||
+        !bytes.Equal(child.ea[moved], icon) {
+        t.Fatal("lost or shared a document timestamp or EA")
+    }
+
+    for _, invalid := range [][]byte{status[:sessionEA - 1], status[:len(status) - 1]} {
+        if err := child.PutSessionFile(name, nil, invalid); err == nil ||
+            !bytes.Equal(child.files[name], data) || !bytes.Equal(child.ea[name], icon) {
+            t.Fatal("a malformed transfer replaced the original file")
+        }
+    }
+
+    if child.changeFile(moved, "", false) != rcOK || child.ea[moved] != nil ||
+        child.metadata[moved] != (fileMetadata{}) {
+        t.Fatal("metadata outlived its file")
+    }
+}

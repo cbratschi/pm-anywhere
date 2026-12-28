@@ -4,6 +4,7 @@ import (
     "bytes"
     "strings"
     "testing"
+    "time"
 )
 
 // TestIndependentSession validates the foreground STARTDATA contract and
@@ -100,6 +101,13 @@ func TestPMViewNewSession(t *testing.T) {
         }
     }
 
+    const note = "ALBUM\\NOTE.TXT"
+
+    key := m.Drive.resolve(note)
+    modified := time.Date(2001, time.February, 10, 17, 47, 48, 0, time.UTC)
+
+    m.Drive.SetModified(note, modified)
+
     denied, err := m.SessionCommand(1002, 0)
 
     if err != nil || denied != nil {
@@ -150,11 +158,9 @@ func TestPMViewNewSession(t *testing.T) {
         }
     }
 
-    const note = "ALBUM\\NOTE.TXT"
-
     content, err := child.Drive.CopyFile(note)
 
-    if err != nil || string(content) != "parent" {
+    if err != nil || string(content) != "parent" || child.Drive.metadata[key].written != fileStamp(modified) {
         t.Fatal("missing snapshot", err)
     }
 
@@ -168,7 +174,8 @@ func TestPMViewNewSession(t *testing.T) {
 
     content, err = m.Drive.CopyFile(note)
 
-    if err != nil || string(content) != "parent" || !child.Stopped() ||
+    if err != nil || string(content) != "parent" || m.Drive.metadata[key].written != fileStamp(modified) ||
+        !child.Stopped() ||
         m.Stopped() || m.Title() != title {
         t.Fatal("the two sessions interfered", child.Title(), m.Title(), err)
     }

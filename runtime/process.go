@@ -5,8 +5,10 @@ import "strings"
 // processState keeps path changes, memory attributes and scheduling decisions
 // local to the guest. No host search path, signal or thread is modified.
 type processState struct {
-    source    *ChildProgram // Original executable and DLLs for a new independent PM session.
-    sessionID int           // Host reservation valid only while delivering a user command.
+    source       *ChildProgram // Original executable and DLLs for a new independent PM session.
+    sessionID    int           // Host reservation valid only while delivering a user command.
+    sessionSlots int           // Remaining independent starts during the current command.
+    documents    []string      // Validated virtual paths in DosStartSession order.
 
     extPath        [3]string // BEGINLIBPATH, ENDLIBPATH and LIBPATHSTRICT.
     pages          map[int]memoryPages
