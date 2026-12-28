@@ -12,11 +12,11 @@
 
 **Seamless mode** — [Open File Browser in its own window](#seamless-mode) alongside your everyday apps. You can keep the Warp 4 title bar or use the one from your operating system.
 
-**[PM Anywhere 1.0 on GitHub Releases](https://github.com/cbratschi/pm-anywhere/releases/tag/v1.0)** · [Release notes](docs/releases/1.0.md) · [See what works](docs/compatibility.md)
+**[What’s new in PM Anywhere 1.2](docs/releases/1.2.md)** · [Latest published release](https://github.com/cbratschi/pm-anywhere/releases/latest) · [Compatibility](docs/compatibility.md)
 
-**1.2 preview.** Try the [browser desktop](https://cbratschi.github.io/pm-anywhere/) or the [offline copy in this checkout](demo/index.html) for DOOM, audio and [multiple CPUs](docs/performance.md#run-the-same-os2-program-on-multiple-cpus). The [1.1 release](https://github.com/cbratschi/pm-anywhere/releases/tag/v1.1) predates these features. See the [1.1 notes](docs/releases/1.1.md) for details.
+**[Play DOOM for OS/2 Warp](https://cbratschi.github.io/pm-anywhere/?launch=doom)** in the browser with music and effects. In a 1.2 native package, run `sh examples/run.sh doom` or open `examples\Doom.cmd`. Start Mixomat alongside it to adjust the balance. Version 1.2 also [selects multiple guest CPUs automatically](docs/performance.md#run-the-same-os2-program-on-multiple-cpus).
 
-**Download** — [Windows x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-windows-amd64.zip) · [macOS 26+ (Apple silicon)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-arm64.tar.gz) · [macOS 26+ (Intel)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-amd64.tar.gz) · [Linux x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-amd64.tar.gz) · [Linux ARM64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-arm64.tar.gz) · [Offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-offline.zip)
+**Latest published downloads** — [Windows x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-windows-amd64.zip) · [macOS 26+ (Apple silicon)](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-darwin-arm64.tar.gz) · [macOS 26+ (Intel)](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-darwin-amd64.tar.gz) · [Linux x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-amd64.tar.gz) · [Linux ARM64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-arm64.tar.gz) · [Offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-offline.zip)
 
 ## Back to the ’90s
 
@@ -41,7 +41,7 @@ I’ve set up four of my own programs so you can try them right away. Choose a p
 
 **Why start with these programs?** PM Anywhere implements a subset of the OS/2 APIs. Another program may need calls I haven’t implemented yet, even if its main window opens. The [compatibility table](docs/compatibility.md) lists the versions and features I’ve tested.
 
-**Offline** — [Download the offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-offline.zip), extract it and double-click `index.html`. All four programs, the sample files and **VP IDE** work without a server or an internet connection. In the [1.0 source ZIP](https://github.com/cbratschi/pm-anywhere/archive/refs/tags/v1.0.zip), open [`demo/index.html`](demo/index.html) instead.
+**Offline** — [Download the offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-offline.zip), extract it and double-click `index.html`. All four programs, the sample files and **VP IDE** work without a server or an internet connection. In a source checkout, open [`demo/index.html`](demo/index.html) instead.
 
 **[Launch VP IDE](https://cbratschi.github.io/pm-anywhere/#vp-ide)** opens the original Virtual Pascal editor on the desktop. Press **F9** to build the example and **Ctrl+F9** to run it. The first build prepares the PMApp units on your computer and can take a minute or longer.
 
@@ -68,7 +68,7 @@ In File Browser, expand `C:\` and open `NOTES.TXT`. Switch to Bitmap Viewer and 
 
 **Browse a folder from your computer.** Each launch starts with a private virtual `C:`. Try `.\examples\FileBrowser.cmd -mount "D=examples"` on Windows or `sh examples/run.sh files -mount "D=examples"` on macOS and Linux. File Browser opens a read-only copy of the package’s examples folder as `D:`. Changes on your computer appear the next time you launch it.
 
-**Multiple windows.** PMView’s **New PMView Window** starts another independent session. File Browser’s **New window…** opens a second window in the same session. In a 1.1 native package or on the [browser desktop](https://cbratschi.github.io/pm-anywhere/), you can move the two windows side by side. They share the virtual drive. In the 1.0 native packages, use the system menu to switch views.
+**Multiple windows.** PMView’s **New PMView Window** starts another independent session. File Browser’s **New window…** opens a second window in the same session. In native packages since 1.1 or on the [browser desktop](https://cbratschi.github.io/pm-anywhere/), you can move the two windows side by side. They share the virtual drive.
 
 ### Already have a program?
 
@@ -154,19 +154,19 @@ To try the original text-mode IDE, choose **VP IDE**. Press **F2** to save, **F9
 
 ## Choose a package
 
-**PM Anywhere 1.0** is the first release. Download your package below or browse [GitHub Releases](https://github.com/cbratschi/pm-anywhere/releases). Verify the archive against [SHA256SUMS](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/SHA256SUMS) before extracting it.
+The links below follow the [latest published release](https://github.com/cbratschi/pm-anywhere/releases/latest). Check the version on that page before trying a new feature. The DOOM launcher requires 1.2 or later. Verify the archive against [SHA256SUMS](https://github.com/cbratschi/pm-anywhere/releases/latest/download/SHA256SUMS) before extracting it.
 
 **Use a 64-bit host for native packages.** Extract the whole archive and start with its [package README](docs/desktop-package.md). Unicorn and Tcl/Tk are bundled. Keep `tk` and `unicorn.dll` beside the Windows executables, or `lib/pm-anywhere/` beside the Unix tools.
 
 | Platform | Download | Start with your own program | Tested on |
 | --- | --- | --- | --- |
-| Browser, offline | [pm-anywhere-offline.zip](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-offline.zip) | Open `index.html` and drop an EXE or ZIP | Edge, Firefox and WebKit on Windows |
-| Windows x64 | [pm-anywhere-windows-amd64.zip](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-windows-amd64.zip) | Drag an EXE onto `PMAnywhere.exe` | Windows x64 |
-| Linux x64 or ARM64 | [x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-amd64.tar.gz) · [ARM64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-arm64.tar.gz) | Run `./pm ./APP.EXE` | Debian x64 with Xvfb and ARM64 under QEMU |
-| macOS 26 or later | [Intel](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-amd64.tar.gz) · [Apple silicon](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-arm64.tar.gz) | Run `./pm ./APP.EXE` | [Apple silicon tested from current source](docs/verification.md#distribution). Intel testing pending. |
-| Browser, hosted | [pm-anywhere-web.zip](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-web.zip) | Serve the extracted folder over HTTP or HTTPS | Edge and Node.js |
+| Browser, offline | [pm-anywhere-offline.zip](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-offline.zip) | Open `index.html` and drop an EXE or ZIP | Edge, Firefox and WebKit on Windows |
+| Windows x64 | [pm-anywhere-windows-amd64.zip](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-windows-amd64.zip) | Drag an EXE onto `PMAnywhere.exe` | Windows x64 |
+| Linux x64 or ARM64 | [x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-amd64.tar.gz) · [ARM64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-arm64.tar.gz) | Run `./pm ./APP.EXE` | Debian x64 with Xvfb and ARM64 under QEMU |
+| macOS 26 or later | [Intel](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-darwin-amd64.tar.gz) · [Apple silicon](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-darwin-arm64.tar.gz) | Run `./pm ./APP.EXE` | [Apple silicon and Intel via Rosetta](docs/verification.md#distribution) |
+| Browser, hosted | [pm-anywhere-web.zip](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-web.zip) | Serve the extracted folder over HTTP or HTTPS | Edge and Node.js |
 
-The 1.0 Mac packages target macOS 26.0 or later. They have no Apple Developer ID signature or notarization. On an older Mac, try the [browser desktop](https://cbratschi.github.io/pm-anywhere/).
+The Mac packages target macOS 26.0 or later. Starting with 1.1, the Mac programs and bundled libraries are signed with Developer ID. The archives are unnotarized. On an older Mac, try the [browser desktop](https://cbratschi.github.io/pm-anywhere/).
 
 Linux requires a glibc desktop with X11 or XWayland and font libraries. Browser builds need WebAssembly, BigInt and Canvas 2D. See [package verification](docs/verification.md#distribution) and [offline tests](docs/verification.md#offline-application-checks) for the exact coverage.
 
@@ -182,7 +182,7 @@ Use these commands from the extracted Windows package, with options before the p
 .\pm.exe -inspect .\APP.EXE
 ```
 
-In a current Mac source build, use **PM Anywhere** in the macOS menu bar for display scale, frame style, language and file import. The initial scale is 150%. The themed frame keeps the guest menus and the OS/2 system icon inside the window. The published 1.0 archives predate these changes.
+On macOS, use **PM Anywhere** in the macOS menu bar for display scale, frame style, language and file import. The initial scale is 150%. The themed frame keeps the guest menus and the OS/2 system icon inside the window.
 
 The default frame recreates Warp 4. Choose Warp 3, CandyBarZ, eComStation or host decorations from the [system menu](docs/guide.md#frame-styles). To return from host decorations on Windows, press **Ctrl+Shift+T** or click the title bar icon and select **PM Anywhere – OS/2 Warp 4**. Switch the host controls between English and German. The application keeps its own language and resources.
 
@@ -198,7 +198,7 @@ The packages include [my eleven original ZIPs](apps/README.md), the two sample i
 | Editor+ | `examples\EditorPlus.cmd` | `sh examples/run.sh editor` | Included · `edp101b2.zip` |
 | Mixomat | `examples\Mixomat.cmd` | `sh examples/run.sh mixomat` | Included · `mixom200.zip` |
 | Sound Blaster check | `examples\SoundBlasterCheck.cmd` | `sh examples/run.sh sound` | Included · `mixom200.zip` |
-| DOOM for OS/2 (1.2 preview) | `examples\Doom.cmd` | `sh examples/run.sh doom` | On demand · `dmos219s.zip` |
+| DOOM for OS/2 (1.2 or later) | `examples\Doom.cmd` | `sh examples/run.sh doom` | On demand · `dmos219s.zip` |
 | SysBench | `examples\Sysbench.cmd` | `sh examples/run.sh sysbench` | On demand · `sysb095d.zip` |
 | PMView trial | `examples\PMView.cmd` | `sh examples/run.sh pmview` | On demand · `pmvos2e_323.exe`. Optional image argument. |
 | Afterglow | `examples\Afterglow.cmd` | `sh examples/run.sh afterglow` | None. Runs the same bundled EXE as the Pascal playground. |
@@ -267,7 +267,7 @@ The build script also runs [build-tk.ps1](scripts/build-tk.ps1). It checks the p
 
 ### Native desktop on Linux and macOS
 
-For a source build, install a C compiler, Make, Git, CMake 3.21 or later, `pkg-config` and Tcl/Tk 8.6 or 9. Packages built from this revision include the same [patched Unicorn 2.1.4](third_party/unicorn/README.md) on every native host. The published 1.0 packages use the earlier engine.
+For a source build, install a C compiler, Make, Git, CMake 3.21 or later, `pkg-config` and Tcl/Tk 8.6 or 9. Packages built from this revision include the same [patched Unicorn 2.1.4](third_party/unicorn/README.md) on every native host.
 
 ```sh
 target="$(go env GOOS)-$(go env GOARCH)"

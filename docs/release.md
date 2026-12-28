@@ -1,7 +1,8 @@
 # Release preparation
 
 The first release is [PM Anywhere 1.0](releases/1.0.md). Its Git tag is `v1.0`.
-The [1.1 release notes](releases/1.1.md) describe the current test packages.
+See the [1.1 release notes](releases/1.1.md) for the previous release and the
+[1.2 release notes](releases/1.2.md) for the new packages.
 
 Local builds and GitHub publication are separate steps. Neither building nor
 packaging updates a remote. The public site and all desktop packages include
@@ -132,7 +133,8 @@ Run `node scripts/test-offline.cjs --online` against the published desktop.
 To test a local staging server, append its complete base URL with a trailing
 slash. Each program starts in a fresh browser context. The checks exercise
 the first visible bitmap, file navigation, editing, finding and replacing
-text, reopening Calc, changing mixer settings, benchmark results, image
+text, raising a running Calc and reopening it, opening Editor+ dialogs with
+Calc still running, exporting one or several files, changing mixer settings, benchmark results, image
 operations, VP2 and all four Pascal examples. Compiler checks include a
 second build using the cached units when persistent storage is available.
 

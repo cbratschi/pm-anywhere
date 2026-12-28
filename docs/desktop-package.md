@@ -1,4 +1,4 @@
-# PM Anywhere 1.2 preview
+# PM Anywhere 1.2
 
 I wanted to see the OS/2 programs I remember from the ’90s running on the computers we use today. I started with my own applications because I know how they should behave. This package runs their original, unmodified OS/2 executables.
 
@@ -22,6 +22,8 @@ Leave the local server running while you use the browser desktop. **Bitmap Viewe
 
 In **Start → Editor+**, edit a copy of `NOTES.TXT`. In **Start → Mixomat**, accept port **220H** and try the virtual mixer. **Virtual Pascal** is already included. Choose **Start → VP IDE** and press **F9** to compile the example. All five programs work offline. You can also open them in native windows.
 
+To keep documents from the browser, save them inside the program, then click its upper-left window icon and choose **Export…**. One file downloads directly. Select several files to download a single `PMAnywhere.zip` with their folders. Export before closing the session.
+
 | Application | Windows launcher in `examples\` | Linux or macOS command |
 | --- | --- | --- |
 | Bitmap Viewer | `BitmapViewer.cmd` | `sh examples/run.sh bitmap` |
@@ -35,7 +37,7 @@ The **PM Controls** launcher uses the included compiler to build a temporary exe
 
 ## Check the screen font
 
-With a private WarpSans cache, 1.1 uses the first test version of the scalable WarpSans renderer. Some curves and letter pairs still differ from OS/2. Run `./pm -font-info` on macOS or Linux, or `pm.exe -font-info` on Windows, to check the active font. To compare the bundled fallback, try `sh examples/run.sh files -workplace` or `pm.exe -file-browser -workplace`. The package includes no IBM font data.
+A private WarpSans cache enables the experimental outline renderer introduced in 1.1. Some curves and letter pairs still differ from OS/2. Run `./pm -font-info` on macOS or Linux, or `pm.exe -font-info` on Windows, to check the active font. To compare the bundled fallback, try `sh examples/run.sh files -workplace` or `pm.exe -file-browser -workplace`. The package includes no IBM font data.
 
 ## Try DOOM, PMView Pro or SysBench
 
@@ -49,7 +51,13 @@ Choose the program's desktop icon or its entry under **Start**. PM Anywhere veri
 
 The native launchers check `apps/` and your user cache before downloading and verifying a missing file. To work offline, put the original files in `apps/` before running the launchers. See the [publisher’s license](https://pmview.com/help/pmview/license_agreement.html) for the 31-day PMView trial.
 
-Use **Ctrl** or the left mouse button to fire. Press **1** for fists and **2** for the pistol. Choose **Start → Mixomat** in the same browser desktop to adjust **Voice** for effects and **MIDI** for music.
+In DOOM use the arrow keys to move, **Ctrl** or the left mouse button to fire and **Space** to open a door. Press **1** for fists and **2** for the pistol. Use **Options** for the two original window sizes.
+
+To adjust sound, run `sh examples/run.sh mixomat` in another terminal, open `examples\Mixomat.cmd` or choose **Start → Mixomat** on the same browser desktop. Confirm **220H**. **Voice** adjusts effects, **MIDI** adjusts music and **Master** adjusts both. Your computer’s volume stays unchanged. Click in the browser if audio is suspended. Native Linux sound needs `libpulse-simple.so.0`.
+
+## Use more than one processor
+
+Version 1.2 automatically selects up to 16 guest processors on native hosts and up to four in a browser with Web Workers. A program needs independent worker threads to benefit. To compare the same program on one CPU, run `./pm -cpus 1 ./APP.EXE` or `pm.exe -cpus 1 APP.EXE`. See the [1.2 measurements](https://github.com/cbratschi/pm-anywhere/blob/main/docs/performance.md#native-comparison-of-11-and-12).
 
 ## Open your own program
 

@@ -138,7 +138,9 @@ For native Windows examples, run these commands from the project directory after
 
 **Editor+ 1.00 and 1.01 beta 2** use the original text buffer, menu commands and GPI drawing. In 1.01 beta 2, open **Tools → Calc** or select a notebook page from **Options**. Press F2 to save. The example exports the virtual file to a new `edited.xml`. Choose a fresh destination on each run. The source XML stays untouched. For a new document, choose **File → Save as** and give it a virtual filename.
 
-**In a browser**, open a text file in Editor+, edit and save it, then choose **system menu → Export copy** before closing. The download retains the original code page.
+**In a browser**, save your changes inside the program first. Click the window icon at the top left, choose **Export…** and select documents on the session's virtual `C:\` drive. Use **Ctrl** on Windows or Linux, **Command** on a Mac, or **Shift** for a range.
+
+One file downloads directly. For example, saving `NOTES.TXT` in Editor+ and exporting it preserves its original bytes and code page. Unrecognized file types get a `.bin` suffix. Several selected files arrive in one `PMAnywhere.zip` with their relative folders intact. Export leaves the virtual files and any host originals unchanged. Save what you need before closing the session.
 
 **Mixomat 2.00** controls the virtual Sound Blaster 16. Confirm **220H** with **OK**. Its own check should report port 220, DSP 4.5 and status Ok! Reopen **Settings** to navigate the notebook. The mixer is a fixed dialog with a 602 × 344 client area. Changing the frame style or closing Settings keeps that size. Click the master meter, toggle L/R lock, then change one channel. The bundled `SCOPE.EXE` displays a silent signal. Audio capture is unavailable.
 
@@ -148,18 +150,20 @@ Keep the program playing and open Mixomat in a second window. **Master** changes
 
 ## Try DOOM for OS/2
 
-[Start DOOM for OS/2 Warp](https://cbratschi.github.io/pm-anywhere/?launch=doom) or choose **Start → DOOM for OS/2** on the 1.2 preview desktop. On the shared link, select **Download and start** the first time. The browser checks the 2.4 MB [shareware archive](https://ecsoft2.org/doom-os2) and reuses a verified local copy when storage is available. If the transfer is blocked, select the original `dmos219s.zip` in the file dialog. Leave it intact. The [OS/2 beta](https://doomwiki.org/wiki/OS/2) runs inside the emulator.
+[Start DOOM for OS/2 Warp](https://cbratschi.github.io/pm-anywhere/?launch=doom) or choose **Start → DOOM for OS/2** on the 1.2 desktop. On the shared link, select **Download and start** the first time. The browser checks the 2.4 MB [shareware archive](https://ecsoft2.org/doom-os2) and reuses a verified local copy when storage is available. If the transfer is blocked, select the original `dmos219s.zip` in the file dialog. Leave it intact. The [OS/2 beta](https://doomwiki.org/wiki/OS/2) runs inside the emulator.
 
 Use the arrow keys to move and turn, **Ctrl** or the left mouse button to fire, and **Space** to operate doors and switches. Press **1** for fists and **2** for the pistol. **3** through **5** select other weapons once you pick them up. The original Options dialog offers two window sizes. Click in the game or press a key if the browser pauses audio. Use [Mixomat](#control-playback-with-mixomat) to adjust music and effects separately.
 
-On a native build from the 1.2 source tree, run `sh examples/run.sh doom` or `examples\Doom.cmd`. To keep a verified copy in `apps/` for this checkout, run `./release/pm -download doom` or `./scripts/get-apps.ps1 -Doom` in PowerShell. To run the program and its mixer side by side, use separate terminals.
+From the root of an extracted 1.2 package or a built checkout, run `sh examples/run.sh doom` on macOS or Linux. On Windows, open `examples\Doom.cmd`. To adjust the music and effects independently, start the second command in another terminal.
 
 ```sh
-./release/pm -example doom
-./release/pm -member MIXOMAT.EXE apps/mixom200.zip
+sh examples/run.sh doom
+sh examples/run.sh mixomat
 ```
 
-To use an existing ZIP outside the checkout, run `./release/pm -member DOOM.EXE /path/to/dmos219s.zip` or drop the ZIP on the browser desktop and choose `DOOM.EXE`. The guest sees the original files in `C:\DOOM`. Each launch gets a fresh working directory. Changes made in the guest last for that session. The cached ZIP remains unchanged.
+The native launcher looks in `apps/`, then the user cache, then downloads the verified archive on demand. To keep a copy in `apps/`, run `./pm -download doom` from the package root or `./release/pm -download doom` from a checkout. In PowerShell, use `pm.exe` or the checkout’s `./scripts/get-apps.ps1 -Doom`.
+
+To use an existing ZIP outside the package, run `./pm -member DOOM.EXE /path/to/dmos219s.zip` or drop the ZIP on the browser desktop and choose `DOOM.EXE`. The guest sees the original files in `C:\DOOM`. Each launch gets a fresh working directory. Changes made in the guest last for that session. The cached ZIP remains unchanged.
 
 ### Share a launch link
 

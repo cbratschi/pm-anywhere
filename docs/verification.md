@@ -397,8 +397,10 @@ They predate the System VIO cell correction.
 All drives are private to the [virtual media model](runtime.md#benchmark-devices-and-processes).
 File I/O uses the in-memory drive. Disk and CD scores include virtual seek,
 transfer and controller delays. The current runtime runs `SBCPUSE.RUN`
-before and after each virtual disk and CD CPU-load interval. The counters
-describe one guest CPU. The time spent waiting for the virtual drive counts
+before and after each virtual disk and CD CPU-load interval. Each guest CPU
+has its own counter record. The helper reports the average utilization
+across the processors. A single busy thread accounts for a smaller share
+of total capacity as the guest CPU count increases. Waiting for the virtual drive counts
 as idle. A lower CPU load can raise the disk marks even at similar transfer
 speeds. Use the individual throughput rows to compare the virtual controllers.
 
@@ -420,7 +422,7 @@ available to exercise the pixel checks. With the local archive present,
 `go test ./runtime -run '^TestSysbenchParallelIO$' -count=1` checks that the
 two disk helpers overlap and the parent collects both results. The
 `TestSysbenchCounterHelper` test starts the original RUN file twice, checks
-its interval result and rejects a renamed copy. The Node suite checks
+the per-CPU record sizes and average load, and rejects a renamed copy. The Node suite checks
 WebAssembly Dhrystone, simultaneous disk I/O and CD CPU load. The automated
 tests do not require a particular transfer speed.
 

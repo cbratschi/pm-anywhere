@@ -146,6 +146,38 @@ still tracked the pointer. The final redraw took about 48 ms after release,
 up from 29 ms. Separate, individually acknowledged resizes took 33 ms in
 both versions.
 
+## Native comparison of 1.1 and 1.2
+
+On an Apple M3 Max running macOS 26.6.1, the native 1.1 release selected one CPU. The 1.2 preview at [6c689a7](https://github.com/cbratschi/pm-anywhere/commit/6c689a7aac085427d9c5885288a14c13f2dde0a9) selected 16. Both ran the same OS/2 binaries with Unicorn 2.1.4. The 1.2 build used Go 1.27.5. Elapsed times below include starting a fresh ARM64 launcher and waiting for it to exit. Each configuration had one warm-up launch. The order was reversed on alternate rounds.
+
+### Parallel work
+
+The [Pascal example](../examples/pascal/THREADS.PAS) starts eight workers. To repeat the longer test, make a copy with `StepsPerBlock = 240000;` and leave the worker count and block count unchanged. Compile each variant once and run that same EXE with both launchers using `-headless`. Omit `-cpus` for each default. Compilation is outside the timed interval. The worker results matched at every setting. The checksums were `438575873` for the original and `155180543` for the longer run.
+
+| Guest CPUs | 3,072,000 iterations, median of 20 | 30,720,000 iterations, median of 10 |
+| --- | ---: | ---: |
+| 1.1 default, one | 34.90 ms | 156.50 ms |
+| 1.2, one | 35.26 ms | 156.68 ms |
+| 1.2, two | 37.40 ms | 193.81 ms |
+| 1.2, four | 32.99 ms | 149.96 ms |
+| 1.2, eight | 32.73 ms | 107.03 ms |
+| 1.2 default, 16 | 32.87 ms | 108.16 ms |
+
+The longer job took **30.9% less time** with the 1.2 default, a **1.45× speedup** over 1.1. The original took **5.8% less time**. Eight workers provide at most eight independent calculations. On this host the two-CPU runs were slower than the serial baseline. A guest that synchronizes frequently can spend more time scheduling, copying and checking shared pages than it saves by running instructions in parallel.
+
+### Application startup
+
+These medians cover 20 launches per configuration with `-headless -workplace -audit`. Each launch reached the first idle point with the same title and no unmapped calls. The time includes producing the JSON report and excludes native window creation. Use the default Bitmap Viewer, `-file-browser`, `apps/edp101b2.zip examples/NOTES.TXT` and `-member MIXOMAT.EXE apps/mixom200.zip` for the four rows.
+
+| Program | 1.1 default | 1.2 with `-cpus 1` | 1.2 default |
+| --- | ---: | ---: | ---: |
+| Bitmap Viewer | 16.98 ms | 16.75 ms | 16.99 ms |
+| File Browser | 52.30 ms | 51.16 ms | 51.75 ms |
+| Editor+ | 24.23 ms | 23.94 ms | 23.76 ms |
+| Mixomat | 29.40 ms | 29.85 ms | 29.45 ms |
+
+The default times differ by less than a millisecond in every row. These applications do little parallel work during startup. The measurements do not establish a speedup for interactive editing, thumbnail decoding or opening a native window.
+
 ## Run the same OS/2 program on multiple CPUs
 
 Start with a [native build from source](../README.md#build-from-source). Native sessions select up to 16 processors automatically. Use `-cpus 1` for a serial baseline. Browser desktops use up to four Web Workers when available.
@@ -223,7 +255,7 @@ Run the synthetic [DIVE benchmark](../runtime/dive_test.go) against the native r
 go test -run '^$' -bench '^BenchmarkDiveIndexedBlit$' -benchmem -count=3 -benchtime=500ms ./runtime
 ```
 
-On an M3 Max, three runs with one explicit visible rectangle gave medians of 0.116 ms for 320 × 200 and 0.195 ms for 640 × 400. Each blit made six allocations, totaling about 329 KB and 1,092 KB respectively. Use the same host and build settings for comparisons. Include allocations per frame when checking for regressions.
+On an M3 Max, three runs with one explicit visible rectangle gave medians of 0.119 ms for 320 × 200 and 0.195 ms for 640 × 400. Each blit made six allocations, totaling about 329 KB and 1,092 KB respectively. Use the same host and build settings for comparisons. Include allocations per frame when checking for regressions.
 
 For a separate end-to-end check, run a [local DIVE guest](guide.md#try-doom-for-os2) with effects and music. Count animation frames that contain at least one new image, including just one frame when several images arrive before the next refresh. Record the elapsed time and the 95th percentile of intervals between updates. Keep the tab visible and compare identical scenes at the same size. Check movement and sustained audio separately. Browser CPU throttling helps expose long pauses but cannot predict performance on a specific laptop.
 
@@ -247,5 +279,7 @@ These individual measurements used Chrome 159 on an M3 Max with the OS/2 1.9b be
 | 6× | 4 | 196 | 7.146 s | 27.4 | 67 ms | 117 ms | 28.7 ms |
 | 4× | 36 | 2,130 | 61.502 s | 34.6 | 33 ms | 83 ms | 40.7 ms |
 | 6× | 36 | 1,783 | 63.240 s | 28.2 | 50 ms | 117 ms | 30.0 ms |
+
+A repeat with the 1.2 offline desktop after the Export and focus changes showed 2,125 new frames from 2,130 submissions in 61.372 s at 4× slowdown. Chrome 159.0.8154.113 displayed 34.6 frames/s with a 33 ms 95th percentile interval and an 83 ms maximum. Music and digital effects were both present. The minimum music lead was 40.7 ms with no late packets.
 
 A separate comparison used a stationary scene at 4× slowdown, generated guest PCM and bypassed Web Audio in both runs. Before the changes to x86 execution, scaling, menus and scheduling, the browser showed 145 frames in 6.702 s (21.6 frames/s). Afterward it showed 234 in the same interval (34.9 frames/s), a 61% increase. The 95th percentile interval fell from 67 to 33 ms. The animation-frame counts measure presentation opportunities. They cannot establish physical display latency or speaker quality.
