@@ -976,9 +976,15 @@ function onSessionMessage(event) {
 
             break;
 
-        case 'newSession':
-            launch(task.key, { start: data.start, family: task.family });
+        case 'newSession': {
+            const { documents, ...start } = data.start;
+
+            for (const name of documents) {
+                launch(task.key, { start: { ...start, document: name }, family: task.family });
+            }
+
             break;
+        }
 
         case 'frame':
             launch(task.key, { owner: task, handle: data.handle });

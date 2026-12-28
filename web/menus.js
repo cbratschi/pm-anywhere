@@ -227,7 +227,7 @@ function menuLayer(layer, items, x, y) {
             child.parentButton = b;
             child.defaultID = item.defaultID;
 
-            if (root.anchor.parentElement === el('menus')) {
+            if (root.context || root.anchor.parentElement === el('menus')) {
                 child.submenuID = item.id;
             }
 

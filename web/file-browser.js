@@ -660,6 +660,146 @@ const comboRowHeight = 16; // Logical line height including the selection margin
 const maxComboRows = 10; // Keep long lists within a small client and scroll remaining rows.
 
 /**
+ * Adds the shared PM scrollbar alongside an expanded list. The select retains
+ * focus, highlighting and keyboard navigation until its owner closes it.
+ * @param {HTMLSelectElement} list The open list in the guest client.
+ * @returns {Function|undefined} Cleanup function for a scrollable list.
+ */
+function choiceScroll(list) {
+    const total = list.options.length;
+    const height = list.clientHeight;
+
+    if (!height || list.scrollHeight <= height) {
+        return;
+    }
+
+    const edge = list.clientTop;
+    const rowHeight = list.scrollHeight / total;
+    const visible = Math.max(1, Math.floor(height / rowHeight));
+    const bar = document.createElement('canvas');
+
+    let timer;
+
+    bar.className = 'pmChoiceBar';
+
+    list.parentElement.append(bar);
+
+    /** Repeats a held arrow or shaft only while the same list is open. */
+    function repeat() {
+        timer = undefined;
+
+        update('repeat');
+    }
+
+    /**
+     * Sends logical list-relative coordinates to the PM scrollbar handler.
+     * @param {string} action The list or pointer action.
+     * @param {PointerEvent} [event] An optional captured pointer.
+     */
+    function update(action, event) {
+        if (!list.isConnected || !list.size) {
+            return;
+        }
+
+        const first = Math.round(list.scrollTop / rowHeight);
+        const state = pmAction(
+            'choiceBar',
+            first,
+            visible,
+            total,
+            height,
+            action,
+            Math.floor(event?.offsetX ?? 0),
+            Math.floor(event?.offsetY ?? 0),
+        );
+
+        if (!state?.image) {
+            return;
+        }
+
+        if (action === 'open') {
+            list.style.paddingRight = state.width + 'px';
+
+            Object.assign(bar.style, {
+                top: list.offsetTop + edge + 'px',
+                left: list.offsetLeft + list.offsetWidth - edge - state.width + 'px',
+                width: state.width + 'px',
+                height: height + 'px',
+            });
+        }
+
+        paint(bar, state.image);
+
+        if (state.first !== first) {
+            list.scrollTop = state.first * rowHeight;
+        }
+
+        if (!state.delay) {
+            clearTimeout(timer);
+
+            timer = undefined;
+        } else if (timer === undefined) {
+            timer = setTimeout(repeat, state.delay);
+        }
+    }
+
+    /** Capture only the primary button and leave the list focused. */
+    bar.onpointerdown = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+
+        if (event.button === primaryButton) {
+            bar.setPointerCapture(event.pointerId);
+            update('press', event);
+        }
+    };
+
+    /** Continue a drag even when the thumb leaves the bar. */
+    bar.onpointermove = (event) => {
+        if (bar.hasPointerCapture(event.pointerId)) {
+            update('drag', event);
+        }
+    };
+
+    /** Stop a repeat without accepting or dismissing the current row. */
+    bar.onpointerup = bar.onpointercancel = (event) => {
+        if (bar.hasPointerCapture(event.pointerId)) {
+            update('release', event);
+            bar.releasePointerCapture(event.pointerId);
+        }
+    };
+
+    /** Wheel motion over the bar belongs to this list and never its owner. */
+    bar.onwheel = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+
+        const unit =
+            event.deltaMode === WheelEvent.DOM_DELTA_LINE
+                ? rowHeight
+                : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+                  ? height
+                  : 1;
+
+        list.scrollTop += event.deltaY * unit;
+    };
+    bar.oncontextmenu = (event) => event.preventDefault();
+    list.onscroll = () => update('paint');
+
+    update('open');
+
+    /** Release the temporary surface and any pending repetition. */
+    return function removeBar() {
+        clearTimeout(timer);
+
+        list.onscroll = null;
+        list.style.paddingRight = '';
+
+        bar.remove();
+    };
+}
+
+/**
  * Opens a square, theme-colored list at the PM field's logical position.
  * @param {HTMLSelectElement} node Selection surface above the PM control.
  * @param {object} field Guest geometry, entries and current selection.
@@ -667,6 +807,8 @@ const maxComboRows = 10; // Keep long lists within a small client and scroll rem
 function bindCombo(node, field) {
     const border = 2; // One logical pixel at each edge of the list.
     const minRows = 2; // HTML selects enter list mode only above one visible row.
+
+    let removeBar;
 
     node.setAttribute('aria-expanded', 'false');
 
@@ -696,6 +838,8 @@ function bindCombo(node, field) {
                 (node.selectedIndex + 1) * comboRowHeight - height + border,
             );
         }
+
+        removeBar = choiceScroll(node);
     }
 
     /**
@@ -706,6 +850,10 @@ function bindCombo(node, field) {
         if (!node.size) {
             return;
         }
+
+        removeBar?.();
+
+        removeBar = undefined;
 
         node.removeAttribute('size');
 
@@ -805,6 +953,21 @@ function addFieldEditor(parent, field) {
             return;
         }
 
+        if (
+            field.inPlace &&
+            (event.key === 'Enter' || event.key === 'Escape') &&
+            !event.isComposing
+        ) {
+            event.preventDefault();
+            event.stopPropagation();
+
+            input.onblur = null;
+
+            send('editDone', field.handle, input.value, event.key === 'Enter');
+
+            return;
+        }
+
         if (field.multiline && event.key === 'Enter' && !event.ctrlKey) {
             event.stopPropagation();
 
@@ -843,6 +1006,11 @@ function addFieldEditor(parent, field) {
     };
 
     parent.append(input);
+
+    if (field.inPlace) {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(input.value.length, input.value.length);
+    }
 }
 
 /**
@@ -910,10 +1078,7 @@ function fieldLayer(parent, fields) {
  * Forwards a context menu request to the guest at the pointer location.
  */
 function fileContext(e) {
-    if (
-        (!guest?.browser && (!guest?.canvas || guest.canvas.dialog)) ||
-        e.target.closest('input,select,textarea')
-    ) {
+    if ((!guest?.browser && !guest?.canvas) || e.target.closest('input,select,textarea')) {
         return;
     }
 
@@ -1381,6 +1546,11 @@ function bindFileBrowser() {
      * @returns {boolean} True for an active file pane or a bitmap control.
      */
     function tracksClientMotion() {
+        // A move under an expanded list can repaint its owner and detach the list.
+        if (pane.querySelector('select.pmChoices')) {
+            return false;
+        }
+
         return guest?.browser
             ? !guest.browser.popup && !guest.browser.fields.length
             : guest?.canvas?.imageCursor !== undefined;
@@ -1626,7 +1796,10 @@ function bindFileBrowser() {
 
         clickPoint = undefined;
 
-        send('click', x, y, pointerFlags(e));
+        const doubleClickCount = 2; // MouseEvent.detail counts consecutive clicks.
+        const action = guest?.canvas && e.detail === doubleClickCount ? 'doubleClick' : 'click';
+
+        send(action, x, y, pointerFlags(e));
     };
 
     let dismissing = false;
@@ -1641,7 +1814,7 @@ function bindFileBrowser() {
 
         dismissing = false;
 
-        if (choice && !choice.contains(event.target)) {
+        if (choice && !choice.contains(event.target) && !event.target.closest('.pmChoiceBar')) {
             choice.blur();
         } else if (
             guest?.browser?.popup &&

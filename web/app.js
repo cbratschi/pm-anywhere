@@ -316,6 +316,17 @@ function toolbar(first) {
 
         b.disabled = tool.disabled;
     }
+
+    // Populate the bar first so its :empty rule cannot hide it during measurement.
+    bar.querySelector('.toolBackground')?.remove();
+    bar.classList.toggle('paintedTools', !!guest.toolbarMarks?.length);
+
+    if (guest.toolbarMarks?.length) {
+        const background = marksLayer(bar, guest.toolbarMarks, guest.toolbarHeight);
+
+        background.classList.add('toolBackground');
+        bar.prepend(background);
+    }
 }
 
 /**
@@ -678,8 +689,14 @@ function send(...args) {
     }
 
     if (guest?.busy && !['resume', 'quit', 'load'].includes(args[0])) {
-        //a suspended guest can retain a release without reentering its CPU
-        if (args[0] !== 'drag' || !args[3]) {
+        //retain releases and lost capture without reentering the suspended CPU
+        const release =
+            args[0] === 'click' ||
+            args[0] === 'doubleClick' ||
+            (args[0] === 'press' && (args[1] < 0 || args[2] < 0)) ||
+            (args[0] === 'drag' && args[3]);
+
+        if (!release) {
             return;
         }
     }
@@ -868,12 +885,13 @@ function load(name, data, member = '', ...input) {
 
 /**
  * Presents the first frame for an explicit load or an independent session.
- * A session receives the copied files without opening the first one.
+ * An independent session opens only the document selected by the guest.
  * @param {'load'|'loadSession'} action Runtime load operation.
  * @param {string} name Selected image or archive.
  * @param {Uint8Array} data Authorized executable or archive bytes.
- * @param {string} member Optional archive entry.
- * @param {Array<string|Uint8Array>} input Alternating guest names and contents.
+ * @param {string} member Optional archive entry or independent session document.
+ * @param {Array<string|Uint8Array>} input Guest names and contents, each
+ * followed by OS/2 file status for independent sessions.
  * @returns {unknown} Result of the initial guest command.
  */
 function loadImage(action, name, data, member, input) {
@@ -889,7 +907,7 @@ function loadImage(action, name, data, member, input) {
 
     session++;
 
-    programName = member || name;
+    programName = action === 'loadSession' ? name : member || name;
 
     const pending = send(action, name, data, member, ...input);
 
@@ -1599,9 +1617,16 @@ window.addEventListener('resize', () => {
     }
 });
 
+/**
+ * Reserves the caption's system menu for the upper-left button.
+ * @param {MouseEvent} e Context click on the caption.
+ */
 el('caption').oncontextmenu = (e) => {
     e.preventDefault();
-    systemMenu();
+
+    if (e.target.closest('#system')) {
+        systemMenu();
+    }
 };
 
 window.addEventListener('resize', scheduleSize);
@@ -1816,9 +1841,9 @@ async function startProgram(data) {
     }
 
     if (data.start) {
-        const { name, image, input } = data.start;
+        const { name, image, input, document = '' } = data.start;
 
-        return loadImage('loadSession', name, image, '', input);
+        return loadImage('loadSession', name, image, document, input);
     }
 
     if (data.file) {
