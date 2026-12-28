@@ -83,38 +83,97 @@ const (
     qwFrameOwner = 8 // QW_FRAMEOWNER
 )
 
-// svCxDblClk and related WinQuerySysValue indices select screen or control
-// metrics. The returned sizes are logical guest pixels before host scaling.
+// svSwapButton and related PMWIN indices select desktop preferences,
+// input bindings and screen metrics. Sizes are logical PM pixels.
 const (
-    svCxDblClk        = 2  // SV_CXDBLCLK
-    svCyDblClk        = 3  // SV_CYDBLCLK
-    svCxSizeBorder    = 4  // SV_CXSIZEBORDER
-    svCySizeBorder    = 5  // SV_CYSIZEBORDER
-    svCxScreen        = 20 // SV_CXSCREEN
-    svCyScreen        = 21 // SV_CYSCREEN
-    svCxVScroll       = 22 // SV_CXVSCROLL
-    svCyHScroll       = 23 // SV_CYHSCROLL
-    svCyVScrollArrow  = 24 // SV_CYVSCROLLARROW
-    svCxHScrollArrow  = 25 // SV_CXHSCROLLARROW
-    svCxBorder        = 26 // SV_CXBORDER
-    svCyBorder        = 27 // SV_CYBORDER
-    svCxDlgFrame      = 28 // SV_CXDLGFRAME
-    svCyDlgFrame      = 29 // SV_CYDLGFRAME
-    svCyTitleBar      = 30 // SV_CYTITLEBAR
-    svCyVSlider       = 31 // SV_CYVSLIDER
-    svCxHSlider       = 32 // SV_CXHSLIDER
-    svCxMinMaxButton  = 33 // SV_CXMINMAXBUTTON
-    svCyMinMaxButton  = 34 // SV_CYMINMAXBUTTON
-    svCyMenu          = 35 // SV_CYMENU
-    svCxFullScreen    = 36 // SV_CXFULLSCREEN
-    svCyFullScreen    = 37 // SV_CYFULLSCREEN
-    svCxIcon          = 38 // SV_CXICON
-    svCyIcon          = 39 // SV_CYICON
-    svCxPointer       = 40 // SV_CXPOINTER
-    svCyPointer       = 41 // SV_CYPOINTER
-    svCxByteAlign     = 49 // SV_CXBYTEALIGN
-    svCyByteAlign     = 50 // SV_CYBYTEALIGN
-    svCxIconTextWidth = 68 // SV_CXICONTEXTWIDTH
+    svSwapButton          = 0  // SV_SWAPBUTTON
+    svDblClkTime          = 1  // SV_DBLCLKTIME
+    svCxDblClk            = 2  // SV_CXDBLCLK
+    svCyDblClk            = 3  // SV_CYDBLCLK
+    svCxSizeBorder        = 4  // SV_CXSIZEBORDER
+    svCySizeBorder        = 5  // SV_CYSIZEBORDER
+    svAlarm               = 6  // SV_ALARM
+    svReservedFirst1      = 7  // SV_RESERVEDFIRST1
+    svReservedLast1       = 8  // SV_RESERVEDLAST1
+    svCursorRate          = 9  // SV_CURSORRATE
+    svFirstScrollRate     = 10 // SV_FIRSTSCROLLRATE
+    svScrollRate          = 11 // SV_SCROLLRATE
+    svNumberEdLists       = 12 // SV_NUMBEREDLISTS
+    svWarningFreq         = 13 // SV_WARNINGFREQ
+    svNoteFreq            = 14 // SV_NOTEFREQ
+    svErrorFreq           = 15 // SV_ERRORFREQ
+    svWarningDuration     = 16 // SV_WARNINGDURATION
+    svNoteDuration        = 17 // SV_NOTEDURATION
+    svErrorDuration       = 18 // SV_ERRORDURATION
+    svCxScreen            = 20 // SV_CXSCREEN
+    svCyScreen            = 21 // SV_CYSCREEN
+    svCxVScroll           = 22 // SV_CXVSCROLL
+    svCyHScroll           = 23 // SV_CYHSCROLL
+    svCyVScrollArrow      = 24 // SV_CYVSCROLLARROW
+    svCxHScrollArrow      = 25 // SV_CXHSCROLLARROW
+    svCxBorder            = 26 // SV_CXBORDER
+    svCyBorder            = 27 // SV_CYBORDER
+    svCxDlgFrame          = 28 // SV_CXDLGFRAME
+    svCyDlgFrame          = 29 // SV_CYDLGFRAME
+    svCyTitleBar          = 30 // SV_CYTITLEBAR
+    svCyVSlider           = 31 // SV_CYVSLIDER
+    svCxHSlider           = 32 // SV_CXHSLIDER
+    svCxMinMaxButton      = 33 // SV_CXMINMAXBUTTON
+    svCyMinMaxButton      = 34 // SV_CYMINMAXBUTTON
+    svCyMenu              = 35 // SV_CYMENU
+    svCxFullScreen        = 36 // SV_CXFULLSCREEN
+    svCyFullScreen        = 37 // SV_CYFULLSCREEN
+    svCxIcon              = 38 // SV_CXICON
+    svCyIcon              = 39 // SV_CYICON
+    svCxPointer           = 40 // SV_CXPOINTER
+    svCyPointer           = 41 // SV_CYPOINTER
+    svDebug               = 42 // SV_DEBUG
+    svCMouseButtons       = 43 // SV_CMOUSEBUTTONS and SV_CPOINTERBUTTONS
+    svPointerLevel        = 44 // SV_POINTERLEVEL
+    svCursorLevel         = 45 // SV_CURSORLEVEL
+    svTrackRectLevel      = 46 // SV_TRACKRECTLEVEL
+    svCTimers             = 47 // SV_CTIMERS
+    svMousePresent        = 48 // SV_MOUSEPRESENT
+    svCxByteAlign         = 49 // SV_CXBYTEALIGN
+    svCyByteAlign         = 50 // SV_CYBYTEALIGN
+    svExtraKeyBeep        = 57 // SV_EXTRAKEYBEEP
+    svSetLights           = 58 // SV_SETLIGHTS
+    svInsertMode          = 59 // SV_INSERTMODE
+    svMenuRollDownDelay   = 64 // SV_MENUROLLDOWNDELAY
+    svMenuRollUpDelay     = 65 // SV_MENUROLLUPDELAY
+    svAltMnemonic         = 66 // SV_ALTMNEMONIC
+    svTaskListMouseAccess = 67 // SV_TASKLISTMOUSEACCESS
+    svCxIconTextWidth     = 68 // SV_CXICONTEXTWIDTH
+    svCIconTextLines      = 69 // SV_CICONTEXTLINES
+    svChordTime           = 70 // SV_CHORDTIME
+    svCxChord             = 71 // SV_CXCHORD
+    svCyChord             = 72 // SV_CYCHORD
+    svCxMotion            = 73 // SV_CXMOTIONSTART
+    svCyMotion            = 74 // SV_CYMOTIONSTART
+    svBeginDrag           = 75 // SV_BEGINDRAG
+    svEndDrag             = 76 // SV_ENDDRAG
+    svSingleSelect        = 77 // SV_SINGLESELECT
+    svOpen                = 78 // SV_OPEN
+    svContextMenu         = 79 // SV_CONTEXTMENU
+    svContextHelp         = 80 // SV_CONTEXTHELP
+    svTextEdit            = 81 // SV_TEXTEDIT
+    svBeginSelect         = 82 // SV_BEGINSELECT
+    svEndSelect           = 83 // SV_ENDSELECT
+    svBeginDragKB         = 84 // SV_BEGINDRAGKB
+    svEndDragKB           = 85 // SV_ENDDRAGKB
+    svSelectKB            = 86 // SV_SELECTKB
+    svOpenKB              = 87 // SV_OPENKB
+    svContextMenuKB       = 88 // SV_CONTEXTMENUKB
+    svContextHelpKB       = 89 // SV_CONTEXTHELPKB
+    svTextEditKB          = 90 // SV_TEXTEDITKB
+    svBeginSelectKB       = 91 // SV_BEGINSELECTKB
+    svEndSelectKB         = 92 // SV_ENDSELECTKB
+    svAnimation           = 93 // SV_ANIMATION
+    svAnimationSpeed      = 94 // SV_ANIMATIONSPEED
+    svMonoIcons           = 95 // SV_MONOICONS
+    svKbdAltered          = 96 // SV_KBDALTERED
+    svPrintScreen         = 97 // SV_PRINTSCREEN
+    svCSysValues          = 98 // SV_CSYSVALUES
 )
 
 // wsVisible and related high bits apply to every PM window class.
@@ -170,11 +229,15 @@ const (
 
 // kcChar and kcVirtualKey identify valid halves of WM_CHAR. The modifier bits also accompany mouse input.
 const (
-    kcChar       = 1  // KC_CHAR
-    kcVirtualKey = 2  // KC_VIRTUALKEY
-    kcShift      = 8  // KC_SHIFT
-    kcCtrl       = 16 // KC_CTRL
-    kcAlt        = 32 // KC_ALT
+    kcChar       = 1             // KC_CHAR
+    kcVirtualKey = 2             // KC_VIRTUALKEY
+    kcShift      = 8             // KC_SHIFT
+    kcCtrl       = 16            // KC_CTRL
+    kcAlt        = 32            // KC_ALT
+    singleKey    = 1 << wordBits // WM_CHAR repeat count in the third byte.
+    noCharacter  = 0             // A virtual key without a CP850 character.
+    noVirtualKey = 0             // A character without a virtual key.
+    noModifiers  = 0             // No Shift, Ctrl or Alt input flags.
 )
 
 // afChar and afVirtualKey choose how to match an ACCEL entry against WM_CHAR.
@@ -212,6 +275,7 @@ const (
     vkDelete    = 27 // VK_DELETE
     vkEnter     = 30 // VK_ENTER
     vkF1        = 32 // VK_F1
+    vkF9        = 40 // VK_F9
     vkF10       = 41 // VK_F10
 )
 
@@ -283,10 +347,12 @@ const (
 // pmFalse and pmTrue encode the OS/2 BOOL results returned through EAX.
 // nullHandle denotes a missing PM object, while nullPointer is a guest address.
 const (
-    pmFalse     = 0
-    pmTrue      = 1
-    nullHandle  = 0
-    nullPointer = 0
+    pmFalse         = 0
+    pmTrue          = 1
+    nullHandle      = 0
+    nullPointer     = 0
+    registeredClass = 0 // A guest class has no predefined WC_* index.
+    unusedParam     = 0 // Reserved or unused MPARAM for a PM message.
 )
 
 // guestBool encodes a Go predicate as a 32-bit OS/2 Boolean result.

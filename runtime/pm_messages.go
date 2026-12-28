@@ -1,39 +1,48 @@
 package pm
 
-// wmQueryWindowParams and the other WM messages are shared by window classes.
+// wmSetWindowParams and the other WM messages are shared by window classes.
 // The receiver interprets both MPARAM words according to the message ID.
 const (
-    wmQueryWindowParams = 0x0b  // WM_QUERYWINDOWPARAMS
-    wmSetFocus          = 0x0f  // WM_SETFOCUS
-    wmSysCommand        = 0x21  // WM_SYSCOMMAND
-    wmTimer             = 0x24  // WM_TIMER
-    wmPresParamChanged  = 0x2f  // WM_PRESPARAMCHANGED
-    wmControl           = 0x30  // WM_CONTROL
-    wmVScroll           = 0x31  // WM_VSCROLL
-    wmHScroll           = 0x32  // WM_HSCROLL
-    wmInitMenu          = 0x33  // WM_INITMENU
-    wmMenuEnd           = 0x35  // WM_MENUEND
-    wmDrawItem          = 0x36  // WM_DRAWITEM
-    wmControlPointer    = 0x38  // WM_CONTROLPOINTER
-    wmInitDlg           = 0x3b  // WM_INITDLG
-    wmSaveApplication   = 0x3e  // WM_SAVEAPPLICATION
-    wmFlashWindow       = 0x40  // WM_FLASHWINDOW
-    wmFocusChange       = 0x43  // WM_FOCUSCHANGE
-    wmSetIcon           = 0x47  // WM_SETICON
-    wmQueryIcon         = 0x48  // WM_QUERYICON
-    wmSetAccelTable     = 0x49  // WM_SETACCELTABLE
-    wmQueryAccelTable   = 0x4a  // WM_QUERYACCELTABLE
-    wmWindowPosChanged  = 0x55  // WM_WINDOWPOSCHANGED
-    wmRenderFmt         = 0x60  // WM_RENDERFMT
-    wmDestroyClipboard  = 0x62  // WM_DESTROYCLIPBOARD
-    wmMouseMove         = 0x70  // WM_MOUSEMOVE
-    wmButton1Down       = 0x71  // WM_BUTTON1DOWN
-    wmButton1Up         = 0x72  // WM_BUTTON1UP
-    wmButton2Down       = 0x74  // WM_BUTTON2DOWN
-    wmButton2Up         = 0x75  // WM_BUTTON2UP
-    wmChar              = 0x7a  // WM_CHAR
-    wmButton1Click      = 0x413 // WM_BUTTON1CLICK
-    wmContextMenu       = 0x424 // WM_CONTEXTMENU
+    wmSetWindowParams    = 0x0a  // WM_SETWINDOWPARAMS
+    wmQueryWindowParams  = 0x0b  // WM_QUERYWINDOWPARAMS
+    wmSetFocus           = 0x0f  // WM_SETFOCUS
+    wmSysCommand         = 0x21  // WM_SYSCOMMAND
+    wmTimer              = 0x24  // WM_TIMER
+    wmPresParamChanged   = 0x2f  // WM_PRESPARAMCHANGED
+    wmControl            = 0x30  // WM_CONTROL
+    wmVScroll            = 0x31  // WM_VSCROLL
+    wmHScroll            = 0x32  // WM_HSCROLL
+    wmInitMenu           = 0x33  // WM_INITMENU
+    wmMenuEnd            = 0x35  // WM_MENUEND
+    wmDrawItem           = 0x36  // WM_DRAWITEM
+    wmControlPointer     = 0x38  // WM_CONTROLPOINTER
+    wmInitDlg            = 0x3b  // WM_INITDLG
+    wmSaveApplication    = 0x3e  // WM_SAVEAPPLICATION
+    wmFlashWindow        = 0x40  // WM_FLASHWINDOW
+    wmFocusChange        = 0x43  // WM_FOCUSCHANGE
+    wmTrackFrame         = 0x45  // WM_TRACKFRAME
+    wmSetIcon            = 0x47  // WM_SETICON
+    wmQueryIcon          = 0x48  // WM_QUERYICON
+    wmSetAccelTable      = 0x49  // WM_SETACCELTABLE
+    wmQueryAccelTable    = 0x4a  // WM_QUERYACCELTABLE
+    wmQueryTrackInfo     = 0x4c  // WM_QUERYTRACKINFO
+    wmWindowPosChanged   = 0x55  // WM_WINDOWPOSCHANGED
+    wmRenderFmt          = 0x60  // WM_RENDERFMT
+    wmDestroyClipboard   = 0x62  // WM_DESTROYCLIPBOARD
+    wmMouseMove          = 0x70  // WM_MOUSEMOVE
+    wmButton1Down        = 0x71  // WM_BUTTON1DOWN
+    wmButton1Up          = 0x72  // WM_BUTTON1UP
+    wmButton1DblClk      = 0x73  // WM_BUTTON1DBLCLK
+    wmButton2Down        = 0x74  // WM_BUTTON2DOWN
+    wmButton2Up          = 0x75  // WM_BUTTON2UP
+    wmChar               = 0x7a  // WM_CHAR
+    wmButton1MotionStart = 0x411 // WM_BUTTON1MOTIONSTART
+    wmButton1MotionEnd   = 0x412 // WM_BUTTON1MOTIONEND
+    wmButton1Click       = 0x413 // WM_BUTTON1CLICK
+    wmButton2MotionStart = 0x414 // WM_BUTTON2MOTIONSTART
+    wmButton2MotionEnd   = 0x415 // WM_BUTTON2MOTIONEND
+    wmButton2Click       = 0x416 // WM_BUTTON2CLICK
+    wmContextMenu        = 0x424 // WM_CONTEXTMENU
 )
 
 // bmQueryCheck and bmSetCheck exchange a button’s check state.
@@ -50,6 +59,7 @@ const (
     emClear         = 0x146 // EM_CLEAR
     emQueryReadOnly = 0x14a // EM_QUERYREADONLY
     emSetReadOnly   = 0x14b // EM_SETREADONLY
+    emSetInsertMode = 0x14c // EM_SETINSERTMODE
 )
 
 // lmQueryItemCount and the other list box messages address zero-based items.
@@ -209,7 +219,9 @@ const (
 // slmAddDetent and the other slider messages set the scale, ticks and current position.
 const (
     slmAddDetent       = 0x369 // SLM_ADDDETENT
+    slmQueryScaleText  = 0x36b // SLM_QUERYSCALETEXT
     slmQuerySliderInfo = 0x36c // SLM_QUERYSLIDERINFO
+    slmQueryTickSize   = 0x36e // SLM_QUERYTICKSIZE
     slmSetScaleText    = 0x370 // SLM_SETSCALETEXT
     slmSetSliderInfo   = 0x371 // SLM_SETSLIDERINFO
     slmSetTickSize     = 0x372 // SLM_SETTICKSIZE

@@ -27,8 +27,9 @@ const (
 // framePointer stores a WM_SETICON handle in a frame's private window data.
 // A missing slot inherits the application icon. A cleared icon stays empty.
 const (
-    framePointer = -42
-    clearedIcon  = -1
+    framePointer    = -42
+    clearedIcon     = -1
+    buttonDrawState = -43 // USERBUTTON.fsStateOld for the next BN_PAINT notification.
 )
 
 // scrollCorrection and the slider slots retain state outside the guest window data.

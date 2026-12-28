@@ -16,6 +16,7 @@ const (
     rcInvalidDrive          = 15  // ERROR_INVALID_DRIVE
     rcCurrentDirectory      = 16  // ERROR_CURRENT_DIRECTORY
     rcNoMoreFiles           = 18  // ERROR_NO_MORE_FILES
+    rcNotReady              = 21  // ERROR_NOT_READY
     rcSharingViolation      = 32  // ERROR_SHARING_VIOLATION
     rcLockViolation         = 33  // ERROR_LOCK_VIOLATION
     rcSharingBufferExceeded = 36  // ERROR_SHARING_BUFFER_EXCEEDED

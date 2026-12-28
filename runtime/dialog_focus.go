@@ -87,8 +87,6 @@ func (m *Machine) TabDialog(from int, reverse bool) error {
     }
 
     if m.modal != nil && m.modal.handlesTab {
-        const singleKey = 1 << wordBits // WM_CHAR repeat count in the third byte.
-
         flags := kcVirtualKey | singleKey
 
         if reverse {

@@ -75,13 +75,17 @@ const (
 // slsVertical and related flags describe the slider axis, scale and interaction.
 // The bottom and top flags correspond to left and right on horizontal sliders.
 const (
-    slsVertical      = 1     // SLS_VERTICAL
-    slsButtonsBottom = 0x10  // SLS_BUTTONSBOTTOM
-    slsButtonsTop    = 0x20  // SLS_BUTTONSTOP
-    slsOwnerDraw     = 0x40  // SLS_OWNERDRAW
-    slsReadOnly      = 0x80  // SLS_READONLY
-    slsHomeTop       = 0x200 // SLS_HOMETOP
-    slsPrimaryScale2 = 0x400 // SLS_PRIMARYSCALE2
+    slsVertical        = 1     // SLS_VERTICAL
+    slsAlignment       = 0x06  // SLS_BOTTOM or SLS_TOP, also SLS_LEFT or SLS_RIGHT.
+    slsBottom          = 0x02  // SLS_BOTTOM
+    slsTop             = 0x04  // SLS_TOP
+    slsSnapToIncrement = 0x08  // SLS_SNAPTOINCREMENT
+    slsButtonsBottom   = 0x10  // SLS_BUTTONSBOTTOM
+    slsButtonsTop      = 0x20  // SLS_BUTTONSTOP
+    slsOwnerDraw       = 0x40  // SLS_OWNERDRAW
+    slsReadOnly        = 0x80  // SLS_READONLY
+    slsHomeTop         = 0x200 // SLS_HOMETOP
+    slsPrimaryScale2   = 0x400 // SLS_PRIMARYSCALE2
 )
 
 // Notebook style bits select the tab strip and binding without changing pages.
@@ -188,9 +192,10 @@ const (
     craIgnore   = 0x8000 // CRA_IGNORE
 )
 
-// bsUserButton delegates toolbar painting to the owner window.
+// bsUserButton delegates painting to the owner and retains push-button actions.
 const (
-    bsUserButton = 7 // BS_USERBUTTON
+    bsUserButton     = 7      // BS_USERBUTTON
+    bsNoPointerFocus = 0x0800 // BS_NOPOINTERFOCUS preserves keyboard focus on click.
 )
 
 // enChange identifies an updated entry field in WM_CONTROL.
