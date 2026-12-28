@@ -26,7 +26,7 @@ SITE = BUILD / 'site'
 PACKAGES = BUILD / 'packages'
 TARGETS = ('linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64')
 STATIC = (
-    'app.js', 'audio.js', 'chrome.js', 'cpu-worker.js', 'processors.js', 'client.js',
+    'app.js', 'audio.js', 'center.js', 'chrome.js', 'cpu-worker.js', 'processors.js', 'client.js',
     'desktop.css', 'desktop.js', 'dialog.css', 'file-browser.js',
     'index.html', 'keyboard.css', 'keyboard.js', 'logo.svg', 'transport.js', 'menus.js', 'session.html', 'style.css',
     'touch.js', 'vio.js', 'wasm.js', 'x86-decode.js', 'x86.js', 'x86-wasm.js',
@@ -36,7 +36,7 @@ STATIC = (
     'pascal/vp21b279.zip', 'pascal/PMAPP-LICENSE.txt', 'pascal/VP-LICENCE.txt',
     'demos/pascal/COAST.EXE', 'demos/pascal/COAST.PAS', 'demos/pascal/CONSOLE.PAS',
     'demos/pascal/CONTROLS.PAS', 'demos/pascal/HELLO.PAS', 'demos/pascal/LIFE.PAS',
-    'vendor/pm.wasm', 'vendor/cpu.js', 'vendor/cpu.wasm',
+    'vendor/frame.css', 'vendor/pm.wasm', 'vendor/cpu.js', 'vendor/cpu.wasm',
     'vendor/wasm_exec.js', 'vendor/pm-anywhere.txt', 'vendor/unicorn-gpl.txt',
     'vendor/go-fonts.txt', 'vendor/go-license.txt', 'vendor/workplace-sans.txt',
 )

@@ -42,7 +42,6 @@ const local = (english, german) => (language.value === 'de' ? german : english);
 
 let active,
     fontFile,
-    openMenu,
     nextLayer = 1;
 
 // Cache only immutable code. Every application instantiates fresh CPU and Go heaps.
@@ -91,48 +90,6 @@ function compiledModule(path) {
  */
 function sendTo(task, type, options = {}) {
     pmPost(task.frame.contentWindow, { type, ...options });
-}
-
-/**
- * Dismisses open desktop menus and resets their buttons.
- */
-function closeMenus() {
-    if (!openMenu) {
-        return;
-    }
-
-    openMenu.button.setAttribute('aria-expanded', 'false');
-
-    openMenu.panel.hidden = true;
-    openMenu = null;
-}
-
-/**
- * Opens or closes the menu belonging to a desktop button.
- */
-function toggleMenu(button, panel) {
-    const current = openMenu?.panel;
-
-    closeMenus();
-
-    if (current === panel) {
-        return;
-    }
-
-    openMenu = { button, panel };
-    panel.hidden = false;
-
-    button.setAttribute('aria-expanded', 'true');
-
-    const bounds = button.getBoundingClientRect();
-
-    panel.style.left = Math.max(0, Math.min(bounds.left, innerWidth - panel.offsetWidth)) + 'px';
-    panel.style.top =
-        (document.body.classList.contains('warp3')
-            ? bounds.top - panel.offsetHeight
-            : bounds.bottom) + 'px';
-
-    panel.querySelector('button')?.focus();
 }
 
 /**
@@ -1161,7 +1118,7 @@ function updateClock() {
 }
 
 /**
- * Navigates desktop menus and opens the task switcher.
+ * Opens the task switcher or returns keyboard focus to the active window.
  */
 function handleKeys(event) {
     if (event.ctrlKey && event.key === 'Escape') {
@@ -1172,13 +1129,6 @@ function handleKeys(event) {
 
         closeMenus();
         target.focus();
-    } else if (openMenu && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
-        event.preventDefault();
-
-        const buttons = [...openMenu.panel.querySelectorAll('button')];
-        const step = event.key === 'ArrowDown' ? 1 : -1;
-
-        buttons.at((buttons.indexOf(document.activeElement) + step) % buttons.length)?.focus();
     }
 }
 
@@ -1268,16 +1218,6 @@ async function init() {
 
 window.addEventListener('message', onSessionMessage);
 window.addEventListener('keydown', handleKeys);
-window.addEventListener('pointerdown', (event) => {
-    if (
-        openMenu &&
-        !openMenu.panel.contains(event.target) &&
-        !openMenu.button.contains(event.target)
-    ) {
-        closeMenus();
-    }
-});
-window.addEventListener('resize', closeMenus);
 
 /** Refit dialogs even when the launcher changes the workspace without resizing the page. */
 function fitDesktop() {

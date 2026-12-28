@@ -7,8 +7,8 @@
     display: none !important;
 }
 body {
-    --face: #ccc;
-    --accent: #210890;
+    --face: var(--pm-face);
+    --accent: var(--pm-accent);
     --raised:
         inset 1px 1px white, inset -1px -1px #666, inset 2px 2px #eee,
         inset -2px -2px #999;
@@ -151,7 +151,7 @@ button img[src="logo.svg"] {
     overflow: hidden;
 }
 .window {
-    --frame-inset: 4px;
+    --frame-inset: var(--pm-inset);
     --corner-grip: 18px;
     position: absolute;
     width: min(650px, 100%);
@@ -161,7 +161,7 @@ button img[src="logo.svg"] {
     max-width: 100%;
     max-height: 100%;
     overflow: hidden;
-    box-shadow: 3px 4px #00253f58;
+    outline: 1px solid #808080;
     background: var(--face);
 }
 /* Let the guest measure its real client while the runtime initializes. */
@@ -340,32 +340,6 @@ iframe {
     background: var(--accent);
     outline: 1px dotted white;
 }
-.menu {
-    position: fixed;
-    z-index: 3;
-    min-width: 208px;
-    padding: 3px;
-    box-shadow:
-        var(--raised),
-        2px 3px #0007;
-    max-height: calc(100dvh - 36px);
-    overflow: auto;
-}
-.menu button {
-    padding: 4px 9px;
-    width: 100%;
-    box-shadow: none;
-    justify-content: flex-start;
-    gap: 9px;
-}
-.menu button img {
-    width: 24px;
-    height: 24px;
-}
-.menu button:is(:hover, :focus-visible) {
-    background: var(--accent);
-    color: white;
-}
 .brand {
     display: flex;
     align-items: center;
@@ -441,7 +415,6 @@ hr {
     z-index: 99999;
 }
 .warp3 {
-    --accent: #400080;
     background: #006969;
 }
 .warp3 #center {
@@ -469,8 +442,6 @@ hr {
     height: 30px;
 }
 .ecs {
-    --accent: #353692;
-    --face: #d7d7d7;
     background: #406b91;
 }
 .ecs #center,
@@ -478,11 +449,9 @@ hr {
     background: linear-gradient(#f0f0f0, var(--face) 60%, #999);
 }
 .candybarz {
-    --accent: #583995;
     background: #45507a;
 }
 .native {
-    --accent: #195380;
     --face: #eee;
     font: 13px system-ui;
 }
@@ -490,10 +459,9 @@ hr {
     #center {
         gap: 1px;
     }
-    #center select {
+    #center .setting {
         font-size: 12px;
-        padding: 1px;
-        max-width: 90px;
+        padding: 3px 5px;
     }
     #tasks span,
     .ridge,

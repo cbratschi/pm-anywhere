@@ -370,7 +370,7 @@ function systemMenu() {
             action: () => {
                 picker.value = option.value;
 
-                picker.onchange();
+                picker.dispatchEvent(new Event('change'));
             },
         })),
         {},

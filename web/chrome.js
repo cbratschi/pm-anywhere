@@ -44,7 +44,7 @@ function drawCaption() {
 
     const theme = el('stylePicker').value;
     const full = frame.classList.contains('full');
-    const side = theme === 'ecs' ? 24 : 18;
+    const side = parseFloat(getComputedStyle(frame).getPropertyValue('--pm-control'));
     const pixels = Math.round(side * Math.min(5, window.devicePixelRatio || 1));
     const key = theme + ':' + pixels;
 
