@@ -5,6 +5,9 @@ import (
     "math"
     "math/bits"
     "slices"
+
+    "golang.org/x/text/encoding/charmap"
+    "golang.org/x/text/unicode/norm"
 )
 
 // warpPen fits the stems, counters and curves of one screen character
@@ -43,6 +46,169 @@ func (s *strike) inkBounds(code byte) image.Rectangle {
     }
 
     return bounds
+}
+
+// fittedContours uses the original footprint of the letter and the
+// corresponding weight's reference strokes. Return false for symbols
+// whose topology is best preserved by tracing each connected component.
+func (s *strike) fittedContours(code byte) ([][]outlinePoint, bool) {
+    letter := charmap.CodePage850.DecodeByte(code)
+    components := []rune(norm.NFD.String(string(letter)))
+
+    const withAccent = 2 // One base character and one combining mark.
+
+    if len(components) == withAccent {
+        return s.accentedContours(code, components[0], components[1])
+    }
+
+    return s.fitLetter(code, letter)
+}
+
+// accentedContours separates the accent using the original body rows.
+// Even when the base character has a different advance, the accented
+// glyph retains its own left bearing, baseline and ink width.
+func (s *strike) accentedContours(code byte, base, accent rune) ([][]outlinePoint, bool) {
+    if base == 'i' {
+        base = 'l'
+    }
+
+    index, ok := charmap.CodePage850.EncodeRune(base)
+
+    if !ok {
+        return nil, false
+    }
+
+    bounds := s.inkBounds(index)
+
+    if base == 'l' {
+        bounds.Min.Y = s.inkBounds('o').Min.Y
+    }
+
+    body, mark := *s, *s
+
+    for y := range s.Rows[code] {
+        if y >= bounds.Min.Y && y < bounds.Max.Y {
+            mark.Rows[code][y] = 0
+        } else {
+            body.Rows[code][y] = 0
+        }
+    }
+
+    paths, ok := body.fitLetter(code, base)
+
+    if !ok {
+        return nil, false
+    }
+
+    var extra [][]outlinePoint
+
+    switch accent {
+        case '\u0301':
+            extra, _ = mark.fitLetter(code, '/')
+
+        case '\u0300':
+            extra, _ = mark.fitLetter(code, '\\')
+
+        default:
+            extra = mark.tracedContours(code)
+    }
+
+    return append(paths, extra...), true
+}
+
+// fitLetter measures a letter in its own cell. Stem and bar samples
+// always come from the same strike, including the selected bold weight.
+func (s *strike) fitLetter(code byte, r rune) ([][]outlinePoint, bool) {
+    bounds := s.inkBounds(code)
+
+    if bounds.Empty() {
+        return nil, true
+    }
+
+    stem := s.inkBounds('I')
+    bar := s.inkBounds('-')
+    body := s.inkBounds('o')
+    caps := s.inkBounds('H')
+
+    if stem.Empty() || bar.Empty() || body.Empty() || caps.Empty() {
+        return nil, false
+    }
+
+    //one weight and two corner radii govern the entire family at this size
+    const (
+        balanceShare = 0.24 // Share of stem weight transferred to a thinner crossbar.
+    )
+
+    vertical := float64(stem.Dx())
+    horizontal := 0.0
+
+    for _, row := range s.Rows['H'] {
+        if bits.OnesCount16(row) == caps.Dx() {
+            horizontal++
+        }
+    }
+
+    if horizontal == 0 {
+        horizontal = float64(bar.Dy())
+    }
+
+    balance := (vertical - horizontal) * balanceShare
+    stemWidth := vertical - balance
+    barHeight := horizontal + balance
+    capRadius := s.cornerRadius('O', stemWidth, barHeight)
+    bodyRadius := s.cornerRadius('o', stemWidth, barHeight)
+
+    p := warpPen{
+        left:       float64(bounds.Min.X),
+        baseline:   float64(int(s.Fields[warpAscent]) - bounds.Min.Y),
+        width:      float64(bounds.Dx()),
+        height:     float64(bounds.Dy()),
+        xTop:       float64(body.Min.Y - bounds.Min.Y),
+        stem:       stemWidth,
+        bar:        barHeight,
+        capRadius:  capRadius,
+        bodyRadius: bodyRadius,
+        foot:       float64(bits.OnesCount16(s.Rows[code][bounds.Max.Y - 1])),
+        flatTop:    s.Rows[code][bounds.Min.Y] & (firstDot >> (bounds.Max.X - 1)) != 0,
+        flatBase:   s.Rows[code][bounds.Max.Y - 1] & (firstDot >> (bounds.Max.X - 1)) != 0,
+    }
+
+    p.middle = p.height / 2
+
+    if r == 'S' || r == 's' {
+        p.flatBase = s.Rows[code][bounds.Max.Y - 1] & (firstDot >> bounds.Min.X) != 0
+    }
+
+    for y := bounds.Min.Y; y < bounds.Max.Y && s.Rows[code][y] != 0; y++ {
+        p.dot++
+    }
+
+    for y := bounds.Min.Y; y < bounds.Min.Y + bounds.Dy() / 2; y++ {
+        right := strikeSide - bits.TrailingZeros16(s.Rows[code][y])
+        p.upperWidth = max(p.upperWidth, float64(right - bounds.Min.X))
+    }
+
+    if !p.capital(r) && !p.lowercase(r) && !p.numeral(r) && !p.punctuation(r) {
+        return nil, false
+    }
+
+    p.finish(false)
+
+    //an unusual cell can be too narrow for a fitted stroke. Keep its
+    //observed ink instead of clipping an outline or moving its neighbors
+    minInk := image.Pt(bounds.Min.X, int(s.Fields[warpAscent]) - bounds.Max.Y).Mul(warpUnits)
+    maxInk := image.Pt(bounds.Max.X, int(s.Fields[warpAscent]) - bounds.Min.Y).Mul(warpUnits)
+
+    for _, path := range p.paths {
+        for _, point := range path {
+            if point.X < minInk.X || point.X > maxInk.X ||
+                point.Y < minInk.Y || point.Y > maxInk.Y {
+                return nil, false
+            }
+        }
+    }
+
+    return p.paths, true
 }
 
 // cornerRadius matches the whitespace outside all four corners of O

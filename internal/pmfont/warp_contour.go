@@ -164,6 +164,15 @@ func curveStep(edge image.Point) image.Point {
     return image.Pt(edge.X, -edge.Y).Mul(warpUnits).Div(extent)
 }
 
+// glyphContours fits known stroke families and traces every other symbol.
+func (s *strike) glyphContours(code byte) [][]outlinePoint {
+    if contours, ok := s.fittedContours(code); ok {
+        return contours
+    }
+
+    return s.tracedContours(code)
+}
+
 // tracedContours follows connected components and interior holes. Each
 // call consumes only its own bounded grid.
 func (s *strike) tracedContours(code byte) [][]outlinePoint {
