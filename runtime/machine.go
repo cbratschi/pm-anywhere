@@ -161,6 +161,19 @@ func New(name string, data []byte, args string) (m *Machine, err error) {
 // NewWithLibraries loads explicit OS/2 DLLs by base filename. Dependencies
 // are resolved in guest memory only. No host search path is consulted.
 func NewWithLibraries(name string, data []byte, args string, libraries map[string][]byte) (m *Machine, err error) {
+    return NewWithDirectory(name, data, args, libraries, nil)
+}
+
+// NewWithDirectory loads the same LX modules as NewWithLibraries. A
+// non-nil directory becomes the private working directory for the program,
+// its sibling DLLs and its relative file accesses. No files reach the host.
+func NewWithDirectory(
+    name string,
+    data []byte,
+    args string,
+    libraries map[string][]byte,
+    directory map[string][]byte,
+) (m *Machine, err error) {
     im, err := link(data, libraries)
     if err != nil {
         return nil, err
@@ -181,15 +194,29 @@ func NewWithLibraries(name string, data []byte, args string, libraries map[strin
         ExitCode:     exitPending,
     }
 
-    defer func() {
+    //an explicit error return clears the named machine before cleanup runs
+    defer func(starting *Machine) {
         if err != nil {
-            m.Close()
+            starting.Close()
+
+            m = nil
         }
-    }()
+    }(m)
     defer fault(&err)
 
     if err := m.Drive.installSystemFiles(); err != nil {
         return nil, err
+    }
+
+    if directory != nil {
+        if err := m.Drive.installApplication(name, directory); err != nil {
+            return nil, err
+        }
+
+        for i := range im.libraries {
+            lib := &im.libraries[i]
+            lib.name = m.Drive.resolve(strings.TrimPrefix(lib.name, "C:\\"))
+        }
     }
 
     m.Name, err = m.Drive.Put(name, data)

@@ -359,7 +359,7 @@ func start(o options) (int, error) {
         return 0, nil
     }
 
-    libraries, dates, err := program.ArchiveModules(archive, o.member)
+    inputs, err := program.ArchiveInputs(archive, o.member)
     if err != nil {
         return 1, err
     }
@@ -378,7 +378,7 @@ func start(o options) (int, error) {
             return 1, err
         }
 
-        if err := libraries.Add(filepath.Base(file), content); err != nil {
+        if err := inputs.Libraries.Add(filepath.Base(file), content); err != nil {
             return 1, err
         }
     }
@@ -390,7 +390,7 @@ func start(o options) (int, error) {
     }
 
     if o.apis || o.audit != nil && !o.headless {
-        imports, err := pm.StaticImports(data, libraries)
+        imports, err := pm.StaticImports(data, inputs.Libraries)
         if err != nil {
             return 1, err
         }
@@ -415,16 +415,16 @@ func start(o options) (int, error) {
 
     if o.guestArgs == "" && !o.stdin && len(o.imports) > 0 {
         // Bitmap Viewer uses the last backslash when it builds the next file mask.
-        o.guestArgs = "C:\\" + filepath.Base(o.imports[0])
+        o.guestArgs = inputs.DocumentArgument(filepath.Base(o.imports[0]))
     }
 
-    m, err := pm.NewWithLibraries(name, data, o.guestArgs, libraries)
+    m, err := pm.NewWithDirectory(name, data, o.guestArgs, inputs.Libraries, inputs.Directory)
     if err != nil {
         return 1, err
     }
     defer m.Close()
 
-    dates.Apply(m.Drive)
+    inputs.Times.Apply(m.Drive)
 
     if strings.EqualFold(filepath.Base(o.path), program.PMViewInstaller) {
         if err := program.PMViewFiles(m.Drive, archive); err != nil {

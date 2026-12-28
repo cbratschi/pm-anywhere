@@ -11,10 +11,12 @@ import (
     "path/filepath"
     "strings"
     "time"
+
+    "pmanywhere/internal/drivequota"
 )
 
 // maxFile caps each archive and the selected uncompressed executable.
-const maxFile = 16 << 20
+const maxFile = drivequota.FileBytes
 
 // ReadFile reads a bounded regular file for import into a private drive.
 func ReadFile(path string) ([]byte, error) {

@@ -1,6 +1,11 @@
 package pm
 
-import "testing"
+import (
+    "strings"
+    "testing"
+
+    "pmanywhere/program"
+)
 
 // TestFileBrowserMount uses the guest's directory links to descend a mounted tree.
 func TestFileBrowserMount(t *testing.T) {
@@ -159,5 +164,95 @@ func TestMountIsolation(t *testing.T) {
                 t.Fatal("write allowed", name)
             }
         }
+    }
+}
+
+// TestApplicationDirectory checks private writes, the initial working
+// directory and isolation from both the host archive and guest startup files.
+func TestApplicationDirectory(t *testing.T) {
+    original := []byte("original")
+    entries := map[string][]byte{
+        "VIEW.EXE":     []byte("executable"),
+        "DEFAULT.CFG":  original,
+        "DATA/ONE.WAD": []byte("contents"),
+        "SAVE/":        nil,
+        "CONFIG.SYS":   []byte("private"),
+    }
+    drive := NewDrive()
+
+    if err := drive.installSystemFiles(); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := drive.installApplication("view.exe", entries); err != nil {
+        t.Fatal(err)
+    }
+
+    if drive.resolve("view.exe") != "C:\\VIEW\\VIEW.EXE" ||
+        !drive.dirs["C:\\VIEW\\SAVE"] ||
+        string(drive.files[drive.resolve("data/one.wad")]) != "contents" ||
+        string(drive.files[drive.resolve("config.sys")]) != "private" ||
+        string(drive.files["C:\\CONFIG.SYS"]) != systemFiles["C:\\CONFIG.SYS"] {
+        t.Fatal("an archive escaped its application directory or lost a nested entry")
+    }
+
+    settings := drive.resolve("default.cfg")
+    drive.files[settings][0] = 'O'
+
+    if drive.metadata[settings].attributes & fileReadOnly != 0 || string(original) != "original" {
+        t.Fatal("private changes affected the source or the drive is read-only")
+    }
+
+    for _, bad := range []map[string][]byte{
+        {"../outside": nil},
+        {"COPY": nil, "copy/child": nil},
+        {"ok": nil, "C:other": nil},
+    } {
+        empty := NewDrive()
+
+        if empty.installApplication("app.exe", bad) == nil ||
+            empty.resolve("app.exe") != "C:\\APP.EXE" || len(empty.files) != 0 {
+            t.Fatal("partial folder installation", bad)
+        }
+    }
+}
+
+// TestApplicationName accepts a dotted stem but cannot use a reserved
+// name, an unsupported code point or a path outside the private folder.
+func TestApplicationName(t *testing.T) {
+    drive := NewDrive()
+
+    for _, name := range []string{
+        ".exe", "..exe", "...exe", "sub/game.exe", "app:game.exe", "*.exe",
+        "app\n.exe", "☃.exe", strings.Repeat("X", maxRelativePathBytes) + ".exe",
+    } {
+        if drive.installApplication(name, nil) == nil || drive.resolve("test") != "C:\\TEST" {
+            t.Fatalf("unsafe name %q changed the guest directory", name)
+        }
+    }
+
+    if err := drive.installApplication("app.test.exe", nil); err != nil {
+        t.Fatal(err)
+    }
+
+    if got := drive.resolve("file"); got != "C:\\APP.TEST\\FILE" {
+        t.Fatal(got)
+    }
+}
+
+// TestRejectedApplicationDirectory checks a valid LX image with a bad
+// sibling path. Returning a launch error must release only the new machine.
+func TestRejectedApplicationDirectory(t *testing.T) {
+    name, data, err := program.Read("../apps/bitmap.zip", "BITMAP.EXE")
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    entries := map[string][]byte{"../escape.wad": nil}
+
+    m, err := NewWithDirectory(name, data, "", nil, entries)
+
+    if err == nil || m != nil || !strings.Contains(err.Error(), "invalid OS/2 name") {
+        t.Fatalf("invalid working directory returned a machine or an unrelated error: %v", err)
     }
 }

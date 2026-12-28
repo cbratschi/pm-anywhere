@@ -2,7 +2,6 @@ package program
 
 import (
     "archive/zip"
-    "bytes"
     "fmt"
     "io"
     "path"
@@ -58,8 +57,8 @@ func ArchiveLibraries(archive []byte, member string) (Libraries, error) {
     return libs, err
 }
 
-// ModuleTimes contains only the modification times of the selected
-// executable and its eligible sibling libraries, indexed by leaf name.
+// ModuleTimes contains ZIP modification times indexed by guest-relative
+// path for selected modules and any private application files.
 type ModuleTimes map[string]time.Time
 
 // Apply records ZIP wall times after the modules have been staged.
@@ -74,28 +73,23 @@ func (times ModuleTimes) Apply(dst interface{ SetModified(string, time.Time) }) 
 // their modification dates for the virtual drive. Raw inputs have no ZIP dates.
 // It returns an error for unreadable ZIP data, invalid DLLs or an oversized set.
 func ArchiveModules(archive []byte, member string) (Libraries, ModuleTimes, error) {
-    libs := Libraries{}
-
-    if !bytes.HasPrefix(archive, []byte("PK")) {
-        return libs, nil, nil
-    }
-
-    z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+    z, folder, selected, err := applicationZIP(archive, member)
     if err != nil {
         return nil, nil, err
     }
 
-    if member == "" {
-        for _, f := range z.File {
-            if strings.EqualFold(path.Ext(f.Name), ".exe") {
-                member = f.Name
+    return siblingModules(z, folder, selected)
+}
 
-                break
-            }
-        }
+// siblingModules reads the selected program's DLLs and timestamps only.
+// A raw executable has no ZIP and starts with an empty library map.
+func siblingModules(z *zip.Reader, dir, selected string) (Libraries, ModuleTimes, error) {
+    libs := Libraries{}
+
+    if z == nil {
+        return libs, nil, nil
     }
 
-    dir, selected := path.Split(strings.ReplaceAll(member, "\\", "/"))
     times := ModuleTimes{}
     remaining := maxFile
 
@@ -136,7 +130,8 @@ func ArchiveModules(archive []byte, member string) (Libraries, ModuleTimes, erro
     return libs, times, nil
 }
 
-// readLibrary verifies an application module's ZIP checksum before linking.
+// readLibrary reads one ZIP member through its checksum or returns an
+// error. The caller rejects a result longer than limit before using it.
 func readLibrary(f *zip.File, limit int) ([]byte, error) {
     r, err := f.Open()
     if err != nil {

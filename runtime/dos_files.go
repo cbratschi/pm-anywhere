@@ -246,8 +246,7 @@ func (m *Machine) dosQueryFSInfo(p params) int {
         volumeBytes     = 16 // Minimum FSINFO buffer for the virtual label.
         fileSystemID    = 0  // No real disk identifier is exposed.
         sectorsPerUnit  = diskBlockBytes / sectorBytes
-        opticalUnit     = 1           // One sector per read-only allocation unit.
-        fixedCapacity   = 2 * maxFile // Base virtual capacity before tool scratch space.
+        opticalUnit     = 1 // One sector per read-only allocation unit.
     )
 
     if p[0] == opticalDisk && m.media != nil && m.media.optical &&

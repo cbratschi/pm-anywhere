@@ -36,7 +36,7 @@ func (m *Machine) createDirectory(name string, attributes int) int {
         return rcPathNotFound
     }
 
-    if len(d.dirs) >= 256 {
+    if len(d.dirs) >= maxDriveDirectories {
         return rcDiskFull
     }
 
@@ -240,7 +240,7 @@ func (d *Drive) copyTree(from, to string, flags int) int {
         }
 
         if !next.dirs[dest] {
-            if len(next.dirs) >= 256 {
+            if len(next.dirs) >= maxDriveDirectories {
                 return rcDiskFull
             }
 

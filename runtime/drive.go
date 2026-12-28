@@ -5,6 +5,17 @@ import (
     "path"
     "sort"
     "strings"
+
+    "pmanywhere/internal/drivequota"
+)
+
+// Session limits apply equally to guest-created files, startup documents
+// and mounted trees. Relative paths exclude the drive and leading slash.
+const (
+    maxRelativePathBytes = 230
+    maxDriveFiles        = drivequota.Files
+    maxDriveDirectories  = drivequota.Directories
+    fixedCapacity        = 2 * maxFile // Base virtual capacity before tool scratch space.
 )
 
 // Drive is a writable, in-memory C: and optional read-only snapshots. Paths never
@@ -182,7 +193,7 @@ func (d *Drive) installSystemFiles() error {
 func canonical(letter byte, s string) string {
     s = path.Clean("/" + s)
 
-    if len(s) > 231 {
+    if len(s) > maxRelativePathBytes + len("/") {
         return ""
     }
 
@@ -207,7 +218,7 @@ func (d *Drive) fits(name string, n int) bool {
         return false
     }
 
-    if _, ok := d.files[name]; !ok && len(d.files) >= 128 {
+    if _, ok := d.files[name]; !ok && len(d.files) >= maxDriveFiles {
         return false
     }
 
@@ -219,7 +230,7 @@ func (d *Drive) fits(name string, n int) bool {
         }
     }
 
-    return n <= 2 * maxFile + d.scratch
+    return n <= fixedCapacity + d.scratch
 }
 
 // Put copies b into the drive and returns its canonical OS/2 path.

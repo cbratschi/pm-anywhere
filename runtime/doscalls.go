@@ -48,7 +48,7 @@ func (m *Machine) dosLoadModule(p params) int {
     }
 
     for _, lib := range m.Image.libraries {
-        if name == lib.name || "C:\\" + name == lib.name {
+        if name == lib.name || name == lib.name[strings.LastIndexByte(lib.name, '\\') + 1:] {
             m.words(p[3], lib.handle)
 
             return rcOK

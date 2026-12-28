@@ -5,13 +5,15 @@ import (
     "encoding/binary"
     "fmt"
     "strings"
+
+    "pmanywhere/internal/drivequota"
 )
 
 // page is the supported LX logical page size, in bytes.
 const page = 4096
 
 // maxFile bounds one virtual file and a single guest-to-host transfer.
-const maxFile = 16 << 20
+const maxFile = drivequota.FileBytes
 
 // le is the byte order used by the x86 LX header and guest structures.
 var le = binary.LittleEndian
