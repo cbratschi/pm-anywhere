@@ -4,6 +4,12 @@ PM Anywhere runs original guest programs in a private virtual drive. The
 [compatibility table](compatibility.md) defines the supported scope. These
 notes separate specific checks from work still needed for a release.
 
+## DOOM launch and playback
+
+Open `demo/index.html?launch=doom` in a fresh browser profile. Check for the original program icon and one launch prompt. Canceling it must leave an empty desktop without an external request. Reopen the link, choose **Download and start** and verify a single `DOOM.EXE` session. A truncated or modified download must open the manual file picker. Reload the offline demo with networking disabled. When browser storage is available, the cached ZIP must start without a second request.
+
+In a new game, switch between **1** and **2**, fire with **Ctrl** and the left mouse button, and open and close **Options** and **About**. Check that music continues and the pistol still produces sound. Use **Mixomat** at **220H** to test **Voice** and **MIDI** separately. The [performance procedure](performance.md#measure-indexed-video) measures DIVE delivery with muted audio. Keep the optional archive and render captures outside the test fixtures.
+
 ## Virtual Pascal
 
 The native and WebAssembly tests start the original VP2, save source, build

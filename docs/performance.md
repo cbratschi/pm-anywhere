@@ -148,7 +148,7 @@ both versions.
 
 ## Run the same OS/2 program on multiple CPUs
 
-Start with a [native build from source](../README.md#build-from-source). The `-cpus` option was added after 1.0. One processor is the default. The browser still uses one guest processor.
+Start with a [native build from source](../README.md#build-from-source). Native sessions select up to 16 processors automatically. Use `-cpus 1` for a serial baseline. Browser desktops use up to four Web Workers when available.
 
 [THREADS.PAS](../examples/pascal/THREADS.PAS) asks OS/2 how many processors are available, starts eight workers with `BeginThread` and waits on event semaphores. Each worker runs 16 blocks of 24,000 iterations. The total stays at 3,072,000 iterations for every processor count. Only the worker limit changes.
 
@@ -186,6 +186,14 @@ done
 
 The first line should show the processor count you requested. All eight job values must stay the same. The last line should read `Checksum: 438575873`.
 
+To check a local browser build, place `THREADS.EXE` and `PMTHREAD.EXE` together in `release/`. With the offline test prerequisites installed, run the following on Linux or macOS.
+
+```sh
+PMANYWHERE_TEST_THREADS=release node scripts/test-offline.cjs demo --desktop
+```
+
+The additional tests check the console result and send a second click and a resize to the PM window during computation. Check the committed turns and replay count as well as the advertised processor count.
+
 ### Measure the difference
 
 ```sh
@@ -205,4 +213,39 @@ On a Ryzen 9 3900X running Windows x64 with Go 1.27.5 and Unicorn 2.1.4, I measu
 
 At eight processors, the median ratio of CPU time to elapsed time was 3.37. The workers share the process and take turns at OS/2 API calls. Repeating the test inside the Go benchmark took 309, 180, 105 and 86 ms per guest respectively. Each run verified all eight results, with zero retries. The native Go loop took 2.26 ms. The guest still pays for x86 emulation, OS/2 process setup and synchronization.
 
-For an application to benefit, at least two workers must have enough independent x86 work between imports. With PMView Pro 3.23, startup, the request to open a file and one resize produced no parallel groups. The Open measurement ends at the request to the host, before any thumbnail decoding. I keep one processor as the default. See [how the scheduler validates shared memory and when it runs serially](runtime.md#multiple-processors-in-one-os2-process).
+For an application to benefit, at least two workers must have enough independent x86 work between imports. With PMView Pro 3.23, startup, the request to open a file and one resize produced no parallel groups. The Open measurement ends at the request to the host, before any thumbnail decoding. See [how the scheduler validates shared memory and when it runs serially](runtime.md#multiple-processors-in-one-os2-process).
+
+## Measure indexed video
+
+Run the synthetic [DIVE benchmark](../runtime/dive_test.go) against the native runtime. It creates a 320 × 200 indexed gradient in virtual memory and submits it at the original size and at double width and height. Each iteration expands the palette, writes the virtual framebuffer and saves an independent RGBA image. The timing excludes x86 rendering, audio, the UI and display refresh.
+
+```sh
+go test -run '^$' -bench '^BenchmarkDiveIndexedBlit$' -benchmem -count=3 -benchtime=500ms ./runtime
+```
+
+On an M3 Max, three runs with one explicit visible rectangle gave medians of 0.116 ms for 320 × 200 and 0.195 ms for 640 × 400. Each blit made six allocations, totaling about 329 KB and 1,092 KB respectively. Use the same host and build settings for comparisons. Include allocations per frame when checking for regressions.
+
+For a separate end-to-end check, run a [local DIVE guest](guide.md#try-doom-for-os2) with effects and music. Count animation frames that contain at least one new image, including just one frame when several images arrive before the next refresh. Record the elapsed time and the 95th percentile of intervals between updates. Keep the tab visible and compare identical scenes at the same size. Check movement and sustained audio separately. Browser CPU throttling helps expose long pauses but cannot predict performance on a specific laptop.
+
+### Browser playback results
+
+Use your own unmodified `dmos219s.zip` with the [video benchmark](../scripts/benchmark-video.cjs). It uses the local `demo/`, Playwright and a Chromium browser that supports a silent Web Audio output. The script checks the archive size and SHA-256, runs offline and saves no guest data. It opens the default episode at 640 × 400, waits for playback to warm up, then applies the CPU slowdown through Chrome DevTools.
+
+```sh
+PM_BROWSER=chrome node scripts/benchmark-video.cjs --archive /path/to/dmos219s.zip --slowdown 4
+```
+
+Omit `--slowdown` to measure normal speed. Add `--cycles 36` for about a minute of input or `--stationary` to leave the player in place. The default is four cycles of turning, walking, firing and resting. Each run prints one JSON record. `submitted` counts image uploads. `shown` counts animation frames with fresh images. `musicGaps` counts sequencer packets that arrived after the previous buffer ran out. `minimumLeadMS` measures the smallest remaining playback margin. The test checks for nonzero music samples and, during movement, digital effects.
+
+These individual measurements used Chrome 159 on an M3 Max with the OS/2 1.9b beta. Mixomat was also open on the browser desktop. Web Audio ran on the browser clock with speaker output disabled. Every row had zero late music packets.
+
+| CPU slowdown | Input cycles | New frames | Elapsed | Frames/s | 95th percentile interval | Longest interval | Minimum music lead |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| None | 4 | 232 | 6.698 s | 34.6 | 33 ms | 50 ms | 82.0 ms |
+| 2× | 4 | 233 | 6.716 s | 34.7 | 33 ms | 50 ms | 68.7 ms |
+| 4× | 4 | 231 | 6.823 s | 33.9 | 50 ms | 83 ms | 59.3 ms |
+| 6× | 4 | 196 | 7.146 s | 27.4 | 67 ms | 117 ms | 28.7 ms |
+| 4× | 36 | 2,130 | 61.502 s | 34.6 | 33 ms | 83 ms | 40.7 ms |
+| 6× | 36 | 1,783 | 63.240 s | 28.2 | 50 ms | 117 ms | 30.0 ms |
+
+A separate comparison used a stationary scene at 4× slowdown, generated guest PCM and bypassed Web Audio in both runs. Before the changes to x86 execution, scaling, menus and scheduling, the browser showed 145 frames in 6.702 s (21.6 frames/s). Afterward it showed 234 in the same interval (34.9 frames/s), a 61% increase. The 95th percentile interval fell from 67 to 33 ms. The animation-frame counts measure presentation opportunities. They cannot establish physical display latency or speaker quality.

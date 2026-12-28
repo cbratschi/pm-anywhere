@@ -23,4 +23,4 @@ Keep each ZIP intact. The programs, included libraries and manuals retain their 
 
 Editor+ permits sharing the unchanged ZIP and requires permission for sale. Mixomat 2.00 is the original 30-day shareware version. Its historical payment instructions are included for reference only. File Browser includes third-party components. See the documentation inside each archive for the full terms and credits.
 
-PMView Pro and SysBench are separate downloads. Neither is included here.
+DOOM for OS/2, PMView Pro and SysBench are separate downloads. For the [OS/2 1.9b shareware beta](../docs/guide.md#try-doom-for-os2), run `./release/pm -download doom` from a built checkout or `./scripts/get-apps.ps1 -Doom` in PowerShell. Both verify `dmos219s.zip` and leave existing files untouched. The ZIP stays in the local `apps/` directory, outside Git and release packages.

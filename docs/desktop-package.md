@@ -1,4 +1,4 @@
-# PM Anywhere 1.1
+# PM Anywhere 1.2 preview
 
 I wanted to see the OS/2 programs I remember from the ’90s running on the computers we use today. I started with my own applications because I know how they should behave. This package runs their original, unmodified OS/2 executables.
 
@@ -37,16 +37,19 @@ The **PM Controls** launcher uses the included compiler to build a temporary exe
 
 With a private WarpSans cache, 1.1 uses the first test version of the scalable WarpSans renderer. Some curves and letter pairs still differ from OS/2. Run `./pm -font-info` on macOS or Linux, or `pm.exe -font-info` on Windows, to check the active font. To compare the bundled fallback, try `sh examples/run.sh files -workplace` or `pm.exe -file-browser -workplace`. The package includes no IBM font data.
 
-## Try PMView Pro or SysBench
+## Try DOOM, PMView Pro or SysBench
 
-Click the original **PMView Pro** or **SysBench** shortcut, or choose either program from **Start**. PM Anywhere downloads the original file on first use and checks its SHA-256 digest. The offline browser desktop can fetch the unchanged PMView installer from GitHub Pages while connected. If you’re offline or a download is blocked, select an unchanged local copy when prompted.
+Choose the program's desktop icon or its entry under **Start**. PM Anywhere verifies the file on first use and when loading it from the cache. If a download is blocked, select the unchanged local archive when prompted.
 
 | Separate download | Original file | Windows launcher in `examples\` | Linux or macOS command |
 | --- | --- | --- | --- |
 | PMView Pro 3.23 English trial | `pmvos2e_323.exe` | `PMView.cmd` | `sh examples/run.sh pmview` |
+| DOOM for OS/2 Warp 1.9b | `dmos219s.zip` | `Doom.cmd` | `sh examples/run.sh doom` |
 | SysBench 0.9.5d | `sysb095d.zip` | `Sysbench.cmd` | `sh examples/run.sh sysbench` |
 
 The native launchers check `apps/` and your user cache before downloading and verifying a missing file. To work offline, put the original files in `apps/` before running the launchers. See the [publisher’s license](https://pmview.com/help/pmview/license_agreement.html) for the 31-day PMView trial.
+
+Use **Ctrl** or the left mouse button to fire. Press **1** for fists and **2** for the pistol. Choose **Start → Mixomat** in the same browser desktop to adjust **Voice** for effects and **MIDI** for music.
 
 ## Open your own program
 

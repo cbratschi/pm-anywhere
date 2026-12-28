@@ -20,7 +20,7 @@ Drag an edge or corner of a resizable window. Double-click its title bar to maxi
 
 If a launch takes a moment, look at the lower right of the desktop. Each program has its own status. A transfer shows a percentage when the size is known or the amount received otherwise. After it reaches 100%, the runtime may still need to verify and unpack the program. You can use other windows while you wait.
 
-The browser needs WebAssembly, BigInt and Canvas 2D. All five examples work offline. [PMView Pro](#try-pmview-pro) and [SysBench](#try-sysbench) are optional downloads. PM Anywhere retrieves and verifies each file the first time you open the program.
+The browser needs WebAssembly, BigInt and Canvas 2D. All five bundled examples work offline. [DOOM for OS/2](#try-doom-for-os2), [PMView Pro](#try-pmview-pro) and [SysBench](#try-sysbench) are optional downloads. PM Anywhere verifies each archive before opening it.
 
 ### Try your own program
 
@@ -136,11 +136,45 @@ For native Windows examples, run these commands from the project directory after
 .\release\pm.exe -export 'C:\HELLO.XML=edited.xml' .\apps\edp101b2.zip .\examples\hello.xml
 ```
 
-**Mixomat 2.00** uses a private Sound Blaster 16 mixer. Its own check should show port 220, DSP 4.5 and status Ok! On first launch, confirm port **220H** with **OK**. Reopen **Settings** to navigate the notebook. The mixer is a fixed dialog with a 602 × 344 client area. Changing the frame style or closing Settings keeps that size. Click the master meter, toggle L/R lock, then change one channel. The EXE reads and writes virtual registers. Host volume stays unchanged. The bundled `SCOPE.EXE` can refresh its trace using a silent signal. Direct audio playback and recording are future work.
-
 **Editor+ 1.00 and 1.01 beta 2** use the original text buffer, menu commands and GPI drawing. In 1.01 beta 2, open **Tools → Calc** or select a notebook page from **Options**. Press F2 to save. The example exports the virtual file to a new `edited.xml`. Choose a fresh destination on each run. The source XML stays untouched. For a new document, choose **File → Save as** and give it a virtual filename.
 
 **In a browser**, open a text file in Editor+, edit and save it, then choose **system menu → Export copy** before closing. The download retains the original code page.
+
+**Mixomat 2.00** controls the virtual Sound Blaster 16. Confirm **220H** with **OK**. Its own check should report port 220, DSP 4.5 and status Ok! Reopen **Settings** to navigate the notebook. The mixer is a fixed dialog with a 602 × 344 client area. Changing the frame style or closing Settings keeps that size. Click the master meter, toggle L/R lock, then change one channel. The bundled `SCOPE.EXE` displays a silent signal. Audio capture is unavailable.
+
+### Control playback with Mixomat
+
+Keep the program playing and open Mixomat in a second window. **Master** changes both streams, **Voice** changes digital effects and **MIDI** changes the synthesized music. These controls leave the computer's volume unchanged. Native windows share levels through the current user's cache. Browser windows share them within one PM Anywhere desktop. Click inside the program if the browser has suspended audio.
+
+## Try DOOM for OS/2
+
+[Start DOOM for OS/2 Warp](https://cbratschi.github.io/pm-anywhere/?launch=doom) or choose **Start → DOOM for OS/2** on the 1.2 preview desktop. On the shared link, select **Download and start** the first time. The browser checks the 2.4 MB [shareware archive](https://ecsoft2.org/doom-os2) and reuses a verified local copy when storage is available. If the transfer is blocked, select the original `dmos219s.zip` in the file dialog. Leave it intact. The [OS/2 beta](https://doomwiki.org/wiki/OS/2) runs inside the emulator.
+
+Use the arrow keys to move and turn, **Ctrl** or the left mouse button to fire, and **Space** to operate doors and switches. Press **1** for fists and **2** for the pistol. **3** through **5** select other weapons once you pick them up. The original Options dialog offers two window sizes. Click in the game or press a key if the browser pauses audio. Use [Mixomat](#control-playback-with-mixomat) to adjust music and effects separately.
+
+On a native build from the 1.2 source tree, run `sh examples/run.sh doom` or `examples\Doom.cmd`. To keep a verified copy in `apps/` for this checkout, run `./release/pm -download doom` or `./scripts/get-apps.ps1 -Doom` in PowerShell. To run the program and its mixer side by side, use separate terminals.
+
+```sh
+./release/pm -example doom
+./release/pm -member MIXOMAT.EXE apps/mixom200.zip
+```
+
+To use an existing ZIP outside the checkout, run `./release/pm -member DOOM.EXE /path/to/dmos219s.zip` or drop the ZIP on the browser desktop and choose `DOOM.EXE`. The guest sees the original files in `C:\DOOM`. Each launch gets a fresh working directory. Changes made in the guest last for that session. The cached ZIP remains unchanged.
+
+### Share a launch link
+
+Append `?launch=doom` to the desktop URL, as in `https://cbratschi.github.io/pm-anywhere/?launch=doom`. For a local build, append the same query to `demo/index.html`. The URL selects a program by name. It carries no guest files, settings or saved game.
+
+| Program | URL suffix |
+| --- | --- |
+| Bitmap Viewer | `?launch=bitmapViewer` |
+| File Browser | `?launch=fileBrowser` |
+| Editor+ | `?launch=editor` |
+| Mixomat | `?launch=mixomat` |
+| DOOM for OS/2 | `?launch=doom` |
+| PMView Pro | `?launch=pmview` |
+| SysBench | `?launch=sysbench` |
+| Virtual Pascal IDE | `#vp-ide` |
 
 ## Try PMView Pro
 

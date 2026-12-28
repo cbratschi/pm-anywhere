@@ -14,7 +14,7 @@
 
 **[PM Anywhere 1.0 on GitHub Releases](https://github.com/cbratschi/pm-anywhere/releases/tag/v1.0)** · [Release notes](docs/releases/1.0.md) · [See what works](docs/compatibility.md)
 
-**Testing 1.1.** See [what changed](docs/releases/1.1.md) and try the [offline desktop in this checkout](demo/index.html). The downloads below are for 1.0.
+**1.2 preview.** Try the [browser desktop](https://cbratschi.github.io/pm-anywhere/) or the [offline copy in this checkout](demo/index.html) for DOOM, audio and [multiple CPUs](docs/performance.md#run-the-same-os2-program-on-multiple-cpus). The [1.1 release](https://github.com/cbratschi/pm-anywhere/releases/tag/v1.1) predates these features. See the [1.1 notes](docs/releases/1.1.md) for details.
 
 **Download** — [Windows x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-windows-amd64.zip) · [macOS 26+ (Apple silicon)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-arm64.tar.gz) · [macOS 26+ (Intel)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-darwin-amd64.tar.gz) · [Linux x64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-amd64.tar.gz) · [Linux ARM64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-linux-arm64.tar.gz) · [Offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/download/v1.0/pm-anywhere-offline.zip)
 
@@ -46,6 +46,8 @@ I’ve set up four of my own programs so you can try them right away. Choose a p
 **[Launch VP IDE](https://cbratschi.github.io/pm-anywhere/#vp-ide)** opens the original Virtual Pascal editor on the desktop. Press **F9** to build the example and **Ctrl+F9** to run it. The first build prepares the PMApp units on your computer and can take a minute or longer.
 
 [<img src="web/icons/pmview.png" width="24" height="24" alt="" /> **Launch PMView Pro**](https://cbratschi.github.io/pm-anywhere/?launch=pmview) opens the [English 31-day trial](docs/guide.md#try-pmview-pro) with a sample image. The first click downloads and verifies the original installer.
+
+[<img src="web/icons/doom.png" width="24" height="24" alt="" /> **Launch DOOM for OS/2**](https://cbratschi.github.io/pm-anywhere/?launch=doom) opens the original Warp 1.9b beta. Choose **Download and start** once. The browser checks the shareware ZIP and keeps it locally when storage is available. [Controls and native launchers](docs/guide.md#try-doom-for-os2).
 
 **More on the desktop** — Choose **Start → [SysBench](docs/guide.md#try-sysbench)** to download and run the benchmark. On a touchscreen, tap Editor+ or VP IDE for the [on-screen keyboard](docs/guide.md#using-a-touchscreen).
 
@@ -148,7 +150,7 @@ To try the original text-mode IDE, choose **VP IDE**. Press **F2** to save, **F9
 
 **Test the standard PM controls.** In a current source build, run `sh examples/run.sh controls` on macOS or Linux, or open `examples\Controls.cmd` on Windows. In the offline playground, select **PM Controls · Dialogs** and click **Run**. [Try the menus, notebook styles and standard dialogs](docs/pascal.md#pm-controls-10). The launchers compile the [Pascal source](web/demos/pascal/CONTROLS.PAS) for each run.
 
-**Try two more Pascal examples in a native build from source.** In [PMTHREAD.PAS](examples/pascal/PMTHREAD.PAS), a PMApp window keeps taking input while four workers calculate in parallel. Click again while the bars are moving, then resize the window. The [command-line version](examples/pascal/THREADS.PAS) lets you compare one, two, four and eight processors with the same executable. [Build and run both examples](docs/performance.md#run-the-same-os2-program-on-multiple-cpus). The `-cpus` option was added after 1.0.
+**Try two more Pascal examples.** In [PMTHREAD.PAS](examples/pascal/PMTHREAD.PAS), a PMApp window keeps taking input while four workers calculate. Click again while the bars are moving, then resize the window. The [command-line version](examples/pascal/THREADS.PAS) checks all eight results. Native and browser sessions now select multiple processors automatically when available. [Build both examples and compare the same workload with one or more CPUs](docs/performance.md#run-the-same-os2-program-on-multiple-cpus).
 
 ## Choose a package
 
@@ -186,7 +188,7 @@ The default frame recreates Warp 4. Choose Warp 3, CandyBarZ, eComStation or hos
 
 ## Launch the examples
 
-The packages include [my eleven original ZIPs](apps/README.md), the two sample images and Virtual Pascal with its examples. The native launchers retrieve PMView and SysBench on first use and verify them before running them. Start in the extracted package, or at the root of a checkout after building the launchers. The Windows launchers can also be opened in Explorer. The Unix launcher looks for `pm`, `pmweb` and `vpc` in the package root or in the checkout's `release/` directory. Use `sh examples/run.sh help` for the complete list.
+The packages include [my eleven original ZIPs](apps/README.md), the two sample images and Virtual Pascal with its examples. The current native launchers retrieve DOOM, PMView and SysBench on first use and verify them before running them. Start in the extracted package, or at the root of a checkout after building the launchers. The Windows launchers can also be opened in Explorer. The Unix launcher looks for `pm`, `pmweb` and `vpc` in the package root or in the checkout's `release/` directory. Use `sh examples/run.sh help` for the complete list.
 
 | Example | Windows | Linux and macOS | Program files |
 | --- | --- | --- | --- |
@@ -196,6 +198,7 @@ The packages include [my eleven original ZIPs](apps/README.md), the two sample i
 | Editor+ | `examples\EditorPlus.cmd` | `sh examples/run.sh editor` | Included · `edp101b2.zip` |
 | Mixomat | `examples\Mixomat.cmd` | `sh examples/run.sh mixomat` | Included · `mixom200.zip` |
 | Sound Blaster check | `examples\SoundBlasterCheck.cmd` | `sh examples/run.sh sound` | Included · `mixom200.zip` |
+| DOOM for OS/2 (1.2 preview) | `examples\Doom.cmd` | `sh examples/run.sh doom` | On demand · `dmos219s.zip` |
 | SysBench | `examples\Sysbench.cmd` | `sh examples/run.sh sysbench` | On demand · `sysb095d.zip` |
 | PMView trial | `examples\PMView.cmd` | `sh examples/run.sh pmview` | On demand · `pmvos2e_323.exe`. Optional image argument. |
 | Afterglow | `examples\Afterglow.cmd` | `sh examples/run.sh afterglow` | None. Runs the same bundled EXE as the Pascal playground. |
@@ -217,6 +220,7 @@ See the [compatibility table](docs/compatibility.md) for specific versions and t
 | [Bitmap Viewer 1.20](docs/guide.md#try-bitmap-viewer-on-windows) | Open, stretch and step through a two-image OS/2 bitmap array. |
 | [Editor+ and Mixomat](docs/guide.md#try-editor-and-mixomat) | Edit a private copy, try the calculator, or operate a virtual Sound Blaster mixer. |
 | [PMView Pro 3.23](docs/guide.md#try-pmview-pro) | Use the verified English trial to select, crop, undo, filter and convert an image. |
+| [DOOM for OS/2 Warp](docs/guide.md#try-doom-for-os2) | Try the original DIVE display and use Mixomat to adjust effects and music independently. |
 | [SysBench 0.9.5d](docs/guide.md#try-sysbench) | Compare all ten groups in [Windows and offline Edge](docs/verification.md#sysbench-095d). The scores include emulated CPU time and virtual devices. |
 | [Virtual Pascal](docs/pascal.md) | Compile in the playground or use VP2 with its original text screen, menus, keyboard and mouse. |
 | [Command-line tools](docs/guide.md#run-from-powershell) | Check XML, find duplicate files and convert PMMail messages. |
@@ -227,7 +231,7 @@ See the [compatibility table](docs/compatibility.md) for specific versions and t
 
 **Use trusted binaries.** The emulator, file readers and toolkit share the host process. The compatibility sandbox provides no hardened OS-level security boundary. Use a disposable VM for unknown software.
 
-**After 1.0.** I use the [responsiveness benchmark](docs/performance.md) to measure how long it takes to open a program, resize its window and work with an image. I’d also like to add persistent [extended attributes](docs/runtime.md#virtual-file-metadata) and direct audio. Extended attributes currently last for one session. The virtual mixer has no physical sound output or recording. The browser can still play short alerts such as `WinAlarm`.
+**In development.** The [responsiveness benchmark](docs/performance.md) measures how long it takes to open a program, resize its window and work with an image. A [DIVE test](docs/performance.md#measure-indexed-video) measures the cost of presenting indexed images. Programs can now play digital audio and MIDI. [Mixomat](docs/guide.md#try-editor-and-mixomat) controls virtual playback across sessions. Recording and persistent [extended attributes](docs/runtime.md#virtual-file-metadata) remain open.
 
 ## Build from source
 
@@ -348,7 +352,7 @@ Run `release/pm.exe -apis web/demos/pascal/COAST.EXE` for a static list or `rele
 - **Unicorn and Unicorn.js** use [GPLv2](third_party/unicorn/COPYING). For releases that include the engines, distribute the combined builds under GPLv2 and provide complete corresponding source alongside the downloads, including the exact engine sources, local changes and build scripts. This includes the CPU module delivered to browsers. The [runtime guide](docs/runtime.md#webassembly-cpu) describes the engine changes.
 - **Workplace Sans** comes from the author's [bitmap-enabled 1.04 archive](https://www.altsan.org/creative/fonts/workplace/wpsu_bit_104.zip). The two TTFs are unmodified. Keep the [copyright notice and SIL Open Font License 1.1](internal/pmfont/workplace/wpsu.txt) with distributions. Use `pm.exe -font-license` to read it. The web build also writes `web/vendor/workplace-sans.txt`.
 - **Other dependencies** include the [Go fonts](third_party/go-fonts.txt), [Go libraries](go.mod) and Tcl/Tk. Keep their notices with distributions. The Windows `tk` directory includes `distribution-license.txt` and a `license.terms` file in each script archive. See [native dependencies](docs/runtime.md#native-dependency) for build inputs and verification.
-- **Original applications** are distributed as [unchanged ZIPs](apps/README.md) with their own licenses, manuals and credits. The original PMView Pro and SysBench icons identify separate downloads. GitHub Pages serves the complete, unchanged PMView Pro 3.23 English installer from Hobbes on demand. The [publisher’s license](https://pmview.com/help/pmview/license_agreement.html) covers the 31-day trial. Keep the installer out of Git and all distribution packages.
+- **Original applications** are distributed as [unchanged ZIPs](apps/README.md) with their own licenses, manuals and credits. The original DOOM, PMView Pro and SysBench icons identify separate downloads. GitHub Pages serves the complete, unchanged PMView Pro 3.23 English installer from Hobbes on demand. The [publisher’s license](https://pmview.com/help/pmview/license_agreement.html) covers the 31-day trial. Keep the installer out of Git and all distribution packages.
 - **Private files** include `DSPRES.DLL`, extracted WarpSans data, disk images, local compiler kits, additional installers and personal documents. Keep them outside public releases.
 
 For a source release, review `git ls-files` and create an archive from the intended tag or commit. For a public browser build, start in a clean checkout, omit `-Demo` and publish only the [listed web assets](web/demos/README.md) with the required notices. The packager verifies the original archives and excludes locally installed extras.

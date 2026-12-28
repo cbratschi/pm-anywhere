@@ -74,7 +74,7 @@ Only the explicitly listed site assets are copied. The script rejects
 unexpected files in the public directory. Never publish the working
 `web/` folder, a developer's entire `release/` folder, or a local compiler
 pack. Keep the original program ZIPs intact, including their documentation
-and licenses. Only the shortcut icons for PMView and SysBench belong
+and licenses. Only the shortcut icons for DOOM, PMView and SysBench belong
 in Git and the distribution packages. Exclude their binaries, other
 downloaded installers, disk images and private fonts.
 
@@ -180,7 +180,7 @@ Preserve the author credits and the original third-party notices.
 
 Upload only the seven archives in `SHA256SUMS` and the checksum file.
 The repository demo and GitHub Pages both use the public desktop. The
-shortcut icons for PMView and SysBench identify on-demand downloads.
+shortcut icons for DOOM, PMView and SysBench identify on-demand downloads.
 
 ## Manual GitHub operations
 
