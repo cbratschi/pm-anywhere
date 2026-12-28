@@ -58,6 +58,7 @@ type ownerFrame struct {
 type window struct {
     Options
     guest        *pm.Machine
+    audio        *audioOutput
     painter      pmfont.Painter
     vectorText   bool     // Aqua renders outlines at the display's backing scale.
     warpOutlines bool     // Both private WarpSans display families are registered.
@@ -896,13 +897,19 @@ func (w *window) ownerImage(owner *pm.Presentation, remaining int) *image.RGBA {
 func (w *window) refresh() {
     m := w.guest
 
+    if w.audio != nil {
+        w.audio.mixer.sync(m)
+        w.audio.play(m.TakeAudio())
+    }
+
+    editor := w.showOwner()
+
+    //closing a modal window can destroy its interpreter and all its timers
     if m.Busy() {
         call("after", "1", "post resume")
     } else if delay := m.WakeDelay(); delay > 0 {
         call("wakeAfter", num(delay))
     }
-
-    editor := w.showOwner()
 
     w.paintFrame()
 

@@ -23,7 +23,11 @@ type documentWindow struct {
 // inherits the calling window's scale and opens next to its caption. Guest
 // layout errors are returned before the first visible paint.
 func (s *nativeSession) openDocument(m *pm.Machine, opts Options, temporary bool, bounds string) error {
-    w := &window{Options: opts, guest: m}
+    w := &window{
+        Options: opts,
+        guest:   m,
+        audio:   &s.audio,
+    }
     s.documentWindow = documentWindow{
         window:    w,
         view:      m.Presentation,

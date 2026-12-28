@@ -19,6 +19,7 @@ const (
 // Only the active document receives guest events, including modal dialog input.
 type nativeSession struct {
     documentWindow
+    audio        audioOutput      // Shared by all frames of the same guest.
     others       []documentWindow // Other live frames in this same PM process.
     listed       []pm.FrameInfo   // Last document captions and handles shown in the menus.
     cursor       int              // Next document queue to check for input.
@@ -65,6 +66,7 @@ func (s *nativeSession) close() {
 
     m.Choose, m.ChooseSave = nil, nil
 
+    s.audio.close()
     s.closeDocument()
 
     for _, other := range s.others {
@@ -122,6 +124,8 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
     w := s.window
     m := w.guest
 
+    s.audio.mixer.sync(m)
+
     if m.Busy() && event[0] == "theme" {
         theme, err := w.requestedTheme(event)
         if err != nil {
@@ -146,6 +150,21 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
         }
 
         return nil, event[0] == "close", nil
+    }
+
+    if event[0] == "workerWake" && m.Modal() && !m.BackgroundReady() {
+        //a sound refill must not rebuild the modal editor or consume dialog input
+        if _, err := m.WakeWorker(); err != nil {
+            return nil, false, err
+        }
+
+        s.audio.play(m.TakeAudio())
+
+        if delay := m.WakeDelay(); delay > 0 {
+            call("wakeAfter", num(delay))
+        }
+
+        return nil, false, nil
     }
 
     if event[0] == "choiceBar" {
@@ -228,6 +247,8 @@ func (g *sessionGroup) start(request *pm.SessionStart, opts Options) error {
     if err != nil {
         return err
     }
+
+    InitializeMixer(m)
 
     if err := m.Run(); err != nil {
         m.Close()

@@ -491,6 +491,10 @@ func start(o options) (int, error) {
     m.StandardDialogs = !o.headless && o.Theme != "native"
     m.SystemLanguage = o.Language
 
+    if !o.headless {
+        desktop.InitializeMixer(m)
+    }
+
     if err := m.Run(); err != nil {
         return 1, err
     }

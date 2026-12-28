@@ -86,6 +86,7 @@ func (w *window) openDialogWindow(view *pm.Presentation) dialogHost {
     *w = window{
         Options: saved.Options,
         guest:   saved.guest,
+        audio:   saved.audio,
         dpi:     saved.dpi,
         owners:  w.owners,
     }
