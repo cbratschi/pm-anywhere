@@ -355,10 +355,10 @@ function systemMenu() {
                   {},
               ]
             : []),
-        ...(guest?.canvas && guest.files.length
+        ...(guest?.files?.some(exportableFile)
             ? [
                   {
-                      label: local('~Export copy…', 'Kopie ~exportieren…'),
+                      label: local('~Export…', '~Exportieren…'),
                       action: () => command('export'),
                   },
                   {},

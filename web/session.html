@@ -112,12 +112,21 @@
                 </button>
             </form>
             <form method="dialog" class="pmBody">
+                <div
+                    id="exportHint"
+                    hidden
+                    data-de="Mehrere Dateien werden als ZIP heruntergeladen."
+                >
+                    Multiple files download as a ZIP.
+                </div>
                 <select autofocus size="7" id="files" aria-label="Virtual drive"></select>
                 <div class="pmActions">
                     <button value="import" data-de="Importieren…">Import…</button>
                     <button value="cancel" data-de="Abbrechen">Cancel</button>
                     <button value="open" data-de="Öffnen">Open</button>
-                    <button hidden value="export" data-de="Kopie exportieren">Export copy</button>
+                    <button hidden id="exportFiles" value="export" data-de="Exportieren">
+                        Export
+                    </button>
                 </div>
             </form>
         </dialog>

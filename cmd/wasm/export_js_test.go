@@ -1,0 +1,131 @@
+package main
+
+import (
+    "archive/zip"
+    "bytes"
+    "io"
+    "syscall/js"
+    "testing"
+
+    pm "pmanywhere/runtime"
+)
+
+// TestExportSelection checks direct downloads, relative ZIP paths and
+// distinct copies of a file with the same name in two guest directories.
+func TestExportSelection(t *testing.T) {
+    const (
+        original  = "C:\\NOTES.TXT"
+        backup    = "C:\\BACKUP\\NOTES.TXT"
+        script    = "C:\\START.CMD"
+        emptyFile = "C:\\EMPTY.BIN"
+        text      = "Gr\x81ezi\r\n" // CP850 text must survive a browser round trip.
+        binary    = "\x00\xff\x00"  // Neither a text conversion nor a terminating NUL is valid.
+    )
+
+    m := &pm.Machine{Drive: pm.NewDrive()}
+    inputs := map[string]string{
+        original:  text,
+        backup:    binary,
+        script:    "echo test",
+        emptyFile: "",
+    }
+
+    for name, data := range inputs {
+        if _, err := m.Drive.Put(name, []byte(data)); err != nil {
+            t.Fatal(err)
+        }
+    }
+
+    name, data, err := exportSelection(m, js.ValueOf([]any{original}))
+
+    if err != nil || name != "NOTES.TXT" || string(data) != text {
+        t.Fatalf("document %q, contents %q, error %v", name, data, err)
+    }
+
+    name, data, err = exportSelection(m, js.ValueOf([]any{script}))
+
+    if err != nil || name != "START.CMD.bin" || string(data) != inputs[script] {
+        t.Fatalf("script %q, contents %q, error %v", name, data, err)
+    }
+
+    name, data, err = exportSelection(m, js.ValueOf([]any{backup, emptyFile, original}))
+
+    if err != nil || name != "PMAnywhere.zip" {
+        t.Fatalf("archive %q, error %v", name, err)
+    }
+
+    archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    expected := map[string]string{
+        "BACKUP/NOTES.TXT": binary,
+        "EMPTY.BIN":        "",
+        "NOTES.TXT":        text,
+    }
+
+    if len(archive.File) != len(expected) {
+        t.Fatalf("ZIP contains %d files, want %d", len(archive.File), len(expected))
+    }
+
+    for _, file := range archive.File {
+        stream, err := file.Open()
+
+        if err != nil {
+            t.Fatal(err)
+        }
+
+        saved, readErr := io.ReadAll(stream)
+        closeErr := stream.Close()
+        want, selected := expected[file.Name]
+
+        if !selected || readErr != nil || closeErr != nil || string(saved) != want {
+            t.Fatalf("entry %q, contents %q, errors %v, %v", file.Name, saved, readErr, closeErr)
+        }
+
+        delete(expected, file.Name)
+    }
+}
+
+// TestInvalidExport rejects unlisted paths, repeated names, stale selections
+// and mounted drives. No data may escape from a partially valid request.
+func TestInvalidExport(t *testing.T) {
+    const (
+        program = "C:\\APP.EXE"
+        valid   = "C:\\NOTES.TXT"
+        other   = "C:\\OTHER.TXT"
+        hidden  = "C:\\FILE\u202eTXT.BIN" // Right-to-left override hides the real extension.
+    )
+
+    m := &pm.Machine{Drive: pm.NewDrive(), Name: program}
+
+    for _, path := range []string{program, valid, other, hidden} {
+        if _, err := m.Drive.Put(path, []byte(path)); err != nil {
+            t.Fatal(err)
+        }
+    }
+
+    if err := m.Drive.Mount("D", map[string][]byte{"README.TXT": []byte("mounted")}); err != nil {
+        t.Fatal(err)
+    }
+
+    cases := [][]any{
+        {},
+        {valid, valid},
+        {valid, "C:\\REMOVED.TXT"},
+        {valid, "C:\\SUB\\..\\NOTES.TXT"},
+        {valid, "D:\\README.TXT"},
+        {program},
+        {hidden},
+    }
+
+    for _, paths := range cases {
+        name, data, err := exportSelection(m, js.ValueOf(paths))
+
+        if err == nil || name != "" || data != nil {
+            t.Fatalf("exported %v as %q, error %v", paths, name, err)
+        }
+    }
+}

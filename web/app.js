@@ -116,7 +116,6 @@ let guest,
     menu,
     currentSize = '',
     graphical = false,
-    selectedCommand,
     workerTimer,
     drag,
     running = false;
@@ -1103,9 +1102,7 @@ function command(id) {
     }
 
     if (id === 'export') {
-        selectedCommand = id;
-
-        return showFilePicker(false);
+        return showFilePicker(false, true);
     }
 
     send(desktop ? 'desktopCommand' : 'command', id);
@@ -1114,8 +1111,11 @@ function command(id) {
 /**
  * Opens the virtual drive picker for a pending WinFileDlg or a host operation.
  * @param {boolean} save Whether to accept a new file name.
+ * @param {boolean} exporting Whether to select files for a browser download.
  */
-function showFilePicker(save) {
+function showFilePicker(save, exporting = false) {
+    const firstDocument = 0;
+
     notifyDesktop('present');
 
     if (save) {
@@ -1128,9 +1128,11 @@ function showFilePicker(save) {
     }
 
     // Selection is restricted to session files. Export never triggers a guest command.
-    const exporting = !guest.fileRequest && selectedCommand === 'export';
+    const files = el('files');
+    const choices = exporting ? guest.files.filter(exportableFile) : guest.files;
 
     el('import').accept = guest.canvas ? '' : '.bmp,.bma,.ico';
+    el('exportHint').hidden = !exporting;
 
     for (const b of el('picker').querySelectorAll('button')) {
         b.hidden =
@@ -1140,9 +1142,14 @@ function showFilePicker(save) {
                   (!!guest.fileRequest && b.value === 'import');
     }
 
-    el('files').replaceChildren(...guest.files.map((name) => new Option(name, name)));
+    files.multiple = exporting;
 
-    el('files').selectedIndex = 0;
+    files.replaceChildren(...choices.map((name) => new Option(name, name)));
+
+    files.selectedIndex = firstDocument;
+
+    updateExportButton();
+
     el('picker').returnValue = 'cancel';
 
     el('picker').showModal();
@@ -1565,34 +1572,58 @@ el('picker').onclose = finishFilePicker;
  * Resumes a guest file request or applies the selected desktop file action.
  */
 function finishFilePicker() {
+    const files = el('files');
+    const action = el('picker').returnValue;
+
+    if (files.multiple) {
+        const paths = Array.from(files.selectedOptions, (option) => option.value);
+
+        files.multiple = false;
+
+        if (action === 'export' && paths.length) {
+            downloadFiles(paths);
+        }
+
+        return;
+    }
+
     if (guest?.fileRequest === 'open') {
-        const path = el('picker').returnValue === 'open' ? el('files').value : '';
+        const path = action === 'open' ? files.value : '';
 
         return send('fileReply', path);
     }
 
-    if (el('picker').returnValue === 'export' && el('files').value) {
-        return downloadCopy(el('files').value);
-    }
-
-    if (el('picker').returnValue === 'import') {
+    if (action === 'import') {
         el('import').click();
-    }
-
-    if (el('picker').returnValue === 'open' && el('files').value) {
-        send('command', selectedCommand, el('files').value);
     }
 }
 
+el('files').onchange = updateExportButton;
 el('files').ondblclick = acceptFileChoice;
+el('files').onkeydown = acceptExportKey;
+
+/** An empty selection must never start a download. */
+function updateExportButton() {
+    el('exportFiles').disabled = !el('files').selectedOptions.length;
+}
+
+/** Accepts the entire highlighted range with Enter, leaving guest dialogs alone. */
+function acceptExportKey(event) {
+    if (event.key === 'Enter' && el('files').multiple) {
+        event.preventDefault();
+        acceptFileChoice();
+    }
+}
 
 /**
  * Accepts the highlighted file with the action that opened the picker.
  */
 function acceptFileChoice() {
-    const exporting = !guest?.fileRequest && selectedCommand === 'export';
+    const files = el('files');
 
-    el('picker').close(exporting ? 'export' : 'open');
+    if (files.selectedOptions.length) {
+        el('picker').close(files.multiple ? 'export' : 'open');
+    }
 }
 
 // The press that dismisses a menu belongs to the menu, even over a bitmap.

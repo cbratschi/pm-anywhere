@@ -79,7 +79,7 @@ func audioPackets() []any {
             "reset":    packet.Reset,
             "rate":     packet.Rate,
             "channels": packet.Channels,
-            "pcm":      kitBytes(data),
+            "pcm":      browserBytes(data),
         })
     }
 

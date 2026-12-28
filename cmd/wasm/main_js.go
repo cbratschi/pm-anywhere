@@ -36,11 +36,11 @@ func keepKit(kit []byte) {
     preparedKit = kit
 }
 
-// kitBytes copies the prepared archive into an independent browser buffer.
-func kitBytes(kit []byte) js.Value {
-    out := js.Global().Get("Uint8Array").New(len(kit))
+// browserBytes copies guest output into an independent browser buffer.
+func browserBytes(data []byte) js.Value {
+    out := js.Global().Get("Uint8Array").New(len(data))
 
-    js.CopyBytesToJS(out, kit)
+    js.CopyBytesToJS(out, data)
 
     return out
 }
@@ -61,6 +61,7 @@ func bytesFrom(value js.Value) []byte {
 // terminalView collects the original VIO runs, cursor and exit status for the worker.
 func terminalView() (map[string]any, error) {
     cells, cursor, err := guest.TerminalScreen()
+
     if err != nil {
         return nil, err
     }
@@ -124,14 +125,15 @@ func action(_ js.Value, args []js.Value) (result any) {
     switch args[0].String() {
         case "prepare-pmview":
             files, err := program.UnpackPMView(bytesFrom(args[1]))
+
             if err != nil {
                 return err.Error()
             }
 
             return map[string]any{
-                "program": kitBytes(files.Executable),
-                "tips":    kitBytes(files.Tips),
-                "help":    kitBytes(files.Help),
+                "program": browserBytes(files.Executable),
+                "tips":    browserBytes(files.Tips),
+                "help":    browserBytes(files.Help),
             }
 
         case "decode":
@@ -175,12 +177,13 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
             view, err := terminalView()
+
             if err != nil {
                 return err.Error()
             }
 
             if preparedKit != nil {
-                view["kit"] = kitBytes(preparedKit)
+                view["kit"] = browserBytes(preparedKit)
                 preparedKit = nil
             }
 
@@ -204,7 +207,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             if kit, err := vp.PrepareWithProgress(archive, nil, true, showBuiltUnit); err != nil {
                 return err.Error()
             } else {
-                return kitBytes(kit)
+                return browserBytes(kit)
             }
 
         case "compile":
@@ -213,6 +216,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
             r, e := vp.Compile(bytesFrom(args[1]), string(bytesFrom(args[2])))
+
             if e != nil {
                 return fmt.Sprintf("%s\n%v", r.Output, e)
             }
@@ -368,6 +372,7 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "members":
             data := bytesFrom(args[1])
             archive, e := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+
             if e != nil {
                 return e.Error()
             }
@@ -404,6 +409,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             lastBitmap, lastPreview = nil, nil
             archive := bytesFrom(args[2])
             name, data, e := program.Decode(args[1].String(), archive, member)
+
             if e != nil {
                 return e.Error()
             }
@@ -419,6 +425,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
             inputs, e := program.ArchiveInputs(archive, member)
+
             if e != nil {
                 return e.Error()
             }
@@ -438,6 +445,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
             guest, err = pm.NewWithDirectory(name, data, line, inputs.Libraries, inputs.Directory)
+
             if err != nil {
                 return err.Error()
             }
@@ -456,6 +464,7 @@ func action(_ js.Value, args []js.Value) (result any) {
 
             if name == "SYSBENCH.EXE" {
                 guest.Tools, err = program.SysbenchFiles(guest.Drive, archive)
+
                 if err != nil {
                     return err.Error()
                 }
@@ -464,6 +473,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             if !independent && len(args) == galleryArgs && args[loadInputStart].String() == "GALLERY.BMP" {
                 first, second := bytesFrom(args[galleryFirst]), bytesFrom(args[gallerySecond])
                 gallery, e := program.BitmapArray(first, second)
+
                 if e != nil {
                     return e.Error()
                 }
@@ -514,15 +524,21 @@ func action(_ js.Value, args []js.Value) (result any) {
 
         case "export":
             b, e := guest.Drive.CopyFile(args[1].String())
+
             if e != nil {
                 return e.Error()
             }
 
-            out := js.Global().Get("Uint8Array").New(len(b))
+            return browserBytes(b)
 
-            js.CopyBytesToJS(out, b)
+        case "exportFiles":
+            name, data, err := exportSelection(guest, args[1])
 
-            return out
+            if err != nil {
+                return err.Error()
+            }
+
+            return map[string]any{"name": name, "bytes": browserBytes(data)}
 
         case "trackButton":
             var changed bool
@@ -544,6 +560,7 @@ func action(_ js.Value, args []js.Value) (result any) {
 
         case "desktopCommand":
             starts, err := guest.SessionStarts(args[1].Int(), nextSessionID, pm.MaxSessions - 1)
+
             if err != nil {
                 return err.Error()
             }
@@ -577,6 +594,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             before := guest.Presentation
             drawing := guest.Drawing
             changed, err := guest.WakeWorker()
+
             if err != nil {
                 return err.Error()
             }
@@ -828,6 +846,7 @@ func action(_ js.Value, args []js.Value) (result any) {
 
         case "import":
             path, e := guest.Drive.Put(args[1].String(), bytesFrom(args[2]))
+
             if e != nil {
                 return e.Error()
             }

@@ -848,23 +848,49 @@ function clientKey(e) {
     }
 }
 
+/**
+ * Matches the drive accepted by Drive.CopyFile. Mounted drives remain read-only.
+ * @param {string} path Canonical OS/2 document path.
+ */
+function exportableFile(path) {
+    return path.startsWith('C:\\');
+}
+
 // Only a deliberate system menu action can copy a virtual file out.
 // Use a safe download extension, never a guest-specified host path.
 /**
- * Exports a copy of a virtual file without writing back to its source.
+ * Downloads one file or a ZIP of all chosen files as a single browser action.
+ * @param {string[]} paths Selected documents on the active virtual drive.
  */
-function downloadCopy(path) {
-    const bytes = pmAction('export', path);
+function downloadFiles(paths) {
+    const singleFile = 1;
+    const result = pmAction('exportFiles', paths);
 
-    if (typeof bytes === 'string') {
-        return message('PM Anywhere', bytes);
+    if (typeof result === 'string') {
+        return message('PM Anywhere', result);
     }
 
-    const link = document.createElement('a');
+    const type = paths.length > singleFile ? 'application/zip' : 'application/octet-stream';
 
-    link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
-    link.download = /\.txt$/i.test(path) ? 'PMAnywhere.txt' : 'PMAnywhere.bin';
+    downloadDocument(result.name, result.bytes, type);
+}
+
+/**
+ * Starts a download in the owning desktop. Firefox checks a download in
+ * a file-based iframe against the desktop's frame-src policy.
+ * @param {string} name Safe download name without a path.
+ * @param {BlobPart} data Original bytes or the saved source text.
+ * @param {string} type Media type for the downloaded document.
+ */
+function downloadDocument(name, data, type) {
+    //give the browser time to open the Blob before revoking the URL
+    const downloadLifetimeMS = 30000;
+    const host = desktop ? parent : window;
+    const link = host.document.createElement('a');
+
+    link.href = host.URL.createObjectURL(new host.Blob([data], { type }));
+    link.download = name;
 
     link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    host.setTimeout(() => host.URL.revokeObjectURL(link.href), downloadLifetimeMS);
 }
