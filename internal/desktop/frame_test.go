@@ -6,6 +6,8 @@ import (
     "path/filepath"
     "runtime"
     "testing"
+
+    "pmanywhere/internal/pmfont"
 )
 
 // TestMain keeps the optional benchmark and frame checks on Tk's startup thread.
@@ -35,7 +37,7 @@ func TestMain(m *testing.M) {
             }
         }
 
-        frameErr = initialize()
+        frameErr = initializeFrameTest()
 
         if frameErr == nil {
             frameErr = checkLiteralArguments()
@@ -65,11 +67,11 @@ func TestMain(m *testing.M) {
             }
 
             if frameErr == nil {
-                frameErr = checkSysbenchWindow()
+                frameErr = checkDialogApplication(checkSysbenchWindow)
             }
 
             if frameErr == nil {
-                frameErr = checkPMViewWindow()
+                frameErr = checkDialogApplication(checkPMViewWindow)
             }
 
             if frameErr == nil {
@@ -79,6 +81,47 @@ func TestMain(m *testing.M) {
     }
 
     os.Exit(m.Run())
+}
+
+// checkDialogApplication starts each Aqua dialog test with its own Tk window, as
+// in a normal launch. A recycled test window can still have pending native
+// moves that AppKit applies to the next guest's dialogs and floating tools.
+// It returns interpreter initialization errors and failures from check.
+func checkDialogApplication(check func() error) error {
+    if runtime.GOOS != "darwin" {
+        return check()
+    }
+
+    original := activeInterpreter()
+    guest, err := newWindowInterpreter()
+    if err != nil {
+        return err
+    }
+    defer deleteInterpreter(guest)
+
+    selectInterpreter(guest)
+
+    defer selectInterpreter(original)
+
+    return check()
+}
+
+// initializeFrameTest loads the optional private cache before Tk discovers
+// the process-local font families, following normal application startup.
+// It reports font loading and desktop initialization errors.
+func initializeFrameTest() error {
+    if path := os.Getenv("PMANYWHERE_TEST_FONT"); path != "" && os.Getenv("PMANYWHERE_TEST_FACE") == "" {
+        data, err := os.ReadFile(path)
+        if err != nil {
+            return err
+        }
+
+        if err := pmfont.InstallWarpSans(data); err != nil {
+            return err
+        }
+    }
+
+    return initialize()
 }
 
 // checkLiteralArguments protects the boundary shared by both Tk adapters.

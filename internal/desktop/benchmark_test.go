@@ -224,7 +224,10 @@ func runDesktopBenchmark(key string) error {
 
     defer group.closeAll(activeInterpreter())
 
-    group.open(m, Options{Language: "en", Theme: "warp4"}, false)
+    if err := group.open(m, Options{Language: "en", Theme: "warp4"}, false); err != nil {
+        return err
+    }
+
     call("update")
 
     sample.Render = elapsedMS(tick)

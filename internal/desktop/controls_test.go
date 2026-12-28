@@ -118,7 +118,8 @@ if {!$found} {error "a fitting PM group label was split between letters"}
 func (w *window) checkControlMenus() error {
     const open = `
 if {![pmMenu::shortcut m]} {error "no Menu tests heading"}
-update idletasks
+# Wait for the native popup before measuring its screen position.
+update
 set menu $::pmMenu::source(0)
 if {[$menu entrycget [$menu index "Disabled item"] -state] ne "disabled"} {
     error "the disabled item can be selected"
@@ -128,14 +129,18 @@ set canvas .pmMenu0.rows
 if {[$canvas itemcget defaultArrow$row -image] ne "pm-cascade-1"} {
     error "missing conditional arrow"
 }
-set x [expr {[winfo rootx $canvas]+[winfo width $canvas]-$::pmMenu::gutter/2}]
-set y [expr {[winfo rooty $canvas]+[lindex $::pmMenu::bounds(0) $row]+$::pmMenu::rowHeight/2}]
+lassign [$canvas coords defaultArrow$row] arrowX arrowY
+set x [expr {[winfo rootx $canvas]+int($arrowX-[$canvas canvasx 0])}]
+set y [expr {[winfo rooty $canvas]+int($arrowY-[$canvas canvasy 0])}]
+if {[pmMenu::hitAt $x $y] ne $canvas} {
+    error "default arrow at $x,$y outside [winfo geometry $canvas], mapped=[winfo ismapped $canvas]"
+}
 `
     const expand = `
 pmMenu::pointer release $x $y
 update idletasks
 if {$::pmMenu::count != 2 || [.pmMenu1.rows type defaultItem0] ne "rectangle"} {
-    error "the arrow did not expand a framed default"
+    error "default action row=$row, count=$::pmMenu::count, selected=$::pmMenu::selected(0), grab=[grab current .]"
 }
 pmMenu::key s
 `

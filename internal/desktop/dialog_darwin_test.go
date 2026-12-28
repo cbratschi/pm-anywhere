@@ -2,7 +2,10 @@
 
 package desktop
 
-import "fmt"
+import (
+    "bytes"
+    "fmt"
+)
 
 // init enables the AppKit ownership check in the shared Tk tests.
 func init() {
@@ -15,7 +18,25 @@ func checkMacOwners(w *window) error {
     const noMonitor = 0 // No AppKit event monitor token.
 
     if !dockIconActive {
-        return fmt.Errorf("AppKit did not accept the PM Anywhere Dock icon")
+        return fmt.Errorf("AppKit did not accept the application Dock icon")
+    }
+
+    root := w.guest.Presentation
+
+    for root.DialogOwner() != nil {
+        root = root.DialogOwner()
+    }
+
+    want := dockIcon
+
+    if id := root.FrameIconID(); id > 0 {
+        if art := w.guest.Image.Icon(id); art != nil {
+            want = pngData(art)
+        }
+    }
+
+    if !bytes.Equal(activeDockIcon, want) {
+        return fmt.Errorf("Dock artwork differs from the document icon")
     }
 
     child := macDrawable()
