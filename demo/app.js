@@ -1289,6 +1289,28 @@ function zoom() {
 }
 
 /**
+ * Finds the pointer in the desktop's coordinate system before measuring
+ * the grab offset. The iframe moves with the pointer and a large dialog
+ * may also be scaled. Snap both endpoints on the same physical grid.
+ * @param {PointerEvent} event Captured title bar event.
+ * @returns {{x: number, y: number}} Pointer position in CSS pixels.
+ */
+function titlePointer(event) {
+    if (!desktop) {
+        return { x: event.clientX, y: event.clientY };
+    }
+
+    const bounds = frameElement.getBoundingClientRect();
+    const x = bounds.left + (event.clientX * bounds.width) / innerWidth;
+    const y = bounds.top + (event.clientY * bounds.height) / innerHeight;
+
+    return {
+        x: Math.round(x * devicePixelRatio) / devicePixelRatio,
+        y: Math.round(y * devicePixelRatio) / devicePixelRatio,
+    };
+}
+
+/**
  * Saves the grab point once so rounding and clamping cannot accumulate.
  * @param {PointerEvent} event Initial title bar press.
  */
@@ -1303,10 +1325,13 @@ function startTitleDrag(event) {
         return;
     }
 
+    const { x, y } = titlePointer(event);
+    const position = desktop && frameElement.parentElement.style;
+
     drag = {
         id: event.pointerId,
-        x: desktop ? event.clientX : event.clientX - frame.offsetLeft,
-        y: desktop ? event.clientY : event.clientY - frame.offsetTop,
+        x: x - (desktop ? parseFloat(position.left) : frame.offsetLeft),
+        y: y - (desktop ? parseFloat(position.top) : frame.offsetTop),
     };
 
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -1314,8 +1339,7 @@ function startTitleDrag(event) {
 
 /**
  * Places the same point of the title bar under the pointer on each event.
- * Convert from the moving iframe to desktop pixels, including the scale
- * of an oversized dialog. Some browsers withhold screen coordinates.
+ * Some browsers withhold screen coordinates.
  * @param {PointerEvent} event Motion or final release of the captured pointer.
  */
 function moveTitle(event) {
@@ -1323,17 +1347,16 @@ function moveTitle(event) {
         return;
     }
 
-    if (desktop) {
-        const bounds = frameElement.getBoundingClientRect();
-        const position = frameElement.parentElement.style;
+    const { x, y } = titlePointer(event);
+    const left = x - drag.x;
+    const top = y - drag.y;
 
+    if (desktop) {
         notifyDesktop('move', {
             first: !drag.sent,
             last: event.type === 'pointerup',
-            left:
-                parseFloat(position.left) + ((event.clientX - drag.x) * bounds.width) / innerWidth,
-            top:
-                parseFloat(position.top) + ((event.clientY - drag.y) * bounds.height) / innerHeight,
+            left,
+            top,
         });
 
         drag.sent = true;
@@ -1342,8 +1365,6 @@ function moveTitle(event) {
     }
 
     const workspace = el('workspace');
-    const left = event.clientX - drag.x;
-    const top = event.clientY - drag.y;
 
     frame.style.left =
         Math.max(0, Math.min(workspace.clientWidth - frame.offsetWidth, left)) + 'px';
