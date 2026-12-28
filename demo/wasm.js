@@ -58,7 +58,13 @@ async function instantiatePM(go, source) {
 
         cpu.pmTransfer().set(goBytes(pointer, size));
 
-        return cpu.pmWrite(handle, address, size);
+        const status = cpu.pmWrite(handle, address, size);
+
+        if (status === success) {
+            cpu.pmChangeX86?.(handle, Number(address), size);
+        }
+
+        return status;
     }
 
     const pmcpu = {
@@ -66,8 +72,12 @@ async function instantiatePM(go, source) {
         writeMemory,
         readRegister: (handle, id) => globalThis.pmCPU.pmReadRegister(handle, id),
         writeRegister: (handle, id, value) => globalThis.pmCPU.pmWriteRegister(handle, id, value),
-        run: (handle, start, end, timeout, count) =>
-            globalThis.pmEmulate(handle, start, end, timeout, count),
+
+        /** Routes bounded main-thread video turns to the integer engine. */
+        run: (handle, start, end, timeout, count, video) =>
+            video && globalThis.pmCPU.pmRunX86 && !end && !timeout && count > 0
+                ? globalThis.pmCPU.pmRunX86(handle, Number(start), count)
+                : globalThis.pmEmulate(handle, start, end, timeout, count),
     };
     const result = await WebAssembly.instantiate(source, { ...go.importObject, pmcpu });
     const instance = result.instance ?? result;

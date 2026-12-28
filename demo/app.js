@@ -19,6 +19,14 @@ let displaySize = '0x0';
 let toolbarWidth = 0;
 let alarmAudio;
 
+// All guest frames on this desktop exchange only virtual output controls.
+const playback = new PMPlayback();
+
+globalThis.pmMixer = desktop ? (parent.pmMixer ??= {}) : {};
+
+document.addEventListener('pointerdown', () => playback.enable(), true);
+document.addEventListener('keydown', () => playback.enable(), true);
+
 /**
  * Plays a brief PM alarm when the browser has enabled audio for this frame.
  * A suspended audio context stays silent. Volume and mute remain host settings.
@@ -135,8 +143,13 @@ function message(title, body) {
  * Copies an RGBA raster into the backing store of a canvas.
  */
 function paint(canvas, pixels) {
-    canvas.width = pixels.width;
-    canvas.height = pixels.height;
+    if (canvas.width !== pixels.width) {
+        canvas.width = pixels.width;
+    }
+
+    if (canvas.height !== pixels.height) {
+        canvas.height = pixels.height;
+    }
 
     canvas
         .getContext('2d')
@@ -159,6 +172,7 @@ function status() {
  * Releases the current guest and clears its presentation state.
  */
 function endSession() {
+    playback.stop();
     suspendedFrames.clear();
     notifyDesktop('close');
     pointerTimer(null);
@@ -439,6 +453,12 @@ function render(first, restoring = false, keepFields = false) {
 
     fitWorkerDisplay();
 
+    if (guest.clientRequest && !fixed && !screen) {
+        fitDialog(frame, guest.clientRequest, false);
+
+        delete guest.clientRequest;
+    }
+
     if (guest.rect) {
         positionBitmap();
     }
@@ -520,6 +540,15 @@ function reconcileFrame(result) {
     const restored = pmAction('snapshot');
 
     if (restored.closed) {
+        //reuse a retired splash window unless the new frame already has a host
+        const siblings = frameElement.engine.frames;
+
+        if (result.frameID && ![...siblings].some((frame) => frame.handle === result.frameID)) {
+            frameElement.handle = result.frameID;
+
+            return result;
+        }
+
         endSession();
 
         return null;
@@ -561,7 +590,6 @@ function freezeOwner() {
     copy.style.height = '100%';
     copy.style.inset = '0';
     copy.style.resize = 'none';
-    copy.querySelector('#title').style.background = '#747474';
 
     for (const [i, canvas] of copy.querySelectorAll('canvas').entries()) {
         if (canvas.width && canvas.height) {
@@ -695,7 +723,10 @@ function send(...args) {
             args[0] === 'click' ||
             args[0] === 'doubleClick' ||
             (args[0] === 'press' && (args[1] < 0 || args[2] < 0)) ||
-            (args[0] === 'drag' && args[3]);
+            (args[0] === 'drag' && args[3]) ||
+            (args[0] === 'videoButton' && !args[5]) ||
+            args[0] === 'keyUp' ||
+            args[0] === 'releaseKeys';
 
         if (!release) {
             return;
@@ -714,10 +745,18 @@ function send(...args) {
         return failed(result);
     }
 
+    if (result.audio) {
+        playback.play(result.audio);
+
+        delete result.audio;
+    }
+
     if (result.busy) {
         const current = session;
 
-        if (result.delay > 0) {
+        if (globalThis.pmActivePool?.pending) {
+            globalThis.pmActivePool.whenReady(() => jobs.port2.postMessage(current));
+        } else if (result.delay > 0) {
             setTimeout(() => jobs.port2.postMessage(current), result.delay);
         } else {
             jobs.port2.postMessage(current);
@@ -750,7 +789,15 @@ function send(...args) {
 
     if (result.unchanged) {
         if (result.background) {
+            guest.background = true;
+
             scheduleWorker();
+        } else if (result.workerDelay !== undefined) {
+            clearTimeout(workerTimer);
+
+            if (result.workerDelay > 0) {
+                workerTimer = setTimeout(wakeWorker, result.workerDelay, session);
+            }
         }
 
         if (result.imageCursor !== undefined && guest?.canvas) {
@@ -905,6 +952,7 @@ function load(name, data, member = '', ...input) {
  * @returns {unknown} Result of the initial guest command.
  */
 function loadImage(action, name, data, member, input) {
+    playback.stop();
     suspendedFrames.clear();
     dismiss();
 
@@ -1137,6 +1185,8 @@ function chooseMember(name, members) {
     return new Promise((resolve) => {
         dialog.onclose = () => resolve(dialog.returnValue === 'open' ? list.value : '');
 
+        //show the hidden desktop frame before asking which executable to run
+        notifyDesktop('present');
         dialog.showModal();
     });
 }
@@ -1565,7 +1615,9 @@ function dismissOutsideMenu(event) {
 
     if (
         event.button === primaryButton &&
-        (el('filePane').contains(event.target) || event.target.closest('.pmTool'))
+        (el('filePane').contains(event.target) ||
+            event.target.closest('.pmTool') ||
+            (guest?.videoInput && client.contains(event.target)))
     ) {
         menuPointer = event.pointerId;
 
@@ -1642,6 +1694,16 @@ document.addEventListener('keydown', (e) => {
 
     clientKey(e);
 });
+document.addEventListener('keyup', clientKey);
+
+/** Releases held video keys when the session loses focus. */
+function releaseVideoKeys() {
+    if (running && guest?.videoInput) {
+        send('releaseKeys');
+    }
+}
+
+window.addEventListener('blur', releaseVideoKeys);
 window.addEventListener('resize', () => {
     if (guest) {
         drawCaption();
@@ -1667,12 +1729,16 @@ new ResizeObserver(scheduleSize).observe(client);
 /**
  * Instantiates the x86 engine for a single guest.
  */
-function createCPU() {
-    return MUnicorn({
+async function createCPU() {
+    const cpu = await MUnicorn({
         instantiateWasm(imports, receive) {
             receive(new WebAssembly.Instance(cpuModule, imports), cpuModule);
         },
     });
+
+    pmTrackX86(cpu);
+
+    return cpu;
 }
 
 // Initialize both Wasm modules locally. Never send selected files to a server.
@@ -1712,6 +1778,9 @@ async function boot() {
 
     if (!ideFrame) {
         globalThis.pmCPU = await createCPU();
+
+        pmEnableProcessors(cpuModule, pmProcessor);
+
         globalThis.pmEmulate = (handle, start, end, timeout, count) =>
             pmCPU._uc_emu_start(handle, BigInt(start), BigInt(end), BigInt(timeout), count);
     }
@@ -1940,6 +2009,9 @@ async function startProgram(data) {
                 help,
             );
         }
+
+        case 'doom':
+            return load('dmos219s.zip', data.kit, 'DOOM.EXE');
 
         case 'sysbench':
             return load(

@@ -1,3 +1,5 @@
+@import 'dialog.css';
+
 * {
     box-sizing: border-box;
 }
@@ -380,28 +382,20 @@ hr {
     border-top: 1px solid gray;
     border-bottom: 1px solid white;
 }
-#downloadDialog {
+#downloadDialog,
+#launchDialog {
     width: min(380px, 95vw);
-    background: var(--face);
-    color: black;
-    border: none;
-    padding: 5px;
-    box-shadow: var(--raised), 3px 4px #00253f58;
-    font: 14px/1.4 Arial, sans-serif;
 }
-#downloadDialog p {
-    margin: 12px;
-}
-#downloadDialog > div:last-of-type {
+#launchDialog section {
     display: flex;
-    justify-content: center;
-    gap: 8px;
-    padding: 4px 8px 12px;
+    align-items: center;
+    gap: 12px;
+    margin: 4px 0 16px;
+    overflow-wrap: anywhere;
 }
-#downloadDialog button {
-    min-width: 88px;
-    font-weight: bold;
-    padding: 6px 12px;
+#launchIcon {
+    flex: none;
+    image-rendering: pixelated;
 }
 #downloadError {
     color: #730000;

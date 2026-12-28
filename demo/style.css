@@ -1,8 +1,10 @@
+@import 'dialog.css';
+
 * {box-sizing:border-box}
 [hidden] {display:none!important}
 body {margin:0; font:14px Arial,sans-serif; color:#121212; background:#007e80; height:100vh; height:100dvh; display:flex;flex-direction:column}
-button,select,dialog,header,footer,#frame {font:inherit;color:inherit;background:#ccc}
-button,select,dialog {border:2px outset #eee;border-radius:0}
+button,select,header,footer,#frame {font:inherit;color:inherit;background:#ccc}
+button,select {border:2px outset #eee;border-radius:0}
 button,select {padding:4px 9px}
 button:enabled,select {cursor:pointer}
 button:active {border-style:inset}
@@ -42,8 +44,9 @@ main {flex:1;min-height:0;display:grid;place-items:center;position:relative;over
     content: '';
     position: absolute;
     inset: 0;
-    border: 2px solid;
-    border-color: #fff #777 #777 #fff;
+    border: 1px solid;
+    border-color: var(--pm-raised-edge);
+    box-shadow: var(--pm-frame-bevel);
     pointer-events: none;
 }
 #frame.fixedDialog {resize:none;min-width:0;min-height:0}
@@ -61,7 +64,7 @@ main {flex:1;min-height:0;display:grid;place-items:center;position:relative;over
 #caption #system:hover,.pmTool .toolSystem:hover {box-shadow:inset 1px 1px white,inset -1px -1px #555}
 #caption #system:is(:active,[aria-expanded=true]),.pmTool .toolSystem:is(:active,[aria-expanded=true]) {box-shadow:inset 1px 1px #555,inset -1px -1px white}
 #system:has(canvas[hidden])::before {content:'◆';color:#210890}
-#title {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;line-height:17px;border:1px inset #ddd;background:#210890;color:white;padding-left:6px;margin:0 1px;touch-action:none}
+#title {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;line-height:17px;border:1px solid;border-color:var(--pm-recessed-edge);background:#210890;color:white;padding-left:6px;margin:0 1px;touch-action:none}
 .warp3 #title {background:#400080}
 .candybarz #title {text-align:center;background:repeating-linear-gradient(transparent 0 2px,#ffb74666 2px 3px),linear-gradient(90deg,#e67248,#6831a1);text-shadow:0 1px 2px #211035}
 #frame.ecs #caption,#frame.native #caption {height:25px;min-height:25px}
@@ -69,7 +72,7 @@ main {flex:1;min-height:0;display:grid;place-items:center;position:relative;over
 .ecs #title,.native #title {line-height:23px;background:#353692;font:bold 14px/23px Arial}
 #frame.ecs #caption button:not(#system) {width:24px;height:24px}
 #frame.native {padding:3px;border-radius:6px;background:#eee;font:14px system-ui}
-#frame.native::before {border:1px solid #ddd;border-radius:inherit}
+#frame.native::before {border:1px solid #ddd;border-radius:inherit;box-shadow:none}
 #frame.guestScreen {padding:0}
 .native #title {background:#eee;color:#222;border:none}
 
@@ -99,14 +102,14 @@ nav button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
     overflow: hidden;
     background: white;
     margin: 1px;
-    outline: 1px inset #eee;
+    box-shadow: -1px -1px var(--pm-shade), 1px 1px white;
 }
 #bitmap {position:absolute;transform-origin:0 0;will-change:transform}
 #filePane.pmClient:not([hidden]) + #bitmap {pointer-events:none}
-.pmTool {position:absolute;top:40px;right:4px;max-width:100%;z-index:2;border:2px outset #eee;background:#ccc;color:black}
+.pmTool {position:absolute;top:40px;right:4px;max-width:100%;z-index:2;border:1px solid;border-color:var(--pm-raised-edge);box-shadow:var(--pm-frame-bevel);padding:1px;background:#ccc;color:black}
 .pmTool .toolBar {display:flex;align-items:center;touch-action:none}
 .pmTool .toolView {touch-action:none}
-.pmTool .toolName {flex:1;background:var(--pm-accent,#210890);color:white;border:1px inset #ccc;padding:1px 5px;cursor:move}
+.pmTool .toolName {flex:1;background:var(--pm-accent,#210890);color:white;border:1px solid;border-color:var(--pm-recessed-edge);padding:1px 5px;cursor:move}
 .pmTool button {padding:0;border:0}
 .pmTool canvas {display:block;max-width:100%}
 .pmTool .toolClose,.pmTool .toolSystem canvas {width:18px;height:18px}
@@ -137,11 +140,6 @@ nav button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
 .popup .cascadeArrow {grid-column:4;width:18px;height:18px;justify-self:end;pointer-events:none}
 .popup button:disabled {color:#777;text-shadow:1px 1px white}
 .popup hr {width:calc(100% - 6px);margin:3px;border:0;border-top:1px solid #888;border-bottom:1px solid #fff}
-dialog {max-width:min(90vw,500px);padding:10px;min-width:min(300px,90vw)}
-dialog::backdrop {background:#00142c4d}
-dialog b {display:block;background:#210890;color:white;padding:5px;margin-bottom:10px}
-dialog pre {font:14px/1.4 Arial;white-space:pre-wrap;max-height:60vh;overflow:auto}
-#members,#files {display:block;width:100%;background:white;margin:9px 0}
 #restore {position:absolute;bottom:10px;left:10px}
 @media(max-width:650px){header{flex-wrap:wrap;gap:4px;padding:6px}header strong{width:100%}header button,select{font-size:12px;padding:4px}footer{font-size:11px}#frame{resize:none}}
 
@@ -217,4 +215,7 @@ body.desktop { background:#ccc }
 .desktop header,.desktop footer { display:none }
 .desktop #frame { inset:0!important;width:100%!important;height:100%!important;resize:none }
 .desktop #empty { color:#333;font:bold 14px Arial }
-.desktop.inactive #title { background:#747474 }
+/* A suspended owner retains its own theme when the front dialog changes. */
+:is(:host(.ownerView), .desktop.inactive, body:has(.pmDialog[open])) :is(#frame.warp4, #frame.candybarz) #title {background:#777799}
+:is(:host(.ownerView), .desktop.inactive, body:has(.pmDialog[open])) #frame.warp3 #title {background:#ccc;color:#777}
+:is(:host(.ownerView), .desktop.inactive, body:has(.pmDialog[open])) #frame.ecs #title {background:#838385}

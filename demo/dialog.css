@@ -1,0 +1,278 @@
+/* Match the raised PM frame and the recessed caption and client on both hosts.
+   Browser-defined inset and outset colors vary with the rendering engine. */
+#frame,
+.pmDialog {
+    --pm-shade: #555;
+    --pm-raised-edge: white var(--pm-shade) var(--pm-shade) white;
+    --pm-recessed-edge: var(--pm-shade) white white var(--pm-shade);
+    --pm-frame-bevel: inset 1px 1px #eee, inset -1px -1px #808080;
+}
+
+/* The desktop owns its theme. In a session the PM frame owns it instead. */
+.pmDialog {
+    --pm-face: #ccc;
+    --pm-title: #210890;
+    --pm-control: 18px;
+    width: fit-content;
+    min-width: min(300px, 95vw);
+    max-width: min(500px, 95vw);
+    max-height: 95dvh;
+    padding: 3px;
+    border: 1px solid;
+    border-color: var(--pm-raised-edge);
+    border-radius: 0;
+    background: var(--pm-face);
+    box-shadow: var(--pm-frame-bevel);
+    color: black;
+    font: 13px/1.35 Arial, sans-serif;
+}
+
+body:is(.warp3, :has(#frame.warp3)) .pmDialog {
+    --pm-title: #400080;
+}
+body:is(.ecs, :has(#frame.ecs)) .pmDialog {
+    --pm-face: #d7d7d7;
+    --pm-title: #353692;
+    --pm-control: 24px;
+}
+body:is(.candybarz, :has(#frame.candybarz)) .pmCaption b {
+    background: repeating-linear-gradient(transparent 0 2px, #ffb74666 2px 3px),
+        linear-gradient(90deg, #e67248, #6831a1);
+    text-align: center;
+    text-shadow: 0 1px 2px #211035;
+}
+body:is(.native, :has(#frame.native)) .pmDialog {
+    --pm-face: #eee;
+    --pm-title: #195380;
+    --pm-control: 24px;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    box-shadow: none;
+    font: 14px system-ui;
+}
+body:is(.native, :has(#frame.native)) .pmCaption b {
+    background: #eee;
+    color: #222;
+    border-color: transparent;
+}
+
+.pmDialog::backdrop {
+    background: transparent;
+}
+.pmDialog[open] {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+.pmCaption {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 1px;
+    user-select: none;
+}
+.pmCaption::before {
+    content: '';
+    flex: none;
+    width: var(--pm-control);
+    height: var(--pm-control);
+    background: url('logo.svg') center / 16px 16px no-repeat;
+}
+.pmCaption b {
+    flex: 1;
+    overflow: hidden;
+    padding: 0 6px;
+    border: 1px solid;
+    border-color: var(--pm-recessed-edge);
+    background: var(--pm-title);
+    color: white;
+    line-height: calc(var(--pm-control) - 1px);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The launcher can open before Wasm loads. Follow chrome.Control's 13-pixel
+   Warp close box with a recessed inner edge and a diagonal raised stroke. */
+.pmCaption button,
+.pmCaption button:active {
+    display: grid;
+    place-items: center;
+    position: relative;
+    flex: none;
+    width: var(--pm-control);
+    height: var(--pm-control);
+    padding: 0;
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    cursor: default;
+}
+.pmCaption button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+.pmCaption button::before,
+.pmCaption button::after {
+    content: '';
+    grid-area: 1 / 1;
+    box-sizing: border-box;
+    border: 1px solid;
+}
+.pmCaption button::before {
+    width: 13px;
+    height: 13px;
+    border-color: var(--pm-raised-edge);
+}
+.pmCaption button::after {
+    width: 9px;
+    height: 9px;
+    border-color: var(--pm-recessed-edge);
+    background: linear-gradient(135deg, transparent 35%, white 35% 45%,
+        var(--pm-face) 45% 55%, var(--pm-shade) 55% 65%, transparent 65%);
+}
+.pmCaption button:active::before {
+    border-color: var(--pm-recessed-edge);
+    transform: translate(1px, 1px);
+}
+.pmCaption button:active::after {
+    border-color: var(--pm-raised-edge);
+    transform: translate(1px, 1px);
+}
+/* Warp 3 has no separate close button. Cancel and Escape remain available. */
+body:is(.warp3, :has(#frame.warp3)) .pmCaption button {
+    display: none;
+}
+
+.pmBody {
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding: 12px;
+    border: 1px solid;
+    border-color: var(--pm-recessed-edge);
+}
+.pmBody p,
+.pmBody pre {
+    margin: 0 0 12px;
+}
+.pmBody pre {
+    font: inherit;
+    white-space: pre-wrap;
+    user-select: text;
+}
+.pmActions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+}
+
+/* Like WC_BUTTON, keep the outer black rule and reverse both inner edges
+   on press. The dotted keyboard focus is independent of the default rule. */
+.pmBody button {
+    appearance: none;
+    min-width: 76px;
+    max-width: 100%;
+    padding: 4px 12px;
+    border: 1px solid black;
+    border-radius: 0;
+    background: var(--pm-face);
+    color: black;
+    box-shadow: inset 1px 1px white, inset -1px -1px var(--pm-shade),
+        inset 2px 2px white, inset -2px -2px #808080;
+    font: inherit;
+    line-height: 15px;
+    white-space: normal;
+    cursor: default;
+}
+.pmBody button:active {
+    padding: 5px 11px 3px 13px;
+    box-shadow: inset 1px 1px var(--pm-shade), inset -1px -1px white,
+        inset 2px 2px #808080, inset -2px -2px white;
+}
+.pmBody button:focus-visible {
+    outline: 1px dotted;
+    outline-offset: -5px;
+}
+.pmBody button[autofocus],
+.pmBody button:is([value='open'], [value='save'], [value='export']) {
+    border-width: 2px;
+    margin: -1px;
+}
+
+.pmBody input,
+.pmBody select {
+    appearance: none;
+    min-width: 0;
+    max-width: 100%;
+    padding: 2px 4px;
+    border: 1px solid;
+    border-color: var(--pm-recessed-edge);
+    border-radius: 0;
+    background: white;
+    box-shadow: inset 1px 1px black;
+    color: black;
+    font: inherit;
+}
+.pmBody input:focus,
+.pmBody select:focus {
+    outline: 1px dotted black;
+    outline-offset: -3px;
+}
+.pmDrive {
+    display: inline-flex;
+    position: relative;
+    vertical-align: middle;
+}
+.pmDrive select {
+    padding-right: 24px;
+}
+.pmDrive::before,
+.pmDrive::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+}
+.pmDrive::before {
+    inset: 2px 1px 1px auto;
+    width: 16px;
+    border: 1px solid;
+    border-color: var(--pm-raised-edge);
+    background: var(--pm-face);
+}
+/* Match the eight-by-six-pel SBMP_COMBODOWN triangle. */
+.pmDrive::after {
+    right: 6px;
+    top: calc(50% - 3px);
+    border: solid transparent;
+    border-width: 6px 4px 0;
+    border-top-color: black;
+}
+.pmDrive:active::before {
+    border-color: var(--pm-recessed-edge);
+}
+.pmDrive:active::after {
+    transform: translate(1px, 1px);
+}
+.pmBody select[size] {
+    display: block;
+    width: 100%;
+    margin-bottom: 12px;
+}
+.pmBody select[size] option:checked {
+    color: white;
+    -webkit-text-fill-color: white;
+    background: linear-gradient(var(--pm-title), var(--pm-title));
+}
+.pmBody label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 12px;
+}
+.pmBody input {
+    flex: 1;
+}

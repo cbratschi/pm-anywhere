@@ -187,10 +187,6 @@ function archiveTransaction(mode, request) {
  * @returns {Promise<Response|undefined>} Unverified data for the caller to check.
  */
 async function storedArchive(name, url) {
-    if (location.protocol === 'file:') {
-        return;
-    }
-
     try {
         const record = await archiveTransaction('readonly', (store) => store.get([name, url]));
 
@@ -199,6 +195,10 @@ async function storedArchive(name, url) {
         }
     } catch {
         //try the previous cache when IndexedDB is unavailable
+    }
+
+    if (location.protocol === 'file:') {
+        return;
     }
 
     try {
@@ -218,10 +218,6 @@ async function storedArchive(name, url) {
  * @returns {Promise<boolean>} True if a store accepted the file.
  */
 async function storeArchive(name, url, bytes, headers = {}) {
-    if (location.protocol === 'file:') {
-        return false;
-    }
-
     try {
         await archiveTransaction('readwrite', (store) =>
             store.put({ bytes, headers }, [name, url]),
@@ -230,6 +226,11 @@ async function storeArchive(name, url, bytes, headers = {}) {
         return true;
     } catch {
         //an older browser may only offer Cache Storage
+    }
+
+    //only IndexedDB may accept a file URL as an archive key
+    if (location.protocol === 'file:') {
+        return false;
     }
 
     try {
@@ -514,6 +515,19 @@ function pmCompiler(url, shared = false) {
     );
 
     return new OfflineWorker(script);
+}
+
+/**
+ * Starts one independent x86 worker. Its compiled Wasm module comes from
+ * the owner after construction, including on opaque file origins.
+ * @returns {Worker} Worker without any guest files or shared heap.
+ */
+function pmProcessor() {
+    if (!offlineKit) {
+        return new Worker('cpu-worker.js');
+    }
+
+    return new OfflineWorker(new Blob([offlineKit.processor], { type: 'text/javascript' }));
 }
 
 /**
