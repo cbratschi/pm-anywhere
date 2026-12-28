@@ -6,6 +6,10 @@ const menuSeparator = /[\b\t]/;
 // Only a completely translated menu can change guest mnemonics.
 let translateMenu = false;
 
+// A retained snapshot can be displayed repeatedly while only video changes.
+let currentMenuBar;
+let menuLanguage;
+
 /**
  * Checks the entire menu before translating any of its mnemonics.
  * @param {Array} items Current PM menu entries.
@@ -380,7 +384,16 @@ function systemMenu() {
  * Refreshes the application's menu bar.
  */
 function menus() {
-    const signature = JSON.stringify(guest.menus) + el('language').value;
+    const language = el('language').value;
+
+    if (guest.menus === currentMenuBar && language === menuLanguage) {
+        return;
+    }
+
+    currentMenuBar = guest.menus;
+    menuLanguage = language;
+
+    const signature = JSON.stringify(guest.menus) + language;
 
     if (signature === menuSignature) {
         return;
@@ -389,7 +402,7 @@ function menus() {
     dismiss();
 
     menuSignature = signature;
-    translateMenu = el('language').value === 'de' && hasMenuCaptions(guest.menus);
+    translateMenu = language === 'de' && hasMenuCaptions(guest.menus);
 
     el('menus').replaceChildren();
 

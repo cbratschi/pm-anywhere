@@ -100,6 +100,7 @@ func startupView() any {
     }
 
     guest.AsyncStartup = false
+    guest.AsyncWorkers = true
 
     return view(true)
 }
@@ -113,6 +114,10 @@ func action(_ js.Value, args []js.Value) (result any) {
             result = fmt.Sprint(v)
         }
     }()
+
+    readMixer()
+
+    defer writeMixer()
 
     var err error
 
@@ -413,7 +418,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                 line = "C:\\"
             }
 
-            libraries, dates, e := program.ArchiveModules(archive, member)
+            inputs, e := program.ArchiveInputs(archive, member)
             if e != nil {
                 return e.Error()
             }
@@ -422,22 +427,23 @@ func action(_ js.Value, args []js.Value) (result any) {
                 file := args[i].String()
 
                 if strings.HasSuffix(strings.ToUpper(file), ".DLL") {
-                    if err := libraries.Add(file, bytesFrom(args[i + 1])); err != nil {
+                    if err := inputs.Libraries.Add(file, bytesFrom(args[i + 1])); err != nil {
                         return err.Error()
                     }
                 } else if independent && file == start.Document {
                     line = start.Arguments()
                 } else if !independent && line == "" {
-                    line = "C:\\" + file
+                    line = inputs.DocumentArgument(file)
                 }
             }
 
-            guest, err = pm.NewWithLibraries(name, data, line, libraries)
+            guest, err = pm.NewWithDirectory(name, data, line, inputs.Libraries, inputs.Directory)
             if err != nil {
                 return err.Error()
             }
 
-            dates.Apply(guest.Drive)
+            readMixer()
+            inputs.Times.Apply(guest.Drive)
 
             guest.AsyncFiles = true
             guest.StandardDialogs = true
@@ -483,7 +489,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                 for i := loadInputStart; i + 1 < len(args); i += stride {
                     path := args[i].String()
 
-                    if libraries[strings.ToUpper(path)] != nil {
+                    if inputs.Libraries[strings.ToUpper(path)] != nil {
                         continue
                     }
 
@@ -568,16 +574,29 @@ func action(_ js.Value, args []js.Value) (result any) {
             err = guest.ReplyFile(args[1].String())
 
         case "workerWake":
+            before := guest.Presentation
+            drawing := guest.Drawing
             changed, err := guest.WakeWorker()
             if err != nil {
                 return err.Error()
             }
 
-            if !changed {
-                return map[string]any{
+            if !changed ||
+                guest.VideoPending() && guest.Presentation == before && guest.Drawing == drawing {
+                result := map[string]any{
                     "unchanged":  true,
-                    "background": guest.BackgroundReady(),
+                    "background": guest.BackgroundReady() || guest.VideoPending(),
                 }
+
+                if audio := audioPackets(); len(audio) != 0 {
+                    result["audio"] = audio
+                }
+
+                if guest.Modal() {
+                    result["workerDelay"] = guest.WakeDelay()
+                }
+
+                return result
             }
 
         case "resume":
@@ -712,6 +731,21 @@ func action(_ js.Value, args []js.Value) (result any) {
 
         case "key":
             err = guest.Key(rune(args[1].Int()), args[2].Int(), args[3].Int())
+
+        case "videoButton":
+            err = guest.VideoButton(
+                args[1].Int(),
+                args[2].Int(),
+                args[3].Int(),
+                args[4].Int(),
+                args[5].Bool(),
+            )
+
+        case "keyUp":
+            err = guest.KeyUp(rune(args[1].Int()), args[2].Int(), args[3].Int())
+
+        case "releaseKeys":
+            err = guest.ReleaseKeys()
 
         case "press", "click", "doubleClick":
             paused := guest.Busy()

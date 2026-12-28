@@ -175,7 +175,15 @@ class ReleaseChecks(unittest.TestCase):
             assets[name] = base64.b64encode(data).decode('ascii')
 
         expected = set(assets)
-        demo = dict(session='', preview='', worker='', unpack='worker()', files=assets, ide=False)
+        demo = dict(
+            session='',
+            preview='',
+            worker='',
+            processor='processor()',
+            unpack='worker()',
+            files=assets,
+            ide=False,
+        )
 
         def encoded():
             """Encode the same assignment as the standalone file generator."""
@@ -183,17 +191,19 @@ class ReleaseChecks(unittest.TestCase):
 
         check_offline(encoded(), expected)
 
-        unpack = demo.pop('unpack')
+        for name in ('processor', 'unpack'):
+            worker = demo.pop(name)
 
-        with self.assertRaises(ValueError):
-            check_offline(encoded(), expected)
+            with self.subTest(missing=name), self.assertRaises(ValueError):
+                check_offline(encoded(), expected)
 
-        demo['unpack'] = ''
+            demo[name] = ''
 
-        with self.assertRaises(ValueError):
-            check_offline(encoded(), expected)
+            with self.subTest(empty=name), self.assertRaises(ValueError):
+                check_offline(encoded(), expected)
 
-        demo['unpack'] = unpack
+            demo[name] = worker
+
         sample = DESKTOP_APPS['editor']
         original = assets.pop(sample)
 

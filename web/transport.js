@@ -517,6 +517,19 @@ function pmCompiler(url, shared = false) {
 }
 
 /**
+ * Starts one independent x86 worker. Its compiled Wasm module comes from
+ * the owner after construction, including on opaque file origins.
+ * @returns {Worker} Worker without any guest files or shared heap.
+ */
+function pmProcessor() {
+    if (!offlineKit) {
+        return new Worker('cpu-worker.js');
+    }
+
+    return new OfflineWorker(new Blob([offlineKit.processor], { type: 'text/javascript' }));
+}
+
+/**
  * Starts a short-lived archive reader using the same code offline and on HTTP.
  * @returns {Worker} Isolated worker that receives the shared Go module.
  */

@@ -9,6 +9,7 @@ const { pathToFileURL } = require('node:url');
 
 const { chromium, firefox, webkit } = require('playwright');
 
+const { checkPlayback, pmWorkers } = require('./check-host.cjs');
 const { scores } = require('./sysbench.cjs');
 
 const channel = process.env.PM_BROWSER || 'msedge';
@@ -1117,6 +1118,10 @@ async function checkSmallMixer(page, frame) {
  * Switches notebook pages and changes the guest mixer's controls.
  */
 async function mixomat(page, frame) {
+    if (!online) {
+        await checkPlayback(frame);
+    }
+
     const host = await frame.frameElement();
     const grip = await host.evaluate(
         (node) => node.parentElement.querySelector('.resizeGrip')?.offsetWidth,
@@ -3680,7 +3685,7 @@ async function exercise(browser, check, locale) {
             );
         }
 
-        if (![playground, fileBrowser, bitmapViewer].includes(check)) {
+        if (![playground, fileBrowser, bitmapViewer, pmWorkers].includes(check)) {
             const sessions = await page.locator('iframe').count();
             const action = touch ? 'tap' : 'click';
 
@@ -3807,6 +3812,10 @@ async function main() {
               : touch
                 ? [fileBrowser, editor, sysbench, vpIDE, playground]
                 : [bitmapViewer, fileBrowser, editor, mixomat, sysbench, pmview, vpIDE, playground];
+
+        if (desktop && !online && !touch && process.env.PMANYWHERE_TEST_THREADS) {
+            checks.push(pmWorkers);
+        }
 
         if (selected) {
             for (const name of selected) {

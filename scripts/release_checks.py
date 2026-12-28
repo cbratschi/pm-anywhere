@@ -75,11 +75,12 @@ def check_offline(data, expected):
     bundle = json.loads(script[len(OFFLINE_PREFIX):-2])
     assets = bundle['files']
 
-    if set(bundle) != {'session', 'preview', 'worker', 'unpack', 'files', 'ide'}:
+    if set(bundle) != {'session', 'preview', 'worker', 'processor', 'unpack', 'files', 'ide'}:
         raise ValueError('Unexpected fields in the public demo')
 
-    if not isinstance(bundle['unpack'], str) or not bundle['unpack'].strip():
-        raise ValueError('Missing offline unpack worker')
+    for name in ('processor', 'unpack'):
+        if not isinstance(bundle[name], str) or not bundle[name].strip():
+            raise ValueError(f'Missing offline {name} worker')
 
     required = {'demos/index.json', *DESKTOP_APPS.values()}
 

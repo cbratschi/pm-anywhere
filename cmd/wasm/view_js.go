@@ -44,9 +44,10 @@ var paintedIcon int
 var paintedFrame int
 
 // straightPixels returns tightly packed RGBA bytes with unassociated alpha for
-// a synchronous browser upload. The result may alias the source. Callers
+// a synchronous browser upload. Set opaque only for a fully painted source
+// with every alpha byte at full intensity. The result may alias the source. Callers
 // must treat it as read-only and finish copying before the image changes.
-func straightPixels(im image.Image) []byte {
+func straightPixels(im image.Image, opaque bool) []byte {
     bounds := im.Bounds()
     row := bounds.Dx() * 4
     length := row * bounds.Dy()
@@ -54,7 +55,7 @@ func straightPixels(im image.Image) []byte {
     //opaque colors have the same bytes in both alpha representations
     switch src := im.(type) {
         case *image.RGBA:
-            if src.Stride == row && src.Opaque() {
+            if src.Stride == row && (opaque || src.Opaque()) {
                 return src.Pix[:length:length]
             }
 
@@ -73,13 +74,87 @@ func straightPixels(im image.Image) []byte {
 
 // pixels copies the source into a browser-owned RGBA surface for Canvas or WebGL.
 func pixels(im image.Image) map[string]any {
+    return uploadPixels(im, false)
+}
+
+// uploadPixels skips the alpha scan only when the producer guarantees
+// a complete opaque source. Padded rows still require a packed copy.
+func uploadPixels(im image.Image, opaque bool) map[string]any {
     size := im.Bounds().Size()
-    data := straightPixels(im)
+    data := straightPixels(im, opaque)
     pixels := js.Global().Get("Uint8ClampedArray").New(len(data))
 
     js.CopyBytesToJS(pixels, data)
 
     return map[string]any{"width": size.X, "height": size.Y, "data": pixels}
+}
+
+// menuRow captures all exported properties of a menu entry. Child counts
+// preserve the tree shape even if consecutive entries share a command ID.
+type menuRow struct {
+    id, defaultID, children        int
+    label                          string
+    enabled, checked, rightAligned bool
+}
+
+// menuSnapshot holds one read-only browser tree and its last guest state.
+// Video and timer updates can reuse the tree without crossing into JavaScript
+// once per menu property on every repaint.
+type menuSnapshot struct {
+    rows []menuRow
+    tree js.Value
+}
+
+// menuBar caches the last exported frame menu. Context menus are independent.
+var menuBar menuSnapshot
+
+// compare walks entries in display order and updates the retained rows
+// in place. It returns the next row index and reports any changed fields.
+func (s *menuSnapshot) compare(items []pm.Menu, index int) (int, bool) {
+    changed := false
+
+    for _, item := range items {
+        enabled, checked := guest.MenuState(item.ID)
+        row := menuRow{
+            id:           item.ID,
+            defaultID:    item.DefaultID,
+            children:     len(item.Children),
+            label:        item.Label,
+            enabled:      enabled,
+            checked:      checked,
+            rightAligned: item.RightAligned(),
+        }
+
+        if index == len(s.rows) {
+            s.rows = append(s.rows, row)
+            changed = true
+        } else if s.rows[index] != row {
+            s.rows[index] = row
+            changed = true
+        }
+
+        next, updated := s.compare(item.Children, index + 1)
+
+        index = next
+        changed = changed || updated
+    }
+
+    return index, changed
+}
+
+// export rebuilds the JavaScript menu only when its appearance or behavior
+// changes. Former snapshots may still be visible under modal dialogs.
+func (s *menuSnapshot) export(items []pm.Menu) js.Value {
+    count, changed := s.compare(items, 0)
+
+    if changed || count != len(s.rows) || s.tree.IsUndefined() {
+        clear(s.rows[count:])
+
+        s.rows = s.rows[:count]
+        s.tree = js.ValueOf(menus(items))
+    }
+
+    return s.tree
 }
 
 // menus serializes the original command hierarchy and current item states.
@@ -329,7 +404,9 @@ func ownerStyle(depth, dpi int) map[string]any {
 // view exports guest controls and scroll routing. It sends fresh pixels
 // only when the guest replaces the source bitmap.
 // Window resizes send just the new destination rectangle to the browser.
+// This call drains pending audio packets and client size requests.
 func view(first bool) map[string]any {
+    audio := audioPackets()
     result := map[string]any{
         "title":         guest.Title(),
         "code":          guest.ExitCode,
@@ -339,14 +416,37 @@ func view(first bool) map[string]any {
         "modalDepth":    guest.ModalDepth(),
         "dialogID":      guest.DialogHandle(),
         "fullScreen":    guest.FullScreen(),
+        "videoInput":    guest.VideoInput(),
         "hidePointer":   guest.PointerHidden(),
         "busy":          guest.Busy(),
         "fileRequest":   guest.FileRequest(),
         "delay":         guest.ResumeDelay(),
         "workerDelay":   guest.WakeDelay(),
-        "background":    guest.BackgroundReady(),
+        "background":    guest.BackgroundReady() || guest.VideoPending(),
         "output":        guest.Console(),
         "calls":         guest.Calls,
+    }
+
+    if width, height := guest.TakeClientSize(); width > 0 && height > 0 {
+        result["clientRequest"] = map[string]any{
+            "width":  width,
+            "height": height,
+        }
+    }
+
+    if first || guest.Processors() > pm.SingleProcessor {
+        result["processors"] = guest.Processors()
+    }
+
+    if stats := guest.ParallelStats(); stats.Batches != 0 {
+        result["parallelBatches"] = stats.Batches
+        result["committedTurns"] = stats.Committed
+        result["replayedTurns"] = stats.Replayed
+        result["peakWorkers"] = stats.Peak
+    }
+
+    if len(audio) != 0 {
+        result["audio"] = audio
     }
 
     if first || paintedIcon != guest.FrameIconID() {
@@ -443,7 +543,7 @@ func view(first bool) map[string]any {
         result["context"] = map[string]any{"handle": c.Handle, "x": c.X, "y": c.Y, "items": menus(c.Items)}
     }
 
-    result["menus"] = menus(guest.Menu)
+    result["menus"] = menuBar.export(guest.Menu)
     result["notice"] = diagnostic.Notice(guest, "en")
     result["noticeDE"] = diagnostic.Notice(guest, "de")
     result["toolbarHeight"] = guest.ToolbarHeight()
@@ -520,7 +620,7 @@ func view(first bool) map[string]any {
 
     if d := guest.DisplayDrawing(); d != nil {
         if d.Image != lastBitmap {
-            result["pixels"] = pixels(d.Image)
+            result["pixels"] = uploadPixels(d.Image, d.Opaque)
             lastBitmap = d.Image
         }
 

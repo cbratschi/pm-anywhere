@@ -7,6 +7,8 @@ import (
     "image/draw"
     "syscall/js"
     "testing"
+
+    pm "pmanywhere/runtime"
 )
 
 // TestPackedPixels checks that full-width crops expose only their visible
@@ -23,8 +25,8 @@ func TestPackedPixels(t *testing.T) {
     packed := rgba.SubImage(crop).(*image.RGBA)
     straight := nrgba.SubImage(crop).(*image.NRGBA)
 
-    opaquePixels := straightPixels(packed)
-    alphaPixels := straightPixels(straight)
+    opaquePixels := straightPixels(packed, true)
+    alphaPixels := straightPixels(straight, false)
 
     if len(opaquePixels) != 24 || len(alphaPixels) != 24 ||
         cap(opaquePixels) != 24 || cap(alphaPixels) != 24 {
@@ -71,7 +73,7 @@ func TestConvertedPixels(t *testing.T) {
 
         draw.Draw(want, want.Bounds(), src, src.Bounds().Min, draw.Src)
 
-        got := straightPixels(src)
+        got := straightPixels(src, false)
 
         if !bytes.Equal(got, want.Pix) {
             t.Fatalf("%T at %v produced %v, want %v", src, src.Bounds(), got, want.Pix)
@@ -101,5 +103,59 @@ func TestBrowserUpload(t *testing.T) {
 
     if !bytes.Equal(got, bytes.Repeat([]byte{255}, 8)) {
         t.Fatalf("browser retained %v, want two opaque white pixels", got)
+    }
+}
+
+// TestMenuSnapshot checks reuse during video updates, in-place changes,
+// reparenting and removal without altering an older browser snapshot.
+func TestMenuSnapshot(t *testing.T) {
+    const (
+        parent = 10 // Synthetic menu resource with a single default action.
+        action = 11
+        empty  = 0
+    )
+
+    old := guest
+    guest = &pm.Machine{Presentation: &pm.Presentation{}}
+
+    defer func() {
+        guest = old
+    }()
+
+    var snapshot menuSnapshot
+
+    items := []pm.Menu{{
+        ID:       parent,
+        Label:    "~File",
+        Children: []pm.Menu{{ID: action, Label: "~Open"}},
+    }}
+
+    original := snapshot.export(items)
+
+    if !snapshot.export(items).Equal(original) {
+        t.Fatal("an unchanged frame recreated the menu")
+    }
+
+    items[0].Children[0].Label = "~Close"
+
+    changed := snapshot.export(items)
+
+    if changed.Equal(original) ||
+        original.Index(0).Get("children").Index(0).Get("label").String() != "~Open" ||
+        changed.Index(0).Get("children").Index(0).Get("label").String() != "~Close" {
+        t.Fatal("a nested caption change altered the wrong snapshot")
+    }
+
+    items[0].DefaultID = action
+
+    if got := snapshot.export(items).Index(0).Get("defaultID").Int(); got != action {
+        t.Fatal("a new default action was ignored")
+    }
+
+    items = append(items, items[0].Children...)
+    items[0].Children = nil
+
+    if snapshot.export(items).Length() != len(items) || snapshot.export(nil).Length() != empty {
+        t.Fatal("the number of top-level menus did not follow the guest")
     }
 }

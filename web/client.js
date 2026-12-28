@@ -9,6 +9,7 @@ const pmShift = 8;
 const pmCtrl = 16;
 const pmAlt = 32;
 const firstFunctionKey = 32;
+const pmVideoModifiers = Object.freeze({ Shift: 9, Control: 10, Alt: 11 });
 const pmVirtualKeys = Object.freeze({
     Backspace: 5,
     Tab: 6,
@@ -640,6 +641,97 @@ function pressDialogButton(event) {
 
 document.addEventListener('pointerdown', pressDialogButton);
 
+// PointerEvent.buttons bits in OS/2 order, primary, secondary, then middle.
+const videoButtons = [1, 2, 4];
+
+/**
+ * Sends physical button transitions to a DIVE client. Pointer capture
+ * keeps releases paired even outside the image or during a button chord.
+ * @param {PointerEvent} event First press over the video client.
+ */
+function pressVideo(event) {
+    if (
+        !running ||
+        !guest?.videoInput ||
+        guest.busy ||
+        !event.isPrimary ||
+        ![client, bitmap].includes(event.target) ||
+        !videoButtons.some((bit) => event.buttons & bit)
+    ) {
+        return;
+    }
+
+    const { pointerId } = event;
+    const firstButton = 1; // PM button ordinals start with WM_BUTTON1DOWN.
+    const released = 0; // Empty PointerEvent.buttons mask on lost capture.
+
+    let held = released;
+
+    /**
+     * Converts the host's pressed buttons into individual PM edges.
+     * @param {PointerEvent} pointer Captured event in client coordinates.
+     */
+    function update(pointer) {
+        if (pointer.pointerId !== pointerId) {
+            return;
+        }
+
+        const done = ['pointerup', 'pointercancel', 'lostpointercapture'].includes(pointer.type);
+        const buttons = done ? released : pointer.buttons;
+
+        if (done) {
+            client.removeEventListener('pointermove', update);
+            client.removeEventListener('pointerup', update);
+            client.removeEventListener('pointercancel', update);
+            client.removeEventListener('lostpointercapture', update);
+        }
+
+        if (held === buttons || !guest?.videoInput) {
+            return;
+        }
+
+        const rect = client.getBoundingClientRect();
+        const x = Math.floor(((pointer.clientX - rect.left) * client.clientWidth) / rect.width);
+        const y = Math.floor(((pointer.clientY - rect.top) * client.clientHeight) / rect.height);
+
+        for (const [index, bit] of videoButtons.entries()) {
+            if ((held ^ buttons) & bit) {
+                send(
+                    'videoButton',
+                    firstButton + index,
+                    x,
+                    y,
+                    pointerFlags(pointer),
+                    !!(buttons & bit),
+                );
+            }
+        }
+
+        held = buttons;
+    }
+
+    event.preventDefault();
+    client.setPointerCapture(pointerId);
+    client.addEventListener('pointermove', update);
+    client.addEventListener('pointerup', update);
+    client.addEventListener('pointercancel', update);
+    client.addEventListener('lostpointercapture', update);
+    update(event);
+}
+
+/**
+ * Keeps secondary clicks inside a DIVE client available to its guest.
+ * @param {MouseEvent} event Browser context menu request.
+ */
+function videoContextMenu(event) {
+    if (guest?.videoInput && [client, bitmap].includes(event.target)) {
+        event.preventDefault();
+    }
+}
+
+document.addEventListener('pointerdown', pressVideo);
+document.addEventListener('contextmenu', videoContextMenu);
+
 /**
  * Commits an editor before following the PM dialog's tab order. Capturing
  * Tab keeps browser focus inside the dialog, including custom combo lists.
@@ -706,18 +798,21 @@ function dialogTab(event) {
 
 document.addEventListener('keydown', dialogTab, true);
 
-// DOM key names become OS/2 virtual keys. Send one WM_CHAR per keydown,
-// preserving the original code page and accelerator table in the guest.
+// DOM key names become OS/2 virtual keys. DIVE clients also receive
+// release transitions, including for standalone modifier keys.
 /**
  * Translates browser keys into PM keyboard messages. F1 requests context
  * help even when an entry field or a combo box has focus.
- * @param {KeyboardEvent} e Host key press.
+ * @param {KeyboardEvent} e Host key press or release.
  */
 function clientKey(e) {
+    const release = e.type === 'keyup';
+
     if (
         e.defaultPrevented ||
         !running ||
-        (!guest?.canvas && !guest?.fullScreen) ||
+        (release && !guest?.videoInput) ||
+        (!guest?.canvas && !guest?.fullScreen && !guest?.videoInput) ||
         frame.hidden ||
         menu ||
         e.isComposing ||
@@ -731,6 +826,7 @@ function clientKey(e) {
 
     const vk =
         pmVirtualKeys[e.key] ||
+        (guest.videoInput && pmVideoModifiers[e.key]) ||
         (/^F([1-9]|1[0-2])$/.test(e.key) ? firstFunctionKey + Number(e.key.slice(1)) - 1 : 0);
     const ch = e.key.length === 1 ? e.key.codePointAt(0) : 0;
 
@@ -744,7 +840,12 @@ function clientKey(e) {
         return command(pmFileOpen);
     }
 
-    send('key', ch, vk, pointerFlags(e));
+    send(release ? 'keyUp' : 'key', ch, vk, pointerFlags(e));
+
+    if (guest?.videoInput && !release && !e.isTrusted) {
+        //the on-screen keyboard dispatches a complete tap as one keydown
+        send('keyUp', ch, vk, pointerFlags(e));
+    }
 }
 
 // Only a deliberate system menu action can copy a virtual file out.

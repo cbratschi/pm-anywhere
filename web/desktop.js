@@ -286,6 +286,7 @@ function dispose(task) {
 
     task.progress?.finish();
     task.frame.ownerViews.clear();
+    task.engine.frames.delete(task.frame);
     sessions.delete(task.frame.contentWindow);
 
     //keep the original Wasm realm alive until the last PM frame closes
@@ -675,7 +676,7 @@ function launch(key, { file, libraries, owner, handle, kit, start, family, progr
     const node = document.createElement('section');
     const frame = document.createElement('iframe');
     const button = taskButton(name, key);
-    const engine = owner?.engine || { host: node };
+    const engine = owner?.engine || { host: node, frames: new Set() };
     const task = {
         node,
         frame,
@@ -698,6 +699,9 @@ function launch(key, { file, libraries, owner, handle, kit, start, family, progr
 
     frame.ownerViews = new Map();
     frame.engine = engine;
+
+    engine.frames.add(frame);
+
     frame.compiledModule = compiledModule;
     frame.handle = handle;
 

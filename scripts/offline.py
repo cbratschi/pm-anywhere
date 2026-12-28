@@ -59,6 +59,8 @@ def offline_files(inputs, output):
     preview = session.replace('src="', 'src="../').replace('href="', 'href="../')
     scripts = ('vendor/wasm_exec.js', 'vendor/cpu.js', 'wasm.js', 'playground/compiler.js')
     worker = '\n;\n'.join(inputs[name].read_text(encoding='utf-8') for name in scripts)
+    processor_scripts = ('vendor/cpu.js', 'processors.js', 'cpu-worker.js')
+    processor = '\n;\n'.join(inputs[name].read_text(encoding='utf-8') for name in processor_scripts)
     unpack_scripts = ('vendor/wasm_exec.js', 'wasm.js', 'unpack.js')
     unpack = '\n;\n'.join(inputs[name].read_text(encoding='utf-8') for name in unpack_scripts)
     assets = {}
@@ -82,7 +84,7 @@ def offline_files(inputs, output):
             name.startswith(('demos/', 'local/')) and not name.endswith('.png')
         ):
             assets[name] = base64.b64encode(path.read_bytes()).decode('ascii')
-        elif name not in ('session.html', 'playground/compiler.js', 'unpack.js'):
+        elif name not in ('session.html', 'playground/compiler.js', 'cpu-worker.js', 'unpack.js'):
             result[name] = path
 
     ide = False
@@ -95,6 +97,7 @@ def offline_files(inputs, output):
         'session': session,
         'preview': preview,
         'worker': worker,
+        'processor': processor,
         'unpack': unpack,
         'files': assets,
         'ide': ide,
