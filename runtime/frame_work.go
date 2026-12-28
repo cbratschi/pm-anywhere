@@ -112,8 +112,9 @@ func (m *Machine) discoverFrame() {
     m.processFrame(hwnd, true)
 }
 
-// runFrameWorker saves the PM thread while the next worker runs. Nested
-// semaphore waits must complete inside the caller and cannot yield to input.
+// runFrameWorker saves the PM thread while the next worker runs and records
+// progress before the next input check. Nested semaphore waits must complete
+// inside the caller and cannot yield to input.
 func (m *Machine) runFrameWorker() {
     m.pump.dispatch = m.pump.driving && m.pump.work != noFrameWork
 
@@ -122,6 +123,10 @@ func (m *Machine) runFrameWorker() {
     }()
 
     m.runWorker()
+
+    if m.parallel != nil {
+        m.parallel.ranWorker = true
+    }
 }
 
 // frameTurnDone lets the open dialog handle input at its next message wait.

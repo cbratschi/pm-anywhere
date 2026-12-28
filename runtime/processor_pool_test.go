@@ -51,6 +51,33 @@ func workerPair(t *testing.T, body []byte) *Machine {
     return m
 }
 
+// TestWorkerStartupTurn expires the input slice before a PM owner reaches
+// WinGetMsg. Both new threads must start before the host can switch frames.
+// Once the probes finish, a long computation must still yield to input.
+func TestWorkerStartupTurn(t *testing.T) {
+    m := workerPair(t, []byte{nearReturn})
+    m.instructions = interactiveInstructions
+    m.process.mainSuspended = false
+    m.AsyncWorkers = true
+    m.sliceEnd = time.Now().Add(-inputSlice)
+
+    for started := range pairedCPUs {
+        m.yieldWorkers()
+
+        if m.BackgroundReady() {
+            t.Fatalf("returned to the host with only %d of %d workers started", started, pairedCPUs)
+        }
+
+        m.runFrameWorker()
+    }
+
+    m.yieldWorkers()
+
+    if !m.BackgroundReady() || m.WakeDelay() != nextTurn {
+        t.Fatal("the running workers did not yield at the next message wait")
+    }
+}
+
 // TestSharedWorkerWrites forces two increments of one word. Only the second
 // copy is stale, so one re-execution must preserve both updates.
 func TestSharedWorkerWrites(t *testing.T) {

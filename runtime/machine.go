@@ -517,6 +517,7 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
 
     if m.parallel != nil {
         m.parallel.pending = false
+        m.parallel.ranWorker = false
 
         if m.AsyncWorkers && !m.computing {
             m.sliceEnd = now.Add(inputSlice)

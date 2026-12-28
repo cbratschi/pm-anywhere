@@ -52,12 +52,13 @@ type computeTurn struct {
 // processorGroup owns secondary CPU state. Only the machine's calling
 // goroutine publishes writes and invokes guest API handlers.
 type processorGroup struct {
-    critical int  // DosEnterCritSec nesting while a guest thread has exclusive execution.
-    pending  bool // A native owner returned to the host with ready background threads.
-    current  computeTurn
-    extra    []cpuUsage
-    stats    ParallelStats
-    pool     processorPool
+    critical  int  // DosEnterCritSec nesting while a guest thread has exclusive execution.
+    pending   bool // A native owner returned to the host with ready background threads.
+    ranWorker bool // At least one worker ran during this host turn.
+    current   computeTurn
+    extra     []cpuUsage
+    stats     ParallelStats
+    pool      processorPool
 }
 
 // DefaultProcessors returns the host's available parallelism, bounded by
@@ -149,15 +150,27 @@ func (m *Machine) turnSize(count uintptr) (uintptr, bool) {
 // yieldWorkers lets the host service input between compute groups.
 // Only an empty owner queue can yield. A synchronous sender or a modal
 // callback must return to its caller before a host event can run.
+//
+// Newly runnable threads need their first turn before host input can change
+// the frame they are initializing. Even if the owner used the entire slice,
+// a wake must advance at least one worker.
 func (m *Machine) yieldWorkers() {
-    if len(m.workers) == 0 ||
-        m.frameHWND == nullHandle || m.modal != nil || m.depth != 0 ||
+    if len(m.workers) == 0 || !m.parallel.ranWorker ||
+        m.frameHWND == nullHandle || m.modal != nil || m.depth != rootDepth ||
         m.workerID != mainThreadID || m.workerTIB != nullPointer ||
         m.manualFrame && m.pump.driving {
         return
     }
 
-    if time.Now().After(m.sliceEnd) {
-        m.parallel.pending = true
+    if !time.Now().After(m.sliceEnd) {
+        return
     }
+
+    for i := range m.workers {
+        if m.workers[i].base == nullPointer {
+            return
+        }
+    }
+
+    m.parallel.pending = true
 }
