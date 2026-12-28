@@ -72,6 +72,7 @@ func (w *window) checkIndependentSession() error {
     }()
 
     image, err := os.ReadFile("../../apps/JULIA.BMP")
+
     if err != nil {
         return err
     }
@@ -81,6 +82,7 @@ func (w *window) checkIndependentSession() error {
     }
 
     command, err := requestPMViewWindow()
+
     if err != nil {
         return err
     }

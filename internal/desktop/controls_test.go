@@ -22,14 +22,17 @@ func checkControlsWindow(path string) (err error) {
     }()
 
     data, err := os.ReadFile(path)
+
     if err != nil {
         return err
     }
 
     m, err := pm.New("CONTROLS.EXE", data, "")
+
     if err != nil {
         return err
     }
+
     defer m.Close()
 
     m.StandardDialogs = true

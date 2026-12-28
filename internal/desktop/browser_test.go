@@ -20,6 +20,7 @@ var checkSideButtons func(*window) error
 func checkBrowserWindow() (err error) {
     if path := os.Getenv("PMANYWHERE_TEST_FACE"); path != "" {
         data, err := os.ReadFile(path)
+
         if err != nil {
             return err
         }
@@ -39,6 +40,7 @@ func checkBrowserWindow() (err error) {
 
     if runtime.GOOS == "windows" && os.Getenv("PMANYWHERE_UNICORN") == "" {
         dll, err := filepath.Abs("../../release/unicorn.dll")
+
         if err != nil {
             return err
         }
@@ -57,14 +59,17 @@ func checkBrowserWindow() (err error) {
     }()
 
     name, data, err := program.Read(archive, "FBROWSER.EXE")
+
     if err != nil {
         return err
     }
 
     m, err := pm.New(name, data, "C:\\")
+
     if err != nil {
         return err
     }
+
     defer m.Close()
 
     if _, err = m.Drive.Put("NOTES.TXT", []byte("Hello")); err != nil {
@@ -235,6 +240,7 @@ nextEvent 0
         call("set", "::testDirection", num(step.command))
 
         event, err := evalScript(clickArrow)
+
         if err != nil {
             return err
         }
@@ -775,6 +781,7 @@ func (s *nativeSession) waitForBrowserInput(want string) error {
     const timeout = "2000" // Milliseconds, allowing for a delayed CI event loop.
 
     alarm := call("after", timeout, "post browserTestTimeout")
+
     defer call("after", "cancel", alarm)
 
     for {

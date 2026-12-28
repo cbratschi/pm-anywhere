@@ -30,9 +30,11 @@ func checkDocumentPair(closeFirst bool) error {
     )
 
     m, err := benchmarkPrograms["fileBrowser"].load()
+
     if err != nil {
         return err
     }
+
     defer m.Close()
 
     if err := m.Run(); err != nil {
@@ -260,6 +262,7 @@ func (g *sessionGroup) checkDocumentEvent(want string) error {
         }
 
         request, closing, err := g.dispatch(source, event, noSession)
+
         if err != nil {
             return err
         }

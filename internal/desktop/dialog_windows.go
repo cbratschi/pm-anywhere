@@ -105,6 +105,7 @@ func (w *window) openDialogWindow(view *pm.Presentation) dialogHost {
     }
 
     child, err := newWindowInterpreter()
+
     if err != nil {
         panic(err)
     }

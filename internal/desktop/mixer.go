@@ -43,6 +43,7 @@ func (mixer *nativeMixer) sync(m *pm.Machine) {
 
     if mixer.directory == "" {
         root, err := os.UserCacheDir()
+
         if err != nil {
             return
         }
@@ -91,9 +92,11 @@ func (mixer *nativeMixer) load() (pm.MixerLevels, bool) {
     }
 
     file, err := os.Open(path)
+
     if err != nil {
         return levels, false
     }
+
     defer file.Close()
 
     opened, err := file.Stat()
@@ -121,9 +124,11 @@ func (mixer *nativeMixer) store(levels pm.MixerLevels) bool {
     }
 
     file, err := os.CreateTemp(mixer.directory, ".mixer-*")
+
     if err != nil {
         return false
     }
+
     defer os.Remove(file.Name())
 
     _, err = file.Write(levels[:])

@@ -45,6 +45,7 @@ func (o Options) requestedTheme(event []string) (string, error) {
 // It returns an error for an unknown theme before touching any widgets.
 func (w *window) selectTheme(event []string) error {
     theme, err := w.requestedTheme(event)
+
     if err != nil {
         return err
     }

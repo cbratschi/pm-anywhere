@@ -101,29 +101,35 @@ func checkPMViewWindow() (err error) {
     }()
 
     name, data, err := program.Read(path, "")
+
     if err != nil {
         return err
     }
 
     archive, err := program.ReadFile(path)
+
     if err != nil {
         return err
     }
 
     help, err := program.PMViewHelp(archive)
+
     if err != nil {
         return err
     }
 
     image, err := os.ReadFile("../../apps/SPIRAL.BMP")
+
     if err != nil {
         return err
     }
 
     m, err := pm.New(name, data, "C:\\SPIRAL.BMP")
+
     if err != nil {
         return err
     }
+
     defer m.Close()
 
     if _, err := m.Drive.Put("SPIRAL.BMP", image); err != nil {
@@ -617,6 +623,7 @@ func (w *window) checkPMViewConversion(owner string, source []byte) error {
     }
 
     data, err := m.Drive.CopyFile("C:\\COPY.PNG")
+
     if err != nil {
         return err
     }
@@ -649,11 +656,13 @@ func (w *window) chooseOutputFormat(prefix string) error {
 // checkConvertedPNG decodes both images independently and compares all channels.
 func checkConvertedPNG(source, exported []byte) error {
     original, err := bmp.Decode(bytes.NewReader(source))
+
     if err != nil {
         return err
     }
 
     converted, err := png.Decode(bytes.NewReader(exported))
+
     if err != nil {
         return err
     }

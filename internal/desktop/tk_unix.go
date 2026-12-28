@@ -263,11 +263,13 @@ func newWindowInterpreter() (uintptr, error) {
 // package on the startup thread. An unpackaged build uses Tcl's package search.
 func initTk() error {
     path, err := os.Executable()
+
     if err != nil {
         return err
     }
 
     dir, err := hostlib.Directory(path)
+
     if err != nil {
         return err
     }
@@ -366,6 +368,7 @@ func bindPhoto() {
     }
 
     name := C.CString(path)
+
     defer C.free(unsafe.Pointer(name))
 
     if C.bind_photo(name) {
@@ -404,6 +407,7 @@ func tkResult(rc C.int) (string, error) {
 // evalScript is reserved for trusted host code.
 func evalScript(script string) (string, error) {
     data := C.CString(script)
+
     defer C.free(unsafe.Pointer(data))
 
     return tkResult(C.eval_script(data, C.int(len(script))))

@@ -55,6 +55,7 @@ func initTk() error {
 
     if dir == "" {
         exe, err := os.Executable()
+
         if err != nil {
             return err
         }
@@ -73,6 +74,7 @@ func initTk() error {
             0,
             windows.LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | windows.LOAD_LIBRARY_SEARCH_SYSTEM32,
         )
+
         if err != nil {
             return 0, fmt.Errorf("load %s (run scripts/build-tk.ps1): %w", path, err)
         }
@@ -81,11 +83,13 @@ func initTk() error {
     }
 
     tcl, err := load("tcl90.dll")
+
     if err != nil {
         return err
     }
 
     gui, err := load("tcl9tk90.dll")
+
     if err != nil {
         return err
     }
@@ -104,12 +108,14 @@ func initTk() error {
         "Tcl_GetStringFromObj": &tk.stringFromObj,
     } {
         *dest, err = windows.GetProcAddress(tcl, name)
+
         if err != nil {
             return fmt.Errorf("missing %s: %w", name, err)
         }
     }
 
     tk.initGUI, err = windows.GetProcAddress(gui, "Tk_Init")
+
     if err != nil {
         return err
     }

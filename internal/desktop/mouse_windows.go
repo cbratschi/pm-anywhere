@@ -23,6 +23,7 @@ func installMouseNavigation() func() {
 
     for _, path := range []string{".paper.view", ".tools", "."} {
         value, err := strconv.ParseUint(call("winfo", "id", path), 0, 64)
+
         if err != nil {
             continue
         }

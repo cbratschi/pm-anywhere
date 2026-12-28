@@ -47,6 +47,7 @@ func LaunchWindow() bool {
     os.Args = append(os.Args[:1], os.Args[2:]...)
 
     exe, err := os.Executable()
+
     if err != nil {
         return false
     }
@@ -57,9 +58,11 @@ func LaunchWindow() bool {
     }
 
     pid, handle, err := syscall.StartProcess(exe, os.Args, attr)
+
     if err != nil {
         return false
     }
+
     defer syscall.CloseHandle(syscall.Handle(handle))
 
     allowActivation.Call(uintptr(pid))
@@ -72,6 +75,7 @@ func LaunchWindow() bool {
 // A missing or malformed identifier produces a null handle.
 func contentWindow() uintptr {
     id, err := strconv.ParseUint(call("winfo", "id", "."), 0, 64)
+
     if err != nil {
         return 0
     }

@@ -52,6 +52,7 @@ func TestNativeMixerExchange(t *testing.T) {
     }
 
     data, err := os.ReadFile(path)
+
     if err != nil {
         t.Fatal(err)
     }

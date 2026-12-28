@@ -21,6 +21,7 @@ func checkTerminal() error {
     }
 
     m, err := vp.OpenIDE(pack, "program Hello;\nbegin WriteLn('Hello World!'); end.\n")
+
     if err != nil {
         if !vp.IncludesIDE(pack) {
             return nil
@@ -28,6 +29,7 @@ func checkTerminal() error {
 
         return err
     }
+
     defer m.Close()
 
     if _, err = evalScript(`

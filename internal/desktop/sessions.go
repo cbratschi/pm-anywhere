@@ -128,6 +128,7 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
 
     if m.Busy() && event[0] == "theme" {
         theme, err := w.requestedTheme(event)
+
         if err != nil {
             return nil, false, err
         }
@@ -246,6 +247,7 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
 // process. Loading failures release the new machine and leave its caller live.
 func (g *sessionGroup) start(request *pm.SessionStart, opts Options) error {
     m, err := request.Open()
+
     if err != nil {
         return err
     }
@@ -265,6 +267,7 @@ func (g *sessionGroup) start(request *pm.SessionStart, opts Options) error {
     }
 
     interp, err := newWindowInterpreter()
+
     if err != nil {
         m.Close()
 
@@ -289,6 +292,7 @@ func (g *sessionGroup) dispatch(index int, event []string, id int) ([]*pm.Sessio
     }
 
     theme, err := source.window.requestedTheme(event)
+
     if err != nil {
         return nil, false, err
     }
@@ -322,6 +326,7 @@ func (g *sessionGroup) run() error {
         s := g.sessions[index]
 
         requests, closing, err := g.dispatch(index, event, g.nextID)
+
         if err != nil {
             if !s.owned && len(g.sessions) == 1 {
                 return err

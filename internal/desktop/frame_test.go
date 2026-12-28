@@ -30,6 +30,7 @@ func TestMain(m *testing.M) {
 
         if runtime.GOOS == "windows" && os.Getenv("PMANYWHERE_TK_DIR") == "" {
             dir, err := filepath.Abs("../../release/tk")
+
             if err != nil {
                 panic(err)
             }
@@ -152,9 +153,11 @@ func checkDialogApplication(check func() error) error {
 
     original := activeInterpreter()
     guest, err := newWindowInterpreter()
+
     if err != nil {
         return err
     }
+
     defer deleteInterpreter(guest)
 
     selectInterpreter(guest)
@@ -170,6 +173,7 @@ func checkDialogApplication(check func() error) error {
 func initializeFrameTest() error {
     if path := os.Getenv("PMANYWHERE_TEST_FONT"); path != "" && os.Getenv("PMANYWHERE_TEST_FACE") == "" {
         data, err := os.ReadFile(path)
+
         if err != nil {
             return err
         }
@@ -194,6 +198,7 @@ func checkLiteralArguments() error {
     }
 
     got, err := evalWords("set", "::pmLiteralTest", text)
+
     if err != nil {
         return err
     }

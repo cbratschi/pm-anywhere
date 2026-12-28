@@ -35,6 +35,7 @@ func macDrawable() C.uintptr_t {
     )
 
     id, err := strconv.ParseUint(call("winfo", "id", "."), autoBase, width)
+
     if err != nil {
         panic(err)
     }
@@ -61,6 +62,7 @@ func (w *window) openDialogWindow(view *pm.Presentation) dialogHost {
     }
 
     child, err := newWindowInterpreter()
+
     if err != nil {
         panic(err)
     }

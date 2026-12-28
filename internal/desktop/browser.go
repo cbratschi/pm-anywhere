@@ -460,6 +460,7 @@ func (w *window) importDocument() error {
     }
 
     name, err := program.Import(w.guest.Drive, path)
+
     if err != nil {
         Alert(err.Error())
 

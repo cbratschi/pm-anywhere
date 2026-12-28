@@ -25,14 +25,17 @@ func checkClientWindow(archive, member string) (err error) {
     }()
 
     name, data, err := program.Read(path, member)
+
     if err != nil {
         return err
     }
 
     m, err := pm.New(name, data, "")
+
     if err != nil {
         return err
     }
+
     defer m.Close()
 
     if err = m.Run(); err != nil {

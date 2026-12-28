@@ -87,6 +87,7 @@ type bitmapLayer struct {
 // render target. If no GPU is available, StretchDIBits still avoids PNG copies.
 func (b *bitmapLayer) init() bool {
     parent, err := strconv.ParseUint(call("winfo", "id", ".paper.view"), 0, 64)
+
     if err != nil {
         return false
     }

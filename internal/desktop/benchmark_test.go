@@ -254,6 +254,7 @@ func nextEvent(want string) ([]string, error) {
     const timeoutMS = "5000"
 
     token := call("after", timeoutMS, "post benchmarkTimeout")
+
     defer call("after", "cancel", token)
 
     for {

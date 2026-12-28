@@ -326,6 +326,7 @@ func (s *nativeSession) refreshDocument() error {
     bounds := call("mappedFrameBounds")
     scale := call("set", "::pmPercent")
     interp, err := newWindowInterpreter()
+
     if err != nil {
         return err
     }

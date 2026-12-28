@@ -79,6 +79,7 @@ func verifyToolRoles() error {
         }
 
         id, err := strconv.ParseUint(call("winfo", "id", name), 0, 64)
+
         if err != nil {
             return err
         }
