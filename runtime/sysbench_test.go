@@ -24,11 +24,13 @@ func loadSysbench(t *testing.T) *Machine {
 
     m := loadTest(t, "sysb095d.zip", "SYSBENCH.EXE", "")
     archive, err := program.ReadFile("../apps/sysb095d.zip")
+
     if err != nil {
         t.Fatal(err)
     }
 
     m.Tools, err = program.SysbenchFiles(m.Drive, archive)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -210,13 +212,22 @@ func sysbenchPixels(t *testing.T, m *Machine, size pair) []byte {
 }
 
 // TestSysbenchCounterHelper runs the original counter program synchronously.
-// Its first invocation stores a sample. Its second returns the utilization
-// since that sample in hundredths of a percent and removes the private log.
+// Its first invocation stores one sample per processor. Its second returns
+// the mean utilization in hundredths of a percent and removes the private log.
 func TestSysbenchCounterHelper(t *testing.T) {
     const (
         name   = rasterPage
         result = name + 128
         helper = "C:\\SBCPUSE.RUN"
+
+        tcExit    = 0                   // RESULTCODES.codeTerminate for a normal child exit.
+        code      = result + dwordBytes // RESULTCODES.codeResult follows codeTerminate.
+        firstLoad = 0                   // The first sample has no previous measurement.
+
+        interval = 100 * time.Second // Simulated time between counter samples.
+        active   = 25 * time.Second  // Only the process CPU is busy in this interval.
+        fullLoad = 10000             // SysBench reports hundredths of a percent.
+        margin   = 50                // Allow half a percentage point for elapsed host time.
     )
 
     m := loadSysbench(t)
@@ -236,25 +247,31 @@ func TestSysbenchCounterHelper(t *testing.T) {
     run := params{0, 0, 0, 0, 0, result, name}
     rc := m.execGuest(run)
 
-    if rc != 0 || m.word(result) != 0 || m.word(result + 4) != 0 {
-        t.Fatalf("initial sample failed with %d, result %d", rc, m.word(result + 4))
+    if rc != rcOK || m.word(result) != tcExit || m.word(code) != firstLoad {
+        t.Fatalf("initial sample failed with %d, result %d", rc, m.word(code))
     }
 
     data, err := m.Drive.CopyFile("SBCPUSE.LOG")
+    processors := m.Processors()
+    expectedBytes := processors * cpuCounterBytes
 
-    if err != nil || len(data) != 32 {
-        t.Fatalf("counter log has %d bytes, error %v", len(data), err)
+    if err != nil || len(data) != expectedBytes {
+        t.Fatalf("counter log has %d bytes, want %d, error %v", len(data), expectedBytes, err)
     }
 
     //the next interval is 25 percent busy, distinct from the initial 75 percent
-    m.usage.origin = m.usage.origin.Add(-100 * time.Second)
-    m.usage.active += 25 * time.Second
+    m.usage.origin = m.usage.origin.Add(-interval)
+    m.usage.active += active
 
     rc = m.execGuest(run)
-    load := m.word(result + 4)
+    load := m.word(code)
 
-    if rc != 0 || m.word(result) != 0 || load < 2450 || load > 2500 {
-        t.Fatalf("second sample returned %d, utilization %d", rc, load)
+    //the helper averages all processors and truncates the final percentage
+    busy := int(fullLoad * active / interval)
+    lower, upper := (busy - margin) / processors, busy / processors
+
+    if rc != rcOK || m.word(result) != tcExit || load < lower || load > upper {
+        t.Fatalf("second sample returned %d, utilization %d, want %d to %d", rc, load, lower, upper)
     }
 
     if _, err := m.Drive.CopyFile("SBCPUSE.LOG"); err == nil {
