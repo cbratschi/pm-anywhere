@@ -28,6 +28,7 @@ function script(name, globals) {
 async function typedImports() {
     const success = 0; // UC_ERR_OK.
     const readFault = 6; // UC_ERR_READ_UNMAPPED.
+    const writeFault = 7; // UC_ERR_WRITE_UNMAPPED.
     const initialPages = 1;
     const additionalPages = 1;
     const handle = 7;
@@ -39,6 +40,8 @@ async function typedImports() {
     const until = 0n; // Stop at the next import or instruction limit.
     const timeout = 0n; // Instruction count bounds this CPU turn.
     const data = Uint8Array.of(0x80, 0x42, 0xfe);
+    const writes = [];
+    const videoTurns = [];
     const memory = new WebAssembly.Memory({ initial: initialPages });
     const engine = new WebAssembly.Memory({ initial: initialPages });
     const instance = { exports: { mem: memory } };
@@ -59,6 +62,13 @@ async function typedImports() {
             pmTransfer: () => new Uint8Array(engine.buffer),
             pmRead: () => status,
             pmWrite: () => status,
+            pmChangeX86: (...args) => writes.push(args),
+            /** Records each direct video turn and returns a distinct status. */
+            pmRunX86(...args) {
+                videoTurns.push(args);
+
+                return readFault;
+            },
             pmReadRegister: () => highBit,
             /** Checks that register writes preserve every input bit. */
             pmWriteRegister(cpu, id, word) {
@@ -90,9 +100,15 @@ async function typedImports() {
 
     memory.grow(additionalPages);
     engine.grow(additionalPages);
-    host.pmCPU.pmTransfer().set(data.slice().reverse());
+
+    status = writeFault;
+
+    assert.equal(bridge.writeMemory(handle, address, pointer, data.length), writeFault);
+    assert.deepEqual(writes, [[handle, Number(address), data.length]]);
 
     status = readFault;
+
+    host.pmCPU.pmTransfer().set(data.slice().reverse());
 
     assert.equal(bridge.readMemory(handle, address, pointer, data.length), readFault);
     assert.deepEqual(bytes(), data);
@@ -104,12 +120,15 @@ async function typedImports() {
     assert.equal(bridge.readRegister(handle, register), highBit);
     assert.equal(bridge.writeRegister(handle, register, highBit), success);
     assert.equal(bridge.run(handle, address, until, timeout, instructionCount), success);
+    assert.equal(bridge.run(handle, address, until, timeout, instructionCount, true), readFault);
+    assert.deepEqual(videoTurns, [[handle, Number(address), instructionCount]]);
 
     const replacementWord = 0xabcdef01;
 
     host.pmCPU = { pmReadRegister: () => replacementWord };
 
     assert.equal(bridge.readRegister(handle, register), replacementWord);
+    assert.equal(bridge.run(handle, address, until, timeout, instructionCount, true), success);
 }
 
 /** Shares verification across launches and retries failed or incomplete responses. */

@@ -7,6 +7,7 @@ const { File } = require('node:buffer');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { folderEntries, sideButton } = require('../web/file-browser.js');
 const { instantiatePM } = require('../web/wasm.js');
+const { checkIntegerCPU } = require('./check-x86.cjs');
 const path = require('node:path');
 const root = path.join(__dirname, '..');
 /**
@@ -419,6 +420,7 @@ async function test() {
 
     checkMemoryTransfers(pmCPU);
     checkBlockBudget(pmCPU);
+    checkIntegerCPU(pmCPU);
 
     const go = new Go();
     const instance = await instantiatePM(go, read('web/vendor/pm.wasm'));
