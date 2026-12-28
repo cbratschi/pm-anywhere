@@ -109,6 +109,7 @@ func startupView() any {
 // action advances the guest by one explicit browser event. The theme event
 // also selects the language of subsequent system dialogs. A submenu event
 // returns just the requested branch to preserve the open menu hierarchy.
+// A modal owner snapshot leaves the live window's image caches intact.
 func action(_ js.Value, args []js.Value) (result any) {
     defer func() {
         if v := recover(); v != nil {
@@ -277,12 +278,16 @@ func action(_ js.Value, args []js.Value) (result any) {
 
             active, icon, bitmap := guest.Presentation, paintedIcon, lastBitmap
             preview := lastPreview
+            frame, buttons := paintedFrame, paintedButtons
 
             defer func() {
                 guest.Presentation, paintedIcon, lastBitmap = active, icon, bitmap
                 lastPreview = preview
+                paintedFrame, paintedButtons = frame, buttons
             }()
 
+            //the owner snapshot must not reuse the live toolbar's backing array
+            paintedButtons = nil
             guest.Presentation = owner
 
             return view(true)

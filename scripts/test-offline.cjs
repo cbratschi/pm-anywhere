@@ -1093,6 +1093,10 @@ async function checkEditorFocus(page, frame, calc) {
     const tasks = page.locator('#tasks button');
     const count = await tasks.count();
     const documentTitle = await frame.evaluate(() => guest.title);
+    const buttons = frame.locator('#toolbar button canvas');
+    const icons = await buttons.count();
+
+    assert.ok(icons > 0, 'Editor+ should start with its bitmap buttons');
 
     for (const [menu, entry, title] of [
         ['Options', /^Preferences/, 'Editor Options'],
@@ -1107,7 +1111,10 @@ async function checkEditorFocus(page, frame, calc) {
         await frame.waitForFunction(guestInFront, title);
         await page.keyboard.press('Escape');
         await frame.waitForFunction(guestInFront, documentTitle);
+
+        assert.equal(await buttons.count(), icons, 'Closing ' + title + ' lost toolbar bitmaps');
         await checkEditorCaret(frame, true);
+
         await tasks.filter({ hasText: /^Calc$/ }).click();
         await calc.waitForFunction(guestInFront, 'Calc');
     }

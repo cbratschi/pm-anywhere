@@ -10,6 +10,43 @@ let translateMenu = false;
 let currentMenuBar;
 let menuLanguage;
 
+// Each session frame owns the commands selected during its current PM callback.
+let pendingMenuCommands = [];
+
+/** Drops commands that belonged to a closed document or a previous dialog. */
+function discardMenuCommands() {
+    pendingMenuCommands = [];
+}
+
+/**
+ * Sends one command to an idle guest. A resumed command may start another
+ * worker, open a dialog or close this document before the next delivery.
+ */
+function dispatchMenuCommand() {
+    if (!running || guest.busy || !pendingMenuCommands.length) {
+        return;
+    }
+
+    send(desktop ? 'desktopCommand' : 'command', pendingMenuCommands.shift());
+}
+
+/**
+ * Dispatches menu and toolbar actions by their original command IDs.
+ * @param {number|'export'} id PM command ID or the desktop export action.
+ */
+function command(id) {
+    if (!running || guest.starting || guest.fileRequest) {
+        return;
+    }
+
+    if (id === 'export') {
+        return showFilePicker(false, true);
+    }
+
+    pendingMenuCommands.push(id);
+    dispatchMenuCommand();
+}
+
 /**
  * Checks the entire menu before translating any of its mnemonics.
  * @param {Array} items Current PM menu entries.

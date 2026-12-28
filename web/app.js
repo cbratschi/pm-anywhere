@@ -173,6 +173,7 @@ function status() {
 function endSession() {
     playback.stop();
     suspendedFrames.clear();
+    discardMenuCommands();
     notifyDesktop('close');
     pointerTimer(null);
     renderPopup(null);
@@ -881,6 +882,10 @@ function send(...args) {
     guest = result;
     running = result.code < 0;
 
+    if (transition || guest.fileRequest || !running) {
+        discardMenuCommands();
+    }
+
     clearTimeout(workerTimer);
 
     if (running && guest.background) {
@@ -927,6 +932,11 @@ function send(...args) {
         } else if (pendingStyle && !guest?.busy && !guest?.fileRequest) {
             applyWindowStyle();
         }
+
+        if (pendingMenuCommands.length && !guest?.busy) {
+            //finish rendering this reply before a queued command can switch frames
+            queueMicrotask(dispatchMenuCommand);
+        }
     } catch (err) {
         return failed(err);
     }
@@ -953,6 +963,7 @@ function load(name, data, member = '', ...input) {
 function loadImage(action, name, data, member, input) {
     playback.stop();
     suspendedFrames.clear();
+    discardMenuCommands();
     dismiss();
 
     el('restore').hidden = true;
@@ -1091,21 +1102,6 @@ function applyClientSize() {
     }
 
     send('resize', w, h);
-}
-
-/**
- * Dispatches menu actions by their original command IDs.
- */
-function command(id) {
-    if (!running) {
-        return;
-    }
-
-    if (id === 'export') {
-        return showFilePicker(false, true);
-    }
-
-    send(desktop ? 'desktopCommand' : 'command', id);
 }
 
 /**

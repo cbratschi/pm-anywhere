@@ -385,3 +385,63 @@ function slowProcessor() {
 }
 
 test('A slow x86 replica sleeps between deadline checks', slowProcessor);
+
+/** Verifies that a busy PM owner receives each menu command only once. */
+function suspendedMenu() {
+    const calculator = 601; // Editor+ Tools > Calc.
+    const preferences = 701; // Editor+ Options > Preferences.
+    const guest = { busy: true };
+    const calls = [];
+    const host = script('menus.js', {
+        desktop: true,
+        guest,
+        running: true,
+
+        /** Records the command and models another interrupted PM callback. */
+        send(action, id) {
+            calls.push([action, id]);
+
+            guest.busy = true;
+        },
+    });
+
+    host.command(calculator);
+    host.command(preferences);
+    host.dispatchMenuCommand();
+
+    assert.deepEqual(calls, []);
+
+    guest.busy = false;
+
+    host.dispatchMenuCommand();
+    host.dispatchMenuCommand();
+
+    assert.deepEqual(calls, [['desktopCommand', calculator]]);
+
+    guest.busy = false;
+
+    host.dispatchMenuCommand();
+    host.dispatchMenuCommand();
+
+    assert.deepEqual(calls, [
+        ['desktopCommand', calculator],
+        ['desktopCommand', preferences],
+    ]);
+
+    host.command(calculator);
+    host.discardMenuCommands();
+
+    guest.busy = false;
+    host.desktop = false;
+
+    host.dispatchMenuCommand();
+    host.command(preferences);
+
+    assert.deepEqual(calls, [
+        ['desktopCommand', calculator],
+        ['desktopCommand', preferences],
+        ['command', preferences],
+    ]);
+}
+
+test('Guest menu commands survive a busy turn but never a window change', suspendedMenu);

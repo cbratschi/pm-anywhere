@@ -546,12 +546,24 @@ async function test() {
             assert.notEqual(calc.frameID, editor.frameID);
             assert.equal(run('quit').frameID, editor.frameID);
 
-            for (const id of [701, 1001, 1002, 1003]) {
+            const accept = 1; // DID_OK in each Editor+ options dialog.
+            const optionsCommands = [701, 1001, 1002, 1003]; // Original commands that open Editor Options.
+
+            for (const id of optionsCommands) {
                 const options = run('command', id);
 
                 assert.ok(options.modal);
                 assert.equal(options.frameID, editor.frameID);
-                assert.equal(run('command', 1).modal, false);
+
+                const owner = run('ownerSnapshot');
+                const restored = run('command', accept);
+
+                assert.equal(restored.modal, false);
+
+                for (const state of [owner, restored]) {
+                    assert.equal(state.buttons.length, editor.buttons.length);
+                    assert.ok(state.buttons.every((button) => button.icon));
+                }
             }
         }
 
