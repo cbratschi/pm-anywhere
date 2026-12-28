@@ -262,6 +262,12 @@ func (m *Machine) systemProcedure(p params) int {
         return rcProcNotFound
     }
 
+    return m.writeProcedure(spec, p[3])
+}
+
+// writeProcedure writes a stable flat guest trap for a dynamically resolved
+// export or callback. An exhausted trap table leaves the output untouched.
+func (m *Machine) writeProcedure(spec *flatExport, output int) int {
     if m.procedures == nil {
         m.procedures = make(map[*flatExport]int, len(m.imports))
 
@@ -294,7 +300,7 @@ func (m *Machine) systemProcedure(p params) int {
         }
     }
 
-    m.words(p[3], addr)
+    m.words(output, addr)
 
     return rcOK
 }

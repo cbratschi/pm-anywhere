@@ -347,5 +347,9 @@ func (m *Machine) splEnumQueue(p params) int {
 
 // mciSendCommand forwards an MCI command to the session's virtual audio device.
 func (m *Machine) mciSendCommand(p params) int {
-    return m.masterAudio(p)
+    if p[1] == mciMasterAudio {
+        return m.masterAudio(p)
+    }
+
+    return m.audioCommand(p)
 }

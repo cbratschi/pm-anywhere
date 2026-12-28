@@ -45,8 +45,17 @@ func (m *Machine) BackgroundReady() bool {
 func (m *Machine) WakeWorker() (bool, error) {
     pending := m.BackgroundReady()
 
-    if !pending && m.WakeDelay() == 0 {
-        return false, nil
+    if !pending {
+        if m.WakeDelay() == noWake {
+            return false, nil
+        }
+
+        if m.Modal() {
+            //the sequencer belongs to the process even while WinDlgBox owns input
+            m.playMusic(time.Now())
+
+            return false, nil
+        }
     }
 
     owner := m.Presentation

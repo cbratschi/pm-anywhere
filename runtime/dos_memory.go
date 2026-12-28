@@ -175,6 +175,11 @@ func (m *Machine) freePages(address int) int {
 
     uc(memUnmap(m.handle, uint64(address), uintptr(size)))
     delete(m.alloc, address)
+
+    if address == m.audio.base {
+        m.audio.clearBuffers()
+    }
+
     delete(m.process.pages, address)
     delete(m.process.gettable, address)
     delete(m.nls.blocks, address)

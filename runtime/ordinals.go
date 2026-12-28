@@ -574,6 +574,13 @@ func (c exportCatalog) registerServices() {
 
     mdm.add(1, "mciSendCommand", (*Machine).mciSendCommand)
 
+    mmio := c.module("MMIO")
+
+    mmio.add(27, "mmioOpen", (*Machine).mmioOpen)
+    mmio.add(28, "mmioRead", (*Machine).mmioRead)
+    mmio.add(32, "mmioClose", (*Machine).mmioClose)
+    mmio.add(77, "mmioGetHeader", (*Machine).mmioGetHeader)
+
     rexxapi := c.module("REXXAPI")
 
     rexxapi.add(17, "RexxRegisterFunctionDll", (*Machine).rexxRegisterFunctionDll)

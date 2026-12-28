@@ -129,17 +129,20 @@ type Machine struct {
     preempted     bool               // The worker yielded between imports to a timer waiter.
     atoms         map[string]atom    // Shared by all PM frames in this guest process.
     nextAtom      int
-    waitEvent     int            // Semaphore that stopped the current worker.
-    waitUntil     time.Time      // Current worker's semaphore timeout or DosSleep deadline.
-    shortYields   int            // Remaining one-millisecond worker yields in this turn.
-    mutexNames    map[string]int // Named mutexes are private to this guest.
-    semRefs       map[int]int    // Additional open references to a semaphore.
-    fileLimit     int            // Advertised number of file slots, including standard streams.
-    jobEnd        time.Time      // Hard deadline for a batch of workers or an interactive export.
-    extended      bool           // A single worker extension is allowed per interactive request.
-    computing     bool           // A CPU-intensive job yielded without reaching a message wait.
-    sliceEnd      time.Time      // Next cooperative refresh for an explicit tool session.
-    display       diveDisplay    // Private direct video mapping for this guest.
+    waitEvent     int                  // Semaphore that stopped the current worker.
+    waitUntil     time.Time            // Current worker's semaphore timeout or DosSleep deadline.
+    shortYields   int                  // Remaining one-millisecond worker yields in this turn.
+    mutexNames    map[string]int       // Named mutexes are private to this guest.
+    semRefs       map[int]int          // Additional open references to a semaphore.
+    fileLimit     int                  // Advertised number of file slots, including standard streams.
+    jobEnd        time.Time            // Hard deadline for a batch of workers or an interactive export.
+    extended      bool                 // A single worker extension is allowed per interactive request.
+    computing     bool                 // A CPU-intensive job yielded without reaching a message wait.
+    sliceEnd      time.Time            // Next cooperative refresh for an explicit tool session.
+    streams       map[int]*mediaStream // Bounded MMIO views of guest data.
+    sequence      sequencer            // MMPM/2 playlist, independent of the DART mixer.
+    audio         audioMixer           // Per-process MMPM/2 playback state.
+    display       diveDisplay          // Private direct video mapping for this guest.
     workerID      int
     nextTID       int
     workerCtx     uintptr
@@ -246,9 +249,10 @@ func NewWithDirectory(
         }
     }
 
-    if im.portIO {
-        m.sound.resetMixer()
 
+    m.sound.resetMixer()
+
+    if im.portIO {
         m.releasePorts = attachPorts(m.handle, &m.sound)
     }
 
@@ -631,6 +635,8 @@ func (m *Machine) runSlice() (err error) {
     }
 
     m.shortYields = shortYieldLimit
+    m.completeAudio(time.Now())
+    m.playMusic(time.Now())
 
     //a periodic invalidation can share the queued resize paint
     if len(m.blocked) > 0 && m.resumeSleepers(time.Now(), 0) &&
@@ -738,6 +744,15 @@ func (m *Machine) arguments() (p params) {
     return p
 }
 
+// rootDepth is the outermost guest turn, outside nested OS/2 callbacks.
+const rootDepth = 0
+
+// atMainRoot reports whether the main thread can yield without suspending
+// a nested callback or a worker.
+func (m *Machine) atMainRoot() bool {
+    return m.workerID == mainThreadID && m.depth == rootDepth
+}
+
 // execute runs the current thread until a return or wait. Interactive frames
 // and bounded workers can resume across multiple instruction slices without
 // losing registers or extending the enclosing execution deadline.
@@ -843,6 +858,10 @@ func (m *Machine) execute() bool {
         reading := m.media != nil && len(m.media.ready) != 0
 
         check(m.budget >= 0 && now.Before(m.deadline), "execution budget exceeded")
+
+        if len(m.audio.waiting) != 0 && m.atMainRoot() && m.reg(cs) == flatCodeSelector {
+            m.completeAudio(now)
+        }
 
         if (len(m.eventTimers) > 0 || len(m.blocked) > 0) &&
             m.atThreadRoot() && (cooperative || m.budget & timerPollMask == 0) {

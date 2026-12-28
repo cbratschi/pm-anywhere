@@ -12,34 +12,41 @@ const (
 // soundBlaster models the indexed CT1745 mixer and the DSP identification
 // handshake. DMA, interrupts, recording and audio synthesis are absent.
 type soundBlaster struct {
-    mixer   [256]byte
-    index   byte
-    reset   bool
-    reply   [2]byte
-    pending int
+    mixer    [256]byte
+    index    byte
+    reset    bool
+    reply    [2]byte
+    pending  int
+    changed  bool // A guest wrote a playback control since the last host update.
+    accessed bool // A speculative turn must replay any port I/O on the owning CPU.
 }
 
-// resetMixer starts with symmetric master/voice levels, centered tone
-// controls and the analog output switches enabled.
+// resetMixer starts Master, Voice and MIDI at unity gain with centered
+// tone controls and the analog output switches enabled.
 func (s *soundBlaster) resetMixer() {
-    s.mixer = [256]byte{
-        0x30: 0xc0,
-        0x31: 0xc0,
-        0x32: 0xc0,
-        0x33: 0xc0,
-        0x34: 0x80,
-        0x35: 0x80,
-        0x3c: 0x1f,
-        0x44: 0x80,
-        0x45: 0x80,
-        0x46: 0x80,
-        0x47: 0x80,
+    const (
+        outputSwitches = 0x3c // CT1745 Output Mixer Switches
+        enableAnalog   = 0x1f // Microphone, CD and line inputs.
+    )
+
+    clear(s.mixer[:])
+
+    s.mixer[outputSwitches] = enableAnalog
+
+    for channel := range audioStereo {
+        s.mixer[sbMaster + channel] = sbDefaultVolume
+        s.mixer[sbVoice + channel] = sbDefaultVolume
+        s.mixer[sbMIDI + channel] = sbDefaultVolume
+        s.mixer[sbTreble + channel] = sbToneCenter
+        s.mixer[sbBass + channel] = sbToneCenter
     }
 }
 
 // input returns an open bus for unconnected ports. Status polling never
 // blocks the CPU waiting for a host device.
 func (s *soundBlaster) input(port, size int) uint32 {
+    s.accessed = true
+
     if size != 1 {
         return 0xffffffff
     }
@@ -78,6 +85,8 @@ func (s *soundBlaster) input(port, size int) uint32 {
 // output consumes a byte OUT in this guest's mixer and DSP. Single-byte
 // input returns digital silence without opening or sampling any host device.
 func (s *soundBlaster) output(port, size int, v byte) {
+    s.accessed = true
+
     if size != 1 {
         return
     }
@@ -87,10 +96,22 @@ func (s *soundBlaster) output(port, size int, v byte) {
             s.index = v
 
         case 5:
-            if s.index == 0 {
+            const resetRegisters = 0 // CT1745 Reset Mixer
+
+            if s.index == resetRegisters {
                 s.resetMixer()
-            } else {
+
+                s.changed = true
+            } else if s.mixer[s.index] != v {
                 s.mixer[s.index] = v
+
+                for _, first := range playbackRegisters {
+                    if s.index >= first && s.index < first + audioStereo {
+                        s.changed = true
+
+                        break
+                    }
+                }
             }
 
         case 6:

@@ -43,7 +43,7 @@ func (s *guestServices) setSystemValue(p params) int {
 }
 
 // masterAudio handles MCI_MASTERAUDIO for the guest mixer. Neither queries
-// nor updates reach a host audio device. Other MCI commands return MCI errors.
+// nor updates change the host system volume.
 func (m *Machine) masterAudio(p params) int {
     const (
         masterVolume = 0x1000
@@ -58,7 +58,7 @@ func (m *Machine) masterAudio(p params) int {
         case p[0] != 0:
             return 5001
 
-        case p[1] != 25 || flags & masterVolume == 0:
+        case p[1] != mciMasterAudio || flags & masterVolume == 0:
             return 5018
 
         case block == 0:
@@ -78,11 +78,11 @@ func (m *Machine) masterAudio(p params) int {
             setting = m.services.savedVolume
         }
 
-        if setting == 0 {
-            setting = 101
+        if setting == volumeUnset {
+            setting = fullVolumePercent + volumeBias
         }
 
-        m.words(block + 4, setting - 1)
+        m.words(block + dwordBytes, setting - volumeBias)
 
         return 0
     }
@@ -93,10 +93,11 @@ func (m *Machine) masterAudio(p params) int {
         return 5026
     }
 
-    m.services.volume = value + 1
+    m.sound.changed = m.sound.changed || value != m.services.masterPercent()
+    m.services.volume = value + volumeBias
 
     if flags & saveSetting != 0 {
-        m.services.savedVolume = value + 1
+        m.services.savedVolume = value + volumeBias
     }
 
     return 0

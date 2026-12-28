@@ -77,21 +77,32 @@ type worker struct {
 // noWake indicates that the host needs no timer for the next guest turn.
 const noWake = 0
 
-// WakeDelay returns the delay in milliseconds before the next worker turn
-// or object-window timer.
-// Zero means no timer is needed. Pending wakes never block host input.
+// WakeDelay returns the delay in milliseconds until the next worker turn,
+// object-window timer, video poll, DART refill or MIDI event. Zero means
+// no timer is needed. A modal loop keeps playing queued samples without
+// resuming suspended guest code or delivering DART callbacks to the dialog.
 func (m *Machine) WakeDelay() int {
-    const nextTurn = 1 // A millisecond lets already queued input run first.
-
-    if m.stopped || m.Busy() || m.Modal() {
+    if m.stopped || m.Busy() {
         return noWake
+    }
+
+    next := m.audio.wake
+
+    if wake := m.sequence.wake; !wake.IsZero() && (next.IsZero() || wake.Before(next)) {
+        next = wake
+    }
+
+    if m.Modal() {
+        return wakeMilliseconds(next)
     }
 
     if m.parallel != nil && m.parallel.pending {
         return nextTurn
     }
 
-    var next time.Time
+    if len(m.audio.waiting) != 0 && (next.IsZero() || m.audio.waiting[0].due.Before(next)) {
+        next = m.audio.waiting[0].due
+    }
 
     for _, timer := range m.objectTimers {
         if next.IsZero() || timer.next.Before(next) {
@@ -105,6 +116,15 @@ func (m *Machine) WakeDelay() int {
         }
     }
 
+    return wakeMilliseconds(next)
+}
+
+// nextTurn allows queued host input to run before another guest turn.
+const nextTurn = 1 // Millisecond.
+
+// wakeMilliseconds rounds a deadline up to a host timer interval. An unset
+// deadline keeps the host idle until the next input event.
+func wakeMilliseconds(next time.Time) int {
     if next.IsZero() {
         return noWake
     }
