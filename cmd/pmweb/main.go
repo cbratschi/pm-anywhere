@@ -73,6 +73,7 @@ var assets = map[string]string{
     "icons/sysbench.png":              "image/png",
     "desktop.js":                      "text/javascript",
     "desktop.css":                     "text/css; charset=utf-8",
+    "dialog.css":                      "text/css; charset=utf-8",
     "logo.svg":                        "image/svg+xml",
     "demos/launcher/bitmapViewer.png": "image/png",
     "demos/launcher/fileBrowser.png":  "image/png",

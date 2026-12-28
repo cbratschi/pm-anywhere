@@ -590,7 +590,6 @@ function freezeOwner() {
     copy.style.height = '100%';
     copy.style.inset = '0';
     copy.style.resize = 'none';
-    copy.querySelector('#title').style.background = '#747474';
 
     for (const [i, canvas] of copy.querySelectorAll('canvas').entries()) {
         if (canvas.width && canvas.height) {

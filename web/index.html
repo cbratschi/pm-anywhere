@@ -90,55 +90,76 @@
             accept=".zip,.exe,.dll,.ttf,.otf,.ttc,.otc,.fnt"
         />
         <input id="vpArchive" type="file" accept=".zip" hidden />
-        <dialog id="launchDialog" aria-labelledby="launchTitle" aria-describedby="launchSource">
-            <div class="brand" id="launchTitle"></div>
-            <section>
-                <img id="launchIcon" alt="" width="32" height="32" />
-                <div>
-                    <strong id="launchName"></strong>
-                    <div id="launchSource"></div>
-                </div>
-            </section>
-            <div>
-                <button id="confirmLaunch" autofocus data-de="Herunterladen und starten">
-                    Download and start
+        <dialog
+            id="launchDialog"
+            class="pmDialog"
+            aria-labelledby="launchTitle"
+            aria-describedby="launchSource"
+        >
+            <form method="dialog" class="pmCaption">
+                <b id="launchTitle"></b>
+                <button value="cancel" tabindex="-1">
+                    <span data-de="Schliessen">Close</span>
                 </button>
-                <button id="cancelLaunch" data-de="Abbrechen">Cancel</button>
+            </form>
+            <div class="pmBody">
+                <section>
+                    <img id="launchIcon" alt="" width="32" height="32" />
+                    <div>
+                        <strong id="launchName"></strong>
+                        <div id="launchSource"></div>
+                    </div>
+                </section>
+                <div class="pmActions">
+                    <button id="confirmLaunch" autofocus data-de="Herunterladen und starten">
+                        Download and start
+                    </button>
+                    <button id="cancelLaunch" data-de="Abbrechen">Cancel</button>
+                </div>
             </div>
         </dialog>
-        <dialog id="downloadDialog" aria-labelledby="downloadTitle">
-            <div class="brand" id="downloadTitle"></div>
-            <p
-                id="downloadError"
-                role="alert"
-                hidden
-                data-de="Datei nicht verfügbar oder falsche Version. Bitte die angegebene Originaldatei verwenden."
-            >
-                File unavailable or version mismatch. Use the original file shown below.
-            </p>
-            <p>
-                <span data-de="Dieses Programm ist separat erhältlich.">
-                    This program is a separate download.
-                </span>
-                <a id="downloadLink" target="_blank" rel="noopener noreferrer">
-                    <span data-de="Original herunterladen">Download original</span>
-                </a>
-            </p>
-            <p>
-                <span data-de="Hier auswählen oder ablegen">Choose or drop here</span>
-                <strong id="downloadName"></strong>
-            </p>
-            <p
-                data-de="Datei weder ausführen noch entpacken. PM Anywhere prüft sie vor dem Öffnen."
-            >
-                Leave the file intact. PM Anywhere verifies it before opening it. No installation is
-                needed.
-            </p>
-            <div>
-                <button id="chooseDownload" data-de="Datei auswählen…">Choose file…</button>
-                <button id="cancelDownload" data-de="Abbrechen">Cancel</button>
+        <dialog id="downloadDialog" class="pmDialog" aria-labelledby="downloadTitle">
+            <form method="dialog" class="pmCaption">
+                <b id="downloadTitle"></b>
+                <button value="cancel" tabindex="-1">
+                    <span data-de="Schliessen">Close</span>
+                </button>
+            </form>
+            <div class="pmBody">
+                <p
+                    id="downloadError"
+                    role="alert"
+                    hidden
+                    data-de="Datei nicht verfügbar oder falsche Version. Bitte die angegebene Originaldatei verwenden."
+                >
+                    File unavailable or version mismatch. Use the original file shown below.
+                </p>
+                <p>
+                    <span data-de="Dieses Programm ist separat erhältlich.">
+                        This program is a separate download.
+                    </span>
+                    <a id="downloadLink" target="_blank" rel="noopener noreferrer">
+                        <span data-de="Original herunterladen">Download original</span>
+                    </a>
+                </p>
+                <p>
+                    <span data-de="Hier auswählen oder ablegen">Choose or drop here</span>
+                    <strong id="downloadName"></strong>
+                </p>
+                <p
+                    data-de="Datei weder ausführen noch entpacken. PM Anywhere prüft sie vor dem Öffnen."
+                >
+                    Leave the file intact. PM Anywhere verifies it before opening it. No
+                    installation is needed.
+                </p>
+                <div class="pmActions">
+                    <button id="chooseDownload" autofocus data-de="Datei auswählen…">
+                        Choose file…
+                    </button>
+                    <button id="cancelDownload" data-de="Abbrechen">Cancel</button>
+                </div>
+                <input type="file" hidden id="downloadFile" />
             </div>
-            <input type="file" hidden id="downloadFile" />
         </dialog>
         <script src="transport.js"></script>
         <script src="downloads.js?launch=2"></script>

@@ -192,12 +192,63 @@ async function checkFrameEdges(frame) {
 }
 
 /**
+ * Checks that a PM caption reverses the raised outer frame's light and shadow.
+ * @param {import('playwright').Locator} dialog Host dialog or guest PM frame.
+ */
+async function checkDialogBevels(dialog) {
+    /** Reads the actual edges, including the guest frame's noninteractive border. */
+    function edges(node) {
+        const guestFrame = node.id === 'frame';
+        const frame = getComputedStyle(node, guestFrame ? '::before' : null);
+        const caption = getComputedStyle(
+            node.querySelector(guestFrame ? '#title' : '.pmCaption b'),
+        );
+
+        return {
+            frame: [frame.borderTopColor, frame.borderBottomColor],
+            caption: [caption.borderBottomColor, caption.borderTopColor],
+            relief: frame.boxShadow,
+        };
+    }
+
+    const { frame, caption, relief } = await dialog.evaluate(edges);
+    const [highlight, shadow] = frame;
+
+    assert.notEqual(highlight, shadow);
+    assert.deepEqual(caption, frame);
+    assert.match(relief, /inset/);
+}
+
+/**
+ * Closes the host's program picker without launching a second guest.
+ * @param {import('playwright').Frame} frame Active application session.
+ */
+async function checkProgramDialog(frame) {
+    const dialog = frame.locator('#programs');
+
+    await frame.evaluate(() => {
+        void chooseMember('test.zip', ['first.exe', 'test.exe']);
+    });
+    await dialog.waitFor();
+    await checkDialogBevels(dialog);
+    assert.equal(await dialog.locator('#members').inputValue(), 'test.exe');
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await dialog.evaluate((node) => node.returnValue), 'cancel');
+}
+
+/**
  * Navigates both ways through the image collection, then opens a separate image.
  */
 async function bitmapViewer(page, frame) {
     const original = await frame.evaluate(bitmap);
 
     await checkLanguage(page, frame, ['Datei', 'Bitmap', 'Hilfe']);
+
+    if (desktop && !online) {
+        await checkProgramDialog(frame);
+    }
+
     await choose(frame, 'Bitmap', /^Next/);
     assert.ok((await frame.evaluate(bitmap)) !== original);
 
@@ -205,6 +256,8 @@ async function bitmapViewer(page, frame) {
     assert.ok((await frame.evaluate(bitmap)) === original);
 
     await choose(frame, 'File', /^Open/);
+    await frame.waitForFunction(() => guest.modal);
+    await checkDialogBevels(frame.locator('#frame'));
 
     const filter = frame.locator('#filePane select.pmField').filter({
         has: frame.locator('option').filter({ hasText: /^\*\.BMP$/ }),
@@ -234,6 +287,16 @@ async function bitmapViewer(page, frame) {
 
     if (desktop && !online) {
         await require('./test-progress.cjs').checkProgress(page);
+
+        //a cold shared link must open a host dialog without contacting a mirror
+        await page.goto(new URL('?launch=doom', page.url()).href);
+
+        const dialog = page.locator('.pmDialog[open]');
+
+        await checkDialogBevels(dialog);
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+        await dialog.waitFor({ state: 'hidden' });
+        assert.equal(await page.evaluate(() => document.querySelector('iframe') === null), true);
     }
 }
 

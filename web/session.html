@@ -78,56 +78,94 @@
         <input hidden id="file" type="file" accept=".zip,.exe,.ttf,.otf,.ttc,.otc,.fnt" />
         <input hidden id="addDocument" type="file" />
         <input hidden id="folder" type="file" webkitdirectory multiple />
-        <dialog id="drives">
-            <form method="dialog">
-                <b data-de="Laufwerk öffnen">Open drive</b>
+        <dialog id="drives" class="pmDialog" aria-labelledby="driveTitle">
+            <form method="dialog" class="pmCaption">
+                <b id="driveTitle" data-de="Laufwerk öffnen">Open drive</b>
+                <button value="cancel" tabindex="-1">
+                    <span data-de="Schliessen">Close</span>
+                </button>
+            </form>
+            <form method="dialog" class="pmBody">
                 <div id="roots"></div>
                 <div id="mountControls">
                     <p data-de="Schreibgeschützte Kopie für diese Sitzung">
                         Read-only copy for this session
                     </p>
-                    <select id="letter" aria-label="Drive letter"></select>
+                    <span class="pmDrive">
+                        <select id="letter" aria-label="Drive letter"></select>
+                    </span>
                     <button id="mountFolder" type="button" data-de="Ordner einbinden…">
                         Mount folder…
                     </button>
                 </div>
-                <button value="cancel" data-de="Abbrechen">Cancel</button>
+                <div class="pmActions">
+                    <button value="cancel" data-de="Abbrechen">Cancel</button>
+                </div>
             </form>
         </dialog>
         <input hidden id="import" type="file" accept=".bmp,.bma,.ico" />
-        <dialog id="picker">
-            <form method="dialog">
-                <b data-de="Virtuelles Laufwerk C:">Virtual drive C:</b>
-                <select size="7" id="files" aria-label="Virtual drive"></select>
-                <button value="import" data-de="Importieren…">Import…</button>
-                <button value="cancel" data-de="Abbrechen">Cancel</button>
-                <button value="open" data-de="Öffnen">Open</button>
-                <button hidden value="export" data-de="Kopie exportieren">Export copy</button>
+        <dialog id="picker" class="pmDialog" aria-labelledby="pickerTitle">
+            <form method="dialog" class="pmCaption">
+                <b id="pickerTitle" data-de="Virtuelles Laufwerk C:">Virtual drive C:</b>
+                <button value="cancel" tabindex="-1">
+                    <span data-de="Schliessen">Close</span>
+                </button>
+            </form>
+            <form method="dialog" class="pmBody">
+                <select autofocus size="7" id="files" aria-label="Virtual drive"></select>
+                <div class="pmActions">
+                    <button value="import" data-de="Importieren…">Import…</button>
+                    <button value="cancel" data-de="Abbrechen">Cancel</button>
+                    <button value="open" data-de="Öffnen">Open</button>
+                    <button hidden value="export" data-de="Kopie exportieren">Export copy</button>
+                </div>
             </form>
         </dialog>
-        <dialog id="saveName">
-            <form method="dialog">
+        <dialog id="saveName" class="pmDialog" aria-labelledby="saveTitle">
+            <form method="dialog" class="pmCaption">
+                <b id="saveTitle" data-de="Speichern unter">Save as</b>
+                <button value="cancel" tabindex="-1">
+                    <span data-de="Schliessen">Close</span>
+                </button>
+            </form>
+            <form method="dialog" class="pmBody">
                 <label>
                     C:\
-                    <input id="newName" maxlength="160" required pattern="[^\\\/:]+" />
+                    <input id="newName" autofocus maxlength="160" required pattern="[^\\\/:]+" />
                 </label>
-                <button value="save" data-de="Speichern">Save</button>
-                <button value="cancel" formnovalidate data-de="Abbrechen">Cancel</button>
+                <div class="pmActions">
+                    <button value="save" data-de="Speichern">Save</button>
+                    <button value="cancel" formnovalidate data-de="Abbrechen">Cancel</button>
+                </div>
             </form>
         </dialog>
-        <dialog id="programs">
-            <form method="dialog">
-                <b data-de="OS/2-Programm auswählen">Choose an OS/2 program</b>
-                <select size="7" id="members" aria-label="Executable"></select>
-                <button value="cancel" data-de="Abbrechen">Cancel</button>
-                <button value="open" data-de="Öffnen">Open</button>
+        <dialog id="programs" class="pmDialog" aria-labelledby="programTitle">
+            <form method="dialog" class="pmCaption">
+                <b id="programTitle" data-de="OS/2-Programm auswählen">Choose an OS/2 program</b>
+                <button value="cancel" tabindex="-1">
+                    <span data-de="Schliessen">Close</span>
+                </button>
+            </form>
+            <form method="dialog" class="pmBody">
+                <select autofocus size="7" id="members" aria-label="Executable"></select>
+                <div class="pmActions">
+                    <button value="cancel" data-de="Abbrechen">Cancel</button>
+                    <button value="open" data-de="Öffnen">Open</button>
+                </div>
             </form>
         </dialog>
-        <dialog id="message">
-            <form method="dialog">
+        <dialog id="message" class="pmDialog" aria-labelledby="subject">
+            <form method="dialog" class="pmCaption">
                 <b id="subject"></b>
+                <button value="cancel" tabindex="-1">
+                    <span data-de="Schliessen">Close</span>
+                </button>
+            </form>
+            <form method="dialog" class="pmBody">
                 <pre id="body"></pre>
-                <button>OK</button>
+                <div class="pmActions">
+                    <button autofocus>OK</button>
+                </div>
             </form>
         </dialog>
         <script src="transport.js"></script>
