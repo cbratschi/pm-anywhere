@@ -795,6 +795,76 @@ async function checkFolderHover(frame) {
 }
 
 /**
+ * Checks cancellation, single-file downloads and a single ZIP for two files.
+ * @param {import('playwright').Page} page Desktop receiving browser downloads.
+ * @param {import('playwright').Frame} frame File Browser with both example documents.
+ */
+async function checkFileDownloads(page, frame) {
+    const notes = 'C:\\NOTES.TXT';
+    const xml = 'C:\\HELLO.XML';
+    const examples = path.join(__dirname, '..', 'examples');
+    const picker = frame.locator('#picker');
+    const files = picker.locator('#files');
+    const accept = picker.locator('#exportFiles');
+    const downloads = [];
+
+    /** Opens the host picker through the actual system button. */
+    async function openExport() {
+        await frame.locator('#system').click();
+        await frame
+            .locator('.popup button')
+            .filter({ hasText: /^Export…$/ })
+            .click();
+        await picker.waitFor();
+        await checkDialogBevels(picker);
+        assert.ok(await files.evaluate((list) => list.multiple));
+    }
+
+    /** Records each download to catch unexpected actions after canceling. */
+    function capture(download) {
+        downloads.push(download.suggestedFilename());
+    }
+
+    page.on('download', capture);
+
+    try {
+        await openExport();
+        await files.selectOption([]);
+        assert.ok(await accept.isDisabled());
+        await files.press('Escape');
+        await picker.waitFor({ state: 'hidden' });
+
+        await openExport();
+        await files.selectOption(notes);
+
+        const direct = page.waitForEvent('download');
+
+        await accept.click();
+
+        const saved = fs.readFileSync(await (await direct).path());
+
+        assert.deepEqual(saved, fs.readFileSync(path.join(examples, 'NOTES.TXT')));
+
+        await openExport();
+        await files.selectOption([notes, xml]);
+
+        const multiple = page.waitForEvent('download');
+
+        await files.press('Enter');
+
+        const archive = fs.readFileSync(await (await multiple).path());
+
+        assert.deepEqual(downloads, ['NOTES.TXT', 'PMAnywhere.zip']);
+        assert.ok(archive.includes('NOTES.TXT') && archive.includes('HELLO.XML'));
+        assert.ok(archive.includes(saved));
+        assert.ok(archive.includes(fs.readFileSync(path.join(examples, 'hello.xml'))));
+        assert.equal(await files.evaluate((list) => list.multiple), false);
+    } finally {
+        page.off('download', capture);
+    }
+}
+
+/**
  * Opens a virtual document, follows the guest's Back command and tests settings.
  * @param {import('playwright').Page} page Offline desktop.
  * @param {import('playwright').Frame} frame Active File Browser session.
@@ -802,6 +872,7 @@ async function checkFolderHover(frame) {
 async function fileBrowser(page, frame) {
     const address = frame.locator('#address');
 
+    await checkFileDownloads(page, frame);
     await checkFolderHover(frame);
     await fileSelection(page, frame);
     await checkBookmarkContext(frame);
@@ -912,11 +983,62 @@ async function checkEditorSearch(frame) {
 }
 
 /**
+ * Checks that the guest owns the keyboard and receives hits in the center
+ * of its window, even when another task completely covers its old position.
+ * @param {string} title Expected PM caption.
+ * @returns {boolean} Whether the intended window is in front.
+ */
+function guestInFront(title) {
+    const box = frameElement.getBoundingClientRect();
+    const hit = parent.document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+
+    return (
+        guest?.title === title &&
+        document.hasFocus() &&
+        !document.body.classList.contains('inactive') &&
+        hit === frameElement
+    );
+}
+
+/**
+ * Reselects the existing modeless calculator, then opens a guest dialog
+ * and the system file dialog without first closing the tool.
+ * @param {import('playwright').Page} page Desktop holding both frames.
+ * @param {import('playwright').Frame} frame Editor document.
+ * @param {import('playwright').Frame} calc Running calculator.
+ */
+async function checkEditorFocus(page, frame, calc) {
+    const tasks = page.locator('#tasks button');
+    const count = await tasks.count();
+    const documentTitle = await frame.evaluate(() => guest.title);
+
+    for (const [menu, entry, title] of [
+        ['Options', /^Preferences/, 'Editor Options'],
+        ['File', /^Open/, 'Open'],
+    ]) {
+        await choose(frame, 'Tools', /^Calc/);
+        await calc.waitForFunction(guestInFront, 'Calc');
+        assert.equal(await tasks.count(), count);
+        assert.equal((await calc.evaluate(clientText))[0], '10');
+
+        await choose(frame, menu, entry);
+        await frame.waitForFunction(guestInFront, title);
+        await page.keyboard.press('Escape');
+        await frame.waitForFunction(guestInFront, documentTitle);
+        await checkEditorCaret(frame, true);
+        await tasks.filter({ hasText: /^Calc$/ }).click();
+        await calc.waitForFunction(guestInFront, 'Calc');
+    }
+}
+
+/**
  * Opens and closes a fresh calculator while the editor keeps its document.
  * @param {import('playwright').Page} page Desktop that hosts both frames.
  * @param {import('playwright').Frame} frame Editor window.
  */
 async function checkCalculator(page, frame) {
+    const title = await frame.evaluate(() => guest.title);
+
     await choose(frame, 'Tools', 'Calc');
     await frame.waitForFunction(
         () => document.body.classList.contains('inactive') || guest.code >= 0,
@@ -936,13 +1058,12 @@ async function checkCalculator(page, frame) {
     }
 
     assert.equal((await calc.evaluate(clientText))[0], '10');
+    await checkEditorFocus(page, frame, calc);
     await Promise.all([
         page.waitForEvent('framedetached', (current) => current === calc),
         calc.locator('#closeApp').click(),
     ]);
-    await frame.waitForFunction(
-        () => !document.body.classList.contains('inactive') && guest.title.includes('SECOND.TXT'),
-    );
+    await frame.waitForFunction(guestInFront, title);
     await checkEditorCaret(frame, true);
 }
 
@@ -1037,6 +1158,7 @@ function dialogAt([left, top]) {
  */
 async function editor(page, frame) {
     await frame.waitForFunction(() => document.hasFocus());
+    await checkCalculator(page, frame);
     await page.keyboard.press('F10');
     await frame.locator('.popup').waitFor();
     await page.keyboard.press('Escape');
@@ -1092,7 +1214,6 @@ async function editor(page, frame) {
     await frame.waitForFunction(() => guest.title.includes('SECOND.TXT'));
 
     //the second launch exercises the guest's cleanup of its first calculator
-    await checkCalculator(page, frame);
     await checkCalculator(page, frame);
 }
 
@@ -3153,6 +3274,23 @@ async function vpIDE(page, frame) {
     await screen.focus();
     await screen.press('Space');
     await screen.press('F2');
+    await frame.waitForFunction(() => !vpWindow.pending);
+
+    //the IDE keeps its saved source in a worker and uses the desktop download path
+    await frame.locator('#system').click();
+
+    const [source] = await Promise.all([
+        page.waitForEvent('download'),
+        frame
+            .locator('.popup button')
+            .filter({ hasText: /^Export saved MAIN\.PAS/ })
+            .click(),
+    ]);
+
+    assert.equal(source.suggestedFilename(), 'MAIN.PAS');
+    assert.match(fs.readFileSync(await source.path(), 'utf8'), /program Coast;/i);
+
+    await screen.focus();
     await checkMake(frame);
 
     await screen.press('Enter');
