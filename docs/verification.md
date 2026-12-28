@@ -525,6 +525,7 @@ browser.
 
 ```sh
 node scripts/test-offline.cjs release/private/Browser
+node scripts/test-offline.cjs demo --desktop --scale-150
 node scripts/test-offline.cjs demo --pascal
 node scripts/test-offline.cjs release/private/Browser --touch
 node scripts/test-offline.cjs demo --pascal --touch
@@ -535,7 +536,10 @@ during setup. Set `$env:PM_BROWSER = 'firefox'` or `$env:PM_BROWSER = 'webkit'`
 before a command. Run `Remove-Item Env:PM_BROWSER` to restore the default.
 
 The [runner](../scripts/test-offline.cjs) opens file URLs at 125% scale
-in separate browser contexts. Edge and Firefox use offline mode. WebKit
+by default in separate browser contexts. Use `--scale-150` to check the
+File Browser color swatch and drag the Editor+ Find dialog back to its
+original pixel at 150%. Full SysBench runs always use 100% scale.
+Edge and Firefox use offline mode. WebKit
 also blocks file URLs in this mode, so the runner intercepts HTTP, HTTPS
 and WebSocket connections instead. It disables service workers in all
 three engines. Network attempts, browser errors and failed assertions

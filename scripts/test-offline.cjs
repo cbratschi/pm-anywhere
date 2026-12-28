@@ -23,6 +23,13 @@ const touch = process.argv.includes('--touch');
 const resultPath = process.env.PMANYWHERE_SYSBENCH_RESULT;
 const trialURL = 'https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe';
 
+// Keep benchmark runs at native density. At 150% a single PM rule spans two
+// physical pixels, and dragging a dialog can cross half-pixel boundaries.
+const benchmarkDensity = 1;
+const defaultDensity = 1.25;
+const halfPixelDensity = 1.5;
+const testDensity = process.argv.includes('--scale-150') ? halfPixelDensity : defaultDensity;
+
 // Report a failed scenario or runner error to the caller after closing the browser.
 const testFailureExitCode = 1;
 
@@ -367,15 +374,22 @@ async function openBrowserSettings(frame, page) {
 
 /**
  * Reads a device pixel from the guest's GPI layer.
- * @param {number[]} point Logical coordinates in the guest client.
+ * @param {number[]} point Logical client coordinates and optional number of
+ * single-pixel PM rules to skip vertically after scaling.
  * @returns {number[]} Red, green, blue and alpha components.
  */
-function browserColorAt([x, y]) {
+function browserColorAt([x, y, rules = 0]) {
+    const logicalScale = 1; // At least one device pixel per PM pixel.
+    const maximumScale = 4; // Maximum density supported by the GPI canvas.
+    const sampleSide = 1; // Read one physical pixel, including its alpha.
     const layer = document.querySelector('#filePane > canvas.gpi');
-    const scale = Math.max(1, Math.min(4, devicePixelRatio));
+    const scale = Math.max(logicalScale, Math.min(maximumScale, devicePixelRatio));
     const left = Math.round(x * scale);
-    const top = Math.round(y * scale);
-    const pixel = layer.getContext('2d').getImageData(left, top, 1, 1);
+    //a snapped rule can end either side of the first rounded fill coordinate
+    const firstFill = Math.round((y + rules) * scale);
+    const afterRules = Math.round(y * scale) + rules * Math.round(scale);
+    const top = Math.max(firstFill, afterRules);
+    const pixel = layer.getContext('2d').getImageData(left, top, sampleSide, sampleSide);
 
     return Array.from(pixel.data);
 }
@@ -416,15 +430,25 @@ async function checkBrowserSettings(frame) {
     const [x, y, width, height] = swatch;
     const center = x + Math.floor(width / 2);
     const position = { x: center, y: y + Math.floor(height / 2) };
+    //the bevel has a constant physical thickness even at half-pixel origins
+    const bevel = 1; // One PM rule above the color sample.
+    const selectionInset = 2; // Distance from the outer selection to the color sample.
+    const border = y - bevel;
+    const shadow = [85, 85, 85, 255];
+    const red = [255, 0, 0, 255];
 
-    assert.deepEqual(await frame.evaluate(browserColorAt, [center, y]), [255, 0, 0, 255]);
+    assert.deepEqual(await frame.evaluate(browserColorAt, [center, border]), shadow);
+    assert.deepEqual(await frame.evaluate(browserColorAt, [center, border, bevel]), red);
 
     await pane.click({ position });
     await frame.waitForFunction(() => !guest.busy);
 
-    assert.deepEqual(await frame.evaluate(browserColorAt, [center, y - 2]), [0, 0, 0, 255]);
+    assert.deepEqual(
+        await frame.evaluate(browserColorAt, [center, y - selectionInset]),
+        [0, 0, 0, 255],
+    );
     assert.deepEqual(await frame.evaluate(browserColorAt, [center, y]), [255, 255, 255, 255]);
-    assert.deepEqual(await frame.evaluate(browserColorAt, [center, position.y]), [255, 0, 0, 255]);
+    assert.deepEqual(await frame.evaluate(browserColorAt, [center, position.y]), red);
 }
 
 /**
@@ -3445,7 +3469,7 @@ async function exercise(browser, check, locale) {
         isMobile: touch && channel !== 'firefox',
         serviceWorkers: 'block',
         viewport: fullSuite ? { width: 1440, height: 960 } : { width: 1340, height: 920 },
-        deviceScaleFactor: fullSuite ? 1 : 1.25,
+        deviceScaleFactor: fullSuite ? benchmarkDensity : testDensity,
     });
     const errors = [];
     const directory = check === playground ? 'playground/' : './';
