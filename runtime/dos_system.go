@@ -287,6 +287,10 @@ func (m *Machine) dosTmrQueryTime(p params) int {
 
 // dosDevIOCtl routes supported guest device controls through virtual media.
 func (m *Machine) dosDevIOCtl(p params) int {
+    if rc, handled := m.disketteParameters(p); handled {
+        return rc
+    }
+
     return m.deviceControl(p)
 }
 
@@ -295,11 +299,20 @@ func (m *Machine) dosPhysicalDisk(p params) int {
     return m.physicalDisk(p)
 }
 
-// dosDevConfig reports the virtual device as installed.
+// dosDevConfig reports the installed diskette drives and other virtual devices.
 func (m *Machine) dosDevConfig(p params) int {
-    const installed = 1 // The virtual device is present.
+    const (
+        installed = 1 // The virtual device is present.
+        floppy    = 2 // DEVINFO_FLOPPY
+    )
 
-    m.write(p[0], []byte{installed})
+    count := byte(installed)
+
+    if p[1] == floppy {
+        count = byte(disketteCount)
+    }
+
+    m.write(p[0], []byte{count})
 
     return rcOK
 }
