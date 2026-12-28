@@ -290,6 +290,8 @@ level. The Help heading sits at the right edge of the action bar.
 A system-menu style applies to the windows, dialogs and child sessions
 opened by that launch. Other launches keep their own styles. On the web
 desktop, the style selector in the desktop bar changes every open application.
+The web desktop and Pascal preview offer Warp 4, Warp 3, CandyBarZ and
+eComStation. Only the native launchers support host window decorations.
 
 **Returning from Host window.** On Windows, click the icon on the native
 title bar. Select **PM Anywhere – OS/2 Warp 4**.

@@ -1521,9 +1521,7 @@ function applyWindowStyle() {
     const style = el('stylePicker').value;
 
     dismiss();
-
-    frame.classList.remove('warp3', 'warp4', 'ecs', 'native', 'candybarz');
-    frame.classList.add(style);
+    setFrameTheme(frame, style);
 
     if (!guest) {
         return;
@@ -1538,6 +1536,20 @@ function applyWindowStyle() {
 
         send('theme', style, el('language').value);
         restoreEditor(draft, true);
+    }
+}
+
+/**
+ * Keeps a valid menu selection when an older parent requests a retired style.
+ * @param {string} style Theme requested by the desktop or the Pascal preview.
+ */
+function selectWindowStyle(style) {
+    const picker = el('stylePicker');
+
+    picker.value = style;
+
+    if (!picker.value) {
+        picker.value = 'warp4';
     }
 }
 
@@ -1920,8 +1932,7 @@ function bindSession(demos) {
             }
 
             if (data?.type === 'theme') {
-                el('stylePicker').value = data.theme;
-
+                selectWindowStyle(data.theme);
                 el('stylePicker').dispatchEvent(new Event('change'));
             }
 
@@ -2093,8 +2104,7 @@ function onDesktopMessage(event) {
             }
 
             if (el('stylePicker').value !== data.style) {
-                el('stylePicker').value = data.style;
-
+                selectWindowStyle(data.style);
                 applyWindowStyle();
             }
 

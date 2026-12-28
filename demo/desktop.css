@@ -451,10 +451,6 @@ hr {
 .candybarz {
     background: #45507a;
 }
-.native {
-    --face: #eee;
-    font: 13px system-ui;
-}
 @media (max-width: 620px) {
     #center {
         gap: 1px;

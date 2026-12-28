@@ -79,13 +79,9 @@ body > .menu[hidden] {display:none}
 #system:has(canvas[hidden])::before {content:'◆';color:#210890}
 #title {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;line-height:calc(var(--pm-control) - 1px);padding-left:6px;margin:0 1px;touch-action:none}
 .candybarz #title {text-align:center;background:repeating-linear-gradient(transparent 0 2px,#ffb74666 2px 3px),linear-gradient(90deg,#e67248,#6831a1);text-shadow:0 1px 2px #211035}
-#frame.native #caption {height:25px}
 #frame.ecs,.popup.ecs {font-weight:400}
-.ecs #title,.native #title {font:bold 14px/23px Arial}
-#frame.native {padding:3px;border-radius:6px;background:#eee;font:14px system-ui}
-#frame.native::before {border:1px solid #ddd;border-radius:inherit;box-shadow:none}
+.ecs #title {font:bold 14px/23px Arial}
 #frame.guestScreen {padding:0}
-.native #title {background:#eee;color:#222;border:none}
 
 nav {display:flex;flex-wrap:wrap;align-items:center;flex:none;min-height:21px}
 nav button {flex:none;white-space:nowrap;border:1px solid transparent;padding:2px 7px;line-height:15px;background:transparent}
@@ -222,5 +218,5 @@ body.desktop { background:#ccc }
 .desktop #frame { inset:0!important;width:100%!important;height:100%!important;resize:none }
 .desktop #empty { color:#333;font:bold 14px Arial }
 /* A suspended owner retains its own theme when the front dialog changes. */
-:is(:host(.ownerView), .desktop.inactive, body:has(.pmDialog[open])) #frame:not(.native) #title {--pm-title:var(--pm-inactive)}
+:is(:host(.ownerView), .desktop.inactive, body:has(.pmDialog[open])) #frame #title {--pm-title:var(--pm-inactive)}
 :is(:host(.ownerView), .desktop.inactive, body:has(.pmDialog[open])) #frame.warp3 #title {--pm-light:white;color:#777}

@@ -94,6 +94,17 @@ function captionButtons(root, theme, full) {
 }
 
 /**
+ * Uses the system menu's choices for both active and suspended frames.
+ * @param {HTMLElement} root Frame whose other window flags must survive.
+ * @param {string} theme Selected PM style.
+ */
+function setFrameTheme(root, theme) {
+    for (const option of el('stylePicker').options) {
+        root.classList.toggle(option.value, option.value === theme);
+    }
+}
+
+/**
  * Replicates a theme change on each visible owner of a modal dialog.
  * Preserve the stacking order and refit each fixed client in place.
  * @param {string} theme Selected PM style.
@@ -114,8 +125,7 @@ function restyleOwners(theme) {
             continue;
         }
 
-        root.classList.remove('warp3', 'warp4', 'ecs', 'native', 'candybarz');
-        root.classList.add(theme);
+        setFrameTheme(root, theme);
         captionButtons(root, theme, root.classList.contains('full'));
 
         if (theme === 'warp4' && view.caption?.data) {

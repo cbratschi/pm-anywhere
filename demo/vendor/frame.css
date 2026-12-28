@@ -31,10 +31,3 @@ body:has(#frame.candybarz) {
     --pm-inactive: #777799;
     --pm-control: 18px;
 }
-body.native, #frame.native, .popup.native,
-body:has(#frame.native) {
-    --pm-face: #cccccc;
-    --pm-accent: #195380;
-    --pm-inactive: #cccccc;
-    --pm-control: 18px;
-}

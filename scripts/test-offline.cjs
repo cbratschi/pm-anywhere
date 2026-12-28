@@ -24,6 +24,9 @@ const touch = process.argv.includes('--touch');
 const resultPath = process.env.PMANYWHERE_SYSBENCH_RESULT;
 const trialURL = 'https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe';
 
+// The host window option belongs only to the native desktop adapter.
+const webStyles = ['OS/2 Warp 4', 'OS/2 Warp 3', 'CandyBarZ', 'eComStation'];
+
 // Keep benchmark runs at native density. At 150% a single PM rule spans two
 // physical pixels, and dragging a dialog can cross half-pixel boundaries.
 const benchmarkDensity = 1;
@@ -247,6 +250,8 @@ async function checkDesktopPickers(page, frame) {
 
     await theme.click();
     await list.waitFor();
+    assert.deepEqual(await list.locator('button').allTextContents(), webStyles);
+    assert.deepEqual(await frame.locator('#stylePicker option').allTextContents(), webStyles);
     assert.equal(await active.textContent(), 'OS/2 Warp 4');
     assert.equal(await model.isVisible(), false);
 
@@ -1430,7 +1435,7 @@ async function mixomat(page, frame) {
     await frame.locator('#frame.warp4').waitFor();
     await frame.waitForFunction(mixerFits);
 
-    for (const style of ['warp3', 'candybarz', 'native', 'ecs']) {
+    for (const style of ['warp3', 'candybarz', 'ecs']) {
         await selectStyle(frame, style);
         await frame.waitForFunction(mixerFits);
     }
@@ -1640,7 +1645,7 @@ async function checkDialogStyles(frame) {
     const bounds = await host.boundingBox();
     const title = await frame.evaluate(() => guest.title);
 
-    for (const style of ['warp3', 'ecs', 'candybarz', 'native', 'warp4']) {
+    for (const style of ['warp3', 'ecs', 'candybarz', 'warp4']) {
         await selectStyle(frame, style);
         await frame.waitForFunction(clientFits);
         assert.equal(await frame.evaluate(() => guest.title), title);
@@ -3465,6 +3470,16 @@ async function checkPMAppNote(page) {
  * @param {import('playwright').Frame} frame Embedded program preview.
  */
 async function playground(page, frame) {
+    assert.deepEqual(await page.locator('#theme option').allTextContents(), webStyles);
+
+    //a cached playground may still request the retired Browser style
+    await page.locator('#theme').selectOption('ecs');
+    await frame.locator('#frame.ecs').waitFor();
+    await page.evaluate(() => tellPreview({ type: 'theme', theme: 'native' }));
+    await frame.locator('#frame.warp4').waitFor();
+    assert.equal(await frame.locator('#stylePicker').inputValue(), 'warp4');
+    await page.locator('#theme').selectOption('warp4');
+
     await checkPMAppNote(page);
 
     const startX = 130;

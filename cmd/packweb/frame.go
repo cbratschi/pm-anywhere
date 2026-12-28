@@ -9,7 +9,8 @@ import (
 
 // frameCSS makes the Seamless theme table available to the launcher before
 // Wasm starts. A session dialog is a sibling of its frame and a suspended
-// owner can retain a different theme inside its shadow root.
+// owner can retain a different theme inside its shadow root. Only native
+// applications can delegate their window decorations to the host.
 func frameCSS() []byte {
     var sheet bytes.Buffer
 
@@ -20,6 +21,10 @@ func frameCSS() []byte {
     fmt.Fprintln(&sheet, "}")
 
     for _, style := range chrome.FrameStyles() {
+        if style.Theme == "native" {
+            continue
+        }
+
         fmt.Fprintf(&sheet, "body.%[1]s, #frame.%[1]s, .popup.%[1]s,\n", style.Theme)
         fmt.Fprintf(&sheet, "body:has(#frame.%s) {\n", style.Theme)
         fmt.Fprintf(&sheet, "    --pm-face: %s;\n", style.Face)
