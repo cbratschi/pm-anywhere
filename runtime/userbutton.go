@@ -7,12 +7,16 @@ import (
     "slices"
 )
 
+// maxToolbarDepth bounds walks of the guest's parent hierarchy, including
+// malformed trees with a cycle between nested toolbar containers.
+const maxToolbarDepth = 32
+
 // toolbarPosition maps a nested control into a bar above the client.
 // Bound the parent walk because the guest supplies the window hierarchy.
 func (p *Presentation) toolbarPosition(handle int) (pair, bool) {
     var pos pair
 
-    for range 32 {
+    for range maxToolbarDepth {
         parent := p.parents[handle]
 
         if parent == 0 || parent == p.clientHWND || p.destroying[handle] {
@@ -33,6 +37,52 @@ func (p *Presentation) toolbarPosition(handle int) (pair, bool) {
     }
 
     return pair{}, false
+}
+
+// ToolbarMarks returns the background and edges painted by the containers
+// around owner-drawn toolbar buttons. The outer strip can span a whole frame
+// while an inner bevel ends at the last button. Browser bars already include
+// their own address controls and background in BrowserView.ToolMarks.
+func (m *Machine) ToolbarMarks() []Mark {
+    if len(m.Buttons) == 0 || m.InBrowser() {
+        return nil
+    }
+
+    var marks []Mark
+    var chain []int
+
+    height := m.ToolbarHeight()
+    seen := make(map[int]bool)
+
+    for _, button := range m.Buttons {
+        if !button.OwnerDraw || button.Face == nil {
+            continue
+        }
+
+        chain = chain[:0]
+        h := m.parents[button.Handle]
+
+        for range maxToolbarDepth {
+            if h == nullHandle || h == m.frameHWND || h == m.clientHWND || seen[h] {
+                break
+            }
+
+            seen[h] = true
+            chain = append(chain, h)
+            h = m.parents[h]
+        }
+
+        for _, parent := range slices.Backward(chain) {
+            pos, visible := m.toolbarPosition(parent)
+
+            if visible {
+                top := height - pos[1] - m.sizes[parent][1]
+                marks = offsetMarks(marks, m.marks[parent], pos[0], top)
+            }
+        }
+    }
+
+    return marks
 }
 
 // layoutUserButtons follows the guest's WM_FORMATFRAME result. Keep the
@@ -96,9 +146,21 @@ func (m *Machine) layoutUserButtons() {
     m.Buttons = buttons
 }
 
+// bnPaint identifies BN_PAINT in the high word of WM_CONTROL. The high byte
+// of USERBUTTON.fsState holds BDS_* flags and the low byte holds check state.
+const (
+    bnPaint            = 3
+    bdsHilited         = 0x0100
+    bdsDisabled        = 0x0200
+    bdsDefault         = 0x0400
+    userButtonBytes    = 4 * dwordBytes // HWND, HPS, fsState and fsStateOld.
+    sysClrButtonMiddle = -40            // SYSCLR_BUTTONMIDDLE is the initial face color.
+)
+
 // userButton identifies a WC_BUTTON with BS_USERBUTTON after subclassing.
 func (p *Presentation) userButton(handle int) bool {
-    return p.systemClasses[handle] == wcButton && p.values[pair{handle, qwlStyle}] & 15 == 7
+    return p.systemClasses[handle] == wcButton &&
+        p.values[pair{handle, qwlStyle}] & buttonKindMask == bsUserButton
 }
 
 // buttonPaint retains the drawing order of GPI strokes and bitmap copies
@@ -111,55 +173,127 @@ type buttonPaint struct {
 
 // paintUserButton asks the control owner to paint a USERBUTTON structure.
 // The last 24 bytes of each callback's SWP slot are free for this record.
+// Toolbar faces remain bitmaps. A dialog or palette retains the completed
+// raster in the same layer as its other child windows.
 func (m *Machine) paintUserButton(handle int) int {
-    for _, button := range m.Buttons {
-        if button.Handle != handle {
-            continue
-        }
-
-        owner := m.owners[handle]
-
-        if owner == 0 {
-            owner = m.parents[handle]
-        }
-
-        state := 0
-
-        if m.Disabled[handle] {
-            state = 0x200
-        }
-
-        ptr := frameSWP + frameScratchSize + notificationStride * m.depth + 40
-        target := &buttonPaint{
-            handle: handle,
-            face:   image.NewRGBA(image.Rect(0, 0, button.W, button.H)),
-        }
-
-        previous := m.buttonPaint
-        m.buttonPaint = target
-
-        m.clearText(handle)
-        target.fill(target.face.Bounds(), pmColor(-40))
-        m.words(ptr, handle, handle, state, state)
-
-        result := m.send(owner, wmControl, button.Command | 3 << 16, ptr)
-
-        m.buttonPaint = previous
-
-        target.flush(m.marks[handle])
-
-        for i := range m.Buttons {
-            if m.Buttons[i].Handle == handle {
-                m.Buttons[i].Face = target.face
-
-                break
-            }
-        }
-
-        return result
+    if m.buttonPaint != nil && m.buttonPaint.handle == handle {
+        return unhandledMessage
     }
 
-    return 0
+    dimensions := m.sizes[handle]
+    id := m.windowID(handle)
+
+    for _, button := range m.Buttons {
+        if button.Handle == handle {
+            dimensions = pair{button.W, button.H}
+            id = button.Command
+
+            break
+        }
+    }
+
+    owner := m.owners[handle]
+
+    if owner == nullHandle {
+        owner = m.parents[handle]
+    }
+
+    if owner == nullHandle || dimensions[0] <= 0 || dimensions[0] > maxButtonWidth ||
+        dimensions[1] <= 0 || dimensions[1] > maxButtonHeight {
+        return unhandledMessage
+    }
+
+    state := m.checks[handle]
+
+    if m.Disabled[handle] {
+        state |= bdsDisabled
+    }
+
+    if m.pressed == handle {
+        state |= bdsHilited
+    }
+
+    if m.values[pair{handle, qwlStyle}] & bsDefault != 0 {
+        state |= bdsDefault
+    }
+
+    key := pair{handle, buttonDrawState}
+    old, painted := m.values[key]
+
+    if !painted {
+        old = state
+    }
+
+    m.values[key] = state
+
+    ptr := frameSWP + frameScratchSize + notificationStride * (m.depth + 1) - userButtonBytes
+    target := &buttonPaint{
+        handle: handle,
+        face:   image.NewRGBA(image.Rect(0, 0, dimensions[0], dimensions[1])),
+    }
+    previous := m.buttonPaint
+    m.buttonPaint = target
+
+    m.clearText(handle)
+    target.fill(target.face.Bounds(), pmColor(sysClrButtonMiddle))
+    m.words(ptr, handle, handle, state, old)
+
+    result := m.send(owner, wmControl, id | bnPaint << wordBits, ptr)
+    m.buttonPaint = previous
+
+    target.flush(m.marks[handle])
+
+    for i := range m.Buttons {
+        if m.Buttons[i].Handle == handle {
+            m.Buttons[i].Face = target.face
+
+            return result
+        }
+    }
+
+    if !m.destroying[handle] {
+        m.retainButtonFace(handle, target.face)
+    }
+
+    return result
+}
+
+// retainButtonFace preserves both GPI fills and bitmap copies after BN_PAINT.
+// If a dense image exceeds the mark budget, keep the owner's original fills.
+func (p *Presentation) retainButtonFace(h int, face *image.RGBA) {
+    view := ClientView{Width: face.Bounds().Dx(), Height: face.Bounds().Dy()}
+    item := dialogItem{W: view.Width, H: view.Height, icon: face}
+
+    view.drawStaticIcon(item, 0, 0)
+
+    total := p.markCount - len(p.marks[h]) + len(view.Marks)
+
+    if len(view.Marks) <= maxWindowMarks && total <= maxSessionMarks {
+        p.marks[h] = view.Marks
+        p.markCount = total
+    }
+}
+
+// redrawButton reports a change of pressed state to a BS_USERBUTTON owner.
+// Its paint callback may run guest code, so propagate any execution error.
+func (m *Machine) redrawButton(previous int) error {
+    if previous == m.pressed {
+        return nil
+    }
+
+    handle := m.pressed
+
+    if handle == nullHandle {
+        handle = previous
+    }
+
+    if !m.userButton(handle) || m.destroying[handle] {
+        return nil
+    }
+
+    m.post(event{handle, paint})
+
+    return m.Run()
 }
 
 // fill draws an opaque RGB rectangle in top-down host coordinates.

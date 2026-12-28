@@ -14,6 +14,7 @@ type Mark struct {
     Dotted          bool
     Disk            bool
     arrow           scrollDirection
+    pixels          *image.RGBA // Immutable copy of a dense child blit, in original device bounds.
 }
 
 // pmPalette holds the default GPI colors in CLR index order.
@@ -88,16 +89,22 @@ func pmColor(index int) int {
     return index & rgbMask
 }
 
+// coveredBy tests complete containment in a top-left client rectangle.
+func (r Mark) coveredBy(bounds image.Rectangle) bool {
+    return r.X >= bounds.Min.X && r.X + r.W <= bounds.Max.X &&
+        r.Y >= bounds.Min.Y && r.Y + r.H <= bounds.Max.Y
+}
+
 // dropCoveredMarks discards older strokes fully covered by an opaque
 // rectangle. The area uses bottom-left PM coordinates.
 func (p *Presentation) dropCoveredMarks(h int, area image.Rectangle) {
     height := p.sizes[h][1]
+    bounds := image.Rect(area.Min.X, height - area.Max.Y, area.Max.X, height - area.Min.Y)
     old := p.marks[h]
     kept := old[:0]
 
     for _, r := range old {
-        if r.X >= area.Min.X && r.X + r.W <= area.Max.X &&
-            r.Y >= height - area.Max.Y && r.Y + r.H <= height - area.Min.Y {
+        if r.coveredBy(bounds) {
             continue
         }
 
@@ -105,11 +112,20 @@ func (p *Presentation) dropCoveredMarks(h int, area image.Rectangle) {
     }
 
     p.markCount -= len(old) - len(kept)
+
+    clear(old[len(kept):])
+
     p.marks[h] = kept
 }
 
 // mark records only the visible part of a primitive for a window PS.
 func (p *Presentation) mark(h, x1, y1, x2, y2, ink int, dotted bool) {
+    p.colorMark(h, x1, y1, x2, y2, p.resolveColor(h, ink), dotted)
+}
+
+// colorMark clips and retains a resolved RGB stroke. Compare the final color
+// before coalescing scan lines so adjacent bitmap runs keep distinct colors.
+func (p *Presentation) colorMark(h, x1, y1, x2, y2, rgb int, dotted bool) {
     size, ok := p.sizes[h]
 
     if !ok || size[0] > maxSurfaceAxis || size[1] > maxSurfaceAxis {
@@ -133,14 +149,14 @@ func (p *Presentation) mark(h, x1, y1, x2, y2, ink int, dotted bool) {
         p.dropCoveredText(h, area)
     }
 
-    rgb := p.resolveColor(h, ink)
     previous := p.marks[h]
 
     if !dotted && len(previous) > 0 && y2 - y1 == 1 {
         //a sampled trace can use thousands of consecutive one-pixel segments
         last := &previous[len(previous) - 1]
 
-        if !last.Dotted && last.H == 1 && last.Y == size[1] - y2 &&
+        if last.pixels == nil && !last.Dotted && last.arrow == noArrow && !last.Disk &&
+            last.H == 1 && last.Y == size[1] - y2 &&
             last.RGB == rgb && x1 <= last.X + last.W && x2 >= last.X {
             left := min(x1, last.X)
             last.W = max(x2, last.X + last.W) - left
@@ -178,6 +194,22 @@ func (p *Presentation) markColor(h, x, y int) int {
         r := p.marks[h][i]
 
         if x >= r.X && y >= r.Y && x < r.X + r.W && y < r.Y + r.H {
+            if r.pixels != nil {
+                source := r.pixels.Bounds().Min
+
+                return packedRGB(r.pixels.RGBAAt(source.X + x - r.X, source.Y + y - r.Y))
+            }
+
+            if r.arrow == arrowDown {
+                //SBMP_COMBODOWN leaves the corners below the base transparent
+                dx := 2 * (x - r.X) + 1 - r.W
+                dy := 2 * (y - r.Y) + 1
+
+                if max(dx, -dx) * 2 * r.H > r.W * (2 * r.H - dy) {
+                    continue
+                }
+            }
+
             if r.Disk {
                 radius := r.W / 2
                 dx, dy := x - r.X - radius, y - r.Y - radius
@@ -196,14 +228,7 @@ func (p *Presentation) markColor(h, x, y int) int {
 
 // rectMark records a packed color, bypassing any indexed GPI palette.
 func (p *Presentation) rectMark(h, x1, y1, x2, y2, rgb int) {
-    serial := p.paintSerial
-
-    p.mark(h, x1, y1, x2, y2, 0, false)
-
-    if p.paintSerial != serial {
-        marks := p.marks[h]
-        marks[len(marks) - 1].RGB = rgb
-    }
+    p.colorMark(h, x1, y1, x2, y2, rgb, false)
 }
 
 // invertRect toggles the background and any complete pointer copies inside
@@ -239,12 +264,14 @@ func (m *Machine) toggleOutline(h int, bounds image.Rectangle, dx, dy int) {
     size := m.sizes[h]
     clip := image.Rect(0, 0, size[0], size[1])
     l, b, r, t := bounds.Min.X, bounds.Min.Y, bounds.Max.X, bounds.Max.Y
-    bottom, top := b + dy, max(b + dy, t - dy)
+    bottom := min(t, b + dy)
+    top := max(bottom, t - dy)
+    left := min(r, l + dx)
     edges := [...]image.Rectangle{
         image.Rect(l, b, r, bottom),
         image.Rect(l, top, r, t),
-        image.Rect(l, bottom, l + dx, top),
-        image.Rect(max(l + dx, r - dx), bottom, r, top),
+        image.Rect(l, bottom, left, top),
+        image.Rect(max(left, r - dx), bottom, r, top),
     }
 
     var segments [4]Mark

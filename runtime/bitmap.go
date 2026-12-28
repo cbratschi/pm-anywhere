@@ -252,6 +252,7 @@ const (
     treePlus   = systemBitmapBase + sbmpTreePlus
     treeMinus  = systemBitmapBase + sbmpTreeMinus
     comboDown  = systemBitmapBase + sbmpComboDown
+    comboCell  = 8 // SBMP_COMBODOWN cell width and height in logical pels.
     checkBoxes = systemBitmapBase + sbmpCheckBoxes
 )
 
@@ -344,6 +345,40 @@ func (m *Machine) paintTreeStroke(h int, source, dest, stroke image.Rectangle, i
     m.paintDevice(h, bounds.Add(dest.Min), ink, false)
 }
 
+// drawComboDown retains the system bitmap as the same triangle used by PM
+// dropdown lists and scrollbars. Only a clipped glyph needs rasterization
+// at the guest resolution before it can enter the display list.
+func (m *Machine) drawComboDown(target, dest int) {
+    size := m.sizes[target]
+    point := m.gpiPoint(dest)
+    center := image.Pt(point[0] + comboCell / 2, point[1] + comboCell / 2)
+    glyph := systemArrow(center.X, size[1] - center.Y, true, false, false)
+    area := image.Rect(glyph.X, glyph.Y, glyph.X + glyph.W, glyph.Y + glyph.H)
+    client := image.Rect(0, 0, size[0], size[1])
+
+    if !area.In(client) {
+        clip := area.Intersect(client)
+
+        if !clip.Empty() {
+            rect := image.Rect(clip.Min.X, size[1] - clip.Max.Y, clip.Max.X, size[1] - clip.Min.Y)
+            pixels := m.windowPixels(target, rect)
+            path := controlPath{rgb: glyph.RGB, points: glyph.Triangle()}
+
+            path.paint(pixels, logicalDPI)
+            m.retainPixels(target, rect, pixels)
+        }
+
+        return
+    }
+
+    if len(m.marks[target]) < maxWindowMarks && m.markCount < maxSessionMarks {
+        m.marks[target] = append(m.marks[target], glyph)
+
+        m.markCount++
+        m.paintSerial++
+    }
+}
+
 // drawBitmap converts OS/2 bottom-left coordinates to host top-left pixels.
 // The desktop scales the source only when the destination size changes.
 func (m *Machine) drawBitmap(p params) int {
@@ -369,14 +404,10 @@ func (m *Machine) drawBitmap(p params) int {
         return m.drawTreeBitmap(p)
     }
 
-    if bitmapID == comboDown && dest != 0 {
-        x, y := int(int32(m.word(dest))), int(int32(m.word(dest + 4)))
+    if bitmapID == comboDown && dest != nullPointer {
+        m.drawComboDown(target, dest)
 
-        for i := 0; i < 4; i++ {
-            m.mark(target, x + i, y + 5 - i, x + 7 - i, y + 6 - i, -1, false)
-        }
-
-        return 1
+        return pmTrue
     }
 
     im := m.bitmaps[bitmapID]
@@ -385,8 +416,8 @@ func (m *Machine) drawBitmap(p params) int {
         return 0
     }
 
-    if target != m.clientHWND && (m.modal != nil || m.manualFrame && sourceRect != 0) &&
-        m.isDescendant(target, m.clientHWND) {
+    if target != m.clientHWND && (m.paletteControl(target) ||
+        (m.modal != nil || m.manualFrame && sourceRect != nullPointer) && m.isDescendant(target, m.clientHWND)) {
         return m.blitChild(p, im)
     }
 
@@ -537,6 +568,20 @@ func (m *Machine) blitChild(p params, src image.Image) int {
 
     if dest.Intersect(bounds).Empty() {
         return 1
+    }
+
+    if m.paletteControl(target) || target == m.documentPane() {
+        if !area.In(src.Bounds()) {
+            return pmFalse
+        }
+
+        //an auxiliary control must never replace the document's bitmap bands
+        patch := image.NewRGBA(dest.Intersect(bounds))
+
+        xdraw.NearestNeighbor.Scale(patch, dest, src, area, draw.Src, nil)
+        m.retainImage(target, patch)
+
+        return pmTrue
     }
 
     if m.bandSurface == nil || m.bandSurface.Bounds() != bounds || m.bandTarget != target {

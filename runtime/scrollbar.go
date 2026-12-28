@@ -14,8 +14,19 @@ const (
     scrollEnd
 )
 
+// noScrollCommand indicates that the pointer is outside an active bar part.
+const noScrollCommand = 0
+
 // unusedScrollPosition clears the low word for line, page and end messages.
 const unusedScrollPosition = 0
+
+// scrollInitialDelay and scrollRepeatDelay are the SV_FIRSTSCROLLRATE
+// and SV_SCROLLRATE defaults for arrow and page presses, in milliseconds.
+const (
+    scrollInitialDelay = 380
+    scrollRepeatDelay  = 70
+    noScrollRepeat     = 0 // No repeat timer is needed.
+)
 
 // shaftInset is the recessed border between each arrow and the track, in pels.
 const shaftInset = 1
@@ -139,13 +150,25 @@ func (p *Presentation) frameBar() verticalBar {
 // layoutBar lays out a scrollbar along its local vertical axis. A horizontal
 // child exchanges its axes at the input and output boundaries.
 func (p *Presentation) layoutBar(h, left, width, height, arrowMetric int) verticalBar {
+    bar := p.scrollbars[h].layout(left, width, height, arrowMetric, p.Disabled[h])
+
+    if bar.length > 0 && p.thumbDrag != nil && p.thumbDrag.handle == h {
+        bar.trackPress(p.thumbDrag)
+    }
+
+    return bar
+}
+
+// layout computes the shaft and proportional thumb for both guest controls
+// and the list displayed by a host combo box. All distances are PM pels.
+func (s scrollbar) layout(left, width, height, arrowMetric int, disabled bool) verticalBar {
     const (
         ends      = 2 // One arrow at each end of the shaft.
         minTravel = 1 // Leave room for the thumb to travel at least one pel.
     )
 
     bar := verticalBar{
-        scrollbar: p.scrollbars[h],
+        scrollbar: s,
         left:      left,
         width:     width,
         height:    height,
@@ -153,7 +176,7 @@ func (p *Presentation) layoutBar(h, left, width, height, arrowMetric int) vertic
     }
     bar.track = bar.height - ends * (bar.arrow + shaftInset)
 
-    if bar.track <= minTravel || bar.last <= bar.first || p.Disabled[h] ||
+    if bar.track <= minTravel || bar.last <= bar.first || disabled ||
         bar.total > 0 && bar.visible >= bar.total {
         return bar
     }
@@ -169,10 +192,6 @@ func (p *Presentation) layoutBar(h, left, width, height, arrowMetric int) vertic
     distance := bar.last - bar.first
     offset := min(distance, max(0, bar.position - bar.first))
     bar.top = bar.arrow + shaftInset + (travel * offset + distance / 2) / distance
-
-    if p.thumbDrag != nil && p.thumbDrag.handle == h {
-        bar.trackPress(p.thumbDrag)
-    }
 
     return bar
 }
@@ -328,7 +347,7 @@ func (bar verticalBar) contains(x, y int) bool {
 // arrows and the inactive shaft consume input without moving the client.
 func (bar verticalBar) part(x, y int) int {
     if !bar.contains(x, y) || bar.length == 0 {
-        return 0
+        return noScrollCommand
     }
 
     switch {
@@ -348,17 +367,12 @@ func (bar verticalBar) part(x, y int) int {
             return scrollTrack
     }
 
-    return 0
+    return noScrollCommand
 }
 
 // trackPress keeps the thumb engaged outside the bar. Arrows and page
 // repeats pause when the pointer leaves or the slider reaches it.
 func (bar *verticalBar) trackPress(drag *scrollDrag) {
-    const (
-        initialDelay = 380 // Milliseconds before the first repeated command.
-        repeatDelay  = 70  // Milliseconds between subsequent commands.
-    )
-
     if drag.code == scrollTrack {
         bar.pressed = scrollTrack
 
@@ -370,10 +384,10 @@ func (bar *verticalBar) trackPress(drag *scrollDrag) {
     }
 
     bar.pressed = drag.code
-    bar.delay = initialDelay
+    bar.delay = scrollInitialDelay
 
     if drag.repeated {
-        bar.delay = repeatDelay
+        bar.delay = scrollRepeatDelay
     }
 }
 
@@ -432,7 +446,7 @@ func (m *Machine) RepeatScroll() error {
     target := m.activeScroll()
     bar := target.bar
 
-    if bar.delay == 0 {
+    if bar.delay == noScrollRepeat {
         return nil
     }
 
@@ -474,21 +488,27 @@ func (m *Machine) dragScroll(x, y int, finish bool) error {
         return nil
     }
 
-    travel := bar.track - bar.length
-    offset := min(travel, max(0, drag.y - drag.offset - bar.arrow - shaftInset))
-    position := bar.position
+    position := bar.dragPosition(drag)
     code := scrollTrack
-
-    //many guest positions can map to the same pixel on a long document
-    if bar.arrow + 1 + offset != bar.top {
-        position = bar.first + (offset * (bar.last - bar.first) + travel / 2) / travel
-    }
 
     if finish {
         code = scrollPosition
     }
 
     return m.notifyScroll(target, code, position)
+}
+
+// dragPosition maps a captured thumb to the closest position. Many positions
+// can map to the same pixel on a long document, so keep an unmoved thumb stable.
+func (bar verticalBar) dragPosition(drag *scrollDrag) int {
+    travel := bar.track - bar.length
+    offset := min(travel, max(0, drag.y - drag.offset - bar.arrow - shaftInset))
+
+    if travel <= 0 || bar.arrow + shaftInset + offset == bar.top {
+        return bar.position
+    }
+
+    return bar.first + (offset * (bar.last - bar.first) + travel / 2) / travel
 }
 
 // notifyScroll delivers WM_VSCROLL or WM_HSCROLL to the PM owner. Only a
@@ -693,10 +713,15 @@ func (m Mark) Triangle() []image.Point {
     return nil
 }
 
-// scrollArrow uses a vector triangle for both directions. The disabled
+// scrollArrow appends the shared system triangle at the given control center.
+func (v *ClientView) scrollArrow(center, y int, down, disabled, pressed bool) {
+    v.Marks = append(v.Marks, systemArrow(center, y, down, disabled, pressed))
+}
+
+// systemArrow uses a vector triangle for both directions. The disabled
 // state keeps the same outline in the PM shadow color. A pressed arrow
 // shifts one logical pixel into the recessed button.
-func (v *ClientView) scrollArrow(center, y int, down, disabled, pressed bool) {
+func systemArrow(center, y int, down, disabled, pressed bool) Mark {
     const (
         halfWidth  = 4        // Eight logical pixels across the base on standard PM bars.
         halfHeight = 3        // Six logical pixels from the base to the tip.
@@ -718,12 +743,12 @@ func (v *ClientView) scrollArrow(center, y int, down, disabled, pressed bool) {
         ink = scrollShadow
     }
 
-    v.Marks = append(v.Marks, Mark{
+    return Mark{
         X:     center - halfWidth,
         Y:     y - halfHeight,
         W:     2 * halfWidth,
         H:     2 * halfHeight,
         RGB:   ink,
         arrow: direction,
-    })
+    }
 }

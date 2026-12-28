@@ -125,16 +125,80 @@ func (p *Presentation) windowPixels(h int, area image.Rectangle) *image.RGBA {
         rect := image.Rect(mark.X, mark.Y, mark.X + mark.W, mark.Y + mark.H)
 
         if part := rect.Intersect(bounds); !part.Empty() {
-            draw.Draw(dst, part, image.NewUniform(rasterColor(mark.RGB)), image.Point{}, draw.Src)
+            if mark.pixels != nil {
+                src := mark.pixels.Bounds().Min.Add(part.Min.Sub(rect.Min))
+
+                draw.Draw(dst, part, mark.pixels, src, draw.Src)
+            } else if mark.arrow != noArrow {
+                path := controlPath{rgb: mark.RGB, points: mark.Triangle()}
+
+                path.paint(dst, logicalDPI)
+            } else {
+                draw.Draw(dst, part, image.NewUniform(rasterColor(mark.RGB)), image.Point{}, draw.Src)
+            }
         }
     }
 
     return dst
 }
 
-// retainPixels replaces fully covered marks with opaque runs of the
-// resulting image, keeping the existing per-window drawing limits.
+// retainImage keeps an immutable child raster in paint order. Count images
+// and pixels independently of the bounded list of solid GPI strokes.
+func (p *Presentation) retainImage(h int, pixels *image.RGBA) {
+    bounds := pixels.Bounds()
+    count, total := 1, bounds.Dx() * bounds.Dy()
+    replaced := 0
+
+    //keep the old display intact if the replacement exceeds a drawing limit
+    for target, marks := range p.marks {
+        for _, mark := range marks {
+            if target == h && mark.coveredBy(bounds) {
+                replaced++
+
+                continue
+            }
+
+            if mark.pixels != nil {
+                count++
+
+                total += mark.W * mark.H
+            }
+        }
+    }
+
+    if count > maxPictures || total > maxPicturePixels ||
+        len(p.marks[h]) - replaced >= maxWindowMarks || p.markCount - replaced >= maxSessionMarks {
+        return
+    }
+
+    height := p.sizes[h][1]
+    area := image.Rect(bounds.Min.X, height - bounds.Max.Y, bounds.Max.X, height - bounds.Min.Y)
+
+    p.dropCoveredMarks(h, area)
+
+    p.marks[h] = append(p.marks[h], Mark{
+        X:      bounds.Min.X,
+        Y:      bounds.Min.Y,
+        W:      bounds.Dx(),
+        H:      bounds.Dy(),
+        pixels: pixels,
+    })
+
+    p.markCount++
+    p.paintSerial++
+}
+
+// retainPixels replaces fully covered marks with the final blit. A dense
+// control image can need more runs than an entire window's stroke budget.
 func (p *Presentation) retainPixels(h int, area image.Rectangle, pixels *image.RGBA) {
+    if area.Dx() * area.Dy() >= maxWindowMarks &&
+        (h == p.documentPane() || p.paletteControl(h) ||
+            p.modal != nil && p.isDescendant(h, p.clientHWND)) {
+        p.retainImage(h, pixels)
+
+        return
+    }
+
     p.dropCoveredMarks(h, area)
 
     height := p.sizes[h][1]

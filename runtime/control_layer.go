@@ -4,7 +4,9 @@ import (
     "image"
     "image/draw"
     "math"
+    "slices"
 
+    xdraw "golang.org/x/image/draw"
     "golang.org/x/image/vector"
 )
 
@@ -26,11 +28,12 @@ func (v *ClientView) polygon(rgb int, points ...image.Point) {
     })
 }
 
-// ControlLayer renders dialog shapes at the host density. A nil result keeps
-// the inexpensive rectangle path for clients without curves or slanted edges.
+// ControlLayer renders dialog shapes and retained images at the host density.
+// A nil result keeps the inexpensive rectangle path for simple clients.
 // The allocation limit also applies to unusually large guest templates.
 func (v *ClientView) ControlLayer(dpi int) *image.RGBA {
-    if len(v.paths) == 0 || dpi < logicalDPI || dpi > maxControlDPI {
+    if dpi < logicalDPI || dpi > maxControlDPI ||
+        len(v.paths) == 0 && !slices.ContainsFunc(v.Marks, func(mark Mark) bool { return mark.pixels != nil }) {
         return nil
     }
 
@@ -44,6 +47,31 @@ func (v *ClientView) ControlLayer(dpi int) *image.RGBA {
     layer := image.NewRGBA(image.Rect(0, 0, w, h))
 
     v.paintControls(layer, dpi)
+
+    return layer
+}
+
+// TrackingStrip paints only the inverted edge over the underlying client.
+// Its bounds preserve the device origin for clipped vector and text output.
+// Invalid sizes return nil just as they do for a full control layer.
+func (v *ClientView) TrackingStrip(edge Mark, dpi int) *image.RGBA {
+    if dpi < logicalDPI || dpi > maxControlDPI {
+        return nil
+    }
+
+    px := func(n int) int {
+        return (n * dpi + logicalDPI / 2) / logicalDPI
+    }
+    bounds := image.Rect(px(edge.X), px(edge.Y), px(edge.X + edge.W), px(edge.Y + edge.H))
+
+    if bounds.Empty() || bounds.Dx() > maxSurfaceAxis || bounds.Dy() > maxSurfaceAxis ||
+        bounds.Dx() > maxControlPixels / bounds.Dy() {
+        return nil
+    }
+
+    layer := image.NewRGBA(bounds)
+
+    v.PaintAtDPI(layer, dpi)
 
     return layer
 }
@@ -87,6 +115,14 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
             paths[0].paint(dst, dpi)
 
             paths = paths[1:]
+        }
+
+        if mark.pixels != nil {
+            bounds := image.Rect(px(mark.X), px(mark.Y), px(mark.X + mark.W), px(mark.Y + mark.H))
+
+            xdraw.ApproxBiLinear.Scale(dst, bounds, mark.pixels, mark.pixels.Bounds(), draw.Src, nil)
+
+            continue
         }
 
         if mark.arrow != noArrow {

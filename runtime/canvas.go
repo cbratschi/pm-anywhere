@@ -18,6 +18,7 @@ type ClientView struct {
     Focus              int  // Focused control HWND for keyboard traversal, or zero outside a dialog.
     TextInput          bool // The guest created a caret in this client.
     Marks, StatusMarks []Mark
+    Outline            []Mark        // WinTrackRect inverts these strips after the client has painted.
     paths              []controlPath // Vector outlines interleaved with the solid fills.
     Runs, StatusText   []TextRun
     StatusHeight       int
@@ -26,6 +27,24 @@ type ClientView struct {
     Caret              *Mark
     ScrollControls     []ControlBox // Visible WC_SCROLLBAR hit areas inside a dialog.
     Fields             []FieldView  // Active entry fields and choices on the visible dialog page.
+}
+
+// documentPane identifies the registered drawing window inside a manual
+// frame's client. The surrounding static owns the recessed pane border.
+func (p *Presentation) documentPane() int {
+    if !p.manualFrame || p.modal != nil {
+        return nullHandle
+    }
+
+    child := p.children[pair{p.clientHWND, fidClient}]
+
+    if child == nullHandle || p.parents[child] != p.clientHWND || p.destroying[child] ||
+        p.systemClasses[child] != registeredClass || p.procs[child] == nullPointer ||
+        p.values[pair{child, qwlStyle}] & wsVisible == 0 {
+        return nullHandle
+    }
+
+    return child
 }
 
 // usesCanvas includes owner-drawn PM clients without a caret or dialog.

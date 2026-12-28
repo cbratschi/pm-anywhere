@@ -6,6 +6,8 @@ import (
     "image/draw"
     "time"
 
+    xdraw "golang.org/x/image/draw"
+
     "pmanywhere/internal/pmfont"
 )
 
@@ -236,8 +238,9 @@ func (v *ClientView) PaintSurface(screen *image.RGBA) {
     v.PaintAtDPI(screen, 96)
 }
 
-// PaintAtDPI replays shapes and text directly at the host density. The
-// supplied image bounds clip the result without changing the guest layout.
+// PaintAtDPI replays shapes, pictures and text at the host density before
+// inverting any tracking strips. The supplied image bounds clip the result
+// without changing the guest layout.
 func (v *ClientView) PaintAtDPI(screen *image.RGBA, dpi int) {
     dpi = min(384, max(96, dpi))
     px := func(n int) int {
@@ -258,6 +261,13 @@ func (v *ClientView) PaintAtDPI(screen *image.RGBA, dpi int) {
 
     v.paintControls(target, dpi)
 
+    if picture := v.Picture; picture != nil && picture.Image != nil {
+        origin := image.Pt(px(picture.X), px(picture.Y))
+        dest := image.Rect(0, 0, px(picture.W), px(picture.H)).Add(origin)
+
+        xdraw.ApproxBiLinear.Scale(target, dest, picture.Image, picture.Image.Bounds(), draw.Over, nil)
+    }
+
     var painter pmfont.Painter
 
     for _, run := range v.Runs {
@@ -275,6 +285,21 @@ func (v *ClientView) PaintAtDPI(screen *image.RGBA, dpi int) {
         dest := strip.Rect.Add(image.Pt(px(run.Left()), px(run.Y)))
 
         draw.Draw(target, dest, strip, image.Point{}, draw.Over)
+    }
+
+    for _, edge := range v.Outline {
+        bounds := image.Rect(px(edge.X), px(edge.Y), px(edge.X + edge.W), px(edge.Y + edge.H))
+
+        area := bounds.Intersect(rect)
+
+        for y := area.Min.Y; y < area.Max.Y; y++ {
+            for x := area.Min.X; x < area.Max.X; x++ {
+                ink := target.RGBAAt(x, y)
+                ink.R, ink.G, ink.B = ^ink.R, ^ink.G, ^ink.B
+
+                target.SetRGBA(x, y, ink)
+            }
+        }
     }
 }
 
