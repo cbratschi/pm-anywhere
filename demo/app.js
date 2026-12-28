@@ -368,9 +368,10 @@ function positionBitmap() {
 /**
  * Applies the latest guest snapshot to the active frame.
  * @param {boolean} first Whether to rebuild frame-dependent controls.
- * @param {boolean} restoring Whether the desktop is restoring saved owner bounds.
+ * @param {boolean} [restoring] Whether the desktop is restoring saved owner bounds.
+ * @param {boolean} [keepFields] Whether a passive repaint left the dialog fields unchanged.
  */
-function render(first, restoring = false) {
+function render(first, restoring = false, keepFields = false) {
     drawTitle();
 
     if (desktop && lastCaption !== guest.title) {
@@ -423,7 +424,7 @@ function render(first, restoring = false) {
 
     menus();
     toolbar(first);
-    renderClient(first, restoring);
+    renderClient(first, restoring, keepFields);
     renderTool(guest.tool);
 
     if (guest.context && guest.context.handle !== menu?.context) {
@@ -823,6 +824,14 @@ function send(...args) {
         updatePreview(result);
     }
 
+    //a hover or thumbnail repaint must not blur a draft or close an expanded list
+    const keepFields =
+        !transition &&
+        !!result.canvas?.dialog &&
+        ['move', 'workerWake', 'resume'].includes(args[0]) &&
+        !!editorTarget(document.activeElement) &&
+        sameDialogFields(guest?.canvas?.fields, result.canvas.fields);
+
     guest = result;
     running = result.code < 0;
 
@@ -841,7 +850,7 @@ function send(...args) {
     try {
         if (args[0] === 'popupMove' && guest.browser?.popup) {
             renderPopup(guest.browser.popup);
-        } else if (args[0] === 'move') {
+        } else if (args[0] === 'move' && guest.browser && !transition) {
             renderFileBrowser();
         } else {
             render(
@@ -849,6 +858,7 @@ function send(...args) {
                     transition ||
                     ['load', 'loadSession', 'snapshot', 'theme'].includes(args[0]),
                 desktop && (depth < previousDepth || (args[0] === 'theme' && !transition)),
+                keepFields,
             );
 
             if (depth < previousDepth) {

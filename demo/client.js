@@ -142,14 +142,49 @@ function fitDialog(root, view, center, depth = 0) {
     }
 }
 
+/**
+ * Compares guest controls in tab order. Go maps can deliver their properties
+ * in a different order on each snapshot. Only choices contain an array.
+ * @param {object[]} previous Fields displayed before a passive repaint.
+ * @param {object[]} next New controls, including geometry and guest values.
+ * @returns {boolean} Whether the same editors can stay attached.
+ */
+function sameDialogFields(previous, next) {
+    if (!previous || !next || previous.length !== next.length) {
+        return false;
+    }
+
+    for (const [index, field] of next.entries()) {
+        const old = previous[index];
+        const keys = Object.keys(field);
+
+        if (keys.length !== Object.keys(old).length) {
+            return false;
+        }
+
+        for (const key of keys) {
+            if (key === 'choices') {
+                if (JSON.stringify(field.choices) !== JSON.stringify(old.choices)) {
+                    return false;
+                }
+            } else if (field[key] !== old[key]) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 // Paint the same guest text strips and control rectangles as the Tk host.
 // The PM procedure owns editing, hit testing and the mixer level meters.
 /**
  * Rebuilds the guest client area from PM drawing operations.
  * @param {boolean} first Whether the frame or its decorations changed.
  * @param {boolean} [restoring] Keep the saved origin after a dialog or style change.
+ * @param {boolean} [keepFields] Leave unchanged editors and their dropdowns connected.
  */
-function renderClient(first, restoring = false) {
+function renderClient(first, restoring = false, keepFields = false) {
     const v = guest.canvas,
         pane = el('filePane'),
         status = el('fileStatus');
@@ -184,7 +219,9 @@ function renderClient(first, restoring = false) {
         fittedDialog = { width: v.width, height: v.height };
     }
 
-    pane.replaceChildren(controlLayer(pane, v));
+    const drawing = document.createDocumentFragment();
+
+    drawing.append(controlLayer(pane, v));
 
     if (v.picture) {
         const image = document.createElement('canvas');
@@ -196,11 +233,21 @@ function renderClient(first, restoring = false) {
             top: v.picture.y + 'px',
             pointerEvents: 'none',
         });
-        pane.append(image);
+        drawing.append(image);
     }
 
-    textLayer(pane, v.runs);
-    fieldLayer(pane, v.fields);
+    textLayer(drawing, v.runs);
+
+    if (keepFields) {
+        for (const child of pane.querySelectorAll(':scope > :not(.pmField, .pmChoiceBar)')) {
+            child.remove();
+        }
+
+        pane.prepend(drawing);
+    } else {
+        pane.replaceChildren(drawing);
+        fieldLayer(pane, v.fields);
+    }
 
     if (v.outline?.length) {
         const tracking = marksLayer(pane, v.outline);
