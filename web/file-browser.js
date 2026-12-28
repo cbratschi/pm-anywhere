@@ -431,19 +431,15 @@ function pressPopup(event) {
 
 /**
  * Paints one menu and restores its scroll offset when the guest changes focus.
+ * Clamp against the live frame so a dialog's last size cannot pin a restored
+ * bookmark menu to the wrong row before the desktop resizes its iframe.
  * @param {HTMLElement} layer Active popup or one of its visible ancestors.
  * @param {object} view Original menu geometry, drawing commands, and text.
  * @param {Map<number, number>} offsets Scroll positions in logical pixels by guest HWND.
  */
 function paintPopup(layer, view, offsets) {
-    const top = Math.max(
-        0,
-        Math.min(client.offsetTop + client.clientTop + view.y, frame.clientHeight - view.height),
-    );
-    const left = Math.max(
-        0,
-        Math.min(client.offsetLeft + client.clientLeft + view.x, frame.clientWidth - view.width),
-    );
+    const top = client.offsetTop + client.clientTop + view.y;
+    const left = client.offsetLeft + client.clientLeft + view.x;
     // New handles start at the top. A reused DOM layer can now own a different HWND.
     const topOfMenu = 0;
 
@@ -454,10 +450,10 @@ function paintPopup(layer, view, offsets) {
     layer.dataset.handle = String(view.handle);
 
     Object.assign(layer.style, {
-        left: left + 'px',
-        top: top + 'px',
+        left: `clamp(0px, ${left}px, 100% - ${view.width}px)`,
+        top: `clamp(0px, ${top}px, 100% - ${view.height}px)`,
         width: view.width + 'px',
-        height: Math.min(view.height, frame.clientHeight - top) + 'px',
+        height: `min(${view.height}px, 100%)`,
     });
     layer.replaceChildren(marksLayer(layer, view.marks, view.height));
     iconLayer(layer, view.icons);
@@ -1785,10 +1781,14 @@ function bindFileBrowser() {
     pane.addEventListener('pointermove', hoverClient);
     pane.addEventListener('pointerleave', leaveClient);
 
-    pane.oncontextmenu = fileContext;
-    el('fileStatus').oncontextmenu = fileContext;
-    el('filePane').onclick = (e) => {
-        if (e.target !== el('filePane') || (canceled && e.detail)) {
+    /**
+     * Forwards clicks on the PM client itself. Opening a combo moves its
+     * select below the pointer on mouse down. Firefox delivers the matching
+     * click to the newly exposed pane while the list still owns the press.
+     * @param {MouseEvent} e Completed pointer or keyboard activation.
+     */
+    function clickPane(e) {
+        if (e.target !== pane || (canceled && e.detail) || pane.querySelector('select.pmChoices')) {
             return;
         }
 
@@ -1800,7 +1800,11 @@ function bindFileBrowser() {
         const action = guest?.canvas && e.detail === doubleClickCount ? 'doubleClick' : 'click';
 
         send(action, x, y, pointerFlags(e));
-    };
+    }
+
+    pane.oncontextmenu = fileContext;
+    el('fileStatus').oncontextmenu = fileContext;
+    pane.onclick = clickPane;
 
     let dismissing = false;
 
