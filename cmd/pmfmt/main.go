@@ -30,6 +30,7 @@ func main() {
 
     if len(paths) == 0 {
         files, err := projectFiles()
+
         if err != nil {
             fmt.Fprintln(os.Stderr, err)
             os.Exit(1)
@@ -42,6 +43,7 @@ func main() {
 
     for _, path := range paths {
         changed, err := formatFile(path, *write)
+
         if err != nil {
             fmt.Fprintf(os.Stderr, "%s: %v\n", path, err)
 
@@ -75,6 +77,7 @@ func projectFiles() ([]string, error) {
         "--",
         "*.go",
     ).Output()
+
     if err != nil {
         return nil, fmt.Errorf("list Go files with Git: %w", err)
     }
@@ -94,6 +97,7 @@ func formatFile(path string, write bool) (bool, error) {
     }
 
     info, err := os.Lstat(path)
+
     if err != nil {
         if os.IsNotExist(err) {
             return false, nil
@@ -107,11 +111,13 @@ func formatFile(path string, write bool) (bool, error) {
     }
 
     original, err := os.ReadFile(path)
+
     if err != nil {
         return false, err
     }
 
     result, err := layout(original)
+
     if err != nil {
         return false, err
     }
@@ -142,103 +148,21 @@ func isConstant(stmt ast.Stmt) bool {
     return ok && group.Tok == token.CONST
 }
 
-// guardedCall returns the assignment when the next statement checks its
-// error directly. Compound conditions introduce a separate verification step.
-func guardedCall(before, after ast.Stmt) *ast.AssignStmt {
-    assignment, ok := before.(*ast.AssignStmt)
-
-    if !ok || len(assignment.Rhs) != 1 {
-        return nil
-    }
-
-    if _, ok := assignment.Rhs[0].(*ast.CallExpr); !ok {
-        return nil
-    }
-
-    guard, ok := after.(*ast.IfStmt)
-
-    if !ok || guard.Init != nil {
-        return nil
-    }
-
-    condition, ok := guard.Cond.(*ast.BinaryExpr)
-
-    if !ok || condition.Op != token.NEQ {
-        return nil
-    }
-
-    result, named := assignment.Lhs[len(assignment.Lhs) - 1].(*ast.Ident)
-    checked, left := condition.X.(*ast.Ident)
-    other, right := condition.Y.(*ast.Ident)
-
-    if !named || !left || !right || result.Name != checked.Name || other.Name != "nil" {
-        return nil
-    }
-
-    //a nil pointer check after a constructor still starts a separate step
-    if result.Name == "err" || result.Name == "e" || strings.HasSuffix(result.Name, "Err") {
-        return assignment
-    }
-
-    return nil
-}
-
-// releasesResult reports whether a deferred call uses a resource or cleanup
-// function returned by an acquisition. Other defers start a new step.
-func releasesResult(results []ast.Expr, next ast.Stmt) bool {
-    cleanup, ok := next.(*ast.DeferStmt)
+// isCall reports whether stmt invokes a function or method as a statement.
+func isCall(stmt ast.Stmt) bool {
+    expr, ok := stmt.(*ast.ExprStmt)
 
     if !ok {
         return false
     }
 
-    for _, result := range results {
-        name, ok := result.(*ast.Ident)
+    _, ok = expr.X.(*ast.CallExpr)
 
-        if !ok || name.Name == "_" {
-            continue
-        }
-
-        for node := range ast.Preorder(cleanup.Call) {
-            if id, ok := node.(*ast.Ident); ok && id.Name == name.Name {
-                return true
-            }
-        }
-    }
-
-    return false
+    return ok
 }
 
-// acquisitionStep groups an immediate error guard or matching cleanup with
-// the resource assignment. A direct cleanup can follow an infallible call.
-func acquisitionStep(statements []ast.Stmt, index int) bool {
-    before, after := statements[index - 1], statements[index]
-
-    if guardedCall(before, after) != nil {
-        return true
-    }
-
-    if _, ok := after.(*ast.DeferStmt); !ok {
-        return false
-    }
-
-    if call, ok := before.(*ast.AssignStmt); ok && len(call.Rhs) == 1 {
-        if _, invoked := call.Rhs[0].(*ast.CallExpr); invoked {
-            return releasesResult(call.Lhs, after)
-        }
-    }
-
-    if index > 1 {
-        if call := guardedCall(statements[index - 2], before); call != nil {
-            return releasesResult(call.Lhs[:len(call.Lhs) - 1], after)
-        }
-    }
-
-    return false
-}
-
-// separateSteps separates completed control flow, groups of related
-// assignments and local declarations, and independent cleanup steps.
+// separateSteps keeps related declarations, assignments, calls and defers in
+// groups. A guard always starts a new step, including after a fallible call.
 func separateSteps(before, after ast.Stmt) bool {
     switch before.(type) {
         case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt,
@@ -256,6 +180,7 @@ func separateSteps(before, after ast.Stmt) bool {
     return local != nextLocal ||
         assigned != nextAssigned ||
         deferring != cleanup ||
+        isCall(before) != isCall(after) ||
         isConstant(before) != isConstant(after)
 }
 
@@ -266,7 +191,6 @@ func markBreaks(
     statements []ast.Stmt,
     lines []string,
     breaks []bool,
-    edge []bool,
 ) {
     for i := 1; i < len(statements); i++ {
         before, after := statements[i - 1], statements[i]
@@ -276,14 +200,6 @@ func markBreaks(
         start := files.PositionFor(after.Pos(), false)
 
         if next >= start.Line {
-            continue
-        }
-
-        if acquisitionStep(statements, i) {
-            if next == start.Line - 2 && lines[next] == "" {
-                edge[next] = true
-            }
-
             continue
         }
 
@@ -359,6 +275,7 @@ func spaceBinaryOperators(source []byte, files *token.FileSet, file *ast.File) [
 // It preserves literal data and returns a parse error for invalid Go input.
 func layout(source []byte) ([]byte, error) {
     formatted, err := format.Source(source)
+
     if err != nil {
         return nil, err
     }
@@ -370,6 +287,7 @@ func layout(source []byte) ([]byte, error) {
         formatted,
         parser.ParseComments | parser.SkipObjectResolution,
     )
+
     if err != nil {
         return nil, err
     }
@@ -397,17 +315,17 @@ func layout(source []byte) ([]byte, error) {
                     edge[first], edge[last] = true, true
                 }
 
-                markBreaks(files, n.List, lines, breaks, edge)
+                markBreaks(files, n.List, lines, breaks)
 
                 continue
 
             case *ast.CaseClause:
-                markBreaks(files, n.Body, lines, breaks, edge)
+                markBreaks(files, n.Body, lines, breaks)
 
                 continue
 
             case *ast.CommClause:
-                markBreaks(files, n.Body, lines, breaks, edge)
+                markBreaks(files, n.Body, lines, breaks)
 
                 continue
 

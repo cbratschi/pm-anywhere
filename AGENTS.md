@@ -81,12 +81,11 @@ layout and binary operator spacing below take precedence over gofmt.
   next independent step, including any comment that introduces that step.
 - Separate a group of local constants from neighboring statements with one
   blank line. Keep consecutive constants together.
-- Keep a simple `if err != nil` directly below its call. Leave one blank line
-  between an assignment and a compound check such as
-  `if err != nil || decode(data) != want`. Keep the check's comments with it.
-  Keep resource acquisition, its guard and the matching `defer` together.
-  Separate the next step with a blank line. In tests, separate setup,
-  execution and verification where distinct.
+- Separate groups of calls, guards and deferred cleanup with one blank line.
+  This also applies when a declaration calls a function. Leave a blank line
+  before a separate `if err != nil` and another after the guard before
+  `defer`. Keep consecutive related calls or defers together. In tests,
+  separate setup, execution and verification where distinct.
 - Use one statement per line and expand control-flow bodies onto separate
   lines. Short initializers in `if`, `switch` and `for` are fine. Keep a clear
   `switch` for discrete cases. Use named functions for substantial callbacks
@@ -146,6 +145,7 @@ cases := []testCase{{
 // It trims whitespace and skips blank lines and comments.
 func readLabels(path string) ([]string, error) {
     data, err := os.ReadFile(path)
+
     if err != nil {
         return nil, err
     }

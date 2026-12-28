@@ -44,6 +44,7 @@ func run() {
 
     for range 2 {
         result, err := layout(source)
+
         if err != nil {
             t.Fatal(err)
         }
@@ -76,6 +77,7 @@ func TestLayout(t *testing.T) {
         "}\n"
 
     first, err := layout([]byte(input))
+
     if err != nil {
         t.Fatal(err)
     }
@@ -85,6 +87,7 @@ func TestLayout(t *testing.T) {
     }
 
     second, err := layout(first)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -134,6 +137,7 @@ func check() {
     original := []byte(want)
 
     err := m.put(file, original)
+
     if err != nil {
         return
     }
@@ -155,6 +159,7 @@ func check() {
 
     for _, input := range []string{source, want} {
         got, err := layout([]byte(input))
+
         if err != nil {
             t.Fatal(err)
         }
@@ -181,6 +186,7 @@ func TestFormatFile(t *testing.T) {
     }
 
     got, err := os.ReadFile(path)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -239,6 +245,7 @@ func place() {
 
     for _, input := range []string{source, want} {
         got, err := layout([]byte(input))
+
         if err != nil {
             t.Fatal(err)
         }
@@ -249,21 +256,21 @@ func place() {
     }
 }
 
-// TestAcquisitionGroup keeps an error check and its resource cleanup next to
-// the acquisition without changing the spacing before an independent step.
-func TestAcquisitionGroup(t *testing.T) {
+// TestAcquisitionSpacing separates a short declaration, its guard and cleanup.
+// A second pass keeps both boundaries and the comment with its guard.
+func TestAcquisitionSpacing(t *testing.T) {
     const source = `package example
 
 func read() {
-    f, err := open()
-
+    file, err := os.Open(path)
     if err != nil {
         return
     }
-
-    defer f.Close()
-
-    data, err := load(f)
+    defer file.Close()
+    data, err := load(file)
+    record(data)
+    logRead()
+    //check the result
     if err != nil || len(data) == 0 {
         return
     }
@@ -272,14 +279,20 @@ func read() {
     const want = `package example
 
 func read() {
-    f, err := open()
+    file, err := os.Open(path)
+
     if err != nil {
         return
     }
-    defer f.Close()
 
-    data, err := load(f)
+    defer file.Close()
 
+    data, err := load(file)
+
+    record(data)
+    logRead()
+
+    //check the result
     if err != nil || len(data) == 0 {
         return
     }
@@ -288,6 +301,7 @@ func read() {
 
     for _, input := range []string{source, want} {
         got, err := layout([]byte(input))
+
         if err != nil {
             t.Fatal(err)
         }
@@ -298,8 +312,8 @@ func read() {
     }
 }
 
-// TestStepBoundaries distinguishes nil pointer checks from error guards,
-// keeps deferred cleanup with its acquisition and respects attached comments.
+// TestStepBoundaries checks named errors, pointer guards, deferred cleanup
+// after an infallible call and comments attached to the next step.
 func TestStepBoundaries(t *testing.T) {
     const source = `package example
 
@@ -313,7 +327,6 @@ func openView() {
     defer file.Close()
     //next step
     buffer := acquire()
-
     defer buffer.Release()
     view := lookup()
     if view != nil {
@@ -332,13 +345,16 @@ func openView() {
 
 func openView() {
     file, openErr := open()
+
     if openErr != nil {
         return
     }
+
     defer file.Close()
 
     //next step
     buffer := acquire()
+
     defer buffer.Release()
 
     view := lookup()
@@ -362,6 +378,7 @@ func openView() {
 
     for _, input := range []string{source, want} {
         got, err := layout([]byte(input))
+
         if err != nil {
             t.Fatal(err)
         }
