@@ -73,6 +73,79 @@ The default is three fresh runs per application, or one with `--extended`. Use `
 
 `--out` requires a new file. JSON contains full-precision measurements, browser or Go versions and selected numeric guest results. It excludes screenshots, documents, application binaries and local paths. Run `node --test scripts/benchmark.test.cjs` to check validation and statistics without starting any program.
 
+## Native comparison of 1.0 and 1.1
+
+I compared [1.0](https://github.com/cbratschi/pm-anywhere/releases/tag/v1.0)
+with the [1.1 test build](https://github.com/cbratschi/pm-anywhere/actions/runs/52278829551)
+on an Apple M3 Max running macOS 26.6.1. Both ARM64 builds used Go 1.26.0,
+their own Unicorn library, one guest processor and identical guest inputs.
+The later Intel JIT fix leaves the Apple silicon code path unchanged.
+
+| Task | 1.0 median | 1.1 median | Change in elapsed time |
+| --- | ---: | ---: | ---: |
+| Bitmap Viewer with the sample gallery | 23.3 ms | 19.9 ms | −15% |
+| File Browser with the example files | 74.1 ms | 54.3 ms | −27% |
+| Editor+ with `NOTES.TXT` | 34.3 ms | 25.7 ms | −25% |
+| Mixomat to its settings dialog | 31.5 ms | 31.6 ms | +0.3% |
+| Virtual Pascal building `CONSOLE.PAS` | 3.48 s | 2.31 s | −34% |
+
+Each row uses ten pairs of fresh processes after one warm-up per version.
+I reversed the order in each round and timed from process launch through
+exit. The four applications ran headless through their first idle state.
+These times include the JSON audit and exclude native window drawing.
+Each pair reached the same window title with zero unmapped calls.
+The compiler prepared its units from the full VP ZIP on every run.
+All builds produced byte-identical OS/2 executables.
+
+To repeat the comparison, run these commands in each extracted package.
+Leave `PMANYWHERE_UNICORN` unset, use the bundled font in both versions
+and choose a new output path for each compile. Leave any prepared
+`apps/vp21-local.zip` out of both directories.
+
+```sh
+./pm -workplace -headless -audit
+./pm -workplace -headless -audit -file-browser
+./pm -workplace -headless -audit apps/edp101b2.zip examples/NOTES.TXT
+./pm -workplace -headless -audit -member MIXOMAT.EXE apps/mixom200.zip
+./vpc -o OUT.EXE web/demos/pascal/CONSOLE.PAS
+```
+
+## Browser comparison of 1.0 and 1.1
+
+I ran the [offline desktop benchmark](../scripts/benchmark-web.cjs) on
+the same M3 Max in Edge 159.0.4402.72 at 150% display scale. Each version
+ran once to warm up, then six times in alternating order. Each run used a
+fresh browser context. The 1.0 desktop has no `pendingResize` flag, so
+the test checked it only where present. Both desktops ran unchanged.
+The PMView Pro 3.23 installer came from a local file, excluding download
+time. The table shows medians. The resize row covers 120 steps per version.
+
+| PMView Pro in the browser | 1.0 | 1.1 |
+| --- | ---: | ---: |
+| Start PMView Pro | 3095 ms | 2133 ms |
+| Start a second instance | 2985 ms | 1595 ms |
+| Show the first usable file list | 2823 ms | 627 ms |
+| Finish both file thumbnails | 2823 ms | 2543 ms |
+| Cancel the file dialog | 92 ms | 40 ms |
+| Open Solarize | 578 ms | 152 ms |
+| Apply Solarize and restore the image window | 404 ms | 556 ms |
+| Resize the image window by one step | 100 ms | 55 ms |
+
+Both file timings start at **File → Open**. In 1.1 the names appear and
+Cancel works while the two thumbnails are still being decoded. The median
+of the longest runtime call per visit fell from 873 ms to 52 ms.
+Reopening the dialog took about 61 ms in both versions.
+
+Solarize opens sooner but takes longer after you click OK. The median
+of the two steps combined fell from 981 ms to 712 ms. The test verified
+that the image changed and Undo restored every pixel.
+
+In Bitmap Viewer, a continuous drag sent one resize to the guest in each
+direction, down from 22 on the way out and 24 on the way back. The frame
+still tracked the pointer. The final redraw took about 48 ms after release,
+up from 29 ms. Separate, individually acknowledged resizes took 33 ms in
+both versions.
+
 ## Run the same OS/2 program on multiple CPUs
 
 Start with a [native build from source](../README.md#build-from-source). The `-cpus` option was added after 1.0. One processor is the default. The browser still uses one guest processor.
