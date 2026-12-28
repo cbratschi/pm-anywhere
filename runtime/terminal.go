@@ -171,7 +171,7 @@ func (m *Machine) TerminalMouse(x, y, buttons int) error {
     t.buttons = buttons
 
     le.PutUint16(t.mouse[:], uint16(flags))
-    le.PutUint32(t.mouse[mouseTimeOffset:], uint32(time.Now().UnixMilli()))
+    le.PutUint32(t.mouse[mouseTimeOffset:], uint32(m.uptimeMS(time.Now())))
     le.PutUint16(t.mouse[mouseRowOffset:], uint16(y))
     le.PutUint16(t.mouse[mouseColumnOffset:], uint16(x))
 

@@ -1,6 +1,9 @@
 package pm
 
-import "sort"
+import (
+    "iter"
+    "sort"
+)
 
 // maxGuestBlocks and the heap limits cap guest allocations independent of
 // the host. No allocation receives execute permission from a DOS flag.
@@ -81,50 +84,78 @@ func (m *Machine) dosAllocSharedMem(p params) int {
 func (m *Machine) allocatePages(address, n int, shared bool) int {
     size := (n + page - 1) & -page
 
-    if size == 0 || len(m.alloc) >= maxGuestBlocks {
+    if size <= 0 || size > maxAllocationBytes || len(m.alloc) >= maxGuestBlocks {
         return rcNotEnoughMemory
     }
 
-    start := heap
-    keys := make([]int, 0, len(m.alloc))
-
-    for k := range m.alloc {
-        keys = append(keys, k)
-    }
-
-    if shared && m.parent != nil {
-        for k := range m.parent.alloc {
-            keys = append(keys, k)
-        }
-    }
-
-    sort.Ints(keys)
-
-    for _, k := range keys {
-        if k - start >= size {
-            break
+    for start, free := range m.heapGaps(shared) {
+        if size > free {
+            continue
         }
 
-        end := k + m.alloc[k]
+        uc(memMap(m.handle, uint64(start), uintptr(size), heapPermissions))
+
+        m.alloc[start] = size
+
+        m.words(address, start)
+
+        return rcOK
+    }
+
+    return rcNotEnoughMemory
+}
+
+// heapGaps yields the address and length of each free range in ascending
+// order. Shared memory must fit at the same address in the parent process.
+func (m *Machine) heapGaps(shared bool) iter.Seq2[int, int] {
+    return func(yield func(int, int) bool) {
+        keys := make([]int, 0, len(m.alloc))
+
+        var parent map[int]int
 
         if shared && m.parent != nil {
-            end = max(end, k + m.parent.alloc[k])
+            parent = m.parent.alloc
         }
 
-        start = max(start, end)
+        for key := range m.alloc {
+            keys = append(keys, key)
+        }
+
+        for key := range parent {
+            keys = append(keys, key)
+        }
+
+        sort.Ints(keys)
+
+        start := heap
+
+        for _, key := range keys {
+            if key > start && !yield(start, key - start) {
+                return
+            }
+
+            start = max(start, key + max(m.alloc[key], parent[key]))
+        }
+
+        if start < heap + heapBytes {
+            yield(start, heap + heapBytes - start)
+        }
+    }
+}
+
+// availableMemory reports total free bytes and the largest allocation
+// that can currently succeed in the requested OS/2 arena.
+func (m *Machine) availableMemory(shared bool) (total, largest int) {
+    if len(m.alloc) >= maxGuestBlocks {
+        return 0, 0
     }
 
-    if start + size > heap + heapBytes || size > maxAllocationBytes {
-        return rcNotEnoughMemory
+    for _, size := range m.heapGaps(shared) {
+        total += size
+        largest = max(largest, min(size, maxAllocationBytes))
     }
 
-    uc(memMap(m.handle, uint64(start), uintptr(size), heapPermissions))
-
-    m.alloc[start] = size
-
-    m.words(address, start)
-
-    return rcOK
+    return total, largest
 }
 
 // dosFreeMem unmaps an exact guest allocation and releases associated per-process

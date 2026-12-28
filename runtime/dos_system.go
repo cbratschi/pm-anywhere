@@ -97,21 +97,22 @@ func (m *Machine) dosTrueGetMessage(p params) int {
 // dosQuerySysInfo copies a contiguous range of the one-based virtual system values.
 func (m *Machine) dosQuerySysInfo(p params) int {
     const (
-        mibShift          = 20             // QSV_VIRTUALADDRESSLIMIT reports MiB.
-        availableMemory   = 32 << mibShift // Virtual memory available to the guest in bytes.
-        textSessions      = 128            // Virtual limit reported to VIO applications.
-        pmSessions        = 32             // Reported Presentation Manager session capacity.
-        dosSessions       = 1              // One advertised virtual DOS machine.
-        bootDrive         = 3              // QSV_BOOT_DRIVE numbers A through Z from one.
-        dynamicPriority   = 1              // Report dynamic priority variation enabled.
-        maxWaitSeconds    = 32             // QSV_MAX_WAIT before a priority boost.
-        minSliceMS        = 1              // Shortest advertised scheduler timeslice in milliseconds.
-        maxSliceMS        = 16             // Longest advertised scheduler timeslice in milliseconds.
-        warpMajor         = 20             // OS/2 2.x and Warp use major version 20.
-        warpMinor         = 40             // Warp 4 minor version.
-        timerInterval     = 160            // QSV_TIMER_INTERVAL in tenths of a millisecond.
-        foregroundSession = 1              // The guest's own foreground session.
-        rootProcess       = 1              // Account for the owner of the child process slots.
+        mibShift          = 20                         // QSV_VIRTUALADDRESSLIMIT reports MiB.
+        residentMemory    = physicalMemory - heapBytes // Virtual RAM reserved outside the allocation arena.
+        noHighArena       = 0                          // This guest has no mappings above the 512 MiB boundary.
+        textSessions      = 128                        // Virtual limit reported to VIO applications.
+        pmSessions        = 32                         // Reported Presentation Manager session capacity.
+        dosSessions       = 1                          // One advertised virtual DOS machine.
+        bootDrive         = 3                          // QSV_BOOT_DRIVE numbers A through Z from one.
+        dynamicPriority   = 1                          // Report dynamic priority variation enabled.
+        maxWaitSeconds    = 32                         // QSV_MAX_WAIT before a priority boost.
+        minSliceMS        = 1                          // Shortest advertised scheduler timeslice in milliseconds.
+        maxSliceMS        = 16                         // Longest advertised scheduler timeslice in milliseconds.
+        warpMajor         = 20                         // OS/2 2.x and Warp use major version 20.
+        warpMinor         = 40                         // Warp 4 minor version.
+        timerInterval     = 160                        // QSV_TIMER_INTERVAL in tenths of a millisecond.
+        foregroundSession = 1                          // The guest's own foreground session.
+        rootProcess       = 1                          // Account for the owner of the child process slots.
     )
 
     if p[0] < qsvMaxPathLength || p[1] > qsvInt10Enabled ||
@@ -134,22 +135,32 @@ func (m *Machine) dosQuerySysInfo(p params) int {
         qsvVersionMajor:        warpMajor,
         qsvVersionMinor:        warpMinor,
         qsvTotPhysMem:          physicalMemory,
-        qsvTotResMem:           availableMemory,
-        qsvTotAvailMem:         availableMemory,
-        qsvMaxPrMem:            availableMemory,
-        qsvMaxShMem:            availableMemory,
+        qsvTotResMem:           residentMemory,
         qsvTimerInterval:       timerInterval,
         qsvMaxCompLength:       guestComponentBytes,
         qsvForegroundFSSession: foregroundSession,
         qsvForegroundProcess:   m.word(pib),
         qsvNumProcessors:       m.processorCount(),
+        qsvMaxHighPrMem:        noHighArena,
+        qsvMaxHighShMem:        noHighArena,
         qsvMaxProcesses:        rootProcess + len(m.toolsRunning),
         qsvVirtualAddressLimit: virtualAddressLimit >> mibShift,
     }
 
+    if p[0] <= qsvMaxShMem && p[1] >= qsvTotAvailMem {
+        info[qsvTotAvailMem], info[qsvMaxPrMem] = m.availableMemory(false)
+        info[qsvMaxShMem] = info[qsvMaxPrMem]
+
+        if m.parent != nil {
+            _, info[qsvMaxShMem] = m.availableMemory(true)
+        }
+    }
+
     now := time.Now()
-    info[qsvMSCount] = int(uint32(now.UnixMilli()))
-    info[qsvTimeLow] = int(now.Unix())
+    seconds := now.Unix()
+    info[qsvMSCount] = m.uptimeMS(now)
+    info[qsvTimeLow] = int(uint32(seconds))
+    info[qsvTimeHigh] = int(seconds >> dwordBits)
 
     m.words(p[2], info[p[0]:p[1] + 1]...)
 
@@ -241,6 +252,17 @@ func (m *Machine) dosQueryCtryInfo(p params) int {
 // dosPerfSysCall reads virtual CPU counters for either DOSCALLS module name.
 func (m *Machine) dosPerfSysCall(p params) int {
     return m.cpuCounters(p)
+}
+
+// uptimeMS returns the unsigned OS/2 millisecond count since virtual boot.
+// The monotonic subtraction tolerates host clock changes. A ULONG wraps
+// naturally after about 49.7 days of continuous uptime.
+func (m *Machine) uptimeMS(now time.Time) int {
+    if m.timerOrigin.IsZero() {
+        m.timerOrigin = now
+    }
+
+    return int(uint32(now.Sub(m.timerOrigin).Milliseconds()))
 }
 
 // dosTmrQueryFreq reports microsecond timer ticks per second.

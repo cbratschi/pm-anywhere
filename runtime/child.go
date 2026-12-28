@@ -102,6 +102,7 @@ func (m *Machine) execGuest(p params) int {
     drive.handles = make(map[int]*file)
     child.Drive = &drive
     child.parent = m
+    child.timerOrigin = m.timerOrigin
     child.process.extPath = m.process.extPath
 
     child.Trace = m.Trace

@@ -17,6 +17,7 @@ const (
     qsvVersionMinor        = 12 // QSV_VERSION_MINOR
     qsvMSCount             = 14 // QSV_MS_COUNT
     qsvTimeLow             = 15 // QSV_TIME_LOW
+    qsvTimeHigh            = 16 // QSV_TIME_HIGH
     qsvTotPhysMem          = 17 // QSV_TOTPHYSMEM
     qsvTotResMem           = 18 // QSV_TOTRESMEM
     qsvTotAvailMem         = 19 // QSV_TOTAVAILMEM
@@ -27,6 +28,8 @@ const (
     qsvForegroundFSSession = 24 // QSV_FOREGROUND_FS_SESSION
     qsvForegroundProcess   = 25 // QSV_FOREGROUND_PROCESS
     qsvNumProcessors       = 26 // QSV_NUMPROCESSORS
+    qsvMaxHighPrMem        = 27 // QSV_MAXHPRMEM
+    qsvMaxHighShMem        = 28 // QSV_MAXHSHMEM
     qsvMaxProcesses        = 29 // QSV_MAXPROCESSES
     qsvVirtualAddressLimit = 30 // QSV_VIRTUALADDRESSLIMIT
     qsvInt10Enabled        = 31 // QSV_INT10ENABLED

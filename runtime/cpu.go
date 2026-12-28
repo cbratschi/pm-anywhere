@@ -269,6 +269,7 @@ func (c *cpu) setup(im *Image, name, args string) {
         initialStackBytes = 16 << 10       // Guest stack extent initially reported in the TIB.
         startupBytes      = 5 * dwordBytes // Return address and four LX entry arguments.
         initialGISWord    = 310            // Preserve the original third GIS word after both clocks.
+        initialUptimeMS   = 0              // The private system starts with this process.
         noParent          = 0              // The sandbox root has no parent PID.
         noStatus          = 0              // Initial PIB status flags.
         pmSession         = 3              // PIB application type for a Presentation Manager process.
@@ -292,7 +293,7 @@ func (c *cpu) setup(im *Image, name, args string) {
 
     now := time.Now()
 
-    c.words(gis, int(now.Unix()), int(uint32(now.UnixMilli())), initialGISWord)
+    c.words(gis, int(now.Unix()), initialUptimeMS, initialGISWord)
 
     uc(memMap(c.handle, traps, trapPageBytes, trapPermissions))
     c.write(traps, bytes.Repeat([]byte{breakpoint, nearReturn}, trapPageBytes / flatStubBytes))

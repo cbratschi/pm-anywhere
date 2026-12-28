@@ -89,7 +89,7 @@ type Machine struct {
     fileReply    string // Path passed back to the suspended WinFileDlg call.
 
     media       *virtualMedia // Read-only disks available to an explicit benchmark tool session.
-    timerOrigin time.Time     // Monotonic origin for the guest microsecond timer.
+    timerOrigin time.Time     // Monotonic boot time shared by the guest process tree.
     usage       cpuUsage      // Guest CPU activity across host requests.
 
     // Resource accounting spans all synchronous callbacks in a single Run.
@@ -169,6 +169,7 @@ func NewWithLibraries(name string, data []byte, args string, libraries map[strin
     m = &Machine{
         Image:        im,
         Drive:        NewDrive(),
+        timerOrigin:  time.Now(),
         Presentation: newPresentation(),
         alloc:        map[int]int{},
         shared:       map[string]int{},
@@ -843,7 +844,7 @@ func (m *Machine) execute() bool {
 
         if cooperative && m.budget & workerPollMask == 0 {
             //the global information segment exposes a live millisecond clock
-            m.words(gis, int(now.Unix()), int(uint32(now.UnixMilli())))
+            m.words(gis, int(now.Unix()), m.uptimeMS(now))
         }
 
         if cooperative && now.After(owner.sliceEnd) {
