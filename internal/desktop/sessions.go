@@ -145,7 +145,9 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
 
         //the runtime retains only the release of an accepted gesture
         if event[0] == "click" || event[0] == "doubleClick" ||
-            event[0] == "drag" && number(event[3]) != 0 {
+            event[0] == "drag" && number(event[3]) != 0 ||
+            event[0] == "videoButton" && event[5] == "up" ||
+            event[0] == "keyUp" || event[0] == "releaseKeys" {
             return nil, false, w.dispatch(event)
         }
 

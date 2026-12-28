@@ -8,7 +8,7 @@
 - (uintptr_t)tkWindow;
 @end
 
-static NSWindow *windowForDrawable(uintptr_t drawable) {
+NSWindow *pmWindowForDrawable(uintptr_t drawable) {
     for (NSWindow *window in NSApp.windows) {
         if ([window respondsToSelector:@selector(tkWindow)] &&
             [(id<PMDrawable>)window tkWindow] == drawable) {
@@ -22,8 +22,8 @@ static NSWindow *windowForDrawable(uintptr_t drawable) {
 // AppKit keeps the dialog over its owner. Confine event filtering to the
 // suspended parent so unrelated PM sessions stay usable during a modal loop.
 uintptr_t pmOwnDialog(uintptr_t ownerID, uintptr_t dialogID) {
-    NSWindow *owner = windowForDrawable(ownerID);
-    NSWindow *dialog = windowForDrawable(dialogID);
+    NSWindow *owner = pmWindowForDrawable(ownerID);
+    NSWindow *dialog = pmWindowForDrawable(dialogID);
     if (!owner || !dialog || owner == dialog) {
         return 0;
     }
@@ -51,7 +51,7 @@ uintptr_t pmOwnDialog(uintptr_t ownerID, uintptr_t dialogID) {
 
 // Release the local monitor before Tk destroys the child window.
 void pmReleaseDialog(uintptr_t child, uintptr_t token) {
-    NSWindow *dialog = windowForDrawable(child);
+    NSWindow *dialog = pmWindowForDrawable(child);
     [dialog.parentWindow removeChildWindow:dialog];
 
     if (token) {

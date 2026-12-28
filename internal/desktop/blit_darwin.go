@@ -1,0 +1,93 @@
+//go:build darwin && cgo
+
+package desktop
+
+/*
+#cgo LDFLAGS: -framework QuartzCore -framework CoreGraphics
+#include <stdint.h>
+
+uintptr_t pmPresentVideo(uintptr_t drawable, uintptr_t view, unsigned char *pixels,
+    int width, int height, int stride, int left, int top, int clipWidth, int clipHeight,
+    int x, int y, int targetWidth, int targetHeight);
+void pmCloseVideo(uintptr_t view);
+*/
+import "C"
+
+import (
+    "image"
+    "unsafe"
+)
+
+// noVideoView is the null AppKit handle returned when a layer cannot be installed.
+const noVideoView = 0
+
+// bitmapLayer keeps one noninteractive Core Animation surface per active
+// DIVE client. AppKit owns a copy of each uploaded frame. Tk still manages
+// the window, receives all input, and clips the surrounding PM controls.
+type bitmapLayer struct {
+    view   C.uintptr_t
+    source *image.RGBA
+}
+
+// present uploads a new DIVE frame at source resolution and positions it in
+// the mapped Tk client. Other drawings and unmapped windows use the photo path.
+func (b *bitmapLayer) present(im image.Image, x, y, w, h int, worker, video bool) bool {
+    const canvas = ".paper.view"
+
+    frame, ok := im.(*image.RGBA)
+
+    if !video || worker || !ok || frame.Bounds().Empty() ||
+        frame.Stride * frame.Rect.Dy() > len(frame.Pix) || call("winfo", "ismapped", canvas) != "1" {
+        b.close()
+
+        return false
+    }
+
+    left := number(call("winfo", "rootx", canvas)) - number(call("winfo", "rootx", "."))
+    top := number(call("winfo", "rooty", canvas)) - number(call("winfo", "rooty", "."))
+    width := number(call("winfo", "width", canvas))
+    height := number(call("winfo", "height", canvas))
+
+    var pixels *C.uchar
+
+    if frame != b.source {
+        pixels = (*C.uchar)(unsafe.Pointer(&frame.Pix[0]))
+    }
+
+    view := C.pmPresentVideo(
+        macDrawable(),
+        b.view,
+        pixels,
+        C.int(frame.Rect.Dx()),
+        C.int(frame.Rect.Dy()),
+        C.int(frame.Stride),
+        C.int(left),
+        C.int(top),
+        C.int(width),
+        C.int(height),
+        C.int(x),
+        C.int(y),
+        C.int(w),
+        C.int(h),
+    )
+
+    if view == noVideoView {
+        b.close()
+
+        return false
+    }
+
+    b.view = view
+    b.source = frame
+
+    return true
+}
+
+// close detaches the video plane before the underlying window is destroyed.
+func (b *bitmapLayer) close() {
+    if b.view != noVideoView {
+        C.pmCloseVideo(b.view)
+
+        *b = bitmapLayer{}
+    }
+}

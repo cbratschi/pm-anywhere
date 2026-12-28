@@ -265,6 +265,7 @@ proc buildWindow {} {
     bind . <FocusOut> {
         if {"%W" eq "." && "%d" ne "NotifyInferior"} {
             set ::active 0
+            if {$::videoInput} {post releaseKeys}
             syncCaret
             finishClientPress
             pmMenu::close
@@ -280,6 +281,7 @@ proc buildWindow {} {
         paintTitle
     }
     bindClientWheel .paper.view
+    bindtags .paper.view [linsert [bindtags .paper.view] 0 PMVideo]
     # The client supplies its own context menus, including in a modal frame.
     bind .paper.view <Button-3> {
         post context [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
@@ -564,6 +566,21 @@ proc fitDialog {} {
     wm geometry . [winfo reqwidth .]x[winfo reqheight .]
 }
 
+# Honor a PM drawing area's requested size without locking manual resizing.
+proc sizeDocument {width height} {
+    if {[frameMaximized]} {return}
+
+    # A configure event from the previous frame may already be in the queue.
+    # The guest has applied its new size, so keep only later host resizes.
+    if {$::resizeTimer ne ""} {
+        after cancel $::resizeTimer
+        set ::resizeTimer ""
+    }
+    set ::pending [lsearch -all -inline -not -index 0 -exact $::pending size]
+    set ::currentSize [list $width $height]
+    resizeDialog $width $height
+}
+
 # WinSetWindowPos can resize the client after WM_INITDLG has returned.
 proc resizeDialog {width height} {
     .paper.view configure -width [px $width] -height [px $height]
@@ -654,7 +671,9 @@ proc workerDisplay {width height} {
 }
 
 proc setPicture {data} {
-    picture configure -data $data -format png
+    # Reset the fixed upload size so Tk takes both dimensions from the PNG.
+    set automatic 0
+    picture configure -width $automatic -height $automatic -data $data -format png
 }
 proc clearPicture {} { picture blank }
 
@@ -1271,16 +1290,66 @@ set ::pmVirtualKeys {
     Insert 26 Delete 27 KP_Enter 30
 }
 
+# DIVE surfaces need input even without an ordinary PM control canvas.
+# Keep menu bindings and the host's own keyboard shortcuts in place.
+set ::videoInput 0
+set ::videoModifiers {
+    Shift_L 9 Shift_R 9 Control_L 10 Control_R 10 Alt_L 11 Alt_R 11
+}
+
+# Tk numbers the middle button before the secondary button on X11 and
+# Windows. Aqua uses the PM order. Leave ordinary PM client bindings alone.
+proc videoButton {button x y state edge} {
+    set pmButtons [expr {[tk windowingsystem] eq "aqua" ? {1 2 3} : {1 3 2}}]
+    set ordinal [lindex $pmButtons [expr {$button-1}]]
+    set clientX [expr {int(floor($x/$::scale))}]
+    set clientY [expr {int(floor($y/$::scale))}]
+
+    post videoButton $ordinal $clientX $clientY [pointerFlags $state] $edge
+}
+
+foreach button {1 2 3} {
+    bind PMVideo <ButtonPress-$button> {
+        if {$::videoInput} {
+            videoButton %b %x %y %s down
+            break
+        }
+    }
+    bind PMVideo <ButtonRelease-$button> {
+        if {$::videoInput} {
+            videoButton %b %x %y %s up
+            break
+        }
+    }
+}
+
+proc videoInput {active} {
+    if {$active} {
+        bind . <KeyPress> {clientKey %K %A %s}
+        bind . <KeyRelease> {clientKey %K %A %s keyUp}
+    } elseif {$::videoInput} {
+        bind . <KeyPress> {}
+        bind . <KeyRelease> {}
+    }
+    set ::videoInput $active
+}
+
 # Send only numeric values through the event queue. Text is encoded by Go.
-proc clientKey {key text state} {
+proc clientKey {key text state {transition key}} {
     set vk 0
+    if {$::videoInput} {
+        if {[dict exists $::videoModifiers $key]} {set vk [dict get $::videoModifiers $key]}
+        if {[string length $key] == 1 && ($text eq "" || [string is control $text])} {
+            set text $key
+        }
+    }
     if {[dict exists $::pmVirtualKeys $key]} {set vk [dict get $::pmVirtualKeys $key]}
     if {[regexp {^F([1-9]|1[0-2])$} $key _ n]} {set vk [expr {31+$n}]}
     set ch 0
     if {$text ne "" && ($vk == 0 || $key eq "space")} {scan $text %c ch}
     if {$vk || $ch} {
         set flags [pointerFlags $state]
-        post key $ch $vk $flags
+        post $transition $ch $vk $flags
     }
 }
 

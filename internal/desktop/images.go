@@ -13,10 +13,16 @@ import (
     pm "pmanywhere/runtime"
 )
 
-// The desktop keeps the last bitmap in Tk. Moving it or repainting the same
+// putOpaquePicture copies an opaque RGBA image to the selected Tk photo
+// synchronously. A missing native bridge or a failed upload uses the portable
+// encoder. Only the desktop thread installs and invokes the function.
+var putOpaquePicture func(*image.RGBA) bool
+
+// surface keeps the last bitmap in Tk. Moving it or repainting the same
 // destination never requires re-encoding its pixels.
 type surface struct {
     layer         bitmapLayer
+    video         bool // Permit a dedicated client layer during live DIVE playback.
     source        image.Image
     width, height int
     workerSize    image.Point // Requested temporary client dimensions in physical pixels.
@@ -81,14 +87,32 @@ func (s *surface) render(d *pm.Drawing, dpi int, worker bool) {
         )
     }
 
-    if s.layer.present(d.Image, pixels(d.X, dpi), pixels(d.Y, dpi), width, height, worker) {
+    if s.layer.present(
+        d.Image,
+        pixels(d.X, dpi),
+        pixels(d.Y, dpi),
+        width,
+        height,
+        worker,
+        s.video,
+    ) {
+        if s.video && s.source != nil {
+            call("clearPicture")
+
+            s.source = nil
+        }
+
         return
     }
 
     if d.Image != s.source || width != s.width || height != s.height {
         im := resample(d.Image, width, height)
 
-        call("setPicture", photo(im))
+        rgba, ok := im.(*image.RGBA)
+
+        if putOpaquePicture == nil || !ok || !rgba.Opaque() || !putOpaquePicture(rgba) {
+            call("setPicture", photo(im))
+        }
 
         s.source, s.width, s.height = d.Image, width, height
     }

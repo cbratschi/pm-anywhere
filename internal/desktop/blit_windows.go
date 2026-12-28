@@ -193,7 +193,7 @@ func (b *bitmapLayer) releasePixels() {
 
 // present repositions the child using physical pixels. The client clips any
 // part outside its viewport, including negative guest destination origins.
-func (b *bitmapLayer) present(im image.Image, x, y, w, h int, worker bool) bool {
+func (b *bitmapLayer) present(im image.Image, x, y, w, h int, worker, _ bool) bool {
     if b.hwnd == 0 && !b.init() {
         return false
     }

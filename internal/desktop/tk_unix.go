@@ -5,6 +5,7 @@ package desktop
 /*
 #cgo linux LDFLAGS: -ldl
 #include <dlfcn.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -33,6 +34,57 @@ static void (*release)(Tcl_Obj *, const char *, int);
     static int (*words##version)(Tcl_Interp *, size, Tcl_Obj *const *, int)
 DECLARE_TCL(8, int);
 DECLARE_TCL(9, ptrdiff_t);
+
+// Public Tk_PhotoImageBlock ABI, unchanged between Tk 8.6 and 9.0.
+// Only the active interpreter owns the photo. Never keep a photo handle
+// across a widget rebuild, modal transition or interpreter change.
+enum { photo_channels = 4, photo_origin = 0, photo_replace = 1, tcl_ok = 0 };
+
+typedef struct {
+    unsigned char *pixels;
+    int width, height, pitch, pixel_size, offset[photo_channels];
+} PhotoBlock;
+
+static void *(*find_photo)(Tcl_Interp *, const char *);
+static void (*photo_size)(void *, int *, int *);
+static int (*resize_photo)(Tcl_Interp *, void *, int, int);
+static int (*put_block)(Tcl_Interp *, void *, PhotoBlock *, int, int, int, int, int);
+
+// Resolve only the already loaded Tk library. No search or second
+// installation is needed when this optional fast path is unavailable.
+static bool bind_photo(const char *path) {
+#ifdef RTLD_NOLOAD
+    void *lib = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
+    if (lib) {
+        find_photo = dlsym(lib, "Tk_FindPhoto");
+        photo_size = dlsym(lib, "Tk_PhotoGetSize");
+        resize_photo = dlsym(lib, "Tk_PhotoSetSize");
+        put_block = dlsym(lib, "Tk_PhotoPutBlock");
+        dlclose(lib);
+        return find_photo && photo_size && resize_photo && put_block;
+    }
+#endif
+    return false;
+}
+
+// Tk copies this straight RGBA block before returning to the Go caller.
+static bool put_picture(unsigned char *pixels, int width, int height, int pitch) {
+    void *photo = find_photo(interp, "picture");
+    int old_width, old_height;
+    if (!photo) {
+        return false;
+    }
+    photo_size(photo, &old_width, &old_height);
+    if ((old_width != width || old_height != height) &&
+            resize_photo(interp, photo, width, height) != tcl_ok) {
+        return false;
+    }
+    enum { red_byte = 0, green_byte = 1, blue_byte = 2, alpha_byte = 3 };
+    PhotoBlock block = {pixels, width, height, pitch, photo_channels,
+                        {red_byte, green_byte, blue_byte, alpha_byte}};
+    return put_block(interp, photo, &block, photo_origin, photo_origin,
+                     width, height, photo_replace) == tcl_ok;
+}
 
 static int start_tcl(const char *exe, const char *library) {
 #ifdef __APPLE__
@@ -146,6 +198,7 @@ import "C"
 import (
     "errors"
     "fmt"
+    "image"
     "os"
     "path/filepath"
     "runtime"
@@ -287,7 +340,54 @@ func loadToolkit(dir, ext string) error {
         return fmt.Errorf("initialize Tk: %w", err)
     }
 
+    bindPhoto()
+
     return nil
+}
+
+// bindPhoto resolves Tk's public photo operations on the same library
+// that created this interpreter. Static builds can keep the PNG path.
+func bindPhoto() {
+    if putOpaquePicture != nil {
+        return
+    }
+
+    const loadedTk = `apply {{} {
+    foreach pair [info loaded] {
+        if {[lindex $pair 1] eq "Tk"} {return [lindex $pair 0]}
+    }
+    return ""
+}}`
+
+    path, err := evalScript(loadedTk)
+
+    if err != nil || !filepath.IsAbs(path) {
+        return
+    }
+
+    name := C.CString(path)
+    defer C.free(unsafe.Pointer(name))
+
+    if C.bind_photo(name) {
+        putOpaquePicture = putPhoto
+    }
+}
+
+// putPhoto copies a nonempty, opaque RGBA frame into the current Tk canvas.
+// It returns false if the photo was replaced or Tk could not resize it.
+func putPhoto(im *image.RGBA) bool {
+    bounds := im.Bounds()
+
+    if bounds.Empty() {
+        return false
+    }
+
+    return bool(C.put_picture(
+        (*C.uchar)(unsafe.Pointer(&im.Pix[0])),
+        C.int(bounds.Dx()),
+        C.int(bounds.Dy()),
+        C.int(im.Stride),
+    ))
 }
 
 // tkResult copies the interpreter-owned string before the next evaluation.

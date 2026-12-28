@@ -2,6 +2,8 @@ package desktop
 
 import (
     "fmt"
+    "image"
+    "image/color"
     "os"
     "path/filepath"
     "runtime"
@@ -47,6 +49,10 @@ func TestMain(m *testing.M) {
             _, frameErr = evalScript(frameTest)
 
             if frameErr == nil {
+                frameErr = checkPhotoTransfer()
+            }
+
+            if frameErr == nil {
                 frameErr = checkBrowserWindow()
             }
 
@@ -81,6 +87,58 @@ func TestMain(m *testing.M) {
     }
 
     os.Exit(m.Run())
+}
+
+// checkPhotoTransfer checks the Tk photo channel order, a size reduction
+// and a switch back to the portable PNG path with a synthetic color strip.
+func checkPhotoTransfer() error {
+    if putOpaquePicture == nil {
+        return nil
+    }
+
+    const (
+        width       = 3 // Three distinct primary colors in a single scan line.
+        height      = 1
+        fullChannel = 255
+        redRGB      = "255 0 0"
+        greenRGB    = "0 255 0"
+        blueRGB     = "0 0 255"
+    )
+
+    frame := image.NewRGBA(image.Rect(0, 0, width, height))
+
+    frame.SetRGBA(0, 0, color.RGBA{R: fullChannel, A: fullChannel})
+    frame.SetRGBA(1, 0, color.RGBA{G: fullChannel, A: fullChannel})
+    frame.SetRGBA(2, 0, color.RGBA{B: fullChannel, A: fullChannel})
+
+    if !putOpaquePicture(frame) {
+        return fmt.Errorf("could not update the mapped Tk photo")
+    }
+
+    for i, want := range []string{redRGB, greenRGB, blueRGB} {
+        got := call("picture", "get", num(i), "0")
+
+        if got != want {
+            return fmt.Errorf("pixel %d was %s, expected %s", i, got, want)
+        }
+    }
+
+    smaller := frame.SubImage(image.Rect(1, 0, width, height)).(*image.RGBA)
+
+    if !putOpaquePicture(smaller) ||
+        call("image", "width", "picture") != num(smaller.Rect.Dx()) ||
+        call("picture", "get", "0", "0") != greenRGB {
+        return fmt.Errorf("a smaller Tk upload kept the previous dimensions or origin")
+    }
+
+    call("setPicture", photo(frame))
+
+    if call("image", "width", "picture") != num(width) ||
+        call("picture", "get", "2", "0") != blueRGB {
+        return fmt.Errorf("portable upload retained the size of the direct transfer")
+    }
+
+    return nil
 }
 
 // checkDialogApplication starts each Aqua dialog test with its own Tk window, as
@@ -378,6 +436,19 @@ foreach phase {ButtonPress ButtonRelease ButtonPress ButtonRelease} {
 if {$::pending ne "close" || $::pmMenu::count || [grab current .] ne ""} {
     error "system icon double-click failed"
 }
+
+# A guest resize supersedes the old frame, including sizes already posted
+# or awaiting coalescing. Keep all other pending input in its original order.
+set ::pending [list [list key 65 0 0] [list size 640 420] [list keyUp 0 0 0]]
+queueSize [px 640] [px 420]
+sizeDocument 320 200
+update
+if {[lrange $::pending 0 1] ne {{key 65 0 0} {keyUp 0 0 0}} ||
+    [lsearch -exact $::pending {size 640 420}] >= 0 ||
+    [winfo width .paper.view] != [px 320] || [winfo height .paper.view] != [px 200]} {
+    error "stale client sizing or lost input after guest resize"
+}
+set ::pending {}
 
 # A very small dialog retains both dimensions when dragged or restyled.
 frameMode 1 0 10

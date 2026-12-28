@@ -75,6 +75,7 @@ type window struct {
     fixed        bool           // The current client uses the dimensions of a dialog template.
     dialogSize   image.Point    // Last requested fixed client size in logical PM pixels.
     pendingSize  bool           // Remeasure the live client when the guest finishes a busy slice.
+    videoInput   bool           // Deliver scan codes and both key transitions while video is active.
     screen       bool           // The guest has removed the frame controls for full-screen display.
     frameID      int            // Guest frame currently represented by the native window.
     iconID       int            // Active PM icon resource, including changes on an existing frame.
@@ -333,6 +334,21 @@ func (w *window) dispatch(event []string) error {
         case "key":
             return w.guest.Key(rune(number(event[1])), number(event[2]), number(event[3]))
 
+        case "videoButton":
+            return w.guest.VideoButton(
+                number(event[1]),
+                number(event[2]),
+                number(event[3]),
+                number(event[4]),
+                event[5] == "down",
+            )
+
+        case "keyUp":
+            return w.guest.KeyUp(rune(number(event[1])), number(event[2]), number(event[3]))
+
+        case "releaseKeys":
+            return w.guest.ReleaseKeys()
+
         case "trackButton":
             _, err := w.guest.TrackControl(number(event[1]), number(event[2]))
 
@@ -477,6 +493,9 @@ func (w *window) controls() {
     content := w.guest.Canvas()
     w.fixed = content != nil && content.Dialog
     w.screen = w.guest.FullScreen()
+    w.videoInput = w.guest.VideoInput()
+
+    call("videoInput", strconv.FormatBool(w.videoInput))
 
     call("frameMode", strconv.FormatBool(w.fixed), strconv.FormatBool(w.screen), num(w.dialogID))
     call("set", "::choiceBarWidth", num(pm.ChoiceBarWidth))
@@ -913,6 +932,10 @@ func (w *window) refresh() {
 
     w.paintFrame()
 
+    if width, height := m.TakeClientSize(); width > 0 && height > 0 && !w.fixed && !w.screen {
+        call("sizeDocument", num(width), num(height))
+    }
+
     if w.pendingSize && !m.Busy() {
         w.pendingSize = false
 
@@ -939,7 +962,8 @@ func (w *window) paintFrame() {
         w.menuHandle != m.MenuHandle() ||
         w.dialogID != m.DialogHandle() ||
         w.fixed != m.FixedDialog() ||
-        w.screen != m.FullScreen() {
+        w.screen != m.FullScreen() ||
+        w.videoInput != m.VideoInput() {
         w.controls()
     } else if w.iconID != m.FrameIconID() {
         w.updateIcon()
@@ -1006,6 +1030,8 @@ func (w *window) paintFrame() {
     }
 
     worker := !m.Modal() && m.FrameHandle() != m.HostFrame()
+
+    w.surface.video = w.videoInput
 
     w.surface.render(m.DisplayDrawing(), w.dpi, worker)
     w.renderClient()
