@@ -4,6 +4,7 @@ package desktop
 
 import (
     _ "embed"
+    "encoding/base64"
     "fmt"
     "image"
     "image/draw"
@@ -78,7 +79,7 @@ type window struct {
     dpi          int            // Device pixels per logical inch on the current monitor.
 }
 
-// dockIconActive keeps per-frame WM_SETICON updates out of the macOS Dock.
+// dockIconActive indicates that AppKit owns the process icon instead of Tk.
 var dockIconActive bool
 
 // initialize starts Tcl/Tk once and loads the embedded host scripts.
@@ -91,7 +92,7 @@ var initialize = sync.OnceValue(func() error {
         return err
     }
 
-    dockIconActive = installDockIcon()
+    dockIconActive = installDockIcon(nil)
 
     return loadWindowScripts()
 })
@@ -372,9 +373,16 @@ func (w *window) updateIcon() {
 
     id := root.FrameIconID()
     im := w.guest.Image.Icon(id)
+    art := pngData(im)
+
+    if id > 0 {
+        dockIconActive = installDockIcon(art)
+    } else {
+        dockIconActive = installDockIcon(nil)
+    }
 
     if im != nil {
-        call("appIcon", "configure", "-data", photo(im), "-format", "png")
+        call("appIcon", "configure", "-data", base64.StdEncoding.EncodeToString(art), "-format", "png")
 
         if !dockIconActive {
             call("wm", "iconphoto", ".", "appIcon")

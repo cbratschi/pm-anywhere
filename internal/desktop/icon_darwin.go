@@ -8,19 +8,40 @@ int pmSetDockIcon(const unsigned char *png, size_t length);
 */
 import "C"
 
-import _ "embed"
+import (
+    "bytes"
+    _ "embed"
+)
 
-// dockIcon is the high-resolution PM Anywhere artwork shared by all sessions.
+// dockIcon is the PM Anywhere fallback for programs without application art.
 //
 //go:embed pm-anywhere.png
 var dockIcon []byte
 
-// installDockIcon assigns the process icon once after Aqua initializes.
-// AppKit copies the PNG data before returning to Go.
-func installDockIcon() bool {
-    if len(dockIcon) == 0 {
+// activeDockIcon retains the last PNG accepted by AppKit on the Tk thread.
+var activeDockIcon []byte
+
+// installDockIcon uses the original application's icon across all its dialogs.
+// AppKit copies the PNG data before returning to Go. Rebuilding a menu or
+// changing the display scale should leave identical artwork in place.
+func installDockIcon(art []byte) bool {
+    if len(art) == 0 {
+        art = dockIcon
+    }
+
+    if len(art) == 0 {
         return false
     }
 
-    return C.pmSetDockIcon((*C.uchar)(&dockIcon[0]), C.size_t(len(dockIcon))) != 0
+    if bytes.Equal(activeDockIcon, art) {
+        return true
+    }
+
+    if C.pmSetDockIcon((*C.uchar)(&art[0]), C.size_t(len(art))) == 0 {
+        return false
+    }
+
+    activeDockIcon = art
+
+    return true
 }

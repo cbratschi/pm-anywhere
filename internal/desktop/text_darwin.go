@@ -36,11 +36,12 @@ import "C"
 import (
     "golang.org/x/image/font/gofont/gomono"
     "golang.org/x/image/font/gofont/goregular"
+
     "pmanywhere/internal/pmfont"
 )
 
-// registerDisplayFonts makes only the bundled PM faces available to Aqua.
-// No system fonts, files, or persistent registrations are changed.
+// registerDisplayFonts gives Aqua the private WarpSans outlines when
+// available and the bundled fonts. No system registration is changed.
 func registerDisplayFonts() {
     faces := [][]byte{
         pmfont.WorkplaceSans(false),
@@ -49,7 +50,7 @@ func registerDisplayFonts() {
         gomono.TTF,
     }
 
-    for _, data := range faces {
+    for _, data := range append(faces, pmfont.WarpDisplayFonts()...) {
         C.register_display_font((*C.uchar)(&data[0]), C.size_t(len(data)))
     }
 }

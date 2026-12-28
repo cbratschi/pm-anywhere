@@ -112,8 +112,13 @@ func resample(source image.Image, width, height int) image.Image {
 
 // photo encodes an image as a literal PNG payload for the in-process Tk bridge.
 func photo(im image.Image) string {
+    return base64.StdEncoding.EncodeToString(pngData(im))
+}
+
+// pngData encodes a host image once for Tk and AppKit. No image yields no data.
+func pngData(im image.Image) []byte {
     if im == nil {
-        return ""
+        return nil
     }
 
     var buf bytes.Buffer
@@ -124,7 +129,7 @@ func photo(im image.Image) string {
         panic(err)
     }
 
-    return base64.StdEncoding.EncodeToString(buf.Bytes())
+    return buf.Bytes()
 }
 
 // disabledIcon uses the web toolbar's grayscale and reduced opacity for
