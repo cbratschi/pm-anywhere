@@ -119,6 +119,8 @@ class ReleaseChecks(unittest.TestCase):
             'apps/other.zip',
             'apps/vp21-local.zip',
             'apps/sysb095d.zip',
+            'apps/dmos219s.zip',
+            'web/demos/launcher/dmos219s.zip',
             'apps/pmvos2e_323.exe',
             'demo/LOCAL/vp',
             'demo/WarpSans.bin',
@@ -126,6 +128,7 @@ class ReleaseChecks(unittest.TestCase):
             'trial.exe',
             'private/notes.txt',
             'image.vdi',
+            'data/game.WAD',
             'keys/host.pem',
             'data/../note.txt',
         ):

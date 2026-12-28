@@ -46,7 +46,7 @@ WINDOWS = (
     'tk/libtommath.dll', 'tk/zlib1.dll', 'tk/distribution-license.txt',
 )
 LAUNCHERS = (
-    'Afterglow', 'BitmapViewer', 'Controls', 'EditorPlus', 'FileBrowser', 'Mixomat', 'PascalPlayground',
+    'Afterglow', 'BitmapViewer', 'Controls', 'Doom', 'EditorPlus', 'FileBrowser', 'Mixomat', 'PascalPlayground',
     'PMView', 'SoundBlasterCheck', 'Sysbench', 'VirtualPascal', 'VPAfterglow', 'WebDesktop',
 )
 ENGINES = {

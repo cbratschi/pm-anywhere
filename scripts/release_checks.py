@@ -19,7 +19,7 @@ DESKTOP_APPS = {
 PUBLIC_MANIFEST = {key: True for key in DESKTOP_APPS}
 
 PRIVATE_DIRS = {'.git', '.ssh', '.codex', 'local', 'private', 'release', 'node_modules'}
-PRIVATE_SUFFIXES = {'.fnt', '.iso', '.key', '.pem', '.pfx', '.vdi', '.vhd', '.vhdx', '.vmdk'}
+PRIVATE_SUFFIXES = {'.fnt', '.iso', '.key', '.pem', '.pfx', '.vdi', '.vhd', '.vhdx', '.vmdk', '.wad'}
 PUBLIC_BINARIES = {'web/demos/pascal/COAST.EXE', 'web/pascal/vp21b279.zip'}
 OFFLINE_PREFIX = 'globalThis.pmOffline = '
 

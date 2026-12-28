@@ -20,7 +20,7 @@ type Archive struct {
     Data   []byte
 }
 
-// entry binds a single launch choice to the exact original bytes on Hobbes.
+// entry binds a single launch choice to a verified original archive.
 type entry struct {
     file   string
     member string
@@ -38,6 +38,13 @@ var entries = map[string]entry{
         size:   4571708,
         digest: "ee4af351f3a68621e1b77ee7e8ddaf8976555287f5b1b9b9c25614516a690f80",
     },
+    "doom": {
+        file:   "dmos219s.zip",
+        member: "DOOM.EXE",
+        url:    "https://ecsoft2.org/system/files/repository/dmos219s.zip",
+        size:   2437561,
+        digest: "cb2f8ef6e806dc7b05d156c5f0a148966e5d49e4b4b6e990fd654238f4bc81d5",
+    },
     "sysbench": {
         file:   "sysb095d.zip",
         member: "SYSBENCH.EXE",
@@ -47,6 +54,50 @@ var entries = map[string]entry{
     },
 }
 
+// Known reports whether name selects an explicit, fixed download target.
+func Known(name string) bool {
+    _, ok := entries[name]
+
+    return ok
+}
+
+// Save verifies or adds an optional archive in the existing apps directory.
+// It returns the archive filename and never replaces an existing file.
+func Save(ctx context.Context, apps, name string) (string, error) {
+    item, ok := entries[name]
+
+    if !ok {
+        return "", fmt.Errorf("unknown example %q, choose doom, pmview or sysbench", name)
+    }
+
+    root, err := os.OpenRoot(apps)
+    if err != nil {
+        return "", err
+    }
+    defer root.Close()
+
+    if _, err := root.Lstat(item.file); !os.IsNotExist(err) {
+        if item.read(root) == nil {
+            return "", fmt.Errorf("cannot verify existing %s, left untouched", item.file)
+        }
+
+        return item.file, nil
+    }
+
+    archive, err := Load(ctx, apps, name)
+    if err != nil {
+        return "", err
+    }
+
+    store(root, archive.Name, archive.Data)
+
+    if item.read(root) == nil {
+        return "", fmt.Errorf("cannot save a verified copy of %s in apps", item.file)
+    }
+
+    return item.file, nil
+}
+
 // Load checks the installed apps directory and the user cache for name.
 // Only an explicit request for a known example can download a missing copy.
 // It returns an error for unknown keys, network failures or invalid downloads.
@@ -54,13 +105,13 @@ func Load(ctx context.Context, apps, name string) (Archive, error) {
     item, ok := entries[name]
 
     if !ok {
-        return Archive{}, fmt.Errorf("unknown example %q, choose pmview or sysbench", name)
+        return Archive{}, fmt.Errorf("unknown example %q, choose doom, pmview or sysbench", name)
     }
 
     cache, _ := os.UserCacheDir()
 
     if data, err := item.load(ctx, apps, cache, nil); err != nil {
-        return Archive{}, fmt.Errorf("cannot get %s from Hobbes: %w", item.file, err)
+        return Archive{}, fmt.Errorf("cannot get %s: %w", item.file, err)
     } else {
         return Archive{
             Name:   item.file,

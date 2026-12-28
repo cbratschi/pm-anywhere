@@ -75,6 +75,10 @@ case "$example" in
         launch pm "$@" -member MIXOMAT.EXE "$apps/mixom200.zip"
         ;;
 
+    doom)
+        launch pm -example doom "$@"
+        ;;
+
     sysbench)
         launch pm -example sysbench "$@"
         ;;
@@ -113,7 +117,7 @@ case "$example" in
 
     *)
         printf '%s\n' 'Usage: sh examples/run.sh NAME [arguments]' \
-            'bitmap  files  controls  editor  mixomat  sound  sysbench  pmview' \
+            'bitmap  files  controls  editor  mixomat  sound  doom  sysbench  pmview' \
             'afterglow  vp  vp-afterglow  playground  web'
 
         case "$example" in

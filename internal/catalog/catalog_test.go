@@ -45,10 +45,18 @@ func (s *testTransport) RoundTrip(r *http.Request) (*http.Response, error) {
     }, nil
 }
 
-// TestCatalogKeys checks that only the pinned trial and benchmark can be
-// selected and that the original ZIP opens the benchmark executable.
+// TestCatalogKeys checks the allowed third-party archives and confirms
+// the selected executable in each ZIP before any network operation.
 func TestCatalogKeys(t *testing.T) {
-    if len(entries) != 2 ||
+    const (
+        programs  = 3       // Two ZIP distributions and one trial installer.
+        doomBytes = 2437561 // Complete OS/2 beta including the shareware data.
+    )
+
+    if len(entries) != programs ||
+        entries["doom"].file != "dmos219s.zip" ||
+        entries["doom"].member != "DOOM.EXE" ||
+        entries["doom"].size != doomBytes ||
         entries["sysbench"].file != "sysb095d.zip" ||
         entries["sysbench"].member != "SYSBENCH.EXE" ||
         entries["sysbench"].size != 697534 ||
@@ -185,5 +193,36 @@ func TestCacheLocation(t *testing.T) {
 
     if data, err := os.ReadFile(target); err != nil || string(data) != "user" {
         t.Fatalf("unexpected cache location contents: %q, %v", data, err)
+    }
+}
+
+// TestSaveLocal checks that an explicit download never replaces a user's
+// file. A preexisting target must verify before any cache or network read.
+func TestSaveLocal(t *testing.T) {
+    const (
+        key         = "doom"
+        invalid     = "local file"
+        privateMode = 0600
+    )
+
+    apps := t.TempDir()
+    path := filepath.Join(apps, entries[key].file)
+
+    if err := os.WriteFile(path, []byte(invalid), privateMode); err != nil {
+        t.Fatal(err)
+    }
+
+    if _, err := Save(t.Context(), apps, key); err == nil {
+        t.Fatal("accepted a different archive")
+    }
+
+    if _, err := Save(t.Context(), apps, "../doom"); err == nil {
+        t.Fatal("accepted a path as a catalog key")
+    }
+
+    contents, err := os.ReadFile(path)
+
+    if err != nil || string(contents) != invalid {
+        t.Fatalf("changed the existing file: %q, %v", contents, err)
     }
 }

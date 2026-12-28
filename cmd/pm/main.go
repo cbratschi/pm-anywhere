@@ -47,7 +47,9 @@ func main() {
 
     var o options
 
-    flag.StringVar(&o.example, "example", "", "get and run a verified example (pmview or sysbench)")
+    download := flag.String("download", "", "save a verified example in apps without running it")
+
+    flag.StringVar(&o.example, "example", "", "get and run a verified example (doom, pmview or sysbench)")
     flag.StringVar(&o.member, "member", "", "EXE member in a ZIP with multiple programs")
     flag.StringVar(&o.guestArgs, "args", "", "command line passed to the OS/2 program")
     flag.StringVar(
@@ -132,6 +134,16 @@ func main() {
     license := flag.Bool("font-license", false, "print the bundled Workplace Sans notice and exit")
 
     flag.Parse()
+
+    if *download != "" {
+        if err := saveExample(*download); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+
+            os.Exit(launchFailure)
+        }
+
+        return
+    }
 
     if *license {
         fmt.Print(pmfont.License)
@@ -218,6 +230,31 @@ func main() {
     }
 
     os.Exit(code)
+}
+
+// saveExample handles the standalone download command before any guest
+// runtime or host fonts are initialized. A checkout keeps files in apps.
+func saveExample(key string) error {
+    const downloadOnly = 1 // No launch options accompany a download.
+
+    if flag.NFlag() != downloadOnly || flag.NArg() != 0 {
+        return fmt.Errorf("use -download by itself with doom, pmview or sysbench")
+    }
+
+    exe, err := os.Executable()
+    if err != nil {
+        return err
+    }
+
+    apps := filepath.Join(program.DataRoot(exe), "apps")
+    name, err := catalog.Save(context.Background(), apps, key)
+    if err != nil {
+        return err
+    }
+
+    fmt.Println("Verified", filepath.Join(apps, name))
+
+    return nil
 }
 
 // selectProgram treats all positional arguments as guest files when an

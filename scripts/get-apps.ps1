@@ -1,6 +1,6 @@
 # Verify or restore bundled originals. Only explicit switches fetch third-party inputs.
 
-param([switch]$More, [switch]$Sysbench, [switch]$PMView)
+param([switch]$More, [switch]$Sysbench, [switch]$PMView, [switch]$Doom)
 
 $ErrorActionPreference = 'Stop'
 $apps = Join-Path (Split-Path -Parent $PSScriptRoot) 'apps'
@@ -9,26 +9,45 @@ if (!(Test-Path -LiteralPath $apps)) {
     New-Item -ItemType Directory -Path $apps | Out-Null
 }
 
-function Get-GuestArchive([string]$Url, [string]$Hash) {
+function Get-GuestArchive([string]$Url, [string]$Hash, [switch]$Direct) {
+    $noRedirects = 0
     $name = [IO.Path]::GetFileName($Url)
     $target = Join-Path $apps $name
     $source = $target
 
-    if (!(Test-Path -LiteralPath $target)) {
-        $source = [IO.Path]::GetTempFileName()
+    try {
+        if (!(Test-Path -LiteralPath $target)) {
+            $source = [IO.Path]::GetTempFileName()
 
-        Invoke-WebRequest -Uri $Url -OutFile $source
+            if ($Direct) {
+                Invoke-WebRequest -Uri $Url -MaximumRedirection $noRedirects -OutFile $source
+            } else {
+                Invoke-WebRequest -Uri $Url -OutFile $source
+            }
+        }
+
+        if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $Hash) {
+            throw "Unexpected contents for $name. Check the original download."
+        }
+
+        if ($source -ne $target) {
+            [IO.File]::Copy($source, $target, $false)
+        }
+
+        Write-Output "Verified $target"
+    } finally {
+        if ($source -ne $target) {
+            [IO.File]::Delete($source)
+        }
     }
+}
 
-    if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $Hash) {
-        throw "Unexpected contents for $name. Check the original download."
+if ($Doom) {
+    Get-GuestArchive 'https://ecsoft2.org/system/files/repository/dmos219s.zip' 'CB2F8EF6E806DC7B05D156C5F0A148966E5D49E4B4B6E990FD654238F4BC81D5' -Direct
+
+    if (!$More -and !$Sysbench -and !$PMView) {
+        return
     }
-
-    if ($source -ne $target) {
-        [IO.File]::Copy($source, $target, $false)
-    }
-
-    Write-Output "Verified $target"
 }
 
 if ($PMView) {
