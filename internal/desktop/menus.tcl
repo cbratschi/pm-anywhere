@@ -139,12 +139,15 @@ proc pmMenu::shortcut {key} {
     return 0
 }
 
-# Only cascades in the guest menu bar have a PM owner to notify.
+# A context cascade belongs to the popup's owner, even in a modal frame.
 proc pmMenu::notify {menu opening} {
     variable cascade
+    variable popupID
 
     if {[info exists cascade($menu)]} {
         post submenu $cascade($menu) $opening
+    } elseif {[info exists popupID($menu)] && [info exists ::contextHandle]} {
+        post popupSubmenu $::contextHandle $popupID($menu) $opening $menu
     }
 }
 

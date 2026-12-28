@@ -154,9 +154,34 @@ func checkPMViewWindow() (err error) {
     call("setDensity", num(w.dpi))
     call("buildWindow")
     w.controls()
+
+    if err := w.fitInitialPicture(); err != nil {
+        return err
+    }
+
     w.refresh()
+
+    initial := m.Canvas()
+    origin := m.Drawing.Y
+
     call("showWindow")
     call("update")
+
+    if len(w.toolMarks) == 0 || call("winfo", "ismapped", ".tools.background") != "1" ||
+        call(".tools.background", "find", "withtag", "guest") == "" {
+        return fmt.Errorf("missing guest-painted toolbar background")
+    }
+
+    if initial.Width != number(call("winfo", "width", ".paper.view")) * logicalDPI / w.dpi ||
+        initial.Height != number(call("winfo", "height", ".paper.view")) * logicalDPI / w.dpi ||
+        m.Drawing.Y != origin {
+        return fmt.Errorf(
+            "initial image layout changed on map from %d x %d at y=%d",
+            initial.Width,
+            initial.Height,
+            origin,
+        )
+    }
 
     //a centered initial window masks a lost position after a dialog
     call("wm", "geometry", ".", "865x615+105+110")
@@ -535,8 +560,16 @@ func (w *window) checkPMViewConversion(owner string, source []byte) error {
             return err
         }
 
-        if m.Title() != "File Convert" || call("wm", "geometry", ".") != bounds {
-            return fmt.Errorf("%s lost the conversion window", label)
+        current := call("wm", "geometry", ".")
+
+        if m.Title() != "File Convert" || current != bounds {
+            return fmt.Errorf(
+                "%s restored %q at %s, wanted File Convert at %s",
+                label,
+                m.Title(),
+                current,
+                bounds,
+            )
         }
     }
 
@@ -908,7 +941,18 @@ func (w *window) checkImageDrag() error {
             call("wm", "geometry", ".") != geometry ||
             call("set", "::imageUnmaps") != "0" ||
             call("focus") != focus || w.guest.Modal() {
-            return fmt.Errorf("selection changed the document window at %v", point)
+            return fmt.Errorf(
+                "selection at %v changed window %s to %s, geometry %s to %s, focus %q to %q (unmaps %s, modal %t)",
+                point,
+                original,
+                call("winfo", "id", client),
+                geometry,
+                call("wm", "geometry", "."),
+                focus,
+                call("focus"),
+                call("set", "::imageUnmaps"),
+                w.guest.Modal(),
+            )
         }
 
         if i > 0 && (w.guest.DisplayDrawing() == w.guest.Drawing ||
@@ -999,7 +1043,7 @@ if {[wm geometry .pmTool] eq $toolBounds} {error "the Move command did not move 
 pmMenu::key Escape
 update
 if {[wm geometry .pmTool] ne $toolBounds || [wm geometry .] ne $ownerBounds} {
-    error "canceling Move changed the window bounds"
+    error "canceling Move changed tool $toolBounds to [wm geometry .pmTool] or owner $ownerBounds to [wm geometry .]"
 }
 
 iconPress $icon
@@ -1242,7 +1286,7 @@ func (w *window) checkImagePointers() error {
             event := strings.Fields(call("nextEvent"))
 
             if event[0] == "move" {
-                if _, _, err := session.step(event, 1); err != nil {
+                if _, _, err := session.step(event, noSession, noSessionSlots); err != nil {
                     return err
                 }
             }
@@ -1253,9 +1297,13 @@ func (w *window) checkImagePointers() error {
         if cursor != point.cursor || w.guest.DisplayDrawing() != drawing ||
             call("set", "::imageUnmaps") != "0" || call("focus") != focus {
             return fmt.Errorf(
-                "image hover at %v selected %q or changed the document",
+                "image hover at %v selected %q, drawing changed %t, unmaps %s, focus %q to %q",
                 point,
                 cursor,
+                w.guest.DisplayDrawing() != drawing,
+                call("set", "::imageUnmaps"),
+                focus,
+                call("focus"),
             )
         }
     }
@@ -1489,13 +1537,20 @@ func (w *window) dispatchClientInput() error {
     for call("llength", call("set", "::pending")) != "0" {
         event := strings.Fields(call("nextEvent"))
 
+        if event[0] == "choiceBar" {
+            w.scrollChoices(event)
+
+            continue
+        }
+
         if event[0] != "field" && event[0] != "press" &&
             event[0] != "click" && event[0] != "key" &&
             event[0] != "beginDrag" && event[0] != "drag" &&
             event[0] != "repeatScroll" && event[0] != "submenu" &&
             event[0] != "dialogTab" && event[0] != "toolPress" &&
             event[0] != "toolClick" && event[0] != "trackButton" &&
-            event[0] != "command" {
+            event[0] != "doubleClick" && event[0] != "editDone" &&
+            event[0] != "command" && event[0] != "popupSubmenu" {
             continue
         }
 

@@ -18,13 +18,7 @@ var checkSideButtons func(*window) error
 // checkBrowserWindow runs on the Tk startup thread after the frame test.
 // Reuse its withdrawn root, exercising the real guest and both frame modes.
 func checkBrowserWindow() (err error) {
-    path := os.Getenv("PMANYWHERE_TEST_FONT")
-
-    if custom := os.Getenv("PMANYWHERE_TEST_FACE"); custom != "" {
-        path = custom
-    }
-
-    if path != "" {
+    if path := os.Getenv("PMANYWHERE_TEST_FACE"); path != "" {
         data, err := os.ReadFile(path)
         if err != nil {
             return err
@@ -621,26 +615,47 @@ func (w *window) checkBrowserWheel() error {
 }
 
 // checkBrowserText verifies the two host representations of PM text.
-// Aqua draws a native text item at each change of logical advance.
+// Aqua preserves toolbar advances but shapes each file link as one text item.
 func (w *window) checkBrowserText(label pm.TextRun) error {
     title := w.guest.Title()
     metrics := label.Font.Metrics()
-    aqua := call("tk", "windowingsystem") == "aqua"
+    family := w.outlineFamily(stripKey{font: label.Font, text: label.Text, width: label.Width()})
+
+    if family != "" {
+        const pane = ".paper.view"
+
+        found := false
+
+        for _, id := range strings.Fields(call(pane, "find", "withtag", "link")) {
+            if call(pane, "type", id) == "text" && call(pane, "itemcget", id, "-text") == "FBROWSER.EXE" {
+                found = true
+
+                break
+            }
+        }
+
+        if !found {
+            return fmt.Errorf("fragmented File Browser link at %d dpi", w.dpi)
+        }
+    }
 
     if w.Theme == "warp4" {
-        if aqua && pmfont.Caption.Metrics().Source == "Workplace Sans" {
+        caption := pmfont.Caption.Metrics()
+        titleFamily := w.outlineFamily(stripKey{font: pmfont.Caption, text: title, width: caption.Width(title)})
+
+        if titleFamily != "" {
             if call("set", "::outlineTitle") != "1" ||
                 call(".caption.title", "itemcget", "all", "-text") != title ||
-                call("font", "actual", "warpTitle", "-family") != "Workplace Sans" ||
+                call("font", "actual", "warpTitle", "-family") != titleFamily ||
                 call("font", "actual", "warpTitle", "-weight") != "bold" {
                 return fmt.Errorf("Warp 4 caption did not use bold Retina text")
             }
-        } else if call("image", "width", "warpCaption") != num(pixels(pmfont.Caption.Metrics().Width(title), w.dpi)) {
+        } else if call("image", "width", "warpCaption") != num(pixels(caption.Width(title), w.dpi)) {
             return fmt.Errorf("wrong Warp 4 title at %d dpi", w.dpi)
         }
     }
 
-    if aqua && metrics.Source == "Workplace Sans" {
+    if family != "" {
         var text strings.Builder
 
         for _, id := range strings.Fields(call(".tools.gpi", "find", "withtag", "outline")) {
@@ -664,16 +679,28 @@ func (w *window) checkBrowserText(label pm.TextRun) error {
     return nil
 }
 
-// checkFolderMotion holds the Tk pointer over the first tree folder through
+// checkFolderMotion holds the Tk pointer over the C: tree folder through
 // a real guest timer tick. The photo must change, then return to its original
 // pixels when the pointer leaves the client.
 func (w *window) checkFolderMotion() error {
-    const pane = ".paper.view"
+    const (
+        pane       = ".paper.view"
+        missingRow = -1 // No matching drive label in the visible tree.
+    )
 
     view := w.guest.Browser()
+    rowY := missingRow
+
+    for _, row := range view.Runs {
+        if row.X < view.TreeWidth && row.Y >= view.TreeTop && row.Text == "C:\\" {
+            rowY = row.Y
+
+            break
+        }
+    }
 
     for _, icon := range view.Icons {
-        if icon.X >= view.TreeWidth || icon.Y < view.TreeTop {
+        if icon.X >= view.TreeWidth || icon.Y < view.TreeTop || rowY < icon.Y || rowY >= icon.Y + icon.H {
             continue
         }
 
@@ -708,7 +735,7 @@ func (w *window) checkFolderMotion() error {
 
         move := strings.Fields("move " + call("set", "::clientPoint"))
 
-        if _, _, err := session.step(move, noSession); err != nil {
+        if _, _, err := session.step(move, noSession, noSessionSlots); err != nil {
             return err
         }
 
@@ -758,7 +785,7 @@ func (s *nativeSession) waitForBrowserInput(want string) error {
         }
 
         if event[0] == want {
-            _, _, err := s.step(event, noSession)
+            _, _, err := s.step(event, noSession, noSessionSlots)
 
             return err
         }
@@ -1031,7 +1058,7 @@ func (w *window) checkDefaultMenu() error {
         //let the window manager finish mapping the reused popup before hit testing
         call("update")
 
-        const clicks = `
+        const expand = `
 set ::pending {}
 set c .pmMenu0.rows
 set child [.pmContext entrycget 0 -menu]
@@ -1045,17 +1072,46 @@ if {[pmMenu::hitAt $x $y] ne $c} {
 }
 pmMenu::pointer release $x $y
 update idletasks
-if {$::pmMenu::count != 2 || $::pending ne "" ||
+if {$::pmMenu::count != 2 ||
     [.pmMenu1.rows type defaultItem$::menuDefault($child)] ne "rectangle"} {
     error "default submenu count=$::pmMenu::count, row=$::pmMenu::selected(0), pending=$::pending, grab=[grab current .]"
 }
+`
+        const choose = `
 pmMenu::key Escape
-pmMenu::pointer release [expr {[winfo rootx $c]+$::pmMenu::gutter}] $y
+update idletasks
+lassign [$c coords defaultArrow0] arrowX arrowY
+set x [expr {[winfo rootx $c]+$::pmMenu::gutter}]
+set y [expr {[winfo rooty $c]+int($arrowY-[$c canvasy 0])}]
+if {[pmMenu::hitAt $x $y] ne $c} {error "default item outside parent menu"}
+pmMenu::pointer release $x $y
 update idletasks
 `
 
-        if _, err := evalScript(clicks); err != nil {
+        if _, err := evalScript(expand); err != nil {
             return err
+        }
+
+        for _, state := range []string{"1", "0"} {
+            id := num(menu.Items[0].ID)
+            want := "popupSubmenu " + num(menu.Handle) + " " + id + " " + state + " .pmContext.sub" + id
+            event := call("nextEvent", "0")
+
+            if event != want {
+                return fmt.Errorf("Open cascade gave %q, want %q", event, want)
+            }
+
+            if err := w.dispatch(strings.Fields(event)); err != nil {
+                return err
+            }
+
+            if state == "1" {
+                call("update")
+
+                if _, err := evalScript(choose); err != nil {
+                    return err
+                }
+            }
         }
 
         if event := call("nextEvent", "0"); event != "command " + num(menu.Items[0].DefaultID) {

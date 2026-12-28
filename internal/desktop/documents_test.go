@@ -5,9 +5,6 @@ import (
     "strings"
 )
 
-// noSession indicates that a test event has no reserved DosStartSession slot.
-const noSession = 0
-
 // checkBrowserDocuments exercises both closing orders with a fresh guest
 // and two real Tk windows. Reusing the main interpreter must also work.
 func checkBrowserDocuments() error {
@@ -48,7 +45,10 @@ func checkDocumentPair(closeFirst bool) error {
 
     defer group.closeAll(activeInterpreter())
 
-    group.open(m, Options{Theme: "warp4", Language: "en"}, false)
+    if err := group.open(m, Options{Theme: "warp4", Language: "en"}, false); err != nil {
+        return err
+    }
+
     call("update")
 
     session := group.sessions[sessionIndex]

@@ -85,10 +85,6 @@ proc browserTools {drives add x y w h right labelX labelW} {
         post context [expr {int(%x/$::scale)}] [expr {int((%Y-[winfo rooty .paper.view])/$::scale)}]
         break
     }
-    bind .paper.view <Button-3> {
-        post context [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
-        break
-    }
     if {[tk windowingsystem] ne "win32"} {
         catch {bind . <Button-8> {post navigate 102;break}}
         catch {bind . <Button-9> {post navigate 103;break}}
@@ -97,7 +93,7 @@ proc browserTools {drives add x y w h right labelX labelW} {
         if {[browserDrag %X %Y 1]} {break}
         if {[activateEditor %x %y]} {break}
         focus .paper.view
-        set flags [expr {(%s & 1 ? 8 : 0) | (%s & 4 ? 16 : 0) | (%s & 0x20008 ? 32 : 0)}]
+        set flags [pointerFlags %s]
         post click [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}] $flags
     }
     .paper.view bind link <Enter> {.paper.view configure -cursor hand2}
@@ -209,6 +205,7 @@ proc overScroll {x y} {
 # Complete a captured gesture at its last position without inventing a click.
 proc finishClientPress {} {
     cancelClientMotion
+    unset -nocomplain ::doublePress
 
     if {[info exists ::dialogPress]} {
         unset ::dialogPress
@@ -225,12 +222,29 @@ proc finishClientPress {} {
     armScroll 0
 }
 
+# Translate the Tk state mask into PM KC_SHIFT, KC_CTRL and KC_ALT.
+proc pointerFlags {state} {
+    set tkShift 1
+    set tkControl 4
+    # Windows Tk reports Alt as 0x20000 and X11 uses Mod1 (0x08).
+    set tkAlt 0x20008
+    set kcShift 8
+    set kcCtrl 16
+    set kcAlt 32
+    set flags 0
+
+    if {$state & $tkShift} {set flags [expr {$flags | $kcShift}]}
+    if {$state & $tkControl} {set flags [expr {$flags | $kcCtrl}]}
+    if {$state & $tkAlt} {set flags [expr {$flags | $kcAlt}]}
+    return $flags
+}
+
 # Coordinates relative to the client stay valid across child boundaries.
 proc browserPress {x y state} {
     finishClientPress
     set ::dragOrigin [list [expr {int(($x-[winfo rootx .paper.view])/$::scale)}] \
         [expr {int(($y-[winfo rooty .paper.view])/$::scale)}] \
-        [expr {($state & 1 ? 8 : 0) | ($state & 4 ? 16 : 0) | ($state & 0x20008 ? 32 : 0)}]]
+        [pointerFlags $state]]
     set ::dragging 0
     lassign $::dragOrigin sx sy
     set ::dragLast [list $sx $sy]
@@ -476,9 +490,20 @@ proc beginContext {handle} {
     if {[info exists ::contextHandle] && $::contextHandle == $handle} {return 0}
     set ::contextHandle $handle
     destroy .pmContext
+    array unset ::pmMenu::popupID
     array unset ::menuDefault .pmContext*
     array unset ::itemState
     menu .pmContext -tearoff 0
+    return 1
+}
+
+# A submenu can replace its placeholder during WM_INITMENU. Retain the
+# mapped panel and remeasure once after all rows have been installed.
+proc resetContextBranch {menu} {
+    if {![winfo exists $menu]} {return 0}
+    foreach child [winfo children $menu] {destroy $child}
+    $menu delete 0 end
+    pmMenu::updateRow $menu 0 1
     return 1
 }
 
@@ -570,6 +595,10 @@ proc closeChoices {{commit 0}} {
     if {![info exists ::choiceField]} {return}
     set field $::choiceField
     unset ::choiceField
+    if {[info exists ::choiceRepeat]} {
+        after cancel $::choiceRepeat
+        unset ::choiceRepeat
+    }
     set row [.pmChoices.rows curselection]
     destroy .pmChoices
     if {![winfo exists $field]} {return}
@@ -590,6 +619,10 @@ proc openChoices {field} {
     closeChoices
     set items [$field cget -values]
     if {![llength $items]} {return}
+    # Tk can return either an empty string or -1 for an unmatched draft.
+    # Keep the list unselected until the user actually chooses a row.
+    set index [$field current]
+    set selected [expr {[string is integer -strict $index] && $index >= 0 && $index < [llength $items]}]
     lassign [dict get $::fieldRects $field] left top width height
     set left [expr {$left+[winfo x .paper.view]+[winfo x .paper]}]
     set top [expr {$top+[winfo y .paper.view]+[winfo y .paper]}]
@@ -618,10 +651,14 @@ proc openChoices {field} {
     raise .pmChoices
     update idletasks
 
-    set index [expr {max(0,[$field current])}]
-    $list selection set $index
-    $list activate $index
-    $list see $index
+    if {![winfo exists $list] || ![info exists ::choiceField] || $::choiceField ne $field} {return}
+    if {$selected} {
+        $list selection set $index
+        $list activate $index
+        $list see $index
+    } else {
+        $list activate 0
+    }
     bind .pmChoices <ButtonPress> {if {"%W" eq ".pmChoices"} {closeChoices; break}}
     bind $list <Motion> {
         set row [%W nearest %y]
@@ -643,26 +680,65 @@ proc openChoices {field} {
     focus $list
 }
 
-# Use the platform-independent Tk elements to avoid overlay scrollbars.
+# The list keeps its keyboard and wheel behavior. The shared PM scrollbar
+# owns the pixels, hit tests and repeat intervals, including at fractional DPI.
 proc pmListScroll {bar list} {
-    # Scale the list arrow inside its bevel with the surrounding PM form.
-    set arrowSize [px 15]
-    if {"PM.trough" ni [ttk::style element names]} {
-        foreach part {trough uparrow downarrow thumb} {
-            ttk::style element create PM.$part from default $part
-        }
-        ttk::style layout PM.Vertical.TScrollbar {
-            PM.trough -sticky nswe -children {
-                PM.uparrow -side top -sticky we
-                PM.downarrow -side bottom -sticky we
-                PM.thumb -sticky nswe
-            }
+    incr ::choiceSerial
+    canvas $bar -width [px $::choiceBarWidth] -height 1 -highlightthickness 0 \
+        -borderwidth 0 -background $::face -takefocus 0
+    image create photo pmChoiceBar
+    $bar create image 0 0 -image pmChoiceBar -anchor nw
+    bind $bar <ButtonPress-1> {choiceInput press %x %y; break}
+    bind $bar <B1-Motion> {choiceInput drag %x %y; break}
+    bind $bar <ButtonRelease-1> {choiceInput release %x %y; break}
+    bind $bar <MouseWheel> {event generate .pmChoices.rows <MouseWheel> -delta %D; break}
+    if {[llength [info commands ::tk::PreciseScrollDeltas]]} {
+        bind $bar <TouchpadScroll> {event generate .pmChoices.rows <TouchpadScroll> -delta %D; break}
+    }
+    if {[tk windowingsystem] eq "x11"} {
+        foreach button {4 5} {
+            bind $bar <Button-$button> "event generate $list <Button-$button>; break"
         }
     }
-    ttk::style configure PM.Vertical.TScrollbar -background $::face -troughcolor #bbbbbb \
-        -arrowcolor black -arrowsize $arrowSize -borderwidth 1 -relief raised
-    ttk::scrollbar $bar -style PM.Vertical.TScrollbar -command [list $list yview]
-    $list configure -yscrollcommand [list $bar set]
+    $list configure -yscrollcommand choiceScrolled
+    choiceInput open
+}
+
+proc choiceScrolled {first last} {
+    choiceInput paint
+}
+
+# Read the live viewport when processing each event, so several queued
+# presses advance from the last applied row. Ignore dismissed lists.
+proc choiceInput {action {x 0} {y 0}} {
+    if {![winfo exists .pmChoices.bar]} {return}
+    post choiceBar $::choiceSerial $action [expr {int(floor($x/$::scale))}] \
+        [expr {int(floor($y/$::scale))}]
+}
+
+proc choiceViewport {serial} {
+    if {![winfo exists .pmChoices.bar] || $serial != $::choiceSerial} {return}
+    lassign [.pmChoices.rows yview] first last
+    set total [.pmChoices.rows size]
+    return [list [expr {round($first*$total)}] [expr {round(($last-$first)*$total)}] \
+        $total [expr {round([winfo height .pmChoices.bar]/$::scale)}]]
+}
+
+# A scrollbar gesture only changes the first visible row. It never accepts
+# a highlighted choice or takes the keyboard focus away from the list.
+proc paintChoiceBar {data first delay} {
+    pmChoiceBar configure -data $data -format png
+    if {[.pmChoices.rows nearest 0] != $first} {
+        .pmChoices.rows yview $first
+    }
+    if {$delay > 0} {
+        if {![info exists ::choiceRepeat]} {
+            set ::choiceRepeat [after $delay {unset ::choiceRepeat; choiceInput repeat}]
+        }
+    } elseif {[info exists ::choiceRepeat]} {
+        after cancel $::choiceRepeat
+        unset ::choiceRepeat
+    }
 }
 
 # Route Tab through the guest order even when the native editor has focus.
@@ -708,11 +784,12 @@ proc finishTab {id} {
 
 # Retain edit widgets and focus across guest paints. Only numeric handles
 # are put on the event queue. Go reads the text using literal Tcl arguments.
-proc browserField {id x y w h text selected combo listboxMode painted editable readOnly multiline args} {
+proc browserField {id x y w h text selected combo listboxMode painted editable readOnly multiline inPlace args} {
     set field .paper.view.f$id
+    set created [expr {![winfo exists $field]}]
     if {$combo && !$::native} {set painted 1}
     lappend ::formFields $field
-    if {![winfo exists $field]} {
+    if {$created} {
         if {$multiline} {
             # Logical PM insets keep glyphs clear of the entry bevel.
             set textInsetX [px 2]
@@ -741,6 +818,12 @@ proc browserField {id x y w h text selected combo listboxMode painted editable r
         } elseif {!$combo} {
             bind $field <FocusOut> [list post field $id -1]
             bind $field <Return> [list post field $id -1]
+        }
+
+        if {$inPlace} {
+            bind $field <Return> "post editDone $id 1; break"
+            bind $field <KP_Enter> "post editDone $id 1; break"
+            bind $field <Escape> "post editDone $id 0; break"
         }
     }
 
@@ -786,6 +869,15 @@ proc browserField {id x y w h text selected combo listboxMode painted editable r
 
     if {$painted && !$listboxMode} {
         dict set ::fieldRects $field [list [px $x] [px $y] [px $w] [px $h] $combo $editable $text]
+
+        if {$inPlace && $created} {
+            placeEditor $field
+            raise $field
+            $field mark set insert end-1c
+            update idletasks
+            focus $field
+            return
+        }
 
         # Keep one editing surface on the PM interior in both focus states.
         if {!$::native && !$combo} {
@@ -998,7 +1090,9 @@ proc chooseRow {field id} {
 }
 
 proc chooseField {field id} {
-    post field $id [$field current]
+    set index [$field current]
+    if {![string is integer -strict $index] || $index < 0} {return}
+    post field $id $index
 
     if {[dict exists $::fieldRects $field]} {
         place forget $field
@@ -1039,14 +1133,23 @@ proc browserText {canvas x baseline tag family size weight ink text advances} {
     set y [expr {[px $baseline] - $::pmAscent($font)}]
     set start [px $x]
     set tags [list guest $tag outline]
-    # PM supplies an origin for each status cell and dialog label. Let
-    # Core Text shape a complete caption when it fits the guest strip.
-    # Links, text grids and the toolbar retain exact PM character origins.
+    # The private vector faces already encode exact PM advances. Keep the
+    # entire run together for fractional scaling at Retina resolution.
+    if {$::warpOutlines && $family in {"PM WarpSans" "PM WarpSans Large"}} {
+        $canvas create text $start $y -anchor nw -font $font -fill $ink -text $text -tags $tags
+        return
+    }
+    # A file or tree link has a single PM origin. Snapping individual
+    # glyphs to the rounded WarpSans advances can put the next letter
+    # inside the preceding one on Retina. Shape each link in one run.
+    set link [expr {$canvas eq ".paper.view" && $tag eq "link" && $family eq "Workplace Sans"}]
+    set prose [expr {$canvas eq ".paper.view" && [info exists ::browserAddress] && $family eq "Go"}]
+    # Text grids and the toolbar retain exact PM character origins.
     set label [expr {$canvas eq ".paper.view" && $::fixed && $tag eq "text" && $family eq "Workplace Sans"}]
     if {$label} {
         set end [px [expr {$x + [tcl::mathop::+ {*}$advances]}]]
     }
-    if {$canvas eq ".fileStatus" || ($label && $start + [font measure $font $text] <= $end)} {
+    if {$link || $prose || $canvas eq ".fileStatus" || ($label && $start + [font measure $font $text] <= $end)} {
         $canvas create text $start $y -anchor nw -font $font -fill $ink -text $text -tags $tags
         return
     }

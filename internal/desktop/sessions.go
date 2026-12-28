@@ -8,6 +8,13 @@ import (
     pm "pmanywhere/runtime"
 )
 
+// noSession disables independent starts for this event. noSessionSlots
+// is the available capacity when the event cannot spawn another process.
+const (
+    noSession      = 0
+    noSessionSlots = 0
+)
+
 // nativeSession keeps one guest process and its open document windows together.
 // Only the active document receives guest events, including modal dialog input.
 type nativeSession struct {
@@ -37,13 +44,14 @@ func showApplication() {
 }
 
 // open displays the first frame in the current Tcl interpreter. An owned
-// session also transfers responsibility for its machine and interpreter.
-func (g *sessionGroup) open(m *pm.Machine, opts Options, owned bool) {
+// session also transfers responsibility for its machine and interpreter,
+// even when preparing the initial image returns an error.
+func (g *sessionGroup) open(m *pm.Machine, opts Options, owned bool) error {
     s := &nativeSession{owned: owned}
 
     g.sessions = append(g.sessions, s)
 
-    s.openDocument(m, opts, owned, "")
+    return s.openDocument(m, opts, owned, "")
 }
 
 // remember tracks interpreter changes made by modal dialog transitions.
@@ -106,7 +114,9 @@ func (g *sessionGroup) next() (int, []string) {
 
 // step dispatches one event to its own process. Host preferences apply to
 // all documents. A close request may leave another document running.
-func (s *nativeSession) step(event []string, id int) (*pm.SessionStart, bool, error) {
+// It reserves up to slots independent starts from id and returns the requests,
+// whether the session closed and any guest or window error.
+func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart, bool, error) {
     defer s.remember()
 
     w := s.window
@@ -129,11 +139,17 @@ func (s *nativeSession) step(event []string, id int) (*pm.SessionStart, bool, er
             w.pendingSize = true
         }
 
-        if event[0] == "drag" && number(event[3]) != 0 {
+        //the runtime retains only the release of an accepted gesture
+        if event[0] == "click" || event[0] == "doubleClick" ||
+            event[0] == "drag" && number(event[3]) != 0 {
             return nil, false, w.dispatch(event)
         }
 
         return nil, event[0] == "close", nil
+    }
+
+    if event[0] == "choiceBar" {
+        return nil, false, w.dispatch(event)
     }
 
     if event[0] == "move" {
@@ -162,11 +178,11 @@ func (s *nativeSession) step(event []string, id int) (*pm.SessionStart, bool, er
         return nil, false, nil
     }
 
-    var request *pm.SessionStart
+    var requests []*pm.SessionStart
     var err error
 
     if event[0] == "command" {
-        request, err = m.SessionCommand(number(event[1]), id)
+        requests, err = m.SessionStarts(number(event[1]), id, slots)
     } else {
         err = w.dispatch(event)
     }
@@ -202,7 +218,7 @@ func (s *nativeSession) step(event []string, id int) (*pm.SessionStart, bool, er
         }
     }
 
-    return request, m.ExitCode >= 0, nil
+    return requests, m.ExitCode >= 0, nil
 }
 
 // start opens an independently authorized guest without spawning a host
@@ -233,19 +249,20 @@ func (g *sessionGroup) start(request *pm.SessionStart, opts Options) error {
     }
 
     selectInterpreter(interp)
-    g.open(m, opts, true)
 
-    return nil
+    return g.open(m, opts, true)
 }
 
 // dispatch shares a theme choice across windows opened by the same guest
 // program. Each Run owns its own group, including any DosStartSession
 // children. Resolve a keyboard cycle once in the requesting window.
-func (g *sessionGroup) dispatch(index int, event []string, id int) (*pm.SessionStart, bool, error) {
+// It returns any starts reserved from id within the group's remaining capacity,
+// whether the source closed and any input or preference error.
+func (g *sessionGroup) dispatch(index int, event []string, id int) ([]*pm.SessionStart, bool, error) {
     source := g.sessions[index]
 
     if event[0] != "theme" {
-        return source.step(event, id)
+        return source.step(event, id, pm.MaxSessions - len(g.sessions))
     }
 
     theme, err := source.window.requestedTheme(event)
@@ -262,7 +279,7 @@ func (g *sessionGroup) dispatch(index int, event []string, id int) (*pm.SessionS
 
         selectInterpreter(other.interp)
 
-        _, _, err := other.step(change, 0)
+        _, _, err := other.step(change, noSession, noSessionSlots)
 
         selectInterpreter(source.interp)
 
@@ -271,7 +288,7 @@ func (g *sessionGroup) dispatch(index int, event []string, id int) (*pm.SessionS
         }
     }
 
-    return source.step(change, id)
+    return source.step(change, id, noSessionSlots)
 }
 
 // run delivers events until the last session closes. The eight-session
@@ -280,13 +297,8 @@ func (g *sessionGroup) run() error {
     for len(g.sessions) > 0 {
         index, event := g.next()
         s := g.sessions[index]
-        id := g.nextID
 
-        if len(g.sessions) >= 8 {
-            id = 0
-        }
-
-        request, closing, err := g.dispatch(index, event, id)
+        requests, closing, err := g.dispatch(index, event, g.nextID)
         if err != nil {
             if !s.owned && len(g.sessions) == 1 {
                 return err
@@ -297,7 +309,7 @@ func (g *sessionGroup) run() error {
             closing = true
         }
 
-        if request != nil {
+        for _, request := range requests {
             g.nextID++
 
             if err := g.start(request, s.window.Options); err != nil {

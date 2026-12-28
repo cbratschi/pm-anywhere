@@ -60,6 +60,7 @@ type window struct {
     guest        *pm.Machine
     painter      pmfont.Painter
     vectorText   bool     // Aqua renders outlines at the display's backing scale.
+    warpOutlines bool     // Both private WarpSans display families are registered.
     caption      stripKey // Repaint the Warp 4 title only after text or DPI changes.
     strips       []stripKey
     popups       []popupImage // Retained guest pixels at each visible menu depth.
@@ -69,6 +70,7 @@ type window struct {
     menuIDs      []int
     menuLabels   map[int]string // Installed captions, separate from the menu's check and enable bits.
     menuRevision uint64         // Last guest caption revision installed in the native menu.
+    menuHandle   int            // FID_MENU installed for the current document mode.
     fixed        bool           // The current client uses the dimensions of a dialog template.
     dialogSize   image.Point    // Last requested fixed client size in logical PM pixels.
     pendingSize  bool           // Remeasure the live client when the guest finishes a busy slice.
@@ -76,6 +78,7 @@ type window struct {
     frameID      int            // Guest frame currently represented by the native window.
     iconID       int            // Active PM icon resource, including changes on an existing frame.
     buttons      []pm.Button    // Guest controls installed in the current toolbar.
+    toolMarks    []pm.Mark      // Last painted background of the guest toolbar.
     dpi          int            // Device pixels per logical inch on the current monitor.
 }
 
@@ -158,7 +161,9 @@ func Run(m *pm.Machine, opts Options) (err error) {
     //the initial frame is ready and the native event loop can now schedule worker wakes
     m.AsyncWorkers = true
 
-    group.open(m, opts, false)
+    if err := group.open(m, opts, false); err != nil {
+        return err
+    }
 
     return group.run()
 }
@@ -168,10 +173,25 @@ func Run(m *pm.Machine, opts Options) (err error) {
 // requests the guest's current command state before a cascade is used.
 func (w *window) dispatch(event []string) error {
     switch event[0] {
+        case "choiceBar":
+            w.scrollChoices(event)
+
         case "submenu":
             _, err := w.guest.TrackSubmenu(number(event[1]), event[2] == "1")
 
             return err
+
+        case "popupSubmenu":
+            if c := w.guest.Context; c != nil && c.Handle == number(event[1]) {
+                items, err := w.guest.TrackSubmenu(number(event[2]), event[3] == "1")
+                if err != nil {
+                    return err
+                }
+
+                if items != nil && call("resetContextBranch", event[4]) == "1" {
+                    w.fillContext(event[4], items)
+                }
+            }
 
         case "activateFrame":
             w.guest.ActivateFrame(number(event[1]))
@@ -240,7 +260,7 @@ func (w *window) dispatch(event []string) error {
 
             return nil
 
-        case "field":
+        case "field", "editDone":
             h := number(event[1])
             path := ".paper.view.f" + event[1]
 
@@ -249,6 +269,10 @@ func (w *window) dispatch(event []string) error {
             }
 
             index := number(event[2])
+
+            if event[0] == "editDone" {
+                return w.guest.FinishEdit(h, call("takeFieldText", path), index != 0)
+            }
 
             if index >= 0 {
                 return w.guest.SetField(h, "", index)
@@ -308,22 +332,31 @@ func (w *window) dispatch(event []string) error {
         case "key":
             return w.guest.Key(rune(number(event[1])), number(event[2]), number(event[3]))
 
-        case "press":
-            w.guest.PressButton(number(event[1]), number(event[2]))
-
         case "trackButton":
             _, err := w.guest.TrackControl(number(event[1]), number(event[2]))
 
             return err
 
-        case "click":
+        case "press", "click", "doubleClick":
             var flags int
 
             if len(event) > 3 {
                 flags = number(event[3])
             }
 
-            return w.guest.ClickWithModifiers(number(event[1]), number(event[2]), flags)
+            x, y := number(event[1]), number(event[2])
+
+            switch event[0] {
+                case "press":
+                    _, err := w.guest.PressControl(x, y, flags)
+
+                    return err
+
+                case "doubleClick":
+                    return w.guest.DoubleClick(x, y, flags)
+            }
+
+            return w.guest.ClickWithModifiers(x, y, flags)
 
         case "address":
             return w.enterAddress(call(".tools.address", "get"))
@@ -335,7 +368,9 @@ func (w *window) dispatch(event []string) error {
             return w.importDocument()
 
         case "toolPress":
-            w.guest.PressTool(number(event[1]), number(event[2]), number(event[3]))
+            _, err := w.guest.PressToolControl(number(event[1]), number(event[2]), number(event[3]))
+
+            return err
 
         case "toolClick":
             return w.guest.ClickTool(number(event[1]), number(event[2]), number(event[3]))
@@ -427,11 +462,14 @@ func (w *window) controls() {
     w.frameID = w.guest.FrameHandle()
     w.dialogID = w.guest.DialogHandle()
     w.menuRevision = w.guest.MenuRevision
+    w.menuHandle = w.guest.MenuHandle()
     w.menuIDs = w.menuIDs[:0]
     w.menuLabels = make(map[int]string)
     w.popups = nil
     w.vectorText = call("set", "::pmOutlines") == "1"
+    w.warpOutlines = call("set", "::warpOutlines") == "1"
     w.buttons = slices.Clone(w.guest.Buttons)
+    w.toolMarks = nil
 
     w.bindGuest()
 
@@ -440,6 +478,7 @@ func (w *window) controls() {
     w.screen = w.guest.FullScreen()
 
     call("frameMode", strconv.FormatBool(w.fixed), strconv.FormatBool(w.screen), num(w.dialogID))
+    call("set", "::choiceBarWidth", num(pm.ChoiceBarWidth))
     w.updateIcon()
 
     if w.Theme != "native" {
@@ -476,6 +515,7 @@ func (w *window) controls() {
     }
 
     w.toolbar()
+    w.paintToolbarBackground()
 
     if w.guest.StandardDialogs && !w.guest.InBrowser() {
         call("hostImport", w.label("Import…"))
@@ -504,6 +544,28 @@ func (w *window) controls() {
     //changing the frame style can replace the outer Tk window
     if w.dialogHost() == nil {
         prepareTaskbar()
+    }
+}
+
+// paintToolbarBackground uses the guest's own nested toolbar borders when
+// available. A resize can change the strip without recreating any buttons.
+func (w *window) paintToolbarBackground() {
+    if w.Theme == "native" {
+        return
+    }
+
+    marks := w.guest.ToolbarMarks()
+
+    if slices.Equal(marks, w.toolMarks) {
+        return
+    }
+
+    w.toolMarks = marks
+
+    call("toolbarBackground", strconv.FormatBool(len(marks) != 0))
+
+    if len(marks) != 0 {
+        paintMarks(".tools.background", marks)
     }
 }
 
@@ -537,7 +599,8 @@ func (w *window) toolbar() {
         }
 
         if button.Label != "" && button.OwnerDraw {
-            if w.vectorText && w.Theme != "native" && pmfont.Default.Metrics().Source == "Workplace Sans" {
+            if w.vectorText && w.Theme != "native" &&
+                (w.warpOutlines || pmfont.Default.Metrics().Source == "Workplace Sans") {
                 art = ""
             } else {
                 art = photo(w.painter.Draw(pmfont.Default, button.Label, labelRGB, w.dpi, button.W))
@@ -866,6 +929,7 @@ func (w *window) paintFrame() {
     m := w.guest
 
     if w.frameID != m.FrameHandle() ||
+        w.menuHandle != m.MenuHandle() ||
         w.dialogID != m.DialogHandle() ||
         w.fixed != m.FixedDialog() ||
         w.screen != m.FullScreen() {
@@ -894,6 +958,8 @@ func (w *window) paintFrame() {
             w.controls()
         }
     }
+
+    w.paintToolbarBackground()
 
     title := m.Title()
 
@@ -947,7 +1013,7 @@ func (w *window) updateClientPointer() {
     call(
         "clientPointer",
         strconv.FormatBool(m.PointerHidden()),
-        strconv.FormatBool(m.TracksImagePointer()),
+        strconv.FormatBool(m.TracksClientPointer()),
         m.ResizeCursor(),
     )
 }
@@ -977,9 +1043,17 @@ func (w *window) prepareContext(c *pm.ContextMenu) bool {
         return false
     }
 
+    w.fillContext(".pmContext", c.Items)
+
+    return true
+}
+
+// fillContext installs one guest popup branch and its current check marks
+// without registering the temporary commands in the main window's menu.
+func (w *window) fillContext(parent string, items []pm.Menu) {
     old := len(w.menuIDs)
 
-    w.fillMenu(".pmContext", c.Items, guestCaption)
+    w.fillMenu(parent, items, guestCaption)
 
     for _, id := range w.menuIDs[old:] {
         enabled, checked := w.guest.MenuState(id)
@@ -988,8 +1062,6 @@ func (w *window) prepareContext(c *pm.ContextMenu) bool {
     }
 
     w.menuIDs = w.menuIDs[:old]
-
-    return true
 }
 
 // choose presents virtual names first. Only an explicit host import copies

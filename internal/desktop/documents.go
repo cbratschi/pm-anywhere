@@ -20,8 +20,9 @@ type documentWindow struct {
 }
 
 // openDocument builds the active frame in the selected interpreter. A sibling
-// inherits the calling window's scale and opens next to its caption.
-func (s *nativeSession) openDocument(m *pm.Machine, opts Options, temporary bool, bounds string) {
+// inherits the calling window's scale and opens next to its caption. Guest
+// layout errors are returned before the first visible paint.
+func (s *nativeSession) openDocument(m *pm.Machine, opts Options, temporary bool, bounds string) error {
     w := &window{Options: opts, guest: m}
     s.documentWindow = documentWindow{
         window:    w,
@@ -35,6 +36,11 @@ func (s *nativeSession) openDocument(m *pm.Machine, opts Options, temporary bool
     w.updateScale()
     call("buildWindow")
     w.controls()
+
+    if err := w.fitInitialPicture(); err != nil {
+        return err
+    }
+
     w.refresh()
 
     if w.dialogHost() == nil {
@@ -48,6 +54,36 @@ func (s *nativeSession) openDocument(m *pm.Machine, opts Options, temporary bool
     if m.InBrowser() {
         s.disconnect = installMouseNavigation()
     }
+
+    return nil
+}
+
+// fitInitialPicture gives an image client its requested drawing area before
+// the first visible frame. A guest may have subtracted its toolbar and status
+// bar from the initial size even though Tk packs both outside the canvas.
+// Return any guest layout error without mapping an incomplete window.
+func (w *window) fitInitialPicture() error {
+    m := w.guest
+
+    if w.fixed || w.screen || m.Busy() || m.Drawing == nil || !m.TracksImagePointer() {
+        return nil
+    }
+
+    width := (number(call("winfo", "reqwidth", ".paper.view")) * logicalDPI + w.dpi / 2) / w.dpi
+    height := (number(call("winfo", "reqheight", ".paper.view")) * logicalDPI + w.dpi / 2) / w.dpi
+    client := m.Canvas()
+
+    if client == nil || width == client.Width && height == client.Height {
+        return nil
+    }
+
+    if err := m.Resize(width, height); err != nil {
+        return err
+    }
+
+    call("set", "::currentSize", num(width) + " " + num(height))
+
+    return nil
 }
 
 // closeDocument releases the native resources of one frame. Its siblings
@@ -294,7 +330,6 @@ func (s *nativeSession) refreshDocument() error {
 
     selectInterpreter(interp)
     call("set", "::pmPercent", scale)
-    s.openDocument(m, w.Options, true, bounds)
 
-    return nil
+    return s.openDocument(m, w.Options, true, bounds)
 }

@@ -13,12 +13,14 @@ set workerTimer ""
 set currentSize {640 420}
 set scale 1.0
 set densityTimer ""
-set pmOutlines [expr {[tk windowingsystem] eq "aqua" && "Workplace Sans" in [font families]}]
+set warpOutlines [expr {[tk windowingsystem] eq "aqua" && "PM WarpSans" in [font families] && "PM WarpSans Large" in [font families]}]
+set pmOutlines [expr {$warpOutlines || ([tk windowingsystem] eq "aqua" && "Workplace Sans" in [font families])}]
 # Mac windows start at 150% in logical points. Retina then scales to pixels.
 set pmPercent 150
 # The default 9-point PM face has a 12-pel em on a 96 dpi display.
 set pmFontEm 12
 set pmFamily [expr {$pmOutlines ? "Workplace Sans" : "Arial"}]
+if {$warpOutlines} {set pmFamily "PM WarpSans"}
 set outlineTitle 0
 
 proc px {value} {return [expr {round($value*$::scale)}]}
@@ -214,7 +216,6 @@ proc buildWindow {} {
     # when the pointer lands inside the newly restored window.
     bind . <ButtonRelease-1> {unset -nocomplain ::drag}
     bind .caption.title <Double-Button-1> {toggleZoom; break}
-    bind .caption.title <Button-3> {pmMenu::systemAt %X %Y}
 
     canvas .bar -width 1 -height 1 -highlightthickness 0 -borderwidth 0 -background $face
     bind .bar <Configure> {pmMenu::layoutBar %w}
@@ -279,7 +280,11 @@ proc buildWindow {} {
         paintTitle
     }
     bindClientWheel .paper.view
-    bind . <Button-3> {if {"%W" eq ".paper.view"} {pmMenu::systemAt %X %Y}}
+    # The client supplies its own context menus, including in a modal frame.
+    bind .paper.view <Button-3> {
+        post context [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
+        break
+    }
     makeEdges
 }
 
@@ -741,7 +746,6 @@ proc showTool {handle title data} {
         image create photo toolClient
         label .pmTool.view -image toolClient -borderwidth 0 -highlightthickness 0
         pack .pmTool.view
-        bind .pmTool.bar.name <Button-3> {pmMenu::systemAt %X %Y .pmTool.bar.icon .toolSystem}
         bind .pmTool.bar.name <ButtonPress-1> {toolOffset %X %Y}
         bind .pmTool.bar.name <B1-Motion> {moveTool %X %Y}
         bind .pmTool.view <ButtonPress-1> {
@@ -834,7 +838,14 @@ proc menuItem {m id label submenu} {
         set sub $m.sub$id
         menu $sub -tearoff 0
 
-        if {![string match ".pmContext*" $m]} {
+        if {[string match ".pmContext*" $m]} {
+            set ::pmMenu::popupID($sub) $id
+
+            if {$::native} {
+                $sub configure -postcommand [list pmMenu::notify $sub 1]
+                bind $sub <Unmap> [list pmMenu::notify $sub 0]
+            }
+        } else {
             set ::pmMenu::cascade($sub) $id
 
             if {$::native} {
@@ -925,6 +936,22 @@ proc setItemLabel {id label} {
 proc toolbarSize {height extent browser} {
     if {$height > 0} {.tools configure -height [px $height]}
     if {!$::fixed && !$::screen} {documentMinimum $extent $browser}
+}
+
+# A guest-painted strip already includes the bevels around its button groups.
+proc toolbarBackground {painted} {
+    if {!$painted} {
+        destroy .tools.background
+        .tools configure -borderwidth 1
+        return
+    }
+    .tools configure -borderwidth 0
+    if {![winfo exists .tools.background]} {
+        canvas .tools.background -highlightthickness 0 -borderwidth 0 -background $::face
+        place .tools.background -x 0 -y 0 -relwidth 1 -relheight 1
+        lower .tools.background
+    }
+    .tools.background delete all
 }
 
 # Aqua draws a white bezel even on a flat classic button. Use Tk's generic
@@ -1080,9 +1107,10 @@ proc clientTools {dialog width height status scrollWidth} {
                 browserPress %X %Y %s
                 break
             }
-            set ::dialogPress 1
-            post press [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
+            set ::dialogPress click
+            post press [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}] [pointerFlags %s]
         }
+        bind .paper.view <Double-Button-1> "[bind .paper.view <ButtonPress-1>]\nset ::dialogPress doubleClick"
         bind .paper.view <B1-Motion> {
             if {[info exists ::dragOrigin]} {
                 browserDrag %X %Y 0
@@ -1092,19 +1120,26 @@ proc clientTools {dialog width height status scrollWidth} {
         }
     } else {
         bind .paper.view <ButtonPress-1> {browserPress %X %Y %s}
+        bind .paper.view <Double-Button-1> {browserPress %X %Y %s; set ::doublePress 1}
         bind .paper.view <B1-Motion> {browserDrag %X %Y 0}
     }
     bind .paper.view <ButtonRelease-1> {
+        set action click
         if {[info exists ::dialogPress]} {
+            set action $::dialogPress
             unset ::dialogPress
-        } elseif {[browserDrag %X %Y 1]} {
-            break
+        } else {
+            if {[info exists ::doublePress]} {
+                unset ::doublePress
+                set action doubleClick
+            }
+            if {[browserDrag %X %Y 1]} {break}
         }
 
         if {[activateEditor %x %y]} {break}
 
         focus .
-        post click [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
+        post $action [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}] [pointerFlags %s]
     }
 }
 
@@ -1244,7 +1279,7 @@ proc clientKey {key text state} {
     set ch 0
     if {$text ne "" && ($vk == 0 || $key eq "space")} {scan $text %c ch}
     if {$vk || $ch} {
-        set flags [expr {($state & 1 ? 8 : 0) | ($state & 4 ? 16 : 0) | ($state & 0x20008 ? 32 : 0)}]
+        set flags [pointerFlags $state]
         post key $ch $vk $flags
     }
 }

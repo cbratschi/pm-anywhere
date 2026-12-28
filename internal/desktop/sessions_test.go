@@ -85,13 +85,13 @@ func (w *window) checkIndependentSession() error {
         return err
     }
 
-    request, closing, err := first.step(command, group.nextID)
+    requests, closing, err := group.dispatch(0, command, group.nextID)
 
-    if err != nil || closing || request == nil {
+    if err != nil || closing || len(requests) != 1 {
         return fmt.Errorf("New PMView Window did not request another session (%v)", err)
     }
 
-    if err := group.start(request, w.Options); err != nil {
+    if err := group.start(requests[0], w.Options); err != nil {
         return err
     }
 
@@ -163,7 +163,7 @@ func (w *window) checkIndependentSession() error {
         }
     }
 
-    if _, _, err := second.step([]string{"command", "1003"}, 0); err != nil {
+    if _, _, err := second.step([]string{"command", "1003"}, noSession, noSessionSlots); err != nil {
         return err
     }
 
@@ -200,7 +200,7 @@ func (w *window) checkIndependentSession() error {
             return fmt.Errorf("close event reached the other process")
         }
 
-        _, closed, err := second.step(event, 0)
+        _, closed, err := second.step(event, noSession, noSessionSlots)
 
         if err != nil || !closed {
             return fmt.Errorf("independent session did not close (%v)", err)
@@ -239,7 +239,7 @@ func (s *nativeSession) checkSessionResize(bounds string) error {
         }
 
         if event[0] == "size" {
-            if _, _, err := s.step(event, 0); err != nil {
+            if _, _, err := s.step(event, noSession, noSessionSlots); err != nil {
                 return err
             }
 

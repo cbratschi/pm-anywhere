@@ -19,7 +19,7 @@ type stripKey struct {
     ink, dpi, width int
 }
 
-// outlineFamily keeps clipping, transformed glyphs and private fonts on the
+// outlineFamily keeps clipping, transformed glyphs and custom fonts on the
 // portable painter. On Aqua an ordinary photo has just one pixel per point.
 func (w *window) outlineFamily(key stripKey) string {
     f := key.font
@@ -32,6 +32,10 @@ func (w *window) outlineFamily(key stripKey) string {
 
     if metrics.Width(key.text) > key.width || strings.ContainsAny(key.text, "\r\n\t\x00") {
         return ""
+    }
+
+    if family, _ := metrics.WarpVector(); family != "" && w.warpOutlines {
+        return family
     }
 
     switch metrics.Source {
@@ -110,6 +114,28 @@ func paintOutline(view *pm.BrowserView) {
         }
 
         paintMarks(".paper.view", parts)
+    }
+}
+
+// scrollChoices updates the live drop-down without refreshing the guest
+// or committing a selection. A queued event can outlive its list.
+func (w *window) scrollChoices(event []string) {
+    values := strings.Fields(call("choiceViewport", event[1]))
+
+    if len(values) == 0 {
+        return
+    }
+
+    view := pm.ChoiceViewport{
+        First:   number(values[0]),
+        Visible: number(values[1]),
+        Total:   number(values[2]),
+        Height:  number(values[3]),
+    }
+    layer, first, delay := w.guest.ChoiceBar(view, w.dpi, event[2], number(event[3]), number(event[4]))
+
+    if layer != nil {
+        call("paintChoiceBar", photo(layer), num(first), num(delay))
     }
 }
 
@@ -278,6 +304,15 @@ func (w *window) renderClient() {
 
         stringsAt(".paper.view", content.Runs)
 
+        for i, edge := range content.Outline {
+            if strip := content.TrackingStrip(edge, w.dpi); strip != nil {
+                name := "trackingStrip" + num(i)
+
+                call("image", "create", "photo", name, "-data", photo(strip), "-format", "png")
+                call("browserIcon", ".paper.view", num(edge.X), num(edge.Y), name, "tracking")
+            }
+        }
+
         if c := content.Caret; c != nil {
             call("paintCaret", num(c.X), num(c.Y), num(c.W), num(c.H), num(content.CaretStyle))
         }
@@ -381,6 +416,7 @@ func (w *window) renderClient() {
             strconv.FormatBool(f.Editable),
             strconv.FormatBool(f.ReadOnly),
             strconv.FormatBool(f.Multiline),
+            strconv.FormatBool(f.InPlace),
         }
 
         call(append(args, f.Choices...)...)
