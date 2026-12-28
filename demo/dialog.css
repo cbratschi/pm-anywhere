@@ -262,6 +262,9 @@ body:is(.warp3, :has(#frame.warp3)) .pmCaption button {
     width: 100%;
     margin-bottom: 12px;
 }
+#exportHint {
+    margin-bottom: 6px;
+}
 .pmBody select[size] option:checked {
     color: white;
     -webkit-text-fill-color: white;

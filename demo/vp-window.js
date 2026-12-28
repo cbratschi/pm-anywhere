@@ -243,13 +243,7 @@ class VPWindow {
      * Saves a copy of the current Pascal source.
      */
     exportSource(text) {
-        const link = document.createElement('a');
-
-        link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
-        link.download = 'MAIN.PAS';
-
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        downloadDocument('MAIN.PAS', text, 'text/plain;charset=utf-8');
     }
 
     /**
