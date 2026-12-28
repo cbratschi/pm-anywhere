@@ -79,7 +79,9 @@ Pascal playground accept touch input without a mouse or hardware keyboard.
 Use **Top** or **Bottom** to move the keyboard if it covers the line you
 are editing. Choose **Hide** to dismiss it. Reopen it from the window's
 system menu or with **Keyboard** in the playground IDE. Selecting Deutsch
-changes the letter layout to QWERTZ with umlauts and ß.
+switches to QWERTZ with umlauts. For a Swiss browser locale, the keyboard
+shows **Ctrl** and a hyphen on the bottom letter row. In other regions
+the German layout shows **Strg** and the German sharp S.
 
 The layout still follows the original program. A larger screen helps
 with small PM controls. Browser touch emulation has covered the operations

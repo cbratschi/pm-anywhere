@@ -23,6 +23,9 @@ const touch = process.argv.includes('--touch');
 const resultPath = process.env.PMANYWHERE_SYSBENCH_RESULT;
 const trialURL = 'https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe';
 
+// Report a failed scenario or runner error to the caller after closing the browser.
+const testFailureExitCode = 1;
+
 /**
  * Returns the rendered client text without copying the guest framebuffer.
  */
@@ -3430,9 +3433,13 @@ async function checkFirstPaint(page) {
 /**
  * Opens the specified example in a fresh context on disk or at the review site.
  * Unexpected network requests, uncaught exceptions and browser errors fail the check.
+ * @param {import('playwright').Browser} browser Browser running the scenario.
+ * @param {Function} check Application scenario to exercise.
+ * @param {string} [locale] Browser locale for a regional keyboard test.
  */
-async function exercise(browser, check) {
+async function exercise(browser, check, locale) {
     const page = await browser.newPage({
+        locale,
         offline: !online && channel !== 'webkit',
         hasTouch: touch,
         isMobile: touch && channel !== 'firefox',
@@ -3600,7 +3607,7 @@ async function exercise(browser, check) {
         console.log('Ready', check.name, Date.now() - started, 'ms');
 
         const result = touch
-            ? await require('./test-touch.cjs').checkTouch(page, frame, check.name)
+            ? await require('./test-touch.cjs').checkTouch(page, frame, check.name, locale)
             : await check(page, frame);
 
         if (online && !touch && !fullSuite && [sysbench, pmview].includes(check)) {
@@ -3614,7 +3621,7 @@ async function exercise(browser, check) {
             console.log('Saved 105 measurements and 10 totals in', resultPath);
         }
 
-        console.log('Passed', check.name);
+        console.log('Passed', locale ? check.name + ' ' + locale : check.name);
     } catch (error) {
         const notice = await page
             .locator('#notice:visible')
@@ -3693,12 +3700,17 @@ async function main() {
                 continue;
             }
 
-            try {
-                await exercise(browser, check);
-            } catch (error) {
-                console.error(check.name, error);
+            //test both German layouts regardless of the host's region
+            const locales = touch && check === editor ? ['de-CH', 'de-DE'] : [undefined];
 
-                process.exitCode = 1;
+            for (const locale of locales) {
+                try {
+                    await exercise(browser, check, locale);
+                } catch (error) {
+                    console.error(locale ? check.name + ' ' + locale : check.name, error);
+
+                    process.exitCode = testFailureExitCode;
+                }
             }
         }
     } finally {
@@ -3709,5 +3721,5 @@ async function main() {
 main().catch((error) => {
     console.error(error);
 
-    process.exitCode = 1;
+    process.exitCode = testFailureExitCode;
 });

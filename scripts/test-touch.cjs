@@ -74,8 +74,9 @@ async function keys(scope, names) {
 /**
  * Opens Editor+ input, switches layouts and types into the actual PM caret.
  * @param {import('playwright').Frame} frame Editor+ client.
+ * @param {string} locale Browser region selected independently of the PM language.
  */
-async function edit(frame) {
+async function edit(frame, locale) {
     await frame.locator('#filePane').tap({ position: { x: 12, y: 6 } });
     await keys(frame, ['Shift', 'A', 'b', 'c', ' ', 'numbers', '4', '2', 'move']);
     await frame.waitForFunction(() => guest.canvas.runs.some((row) => row[3].startsWith('Abc 42')));
@@ -92,12 +93,22 @@ async function edit(frame) {
         .tap();
 
     const backspace = frame.getByRole('button', { name: 'Rücktaste' });
+    const control = frame.getByRole('button', { name: 'Steuerung' });
+    const swiss = locale === 'de-CH';
+    const absentKey = swiss ? 'ß' : '-';
+
+    assert.equal(await frame.evaluate(() => navigator.language), locale);
+    assert.equal(await control.textContent(), swiss ? 'Ctrl' : 'Strg');
+    assert.equal(await frame.locator('[data-pm-key="' + absentKey + '"]').isVisible(), false);
 
     //Editor+ opens NOTES.TXT in overwrite mode and preserves the rest of the line
     await backspace.tap();
     await frame.waitForFunction(() => guest.canvas.runs.some((row) => row[3] === 'Abc 4 where'));
-    await keys(frame, ['ä', 'Shift', 'Ö', 'ß']);
-    await frame.waitForFunction(() => guest.canvas.runs.some((row) => row[3] === 'Abc 4äÖßere'));
+    await keys(frame, ['ä', 'Shift', 'Ö', swiss ? '-' : 'ß']);
+    await frame.waitForFunction(
+        (expected) => guest.canvas.runs.some((row) => row[3] === expected),
+        swiss ? 'Abc 4äÖ-ere' : 'Abc 4äÖßere',
+    );
     await keys(frame, ['close']);
 }
 
@@ -251,8 +262,9 @@ async function files(frame) {
  * @param {import('playwright').Page} page Standalone desktop or playground.
  * @param {import('playwright').Frame} frame Active program.
  * @param {string} name Name of the corresponding desktop scenario.
+ * @param {string} [locale] Browser locale for the Editor+ keyboard check.
  */
-async function checkTouch(page, frame, name) {
+async function checkTouch(page, frame, name, locale) {
     const gestures = page.context().browser().browserType().name() === 'chromium';
     //some desktop engines report zero physical devices even for a trusted tap
     const target = name === 'playground' ? page : frame;
@@ -271,7 +283,7 @@ async function checkTouch(page, frame, name) {
 
     switch (name) {
         case 'editor':
-            await edit(frame);
+            await edit(frame, locale);
 
             break;
 

@@ -546,10 +546,12 @@ Windows does not establish compatibility with Safari on a Mac.
 The [touch checks](../scripts/test-touch.cjs) use browser-generated touch
 input. All three engines exercise taps, the SysBench arrows, Editor+
 typing, the German keyboard, and VP2 navigation in a desktop window and
-in the playground. The Chromium test also sends a continuous finger
-sequence for swiping, dragging the results thumb, File Browser selection
-and long press, and moving the sun before release. These checks do not
-cover a physical touchscreen or the device's own soft keyboard.
+in the playground. Editor+ runs in separate `de-CH` and `de-DE` contexts.
+The checks compare the Control key labels, the regional keys on the letter
+layout and the text written by the guest. The Chromium test also sends a
+continuous finger sequence for swiping, dragging the results thumb, File
+Browser selection and long press, and moving the sun before release. These
+checks do not cover a physical touchscreen or the device's own soft keyboard.
 
 At 125% scale a browser may round a one-pixel border to 0.8 CSS pixels.
 The [frame](../web/style.css) reserves space independently of the painted
