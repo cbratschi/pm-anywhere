@@ -84,6 +84,7 @@ nav button[aria-expanded=true] {border-color:#777 white white #777}
 /* OS/2 menu mnemonics leave two clear rows under the baseline. */
 nav u,.popup u {text-underline-offset:2px;text-decoration-thickness:1px}
 #toolbar {position:relative;flex:none;box-shadow:inset 1px 1px white,inset -1px -1px #777}
+#toolbar.paintedTools {box-shadow:none;overflow:hidden}
 #toolbar:empty,nav:empty {display:none}
 #toolbar button {position:absolute;display:grid;place-items:center;background:#ccc;padding:0;border:0;box-shadow:inset 1px 1px #fff,inset -1px -1px #444,inset 2px 2px #eee,inset -2px -2px #888}
 #toolbar button canvas {pointer-events:none;image-rendering:pixelated}
@@ -162,7 +163,10 @@ dialog pre {font:14px/1.4 Arial;white-space:pre-wrap;max-height:60vh;overflow:au
 #filePane select.pmField.pmChoices {z-index:5;padding:0;border:1px solid #000;box-shadow:none}
 #filePane select.pmChoices option {line-height:16px;height:16px;padding:0 3px}
 #filePane select.pmChoices option:checked {background:linear-gradient(var(--pm-accent),var(--pm-accent));color:white}
-#filePane select.pmField[size] {opacity:1;cursor:default;overflow-y:auto;appearance:none;scrollbar-color:#888 #ccc;scrollbar-width:thin}
+#filePane select.pmField[size] {opacity:1;cursor:default;overflow-y:auto;appearance:none}
+#filePane select.pmChoices[size] {scrollbar-width:none}
+#filePane select.pmChoices::-webkit-scrollbar {display:none}
+#filePane .pmChoiceBar {position:absolute;z-index:6;cursor:default;touch-action:none}
 #filePane .pmField {border:1px solid;border-color:#777 white white #777;outline:none;box-shadow:inset 1px 1px #444}
 #filePane .pmField option {font:inherit;min-height:14px;padding:0 2px}
 #filePane .pmField.compactRows option {font:11px/12px Arial;height:12px;min-height:12px}

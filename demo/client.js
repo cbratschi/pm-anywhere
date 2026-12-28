@@ -202,6 +202,14 @@ function renderClient(first, restoring = false) {
     textLayer(pane, v.runs);
     fieldLayer(pane, v.fields);
 
+    if (v.outline?.length) {
+        const tracking = marksLayer(pane, v.outline);
+
+        tracking.style.mixBlendMode = 'difference';
+
+        pane.append(tracking);
+    }
+
     if (v.caret) {
         const [x, y, w, h] = v.caret;
         const cursor = document.createElement('span');
@@ -333,12 +341,15 @@ function createTool(handle) {
     system.ondblclick = closeTool;
 
     /**
-     * Opens the PM system menu over the tool caption.
-     * @param {MouseEvent} event Context click on the title.
+     * Reserves the tool's system menu for its upper-left button.
+     * @param {MouseEvent} event Context click on the caption.
      */
-    title.oncontextmenu = (event) => {
+    bar.oncontextmenu = (event) => {
         event.preventDefault();
-        toolMenu();
+
+        if (system.contains(event.target)) {
+            toolMenu();
+        }
     };
 
     close.onclick = closeTool;
@@ -547,7 +558,7 @@ function pressDialogButton(event) {
     }
 
     pane.setPointerCapture(pointerId);
-    send('press', offsetX, offsetY);
+    send('press', offsetX, offsetY, pointerFlags(event));
 
     /**
      * Restores the normal bevel when the pointer leaves the original button.
