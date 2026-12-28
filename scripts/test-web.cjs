@@ -592,10 +592,16 @@ async function fileBrowser() {
     assert.equal(run('caption', 144).width, Math.round(title.w * 1.5));
     assert.equal(open.notice, '');
     assert.equal(open.browser.address, 'C:\\');
-    assert.equal(open.buttons.length, 6);
+
+    // The two empty floppy drives appear in the guest toolbar only.
+    const navigationCount = 4;
+    const labels = ['Unregistered', 'A:', 'B:', 'C:'];
+
+    assert.equal(open.browser.letters, 'C');
+    assert.equal(open.buttons.length, navigationCount + labels.length);
     assert.deepEqual(
-        open.buttons.slice(4).map((b) => b.label),
-        ['Unregistered', 'C:'],
+        open.buttons.slice(navigationCount).map((b) => b.label),
+        labels,
     );
     assert.equal(open.browser.caption.text.trim(), 'Address:');
     assert.equal(open.browser.field.width, 300);
@@ -623,7 +629,7 @@ async function fileBrowser() {
     assert.ok(open.buttons.every((b) => b.ownerDraw));
     assert.ok(open.browser.icons.every((icon) => icon[4].width === 20 && icon[4].height === 20));
 
-    for (const b of open.buttons.slice(0, 4)) {
+    for (const b of open.buttons.slice(0, navigationCount)) {
         assert.equal(b.icon.width, 20);
     }
 
@@ -764,8 +770,8 @@ async function fileBrowser() {
 
     assert.equal(back.browser.letters, 'CD');
     assert.deepEqual(
-        back.buttons.slice(5).map((b) => b.label),
-        ['C:', 'D:'],
+        back.buttons.slice(navigationCount).map((b) => b.label),
+        [...labels, 'D:'],
     );
 
     const rootD = run('command', 153).browser;
@@ -883,6 +889,15 @@ async function fileBrowser() {
 
     assert.ok(colors.some((field) => field.list && field.choices.includes('Background')));
     assert.equal(run('address', 'C:\\').browser.fields.length, 0);
+
+    // File Browser formats these values from FILESTATUS3 inside the guest.
+    const startup = run('address', 'about:file(C:\\AUTOEXEC.BAT)').browser;
+    const library = run('address', 'about:file(C:\\FBCHOOK.DLL)').browser;
+
+    assert.ok(startup.runs.some((row) => row[3] === '512 bytes'));
+    assert.ok(!startup.runs.some((row) => row[3].includes('-1980 ')));
+    assert.ok(library.runs.some((row) => row[3] === '2-10-2001 5:47:48 pm'));
+    assert.ok(library.runs.some((row) => row[3] === '36.500 KB'));
     assert.equal(run('quit').code, 0);
     run('release');
 }

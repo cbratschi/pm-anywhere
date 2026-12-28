@@ -240,6 +240,7 @@ async function fileSelection(page, frame) {
         ),
     );
     const [x, y] = notes;
+    const xmlRow = { x: xml[0] + 3, y: xml[1] + 5 }; // CSS pixels inside the XML label.
 
     await checkSelectionDrag(frame, box, x, y);
 
@@ -251,7 +252,7 @@ async function fileSelection(page, frame) {
         );
     }
 
-    await pane.click({ button: 'right', position: { x: xml[0] + 3, y: xml[1] + 5 } });
+    await pane.click({ button: 'right', position: xmlRow });
     await frame.locator('.popup .conditional').first().waitFor();
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowRight');
@@ -260,6 +261,12 @@ async function fileSelection(page, frame) {
     await frame.locator('.popup .conditional:focus').waitFor();
     await page.keyboard.press('Escape');
     await frame.locator('.popup').waitFor({ state: 'hidden' });
+
+    // Info replaces the view that owned the popup. Finish tracking first.
+    await pane.click({ button: 'right', position: xmlRow });
+    await frame.locator('.popup button').filter({ hasText: /^Info/ }).click();
+    await frame.waitForFunction(() => guest.browser?.address === 'about:file(C:\\HELLO.XML)');
+    await goBack(frame);
 }
 
 /**
@@ -655,8 +662,21 @@ async function checkFolderHover(frame) {
      * @returns {object|boolean} Initial pixels and center, or a matching frame.
      */
     function folderImage(expected) {
-        const { icons, tree, treeTop } = guest.browser;
-        const [x, y, width, height] = icons.find(([left, top]) => left < tree && top >= treeTop);
+        const { icons, runs, tree, treeTop } = guest.browser;
+        const row = runs.find(
+            ([left, top, , text]) => left < tree && top >= treeTop && text === 'C:\\',
+        );
+        const folder =
+            row &&
+            icons.find(
+                ([left, top, , height]) => left < tree && top <= row[1] && row[1] < top + height,
+            );
+
+        if (!folder) {
+            return false;
+        }
+
+        const [x, y, width, height] = folder;
         const canvas = [...document.querySelectorAll('#filePane canvas')].find(
             (item) => item.offsetLeft === x && item.offsetTop === y && item.onclick,
         );
@@ -1581,6 +1601,53 @@ function completeFileDialog() {
 }
 
 /**
+ * Exercises File Open's long type list without committing a format.
+ * @param {import('playwright').Frame} frame Active PMView session.
+ * @param {import('playwright').Locator} types The file type combo box.
+ */
+async function checkPMViewTypeList(frame, types) {
+    const pane = frame.locator('#filePane');
+    const bar = pane.locator('canvas.pmChoiceBar');
+    const original = await types.inputValue();
+    const labels = await frame.evaluate(clientText);
+    const edge = 4; // Inside the last arrow, in CSS pixels.
+    const outsideList = { x: 55, y: 44 }; // CSS pixels in the pane above the open list.
+
+    for (const letter of ['A', 'B', 'C']) {
+        assert.ok(labels.includes('Drive ' + letter), 'Missing drive ' + letter);
+    }
+
+    await types.click();
+    await bar.waitFor();
+
+    const bounds = await bar.boundingBox();
+    const x = bounds.width / 2;
+
+    await bar.click({ position: { x, y: bounds.height - edge } });
+    await frame.waitForFunction(() => document.querySelector('select.pmChoices')?.scrollTop > 0);
+    assert.equal(await types.inputValue(), original);
+
+    const first = await types.evaluate((list) => list.scrollTop);
+
+    await bar.hover();
+    await frame.page().mouse.wheel(0, bounds.height);
+    await frame.waitForFunction(
+        (previous) => document.querySelector('select.pmChoices')?.scrollTop > previous,
+        first,
+    );
+    await frame.page().keyboard.press('Escape');
+    await bar.waitFor({ state: 'detached' });
+    assert.equal(await types.inputValue(), original);
+    assert.equal(await frame.evaluate(() => guest.title), 'File Open');
+
+    await types.click();
+    await bar.waitFor();
+    await pane.click({ position: outsideList });
+    await bar.waitFor({ state: 'detached' });
+    assert.equal(await types.inputValue(), original);
+}
+
+/**
  * Opens one of the fixture files by clicking PMView's own thumbnail label.
  * @param {import('playwright').Frame} frame Active PMView session.
  * @param {string} name File on the guest's virtual drive.
@@ -1597,6 +1664,7 @@ async function openPMViewImage(frame, name) {
             has: frame.locator('option').filter({ hasText: /^TIF -/ }),
         });
 
+        await checkPMViewTypeList(frame, types);
         await types.selectOption({ label: 'TIF - Tagged Interchange File Format' });
         await frame.waitForFunction(
             () => !guest.busy && guest.canvas.runs.some((row) => row[3] === 'TWO.TIF'),
