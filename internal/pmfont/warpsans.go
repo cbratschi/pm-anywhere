@@ -34,6 +34,7 @@ func EncodeWarpSans(resources [4][]byte) ([]byte, error) {
 
     for i, raw := range resources {
         s, err := decodeFOCA(raw, i)
+
         if err != nil {
             return nil, fmt.Errorf("WarpSans resource %d: %w", 300 + i, err)
         }
@@ -207,6 +208,7 @@ func (set *fontSet) addBitmap(raw []byte) error {
     }
 
     s, err := decodeFOCA(raw, -1)
+
     if err != nil {
         return err
     }

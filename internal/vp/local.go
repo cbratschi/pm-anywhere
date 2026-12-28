@@ -35,6 +35,7 @@ func localTools(path, framework string, ide, deferUnits bool) ([]byte, error) {
     }
 
     info, err := os.Stat(path)
+
     if err != nil {
         return nil, err
     }
@@ -44,6 +45,7 @@ func localTools(path, framework string, ide, deferUnits bool) ([]byte, error) {
     }
 
     data, err := program.ReadFile(path)
+
     if err != nil {
         return nil, err
     }
@@ -82,6 +84,7 @@ func extractedKit(path string, source fs.FS, ide bool) ([]byte, error) {
 
     for _, name := range strings.Fields(names) {
         data, err := program.ReadFile(filepath.Join(path, name))
+
         if err != nil {
             return nil, err
         }

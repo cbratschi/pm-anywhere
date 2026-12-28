@@ -58,6 +58,7 @@ func TestBitmapColumns(t *testing.T) {
     long(len(b) - 4, 8)
 
     s, err := decodeFOCA(b, 0)
+
     if err != nil {
         t.Fatal(err)
     }

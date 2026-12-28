@@ -97,6 +97,7 @@ func checkWarpGlyphs(t *testing.T, m *Metrics) {
     }
 
     face, err := sfnt.Parse(data)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -133,6 +134,7 @@ func checkWarpGlyphs(t *testing.T, m *Metrics) {
         }
 
         path, err := face.LoadGlyph(&buf, id, em, nil)
+
         if err != nil {
             t.Fatal(err)
         }

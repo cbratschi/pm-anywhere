@@ -32,6 +32,7 @@ func compileExample(t testing.TB, pack []byte, path string) []byte {
     const compiled = 0 // Virtual Pascal returned a successful compilation.
 
     src, err := os.ReadFile("../../" + path)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -89,9 +90,11 @@ func runJobs(
     const completed = 0 // The guest rejects missing processors and failed semaphore calls.
 
     m, err := pm.New("THREADS.EXE", exe, "")
+
     if err != nil {
         t.Fatal(err)
     }
+
     defer m.Close()
 
     if err := m.SetProcessors(processors); err != nil {
@@ -155,9 +158,11 @@ func checkWorkerWindow(t *testing.T, pack []byte) {
 
     exe := compileExample(t, pack, "examples/pascal/PMTHREAD.PAS")
     m, err := pm.New("PMTHREAD.EXE", exe, "")
+
     if err != nil {
         t.Fatal(err)
     }
+
     defer m.Close()
 
     if err := m.SetProcessors(workers); err != nil {

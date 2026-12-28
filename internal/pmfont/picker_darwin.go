@@ -20,6 +20,7 @@ var systemPickerFaces = sync.OnceValue(func() []PickerFace {
 
     for _, dir := range []string{"/System/Library/Fonts", "/System/Library/Fonts/Supplemental"} {
         entries, err := os.ReadDir(dir)
+
         if err != nil {
             continue
         }
@@ -43,9 +44,11 @@ var systemPickerFaces = sync.OnceValue(func() []PickerFace {
 // fonts and unsupported outline formats that cannot render the PM sample.
 func indexSystemFont(path string) []PickerFace {
     file, err := os.Open(path)
+
     if err != nil {
         return nil
     }
+
     defer file.Close()
 
     info, err := file.Stat()
@@ -55,6 +58,7 @@ func indexSystemFont(path string) []PickerFace {
     }
 
     collection, err := sfnt.ParseCollectionReaderAt(file)
+
     if err != nil {
         return nil
     }
@@ -64,6 +68,7 @@ func indexSystemFont(path string) []PickerFace {
 
     for index := range collection.NumFonts() {
         font, err := collection.Font(index)
+
         if err != nil {
             continue
         }
@@ -130,9 +135,11 @@ func systemLoader(path string, index int, full string) func() *userFace {
 // The guest supplies neither the path nor an index into an arbitrary file.
 func loadSystemFont(path string, index int, full string) *userFace {
     file, err := os.Open(path)
+
     if err != nil {
         return nil
     }
+
     defer file.Close()
 
     data, err := io.ReadAll(io.LimitReader(file, MaxFontBytes + 1))
@@ -142,11 +149,13 @@ func loadSystemFont(path string, index int, full string) *userFace {
     }
 
     collection, err := sfnt.ParseCollection(data)
+
     if err != nil {
         return nil
     }
 
     font, err := collection.Font(index)
+
     if err != nil {
         return nil
     }

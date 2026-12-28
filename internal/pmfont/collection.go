@@ -100,6 +100,7 @@ func (s *fontSet) add(data []byte) error {
     }
 
     c, err := sfnt.ParseCollection(data)
+
     if err != nil {
         return fmt.Errorf("unsupported font, expected TrueType, OpenType or OS/2 bitmap data: %w", err)
     }
@@ -112,11 +113,13 @@ func (s *fontSet) add(data []byte) error {
 
     for i := range c.NumFonts() {
         f, err := c.Font(i)
+
         if err != nil {
             return fmt.Errorf("font face %d: %w", i, err)
         }
 
         face, err := outlineIdentity(f, &buf)
+
         if err != nil {
             return err
         }

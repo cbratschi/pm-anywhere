@@ -72,6 +72,7 @@ func sampleBook() []byte {
 // TestBook checks local links, spacing around punctuation and hidden panels.
 func TestBook(t *testing.T) {
     book, err := Open(sampleBook())
+
     if err != nil {
         t.Fatal(err)
     }
@@ -105,6 +106,7 @@ func TestBook(t *testing.T) {
 // TestPicture checks the color table, padded rows and the pixel limit.
 func TestPicture(t *testing.T) {
     book, err := Open(sampleBook())
+
     if err != nil {
         t.Fatal(err)
     }
@@ -162,6 +164,7 @@ func TestDamagedBook(t *testing.T) {
         data[at] = 255
 
         book, err := Open(data)
+
         if err != nil {
             t.Fatal(err)
         }
@@ -176,6 +179,7 @@ func TestDamagedBook(t *testing.T) {
         data[at] = 255
 
         book, err := Open(data)
+
         if err != nil {
             t.Fatal(err)
         }
@@ -193,6 +197,7 @@ func FuzzBook(f *testing.F) {
 
     f.Fuzz(func(t *testing.T, data []byte) {
         book, err := Open(data)
+
         if err != nil {
             return
         }

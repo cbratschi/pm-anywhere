@@ -80,6 +80,7 @@ var tables [4][49][49]struct {
 // parse accepts only the compiled-in fonts, never guest data.
 func parse(data []byte) *sfnt.Font {
     f, err := sfnt.Parse(data)
+
     if err != nil {
         panic(err)
     }
@@ -401,6 +402,7 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x, shift int) *image.Alpha {
 
     em := fixed.I(f.Size()) * fixed.Int26_6(p.dpi) / logicalDPI
     path, err := m.outline.LoadGlyph(&buf, m.glyphs[b], em, nil)
+
     if err != nil {
         return a
     }

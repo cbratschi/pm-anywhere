@@ -15,9 +15,11 @@ import (
 func TestPascalControls(t *testing.T) {
     exe := compileExample(t, testInstallation(t), "web/demos/pascal/CONTROLS.PAS")
     m, err := pm.New("CONTROLS.EXE", exe, "")
+
     if err != nil {
         t.Fatal(err)
     }
+
     defer m.Close()
 
     m.StandardDialogs = true
@@ -89,6 +91,7 @@ func checkControlMenus(t *testing.T, m *pm.Machine) {
     }
 
     items, err := m.TrackSubmenu(tests, true)
+
     if err != nil {
         t.Fatal(err)
     }
@@ -100,6 +103,7 @@ func checkControlMenus(t *testing.T, m *pm.Machine) {
 
     for _, id := range []int{submenu, conditional} {
         children, err := m.TrackSubmenu(id, true)
+
         if err != nil {
             t.Fatal(err)
         }

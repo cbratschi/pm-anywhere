@@ -476,6 +476,7 @@ func readSolid(data []byte, wanted map[string]bool, files map[string][]byte) err
 
         name := string(data[32:nameEnd])
         contents, err := s.member(data[header:header + size], expanded, order.Uint32(data[16:]))
+
         if err != nil {
             return fmt.Errorf("%s: %w", name, err)
         }

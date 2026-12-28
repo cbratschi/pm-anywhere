@@ -132,6 +132,7 @@ func readBlocks(data, pixels []byte) bool {
 // width one entry early, as in TIFF. Reject both short and excess output.
 func expandBlock(data, output []byte) bool {
     reader := lzw.NewReader(bytes.NewReader(data), lzw.MSB, 8)
+
     defer reader.Close()
 
     if _, err := io.ReadFull(reader, output); err != nil {

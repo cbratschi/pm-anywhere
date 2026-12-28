@@ -33,6 +33,7 @@ func TestFontSelection(t *testing.T) {
     }
 
     data, err := opts.Load()
+
     if err != nil {
         t.Fatal(err)
     }

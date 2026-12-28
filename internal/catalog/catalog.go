@@ -71,9 +71,11 @@ func Save(ctx context.Context, apps, name string) (string, error) {
     }
 
     root, err := os.OpenRoot(apps)
+
     if err != nil {
         return "", err
     }
+
     defer root.Close()
 
     if _, err := root.Lstat(item.file); !os.IsNotExist(err) {
@@ -85,6 +87,7 @@ func Save(ctx context.Context, apps, name string) (string, error) {
     }
 
     archive, err := Load(ctx, apps, name)
+
     if err != nil {
         return "", err
     }

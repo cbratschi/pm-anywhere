@@ -13,6 +13,7 @@ import (
 // CachePath is per user and independent of the working and build directories.
 func CachePath() (string, error) {
     dir, err := os.UserConfigDir()
+
     if err != nil {
         return "", err
     }
@@ -24,6 +25,7 @@ func CachePath() (string, error) {
 // starts. The loopback host forwards the same validated data to its Wasm client.
 func LoadLocal() ([]byte, error) {
     path, err := CachePath()
+
     if err != nil {
         return nil, err
     }
@@ -41,6 +43,7 @@ func LoadLocal() ([]byte, error) {
     defer f.Close()
 
     data, err := io.ReadAll(io.LimitReader(f, int64(CacheSize + 1)))
+
     if err != nil {
         return nil, err
     }
@@ -97,6 +100,7 @@ func (o Options) Load() ([]byte, error) {
         }
 
         f, err := os.Open(path)
+
         if err != nil {
             return nil, err
         }
@@ -112,6 +116,7 @@ func (o Options) Load() ([]byte, error) {
         raw, err := io.ReadAll(io.LimitReader(f, int64(remaining + 1)))
 
         f.Close()
+
         if err != nil {
             return nil, err
         }

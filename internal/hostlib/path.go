@@ -12,6 +12,7 @@ import (
 // or an unreadable directory returns an error instead of mixing installations.
 func Directory(exe string) (string, error) {
     real, err := filepath.EvalSymlinks(exe)
+
     if err != nil {
         return "", err
     }

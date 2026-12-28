@@ -70,11 +70,13 @@ func extract(archive []byte, ide bool, pending map[string][]byte) (map[string][]
     }
 
     z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+
     if err != nil {
         return nil, err
     }
 
     licence, err := fs.ReadFile(z, "licence.txt")
+
     if err != nil {
         return nil, err
     }
@@ -83,6 +85,7 @@ func extract(archive []byte, ide bool, pending map[string][]byte) (map[string][]
 
     for part := range installationFiles {
         data, err := fs.ReadFile(z, part)
+
         if err != nil {
             return nil, err
         }
@@ -148,6 +151,7 @@ func addFramework(files map[string][]byte, source fs.FS) error {
         }
 
         f, err := source.Open(path)
+
         if err != nil {
             return fmt.Errorf("PMApp: %w", err)
         }
@@ -202,9 +206,11 @@ func compileUnits(
     const entry = "program Build;\r\n{$PMTYPE PM}\r\nuses PMApp;\r\nbegin end.\r\n"
 
     m, err := compile(files, []byte(entry), "/M MAIN.PAS")
+
     if err != nil {
         return err
     }
+
     defer m.Close()
 
     if unitBuilt != nil {

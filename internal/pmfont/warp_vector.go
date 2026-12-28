@@ -75,6 +75,7 @@ func (m *Metrics) buildWarpVector() error {
     pairs := m.bitmap.spacing()
     data := m.bitmap.vectorFont(family, pairs)
     face, err := sfnt.Parse(data)
+
     if err != nil {
         return fmt.Errorf("WarpSans outline: %w", err)
     }

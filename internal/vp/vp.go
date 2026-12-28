@@ -30,6 +30,7 @@ type Result struct {
 // Unit and linker outputs stay in its virtual C: drive.
 func compile(files map[string][]byte, src []byte, args string) (*pm.Machine, error) {
     m, err := pm.NewWithLibraries("VPC.EXE", files["VPC.EXE"], args, map[string][]byte{"VPCOMP21.DLL": files["VPCOMP21.DLL"]})
+
     if err != nil {
         return nil, err
     }
@@ -63,14 +64,17 @@ func compile(files map[string][]byte, src []byte, args string) (*pm.Machine, err
 // and linker. Only a successful build can return a MAIN.EXE.
 func Compile(pack []byte, source string) (Result, error) {
     files, src, err := inputs(pack, source, nil)
+
     if err != nil {
         return Result{}, err
     }
 
     m, err := compile(files, src, "MAIN.PAS")
+
     if err != nil {
         return Result{}, err
     }
+
     defer m.Close()
 
     err = m.RunBatch()
@@ -103,6 +107,7 @@ func unpack(data []byte) (map[string][]byte, error) {
     }
 
     z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+
     if err != nil {
         return nil, err
     }
@@ -125,6 +130,7 @@ func unpack(data []byte) (map[string][]byte, error) {
         }
 
         r, err := f.Open()
+
         if err != nil {
             return nil, err
         }
@@ -132,6 +138,7 @@ func unpack(data []byte) (map[string][]byte, error) {
         b, err := io.ReadAll(io.LimitReader(r, limit + 1))
 
         r.Close()
+
         if err != nil || int64(len(b)) > limit {
             return nil, fmt.Errorf("cannot read %s", f.Name)
         }
@@ -193,6 +200,7 @@ func inputs(
 
     text := strings.ReplaceAll(strings.TrimPrefix(source, "\ufeff"), "\r\n", "\n")
     src, err := charmap.CodePage850.NewEncoder().String(strings.ReplaceAll(text, "\n", "\r\n"))
+
     if err != nil {
         return nil, nil, fmt.Errorf("source contains characters outside OS/2 code page 850")
     }
@@ -225,6 +233,7 @@ func OpenIDEWithEvents(pack []byte, source string, events IDEEvents) (*pm.Machin
     }
 
     files, src, err := inputs(pack, source, pending)
+
     if err != nil {
         return nil, err
     }
@@ -238,6 +247,7 @@ func OpenIDEWithEvents(pack []byte, source string, events IDEEvents) (*pm.Machin
         "VPDBGDLL.DLL": files["VPDBGDLL.DLL"],
     }
     m, err := pm.NewWithLibraries("VP2.EXE", files["VP2.EXE"], "MAIN.PAS", dlls)
+
     if err != nil {
         return nil, err
     }

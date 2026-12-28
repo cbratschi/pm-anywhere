@@ -27,6 +27,7 @@ func TestDirectory(t *testing.T) {
     }
 
     want, err := filepath.EvalSymlinks(lib)
+
     if err != nil {
         t.Fatal(err)
     }
