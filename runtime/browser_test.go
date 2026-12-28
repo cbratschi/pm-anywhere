@@ -5,6 +5,8 @@ import (
     "slices"
     "strings"
     "testing"
+
+    "pmanywhere/program"
 )
 
 // browserLine locates a GPI run by guest-supplied text. Finding a virtual file
@@ -251,6 +253,109 @@ func firstColumnLabel(t *testing.T, m *Machine, body int) string {
     t.Fatal("empty directory pane")
 
     return ""
+}
+
+// TestFileBrowserInfo checks menu teardown before the owner replaces the
+// directory with a file information page. A late WM_MENUEND reached the
+// old selection after the guest had released it.
+func TestFileBrowserInfo(t *testing.T) {
+    const (
+        root        = "C:\\"
+        archive     = "fbrowser.zip"
+        programName = "FBROWSER.EXE"
+        hook        = "FBCHOOK.DLL"
+        startup     = "AUTOEXEC.BAT"
+        info        = 111 // File Browser's Info... command.
+        back        = 102 // Back to the directory viewer.
+    )
+
+    m := loadTest(t, archive, programName, root)
+    data, err := program.ReadFile("../apps/" + archive)
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    modules, dates, err := program.ArchiveModules(data, programName)
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    if _, err := m.Drive.Put(hook, modules[hook]); err != nil {
+        t.Fatal(err)
+    }
+
+    dates.Apply(m.Drive)
+
+    if err := m.Run(); err != nil {
+        t.Fatal(err)
+    }
+
+    steps := []struct {
+        file   string
+        cancel bool
+    }{
+        {file: hook, cancel: true},
+        {file: programName},
+        {file: hook},
+        {file: startup},
+        {file: hook},
+    }
+
+    for _, step := range steps {
+        file := step.file
+        row := browserLine(t, m, file)
+        x := row.X + row.Width() / 2
+        y := row.Y + row.Font.Metrics().Height() / 2
+
+        if err := m.ContextAt(x, y); err != nil {
+            t.Fatal(err)
+        }
+
+        if m.Context == nil {
+            t.Fatal("missing file context menu")
+        }
+
+        if step.cancel {
+            if err := m.DismissContext(); err != nil {
+                t.Fatal(err)
+            }
+        } else {
+            if err := m.Command(info); err != nil {
+                t.Fatal(err)
+            }
+
+            if m.Browser().Address != "about:file(" + root + file + ")" {
+                t.Fatalf("Info opened %q", m.Browser().Address)
+            }
+
+            browserLine(t, m, root + file)
+
+            switch file {
+                case hook:
+                    //the archive's own local modification time and rounded HPFS allocation
+                    browserLine(t, m, "2-10-2001 5:47:48 pm")
+                    browserLine(t, m, "36.500 KB")
+
+                case startup:
+                    browserLine(t, m, "40 bytes")
+                    browserLine(t, m, "512 bytes")
+
+                    for _, run := range m.Browser().Runs {
+                        if strings.Contains(run.Text, "-1980 ") {
+                            t.Fatal("generated startup script still has a placeholder date")
+                        }
+                    }
+            }
+
+            if err := m.Command(back); err != nil {
+                t.Fatal(err)
+            }
+        }
+
+        if m.Context != nil || m.Browser().Address != root || m.Stopped() {
+            t.Fatalf("%s did not return to the directory", file)
+        }
+    }
 }
 
 // TestFileBrowserFrames exercises the guest's conditional menu and both

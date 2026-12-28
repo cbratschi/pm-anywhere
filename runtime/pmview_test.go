@@ -3,6 +3,7 @@ package pm
 import (
     "image"
     "os"
+    "slices"
     "strings"
     "testing"
 
@@ -159,6 +160,21 @@ func checkPMViewToolbar(t *testing.T, m *Machine) {
         t.Fatal("missing toolbar", len(m.Buttons), m.ToolbarHeight())
     }
 
+    //the trial paints a single raised group around its buttons, ending
+    //at x=322 even if the rest of the client is much wider
+    marks := m.ToolbarMarks()
+    borders := []Mark{
+        {X: 1, Y: 1, W: 322, H: 1, RGB: 0xffffff},
+        {X: 1, Y: 28, W: 322, H: 1, RGB: 0x808080},
+        {X: 322, Y: 1, W: 1, H: 28, RGB: 0x808080},
+    }
+
+    for _, edge := range borders {
+        if !slices.Contains(marks, edge) {
+            t.Fatalf("missing guest toolbar edge %+v", edge)
+        }
+    }
+
     open := m.Buttons[0]
 
     if open.Command != 1003 || open.X != 4 || open.Y != 4 || open.Face == nil ||
@@ -170,7 +186,7 @@ func checkPMViewToolbar(t *testing.T, m *Machine) {
         t.Fatal(err)
     }
 
-    if len(m.Buttons) != 0 || m.ToolbarHeight() != 0 {
+    if len(m.Buttons) != 0 || m.ToolbarHeight() != 0 || len(m.ToolbarMarks()) != 0 {
         t.Fatal("hidden toolbar still occupies space")
     }
 
