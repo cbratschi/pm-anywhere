@@ -1608,7 +1608,7 @@ function twoPageTIFF() {
 }
 
 /**
- * Checks the backing canvas for PMView's file dialog after its first paint.
+ * Checks the visible backing canvas for PMView's file dialog after a repaint.
  * A narrow owner must never truncate a wider dialog's control layer.
  * @returns {boolean} Whether the backing canvas covers the complete dialog.
  */
@@ -1622,9 +1622,102 @@ function completeFileDialog() {
     return (
         !!v?.dialog &&
         !!layer &&
+        layer.getClientRects().length > 0 &&
         layer.width === Math.round(v.width * scale) &&
         layer.height === Math.round(v.height * scale)
     );
+}
+
+/**
+ * Locates the spiral label and an empty spot between the previews and the list edge.
+ * @returns {{x: number, y: number}[]} Pointer positions in PM client coordinates.
+ */
+function fileDialogHoverPositions() {
+    const { picture, runs } = guest.canvas;
+    const [x, y] = runs.find((row) => row[3] === 'SPIRAL.BMP');
+
+    return [
+        { x, y },
+        {
+            x: picture.x + picture.image.width / 2,
+            y: picture.y + picture.image.height / 2,
+        },
+    ];
+}
+
+/**
+ * Moves from a file label into the empty list after thumbnail work stops.
+ * PMView repaints on leaving the item. No later worker can unhide the pane.
+ * @param {import('playwright').Frame} frame Active PMView file dialog.
+ */
+async function checkFileDialogHover(frame) {
+    const pane = frame.locator('#filePane');
+    const positions = await frame.evaluate(fileDialogHoverPositions);
+
+    for (const position of positions) {
+        await pane.hover({ position });
+
+        //the client coalesces pointer motion until the next animation frame
+        await frame.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+        assert.ok(await frame.evaluate(completeFileDialog), 'File dialog disappeared on hover');
+    }
+}
+
+/**
+ * Starts editing while PMView creates its previews. Neither background
+ * painting nor the subsequent hover may submit or discard the draft.
+ * @param {import('playwright').Frame} frame Active PMView file dialog.
+ */
+async function checkFileDialogDraft(frame) {
+    const field = frame.locator('#filePane input.pmField');
+    const original = await field.inputValue();
+    const draft = 'JUL';
+
+    await field.fill(draft);
+    await field.selectText();
+    await frame.waitForFunction(() => guest.modal && !guest.busy && !guest.background);
+    await checkFileDialogHover(frame);
+
+    assert.equal(await field.inputValue(), draft);
+    assert.ok(await field.evaluate((input) => input === document.activeElement));
+    assert.equal(
+        await field.evaluate((input) =>
+            input.value.slice(input.selectionStart, input.selectionEnd),
+        ),
+        draft,
+    );
+
+    await field.press('Escape');
+    assert.equal(await field.inputValue(), original);
+}
+
+/**
+ * Finds the format selector by one of its guest-supplied file types.
+ * @param {import('playwright').Frame} frame Active PMView file dialog.
+ * @returns {import('playwright').Locator} The file type combo box.
+ */
+function pmViewTypeList(frame) {
+    return frame.locator('#filePane select.pmField').filter({
+        has: frame.locator('option').filter({ hasText: /^TIF -/ }),
+    });
+}
+
+/**
+ * Keeps the file type list open through any outstanding thumbnail updates.
+ * @param {import('playwright').Frame} frame Active PMView file dialog.
+ */
+async function checkFileDialogList(frame) {
+    const types = pmViewTypeList(frame);
+
+    await types.press('F4');
+    await frame.waitForFunction(() => guest.modal && !guest.busy && !guest.background);
+
+    assert.equal(await types.getAttribute('aria-expanded'), 'true');
+    assert.ok(await types.evaluate((list) => list === document.activeElement));
+    assert.ok(await frame.locator('#filePane .pmChoiceBar').isVisible());
+
+    await types.press('Escape');
+    await checkFileDialogHover(frame);
 }
 
 /**
@@ -1687,9 +1780,7 @@ async function openPMViewImage(frame, name) {
 
     if (name.endsWith('.TIF')) {
         // PMView retains the last directory until the user changes the filter.
-        const types = frame.locator('select.pmField').filter({
-            has: frame.locator('option').filter({ hasText: /^TIF -/ }),
-        });
+        const types = pmViewTypeList(frame);
 
         await checkPMViewTypeList(frame, types);
         await types.selectOption({ label: 'TIF - Tagged Interchange File Format' });
@@ -1852,9 +1943,18 @@ async function checkPMViewDialogs(frame) {
     for (let pass = 0; pass < 2; pass++) {
         for (const [heading, item, title, label] of commands) {
             await choose(frame, heading, item);
-            await frame.waitForFunction(() => guest.modal && !guest.busy && !guest.background);
+            await frame.waitForFunction(() => guest.modal && !guest.busy);
 
             assert.equal(await frame.evaluate(() => guest.title), title);
+
+            if (title === 'File Open' && pass === 0) {
+                await checkFileDialogList(frame);
+            } else if (title === 'File Open' || title === 'File Save') {
+                await checkFileDialogDraft(frame);
+            } else {
+                await frame.waitForFunction(() => !guest.busy && !guest.background);
+            }
+
             assert.ok((await frame.evaluate(clientText)).includes(label), title);
 
             if (heading === 'View') {
@@ -1872,8 +1972,6 @@ async function checkPMViewDialogs(frame) {
 
             if (title === 'File Open' || title === 'File Save') {
                 const labels = await frame.evaluate(clientText);
-
-                assert.ok(await frame.evaluate(completeFileDialog));
 
                 for (const name of ['SPIRAL.BMP', 'JULIA.BMP']) {
                     assert.deepEqual(
