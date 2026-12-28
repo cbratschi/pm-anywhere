@@ -183,3 +183,74 @@ async function trialCache() {
 
 test('Wasm transfers follow live memory and engine changes', typedImports);
 test('A desktop reuses successful extractions and retries failures', trialCache);
+
+/**
+ * Models a pending replica taking longer than one host deadline check.
+ * The next turn still has to wait for the reply without a busy poll.
+ */
+function slowProcessor() {
+    const pending = 1;
+    const idle = 0;
+    const hostCores = 2; // Report a host with a spare logical processor.
+    const timers = new Set();
+
+    /** Advertises worker support without starting a thread. */
+    class Worker {}
+
+    const host = script('processors.js', {
+        Worker,
+        navigator: { hardwareConcurrency: hostCores },
+
+        /** Registers the next deadline check without real time passing. */
+        setTimeout(callback) {
+            timers.add(callback);
+
+            return callback;
+        },
+
+        /** Cancels a scheduled check when its replica replies first. */
+        clearTimeout(timer) {
+            timers.delete(timer);
+        },
+    });
+
+    host.pmEnableProcessors({}, () => ({}));
+
+    const pool = host.pmCreateProcessorPool();
+    const slot = pool.open();
+
+    let turns = 0;
+
+    /** Records each turn requested by the pool. */
+    function resume() {
+        turns++;
+    }
+
+    host.pmActivePool = pool;
+    pool.pending = pending;
+    slot.busy = true;
+
+    pool.whenReady(resume);
+
+    const [checkDeadline] = timers;
+
+    checkDeadline();
+
+    assert.equal(turns, 1);
+    assert.equal(timers.size, idle);
+    assert.equal(host.pmActivePool, pool);
+
+    pool.whenReady(resume);
+    pool.finish(slot, { ok: true });
+
+    assert.equal(turns, 2);
+    assert.equal(timers.size, idle);
+    assert.equal(pool.pending, idle);
+    assert.equal(host.pmActivePool, null);
+
+    pool.close();
+
+    assert.equal(turns, 2);
+}
+
+test('A slow x86 replica sleeps between deadline checks', slowProcessor);
