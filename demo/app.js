@@ -1718,7 +1718,7 @@ document.addEventListener('keydown', (e) => {
 
         select.selectedIndex = (select.selectedIndex + 1) % select.length;
 
-        select.onchange();
+        select.dispatchEvent(new Event('change'));
 
         return;
     }

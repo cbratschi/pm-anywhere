@@ -1,40 +1,106 @@
-/* Match the raised PM frame and the recessed caption and client on both hosts.
-   Browser-defined inset and outset colors vary with the rendering engine. */
+@import 'vendor/frame.css';
+
+.menu {
+    position: fixed;
+    z-index: 3;
+    min-width: 208px;
+    padding: 3px;
+    box-shadow:
+        var(--raised),
+        2px 3px #0007;
+    max-height: calc(100dvh - 36px);
+    overflow: auto;
+}
+.menu button {
+    padding: 4px 9px;
+    width: 100%;
+    box-shadow: none;
+    justify-content: flex-start;
+    gap: 9px;
+}
+.menu button img {
+    width: 24px;
+    height: 24px;
+}
+.menu button:is(:hover, :focus-visible) {
+    background: var(--pm-accent);
+    color: white;
+}
+/* The setting buttons use Start's face and its menu. Keep the PM
+   down arrow (eight by six logical pixels) inside the normal button padding. */
+button.setting {
+    display: flex;
+    align-items: center;
+    flex: none;
+    white-space: nowrap;
+    gap: 6px;
+}
+button.setting::after {
+    content: '';
+    width: 8px;
+    height: 6px;
+    background: currentColor;
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.menu[role="menu"] {
+    min-width: max-content;
+}
+.menu [role="menuitemradio"]::before {
+    content: '';
+    width: 9px;
+    height: 4px;
+    margin-left: 2px;
+    border-left: 2px solid transparent;
+    border-bottom: 2px solid transparent;
+}
+.menu [aria-checked="true"]::before {
+    border-color: currentColor;
+    transform: translateY(-1px) rotate(-45deg);
+}
+
+/* Tk derives a recessed edge from the surface it surrounds. The shadow
+   retains 60% of the face. Dark captions mix halfway to white for the light. */
 #frame,
 .pmDialog {
+    --pm-title: var(--pm-accent);
+    --pm-frame-shade: color-mix(in srgb, var(--pm-face) 60%, black);
     --pm-shade: #555;
     --pm-raised-edge: white var(--pm-shade) var(--pm-shade) white;
     --pm-recessed-edge: var(--pm-shade) white white var(--pm-shade);
-    --pm-frame-bevel: inset 1px 1px #eee, inset -1px -1px #808080;
 }
 
-/* The desktop owns its theme. In a session the PM frame owns it instead. */
+/* Seamless resize grips cover the outer relief. Only fixed frames and
+   windows without grips expose the single raised border underneath. */
+#frame:is(.fixedDialog, .full, .workerDisplay)::before,
+.pmDialog,
+.pmTool {
+    border: var(--pm-inset) solid;
+    border-color: white var(--pm-frame-shade) var(--pm-frame-shade) white;
+}
+
+#title,
+.pmCaption b,
+.pmTool .toolName {
+    --pm-dark: color-mix(in srgb, var(--pm-title) 60%, black);
+    --pm-light: color-mix(in srgb, var(--pm-title) 50%, white);
+    border: 1px solid;
+    border-color: var(--pm-dark) var(--pm-light) var(--pm-light) var(--pm-dark);
+    background: var(--pm-title);
+    color: white;
+}
+
 .pmDialog {
-    --pm-face: #ccc;
-    --pm-title: #210890;
-    --pm-control: 18px;
     width: fit-content;
     min-width: min(300px, 95vw);
     max-width: min(500px, 95vw);
     max-height: 95dvh;
-    padding: 3px;
-    border: 1px solid;
-    border-color: var(--pm-raised-edge);
+    padding: 0;
     border-radius: 0;
     background: var(--pm-face);
-    box-shadow: var(--pm-frame-bevel);
     color: black;
     font: 13px/1.35 Arial, sans-serif;
 }
 
-body:is(.warp3, :has(#frame.warp3)) .pmDialog {
-    --pm-title: #400080;
-}
-body:is(.ecs, :has(#frame.ecs)) .pmDialog {
-    --pm-face: #d7d7d7;
-    --pm-title: #353692;
-    --pm-control: 24px;
-}
 body:is(.candybarz, :has(#frame.candybarz)) .pmCaption b {
     background: repeating-linear-gradient(transparent 0 2px, #ffb74666 2px 3px),
         linear-gradient(90deg, #e67248, #6831a1);
@@ -42,9 +108,8 @@ body:is(.candybarz, :has(#frame.candybarz)) .pmCaption b {
     text-shadow: 0 1px 2px #211035;
 }
 body:is(.native, :has(#frame.native)) .pmDialog {
-    --pm-face: #eee;
-    --pm-title: #195380;
-    --pm-control: 24px;
+    background: #eee;
+    padding: 3px;
     border: 1px solid #ddd;
     border-radius: 6px;
     box-shadow: none;
@@ -82,10 +147,6 @@ body:is(.native, :has(#frame.native)) .pmCaption b {
     flex: 1;
     overflow: hidden;
     padding: 0 6px;
-    border: 1px solid;
-    border-color: var(--pm-recessed-edge);
-    background: var(--pm-title);
-    color: white;
     line-height: calc(var(--pm-control) - 1px);
     text-overflow: ellipsis;
     white-space: nowrap;
