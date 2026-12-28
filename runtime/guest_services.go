@@ -20,22 +20,16 @@ type guestServices struct {
     savedVolume  int
 }
 
-// setSystemValue accepts writable PM timing, warning and pointer preferences.
-// Display dimensions and reserved indices stay fixed for this session.
+// setSystemValue retains writable PM preferences within the guest. Screen
+// dimensions, hardware state, hide counts and reserved indices are read-only.
 func (s *guestServices) setSystemValue(p params) int {
-    const (
-        firstSetting  = 0  // SV_SWAPBUTTON.
-        reservedStart = 7  // SV_RESERVEDFIRST1.
-        reservedEnd   = 8  // SV_RESERVEDLAST1.
-        lastSetting   = 18 // SV_ERRORDURATION.
-    )
+    index := int(int32(p[1]))
+    basic := index >= svSwapButton && index <= svErrorDuration &&
+        (index < svReservedFirst1 || index > svReservedLast1)
+    extended := index >= svExtraKeyBeep && index <= svInsertMode ||
+        index >= svMenuRollDownDelay && index <= svAnimationSpeed
 
-    index := p[1]
-
-    if p[0] > hwndDesktop ||
-        index < firstSetting || index > lastSetting ||
-        index >= reservedStart && index <= reservedEnd ||
-        p[2] > math.MaxInt32 {
+    if p[0] > hwndDesktop || !basic && !extended || uint(p[2]) > math.MaxInt32 {
         return pmFalse
     }
 

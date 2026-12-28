@@ -72,14 +72,33 @@ func (m *Machine) winLoadString(p params) int {
     return m.loadString(p[2], p[3], p[4])
 }
 
-// winQuerySysValue returns a machine-specific override or the default PM system
-// value.
+// winQuerySysValue reports live display levels and available object timers.
+// Other values come from this guest's settings or the virtual PM defaults.
 func (m *Machine) winQuerySysValue(p params) int {
-    if value, ok := m.services.systemValues[p[1]]; ok {
+    index := int(int32(p[1]))
+
+    if p[0] > hwndDesktop {
+        return pmFalse
+    }
+
+    if value, ok := m.services.systemValues[index]; ok {
         return value
     }
 
-    return systemValue(p[1])
+    if m.Presentation != nil {
+        switch index {
+            case svPointerLevel:
+                return m.pointerLevel
+
+            case svCursorLevel:
+                return m.caret.hideLevel
+
+            case svCTimers:
+                return maxQueuedMessages - len(m.objectTimers)
+        }
+    }
+
+    return systemValue(index)
 }
 
 // winSetSysValue changes a supported system setting for this machine only.

@@ -116,21 +116,29 @@ func (m *Machine) mapPoints(p params) int {
 
 // createCaret updates a text insertion cursor owned by the given window.
 func (m *Machine) createCaret(p params) int {
+    const cursorSetPos = 0x8000 // CURSOR_SETPOS preserves size, style and display level.
+
     if p[0] == m.clientHWND {
         m.hasCaret = true
     }
 
-    if p[5] & 0x8000 == 0 {
-        m.caret = cursor{window: p[0], width: p[3], height: p[4], style: p[5]}
+    if p[5] & cursorSetPos == 0 {
+        m.caret = cursor{
+            window:    p[0],
+            width:     p[3],
+            height:    p[4],
+            style:     p[5],
+            hideLevel: initialCursorLevel,
+        }
     }
 
     if m.caret.window != p[0] {
-        return 0
+        return pmFalse
     }
 
     m.caret.x, m.caret.y = int(int32(p[1])), int(int32(p[2]))
 
-    return 1
+    return pmTrue
 }
 
 // pushFrame isolates window procedures and drawing state while keeping the
@@ -678,6 +686,13 @@ func (m *Machine) destroyWindow(hwnd int) {
     delete(m.inks, hwnd)
     delete(m.scrollbars, hwnd)
     delete(m.popupTimers, hwnd)
+
+    for key := range m.objectTimers {
+        if key[0] == hwnd {
+            delete(m.objectTimers, key)
+        }
+    }
+
     delete(m.controls, hwnd)
     delete(m.books, hwnd)
     delete(m.spins, hwnd)

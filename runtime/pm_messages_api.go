@@ -1,5 +1,7 @@
 package pm
 
+import "time"
+
 // pmAnchor and pmQueue are the virtual HAB and HMQ for a PM session.
 // hwndObject and hwndDesktop are the OS/2 object and desktop windows.
 const (
@@ -107,11 +109,51 @@ func (m *Machine) winCancelShutdown(_ params) int {
     return pmTrue
 }
 
-// winStartTimer returns a timer ID and schedules eligible guest popup timers.
+// objectTimer runs on the PM message queue of a registered HWND_OBJECT
+// child. The monotonic deadline advances by complete intervals on delivery.
+type objectTimer struct {
+    next     time.Time
+    interval time.Duration
+}
+
+// postObjectTimer posts one due WM_TIMER behind pending input, coalescing
+// missed periods. A busy guest or modal dialog defers delivery until idle.
+func (m *Machine) postObjectTimer(now time.Time) {
+    if m.Presentation == nil || len(m.objectTimers) == 0 || m.Busy() ||
+        m.stopped || m.Modal() || len(m.queue) != 0 {
+        return
+    }
+
+    var selected pair
+    var due objectTimer
+
+    for key, timer := range m.objectTimers {
+        if timer.next.After(now) {
+            continue
+        }
+
+        if due.next.IsZero() || timer.next.Before(due.next) ||
+            timer.next.Equal(due.next) && (key[0] < selected[0] || key[0] == selected[0] && key[1] < selected[1]) {
+            selected, due = key, timer
+        }
+    }
+
+    if due.next.IsZero() {
+        return
+    }
+
+    due.next = now.Add(due.interval - now.Sub(due.next) % due.interval)
+    m.objectTimers[selected] = due
+
+    m.post(event{selected[0], wmTimer, selected[1]})
+}
+
+// winStartTimer returns a timer ID and schedules object-window or popup
+// timers. Restarting a timer replaces only the matching window and ID.
 func (m *Machine) winStartTimer(p params) int {
     const (
         allocateID = 0 // Ask PM for a fresh timer identifier.
-        minPeriod  = 1 // Keep the popup timer period positive in milliseconds.
+        minPeriod  = 1 // Keep the timer interval positive in milliseconds.
     )
 
     id := p[2]
@@ -120,7 +162,22 @@ func (m *Machine) winStartTimer(p params) int {
         id = m.next()
     }
 
-    if m.parents[p[1]] == hwndDesktop && p[1] != m.frameHWND ||
+    if m.parents[p[1]] == hwndObject && m.systemClasses[p[1]] == registeredClass &&
+        m.procs[p[1]] != nullPointer && !m.destroying[p[1]] {
+        key := pair{p[1], id}
+
+        //bound pending timer state by the capacity of a PM message queue
+        if _, running := m.objectTimers[key]; !running && len(m.objectTimers) >= maxQueuedMessages {
+            return nullHandle
+        }
+
+        if m.objectTimers == nil {
+            m.objectTimers = make(map[pair]objectTimer)
+        }
+
+        period := time.Duration(max(minPeriod, p[3])) * time.Millisecond
+        m.objectTimers[key] = objectTimer{next: time.Now().Add(period), interval: period}
+    } else if m.parents[p[1]] == hwndDesktop && p[1] != m.frameHWND ||
         p[1] != nullHandle && p[1] == m.hotWindow && m.procs[p[1]] != nullPointer {
         m.timerSerial++
 
@@ -130,8 +187,10 @@ func (m *Machine) winStartTimer(p params) int {
     return id
 }
 
-// winStopTimer drops a matching popup timer without disturbing a replacement.
+// winStopTimer drops a matching timer without disturbing another window.
 func (m *Machine) winStopTimer(p params) int {
+    delete(m.objectTimers, pair{p[1], p[2]})
+
     if m.popupTimers[p[1]].id == p[2] {
         delete(m.popupTimers, p[1])
     }
@@ -139,7 +198,7 @@ func (m *Machine) winStopTimer(p params) int {
     return pmTrue
 }
 
-// winGetCurrentTime returns the session call counter used as the virtual PM clock.
+// winGetCurrentTime uses the same millisecond counter as QSV_MS_COUNT.
 func (m *Machine) winGetCurrentTime(_ params) int {
-    return m.Calls
+    return m.uptimeMS(time.Now())
 }

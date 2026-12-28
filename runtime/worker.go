@@ -74,13 +74,17 @@ type worker struct {
     wake                  time.Time // DosSleep deadline. Resumption returns NO_ERROR.
 }
 
-// WakeDelay returns the delay in milliseconds before the next worker turn.
+// noWake indicates that the host needs no timer for the next guest turn.
+const noWake = 0
+
+// WakeDelay returns the delay in milliseconds before the next worker turn
+// or object-window timer.
 // Zero means no timer is needed. Pending wakes never block host input.
 func (m *Machine) WakeDelay() int {
     const nextTurn = 1 // A millisecond lets already queued input run first.
 
     if m.stopped || m.Busy() || m.Modal() {
-        return 0
+        return noWake
     }
 
     if m.parallel != nil && m.parallel.pending {
@@ -89,6 +93,12 @@ func (m *Machine) WakeDelay() int {
 
     var next time.Time
 
+    for _, timer := range m.objectTimers {
+        if next.IsZero() || timer.next.Before(next) {
+            next = timer.next
+        }
+    }
+
     for _, w := range m.blocked {
         if !w.suspended && !w.wake.IsZero() && (next.IsZero() || w.wake.Before(next)) {
             next = w.wake
@@ -96,7 +106,7 @@ func (m *Machine) WakeDelay() int {
     }
 
     if next.IsZero() {
-        return 0
+        return noWake
     }
 
     remaining := (time.Until(next) + time.Millisecond - 1) / time.Millisecond

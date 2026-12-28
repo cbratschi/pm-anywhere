@@ -60,7 +60,7 @@ func (p *Presentation) FullScreen() bool {
 
 // PointerHidden reports whether the guest has hidden the client pointer.
 func (p *Presentation) PointerHidden() bool {
-    return p.pointerHidden
+    return p.pointerLevel > visibleLevel
 }
 
 // positionDialogControl keeps the rectangles used by PM paint and hit testing

@@ -26,6 +26,21 @@ func (m *Machine) repaintClient() {
     }
 }
 
+// setInsertMode updates the machine-wide entry mode and returns the old
+// SV_INSERTMODE flag for EM_SETINSERTMODE.
+func (m *Machine) setInsertMode(insert bool) int {
+    previous := m.winQuerySysValue(params{hwndDesktop, svInsertMode})
+    value := pmFalse
+
+    if insert {
+        value = pmTrue
+    }
+
+    m.winSetSysValue(params{hwndDesktop, svInsertMode, value})
+
+    return previous
+}
+
 // Key sends a character or PM virtual key to the focused window. An unbound
 // F1 key requests WM_HELP from the active dialog or application frame.
 // Use zero for an absent character or key. Modifiers are KC_SHIFT (8),
@@ -72,6 +87,10 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
         return nil
     }
 
+    if vk == vkInsert && flags & keyModifiers == 0 {
+        m.setInsertMode(m.winQuerySysValue(params{hwndDesktop, svInsertMode}) == pmFalse)
+    }
+
     if m.FixedDialog() && flags & (kcCtrl | kcAlt) == 0 {
         if vk == vkTab || vk == vkBackTab {
             return m.TabDialog(nullHandle, vk == vkBackTab || flags & kcShift != 0)
@@ -102,7 +121,7 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
         m.queryHelp(m.commandTarget()) != 0 {
         m.post(event{m.commandTarget(), wmHelp, 0, cmdSrcAccelerator})
     } else {
-        m.post(event{m.focus, wmChar, flags | 1 << wordBits, code | vk << wordBits})
+        m.post(event{m.focus, wmChar, flags | singleKey, code | vk << wordBits})
 
         if m.hasCaret {
             m.repaintClient()

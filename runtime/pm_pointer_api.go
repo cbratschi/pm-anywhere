@@ -87,9 +87,14 @@ func (m *Machine) winDrawPointer(p params) int {
     return m.drawPointer(p)
 }
 
-// winShowPointer changes pointer visibility in the guest view.
+// winShowPointer pairs nested hide requests. An extra show request
+// cannot lower SV_POINTERLEVEL past its visible state.
 func (m *Machine) winShowPointer(p params) int {
-    m.pointerHidden = p[1] == pmFalse
+    if p[1] == pmFalse {
+        m.pointerLevel++
+    } else if m.pointerLevel > visibleLevel {
+        m.pointerLevel--
+    }
 
     return pmTrue
 }
@@ -151,8 +156,10 @@ func (m *Machine) winQueryCapture(_ params) int {
 func (m *Machine) winGetKeyState(p params) int {
     const released = 0 // No key-down or toggle flags are set.
 
+    modifiers := m.dragModifiers | m.windows.keyModifiers
+
     if p[1] >= vkShift && p[1] <= vkAlt &&
-        m.dragModifiers & (kcShift << (p[1] - vkShift)) != 0 {
+        modifiers & (kcShift << (p[1] - vkShift)) != 0 {
         return keyPressed
     }
 
@@ -180,13 +187,20 @@ func (m *Machine) winDestroyCursor(p params) int {
     return pmTrue
 }
 
-// winShowCursor changes visibility only for the requesting window's caret.
+// winShowCursor pairs hide and show requests from the cursor owner.
+// PM rejects a redundant show without decrementing below zero.
 func (m *Machine) winShowCursor(p params) int {
-    if m.caret.window != p[0] {
+    if m.caret.window == nullHandle || m.caret.window != p[0] {
         return pmFalse
     }
 
-    m.caret.visible = p[1] != pmFalse
+    if p[1] == pmFalse {
+        m.caret.hideLevel++
+    } else if m.caret.hideLevel > visibleLevel {
+        m.caret.hideLevel--
+    } else {
+        return pmFalse
+    }
 
     return pmTrue
 }

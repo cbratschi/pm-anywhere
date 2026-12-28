@@ -303,6 +303,8 @@ type runLimits struct {
 // A later event can use the same allowance if it creates new windows.
 // On return to the same interactive client, deliver any deferred mouse release.
 func (m *Machine) Run() error {
+    m.postObjectTimer(time.Now())
+
     if err := m.runStep(); err != nil {
         return err
     }

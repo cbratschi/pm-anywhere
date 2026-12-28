@@ -137,7 +137,7 @@ func (m *Machine) Canvas() *ClientView {
         }
     }
 
-    if c := m.caret; c.visible &&
+    if c := m.caret; c.hideLevel == visibleLevel &&
         c.window == m.clientHWND &&
         c.width > 0 &&
         c.width <= 256 &&

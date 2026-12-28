@@ -176,6 +176,9 @@ func (m *Machine) controlMessage(c *standardControl, msg, a, b int) (int, bool) 
             case emQueryReadOnly, emSetReadOnly: // EM_QUERYREADONLY, EM_SETREADONLY
                 return c.entryProtection(msg, a), true
 
+            case emSetInsertMode:
+                return m.setInsertMode(uint16(a) != pmFalse), true
+
             case emClear: // EM_CLEAR
                 text := []rune(m.titles[h])
                 first := min(c.rangeMP & wordMask, len(text))

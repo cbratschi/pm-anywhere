@@ -67,11 +67,18 @@ type event [4]int
 // pair holds a compound handle key or a width and height in client pixels.
 type pair [2]int
 
+// visibleLevel and initialCursorLevel are PM hide counts. A newly created
+// insertion point stays hidden until its owner calls WinShowCursor.
+const (
+    visibleLevel       = 0
+    initialCursorLevel = 1
+)
+
 // cursor is the insertion point in PM coordinates, relative to its owner.
 type cursor struct {
     window, x, y, width, height int
     style                       int // CURSOR_FRAME, CURSOR_HALFTONE and CURSOR_FLASH bits.
-    visible                     bool
+    hideLevel                   int // SV_CURSORLEVEL, including nested WinShowCursor calls.
 }
 
 // Presentation stores the PM state of one guest frame. Hosts inspect its controls
@@ -118,6 +125,7 @@ type Presentation struct {
     checks                   map[int]int
     controls                 map[int]*standardControl // Standard controls created by WinCreateWindow.
     popupTimers              map[int]popupTimer       // Pending hover timers for popups and PM controls.
+    objectTimers             map[pair]objectTimer     // WM_TIMER deadlines by object window and timer ID.
     timerSerial              int
     dialogItems              []dialogItem
     modal                    *modalDialog
@@ -173,7 +181,7 @@ type Presentation struct {
     choiceDrag    *scrollDrag          // Temporary capture in the host combo list, independent of its owner.
     restoreBars   int                  // Combined bar height before the frame detached its controls.
     fullScreen    bool                 // A borderless frame has requested the entire desktop.
-    pointerHidden bool                 // WinShowPointer can hide the host pointer over the guest client.
+    pointerLevel  int                  // Outstanding WinShowPointer hide calls, clamped at zero.
     pointerShape  int                  // Last HPOINTER assigned by WinSetPointer.
     windows       windowState
     dragModifiers int    // KC_SHIFT, KC_CTRL and KC_ALT while captured.

@@ -12,51 +12,95 @@ import (
 // verticalScrollWidth is SV_CXVSCROLL in logical pixels, shared with system dialogs.
 const verticalScrollWidth = 14
 
-// systemValue reports virtual PM dimensions in logical, unscaled coordinates.
-// No host desktop handles or per-monitor information enter the guest.
+// pmDefaults catalogs the virtual desktop in PM pels and milliseconds.
+// The dimensions match the frame and scroll controls. The alarm pitches
+// (Hz) and lengths (ms) follow the PM SYSVALS sample. Input bindings have
+// a WM_* or VK_* in the low word and KC_* modifiers in the high word.
+// Reserved slots and unsupported gestures and devices stay disabled.
+var pmDefaults = [svCSysValues]int{
+    svDblClkTime:      500,
+    svCxDblClk:        4,
+    svCyDblClk:        4,
+    svCxSizeBorder:    4,
+    svCySizeBorder:    4,
+    svAlarm:           pmTrue,
+    svCursorRate:      500, // Matches the host caret blink timer.
+    svFirstScrollRate: scrollInitialDelay,
+    svScrollRate:      scrollRepeatDelay,
+    svWarningFreq:     880,
+    svNoteFreq:        1760,
+    svErrorFreq:       440,
+    svWarningDuration: 50,
+    svNoteDuration:    100,
+    svErrorDuration:   100,
+
+    svCxScreen:       1280,
+    svCyScreen:       800,
+    svCxVScroll:      verticalScrollWidth,
+    svCyHScroll:      16,
+    svCyVScrollArrow: 17,
+    svCxHScrollArrow: 16,
+    svCxBorder:       1,
+    svCyBorder:       1,
+    svCxDlgFrame:     4,
+    svCyDlgFrame:     4,
+    svCyTitleBar:     18,
+    svCyVSlider:      16,
+    svCxHSlider:      16,
+    svCxMinMaxButton: 18,
+    svCyMinMaxButton: 18,
+    svCyMenu:         21,
+    svCxFullScreen:   1280,
+    svCyFullScreen:   800,
+    svCxIcon:         32,
+    svCyIcon:         32,
+    svCxPointer:      32,
+    svCyPointer:      32,
+
+    svCMouseButtons:     mouseButtons,
+    svCTimers:           maxQueuedMessages,
+    svMousePresent:      pmTrue,
+    svCxByteAlign:       1,
+    svCyByteAlign:       1,
+    svInsertMode:        pmFalse, // Preserve the virtual desktop's initial overtype mode.
+    svMenuRollDownDelay: 160,     // Same hover delay as the PM submenu host.
+    svAltMnemonic:       pmTrue,
+    svCxIconTextWidth:   80,
+    svCIconTextLines:    1, // Minimized frames display one title line.
+    svCxMotion:          1, // Captured motion starts on the first displaced pel.
+    svCyMotion:          1,
+
+    svBeginDrag:     wmButton2MotionStart,
+    svEndDrag:       wmButton2MotionEnd,
+    svSingleSelect:  wmButton1Click,
+    svOpen:          wmButton1DblClk,
+    svContextMenu:   wmButton2Click,
+    svTextEdit:      wmButton1Click | kcAlt << wordBits,
+    svBeginSelect:   wmButton1MotionStart,
+    svEndSelect:     wmButton1MotionEnd,
+    svSelectKB:      vkSpace,
+    svOpenKB:        vkEnter,
+    svContextMenuKB: vkF10 | kcShift << wordBits,
+    svContextHelpKB: vkF1,
+    svTextEditKB:    vkF9 | kcShift << wordBits,
+}
+
+// systemValue reports a virtual PM default in logical, unscaled units.
+// An unknown signed LONG index cannot address other desktop state.
 func systemValue(index int) int {
-    switch index {
-        case svCxDblClk, svCyDblClk, svCxSizeBorder, svCySizeBorder, svCxDlgFrame, svCyDlgFrame:
-            return 4
-
-        case svCxScreen, svCxFullScreen:
-            return 1280
-
-        case svCyScreen, svCyFullScreen:
-            return 800
-
-        case svCxVScroll: // SV_CXVSCROLL
-            return verticalScrollWidth
-
-        case svCyVScrollArrow: // SV_CYVSCROLLARROW
-            return 17
-
-        case svCyHScroll, svCxHScrollArrow, svCyVSlider, svCxHSlider:
-            return 16
-
-        case svCxBorder, svCyBorder, svCxByteAlign, svCyByteAlign:
-            return 1
-
-        case svCyTitleBar, svCxMinMaxButton, svCyMinMaxButton:
-            return 18
-
-        case svCyMenu:
-            return 21
-
-        case svCxIcon, svCyIcon, svCxPointer, svCyPointer:
-            return 32
-
-        case svCxIconTextWidth:
-            return 80
+    if index < 0 || index >= len(pmDefaults) {
+        return pmFalse
     }
 
-    return 0
+    return pmDefaults[index]
 }
 
 // bitmapInfo writes a 12-byte legacy or extended header and returns zero
 // for unknown handles or unsupported sizes. The monochrome mask contains
 // a pair of vertically stacked images.
 func (m *Machine) bitmapInfo(handle, out int, legacy bool) int {
+    const monochromeDepth = 1 // One bit per pel in a two-color mask.
+
     if out == 0 {
         return 0
     }
@@ -65,14 +109,14 @@ func (m *Machine) bitmapInfo(handle, out int, legacy bool) int {
 
     switch {
         case handle == treePlus || handle == treeMinus:
-            width, height, depth = treeBitmapSize, treeBitmapSize, 1
+            width, height, depth = treeBitmapSize, treeBitmapSize, monochromeDepth
 
         case handle == checkBoxes:
             //four states across and three button styles down
             width, height, depth = 52, 39, 4
 
         case handle == comboDown:
-            width, height, depth = 8, 8, 1
+            width, height, depth = comboCell, comboCell, monochromeDepth
 
         case m.bitmaps[handle] != nil:
             bounds := m.bitmaps[handle].Bounds()
