@@ -75,6 +75,7 @@ type window struct {
     strips        []stripKey
     cursor        clientCursor // Current PM artwork for this interpreter.
     popups        []popupImage // Retained guest pixels at each visible menu depth.
+    glKeyMonitor  uintptr      // Optional native input route for this plain GL window.
     glFrame       *image.RGBA  // Last immutable plain GL raster uploaded to Tk.
     glSize        image.Point  // Point extent of the retained GL canvas image.
     surface       surface
@@ -555,6 +556,7 @@ func (w *window) dispatch(event []string) error {
 // closeSurfaces releases all native pixel storage before a window or
 // suspended dialog loses its interpreter.
 func (w *window) closeSurfaces() {
+    w.releaseNativeGLKeys()
     w.cursor.close()
     w.surface.layer.close()
     w.rasters.close()

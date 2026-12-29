@@ -12,10 +12,10 @@ const noDialog = 0
 // documentWindow retains a standard PM frame and its own native input queue.
 // A dialog temporarily replaces the interpreter without creating a document.
 type documentWindow struct {
-    window     *window
-    view       *pm.Presentation // Standard frame to paint while a sibling owns the guest.
-    interp     uintptr
-    temporary  bool // The initial interpreter is reused by Run and VP2.
+    window    *window
+    view      *pm.Presentation // Standard frame to paint while a sibling owns the guest.
+    interp    uintptr
+    temporary bool // The initial interpreter is reused by Run and VP2.
 }
 
 // openDocument builds the active frame in the selected interpreter. A sibling
@@ -52,6 +52,10 @@ func (s *nativeSession) openDocument(m *pm.Machine, opts Options, temporary bool
         }
 
         showApplication()
+
+        if w.glFrame != nil {
+            w.focusNativeGLWindow()
+        }
     }
 
     return nil

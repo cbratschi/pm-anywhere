@@ -310,12 +310,15 @@ func (w *window) paintGLClient(client *pm.ClientView) bool {
     if frame == nil {
         w.glFrame = nil
 
+        w.releaseNativeGLKeys()
+
         call("set", "::plainGLClient", "0")
 
         return false
     }
 
     call("set", "::plainGLClient", "1")
+    w.installNativeGLKeys()
 
     size := image.Pt(pixels(client.Width, w.dpi), pixels(client.Height, w.dpi))
 
@@ -401,6 +404,8 @@ func (w *window) renderClient() {
 
     if client == nil && strip == nil {
         w.glFrame = nil
+
+        w.releaseNativeGLKeys()
 
         call("set", "::plainGLClient", "0")
         w.releaseStrips(0)
@@ -488,6 +493,8 @@ func (w *window) renderClient() {
 
     if client == nil {
         w.glFrame = nil
+
+        w.releaseNativeGLKeys()
 
         call("set", "::plainGLClient", "0")
         w.renderFields(nil, strip)

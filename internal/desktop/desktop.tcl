@@ -155,6 +155,7 @@ proc sendSize {} {
 proc buildWindow {} {
     global face blue
     set ::plainGLClient 0
+    set ::nativeGLKeyCount 0
     pmMenu::close
     hideTool
     unset -nocomplain ::popupHandle ::popupCount ::level ::menuBounds
@@ -1483,6 +1484,9 @@ proc clientKey {key text state {transition key}} {
     if {$text ne "" && ($vk == 0 || $key eq "space")} {scan $text %c ch}
     if {$vk || $ch} {
         set flags [pointerFlags $state]
+        if {[info exists ::plainGLClient] && $::plainGLClient && [info exists ::env(PMANYWHERE_GL_INPUT_TRACE)]} {
+            puts stderr "GL Tk key queued, virtual=$vk"
+        }
         post $transition $ch $vk $flags
     }
 }

@@ -12,6 +12,13 @@ import (
     pm "pmanywhere/runtime"
 )
 
+// Native test key IDs select the original viewer's documented controls.
+const (
+    glTestOrbit = iota
+    glTestZoomIn
+    glTestZoomOut
+)
+
 // checkNativeGL checks the real Tk event queue and original guest render
 // path, including repeated input and timer wakes instead of a single frame.
 func checkNativeGL(archive, member, args string, assets []string, logo bool) error {
@@ -131,9 +138,10 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
 
     if logo {
         call("event", "generate", ".paper.view", "<ButtonPress-1>", "-x", num(x), "-y", num(y))
-    } else {
-        call("event", "generate", ".paper.view", "<ButtonPress-1>", "-x", num(x), "-y", num(y))
-        call("event", "generate", ".paper.view", "<ButtonRelease-1>", "-x", num(x), "-y", num(y))
+    } else if os.Getenv("PMANYWHERE_GL_UI_NO_CLICK") == "" {
+        if err := nativeGLTestClick(x, y); err != nil {
+            return err
+        }
     }
 
     if err := drain(); err != nil {
@@ -144,7 +152,7 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
         if logo {
             call("event", "generate", ".paper.view", "<B1-Motion>", "-x", num(x + dx * (i + 1)), "-y", num(y + dy * (i + 1)))
         } else {
-            if err := nativeGLTestArrow(); err != nil {
+            if err := nativeGLTestKey(glTestOrbit); err != nil {
                 return err
             }
         }
@@ -174,6 +182,38 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
         prior = next
 
         fmt.Printf("%s changed frame %d at %s\n", member, i + 1, time.Since(start))
+    }
+
+    if !logo {
+        for _, key := range []int{glTestZoomIn, glTestZoomOut} {
+            if err := nativeGLTestKey(key); err != nil {
+                return err
+            }
+
+            deadline := time.Now().Add(waitLimit)
+
+            for time.Now().Before(deadline) {
+                if err := drain(); err != nil {
+                    return err
+                }
+
+                next := snapshot()
+
+                if next != prior {
+                    prior = next
+
+                    fmt.Printf("%s zoom key %d changed the visible frame\n", member, key)
+
+                    break
+                }
+
+                time.Sleep(tick)
+            }
+
+            if time.Now().After(deadline) {
+                return fmt.Errorf("%s zoom key %d did not change the frame", member, key)
+            }
+        }
     }
 
     if logo {

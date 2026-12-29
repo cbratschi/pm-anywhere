@@ -749,3 +749,21 @@ func (m *Machine) OpenGLClientFrame(view *ClientView) *image.RGBA {
 
     return front
 }
+
+// FocusOpenGLClient activates an unclaimed plain GL client for an explicit
+// host keyboard action. The original viewer does not always acquire PM
+// focus during startup, so a key sent to NULLHANDLE otherwise reaches the
+// message queue without a target. Retain a deliberate active guest control,
+// popup, dialog, or disabled window instead of stealing its focus.
+func (m *Machine) FocusOpenGLClient() error {
+    if m.Busy() || m.windows.inputDisabled || m.Modal() || m.Context != nil ||
+        m.popupWindow() != nullHandle || m.focus == m.clientHWND ||
+        m.focus != nullHandle && m.focus != m.frameHWND ||
+        m.OpenGLClientFrame(m.Canvas()) == nil || m.windowDisabled(m.clientHWND) {
+        return nil
+    }
+
+    m.inputFocus = m.clientHWND
+
+    return m.Run()
+}

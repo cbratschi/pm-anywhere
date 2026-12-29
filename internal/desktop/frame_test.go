@@ -15,7 +15,7 @@ import (
 
 // TestMain keeps the optional benchmark and frame checks on Tk's startup thread.
 func TestMain(m *testing.M) {
-    if os.Getenv("PMANYWHERE_GL_UI_TEST") == "1" {
+    if mode := os.Getenv("PMANYWHERE_GL_UI_TEST"); mode != "" {
         runtime.LockOSThread()
 
         if err := initializeFrameTest(); err != nil {
@@ -23,17 +23,26 @@ func TestMain(m *testing.M) {
             os.Exit(1)
         }
 
-        if err := checkDialogApplication(func() error {
-            return checkNativeGL("gllogo-ibm-glut.zip", "gllogo.exe", "", []string{"ENV.SRC", "FONT.SRC", "STRING.SRC"}, true)
-        }); err != nil {
-            fmt.Fprintln(os.Stderr, err)
-            os.Exit(1)
+        if mode == "1" || mode == "logo" {
+            if err := checkDialogApplication(func() error {
+                return checkNativeGL("gllogo-ibm-glut.zip", "gllogo.exe", "", []string{"ENV.SRC", "FONT.SRC", "STRING.SRC"}, true)
+            }); err != nil {
+                fmt.Fprintln(os.Stderr, err)
+                os.Exit(1)
+            }
         }
 
-        if err := checkDialogApplication(func() error {
-            return checkNativeGL("ogf-native-helpers.zip", "ogf_os2.exe", "C:\\2101.3DS", []string{"2101.3DS"}, false)
-        }); err != nil {
-            fmt.Fprintln(os.Stderr, err)
+        if mode == "1" || mode == "native" {
+            if err := checkDialogApplication(func() error {
+                return checkNativeGL("ogf-native-helpers.zip", "ogf_os2.exe", "C:\\2101.3DS", []string{"2101.3DS"}, false)
+            }); err != nil {
+                fmt.Fprintln(os.Stderr, err)
+                os.Exit(1)
+            }
+        }
+
+        if mode != "1" && mode != "logo" && mode != "native" {
+            fmt.Fprintln(os.Stderr, "unknown GL UI test mode")
             os.Exit(1)
         }
 

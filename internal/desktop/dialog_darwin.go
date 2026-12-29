@@ -6,12 +6,17 @@ package desktop
 #include <stdint.h>
 uintptr_t pmOwnDialog(uintptr_t parent, uintptr_t child);
 void pmReleaseDialog(uintptr_t child, uintptr_t token);
-int pmTestRightArrow(uintptr_t drawable);
+int pmTestGLKey(uintptr_t drawable, int key);
+int pmFocusGLWindow(uintptr_t drawable);
+uintptr_t pmMonitorGLKeys(uintptr_t drawable, uintptr_t interp);
+void pmReleaseGLKeys(uintptr_t monitor);
+int pmTestGLClick(uintptr_t drawable);
 */
 import "C"
 
 import (
     "fmt"
+    "os"
     "strconv"
 
     pm "pmanywhere/runtime"
@@ -223,13 +228,51 @@ func (w *window) restyleWindows(theme string) {
     }
 }
 
-// nativeGLTestArrow sends an AppKit Right Arrow only to the current test
-// window. It reports a missing or non-key window before dispatch.
-func nativeGLTestArrow() error {
+// nativeGLTestKey sends an AppKit orbit or zoom key only to the current
+// test window. It reports a missing or non-key window before dispatch.
+func nativeGLTestKey(key int) error {
     const queuedEvent = 1 // AppKit accepted the window-local test event.
 
-    if result := int(C.pmTestRightArrow(macDrawable())); result != queuedEvent {
+    if result := int(C.pmTestGLKey(macDrawable(), C.int(key))); result != queuedEvent {
         return fmt.Errorf("Aqua test window cannot receive physical key events (%d)", result)
+    }
+
+    return nil
+}
+
+// focusNativeGLWindow activates the real Aqua document on an explicit
+// GL launch or client press. Timer-driven paints never steal host focus.
+func (w *window) focusNativeGLWindow() {
+    if C.pmFocusGLWindow(macDrawable()) != 0 {
+        call("focus", "-force", ".paper.view")
+
+        w.installNativeGLKeys()
+    }
+}
+
+// installNativeGLKeys restores the window-local route when a plain GL frame
+// becomes visible again, without activating or raising any window.
+func (w *window) installNativeGLKeys() {
+    if os.Getenv("PMANYWHERE_GL_INPUT_TRACE") != "" &&
+        w.glKeyMonitor == 0 && call("winfo", "ismapped", ".") == "1" {
+        w.glKeyMonitor = uintptr(C.pmMonitorGLKeys(macDrawable(), C.uintptr_t(activeInterpreter())))
+    }
+}
+
+// releaseNativeGLKeys removes the window-local event filter before its
+// canvas, interpreter or document is replaced.
+func (w *window) releaseNativeGLKeys() {
+    if w.glKeyMonitor != 0 {
+        C.pmReleaseGLKeys(C.uintptr_t(w.glKeyMonitor))
+
+        w.glKeyMonitor = 0
+    }
+}
+
+// nativeGLTestClick posts a real Aqua click to the current test window.
+func nativeGLTestClick(x, y int) error {
+    if C.pmTestGLClick(macDrawable()) == 0 {
+        return fmt.Errorf("Aqua GL window was not key when clicked")
     }
 
     return nil

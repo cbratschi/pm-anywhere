@@ -2,6 +2,7 @@ package desktop
 
 import (
     "fmt"
+    "os"
     "slices"
     "strings"
 
@@ -123,6 +124,22 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
 
     w := s.window
     m := w.guest
+
+    // A press on a plain GL document is explicit user intent to activate it.
+    // Do not change focus for timer wakes or for any other application.
+    if w.glFrame != nil && (event[0] == "click" || event[0] == "beginDrag" || event[0] == "doubleClick") {
+        w.focusNativeGLWindow()
+    }
+
+    if w.glFrame != nil && event[0] == "key" {
+        if err := m.FocusOpenGLClient(); err != nil {
+            return nil, false, err
+        }
+
+        if os.Getenv("PMANYWHERE_GL_INPUT_TRACE") != "" {
+            fmt.Fprintln(os.Stderr, "GL PM key dispatched to active client")
+        }
+    }
 
     s.audio.mixer.sync(m)
 
