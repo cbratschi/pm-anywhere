@@ -201,6 +201,10 @@ func (m *Machine) glGetString(p params) int {
         case glRendererString:
             value = "PM Anywhere software fixed-function prototype"
 
+            if glMetalRequested() {
+                value = "PM Anywhere Metal/CPU fixed-function prototype"
+            }
+
         case glVersionString:
             value = "0.3 experimental OpenGL subset"
 

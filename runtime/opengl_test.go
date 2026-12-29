@@ -417,7 +417,7 @@ func TestOpenGLOGFViewer(t *testing.T) {
         t.Helper()
 
         //Files are private evidence, never a bundled fixture or public asset.
-        path := "../../ogf-phase5-" + runtime.GOOS + "-" + label + ".png"
+        path := "../../ogf-phase6-" + runtime.GOOS + "-" + label + ".png"
         f, err := os.Create(path)
 
         if err != nil {
@@ -469,6 +469,7 @@ func TestOpenGLOGFViewer(t *testing.T) {
     }
 
     save("resize", resized)
+    t.Logf("hardware raster: %d successful submissions, %d fallbacks", context.gpuFrames, context.gpuFallbacks)
 }
 
 // TestOpenGLClientFrame confirms that the accelerated native upload path
@@ -508,5 +509,227 @@ func TestOpenGLClientFrame(t *testing.T) {
 
     if m.OpenGLClientFrame(&copy) != nil {
         t.Fatal("additional PM drawing bypassed composition")
+    }
+}
+
+// TestOpenGLMetalRaster exercises the opt-in real Metal render and color/depth
+// readback on supported hosts. The reference CPU backend stays the default.
+func TestOpenGLMetalRaster(t *testing.T) {
+    if !glMetalAvailable() {
+        t.Skip("native Metal device or pipeline unavailable")
+    }
+
+    t.Setenv("PMANYWHERE_GL_GPU", "metal")
+
+    m := newAPIMachine(t)
+
+    glTestContext(t, m)
+    glTestCall(t, m, "glClearColor", 0, 0, 0, glTestFloat(1))
+    glTestCall(t, m, "glClear", glColorBufferBit | glDepthBufferBit)
+    glTestCall(t, m, "glEnable", glDepthTest)
+    glTestCall(t, m, "glColor3f", glTestFloat(1), 0, 0)
+    glTestTriangle(t, m, -0.5)
+    glTestCall(t, m, "glColor3f", 0, glTestFloat(1), 0)
+    glTestTriangle(t, m, 0.5)
+    glTestCall(t, m, "pglSwapBuffers", pmAnchor, m.clientHWND)
+
+    g := m.glCurrent()
+    front := m.opengl.front[m.clientHWND]
+
+    if g.gpuFrames != 1 || g.gpuFallbacks != 0 || front == nil {
+        t.Fatalf("Metal did not complete a successful draw: %d GPU frames, %d fallbacks", g.gpuFrames, g.gpuFallbacks)
+    }
+
+    center := front.Rect.Size().Div(2)
+    want := color.RGBA{R: 255, A: 255}
+
+    if got := front.RGBAAt(center.X, center.Y); got != want {
+        t.Fatalf("GPU depth and color readback: %v, want %v", got, want)
+    }
+
+    const nearDepth = 0.25 // NDC -0.5 maps to normalized window depth 0.25.
+
+    if got := g.depth[center.Y * front.Rect.Dx() + center.X]; math.Abs(got - nearDepth) > 1e-6 {
+        t.Fatalf("Metal depth readback = %v, expected %v", got, nearDepth)
+    }
+
+    // A software draw after a swap must honor the depth written by Metal.
+    glTestCall(t, m, "glColor3f", 0, 0, glTestFloat(1))
+    glTestTriangle(t, m, 0)
+    glTestCall(t, m, "pglSwapBuffers", pmAnchor, m.clientHWND)
+
+    if got := m.opengl.front[m.clientHWND].RGBAAt(center.X, center.Y); got != want {
+        t.Fatalf("software continuation did not preserve GPU depth: %v", got)
+    }
+
+    // Separate full-surface clears and the standard GL source-alpha blend
+    // are the combination used by the original IBM GLUT logo.
+    glTestCall(t, m, "glClearColor", 0, 0, glTestFloat(1), glTestFloat(1))
+    glTestCall(t, m, "glClear", glColorBufferBit)
+    glTestCall(t, m, "glClear", glDepthBufferBit)
+    glTestCall(t, m, "glEnable", glBlend)
+    glTestCall(t, m, "glBlendFunc", glSrcAlpha, glOneMinusSrcAlpha)
+    glTestCall(t, m, "glColor4f", glTestFloat(1), 0, 0, glTestFloat(0.5))
+    glTestTriangle(t, m, 0)
+    glTestCall(t, m, "pglSwapBuffers", pmAnchor, m.clientHWND)
+
+    blended := g.buffer.NRGBAAt(center.X, center.Y)
+
+    // Independent source-over expectation, allowing one UNORM rounding unit.
+    const (
+        halfChannel             = 128
+        alphaChannel            = 191
+        roundingTolerance       = 1
+        separateClearSubmission = 2
+    )
+
+    if g.gpuFrames != separateClearSubmission || g.gpuFallbacks != 0 ||
+        math.Abs(float64(blended.R) - halfChannel) > roundingTolerance ||
+        math.Abs(float64(blended.B) - halfChannel) > roundingTolerance ||
+        math.Abs(float64(blended.A) - alphaChannel) > roundingTolerance || blended.G != 0 {
+        t.Fatalf("Metal consecutive clears or blend incorrect: %v, submissions %d", blended, g.gpuFrames)
+    }
+
+    // An unsupported fragment operation must first materialize and preserve
+    // the earlier GPU commands, then execute through software.
+    glTestCall(t, m, "glDisable", glBlend)
+    glTestCall(t, m, "glClear", glColorBufferBit | glDepthBufferBit)
+    glTestCall(t, m, "glColor3f", glTestFloat(1), 0, 0)
+    glTestTriangle(t, m, -0.5)
+    glTestCall(t, m, "glEnable", glAlphaTest)
+    glTestCall(t, m, "glAlphaFunc", glNever, 0)
+    glTestCall(t, m, "glColor3f", 0, glTestFloat(1), 0)
+    glTestTriangle(t, m, -0.75)
+    glTestCall(t, m, "pglSwapBuffers", pmAnchor, m.clientHWND)
+
+    const hybridSubmission = 3
+
+    if g.gpuFrames != hybridSubmission || g.gpuFallbacks != 0 ||
+        m.opengl.front[m.clientHWND].RGBAAt(center.X, center.Y) != want {
+        t.Fatal("unsupported GPU state did not preserve the earlier hardware frame")
+    }
+}
+
+// BenchmarkOpenGLRaster compares only the reference rasterizer and Metal
+// raster/readback on the same large already-projected overlapping triangles.
+// Guest CPU, API dispatch and Tk presentation are deliberately excluded.
+func BenchmarkOpenGLRaster(b *testing.B) {
+    const (
+        width  = 1024
+        height = 768
+        passes = 6
+    )
+
+    screen := image.Pt(width, height)
+    triangle := [3]glScreenVertex{
+        {x: 0, y: 0, z: 0.5, invW: 1, color: glVector{1, 0, 0, 1}},
+        {x: width, y: 0, z: 0.5, invW: 1, color: glVector{0, 1, 0, 1}},
+        {x: 0, y: height, z: 0.5, invW: 1, color: glVector{0, 0, 1, 1}},
+    }
+
+    for _, backend := range []string{"cpu", "metal"} {
+        b.Run(backend, func(b *testing.B) {
+            if backend == "metal" && !glMetalAvailable() {
+                b.Skip("native Metal device unavailable")
+            }
+
+            b.Setenv("PMANYWHERE_GL_GPU", backend)
+
+            g := &glContext{
+                clearColor: color.NRGBA{A: 255},
+                clearDepth: 1,
+                depthWrite: true,
+                depthFunc:  glLess,
+            }
+
+            g.resize(screen)
+
+            b.ResetTimer()
+
+            for range b.N {
+                fillGLColor(g.buffer, g.clearColor)
+
+                for i := range g.depth {
+                    g.depth[i] = g.clearDepth
+                }
+
+                g.gpuClearColor, g.gpuClearDepth = g.clearColor, g.clearDepth
+
+                g.startHardwareFrame()
+
+                g.rasterWork = glMaxRasterSamples
+
+                for range passes {
+                    g.rasterTriangle(triangle[0], triangle[1], triangle[2])
+                }
+
+                g.finishHardware()
+            }
+
+            b.StopTimer()
+
+            if backend == "metal" && g.gpuFrames != b.N {
+                b.Fatalf("expected %d actual GPU frames, got %d", b.N, g.gpuFrames)
+            }
+        })
+    }
+}
+
+// TestOpenGLDeferredReplay checks that a failed deferred GPU submission can
+// reconstruct the original CPU color and depth without the host GPU.
+func TestOpenGLDeferredReplay(t *testing.T) {
+    const extent = 32
+
+    makeContext := func() *glContext {
+        g := &glContext{
+            clearColor:   color.NRGBA{A: 255},
+            clearDepth:   1,
+            depthEnabled: true,
+            depthWrite:   true,
+            depthFunc:    glLess,
+        }
+
+        g.resize(image.Pt(extent, extent))
+        fillGLColor(g.buffer, g.clearColor)
+
+        g.rasterWork = glMaxRasterSamples
+
+        return g
+    }
+
+    reference, deferred := makeContext(), makeContext()
+    deferred.gpu = &glGPUFrame{clear: deferred.clearColor, depth: deferred.clearDepth}
+
+    for _, g := range []*glContext{reference, deferred} {
+        a := glScreenVertex{x: 2, y: 2, z: 0.25, invW: 1, color: glVector{1, 0, 0, 1}}
+        b := glScreenVertex{x: 30, y: 2, z: 0.25, invW: 1, color: glVector{0, 1, 0, 1}}
+        c := glScreenVertex{x: 2, y: 30, z: 0.25, invW: 1, color: glVector{0, 0, 1, 1}}
+
+        g.rasterTriangle(a, b, c)
+
+        g.depthEnabled = false
+        g.blend = glBlendState{enabled: true, source: glSrcAlpha, destination: glOneMinusSrcAlpha}
+        a.color, b.color, c.color = glVector{1, 1, 1, 0.5}, glVector{1, 1, 1, 0.5}, glVector{1, 1, 1, 0.5}
+
+        g.rasterTriangle(a, b, c)
+    }
+
+    frame := deferred.gpu
+    deferred.gpu = nil
+
+    if frame == nil || len(frame.batches) != 2 {
+        t.Fatal("deferred replay did not retain both distinct draw states")
+    }
+
+    deferred.replayHardware(frame)
+
+    if !bytes.Equal(reference.buffer.Pix, deferred.buffer.Pix) {
+        t.Fatal("failed GPU submission changed the reference pixel result")
+    }
+
+    for i, depth := range reference.depth {
+        if deferred.depth[i] != depth {
+            t.Fatal("failed GPU submission changed the reference depth", i)
+        }
     }
 }

@@ -73,6 +73,10 @@ func (m *Machine) glAccum(p params) int {
         return unusedParam
     }
 
+    g.finishHardware()
+
+    g.gpuClearMask = 0
+
     g.ensureAccum()
 
     for i, pixel := range g.accum {

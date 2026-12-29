@@ -236,5 +236,13 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
         }
     }
 
+    stats := m.OpenGLRasterStats()
+
+    fmt.Printf("%s Metal submissions=%d software replays=%d\n", member, stats.MetalSubmissions, stats.SoftwareReplays)
+
+    if os.Getenv("PMANYWHERE_GL_GPU") == "metal" && (stats.MetalSubmissions == 0 || stats.SoftwareReplays != 0) {
+        return fmt.Errorf("%s did not complete the requested Metal rendering", member)
+    }
+
     return nil
 }

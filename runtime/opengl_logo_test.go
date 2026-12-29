@@ -120,7 +120,7 @@ func TestOpenGLLogoWindow(t *testing.T) {
     save := func(label string, picture *image.RGBA) {
         t.Helper()
 
-        path := "../../gllogo-phase5-" + runtime.GOOS + "-" + label + ".png"
+        path := "../../gllogo-phase6-" + runtime.GOOS + "-" + label + ".png"
         f, err := os.Create(path)
 
         if err != nil {
@@ -199,6 +199,7 @@ func TestOpenGLLogoWindow(t *testing.T) {
     }
 
     save("next", next)
+    t.Logf("hardware raster: %d successful submissions, %d fallbacks", g.gpuFrames, g.gpuFallbacks)
 }
 
 // TestOpenGLLegacyWorkerBinding checks the unambiguous single-owner fallback

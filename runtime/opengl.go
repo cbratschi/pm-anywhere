@@ -218,6 +218,11 @@ type glContext struct {
     viewportSet                       bool
     buffer                            *image.NRGBA
     depth                             []float64
+    gpuClearMask                      int // Color/depth buffers cleared without an intervening draw.
+    gpuClearColor                     color.NRGBA
+    gpuClearDepth                     float64
+    gpu                               *glGPUFrame // Deferred compatible hardware raster commands.
+    gpuFrames, gpuFallbacks           int         // Host diagnostic counts of successful submissions and replays.
 }
 
 // glVisualRequest validates the exact IBM attribute grammar. Return false for
@@ -421,6 +426,8 @@ func (g *glContext) resize(size image.Point) {
         return
     }
 
+    g.gpu = nil
+    g.gpuClearMask = 0
     g.buffer = image.NewNRGBA(image.Rectangle{Max: size})
     g.depth = make([]float64, size.X * size.Y)
     g.accum = nil
@@ -474,6 +481,8 @@ func (m *Machine) pglMakeCurrent(p params) int {
     }
 
     if g.window != p[2] {
+        g.gpu = nil
+        g.gpuClearMask = 0
         g.buffer, g.depth, g.accum = nil, nil, nil
     }
 
@@ -577,6 +586,8 @@ func (m *Machine) releaseGLWindow(hwnd int) {
         }
 
         g.window = nullHandle
+        g.gpu = nil
+        g.gpuClearMask = 0
         g.buffer, g.depth, g.accum = nil, nil, nil
 
         for thread, h := range m.opengl.current {
@@ -595,6 +606,8 @@ func (m *Machine) presentGL(g *glContext) {
     if !ok || g.buffer == nil {
         return
     }
+
+    g.finishHardware()
 
     next := image.NewRGBA(g.buffer.Rect)
 
@@ -674,8 +687,12 @@ func (m *Machine) pglSwapBuffers(p params) int {
 // glFlush makes completed single-buffer operations visible to PM. A double
 // buffered context remains private until pglSwapBuffers.
 func (m *Machine) glFlush(_ params) int {
-    if g := m.glCurrent(); g != nil && !g.double && !g.inside {
-        m.presentGL(g)
+    if g := m.glCurrent(); g != nil && !g.inside {
+        g.finishHardware()
+
+        if !g.double {
+            m.presentGL(g)
+        }
     }
 
     return unusedParam
@@ -691,7 +708,7 @@ func glDouble(p params, index int) float64 {
     return math.Float64frombits(uint64(uint32(p[index])) | uint64(uint32(p[index + 1])) << 32)
 }
 
-// glFinish completes all software raster work synchronously, like glFlush for
+// glFinish completes all raster work synchronously, like glFlush for
 // this implementation. A double-buffered drawable is still not swapped.
 func (m *Machine) glFinish(p params) int {
     return m.glFlush(p)

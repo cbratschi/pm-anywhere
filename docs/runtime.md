@@ -760,3 +760,32 @@ Right Arrow events through the Aqua event queue and verifies twelve
 different frames, in addition to twelve original GL Logo drag frames.
 The native image transfer is faster, but this remains a CPU software
 OpenGL renderer. Hardware rasterization is a separate implementation.
+
+Phase six offers an opt-in Apple silicon Metal raster backend
+(`PMANYWHERE_GL_GPU=metal`). It uses the same original guest geometry,
+clipping, lighting, polygon assembly and host PM window. The native GPU
+draws the supported color, depth, and source-alpha blend primitives in
+bounded batches and reads color and depth back into the retained PM
+framebuffer. Consecutive complete color/depth clears start a new batch.
+Unsupported fragment state, partial clears, readback and accumulation
+finish prior work before using the reference CPU path; failed device
+submissions replay the original clipped primitives in software. Explicit
+depth equality and inequality use software because the Metal depth
+texture's precision is not identical to the 24-bit reference. The
+fragment and readback tests exercise depth and blend transitions and
+software replay. No guest shaders, host files or raw guest pointers enter
+the GPU backend. WebAssembly and other hosts remain on the software path.
+
+The original OGFViewer and GL Logo were verified with actual GPU
+submissions. A fill-heavy 1024 by 768 projected-triangle benchmark on
+Apple M3 Max took approximately 80.24 ms using the CPU and 2.54 ms using
+Metal including readback. This excludes x86 emulation, guest API dispatch,
+lighting and host display; it is not an application frame-rate claim.
+The original viewer still issues about 47,000 guest API calls each redraw.
+
+Native GL launch/click now activates the AppKit window, and explicit
+keyboard input focuses the live, nonmodal, plain PGL client if the guest
+has not claimed a keyboard target. A real native event-queue test with
+and without a preceding click verifies repeated original orbit and C/V
+zoom input across independent launches. Optional `PMANYWHERE_GL_INPUT_TRACE=1`
+reports only window-local event delivery, not typed text.

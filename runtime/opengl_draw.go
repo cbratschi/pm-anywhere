@@ -154,8 +154,22 @@ func (m *Machine) glClear(p params) int {
             return unusedParam
         }
 
+        const fullClear = glColorBufferBit | glDepthBufferBit
+
+        complete := p[0] & fullClear == fullClear && g.depthWrite
+
+        if complete {
+            //both buffers are replaced, so unpresented commands are discarded
+            g.gpu = nil
+        } else {
+            g.finishHardware()
+        }
+
         if p[0] & glColorBufferBit != 0 {
             fillGLColor(g.buffer, g.clearColor)
+
+            g.gpuClearMask |= glColorBufferBit
+            g.gpuClearColor = g.clearColor
         }
 
         if p[0] & glAccumBufferBit != 0 && g.accumEnabled {
@@ -170,6 +184,13 @@ func (m *Machine) glClear(p params) int {
             for i := range g.depth {
                 g.depth[i] = g.clearDepth
             }
+
+            g.gpuClearMask |= glDepthBufferBit
+            g.gpuClearDepth = g.clearDepth
+        }
+
+        if g.gpuClearMask == fullClear {
+            g.startHardwareFrame()
         }
     }
 
@@ -670,8 +691,15 @@ func (g *glContext) drawPoint(v glVertex) {
     }
 
     if p, ok := g.screen(v); ok && g.reserveRaster(1) {
-        g.fragment(int(math.Floor(p.x)), int(math.Floor(p.y)), p.z, p.color, p.tex)
+        if !g.recordHardware(glGPUPoint, 1, p) {
+            g.rasterPoint(p)
+        }
     }
+}
+
+// rasterPoint writes the already clipped logical pixel.
+func (g *glContext) rasterPoint(p glScreenVertex) {
+    g.fragment(int(math.Floor(p.x)), int(math.Floor(p.y)), p.z, p.color, p.tex)
 }
 
 // drawLine clips each endpoint against the homogeneous volume, then steps
@@ -709,12 +737,30 @@ func (g *glContext) drawLine(a, b glVertex) {
     steps := int(math.Ceil(max(math.Abs(q.x - p.x), math.Abs(q.y - p.y))))
 
     if steps == 0 {
-        g.fragment(int(math.Floor(p.x)), int(math.Floor(p.y)), p.z, p.color, p.tex)
+        if !g.recordHardware(glGPUPoint, 1, p) {
+            g.rasterPoint(p)
+        }
 
         return
     }
 
     if !g.reserveRaster(steps + 1) {
+        return
+    }
+
+    if !g.recordHardware(glGPULine, steps + 1, p, q) {
+        g.rasterLine(p, q)
+    }
+}
+
+// rasterLine draws an already clipped segment with the reference
+// logical-pixel interpolation. The originating draw reserved its work.
+func (g *glContext) rasterLine(p, q glScreenVertex) {
+    steps := int(math.Ceil(max(math.Abs(q.x - p.x), math.Abs(q.y - p.y))))
+
+    if steps == 0 {
+        g.rasterPoint(p)
+
         return
     }
 
@@ -820,13 +866,26 @@ func (g *glContext) rasterTriangle(a, b, c glScreenVertex) {
         area = -area
     }
 
-    bounds := image.Rect(int(math.Floor(min(a.x, b.x, c.x))), int(math.Floor(min(a.y, b.y, c.y))),
-        int(math.Ceil(max(a.x, b.x, c.x))), int(math.Ceil(max(a.y, b.y, c.y)))).Intersect(g.buffer.Rect)
+    bounds := g.triangleBounds(a, b, c)
 
     if !g.reserveRaster(bounds.Dx() * bounds.Dy()) {
         return
     }
 
+    if !g.recordHardware(glGPUTriangle, bounds.Dx() * bounds.Dy(), a, b, c) {
+        g.rasterTrianglePixels(a, b, c, area, bounds)
+    }
+}
+
+// triangleBounds clips the projected primitive bounds to the drawable.
+func (g *glContext) triangleBounds(a, b, c glScreenVertex) image.Rectangle {
+    return image.Rect(int(math.Floor(min(a.x, b.x, c.x))), int(math.Floor(min(a.y, b.y, c.y))),
+        int(math.Ceil(max(a.x, b.x, c.x))), int(math.Ceil(max(a.y, b.y, c.y)))).Intersect(g.buffer.Rect)
+}
+
+// rasterTrianglePixels applies the reference edge and interpolation rules to
+// already clipped, oriented and budgeted triangles.
+func (g *glContext) rasterTrianglePixels(a, b, c glScreenVertex, area float64, bounds image.Rectangle) {
     edgeA, edgeB, edgeC := glTopLeft(b, c), glTopLeft(c, a), glTopLeft(a, b)
 
     for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
@@ -1046,6 +1105,8 @@ func (m *Machine) glReadPixels(p params) int {
     if g == nil {
         return unusedParam
     }
+
+    g.finishHardware()
 
     x, y := int(int32(p[0])), int(int32(p[1]))
     width, height := int(int32(p[2])), int(int32(p[3]))
