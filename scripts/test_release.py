@@ -81,6 +81,8 @@ class ReleaseChecks(unittest.TestCase):
         dependencies = json.loads(unix_runtime.LOCK.read_text(encoding='utf-8'))
 
         self.assertEqual(set(dependencies), set(package.TARGETS))
+        self.assertEqual(set(package.TARGETS), {'linux-amd64', 'linux-arm64', 'darwin-arm64'})
+        self.assertNotIn('darwin-amd64', dependencies)
 
         for target, inputs in dependencies.items():
             with self.subTest(target=target):

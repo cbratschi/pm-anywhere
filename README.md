@@ -16,7 +16,7 @@
 
 **[Play DOOM for OS/2 Warp](https://cbratschi.github.io/pm-anywhere/?launch=doom)** in the browser with music and effects. In a 1.2 native package, run `sh examples/run.sh doom` or open `examples\Doom.cmd`. Start Mixomat alongside it to adjust the balance. Version 1.2 also [selects multiple guest CPUs automatically](docs/performance.md#run-the-same-os2-program-on-multiple-cpus).
 
-**Latest published downloads** — [Windows x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-windows-amd64.zip) · [macOS 26+ (Apple silicon)](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-darwin-arm64.tar.gz) · [macOS 26+ (Intel)](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-darwin-amd64.tar.gz) · [Linux x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-amd64.tar.gz) · [Linux ARM64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-arm64.tar.gz) · [Offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-offline.zip)
+**Latest published downloads** — [Windows x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-windows-amd64.zip) · [macOS 26+ (Apple silicon)](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-darwin-arm64.tar.gz) · [Linux x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-amd64.tar.gz) · [Linux ARM64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-arm64.tar.gz) · [Offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-offline.zip)
 
 ## Back to the ’90s
 
@@ -163,10 +163,10 @@ The links below follow the [latest published release](https://github.com/cbratsc
 | Browser, offline | [pm-anywhere-offline.zip](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-offline.zip) | Open `index.html` and drop an EXE or ZIP | Edge, Firefox and WebKit on Windows |
 | Windows x64 | [pm-anywhere-windows-amd64.zip](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-windows-amd64.zip) | Drag an EXE onto `PMAnywhere.exe` | Windows x64 |
 | Linux x64 or ARM64 | [x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-amd64.tar.gz) · [ARM64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-arm64.tar.gz) | Run `./pm ./APP.EXE` | Debian x64 with Xvfb and ARM64 under QEMU |
-| macOS 26 or later | [Intel](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-darwin-amd64.tar.gz) · [Apple silicon](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-darwin-arm64.tar.gz) | Run `./pm ./APP.EXE` | [Apple silicon and Intel via Rosetta](docs/verification.md#distribution) |
+| macOS 26 or later (Apple silicon) | [ARM64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-darwin-arm64.tar.gz) | Run `./pm ./APP.EXE` | [Apple silicon](docs/verification.md#distribution) |
 | Browser, hosted | [pm-anywhere-web.zip](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-web.zip) | Serve the extracted folder over HTTP or HTTPS | Edge and Node.js |
 
-The Mac packages target macOS 26.0 or later. Starting with 1.1, the Mac programs and bundled libraries are signed with Developer ID. The archives are unnotarized. On an older Mac, try the [browser desktop](https://cbratschi.github.io/pm-anywhere/).
+Starting with 1.3, native Mac builds target Apple silicon (ARM64) and macOS 26.0 or later. Earlier Intel packages remain in their historical releases; the browser desktop remains available on compatible browsers. Starting with 1.1, the Mac programs and bundled libraries are signed with Developer ID. The archives are unnotarized. On an older Mac, try the [browser desktop](https://cbratschi.github.io/pm-anywhere/).
 
 Linux requires a glibc desktop with X11 or XWayland and font libraries. Browser builds need WebAssembly, BigInt and Canvas 2D. See [package verification](docs/verification.md#distribution) and [offline tests](docs/verification.md#offline-application-checks) for the exact coverage.
 

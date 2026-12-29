@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / 'release'
 SITE = BUILD / 'site'
 PACKAGES = BUILD / 'packages'
-TARGETS = ('linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64')
+TARGETS = ('linux-amd64', 'linux-arm64', 'darwin-arm64')
 STATIC = (
     'app.js', 'audio.js', 'center.js', 'chrome.js', 'cpu-worker.js', 'processors.js', 'client.js',
     'desktop.css', 'desktop.js', 'dialog.css', 'file-browser.js',

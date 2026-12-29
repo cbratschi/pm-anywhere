@@ -19,7 +19,6 @@ jobs:
           - { runner: ubuntu-22.04, target: linux-amd64, cc: gcc }
           - { runner: ubuntu-22.04, target: linux-arm64, cc: aarch64-linux-gnu-gcc }
           - { runner: macos-latest, target: darwin-arm64, cc: clang }
-          - { runner: macos-latest, target: darwin-amd64, cc: clang }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4

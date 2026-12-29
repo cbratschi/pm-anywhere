@@ -519,7 +519,8 @@ testing on hardware.
 On Apple silicon, the native source build was tested at 150% scale with
 [PM Controls](#pm-controls-on-macos-and-webassembly), File Browser and
 PMView Pro. Checks included dismissing menus and dialogs and returning
-input to the owner window. An Intel Mac still needs an interactive check.
+input to the owner window. Starting with 1.3, native macOS verification covers
+Apple silicon only; earlier Intel packages remain historical.
 
 ## Offline application checks
 

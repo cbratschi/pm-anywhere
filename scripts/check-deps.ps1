@@ -15,7 +15,7 @@ try {
         throw 'Unexpected purego module dependency'
     }
 
-    foreach ($target in 'windows/amd64', 'linux/amd64', 'linux/arm64', 'darwin/amd64', 'darwin/arm64', 'js/wasm') {
+    foreach ($target in 'windows/amd64', 'linux/amd64', 'linux/arm64', 'darwin/arm64', 'js/wasm') {
         $env:GOOS, $env:GOARCH = $target.Split('/')
         $env:CGO_ENABLED = if ($env:GOOS -in 'windows', 'js') {
             '0'

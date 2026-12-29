@@ -17,6 +17,10 @@ after packaging, for on-demand launches. Keep it out of Git and all packages.
 Keep other guest binaries, personal fonts, disk images, downloaded trials
 and prepared compiler packs private.
 
+Native macOS builds target Apple silicon (darwin/arm64) only. Preserve
+historical Intel release records; do not add new darwin/amd64 packages.
+Windows, Linux and WebAssembly targets are unchanged.
+
 Use Go 1.26 or newer. Run `go run ./cmd/pmfmt`, `go test ./...`, `go vet ./...`
 and `npm run check:web` as applicable. Document optional test fixtures that
 were unavailable. A public web package uses an explicit file list. Never

@@ -12,7 +12,7 @@ Extract the entire package and keep its folders together. You can start with the
 | --- | --- | --- |
 | Windows x64 | Double-click `PMAnywhereWeb.exe`. | Double-click `examples\FileBrowser.cmd`. |
 | Linux x64 or Arm64 | Run `./pmweb`. | Run `sh examples/run.sh files`. |
-| Intel Mac or Apple silicon | Run `./pmweb`. | Run `sh examples/run.sh files`. |
+| Apple silicon Mac (macOS 26+) | Run `./pmweb`. | Run `sh examples/run.sh files`. |
 
 Run commands from the extracted folder. Linux requires a glibc desktop with X11 or XWayland and font libraries.
 

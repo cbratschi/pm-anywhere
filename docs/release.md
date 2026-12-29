@@ -18,7 +18,7 @@ selected Go dependencies from `go mod vendor`. Rebuild after source changes.
 1. On Windows run `scripts/build.ps1` and `scripts/build-web.ps1`.
    The Windows executables, Unicorn and Tk live in
    `release/`. Use the default web build for the public desktop.
-2. For each Linux and macOS combination of amd64 and arm64, compile
+2. For Linux amd64, Linux arm64 and macOS arm64 (Apple silicon), compile
    `./cmd/pm`, `./cmd/pmweb` and `./cmd/vpc` with cgo enabled for the
    target. Use `-trimpath` and `-ldflags "-s -w"`. On Linux, pass
    `-ldflags "-s -w -extldflags=-s"` to strip debug paths from the external
@@ -99,7 +99,7 @@ Keep library validation enabled.
 After signing, update `library_sha256` in `unicorn-build.json` to match
 the distributed library. Retain the original build record separately.
 Repack each Mac archive with the original file modes, regenerate
-`SHA256SUMS` and test a fresh extraction on both architectures.
+`SHA256SUMS` and test a fresh extraction on Apple silicon.
 
 Verify every signature with `codesign --verify --strict`. Run the following
 checks inside each extracted package with no library overrides. The font

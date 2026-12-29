@@ -22,7 +22,7 @@ if(PM_TARGET STREQUAL "windows-amd64" AND CMAKE_HOST_WIN32)
     set(platform -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded)
     set(default_output "${root}/release")
     file(TO_CMAKE_PATH "$ENV{TEMP}" temp)
-elseif(PM_TARGET MATCHES "^(darwin|linux)-(amd64|arm64)$" AND CMAKE_HOST_UNIX)
+elseif(PM_TARGET MATCHES "^(darwin-arm64|linux-(amd64|arm64))$" AND CMAKE_HOST_UNIX)
     set(default_output "${root}/release/hosts/${PM_TARGET}")
     set(temp /tmp)
 
@@ -94,16 +94,7 @@ else()
     if(CMAKE_HOST_APPLE)
         # Both QEMU and Unicorn probe the compiler outside CMake. Pass the
         # selected architecture to those probes too, including on Apple Silicon.
-        if(PM_TARGET STREQUAL "darwin-amd64")
-            set(cpu x86_64)
-
-            # Unicorn 2.1.4 selects MAP_JIT automatically only on Apple Arm.
-            # Signed Intel hosts also need it for the translation buffer
-            # when the hardened runtime permits JIT execution.
-            string(APPEND compile_flags " -DUSE_MAP_JIT")
-        else()
-            set(cpu arm64)
-        endif()
+        set(cpu arm64)
 
         set(ENV{ARCHFLAGS} "-arch ${cpu}")
         file(WRITE "${work}/cc" "#!/bin/sh\nexec /usr/bin/clang -arch ${cpu} \"$@\"\n")
