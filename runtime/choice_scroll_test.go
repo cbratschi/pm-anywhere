@@ -10,15 +10,16 @@ import (
 // row. Page changes use the rendered viewport and never modify the input.
 func TestChoiceNavigation(t *testing.T) {
     const (
-        rows = 15 // More than two four-row pages, plus a partial last page.
-        visible = 4
-        home = 0
-        middle = 6
-        last = rows - 1
+        rows     = 15 // More than two four-row pages, plus a partial last page.
+        visible  = 4
+        home     = 0
+        middle   = 6
+        last     = rows - 1
         finalTop = rows - visible
     )
 
     view := ChoiceViewport{First: middle, Visible: visible, Total: rows}
+
     type step struct {
         cursor, key, row, top int
     }
@@ -295,5 +296,28 @@ func TestComboSystemBitmap(t *testing.T) {
 
     if m.markColor(h, inset, inset + 1) == glyph.RGB || m.markColor(h, center, center) != glyph.RGB {
         t.Fatal("combo bitmap has a solid bounding box or missing center")
+    }
+}
+
+// TestChoiceWheel verifies that precise wheel requests move the guest's
+// visible rows without selecting a different item or escaping the range.
+func TestChoiceWheel(t *testing.T) {
+    const (
+        total   = 18
+        visible = 5
+        initial = 3
+        delta   = 2
+        height  = 90
+    )
+
+    p := newPresentation()
+    view := ChoiceViewport{First: initial, Visible: visible, Total: total, Height: height}
+
+    for _, test := range []struct{ rows, want int }{{delta, initial + delta}, {-delta, initial - delta}, {total, total - visible}, {-total, 0}} {
+        layer, row, delay := p.ChoiceBar(view, logicalDPI, "wheel", test.rows, 0)
+
+        if layer == nil || row != test.want || delay != noScrollRepeat {
+            t.Fatalf("wheel %d: got %d, want %d", test.rows, row, test.want)
+        }
     }
 }

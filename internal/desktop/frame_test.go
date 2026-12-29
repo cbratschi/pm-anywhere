@@ -15,6 +15,38 @@ import (
 
 // TestMain keeps the optional benchmark and frame checks on Tk's startup thread.
 func TestMain(m *testing.M) {
+    if os.Getenv("PMANYWHERE_LIST_WHEEL_TEST") == "1" {
+        runtime.LockOSThread()
+
+        if err := initializeFrameTest(); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+            os.Exit(1)
+        }
+
+        path := os.Getenv("PMANYWHERE_TEST_PMLIST")
+
+        if path == "" {
+            fmt.Fprintln(os.Stderr, "missing PMLIST fixture")
+            os.Exit(1)
+        }
+
+        call("buildWindow")
+
+        if err := checkControlsWindow(path, (*window).checkListTouchpadWindow); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+            os.Exit(1)
+        }
+
+        call("buildWindow")
+
+        if err := checkControlsWindow(path, (*window).checkListWindow); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+            os.Exit(1)
+        }
+
+        os.Exit(0)
+    }
+
     if os.Getenv("PMANYWHERE_LAUNCHER_UI_TEST") == "1" {
         runtime.LockOSThread()
 

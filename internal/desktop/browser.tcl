@@ -831,13 +831,18 @@ proc pmListScroll {bar list handle cell} {
     }
     foreach target [list $bar $list.pmRows] {
         bind $target <MouseWheel> "event generate $list <MouseWheel> -delta %D; break"
-        if {[llength [info commands ::tk::PreciseScrollDeltas]]} {
-            bind $target <TouchpadScroll> "event generate $list <TouchpadScroll> -delta %D; break"
-        }
         if {[tk windowingsystem] eq "x11"} {
             foreach button {4 5} {
                 bind $target <Button-$button> "event generate $list <Button-$button>; break"
             }
+        }
+    }
+    # Route precise input from the real list and its painted overlays
+    # directly. Re-emitting TouchpadScroll changes the event serial; Tk's
+    # Listbox class filters on that serial and can drop synthetic streams.
+    if {[llength [info commands ::tk::PreciseScrollDeltas]]} {
+        foreach target [list $list $bar $list.pmRows] {
+            bind $target <TouchpadScroll> "choiceTouchpad $serial %D; break"
         }
     }
     foreach event {<Configure> <FocusIn> <FocusOut> <<ListboxSelect>>} {
@@ -845,6 +850,46 @@ proc pmListScroll {bar list handle cell} {
     }
     $list configure -yscrollcommand [list choiceScrolled $serial]
     choiceInput $serial open
+}
+
+# Use the same first-flick rule as the client, but keep each list's
+# accumulation separate and measure the actual PM row cell in device pels.
+proc choiceTouchpad {serial packed} {
+    if {![info exists ::choiceLists($serial)]} {return}
+    lassign [tk::PreciseScrollDeltas $packed] dx dy
+    lassign $::choiceLists($serial) bar list photo handle owner cell
+    if {[$list cget -state] eq "disabled"} {return}
+    # Retain existing native horizontal list motion.
+    if {$dx} {$list xview scroll [expr {-$dx}] units}
+    if {!$dy} {return}
+    set direction [expr {$dy>0 ? -1 : 1}]
+    set now [clock milliseconds]
+    set gestureGap 160
+    set line [expr {max(1,[px $cell])}]
+    if {![info exists ::choiceGesture($serial)]} {
+        set previous -1
+        set priorDirection 0
+        set remainder 0
+    } else {
+        lassign $::choiceGesture($serial) previous priorDirection remainder
+    }
+    set distance [expr {abs($dy)}]
+    if {$previous<0 || $now-$previous>$gestureGap || $direction!=$priorDirection} {
+        set steps [expr {max(1,$distance/$line)}]
+        set remainder [expr {$distance%$line}]
+    } else {
+        incr remainder $distance
+        set steps [expr {$remainder/$line}]
+        set remainder [expr {$remainder%$line}]
+    }
+    set ::choiceGesture($serial) [list $now $direction $remainder]
+    if {$steps>0} {choiceScrollRows $serial [expr {$direction*$steps}]}
+}
+
+# This action carries a signed row count, not device coordinates. The same
+# PM scrollbar renderer owns clamping, repaint and the guest LM_QUERYTOPINDEX.
+proc choiceScrollRows {serial rows} {
+    post choiceBar $serial wheel $rows 0
 }
 
 # A Tk font can be a fraction shorter than a PM cell. Translate the click to
@@ -889,7 +934,7 @@ proc removeChoiceBar {serial} {
     if {![info exists ::choiceLists($serial)]} {return}
     lassign $::choiceLists($serial) bar list photo handle owner cell rows
     unset ::choiceLists($serial)
-    unset -nocomplain ::choiceTop($serial) ::choiceOrigin($serial)
+    unset -nocomplain ::choiceTop($serial) ::choiceOrigin($serial) ::choiceGesture($serial)
     unset -nocomplain ::choiceByList($list)
     if {[info exists ::choiceRepeat($serial)]} {
         after cancel $::choiceRepeat($serial)

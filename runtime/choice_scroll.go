@@ -94,6 +94,13 @@ func (p *Presentation) ChoiceBar(
     bar := rows.layout(0, ChoiceBarWidth, barHeight, svCyVScrollArrow, blocked)
 
     switch action {
+        case "wheel":
+            //A wheel action carries a signed row count in x, not a hit point.
+            if !disabled {
+                rows.position = min(rows.last, max(rows.first, rows.position + max(-view.Total, min(view.Total, x))))
+                bar = rows.layout(0, ChoiceBarWidth, barHeight, svCyVScrollArrow, blocked)
+            }
+
         case "press":
             if code := bar.part(x, y); !disabled && code != noScrollCommand {
                 p.choiceDrag = &scrollDrag{
