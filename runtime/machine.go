@@ -409,6 +409,13 @@ func (m *Machine) runStep() error {
     calls := interactiveCallLimit
     limits := runLimits{action: actionTime}
 
+    //Existing GL contexts can issue tens of thousands of immediate vertex calls
+    //per frame. Retain a finite, separate per-turn allowance for these clients.
+    if m.opengl.current[mainThreadID] != nullHandle {
+        calls = max(calls, glFrameCalls)
+        limits.action = frameTime
+    }
+
     //the first WM_CREATE and WM_PAINT can include an entire directory tree
     if m.parent == nil && !m.Profile.TimedJobs && m.Image != nil && m.Image.kind == windowAPI {
         //compute threads can compress a whole image between two calls

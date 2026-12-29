@@ -704,10 +704,20 @@ culling, alpha/depth testing, and RGB/RGBA byte readback at the default pack
 alignment. Unsupported visual configurations are rejected; do not use this
 prototype as a claim of full OpenGL 1.x support.
 
-The private original OGFViewer 2012-07-31 PGL/GL11 executable with its supplied
-3DS model creates and binds a 640-by-420 double-buffered RGBA context on both
-the native CPU and the Wasm CPU. Its next unimplemented entry point is
-glMaterialfv. No actual model rendering is claimed. Lighting, textures,
-client arrays, display lists, blending, GLUT/LIBTK, other visual types and
-additional renderer state require further implementation. See the private
-research and phase-one test report for the pinned files and exact results.
+The private original OGFViewer 2012-07-31 PGL/GL11 executable and supplied
+DevIL, ILU and LIB3DS guest libraries now load the original 2101.3DS model.
+Phase two implements material and light state (including eye-space light
+capture), client arrays, basic 2D texture upload and filtering with pixel unpack
+alignment, texture environment and blend factors. The original viewer reaches
+idle after its first buffer swap, draws 9,327 reported polygons, and responds
+to the original mode switch, zoom/orbit, and window resize on native Apple
+silicon and local Chrome using the same Go/Wasm runtime. Its clock import
+TCPIP32.102 does not enable sockets or any guest network access.
+
+The private prototype has 91 verified IBM Gold OpenGL name/ordinal bindings
+and one clock call. This is still a subset, not full OpenGL 1.x compatibility.
+Mipmap level selection/minification, display lists, GLUT/LIBTK and additional
+renderer state remain outstanding. The model's filled and wireframe modes
+were visually checked; general textured-model correctness and other platforms
+remain to be tested. See the private phase-one and phase-two research reports
+for pinned inputs and reproducible results.

@@ -99,8 +99,8 @@ func (l *linker) farAddress(base, offset int) int {
 // Imported call gates execute with the same virtual devices as internal
 // gates. A system function instead receives one packed Pascal return stub.
 func (l *linker) resolveFar(module, key string, ord int) int {
-    if l.files[module] != nil {
-        im := l.loadLibrary(module)
+    if name := guestModuleKey(module); l.files[name] != nil {
+        im := l.loadLibrary(name)
 
         if ord == lookupByName {
             ord = im.names[strings.TrimPrefix(key, module + ".")]
@@ -155,8 +155,8 @@ func (l *linker) resolve(module, key string, ord int) int {
         return addr
     }
 
-    if l.files[module] != nil {
-        im := l.loadLibrary(module)
+    if name := guestModuleKey(module); l.files[name] != nil {
+        im := l.loadLibrary(name)
 
         if ord == lookupByName {
             ord = im.names[strings.TrimPrefix(key, module + ".")]
@@ -246,4 +246,12 @@ func (m *Machine) initLibraries() {
 
         check(m.invoke(lib.image.entry, lib.handle, 0) != 0, "initializing %s failed", lib.name)
     }
+}
+
+// guestModuleKey normalizes the extension-bearing LX module spelling used
+// by some linkers to the explicit guest library filename stem. Keep the
+// original qualified import for export name lookup/diagnostics. Never search
+// host paths or apply this normalization to system API trap keys.
+func guestModuleKey(module string) string {
+    return strings.TrimSuffix(module, ".DLL")
 }

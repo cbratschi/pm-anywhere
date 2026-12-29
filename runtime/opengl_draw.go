@@ -44,14 +44,14 @@ const (
 
 // glVertex holds clipped homogeneous coordinates and unprojected RGBA color.
 type glVertex struct {
-    p, color glVector
+    p, color, backColor, tex glVector
 }
 
 // glScreenVertex contains window coordinates, normalized depth and reciprocal
 // clip w for perspective-correct color interpolation.
 type glScreenVertex struct {
-    x, y, z, invW float64
-    color         glVector
+    x, y, z, invW         float64
+    color, backColor, tex glVector
 }
 
 // setError retains the first unconsumed error for a context.
@@ -169,8 +169,16 @@ func (m *Machine) glCapability(p params, enable bool) int {
             case glAlphaTest:
                 g.alphaEnabled = enable
 
+            case glTexture2D:
+                g.texture.enabled = enable
+
+            case glBlend:
+                g.blend.enabled = enable
+
             default:
-                g.setError(glInvalidEnum)
+                if !g.lighting.capability(p[0], enable, g.currentColor) {
+                    g.setError(glInvalidEnum)
+                }
         }
     }
 
@@ -252,6 +260,8 @@ func (m *Machine) glColor(v glVector) int {
         for i, value := range v {
             g.currentColor[i] = glClamp(value)
         }
+
+        g.lighting.trackColor(g.currentColor)
     }
 
     return unusedParam
@@ -286,7 +296,9 @@ func (m *Machine) glVertex(v glVector) int {
         } else {
             model := g.model[len(g.model) - 1]
             projection := g.projection[len(g.projection) - 1]
-            g.vertices = append(g.vertices, glVertex{projection.vector(model.vector(v)), g.currentColor})
+            eye := model.vector(v)
+            front, back := g.lighting.vertexColor(eye, model, g.currentColor)
+            g.vertices = append(g.vertices, glVertex{p: projection.vector(eye), color: front, backColor: back, tex: g.texture.coord})
         }
     }
 
@@ -388,6 +400,7 @@ func (g *glContext) drawPrimitives() {
 
                 if g.mode == glPolygon && g.shadeModel == glFlat {
                     c.color = a.color
+                    c.backColor = a.backColor
                 }
 
                 g.drawTriangle(a, b, c)
@@ -399,6 +412,7 @@ func (g *glContext) drawPrimitives() {
 
                 if g.shadeModel == glFlat {
                     c.color = d.color
+                    c.backColor = d.backColor
                 }
 
                 g.drawTriangle(a, b, c)
@@ -411,6 +425,7 @@ func (g *glContext) drawPrimitives() {
 
                 if g.shadeModel == glFlat {
                     d.color = c.color
+                    d.backColor = c.backColor
                 }
 
                 g.drawTriangle(a, b, c)
@@ -448,6 +463,8 @@ func glInterpolate(a, b glVertex, t float64) glVertex {
     for i := range glMatrixOrder {
         out.p[i] = a.p[i] + (b.p[i] - a.p[i]) * t
         out.color[i] = a.color[i] + (b.color[i] - a.color[i]) * t
+        out.backColor[i] = a.backColor[i] + (b.backColor[i] - a.backColor[i]) * t
+        out.tex[i] = a.tex[i] + (b.tex[i] - a.tex[i]) * t
     }
 
     return out
@@ -499,7 +516,7 @@ func (g *glContext) screen(v glVertex) (glScreenVertex, bool) {
     x := float64(g.viewport.Min.X) + (v.p[0] * inv + 1) * float64(g.viewport.Dx()) / 2
     y := float64(g.viewport.Min.Y) + (v.p[1] * inv + 1) * float64(g.viewport.Dy()) / 2
 
-    return glScreenVertex{x, float64(g.buffer.Rect.Dy()) - y, glClamp((v.p[2] * inv + 1) / 2), inv, v.color}, true
+    return glScreenVertex{x, float64(g.buffer.Rect.Dy()) - y, glClamp((v.p[2] * inv + 1) / 2), inv, v.color, v.backColor, v.tex}, true
 }
 
 // glCompare implements a GL comparison function for normalized buffers.
@@ -535,10 +552,12 @@ func glCompare(compare int, incoming, stored float64) bool {
 
 // fragment writes an in-bounds pixel after optional depth testing. Use the
 // actual 24-bit visual precision to make equality comparisons deterministic.
-func (g *glContext) fragment(x, y int, z float64, ink glVector) {
+func (g *glContext) fragment(x, y int, z float64, ink, tex glVector) {
     if !image.Pt(x, y).In(g.buffer.Rect) {
         return
     }
+
+    ink = g.texture.apply(ink, tex)
 
     if g.alphaEnabled && !glCompare(g.alphaFunc, glClamp(ink[3]), g.alphaRef) {
         return
@@ -557,6 +576,10 @@ func (g *glContext) fragment(x, y int, z float64, ink glVector) {
         }
     }
 
+    if g.blend.enabled {
+        ink = g.blend.apply(ink, g.buffer.NRGBAAt(x, y))
+    }
+
     g.buffer.SetNRGBA(x, y, glRGBA(ink))
 }
 
@@ -573,7 +596,7 @@ func (g *glContext) drawPoint(v glVertex) {
     }
 
     if p, ok := g.screen(v); ok && g.reserveRaster(1) {
-        g.fragment(int(math.Floor(p.x)), int(math.Floor(p.y)), p.z, p.color)
+        g.fragment(int(math.Floor(p.x)), int(math.Floor(p.y)), p.z, p.color, p.tex)
     }
 }
 
@@ -612,7 +635,7 @@ func (g *glContext) drawLine(a, b glVertex) {
     steps := int(math.Ceil(max(math.Abs(q.x - p.x), math.Abs(q.y - p.y))))
 
     if steps == 0 {
-        g.fragment(int(math.Floor(p.x)), int(math.Floor(p.y)), p.z, p.color)
+        g.fragment(int(math.Floor(p.x)), int(math.Floor(p.y)), p.z, p.color, p.tex)
 
         return
     }
@@ -627,7 +650,7 @@ func (g *glContext) drawLine(a, b glVertex) {
         z := p.z + (q.z - p.z) * t
         ink := glMixColor(p, q, q, 1 - t, t, 0)
 
-        g.fragment(int(math.Floor(x)), int(math.Floor(y)), z, ink)
+        g.fragment(int(math.Floor(x)), int(math.Floor(y)), z, ink, glMixTexture(p, q, q, 1 - t, t, 0))
     }
 }
 
@@ -662,6 +685,7 @@ func (g *glContext) drawTriangle(a, b, c glVertex) {
 
     if g.shadeModel == glFlat {
         a.color, b.color = c.color, c.color
+        a.backColor, b.backColor = c.backColor, c.backColor
     }
 
     poly := glClipPolygon([]glVertex{a, b, c})
@@ -709,6 +733,10 @@ func (g *glContext) rasterTriangle(a, b, c glScreenVertex) {
         return
     }
 
+    if !front && g.lighting.enabled && g.lighting.twoSide {
+        a.color, b.color, c.color = a.backColor, b.backColor, c.backColor
+    }
+
     if area < 0 {
         b, c = c, b
         area = -area
@@ -737,7 +765,7 @@ func (g *glContext) rasterTriangle(a, b, c glScreenVertex) {
             wa, wb, wc = wa / area, wb / area, wc / area
             z := wa * a.z + wb * b.z + wc * c.z
 
-            g.fragment(x, y, z, glMixColor(a, b, c, wa, wb, wc))
+            g.fragment(x, y, z, glMixColor(a, b, c, wa, wb, wc), glMixTexture(a, b, c, wa, wb, wc))
         }
     }
 }
@@ -876,8 +904,20 @@ func (m *Machine) glIsEnabled(p params) int {
             case glAlphaTest:
                 enabled = g.alphaEnabled
 
+            case glTexture2D:
+                enabled = g.texture.enabled
+
+            case glBlend:
+                enabled = g.blend.enabled
+
             default:
-                g.setError(glInvalidEnum)
+                var known bool
+
+                enabled, known = g.lighting.isEnabled(p[0])
+
+                if !known {
+                    g.setError(glInvalidEnum)
+                }
         }
 
         if enabled {
@@ -941,7 +981,7 @@ func (m *Machine) glReadPixels(p params) int {
     }
 
     rowBytes := width * channels
-    stride := (rowBytes + glPackDefault - 1) & -glPackDefault
+    stride := (rowBytes + g.texture.pack - 1) & -g.texture.pack
     size := (height - 1) * stride + rowBytes
 
     if !m.guestBuffer(p[6], size, writeAccess) {

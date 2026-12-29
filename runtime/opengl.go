@@ -4,6 +4,7 @@ import (
     "image"
     "image/color"
     "math"
+    "time"
 )
 
 // registerOpenGL binds the published ordinal/name pairs from the resident and
@@ -12,35 +13,62 @@ import (
 func (c exportCatalog) registerOpenGL() {
     gl := c.module("OPENGL")
 
+    gl.add(10, "glTexImage2D", (*Machine).glTexImage2D)
+    gl.add(15, "glTexCoord2f", (*Machine).glTexCoord2f)
     gl.add(31, "glAlphaFunc", (*Machine).glAlphaFunc)
     gl.add(32, "glIsEnabled", (*Machine).glIsEnabled)
+    gl.add(33, "glBlendFunc", (*Machine).glBlendFunc)
     gl.add(36, "glDepthFunc", (*Machine).glDepthFunc)
+    gl.add(38, "glNormal3fv", (*Machine).glNormal3fv)
     gl.add(42, "glFrontFace", (*Machine).glFrontFace)
+    gl.add(47, "glTexCoord2fv", (*Machine).glTexCoord2fv)
     gl.add(51, "glDepthMask", (*Machine).glDepthMask)
+    gl.add(63, "glMaterialf", (*Machine).glMaterialf)
     gl.add(66, "glShadeModel", (*Machine).glShadeModel)
     gl.add(71, "glColor3ubv", (*Machine).glColor3ubv)
+    gl.add(89, "glGetString", (*Machine).glGetString)
+    gl.add(92, "glGetLightfv", (*Machine).glGetLightfv)
     gl.add(96, "glClearColor", (*Machine).glClearColor)
     gl.add(101, "glPopMatrix", (*Machine).glPopMatrix)
+    gl.add(106, "glDrawArrays", (*Machine).glDrawArrays)
     gl.add(109, "glMatrixMode", (*Machine).glMatrixMode)
+    gl.add(110, "glMaterialfv", (*Machine).glMaterialfv)
     gl.add(113, "glClearDepth", (*Machine).glClearDepth)
     gl.add(122, "glReadPixels", (*Machine).glReadPixels)
     gl.add(126, "glTranslated", (*Machine).glTranslated)
     gl.add(127, "glTranslatef", (*Machine).glTranslatef)
     gl.add(128, "glPushMatrix", (*Machine).glPushMatrix)
+    gl.add(133, "glGetIntegerv", (*Machine).glGetIntegerv)
+    gl.add(136, "glLightModelf", (*Machine).glLightModelf)
     gl.add(142, "glLoadMatrixd", (*Machine).glLoadMatrixd)
     gl.add(143, "glLoadMatrixf", (*Machine).glLoadMatrixf)
     gl.add(144, "pglIsIndirect", (*Machine).pglIsIndirect)
+    gl.add(161, "glGenTextures", (*Machine).glGenTextures)
     gl.add(162, "glMultMatrixd", (*Machine).glMultMatrixd)
     gl.add(164, "glMultMatrixf", (*Machine).glMultMatrixf)
+    gl.add(167, "glBindTexture", (*Machine).glBindTexture)
+    gl.add(173, "glPixelStorei", (*Machine).glPixelStorei)
+    gl.add(187, "glDrawElements", (*Machine).glDrawElements)
+    gl.add(192, "glLightModelfv", (*Machine).glLightModelfv)
     gl.add(193, "pglSwapBuffers", (*Machine).pglSwapBuffers)
+    gl.add(195, "glArrayElement", (*Machine).glArrayElement)
+    gl.add(196, "glGetTexLevelParameteriv", (*Machine).glGetTexLevelParameteriv)
+    gl.add(197, "glColorPointer", (*Machine).glColorPointer)
     gl.add(198, "pglMakeCurrent", (*Machine).pglMakeCurrent)
     gl.add(200, "glLoadIdentity", (*Machine).glLoadIdentity)
     gl.add(215, "gluPerspective", (*Machine).gluPerspective)
     gl.add(219, "glEnd", (*Machine).glEnd)
+    gl.add(226, "glColorMaterial", (*Machine).glColorMaterial)
+    gl.add(230, "glGetMaterialfv", (*Machine).glGetMaterialfv)
+    gl.add(231, "glTexParameteri", (*Machine).glTexParameteri)
     gl.add(232, "pglChooseConfig", (*Machine).pglChooseConfig)
+    gl.add(235, "glNormalPointer", (*Machine).glNormalPointer)
     gl.add(237, "glHint", (*Machine).glHint)
     gl.add(245, "pglCreateContext", (*Machine).pglCreateContext)
+    gl.add(248, "glVertexPointer", (*Machine).glVertexPointer)
+    gl.add(252, "glDeleteTextures", (*Machine).glDeleteTextures)
     gl.add(262, "pglDestroyContext", (*Machine).pglDestroyContext)
+    gl.add(266, "glTexCoordPointer", (*Machine).glTexCoordPointer)
     gl.add(275, "glBegin", (*Machine).glBegin)
     gl.add(276, "glClear", (*Machine).glClear)
     gl.add(281, "glFlush", (*Machine).glFlush)
@@ -50,13 +78,18 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(291, "glScalef", (*Machine).glScalef)
     gl.add(293, "glFinish", (*Machine).glFinish)
     gl.add(299, "glDisable", (*Machine).glDisable)
+    gl.add(301, "glLightf", (*Machine).glLightf)
     gl.add(313, "glColor3f", (*Machine).glColor3f)
     gl.add(314, "glColor4f", (*Machine).glColor4f)
+    gl.add(332, "glLightfv", (*Machine).glLightfv)
     gl.add(335, "glRotated", (*Machine).glRotated)
     gl.add(337, "glRotatef", (*Machine).glRotatef)
+    gl.add(338, "glTexEnvi", (*Machine).glTexEnvi)
     gl.add(339, "glFrustum", (*Machine).glFrustum)
     gl.add(340, "gluLookAt", (*Machine).gluLookAt)
+    gl.add(347, "glNormal3f", (*Machine).glNormal3f)
     gl.add(349, "glCullFace", (*Machine).glCullFace)
+    gl.add(351, "glEnableClientState", (*Machine).glEnableClientState)
     gl.add(352, "glColor3ub", (*Machine).glColor3ub)
     gl.add(357, "glVertex2d", (*Machine).glVertex2d)
     gl.add(358, "glVertex3d", (*Machine).glVertex3d)
@@ -65,8 +98,10 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(363, "glVertex4f", (*Machine).glVertex4f)
     gl.add(367, "gluOrtho2D", (*Machine).gluOrtho2D)
     gl.add(369, "glVertex3i", (*Machine).glVertex3i)
+    gl.add(390, "glDisableClientState", (*Machine).glDisableClientState)
     gl.add(392, "glGetError", (*Machine).glGetError)
     gl.add(398, "pglGetCurrentWindow", (*Machine).pglGetCurrentWindow)
+    gl.add(400, "glGetTexParameteriv", (*Machine).glGetTexParameteriv)
     gl.add(408, "pglGetCurrentContext", (*Machine).pglGetCurrentContext)
     gl.add(409, "glViewport", (*Machine).glViewport)
 }
@@ -108,18 +143,20 @@ const (
     glVisualWords    = 22 // VISUALCONFIG holds twenty-two 32-bit fields.
     glVisualSingleID = 1
     glVisualDoubleID = 2
-    glAttributeWords = 64    // Bound an unterminated attribute list.
-    glMaxContexts    = 4     // Bound independent color/depth buffer allocations.
-    glMaxVertices    = 65536 // Bound guest immediate-mode storage per primitive.
-    glMaxViewport    = 32768 // Limit software coordinate range.
+    glAttributeWords = 64      // Bound an unterminated attribute list.
+    glMaxContexts    = 4       // Bound independent color/depth buffer allocations.
+    glMaxVertices    = 65536   // Bound guest immediate-mode storage per primitive.
+    glFrameCalls     = 200_000 // Bound an initialized GL client's immediate-mode redraw.
+    glMaxViewport    = 32768   // Limit software coordinate range.
 )
 
 // glState owns visuals, handles, and current bindings for one guest process.
 type glState struct {
-    visuals  map[bool]int
-    contexts map[int]*glContext
-    current  map[int]int         // Indexed by guest thread ID, not host goroutine.
-    front    map[int]*image.RGBA // Last immutable GL image retained by each HWND.
+    visuals              map[bool]int
+    contexts             map[int]*glContext
+    current              map[int]int         // Indexed by guest thread ID, not host goroutine.
+    front                map[int]*image.RGBA // Last immutable GL image retained by each HWND.
+    startupBudgetGranted bool                // One bounded first-context model-loading allowance.
 }
 
 // glContext stores a first fixed-function rendering subset. State is private
@@ -132,6 +169,11 @@ type glContext struct {
     mode              int
     vertices          []glVertex
     currentColor      glVector
+    lighting          glLightingState
+    texture           glTextureState
+    blend             glBlendState
+    strings           map[int]int
+    arrays            glClientArrays
     clearColor        color.NRGBA
     clearDepth        float64
     depthEnabled      bool
@@ -287,6 +329,9 @@ func (m *Machine) pglCreateContext(p params) int {
     m.opengl.contexts[id] = &glContext{
         double:       double,
         currentColor: glVector{1, 1, 1, 1},
+        lighting:     newGLLighting(),
+        texture:      newGLTextureState(),
+        blend:        glBlendState{source: glOne, destination: glZero},
         clearColor:   color.NRGBA{},
         clearDepth:   1,
         depthWrite:   true,
@@ -380,6 +425,8 @@ func (m *Machine) pglMakeCurrent(p params) int {
     g.resize(size)
 
     m.opengl.current[m.workerID] = p[1]
+
+    m.glStartupBudget()
 
     return pmTrue
 }
@@ -564,4 +611,32 @@ func glDouble(p params, index int) float64 {
 // this implementation. A double-buffered drawable is still not swapped.
 func (m *Machine) glFinish(p params) int {
     return m.glFlush(p)
+}
+
+// glStartupBudget allows the first actual PGL binding to load a bounded
+// native OpenGL model. A 314 KiB original 3DS file uses many tiny libc
+// read/seek/mutex calls. Grant once per process; subsequent binds and
+// paint/input turns retain their usual limits, and the absolute job end
+// and CPU/resource limits still apply.
+func (m *Machine) glStartupBudget() {
+    const (
+        modelCalls = 600_000
+        modelTime  = 20 * time.Second
+    )
+
+    if m.opengl.startupBudgetGranted || m.deadline.IsZero() {
+        return
+    }
+
+    m.opengl.startupBudgetGranted = true
+    m.budget = max(m.budget, modelCalls)
+    extended := time.Now().Add(modelTime)
+
+    if extended.After(m.jobEnd) {
+        extended = m.jobEnd
+    }
+
+    if extended.After(m.deadline) {
+        m.deadline = extended
+    }
 }

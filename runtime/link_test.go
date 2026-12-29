@@ -69,3 +69,26 @@ func TestPrivateRename(t *testing.T) {
         t.Fatal("rename/delete")
     }
 }
+
+// TestDLLSuffixImport checks the literal extension-bearing module import
+// observed in OGFViewer, including its case-sensitive export name.
+func TestDLLSuffixImport(t *testing.T) {
+    const base = 2 * tileBytes
+
+    im := &Image{names: map[string]int{"MixCase": 1}, objects: []object{{addr: base, data: make([]byte, page), flags: bigObject}},
+        entries: []entryPoint{{object: 1, offset: 8}}}
+    l := linker{files: map[string][]byte{"LIB3DS": {1}}, loaded: map[string]*Image{"LIB3DS": im},
+        addresses: make(map[string]int), aliases: make(map[int]int)}
+
+    if got := l.resolve("LIB3DS.DLL", "LIB3DS.DLL.3", 1); got != base + 8 {
+        t.Fatal("extension-bearing ordinal did not resolve", got)
+    }
+
+    if got := l.resolve("LIB3DS.DLL", "LIB3DS.DLL.MixCase", lookupByName); got != base + 8 {
+        t.Fatal("extension-bearing named export did not resolve", got)
+    }
+
+    if len(l.imports) != 0 {
+        t.Fatal("supplied guest DLL resolved to system trap")
+    }
+}

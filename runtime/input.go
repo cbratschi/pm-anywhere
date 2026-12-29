@@ -702,6 +702,14 @@ func (m *Machine) clickWindow(target, pt, hit, modifiers int) error {
         return nil
     }
 
+    //A PGL document can show itself without explicitly claiming PM focus.
+    //An actual click on its live rendered client requests focus before the
+    //mouse messages. Keep intentional NULLHANDLE keyboard queues unchanged.
+    if m.focus == nullHandle && m.opengl.front[target] != nil &&
+        m.liveWindow(target) && !m.windowDisabled(target) {
+        m.inputFocus = target
+    }
+
     origin := m.origin(target)
     flags := mouseParams(hit, modifiers)
     m.pointer = pair{origin[0] + int(int16(pt)), origin[1] + int(int16(pt >> wordBits))}

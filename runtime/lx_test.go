@@ -60,3 +60,41 @@ func TestIteratedPage(t *testing.T) {
         }
     }
 }
+
+// TestBiasedInternalFixup reproduces the direct flat fixup shape in the
+// original Watcom ILU DLL. Reject unrelated positive/segmented offsets.
+func TestBiasedInternalFixup(t *testing.T) {
+    const (
+        targetObject     = 1
+        base             = 5 * tileBytes
+        encodedBias      = 0xffffe2f4
+        biasedTarget     = base - 7436
+        wideOffset       = 0x10
+        invalidUnderflow = 0xfff00000
+    )
+
+    im := &Image{objects: []object{{addr: base, data: make([]byte, page)}}}
+    actualBase, adjusted := im.internalFixupBase(targetObject, encodedBias, lxOffset32, wideOffset)
+
+    if actualBase + adjusted != biasedTarget {
+        t.Fatal("wrong signed guest relocation target", actualBase + adjusted)
+    }
+
+    for _, entry := range []struct{ offset, mode, flags int }{
+        {page + 1, lxOffset32, wideOffset},
+        {encodedBias, lxPointer32, wideOffset},
+        {invalidUnderflow, lxOffset32, wideOffset},
+    } {
+        var err error
+
+        func() {
+            defer fault(&err)
+
+            im.internalFixupBase(targetObject, entry.offset, entry.mode, entry.flags)
+        }()
+
+        if err == nil {
+            t.Fatal("invalid offset accepted", entry)
+        }
+    }
+}

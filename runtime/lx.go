@@ -135,7 +135,7 @@ func (im *Image) obj(index, offset int) object {
 
     o := im.objects[index - 1]
 
-    check(offset >= 0 && offset <= len(o.data), "invalid object offset")
+    check(offset >= 0 && offset <= len(o.data), "invalid object offset: object %d displacement %#x allocated %#x", index, offset, len(o.data))
 
     return o
 }
@@ -421,8 +421,8 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
                         disp = r.offset(flags & 16 != 0)
                     }
 
-                    base := im.obj(index, disp).addr
-                    target = base + disp
+                    base, adjusted := im.internalFixupBase(index, disp, mode, flags)
+                    target = base + adjusted
 
                     if segmentedTarget {
                         target = l.farAddress(base, disp)
@@ -502,4 +502,25 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
             }
         }
     }
+}
+
+// internalFixupBase calculates a guest relocation target. Watcom-generated
+// flat internal OFFSET32 relocations can use a negative symbolic base bias
+// (observed in the unmodified OGFViewer ILU.DLL). The rebased guest pointer
+// is not dereferenced by the loader and the guest still has normal memory
+// protection. Do not relax bounds on resource, export, segmented, or positive
+// out-of-object offsets.
+func (im *Image) internalFixupBase(index, displacement, mode, flags int) (int, int) {
+    const wideInternalOffset = 0x10 // Internal reference, 32-bit target offset.
+
+    if flags == wideInternalOffset && mode == lxOffset32 && int32(displacement) < 0 {
+        base := im.obj(index, 0).addr
+        adjusted := int(int32(displacement))
+
+        check(base + adjusted >= tileBytes && base + adjusted < gdt, "invalid biased internal fixup")
+
+        return base, adjusted
+    }
+
+    return im.obj(index, displacement).addr, displacement
 }

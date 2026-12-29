@@ -1,13 +1,17 @@
 package pm
 
 import (
+    "archive/zip"
+    "bytes"
     "crypto/sha256"
     "fmt"
     "image"
     "image/color"
+    "image/png"
+    "io"
     "math"
     "os"
-    "strings"
+    "runtime"
     "testing"
 )
 
@@ -299,41 +303,67 @@ func TestOpenGLCullAndSingleBuffer(t *testing.T) {
     }
 }
 
-// TestOpenGLOGFViewer is an optional original-program acceptance probe for
-// the private archive collected for this feature. It never modifies the
-// original executable and explicitly does not claim that the model renders.
+// TestOpenGLOGFViewer loads the pinned real viewer, supplied DLLs and bundled
+// 3DS model. Assert a real idle frame, input and resize; save private render
+// evidence outside the source tree using host-specific filenames.
 func TestOpenGLOGFViewer(t *testing.T) {
     const (
-        viewer     = "../../ogf_os2.exe"
-        model      = "../../2101.3DS"
-        viewerHash = "cb6fab055f3c0a9cd9b83b9076db8803d95669125213081769ec48f02f1f6fd4"
-        modelHash  = "182de43a862e9328d1b6472e56118c0103172aeb803e3733e73d57c4e6169ab2"
+        archive      = "../../ogf-native-helpers.zip"
+        archiveHash  = "55c49f0dbb085195777956758ce2c26169712b02f2e056747ae874824482ae8b"
+        viewerHash   = "cb6fab055f3c0a9cd9b83b9076db8803d95669125213081769ec48f02f1f6fd4"
+        modelHash    = "182de43a862e9328d1b6472e56118c0103172aeb803e3733e73d57c4e6169ab2"
+        resizeWidth  = 600
+        resizeHeight = 400
     )
 
-    exe, err := os.ReadFile(viewer)
+    raw, err := os.ReadFile(archive)
 
     if os.IsNotExist(err) {
-        t.Skip("private original OGFViewer unavailable")
+        t.Skip("private original OGFViewer archive unavailable")
     }
 
     if err != nil {
         t.Fatal(err)
     }
 
-    data, err := os.ReadFile(model)
+    if fmt.Sprintf("%x", sha256.Sum256(raw)) != archiveHash {
+        t.Fatal("different helper archive")
+    }
+
+    reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 
     if err != nil {
         t.Fatal(err)
     }
 
-    if fmt.Sprintf("%x", sha256.Sum256(exe)) != viewerHash ||
-        fmt.Sprintf("%x", sha256.Sum256(data)) != modelHash {
-        t.Fatal("different original viewer/model fixture")
+    files := map[string][]byte{}
+
+    for _, member := range reader.File {
+        input, err := member.Open()
+
+        if err != nil {
+            t.Fatal(err)
+        }
+
+        files[member.Name], err = io.ReadAll(input)
+
+        input.Close()
+
+        if err != nil {
+            t.Fatal(err)
+        }
+    }
+
+    exe, model := files["ogf_os2.exe"], files["2101.3DS"]
+
+    if fmt.Sprintf("%x", sha256.Sum256(exe)) != viewerHash || fmt.Sprintf("%x", sha256.Sum256(model)) != modelHash {
+        t.Fatal("different original fixture")
     }
 
     useTestEngine(t)
 
-    m, err := New("OGF_OS2.EXE", exe, `C:\2101.3DS`)
+    libraries := map[string][]byte{"DEVIL.DLL": files["devil.dll"], "ILU.DLL": files["ilu.dll"], "LIB3DS.DLL": files["lib3ds.dll"]}
+    m, err := NewWithLibraries("OGF_OS2.EXE", exe, `C:\2101.3DS`, libraries)
 
     if err != nil {
         t.Fatal(err)
@@ -341,24 +371,98 @@ func TestOpenGLOGFViewer(t *testing.T) {
 
     defer m.Close()
 
-    if _, err = m.Drive.Put("2101.3DS", data); err != nil {
+    if _, err = m.Drive.Put("2101.3DS", model); err != nil {
         t.Fatal(err)
     }
 
-    //Observe the first unsupported API, then inspect actual context state.
     observation := m.ObserveImports()
-    err = m.Run()
 
-    if err == nil || !strings.Contains(err.Error(), "unsupported OS/2 API: OPENGL.") {
-        t.Fatalf("unexpected initial guest boundary: %v", err)
+    if err = m.Run(); err != nil || m.ExitCode >= 0 {
+        t.Fatalf("original model startup: %v / %d", err, m.ExitCode)
     }
 
     context := m.opengl.contexts[m.opengl.current[mainThreadID]]
 
     if context == nil || !context.double || context.buffer == nil || context.window == nullHandle {
-        t.Fatalf("original program did not create/bind a real context: %v; current=%v", err, m.opengl.current)
+        t.Fatal("no bound original drawable")
     }
 
-    t.Logf("OGFViewer created an RGBA double-buffered %v drawable; last API %s; %d imports",
-        context.buffer.Rect.Size(), m.LastAPI, len(observation.Imports))
+    front := m.opengl.front[context.window]
+
+    if front == nil || front.Bounds().Empty() {
+        t.Fatal("no swapped original frame")
+    }
+
+    for _, entry := range observation.Imports {
+        if entry.Name == "" {
+            t.Fatal("unmapped original import", entry.Key)
+        }
+    }
+
+    count := map[color.RGBA]int{}
+
+    for y := range front.Rect.Dy() {
+        for x := range front.Rect.Dx() {
+            count[front.RGBAAt(x, y)]++
+        }
+    }
+
+    if len(count) < 3 {
+        t.Fatal("original model image is blank", count)
+    }
+
+    t.Logf("original viewer: %v, %d colors, %d mapped imports", front.Rect.Size(), len(count), len(observation.Imports))
+
+    save := func(label string, picture *image.RGBA) {
+        t.Helper()
+
+        //Files are private evidence, never a bundled fixture or public asset.
+        path := "../../ogf-phase2-" + runtime.GOOS + "-" + label + ".png"
+        f, err := os.Create(path)
+
+        if err != nil {
+            t.Fatal(err)
+        }
+
+        if err = png.Encode(f, picture); err != nil {
+            f.Close()
+            t.Fatal(err)
+        }
+
+        if err = f.Close(); err != nil {
+            t.Fatal(err)
+        }
+    }
+
+    save("model", front)
+
+    if err = m.Click(320, 210); err != nil {
+        t.Fatal("focus click", err)
+    }
+
+    t.Logf("after focus click focus=%x client=%x", m.focus, m.clientHWND)
+
+    if err = m.Key(' ', vkSpace, 0); err != nil {
+        t.Fatalf("original draw-mode key: %v", err)
+    }
+
+    rotated := m.opengl.front[context.window]
+
+    if rotated == nil || bytes.Equal(front.Pix, rotated.Pix) {
+        t.Fatal("original viewer draw-mode change produced no distinct frame")
+    }
+
+    save("color", rotated)
+
+    if err = m.Resize(resizeWidth, resizeHeight); err != nil {
+        t.Fatalf("original resize: %v", err)
+    }
+
+    resized := m.opengl.front[context.window]
+
+    if resized == nil || resized.Rect.Size() != image.Pt(resizeWidth, resizeHeight) {
+        t.Fatalf("unexpected resized drawable %v", resized)
+    }
+
+    save("resize", resized)
 }
