@@ -61,6 +61,7 @@ type Machine struct {
     clipboard       privateClipboard
     alarm           int           // Pending WinAlarm type plus one. Zero means no sound at this yield.
     services        guestServices // Machine-local PM, multimedia and scripting state.
+    opengl          glState       // Process-local IBM OpenGL contexts and current thread bindings.
     workplace       workplaceState
     process         processState
     term            *terminal     // Non-nil for interactive sessions.

@@ -689,3 +689,25 @@ The host can set [Machine.Profile](../runtime/launch_profile.go) before the firs
 | CD | 8 MiB/s | 60 ms for nonsequential reads |
 
 The controller paces timed reads to keep memory-copy speeds from overflowing legacy 32-bit counters. When threads compete for CPU time, the model reserves the port transfer time at 64 MiB/s for programmed I/O. Other threads can run during the remaining device wait. The browser schedules delayed resumes through its event loop. The guest uses its own timers and calculates every score. Scheduling, browser throttling and other host workloads can change the results, especially the CPU-load estimate. No physical device is opened.
+
+## Experimental IBM OpenGL 1.1 PGL
+
+The private OpenGL prototype registers a deliberately incomplete set of
+IBM Gold OPENGL.DLL name/ordinal pairs. The OS/2 PGL ABI selects a guest
+VISUALCONFIG, creates a process-local indirect context, binds it to a live PM
+window and guest thread, and publishes a separately retained RGBA frame on
+swap (or flush for single-buffer visuals). Native and Go/Wasm use the same
+software rasterizer and PM canvas, without requiring host GPU libraries.
+It supports a 32-bit RGBA visual and 24-bit depth, immediate-mode geometry,
+modelview/projection matrices, homogeneous clipping, smooth and flat colors,
+culling, alpha/depth testing, and RGB/RGBA byte readback at the default pack
+alignment. Unsupported visual configurations are rejected; do not use this
+prototype as a claim of full OpenGL 1.x support.
+
+The private original OGFViewer 2012-07-31 PGL/GL11 executable with its supplied
+3DS model creates and binds a 640-by-420 double-buffered RGBA context on both
+the native CPU and the Wasm CPU. Its next unimplemented entry point is
+glMaterialfv. No actual model rendering is claimed. Lighting, textures,
+client arrays, display lists, blending, GLUT/LIBTK, other visual types and
+additional renderer state require further implementation. See the private
+research and phase-one test report for the pinned files and exact results.

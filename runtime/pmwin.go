@@ -142,6 +142,7 @@ func (m *Machine) pushFrame() {
 
     old := m.Presentation
     m.Presentation = newPresentation()
+
     if old.dismissed == nil {
         old.dismissed = &dismissedWindows{}
     }
@@ -616,6 +617,7 @@ func (m *Machine) destroyWindow(hwnd int) {
     m.releaseWindowState(hwnd)
     m.clearWindowInput(hwnd)
     m.releaseWindowBindings(hwnd)
+    m.releaseGLWindow(hwnd)
     m.releaseFields(hwnd)
     m.finishUpdate(hwnd)
 

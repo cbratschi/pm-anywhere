@@ -1,0 +1,567 @@
+package pm
+
+import (
+    "image"
+    "image/color"
+    "math"
+)
+
+// registerOpenGL binds the published ordinal/name pairs from the resident and
+// nonresident name tables of IBM OpenGL 1.1 Gold OPENGL.DLL (1997-10-02).
+// This subset is not an assertion of complete OpenGL 1.1 compliance.
+func (c exportCatalog) registerOpenGL() {
+    gl := c.module("OPENGL")
+
+    gl.add(31, "glAlphaFunc", (*Machine).glAlphaFunc)
+    gl.add(32, "glIsEnabled", (*Machine).glIsEnabled)
+    gl.add(36, "glDepthFunc", (*Machine).glDepthFunc)
+    gl.add(42, "glFrontFace", (*Machine).glFrontFace)
+    gl.add(51, "glDepthMask", (*Machine).glDepthMask)
+    gl.add(66, "glShadeModel", (*Machine).glShadeModel)
+    gl.add(71, "glColor3ubv", (*Machine).glColor3ubv)
+    gl.add(96, "glClearColor", (*Machine).glClearColor)
+    gl.add(101, "glPopMatrix", (*Machine).glPopMatrix)
+    gl.add(109, "glMatrixMode", (*Machine).glMatrixMode)
+    gl.add(113, "glClearDepth", (*Machine).glClearDepth)
+    gl.add(122, "glReadPixels", (*Machine).glReadPixels)
+    gl.add(126, "glTranslated", (*Machine).glTranslated)
+    gl.add(127, "glTranslatef", (*Machine).glTranslatef)
+    gl.add(128, "glPushMatrix", (*Machine).glPushMatrix)
+    gl.add(142, "glLoadMatrixd", (*Machine).glLoadMatrixd)
+    gl.add(143, "glLoadMatrixf", (*Machine).glLoadMatrixf)
+    gl.add(144, "pglIsIndirect", (*Machine).pglIsIndirect)
+    gl.add(162, "glMultMatrixd", (*Machine).glMultMatrixd)
+    gl.add(164, "glMultMatrixf", (*Machine).glMultMatrixf)
+    gl.add(193, "pglSwapBuffers", (*Machine).pglSwapBuffers)
+    gl.add(198, "pglMakeCurrent", (*Machine).pglMakeCurrent)
+    gl.add(200, "glLoadIdentity", (*Machine).glLoadIdentity)
+    gl.add(215, "gluPerspective", (*Machine).gluPerspective)
+    gl.add(219, "glEnd", (*Machine).glEnd)
+    gl.add(232, "pglChooseConfig", (*Machine).pglChooseConfig)
+    gl.add(237, "glHint", (*Machine).glHint)
+    gl.add(245, "pglCreateContext", (*Machine).pglCreateContext)
+    gl.add(262, "pglDestroyContext", (*Machine).pglDestroyContext)
+    gl.add(275, "glBegin", (*Machine).glBegin)
+    gl.add(276, "glClear", (*Machine).glClear)
+    gl.add(281, "glFlush", (*Machine).glFlush)
+    gl.add(282, "glEnable", (*Machine).glEnable)
+    gl.add(289, "glOrtho", (*Machine).glOrtho)
+    gl.add(290, "glScaled", (*Machine).glScaled)
+    gl.add(291, "glScalef", (*Machine).glScalef)
+    gl.add(293, "glFinish", (*Machine).glFinish)
+    gl.add(299, "glDisable", (*Machine).glDisable)
+    gl.add(313, "glColor3f", (*Machine).glColor3f)
+    gl.add(314, "glColor4f", (*Machine).glColor4f)
+    gl.add(335, "glRotated", (*Machine).glRotated)
+    gl.add(337, "glRotatef", (*Machine).glRotatef)
+    gl.add(339, "glFrustum", (*Machine).glFrustum)
+    gl.add(340, "gluLookAt", (*Machine).gluLookAt)
+    gl.add(349, "glCullFace", (*Machine).glCullFace)
+    gl.add(352, "glColor3ub", (*Machine).glColor3ub)
+    gl.add(357, "glVertex2d", (*Machine).glVertex2d)
+    gl.add(358, "glVertex3d", (*Machine).glVertex3d)
+    gl.add(361, "glVertex2f", (*Machine).glVertex2f)
+    gl.add(362, "glVertex3f", (*Machine).glVertex3f)
+    gl.add(363, "glVertex4f", (*Machine).glVertex4f)
+    gl.add(367, "gluOrtho2D", (*Machine).gluOrtho2D)
+    gl.add(369, "glVertex3i", (*Machine).glVertex3i)
+    gl.add(392, "glGetError", (*Machine).glGetError)
+    gl.add(398, "pglGetCurrentWindow", (*Machine).pglGetCurrentWindow)
+    gl.add(408, "pglGetCurrentContext", (*Machine).pglGetCurrentContext)
+    gl.add(409, "glViewport", (*Machine).glViewport)
+}
+
+// IBM pgl.h visual attributes. Flag tokens take no value; the remaining
+// attributes take a signed 32-bit integer before the next token.
+const (
+    pglNone           = 0
+    pglUseGL          = 1
+    pglBufferSize     = 2
+    pglLevel          = 3
+    pglRGBA           = 4
+    pglDoubleBuffer   = 5
+    pglStereo         = 6
+    pglAuxBuffers     = 7
+    pglRedSize        = 8
+    pglGreenSize      = 9
+    pglBlueSize       = 10
+    pglAlphaSize      = 11
+    pglDepthSize      = 12
+    pglStencilSize    = 13
+    pglAccumRedSize   = 14
+    pglAccumGreenSize = 15
+    pglAccumBlueSize  = 16
+    pglAccumAlphaSize = 17
+    pglSingleBuffer   = 18
+)
+
+// The first supported visual is a 32-bit RGBA software drawable with 24-bit
+// depth. There is no index, stereo, stencil, auxiliary or accumulation buffer.
+// Config structures are stable process-local guest allocations.
+const (
+    glColorBits      = 8
+    glBufferBits     = 32
+    glDepthBits      = 24
+    glRedMask        = 0xff0000
+    glGreenMask      = 0x00ff00
+    glBlueMask       = 0x0000ff
+    glVisualWords    = 22 // VISUALCONFIG holds twenty-two 32-bit fields.
+    glVisualSingleID = 1
+    glVisualDoubleID = 2
+    glAttributeWords = 64    // Bound an unterminated attribute list.
+    glMaxContexts    = 4     // Bound independent color/depth buffer allocations.
+    glMaxVertices    = 65536 // Bound guest immediate-mode storage per primitive.
+    glMaxViewport    = 32768 // Limit software coordinate range.
+)
+
+// glState owns visuals, handles, and current bindings for one guest process.
+type glState struct {
+    visuals  map[bool]int
+    contexts map[int]*glContext
+    current  map[int]int         // Indexed by guest thread ID, not host goroutine.
+    front    map[int]*image.RGBA // Last immutable GL image retained by each HWND.
+}
+
+// glContext stores a first fixed-function rendering subset. State is private
+// to the context and initialized before any guest instruction can use it.
+type glContext struct {
+    double            bool
+    window            int
+    error             int
+    inside            bool
+    mode              int
+    vertices          []glVertex
+    currentColor      glVector
+    clearColor        color.NRGBA
+    clearDepth        float64
+    depthEnabled      bool
+    cullEnabled       bool
+    frontFace         int
+    cullFace          int
+    shadeModel        int
+    alphaEnabled      bool
+    alphaFunc         int
+    alphaRef          float64
+    rasterWork        int
+    depthWrite        bool
+    depthFunc         int
+    matrixMode        int
+    model, projection []glMatrix
+    viewport          image.Rectangle // In bottom-left GL coordinates.
+    viewportSet       bool
+    buffer            *image.NRGBA
+    depth             []float64
+}
+
+// glVisualRequest validates the exact IBM attribute grammar. Return false for
+// unsupported requests rather than advertising capabilities without backing.
+func (m *Machine) glVisualRequest(address int) (double bool, ok bool) {
+    rgba, single := false, false
+
+    for i := 0; i < glAttributeWords; i++ {
+        ptr := address + i * dwordBytes
+
+        if !m.guestBuffer(ptr, dwordBytes, readAccess) {
+            return false, false
+        }
+
+        attr := m.word(ptr)
+
+        switch attr {
+            case pglNone:
+                return double, rgba && !(single && double)
+
+            case pglUseGL:
+                continue
+
+            case pglRGBA:
+                rgba = true
+
+            case pglDoubleBuffer:
+                double = true
+
+            case pglSingleBuffer:
+                single = true
+
+            case pglStereo:
+                return false, false
+
+            default:
+                if i + 1 >= glAttributeWords || !m.guestBuffer(ptr + dwordBytes, dwordBytes, readAccess) {
+                    return false, false
+                }
+
+                i++
+
+                value := int(int32(m.word(ptr + dwordBytes)))
+                maximum := 0
+
+                switch attr {
+                    case pglBufferSize:
+                        maximum = glBufferBits
+
+                    case pglRedSize, pglGreenSize, pglBlueSize, pglAlphaSize:
+                        maximum = glColorBits
+
+                    case pglDepthSize:
+                        maximum = glDepthBits
+
+                    case pglLevel, pglAuxBuffers, pglStencilSize,
+                        pglAccumRedSize, pglAccumGreenSize, pglAccumBlueSize, pglAccumAlphaSize:
+                        //not supported by this initial visual
+
+                    default:
+                        return false, false
+                }
+
+                if value < 0 || value > maximum {
+                    return false, false
+                }
+        }
+    }
+
+    return false, false
+}
+
+// pglChooseConfig returns a guest PVISUALCONFIG for a supported request.
+func (m *Machine) pglChooseConfig(p params) int {
+    if p[0] != pmAnchor || p[1] == nullPointer {
+        return nullPointer
+    }
+
+    double, ok := m.glVisualRequest(p[1])
+
+    if !ok {
+        return nullPointer
+    }
+
+    if existing := m.opengl.visuals[double]; existing != nullPointer {
+        return existing
+    }
+
+    pointer := m.allocatePMBlock(glVisualWords * dwordBytes)
+
+    if pointer == nullPointer {
+        return nullPointer
+    }
+
+    id, buffering := glVisualSingleID, pmFalse
+
+    if double {
+        id, buffering = glVisualDoubleID, pmTrue
+    }
+
+    //fields follow IBM VISUALCONFIG, including reserved and next pointers
+    m.words(pointer, id, pmTrue, glColorBits, glColorBits, glColorBits, glColorBits,
+        glRedMask, glGreenMask, glBlueMask, 0, 0, 0, 0, buffering, pmFalse,
+        glBufferBits, glDepthBits, 0, 0, 0, nullPointer, nullPointer)
+
+    if m.opengl.visuals == nil {
+        m.opengl.visuals = make(map[bool]int)
+    }
+
+    m.opengl.visuals[double] = pointer
+
+    return pointer
+}
+
+// pglCreateContext creates an indirect rendering context. Shared object
+// namespaces are not implemented and must not be reported as supported.
+func (m *Machine) pglCreateContext(p params) int {
+    if p[0] != pmAnchor || p[1] == nullPointer || p[2] != nullHandle ||
+        len(m.opengl.contexts) >= glMaxContexts {
+        return nullHandle
+    }
+
+    double := p[1] == m.opengl.visuals[true]
+
+    if !double && p[1] != m.opengl.visuals[false] {
+        return nullHandle
+    }
+
+    if m.opengl.contexts == nil {
+        m.opengl.contexts = make(map[int]*glContext)
+    }
+
+    id := m.next()
+    m.opengl.contexts[id] = &glContext{
+        double:       double,
+        currentColor: glVector{1, 1, 1, 1},
+        clearColor:   color.NRGBA{},
+        clearDepth:   1,
+        depthWrite:   true,
+        depthFunc:    glLess,
+        cullFace:     glBack,
+        frontFace:    glCCW,
+        shadeModel:   glSmooth,
+        alphaFunc:    glAlways,
+        matrixMode:   glModelview,
+        model:        []glMatrix{glIdentity()},
+        projection:   []glMatrix{glIdentity()},
+    }
+
+    return id
+}
+
+// glWindow returns the owning live PM presentation and bounded drawable size.
+func (m *Machine) glWindow(handle int) (*Presentation, image.Point, bool) {
+    if m.Presentation == nil || handle == nullHandle || handle == hwndDesktop || handle == hwndObject {
+        return nil, image.Point{}, false
+    }
+
+    view := m.messageFrame(handle)
+    size := view.sizes[handle]
+
+    if !view.liveWindow(handle) || size[0] <= 0 || size[1] <= 0 ||
+        size[0] > maxRasterWidth || size[1] > maxRasterHeight {
+        return nil, image.Point{}, false
+    }
+
+    return view, image.Pt(size[0], size[1]), true
+}
+
+// resize allocates a straight-alpha color buffer and normalized depth
+// values. The initial viewport covers the window; later resizes do not change
+// caller-specified OpenGL viewport state.
+func (g *glContext) resize(size image.Point) {
+    if g.buffer != nil && g.buffer.Rect.Size() == size {
+        return
+    }
+
+    g.buffer = image.NewNRGBA(image.Rectangle{Max: size})
+    g.depth = make([]float64, size.X * size.Y)
+
+    for i := range g.depth {
+        g.depth[i] = 1
+    }
+
+    if !g.viewportSet {
+        g.viewport = image.Rectangle{Max: size}
+        g.viewportSet = true
+    }
+}
+
+// pglMakeCurrent binds a context to a guest window and the calling thread.
+// The null/null form releases the caller's current binding.
+func (m *Machine) pglMakeCurrent(p params) int {
+    if p[0] != pmAnchor {
+        return pmFalse
+    }
+
+    if p[1] == nullHandle && p[2] == nullHandle {
+        delete(m.opengl.current, m.workerID)
+
+        return pmTrue
+    }
+
+    g := m.opengl.contexts[p[1]]
+    _, size, ok := m.glWindow(p[2])
+
+    if g == nil || !ok {
+        return pmFalse
+    }
+
+    for thread, handle := range m.opengl.current {
+        if thread != m.workerID && handle == p[1] {
+            return pmFalse
+        }
+    }
+
+    if m.opengl.current == nil {
+        m.opengl.current = make(map[int]int)
+    }
+
+    if g.window != p[2] {
+        g.buffer, g.depth = nil, nil
+    }
+
+    g.window = p[2]
+
+    g.resize(size)
+
+    m.opengl.current[m.workerID] = p[1]
+
+    return pmTrue
+}
+
+// pglDestroyContext frees rendering storage and all its thread bindings.
+func (m *Machine) pglDestroyContext(p params) int {
+    if p[0] != pmAnchor || m.opengl.contexts[p[1]] == nil {
+        return pmFalse
+    }
+
+    for thread, handle := range m.opengl.current {
+        if handle == p[1] {
+            delete(m.opengl.current, thread)
+        }
+    }
+
+    delete(m.opengl.contexts, p[1])
+
+    return pmTrue
+}
+
+// pglGetCurrentContext returns the guest thread's bound HGC.
+func (m *Machine) pglGetCurrentContext(p params) int {
+    if p[0] != pmAnchor {
+        return nullHandle
+    }
+
+    return m.opengl.current[m.workerID]
+}
+
+// pglGetCurrentWindow returns the window associated with the calling thread.
+func (m *Machine) pglGetCurrentWindow(p params) int {
+    if g := m.opengl.contexts[m.pglGetCurrentContext(p)]; g != nil {
+        return g.window
+    }
+
+    return nullHandle
+}
+
+// pglIsIndirect identifies the software renderer for a known context.
+func (m *Machine) pglIsIndirect(p params) int {
+    if p[0] != pmAnchor || m.opengl.contexts[p[1]] == nil {
+        return pmFalse
+    }
+
+    return pmTrue
+}
+
+// glCurrent checks the calling thread and drawable, refreshing buffers when
+// the underlying PM client changes size. Invalid or destroyed HWNDs unbind.
+func (m *Machine) glCurrent() *glContext {
+    g := m.opengl.contexts[m.opengl.current[m.workerID]]
+
+    if g != nil {
+        _, size, ok := m.glWindow(g.window)
+
+        if !ok {
+            delete(m.opengl.current, m.workerID)
+
+            return nil
+        }
+
+        g.resize(size)
+    }
+
+    return g
+}
+
+// releaseGLWindow releases bindings and buffer storage on WinDestroyWindow.
+func (m *Machine) releaseGLWindow(hwnd int) {
+    delete(m.opengl.front, hwnd)
+
+    for id, g := range m.opengl.contexts {
+        if g.window != hwnd {
+            continue
+        }
+
+        g.window = nullHandle
+        g.buffer, g.depth = nil, nil
+
+        for thread, h := range m.opengl.current {
+            if h == id {
+                delete(m.opengl.current, thread)
+            }
+        }
+    }
+}
+
+// presentGL publishes an immutable image to the same retained PM window path
+// used by native and Web hosts. Subsequent rendering cannot change the frame.
+func (m *Machine) presentGL(g *glContext) {
+    view, _, ok := m.glWindow(g.window)
+
+    if !ok || g.buffer == nil {
+        return
+    }
+
+    next := image.NewRGBA(g.buffer.Rect)
+
+    copy(next.Pix, g.buffer.Pix)
+
+    for i := rgbAlphaOffset; i < len(next.Pix); i += rgbaPixelBytes {
+        next.Pix[i] = glOpaqueByte
+    }
+
+    previous := m.opengl.front[g.window]
+
+    //retainImage can refuse a frame because of PM's existing image limits.
+    //Do not discard the previously visible GL frame unless publication succeeds.
+    view.retainImage(g.window, next)
+
+    published := false
+
+    for _, mark := range view.marks[g.window] {
+        if mark.pixels == next {
+            published = true
+
+            break
+        }
+    }
+
+    if !published {
+        g.setError(glOutOfMemory)
+
+        return
+    }
+
+    if previous != nil {
+        marks := view.marks[g.window]
+
+        for i, mark := range marks {
+            if mark.pixels == previous {
+                copy(marks[i:], marks[i + 1:])
+                clear(marks[len(marks) - 1:])
+
+                view.marks[g.window] = marks[:len(marks) - 1]
+
+                view.markCount--
+                break
+            }
+        }
+    }
+
+    if m.opengl.front == nil {
+        m.opengl.front = make(map[int]*image.RGBA)
+    }
+
+    m.opengl.front[g.window] = next
+}
+
+// pglSwapBuffers presents the calling context's current drawable. Buffer
+// contents after swap are retained as permitted by the initial software visual.
+func (m *Machine) pglSwapBuffers(p params) int {
+    if g := m.glCurrent(); p[0] == pmAnchor && g != nil && p[1] == g.window && !g.inside {
+        m.presentGL(g)
+    }
+
+    return unusedParam
+}
+
+// glFlush makes completed single-buffer operations visible to PM. A double
+// buffered context remains private until pglSwapBuffers.
+func (m *Machine) glFlush(_ params) int {
+    if g := m.glCurrent(); g != nil && !g.double && !g.inside {
+        m.presentGL(g)
+    }
+
+    return unusedParam
+}
+
+// glFloat decodes an IEEE-754 guest GLfloat from a stack word.
+func glFloat(word int) float64 {
+    return float64(math.Float32frombits(uint32(word)))
+}
+
+// glDouble decodes a guest GLdouble from two little-endian stack words.
+func glDouble(p params, index int) float64 {
+    return math.Float64frombits(uint64(uint32(p[index])) | uint64(uint32(p[index + 1])) << 32)
+}
+
+// glFinish completes all software raster work synchronously, like glFlush for
+// this implementation. A double-buffered drawable is still not swapped.
+func (m *Machine) glFinish(p params) int {
+    return m.glFlush(p)
+}

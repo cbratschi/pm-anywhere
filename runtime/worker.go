@@ -390,6 +390,7 @@ func (m *Machine) releaseWorker(w worker) {
 
     delete(m.storage.saved, w.id)
     delete(m.pmErrors.pending, w.id)
+    delete(m.opengl.current, w.id)
 
     if m.media != nil {
         delete(m.media.ready, w.id)

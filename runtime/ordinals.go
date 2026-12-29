@@ -13,6 +13,7 @@ func init() {
     exports.registerGraphics()
     exports.registerServices()
     exports.registerUnicode()
+    exports.registerOpenGL()
 }
 
 // registerDOS maps process, file, semaphore, queue and session APIs to their guest ordinals.
