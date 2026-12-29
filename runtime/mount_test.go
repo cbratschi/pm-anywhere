@@ -19,6 +19,10 @@ func TestFileBrowserMount(t *testing.T) {
     }
 
     check(m.Run())
+
+    _, _, originalTree := m.treeWindows()
+    address := m.Browser().Address
+
     check(m.Mount("d:", map[string][]byte{
         "A long directory name for the tree/Note.txt": []byte("test"),
 
@@ -26,6 +30,31 @@ func TestFileBrowserMount(t *testing.T) {
         "Root.txt":         []byte("Hello"),
         "Empty/":           nil,
     }))
+
+    _, _, mountedTree := m.treeWindows()
+
+    if m.Drive.Letters() != "CD" || m.Browser().Address != address || mountedTree != originalTree {
+        t.Fatal("mounting changed the guest window", m.Drive.Letters(), m.Browser().Address, mountedTree)
+    }
+
+    //explicitly close and reopen the tree through the application's context menu
+    const showTree = 189 // File Browser 1.01, View > Show tree.
+
+    for _, show := range []bool{false, true} {
+        view := m.Browser()
+
+        check(m.ContextAt((view.Width + view.TreeWidth) / 2, view.Height / 2))
+
+        if m.Context == nil {
+            t.Fatal("missing directory context menu")
+        }
+
+        check(m.Command(showTree))
+
+        if (m.Browser().TreeWidth > 0) != show {
+            t.Fatalf("expected tree visible=%t", show)
+        }
+    }
 
     view := m.Browser()
 
@@ -61,12 +90,23 @@ func TestFileBrowserMount(t *testing.T) {
         t.Fatal("missing guest tree tip", tip)
     }
 
-    changed, err = m.MovePointer(-1, -1)
+    const (
+        outside = -1  // Depart through the left edge of the desktop.
+        period  = 100 // The original tip checks the pointer every 100 ms.
+    )
+
+    _, err = m.LeavePointer(outside, long.Y)
 
     check(err)
 
-    if !changed || m.Browser().Tip != nil {
-        t.Fatal("tree tip remained after leave")
+    if tip.Delay != period || m.Browser().Tip == nil {
+        t.Fatal("pointer leave delivered an early timer")
+    }
+
+    check(advanceTimer(t, m, tip.Handle))
+
+    if m.Browser().Tip != nil || m.WakeDelay() != noWake {
+        t.Fatal("the guest did not retire its tip and timer")
     }
 
     sub := browserTreeRow(t, m.Browser(), "MANUALS")
@@ -99,14 +139,14 @@ func TestFileBrowserMount(t *testing.T) {
 
     check(m.Click(row.X + 3, row.Y + 6))
     browserLine(t, m, "Nested document")
-    check(m.Command(102))
+    check(m.ToolbarButton(browserButton(t, m, browserBackID)))
     browserLine(t, m, "NOTE.TXT")
     check(m.EnterAddress("C:\\"))
     browserLine(t, m, "FBROWSER.EXE")
 
     checkBrowserDrives(t, m, "ABCD")
 
-    check(m.Command(m.Buttons[len(m.Buttons) - 1].Command))
+    check(m.ToolbarButton(m.Buttons[len(m.Buttons) - 1].Handle))
     browserLine(t, m, "MANUALS")
     check(m.Quit())
 }

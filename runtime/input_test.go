@@ -63,6 +63,42 @@ func TestDialogButtonCapture(t *testing.T) {
     }
 }
 
+// TestClientClickSequence requires consecutive primary presses in the
+// virtual desktop's double-click rectangle, even across native host windows.
+func TestClientClickSequence(t *testing.T) {
+    const (
+        ownerID  = 0x420 // Independent PM clients in a single process.
+        dialogID = 0x421
+        otherID  = 0x424 // A different button in the owner.
+        buttonID = 0x423
+        startX   = 17    // Interior point in the owner, in desktop pels.
+        startY   = 29
+    )
+
+    m := &Machine{Presentation: newPresentation()}
+    down := func(client, button, x, y int, paired bool) {
+        t.Helper()
+
+        m.clientHWND = client
+        m.buttonOrigin = button
+        m.pointer = pair{x, y}
+
+        m.recordClientPress()
+
+        if m.clientPress.paired != paired {
+            t.Fatalf("press on %d in %d at %v, want paired %v", button, client, m.pointer, paired)
+        }
+    }
+
+    down(ownerID, buttonID, startX, startY, false)
+    down(ownerID, buttonID, startX, startY, true)
+    down(dialogID, buttonID, startX, startY, false)
+    down(ownerID, buttonID, startX, startY, false)
+    down(ownerID, otherID, startX, startY, false)
+    down(ownerID, otherID, startX + systemValue(svCxDblClk), startY, false)
+    down(ownerID, otherID, startX + systemValue(svCxDblClk), startY + systemValue(svCyDblClk), false)
+}
+
 // TestDeferredDialogRelease retains the first release and its original
 // modifiers. A nested dialog can reuse both PM handles during a callback.
 func TestDeferredDialogRelease(t *testing.T) {
@@ -158,20 +194,20 @@ func TestQueuedButtonRelease(t *testing.T) {
 
     m.post(queued)
 
-    if got := m.frontEvent(); got != (event{parent, wmButton1Up, at, flags}) {
+    if got := m.eventAt(0); got != (event{parent, wmButton1Up, at, flags}) {
         t.Fatalf("uncaptured release %v", got)
     }
 
     m.capture = child
 
-    if got := m.frontEvent(); got != (event{child, wmButton1Up, childPoint, flags}) ||
-        m.queue[0] != queued {
+    if got := m.eventAt(0); got != (event{child, wmButton1Up, childPoint, flags}) ||
+        m.queue[0].event != queued {
         t.Fatalf("captured release %v, queue %v", got, m.queue)
     }
 
-    m.queue[0][1] = wmButton1Up
+    m.queue[0].event[1] = wmButton1Up
 
-    if got := m.frontEvent(); got != m.queue[0] {
+    if got := m.eventAt(0); got != m.queue[0].event {
         t.Fatalf("guest post redirected to %v", got)
     }
 }

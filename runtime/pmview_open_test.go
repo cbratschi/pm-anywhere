@@ -32,6 +32,18 @@ func pmViewStep(t *testing.T, err error) {
     }
 }
 
+// finishPMViewStep drains any suspended turn before inspecting a UI result.
+// The web host can yield while the original trial creates thumbnail icons
+// or initializes a dialog. Deferred-input tests use pmViewStep directly.
+func finishPMViewStep(t *testing.T, m *Machine, err error) {
+    t.Helper()
+    pmViewStep(t, err)
+
+    for m.Busy() {
+        pmViewStep(t, m.Run())
+    }
+}
+
 // openPMViewPair opens the private trial with a selected SPIRAL.BMP and
 // the neighboring JULIA.BMP thumbnail. The guest owns the entire dialog.
 func openPMViewPair(t *testing.T) *Machine {
@@ -40,7 +52,7 @@ func openPMViewPair(t *testing.T) *Machine {
     m, _ := pmViewPair(t)
 
     pmViewBook(t, m)
-    pmViewStep(t, m.Command(pmViewFileOpen))
+    finishPMViewStep(t, m, m.Command(pmViewFileOpen))
 
     if !m.Modal() || m.Title() != "File Open" {
         t.Fatalf("missing File Open, got %q", m.Title())
@@ -331,9 +343,16 @@ func TestPMViewOpenTracking(t *testing.T) {
         t.Fatal(err)
     }
 
-    if m.ResizeCursor() != "ew-resize" {
-        t.Fatal("missing splitter cursor")
-    }
+    //the original PT mask contains separate black and white pixels
+    const (
+        splitterPointer = 214
+        hotspotX        = 16
+        hotspotY        = 15
+        blackPels       = 74
+        whitePels       = 76
+    )
+
+    requireOriginalPointer(t, m, splitterPointer, hotspotX, hotspotY, blackPels + whitePels)
 
     pmViewStep(t, m.BeginDrag(splitterX, splitterY, noModifiers))
     pmViewStep(t, m.DragTo(splitterX + dx, splitterY, false))

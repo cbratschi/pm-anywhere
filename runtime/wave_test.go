@@ -150,7 +150,7 @@ func TestMCIStrings(t *testing.T) {
         {m.clientHWND, mmMCINotify, tag << wordBits | mciNotifyAborted, waveDevice | mciPlay << wordBits},
     }
 
-    if !slices.Equal(m.queue, want) || m.AudioReady() || m.element.alias != "" {
+    if !slices.Equal(queuedEvents(m.queue), want) || m.AudioReady() || m.element.alias != "" {
         t.Fatalf("unexpected completion or leaked device: %v", m.queue)
     }
 }

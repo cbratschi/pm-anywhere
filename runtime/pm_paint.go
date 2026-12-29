@@ -2,29 +2,101 @@ package pm
 
 import "image"
 
-// maxClipDepth bounds nested paint and presentation space acquisitions.
+// maxClipDepth limits nested WinBeginPaint calls on a presentation.
 const maxClipDepth = 64
 
-// winGetScreenPS returns the private screen presentation space.
+// winGetScreenPS borrows a cache space covering the virtual display.
 func (m *Machine) winGetScreenPS(_ params) int {
-    const screenPS = 2 // Virtual screen drawing target.
-
-    return screenPS
+    return m.borrowWindowPS(windowPS{target: hwndDesktop, screen: true})
 }
 
-// winGetPS borrows a window drawing space with an independent clip level.
-func (m *Machine) winGetPS(p params) int {
-    h := max(p[0], hwndDesktop)
-
-    if active := m.clipSessions[h]; len(active) > 0 {
-        if len(active) >= maxClipDepth {
-            return nullHandle
-        }
-
-        m.clipSessions[h] = append(active, clipSession{})
+// spaceFrame resolves a live HPS without creating an implicit space.
+// A modal dialog can borrow its owner's window for measurement or drawing.
+// Synchronous callbacks can refer back to spaces held by their sender.
+func (p *Presentation) spaceFrame(h int) *Presentation {
+    if h == nullHandle || p.spaces[h] != nil {
+        return p
     }
 
+    for view := range p.messageFrames {
+        if view.spaces[h] != nil {
+            return view
+        }
+    }
+
+    return p
+}
+
+// winGetPS supplies the window's system clip and a fresh PS in default
+// color index mode. Independent borrows retain their own GPI attributes.
+func (m *Machine) winGetPS(p params) int {
+    h := p[0]
+
+    if owner := m.messageFrame(h); owner != m.Presentation {
+        defer m.enterFrame(owner)()
+    }
+
+    if !m.liveWindow(h) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    return m.borrowWindowPS(windowPS{target: h, relative: hwndTop, standard: true})
+}
+
+// windowPS separates the target and system clipping from an application's
+// own clip region. A nil limit is unrestricted. An empty slice hides all.
+type windowPS struct {
+    target   int
+    relative int
+    flags    int
+    standard bool // WinGetPS uses the window's current class and style bits.
+    screen   bool // WinGetScreenPS has no window exclusions.
+    size     pair
+    revision uint64
+    limit    []image.Rectangle
+}
+
+// borrowWindowPS allocates a micro PS or reuses a released handle without
+// inheriting any application attributes from a previous user of the slot.
+func (p *Presentation) borrowWindowPS(ps windowPS) int {
+    hwnd := ps.target
+
+    if len(p.spaces) >= maxPresentationSpaces || !p.refreshWindowPS(&ps) {
+        return nullHandle
+    }
+
+    if p.cachedSpaces == nil {
+        p.cachedSpaces = make(map[int]windowPS)
+    }
+
+    var h int
+
+    if n := len(p.cacheFree); n != 0 {
+        h = p.cacheFree[n - 1]
+        p.cacheFree = p.cacheFree[:n - 1]
+    } else {
+        h = p.next()
+    }
+
+    size := p.clientRect(hwnd).Size()
+    space := defaultSpace(hwnd, pair{size.X, size.Y})
+    space.options |= microSpace
+    p.spaces[h] = space
+    p.cachedSpaces[h] = ps
+
     return h
+}
+
+// freeCachedPS releases the logical colors, selected clip and fonts
+// of one borrowed presentation space without disturbing the target.
+func (p *Presentation) freeCachedPS(h int) {
+    p.discardSpace(h)
+    p.clearDrawingAttributes(h)
+    delete(p.values, pair{h, psAttrMode})
+    delete(p.values, pair{h, psBitmap})
+    delete(p.cachedSpaces, h)
+
+    p.cacheFree = append(p.cacheFree, h)
 }
 
 // winFillRect fills a device rectangle through the selected presentation-space clip.
@@ -49,18 +121,34 @@ func (m *Machine) winFillRect(p params) int {
 
 // winGetClipPS acquires a window space with clipping relative to other windows.
 func (m *Machine) winGetClipPS(p params) int {
-    return m.clipWindow(p)
+    h, relative, flags := p[0], p[1], p[2]
+
+    if owner := m.messageFrame(h); owner != m.Presentation {
+        defer m.enterFrame(owner)()
+    }
+
+    if !m.liveWindow(h) || !m.validClipReference(h, relative) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    return m.borrowWindowPS(windowPS{target: h, relative: relative, flags: flags})
 }
 
-// winReleasePS restores the previous clip and publishes completed worker text when
-// needed.
+// winReleasePS recycles a borrowed micro PS and publishes direct window
+// drawing without asking a button owner to repeat its paint callback.
 func (m *Machine) winReleasePS(p params) int {
-    m.releaseClip(p[0])
+    h := p[0]
+    view := m.spaceFrame(h)
+    window := view.cachedSpaces[h].target
 
-    //a worker can redraw part of a line after the main thread's last paint
-    if m.workerID != mainThreadID && m.hasCaret && p[0] == m.clientHWND {
-        m.repaintClient()
+    if window == nullHandle || view.activePaint(h) != nil {
+        return m.pmFailure(pmerrInvHPS)
     }
+
+    view.freeCachedPS(h)
+    view.publishToolbarPS(window)
+
+    view.fixedEdit = nil
 
     return pmTrue
 }
@@ -88,9 +176,7 @@ func (m *Machine) winDrawBitmap(p params) int {
 
 // winDrawBorder draws a guest border using the supplied style and colors.
 func (m *Machine) winDrawBorder(p params) int {
-    m.drawBorder(p)
-
-    return pmTrue
+    return m.drawBorder(p)
 }
 
 // winInvertRect reverses the selected rectangle using the active clip.
@@ -133,7 +219,13 @@ func (m *Machine) winBeginPaint(p params) int {
         return m.pmFailure(pmerrInvalidHWND)
     }
 
-    if !view.beginPaintClip(hwnd, p[1], parts) {
+    if view != m.Presentation {
+        defer m.enterFrame(view)()
+    }
+
+    h := view.beginPaintClip(hwnd, p[1], parts)
+
+    if h == nullHandle {
         return nullHandle
     }
 
@@ -152,11 +244,7 @@ func (m *Machine) winBeginPaint(p params) int {
         m.putGPIRect(p[2], bounds)
     }
 
-    if p[1] != nullHandle && view.drawingWindow(p[1]) == hwnd {
-        return p[1]
-    }
-
-    return hwnd
+    return h
 }
 
 // clearPaintSurface retires retained content only for a complete repaint.
@@ -179,11 +267,19 @@ func (p *Presentation) clearPaintSurface(hwnd int) {
     }
 }
 
-// winEndPaint restores the paint window's clip for implicit and private spaces.
+// winEndPaint restores the clip for implicit and private spaces and
+// publishes any toolbar drawing completed by a guest window procedure.
 func (m *Machine) winEndPaint(p params) int {
-    view := m.messageFrame(p[0])
+    view := m.spaceFrame(p[0])
+    window := view.drawingWindow(p[0])
 
-    view.endPaintClip(view.drawingWindow(p[0]))
+    if !view.endPaintClip(p[0]) {
+        return m.pmFailure(pmerrInvHPS)
+    }
+
+    view.publishToolbarPS(window)
+
+    view.fixedEdit = nil
 
     return pmTrue
 }

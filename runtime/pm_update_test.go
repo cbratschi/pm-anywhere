@@ -51,13 +51,15 @@ func TestUpdateRectLifecycle(t *testing.T) {
         t.Fatal("damage changed the window geometry")
     }
 
-    if callOrdinal(t, m, begin, h, nullHandle, rasterPage) != h ||
+    ps := callOrdinal(t, m, begin, h, nullHandle, rasterPage)
+
+    if ps == nullHandle || m.drawingWindow(ps) != h ||
         m.gpiRect(rasterPage) != clipped {
         t.Fatal("WinBeginPaint lost the clipped extent")
     }
 
     if callOrdinal(t, m, query, h, rasterPage) != pmFalse ||
-        callOrdinal(t, m, end, h) != pmTrue || len(m.queue) != 0 {
+        callOrdinal(t, m, end, ps) != pmTrue || len(m.queue) != 0 {
         t.Fatal("the completed paint was still pending")
     }
 }
@@ -100,7 +102,7 @@ func TestUpdateRegionValidation(t *testing.T) {
 
     if callOrdinal(t, m, validate, h, nullPointer, pmFalse) != pmTrue ||
         callOrdinal(t, m, query, h, region) != regionEmpty ||
-        len(m.queue) != 1 || m.queue[0][1] != wmMouseMove {
+        len(m.queue) != 1 || m.queue[0].event[1] != wmMouseMove {
         t.Fatal("validation failed to cancel exactly the pending paint")
     }
 }
@@ -125,11 +127,11 @@ func TestNewDamageSurvivesValidation(t *testing.T) {
         t.Fatal("a stale validation cleared a newer invalidation")
     }
 
-    m.winBeginPaint(params{h})
+    ps := m.winBeginPaint(params{h})
     m.putGPIRect(rasterPage, second)
     m.winInvalidateRect(params{h, rasterPage})
     m.winValidateRect(params{h, nullPointer})
-    m.winEndPaint(params{h})
+    m.winEndPaint(params{ps})
 
     if m.winQueryUpdateRect(params{h, rasterPage}) != pmTrue ||
         m.gpiRect(rasterPage) != second || len(m.queue) != 1 {
@@ -155,17 +157,17 @@ func TestPaintPixelIsolation(t *testing.T) {
     m.replaceRegion(dirty, []image.Rectangle{left, right})
     m.replaceRegion(app, []image.Rectangle{limit})
     m.winInvalidateRegion(params{h, dirty})
-    m.winBeginPaint(params{h})
-    m.gpiSetClipRegion(params{h, app})
+    ps := m.winBeginPaint(params{h})
+    m.gpiSetClipRegion(params{ps, app})
     m.putGPIRect(rasterPage, bounds)
-    m.winFillRect(params{h, rasterPage, ink})
+    m.winFillRect(params{ps, rasterPage, ink})
 
-    if m.gpiQueryClipBox(params{h, rasterPage}) != regionComplex ||
+    if m.gpiQueryClipBox(params{ps, rasterPage}) != regionComplex ||
         m.gpiRect(rasterPage) != limit {
         t.Fatal("wrong bounds for the visible parts of the paint clip")
     }
 
-    m.winEndPaint(params{h})
+    m.winEndPaint(params{ps})
 
     for y := range extent {
         for x := range extent {

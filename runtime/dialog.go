@@ -19,10 +19,10 @@ type dialogItem struct {
     icon                     *image.RGBA // Decoded RT_POINTER for an SS_ICON template item.
 }
 
-// FixedDialog reports whether a dialog template owns the client geometry.
-// This also applies to modeless dialogs used as application main windows.
+// FixedDialog reports whether a template or the dialog frame determines
+// client dimensions. A dialog border does not change the child hierarchy.
 func (p *Presentation) FixedDialog() bool {
-    return len(p.dialogItems) != 0
+    return p.templateWindow || len(p.dialogItems) != 0 || p.standardDialogFrame()
 }
 
 // setDialogSize updates the client and any frame owned by its template.
@@ -115,19 +115,150 @@ func dialogCaption(value []byte, page int) string {
 // Nested template children retain their PM parent and control IDs. All
 // controls and their presentation parameters exist before WM_INITDLG.
 func (m *Machine) loadDialog(p params) int {
-    const (
-        templateHeader = 7 * wordBytes // DLGTEMPLATE before adlgti.
-        codePageOffset = 2 * wordBytes // After cbTemplate and type.
-        itemsOffset    = codePageOffset + wordBytes
-    )
+    source := m.dialogModule(p[3])
 
-    b := m.Image.Resource(rtDialog, p[4])
-
-    if len(b) < templateHeader {
-        return 0
+    if source == nil {
+        return m.pmFailure(pmerrResourceNotFound)
     }
 
-    check(int(le.Uint16(b)) >= templateHeader && int(le.Uint16(b)) <= len(b), "invalid dialog length")
+    return m.loadDialogTemplate(p, source, source.Resource(rtDialog, p[4]), nil)
+}
+
+// A DLGTEMPLATE identifies the encoding and the offset of its DLGTITEM array.
+const (
+    templateHeader = 7 * wordBytes // DLGTEMPLATE before adlgti.
+    codePageOffset = 2 * wordBytes // After cbTemplate and type.
+    itemsOffset    = codePageOffset + wordBytes
+)
+
+// validDialogProcedure allows the default procedure, an imported PM
+// procedure or an executable entry point in guest memory.
+func (m *Machine) validDialogProcedure(proc int) bool {
+    const instructionByte = 1 // First opcode at the supplied entry point.
+
+    if proc == nullPointer {
+        return true
+    }
+
+    if proc >= traps && proc < traps + trapPageBytes {
+        return m.importAt(proc) != nil
+    }
+
+    return m.guestBuffer(proc, instructionByte, executeAccess)
+}
+
+// dialogModule resolves a PM or DOS resource handle without changing the
+// active executable. NULLHANDLE denotes the EXE. DLL handles belong to the
+// linked guest images even when several modules reuse the same resource ID.
+func (m *Machine) dialogModule(handle int) *Image {
+    return m.Image.moduleImage(handle)
+}
+
+// moduleImage resolves a linked HMODULE in the executable's stable module
+// list. The active image and the owner's PM presentation stay unchanged.
+func (im *Image) moduleImage(handle int) *Image {
+    if handle == nullHandle || handle == mainModule {
+        return im
+    }
+
+    index := handle - firstDLLHandle
+
+    if im == nil || index < 0 || index >= len(im.libraries) {
+        return nil
+    }
+
+    lib := im.libraries[index]
+
+    if lib.handle != handle {
+        return nil
+    }
+
+    return lib.image
+}
+
+// validDialogTemplate checks the DLGTEMPLATE and its depth-first DLGTITEM
+// records before handing caller-supplied bytes to the resource loader.
+// The loader supports numeric PM class identifiers and nested children.
+func validDialogTemplate(data []byte) bool {
+    const (
+        childCount   = wordBytes // DLGTITEM.cChildren follows fsItemStatus.
+        classLength  = 2 * wordBytes
+        textLength   = 4 * wordBytes
+        textPosition = 5 * wordBytes
+        width        = 10 * wordBytes
+        height       = 11 * wordBytes
+        itemBytes    = 15 * wordBytes // Includes the two-word flStyle.
+        numericClass = 0              // cchClassName is zero for a numeric class.
+        rootItems    = 1              // A template starts with a single dialog item.
+    )
+
+    if len(data) < templateHeader {
+        return false
+    }
+
+    size := int(le.Uint16(data))
+    offset := int(le.Uint16(data[itemsOffset:]))
+
+    if size > len(data) || offset < templateHeader {
+        return false
+    }
+
+    remaining := []int{rootItems}
+    count := rootItems
+
+    for i := 0; i < count; i++ {
+        for len(remaining) > 0 && remaining[len(remaining) - 1] == 0 {
+            remaining = remaining[:len(remaining) - 1]
+        }
+
+        if offset > size - itemBytes || len(remaining) == 0 || len(remaining) > maxWindowDepth {
+            return false
+        }
+
+        item := data[offset : offset + itemBytes]
+        children := int(le.Uint16(item[childCount:]))
+        length := int(le.Uint16(item[textLength:]))
+        start := int(le.Uint16(item[textPosition:]))
+
+        if le.Uint16(item[classLength:]) != numericClass ||
+            length > 0 && start > size - length || count + children > maxDialogChildren + rootItems {
+            return false
+        }
+
+        if i == 0 {
+            w := int(int16(le.Uint16(item[width:]))) * pixelsPerDialogUnit
+            h := int(int16(le.Uint16(item[height:]))) * pixelsPerDialogUnit
+
+            if w <= 0 || h <= 0 || w > maxSurfaceAxis || h > maxSurfaceAxis {
+                return false
+            }
+        }
+
+        remaining[len(remaining) - 1]--
+
+        if children > 0 {
+            remaining = append(remaining, children)
+        }
+
+        count += children
+        offset += itemBytes
+    }
+
+    return true
+}
+
+// loadDialogTemplate creates a dialog from a resource or a guest template.
+// For an automatic notebook page, publish the handle before WM_INITDLG so
+// reentrant page queries and turns see the existing association.
+func (m *Machine) loadDialogTemplate(p params, source *Image, b []byte, associated *bookPage) int {
+    if !validDialogTemplate(b) {
+        return nullHandle
+    }
+
+    if !m.messageFrame(p[0]).liveWindow(p[0]) ||
+        p[1] != nullHandle && !m.messageFrame(p[1]).liveWindow(p[1]) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
 
     b = b[:int(le.Uint16(b))]
     page := int(le.Uint16(b[codePageOffset:]))
@@ -141,7 +272,7 @@ func (m *Machine) loadDialog(p params) int {
         root = m.next()
         m.parents[root] = p[0]
     } else {
-        if m.procs[m.clientHWND] != 0 || m.workerID != 0 {
+        if m.procs[m.clientHWND] != nullPointer || m.templateWindow || m.workerID != mainThreadID {
             m.pushFrame()
         }
 
@@ -151,16 +282,19 @@ func (m *Machine) loadDialog(p params) int {
             m.parents = map[int]int{m.frameHWND: p[0]}
         }
 
-        m.parents[root] = m.frameHWND
-        m.owners[root] = p[1]
+        //the template describes the dialog itself, including its real parent
+        m.templateWindow = true
+        m.parents[root] = p[0]
+        m.owners[root] = m.siblingOwner(root, p[0], p[1])
         m.spins = make(map[int]*spinControl)
         m.books = make(map[int]*notebook)
         m.pages = make(map[int][]dialogItem)
         m.ResourceID = p[4]
-        m.missingDialogIcon = len(m.Image.Resource(rtPointer, m.ResourceID)) == 0
+        m.resourceModule = p[3]
+        m.missingDialogIcon = len(source.Resource(rtPointer, m.ResourceID)) == 0
 
         if m.accels[m.frameHWND] == nullHandle {
-            m.accels[m.frameHWND] = m.resourceAccelerator(p[4], true)
+            m.accels[m.frameHWND] = m.moduleAccelerator(source, p[4], true)
         }
     }
 
@@ -179,8 +313,8 @@ func (m *Machine) loadDialog(p params) int {
         style := r.u32()
         x := int(int16(r.u16())) * pixelsPerDialogUnit
         y := int(int16(r.u16())) * pixelsPerDialogUnit
-        w := r.u16() * pixelsPerDialogUnit
-        h := r.u16() * pixelsPerDialogUnit
+        w := int(int16(r.u16()))
+        h := int(int16(r.u16()))
         id := r.u16()
 
         presParams := r.u16()
@@ -199,11 +333,19 @@ func (m *Machine) loadDialog(p params) int {
                 //SS_ICON stores a binary resource ordinal in the text slot
                 if len(value) >= 3 && value[0] == 0xff {
                     resource := int(le.Uint16(value[1:]))
-                    icon, _ = m.Image.Icon(resource).(*image.RGBA)
+                    icon, _ = source.Icon(resource).(*image.RGBA)
                 }
             } else {
                 text = dialogCaption(value, page)
             }
+        }
+
+        //DLGTITEM.cx and cy are signed. Interpret -1 before mapping dialog units
+        if class == wcEntryField && style & entryAutoSize != 0 {
+            w, h = entryTextSize(text, w, h, pixelsPerDialogUnit)
+        } else {
+            w *= pixelsPerDialogUnit
+            h *= pixelsPerDialogUnit
         }
 
         if i == 0 {
@@ -218,7 +360,9 @@ func (m *Machine) loadDialog(p params) int {
 
             count += children
             branches = append(branches, dialogBranch{parent: root, remaining: children})
+            m.values[pair{root, qwsID}] = id
             m.titles[root] = text
+            m.origins[root] = pair{x, y}
             m.sizes[root] = pair{w, h}
             m.values[pair{root, qwlStyle}] = style
             m.systemClasses[root] = class
@@ -252,14 +396,10 @@ func (m *Machine) loadDialog(p params) int {
         parent := branch.parent
         handle := m.next()
         m.parents[handle] = parent
-        m.owners[handle] = parent
-        m.systemClasses[handle] = class
-        m.values[pair{handle, qwlStyle}] = style
         m.children[pair{parent, id}] = handle
         m.titles[handle] = text
         m.sizes[handle] = pair{w, h}
         m.origins[handle] = pair{x, y}
-        m.Disabled[handle] = style & wsDisabled != 0
         x += branch.x
         y += branch.y
 
@@ -275,18 +415,6 @@ func (m *Machine) loadDialog(p params) int {
             m.sizes[handle] = pair{w, h}
         }
 
-        if class == wcSpinButton {
-            m.spins[handle] = &spinControl{}
-
-            if text == "" {
-                m.titles[handle] = strconv.Itoa(m.spins[handle].index)
-            }
-        }
-
-        if class == wcScrollbar {
-            m.scrollbars[handle] = scrollbar{}
-        }
-
         item := dialogItem{
             ID:     id,
             Handle: handle,
@@ -299,34 +427,84 @@ func (m *Machine) loadDialog(p params) int {
             icon:   icon,
         }
 
+        c := m.registerControl(item, parent)
         items = append(items, item)
 
         switch class {
-            case wcNotebook:
-                m.books[handle] = &notebook{handle: handle, id: id}
+            case wcListBox:
+                m.measureListItem(c, litNone)
 
-            case wcComboBox, wcEntryField, wcListBox, wcValueSet:
-                c := &standardControl{dialogItem: item, owner: parent, selection: litNone}
-                m.controls[handle] = c
+            case wcButton:
+                m.loadButtonBitmap(handle, source)
 
-                if class == wcValueSet && data > 0 && data + 8 <= len(b) {
-                    c.initCells(int(le.Uint32(b[data + 4:])))
+            case wcEntryField:
+                if data != nullPointer && data < len(b) {
+                    c.initEntry(b[data:])
+                }
+
+            case wcSpinButton:
+                if text == "" {
+                    m.titles[handle] = strconv.Itoa(m.spins[handle].index)
+                }
+
+            case wcValueSet:
+                if data != nullPointer && data + valueSetDataSize <= len(b) {
+                    c.initCells(int(le.Uint32(b[data + valueSetGridOffset:])))
+                }
+
+            case wcSlider:
+                if data != nullPointer && data + sliderDataSize <= len(b) &&
+                    le.Uint32(b[data:]) >= sliderDataSize {
+                    m.values[pair{handle, sliderScale1}] = int(le.Uint32(b[data + dwordBytes:]))
+                    m.values[pair{handle, sliderScale2}] = int(le.Uint32(b[data + 2 * dwordBytes:]))
                 }
         }
     }
+
+    m.stackTemplate(items)
 
     if root == m.clientHWND {
         m.dialogItems = items
     } else {
         m.pages[root] = items
+
+        if associated != nil {
+            m.owners[root] = p[1]
+            associated.window = root
+            associated.dialog = nil
+        }
     }
 
-    m.send(root, wmInitDlg, 0, p[5])
+    proposed := templateFocus(b, items)
+    previous := m.focus
+    claimed := m.send(root, wmInitDlg, proposed, p[5])
+
+    if claimed == pmFalse && proposed != nullHandle && root == m.clientHWND &&
+        m.liveWindow(root) && !m.dismissedDialog(root) && m.focus == previous &&
+        m.liveWindow(proposed) && !m.windowDisabled(proposed) {
+        m.transferFocus(proposed, unusedParam)
+    }
 
     if root == m.clientHWND {
         for i, item := range m.dialogItems {
             if book := m.books[item.Handle]; book != nil {
-                m.sizeBook(&m.dialogItems[i], book)
+                m.selectInitialPage(book)
+
+                if m.books[item.Handle] == book && i < len(m.dialogItems) && m.dialogItems[i].Handle == item.Handle {
+                    before := m.sizes[item.Handle]
+                    previous := m.pageArea(book)
+
+                    m.sizeBook(&m.dialogItems[i], book)
+
+                    if after := m.sizes[item.Handle]; before != after {
+                        msg := book.sizeEvent(before, after)
+
+                        m.send(msg[0], msg[1], msg[2], msg[3])
+                    } else if previous != m.pageArea(book) {
+                        //a wider bound tab can change the page without resizing the control
+                        m.resizeNotebook(book)
+                    }
+                }
             }
         }
     }
@@ -340,11 +518,7 @@ const spinEntryID = 1
 // notifySpin posts a WM_CONTROL notification to the immediate PM owner.
 // The child ID and SPBN code occupy the low and high words of mp1.
 func (m *Machine) notifySpin(hwnd, code int) {
-    owner := m.owners[hwnd]
-
-    if owner == nullHandle {
-        owner = m.parents[hwnd]
-    }
+    owner := m.controlOwner(hwnd)
 
     if owner != nullHandle {
         m.post(event{owner, wmControl, m.windowID(hwnd) | code << wordBits, hwnd})

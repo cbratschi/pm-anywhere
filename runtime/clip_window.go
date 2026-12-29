@@ -1,58 +1,169 @@
 package pm
 
-import "image"
+import (
+    "image"
+    "slices"
+)
 
-// paintClip separates a temporary paint PS from a retained WinGetPS on the
-// same window. Both use the window handle to address the drawing surface.
+// paintClip keeps paint damage on the exact HPS returned by WinBeginPaint.
+// A second PS acquired for the same window has an independent visible region.
 type paintClip struct {
-    window   int
-    saved    int
-    serial   int               // Last handle allocated before this paint.
-    implicit bool              // True when the caller passed a null presentation space.
-    damage   []image.Rectangle // System clip for a partial update, independent of GpiSetClipRegion.
+    window int
+    space  int
+    serial int               // Last handle allocated before this paint.
+    damage []image.Rectangle // In device coordinates relative to the target.
+    prior  *privatePaint     // Nil for a new cache PS released at WinEndPaint.
 }
 
-// beginPaintClip preserves the application's clip. A cache PS starts with
-// the current window bounds, even after a resize or a modal dialog.
-func (p *Presentation) beginPaintClip(window, ps int, damage []image.Rectangle) bool {
+// privatePaint holds an application's state during a temporary association
+// with a PM window. Painting cannot consume any caller-owned save levels.
+type privatePaint struct {
+    state  savedSpace
+    device int
+    bitmap int
+    saved  []savedSpace
+}
+
+// beginPaintClip reserves a fresh cache PS or temporarily binds a private
+// space. The returned handle is the one required by WinEndPaint. Zero
+// leaves damage pending if the PS or the system clip could not be created.
+func (p *Presentation) beginPaintClip(window, h int, damage []image.Rectangle) int {
     if len(p.paintClips) >= maxClipDepth {
-        return false
+        return nullHandle
     }
 
-    key := pair{window, psClipRegion}
-    clip := paintClip{
-        window:   window,
-        saved:    p.values[key],
-        serial:   p.serial,
-        implicit: ps == nullHandle,
-        damage:   damage,
+    limit, ok := p.windowMask(window, hwndTop, p.windowClipFlags(window))
+
+    if !ok {
+        return nullHandle
     }
 
+    clip := paintClip{window: window, serial: p.serial}
+    clip.damage, ok = windowIntersection(damage, limit)
+
+    if !ok {
+        return nullHandle
+    }
+
+    if h == nullHandle {
+        h = p.borrowWindowPS(windowPS{target: window})
+
+        if h == nullHandle {
+            return nullHandle
+        }
+    } else {
+        space := p.checkedSpace(h)
+
+        if space == nil {
+            return nullHandle
+        }
+
+        clip.prior = &privatePaint{
+            state:  p.captureGraphics(h, space),
+            device: space.device,
+            bitmap: p.values[pair{h, psBitmap}],
+            saved:  space.saved,
+        }
+        space.saved = nil
+        space.device = window
+
+        delete(p.values, pair{h, psBitmap})
+    }
+
+    clip.space = h
     p.paintClips = append(p.paintClips, clip)
 
-    if clip.implicit {
-        delete(p.values, key)
-    }
-
-    return true
+    return h
 }
 
-// paintDamage returns the innermost active paint limit, or nil for a full paint.
-func (p *Presentation) paintDamage(hwnd int) []image.Rectangle {
+// activePaint returns the innermost active paint for the supplied HPS.
+func (p *Presentation) activePaint(h int) *paintClip {
     for i := len(p.paintClips) - 1; i >= 0; i-- {
-        if clip := p.paintClips[i]; clip.window == hwnd {
-            return clip.damage
+        if p.paintClips[i].space == h {
+            return &p.paintClips[i]
         }
     }
 
     return nil
 }
 
-// drawingClip intersects the guest's application clip with the system paint
-// limit. The boolean distinguishes an empty intersection from no active clip.
+// paintDamage returns the system drawing limit independently of the
+// selected application region. Nil permits the entire window.
+func (p *Presentation) paintDamage(h int) []image.Rectangle {
+    if clip := p.activePaint(h); clip != nil {
+        return clip.damage
+    }
+
+    ps, ok := p.cachedSpaces[h]
+
+    if !ok {
+        return nil
+    }
+
+    if ps.revision != p.clipRevision || ps.size != p.sizes[ps.target] {
+        if !p.refreshWindowPS(&ps) {
+            ps.limit = []image.Rectangle{}
+        }
+
+        p.cachedSpaces[h] = ps
+    }
+
+    return ps.limit
+}
+
+// windowIntersection combines two optional device regions. A nil input
+// permits all pixels. A disjoint intersection must keep a non-nil slice.
+func windowIntersection(a, b []image.Rectangle) ([]image.Rectangle, bool) {
+    if a == nil {
+        return b, true
+    }
+
+    if b == nil {
+        return a, true
+    }
+
+    visible, ok := combineParts(a, b, regionIntersection)
+
+    if visible == nil && ok {
+        visible = []image.Rectangle{}
+    }
+
+    return visible, ok
+}
+
+// drawingClip intersects the presentation-page field, application region
+// and system paint limit in device space. A selected but empty clip still
+// suppresses all drawing.
 func (p *Presentation) drawingClip(hwnd int) ([]image.Rectangle, bool) {
+    parts, clipped := p.regionAndDamage(hwnd)
+    space := p.spaces[hwnd]
+
+    if space == nil || space.field == nil {
+        return parts, clipped
+    }
+
+    field := space.deviceField()
+
+    if !clipped {
+        return []image.Rectangle{field}, true
+    }
+
+    visible := make([]image.Rectangle, 0, len(parts))
+
+    for _, part := range parts {
+        if r := part.Intersect(field); !r.Empty() {
+            visible = append(visible, r)
+        }
+    }
+
+    return visible, true
+}
+
+// regionAndDamage preserves the active application region and applies the
+// temporary WinBeginPaint bounds. Either may be absent.
+func (p *Presentation) regionAndDamage(hwnd int) ([]image.Rectangle, bool) {
     id := p.values[pair{hwnd, psClipRegion}]
-    damage := p.paintDamage(p.drawingWindow(hwnd))
+    damage := p.paintDamage(hwnd)
 
     if id == nullHandle {
         return damage, damage != nil
@@ -73,133 +184,42 @@ func (p *Presentation) drawingClip(hwnd int) ([]image.Rectangle, bool) {
     return visible, true
 }
 
-// endPaintClip restores the previous clip and retires the temporary PS's
-// selected region. It returns false if no active paint matched the window.
-// Regions borrowed from the caller remain available.
-func (p *Presentation) endPaintClip(window int) bool {
+// endPaintClip retires the matching cache space or restores the
+// application's GPI attributes, original device and save levels. The
+// caller retains preexisting regions selected during a temporary paint.
+func (p *Presentation) endPaintClip(h int) bool {
     for i := len(p.paintClips) - 1; i >= 0; i-- {
         clip := p.paintClips[i]
 
-        if clip.window != window {
+        if clip.space != h {
             continue
         }
 
-        p.paintClips = append(p.paintClips[:i], p.paintClips[i + 1:]...)
-
-        key := pair{window, psClipRegion}
-        current := p.values[key]
-
-        if clip.implicit && current > clip.serial {
-            delete(p.regions, current)
-            delete(p.bands, current)
-        }
-
-        if clip.saved != 0 && p.regionType(clip.saved) != 0 {
-            p.values[key] = clip.saved
+        if clip.prior == nil {
+            p.freeCachedPS(h)
         } else {
-            delete(p.values, key)
+            space := p.space(h)
+
+            p.discardSpaceClips(h, space, noSavedClips)
+
+            if clip.prior.bitmap != nullHandle {
+                p.values[pair{h, psBitmap}] = clip.prior.bitmap
+            } else {
+                delete(p.values, pair{h, psBitmap})
+            }
+
+            space.device = clip.prior.device
+            space.saved = clip.prior.saved
+
+            p.applyGraphics(h, space, clip.prior.state)
         }
+
+        p.paintClips = slices.Delete(p.paintClips, i, i + 1)
 
         return true
     }
 
     return false
-}
-
-// clipSession remembers the caller's application clip while a window PS
-// uses a temporary visible region. A zero handle represents a nested WinGetPS.
-type clipSession struct {
-    region int
-    saved  int
-}
-
-// clipWindow intersects the application clip with a guest window, its
-// ancestors and optional sibling or child exclusions. No host HWND is used.
-func (m *Machine) clipWindow(p params) int {
-    const (
-        lockUpdate   = 0x01 // PSF_LOCKWINDOWUPDATE.
-        clipUp       = 0x02 // PSF_CLIPUPWARDS.
-        clipDown     = 0x04 // PSF_CLIPDOWNWARDS.
-        clipSiblings = 0x08 // PSF_CLIPSIBLINGS.
-        clipChildren = 0x10 // PSF_CLIPCHILDREN.
-        parentClip   = 0x20 // PSF_PARENTCLIP.
-        hierarchy    = clipUp | clipDown | parentClip
-        exclusions   = clipSiblings | clipChildren
-        supported    = lockUpdate | hierarchy | exclusions
-    )
-
-    h, relative, flags := p[0], p[1], p[2]
-
-    if flags &^ supported != 0 || m.winIsWindow(params{nullHandle, h}) == pmFalse ||
-        relative != nullHandle && m.winIsWindow(params{nullHandle, relative}) == pmFalse ||
-        len(m.clipSessions[h]) >= maxClipDepth || len(m.regions) >= maxRegions {
-        return nullHandle
-    }
-
-    base := m.origin(h)
-    bounds := m.clipWindowRect(h, base)
-
-    if relative != nullHandle && relative != h {
-        bounds = bounds.Intersect(m.clipWindowRect(relative, base))
-    }
-
-    if flags & hierarchy != 0 {
-        for parent, depth := m.parents[h], 0; parent != nullHandle && depth < maxWindowDepth; depth++ {
-            bounds = bounds.Intersect(m.clipWindowRect(parent, base))
-
-            if parent == relative || parent == hwndDesktop || m.parents[parent] == parent {
-                break
-            }
-
-            parent = m.parents[parent]
-        }
-    }
-
-    parts := []image.Rectangle{bounds}
-    previous := m.values[pair{h, psClipRegion}]
-
-    if previous != nullHandle {
-        var ok bool
-
-        parts, ok = combineParts(parts, m.regionParts(previous), regionIntersection)
-
-        if !ok {
-            return nullHandle
-        }
-    }
-
-    if flags & exclusions != 0 {
-        for child, parent := range m.parents {
-            sibling := flags & clipSiblings != 0 && parent == m.parents[h] && child > h
-            descendant := flags & clipChildren != 0 && parent == h
-
-            if !sibling && !descendant || m.destroying[child] ||
-                m.values[pair{child, qwlStyle}] & wsVisible == 0 {
-                continue
-            }
-
-            next, ok := subtractRegion(parts, []image.Rectangle{m.clipWindowRect(child, base)})
-
-            if !ok {
-                return nullHandle
-            }
-
-            parts = next
-        }
-    }
-
-    if m.clipSessions == nil {
-        m.clipSessions = make(map[int][]clipSession)
-    }
-
-    id := m.next()
-
-    m.replaceRegion(id, parts)
-
-    m.values[pair{h, psClipRegion}] = id
-    m.clipSessions[h] = append(m.clipSessions[h], clipSession{region: id, saved: previous})
-
-    return h
 }
 
 // clipWindowRect converts the guest desktop or window bounds to a local PS.
@@ -213,28 +233,4 @@ func (m *Presentation) clipWindowRect(h int, base pair) image.Rectangle {
     x, y := origin[0] - base[0], origin[1] - base[1]
 
     return image.Rect(x, y, x + size[0], y + size[1])
-}
-
-// releaseClip restores the previous application region after a nested PS.
-func (p *Presentation) releaseClip(h int) {
-    stack := p.clipSessions[h]
-
-    if len(stack) == 0 {
-        return
-    }
-
-    top := stack[len(stack) - 1]
-
-    if len(stack) == 1 {
-        delete(p.clipSessions, h)
-    } else {
-        p.clipSessions[h] = stack[:len(stack) - 1]
-    }
-
-    if top.region != 0 {
-        p.values[pair{h, psClipRegion}] = top.saved
-
-        delete(p.regions, top.region)
-        delete(p.bands, top.region)
-    }
 }

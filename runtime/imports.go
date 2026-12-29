@@ -36,6 +36,7 @@ type flatExport struct {
     name    string
     call    importHandler
     flags   exportFlags
+    firstPS bool // The first argument is a presentation-space handle.
 }
 
 // exportCatalog indexes the same entries by LX ordinal and qualified name.
@@ -58,6 +59,7 @@ func newExportCatalog() exportCatalog {
 type exportModule struct {
     catalog exportCatalog
     prefix  string
+    firstPS bool
 }
 
 // module returns a writer for one module in the catalog.
@@ -69,6 +71,14 @@ func (c exportCatalog) module(name string) exportModule {
     )
 
     return exportModule{catalog: c, prefix: name + "."}
+}
+
+// withPS marks entries whose first parameter is an HPS. Other exports
+// of the same module may take a device, bitmap, palette or anchor instead.
+func (module exportModule) withPS() exportModule {
+    module.firstPS = true
+
+    return module
 }
 
 // add registers a published ordinal and returns the descriptor so a library
@@ -84,6 +94,7 @@ func (module exportModule) add(
         ordinal: ordinal,
         name:    name,
         call:    call,
+        firstPS: module.firstPS,
     }
 
     for _, flag := range flags {
@@ -156,6 +167,12 @@ type boundImport struct {
 // invoke calls the prelinked method. Auditing counts attempts before any
 // handler that might suspend, enter a callback or terminate the process.
 func (slot *boundImport) invoke(m *Machine, p params) int {
+    if slot.firstPS && m.Presentation != nil {
+        if owner := m.spaceFrame(p[0]); owner != m.Presentation {
+            defer m.enterFrame(owner)()
+        }
+    }
+
     if slot.counter != nil {
         return m.audit.observe(m, slot, p)
     }
@@ -269,6 +286,20 @@ func (m *Machine) systemProcedure(p params) int {
 // writeProcedure writes a stable flat guest trap for a dynamically resolved
 // export or callback. An exhausted trap table leaves the output untouched.
 func (m *Machine) writeProcedure(spec *flatExport, output int) int {
+    addr := m.procedureAddress(spec)
+
+    if addr == nullPointer {
+        return rcNotEnoughMemory
+    }
+
+    m.words(output, addr)
+
+    return rcOK
+}
+
+// procedureAddress returns a stable guest-only address for an import or
+// system callback, or NULL when the flat trap table is full.
+func (m *Machine) procedureAddress(spec *flatExport) int {
     if m.procedures == nil {
         m.procedures = make(map[*flatExport]int, len(m.imports))
 
@@ -283,7 +314,7 @@ func (m *Machine) writeProcedure(spec *flatExport, output int) int {
 
     if addr == nullPointer {
         if len(m.imports) >= maxFlatImports {
-            return rcNotEnoughMemory
+            return nullPointer
         }
 
         slot := boundImport{flatExport: spec}
@@ -301,7 +332,5 @@ func (m *Machine) writeProcedure(spec *flatExport, output int) int {
         }
     }
 
-    m.words(output, addr)
-
-    return rcOK
+    return addr
 }

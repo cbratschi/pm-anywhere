@@ -19,12 +19,16 @@ const (
     exitPending       = -1 // No guest exit code is available yet.
 )
 
+// windowAPI is the LX application type requiring Presentation Manager.
+const windowAPI = 3
+
 // interactiveCallLimit and related budgets limit work in a single host turn.
 // An instruction slice bounds uninterrupted emulation between host polls.
 // A call budget covers the entire action, including nested guest callbacks.
 const (
     interactiveCallLimit    = 12_000                // Ordinary input without an active timer.
     interactiveInstructions = 3_000_000             // Enough for a normal PM callback.
+    encodingInstructions    = 8_000_000             // Bounded compute turn for a PM worker or image filter.
     batchCallLimit          = 180_000               // Compiler pass or child-process turn.
     batchInstructions       = 30_000_000            // Longer uninterrupted CLI computations.
     hostSlice               = 45 * time.Millisecond // Return control during startup or background work.
@@ -40,6 +44,7 @@ type Machine struct {
     Child           *ChildProgram     // Optional prelinked tool, used by the Pascal IDE.
     TerminalRefresh func()            // Optional VIO repaint before a synchronous compiler call.
     Tools           map[string][]byte // Additional guest executables keyed by absolute virtual path.
+    Profile         LaunchProfile     // Optional limits and virtual devices. Set before first execution.
     parent          *Machine
     giveable        map[int]bool
     toolsRunning    [maxChildProcesses]*Machine // Slots stay reserved until DosWaitChild collects their results.
@@ -50,6 +55,8 @@ type Machine struct {
     pipes           map[int]*pipe
     queues          queueTable
     drag            dragState
+    pendingWindow   func()          // Synchronous PM query before the next queued input event.
+    clientPress     clientPress     // Shared by all task windows, including suspended owners.
     pendingRelease  *pointerRelease // First release received during a suspended CPU job.
     clipboard       privateClipboard
     alarm           int           // Pending WinAlarm type plus one. Zero means no sound at this yield.
@@ -89,72 +96,74 @@ type Machine struct {
     fileReply    string // Path passed back to the suspended WinFileDlg call.
 
     media       *virtualMedia // Read-only disks available to an explicit benchmark tool session.
+    lastMessage messageSample // Last retrieved QMSG position and virtual millisecond count.
     timerOrigin time.Time     // Monotonic boot time shared by the guest process tree.
     usage       cpuUsage      // Guest CPU activity across host requests.
 
     // Resource accounting spans all synchronous callbacks in a single Run.
-    deadline        time.Time
-    windowAllowance time.Duration // Time reserved for the first window created during a PM input event.
-    readAllowance   time.Duration // One first-read extension, cleared on input or growing output.
-    outputWait      time.Duration // Additional time after a growing file write, zero for ordinary input.
-    budget          int
-    instructions    uintptr
-    resume          func() (error, bool)
-    stopModal       func()
-    yieldUI         func(error) bool
-    canOpenModal    bool
-    depth           int
-    stopped         bool
-    initialized     bool
-    contexts        [maxCallbackDepth]uintptr // Saved CPU state at each nested callback depth.
-    imports         []boundImport             // LX order followed by late system procedure bindings.
-    procedures      map[*flatExport]int       // First guest address per export, created on demand.
-    defaultProc     int                       // WinDefWindowProc guest trap, zero when not imported.
+    deadline           time.Time
+    windowAllowance    time.Duration // Time reserved for the first window created during a PM input event.
+    readAllowance      time.Duration // One first-read extension, cleared on input or growing output.
+    outputWait         time.Duration // Additional time after a growing file write, zero for ordinary input.
+    budget             int
+    instructions       uintptr
+    workerInstructions uintptr // Per-turn allowance at a background PM thread's root.
+    resume             func() (error, bool)
+    stopModal          func()
+    yieldUI            func(error) bool
+    canOpenModal       bool
+    depth              int
+    stopped            bool
+    initialized        bool
+    contexts           [maxCallbackDepth]uintptr // Saved CPU state at each nested callback depth.
+    imports            []boundImport             // LX order followed by late system procedure bindings.
+    procedures         map[*flatExport]int       // First guest address per export, created on demand.
+    defaultProc        int                       // WinDefWindowProc guest trap, zero when not imported.
 
-    sound         soundBlaster
-    releasePorts  func()
-    parallel      *processorGroup // Nil for a single-processor guest.
-    workers       []worker
-    blocked       []worker // Suspended or waiting for a semaphore.
-    pmErrors      pmErrorState
-    queuePage     int         // WinSetCp encoding of the virtual PM queue, defaulting to CP850.
-    matchedFonts  fontCatalog // Process-local identities returned in FONTMETRICS.lMatch.
-    storage       threadStorage
-    nls           unicodeState
-    threadSlots   int                // Bit set for each currently mapped worker stack.
-    nestedWorkers int                // Workers waiting on synchronous sends to the PM owner.
-    workerDepth   int                // Callback depth of the interrupted owner when a worker starts.
-    workerTIB     int                // Active worker's thread information block, even in a cross-thread call.
-    mainSP        int                // Main thread's saved stack pointer for synchronous messages.
-    eventTimers   map[int]eventTimer // DOS timers keyed by process-local handle.
-    preempted     bool               // The worker yielded between imports to a timer waiter.
-    atoms         map[string]atom    // Shared by all PM frames in this guest process.
-    nextAtom      int
-    waitEvent     int                  // Semaphore that stopped the current worker.
-    waitUntil     time.Time            // Current worker's semaphore timeout or DosSleep deadline.
-    shortYields   int                  // Remaining one-millisecond worker yields in this turn.
-    mutexNames    map[string]int       // Named mutexes are private to this guest.
-    semRefs       map[int]int          // Additional open references to a semaphore.
-    fileLimit     int                  // Advertised number of file slots, including standard streams.
-    jobEnd        time.Time            // Hard deadline for a batch of workers or an interactive export.
-    extended      bool                 // A single worker extension is allowed per interactive request.
-    computing     bool                 // A CPU-intensive job yielded without reaching a message wait.
-    sliceEnd      time.Time            // Next cooperative refresh for an explicit tool session.
-    streams       map[int]*mediaStream // Bounded MMIO views of guest data.
-    sequence      sequencer            // MMPM/2 playlist, independent of the DART mixer.
-    element       mediaElement         // File-backed MCI device on the virtual drive.
-    audio         audioMixer           // Per-process MMPM/2 playback state.
-    display       diveDisplay          // Private direct video mapping for this guest.
-    workerID      int
-    nextTID       int
-    workerCtx     uintptr
-    searches      map[int]*search // Open directory enumeration handles.
-    alloc         map[int]int     // Guest base address to allocation size in bytes.
-    shared        map[string]int  // Session-local name to guest allocation.
-    events        map[int]int     // Event semaphore post counts, local to this process.
-    mutex         map[int]int     // Recursive mutex counts during serialized guest execution.
-    outputBytes   []byte
-    row           int // Previous VIO row, used when converting screen writes to lines.
+    sound           soundBlaster
+    releasePorts    func()
+    parallel        *processorGroup // Nil for a single-processor guest.
+    workers         []worker
+    blocked         []worker // Suspended or waiting for a semaphore.
+    pmErrors        pmErrorState
+    queuePage       int         // WinSetCp encoding of the virtual PM queue, defaulting to CP850.
+    matchedFonts    fontCatalog // Process-local identities returned in FONTMETRICS.lMatch.
+    storage         threadStorage
+    nls             unicodeState
+    threadSlots     int                // Bit set for each currently mapped worker stack.
+    nestedWorkers   int                // Workers waiting on synchronous sends to the PM owner.
+    workerDepth     int                // Callback depth of the interrupted owner when a worker starts.
+    workerTIB       int                // Active worker's thread information block, even in a cross-thread call.
+    mainSP          int                // Main thread's saved stack pointer for synchronous messages.
+    eventTimers     map[int]eventTimer // DOS timers keyed by process-local handle.
+    preempted       bool               // The worker yielded between imports to a timer waiter.
+    atoms           atomTables
+    waitEvent       int                  // Semaphore that stopped the current worker.
+    waitUntil       time.Time            // Current worker's semaphore timeout or DosSleep deadline.
+    shortYields     int                  // Remaining one-millisecond worker yields in this turn.
+    mutexNames      map[string]int       // Named mutexes are private to this guest.
+    semRefs         map[int]int          // Additional open references to a semaphore.
+    fileLimit       int                  // Advertised number of file slots, including standard streams.
+    jobEnd          time.Time            // Hard deadline for a batch of workers or an interactive export.
+    extended        bool                 // A single worker extension is allowed per interactive request.
+    computing       bool                 // A CPU-intensive job yielded without reaching a message wait.
+    sliceEnd        time.Time            // Next cooperative refresh for an explicit tool session.
+    streams         map[int]*mediaStream // Bounded MMIO views of guest data.
+    sequence        sequencer            // MMPM/2 playlist, independent of the DART mixer.
+    element         mediaElement         // File-backed MCI device on the virtual drive.
+    audio           audioMixer           // Per-process MMPM/2 playback state.
+    display         diveDisplay          // Private direct video mapping for this guest.
+    workerID        int
+    nextTID         int
+    workerCtx       uintptr
+    searches        map[int]*search         // Open directory enumeration handles.
+    alloc           map[int]int             // Guest base address to allocation size in bytes.
+    fileDialogLists map[int]bool            // PAPSZ blocks owned by WinFreeFileDlgList.
+    shared          map[string]int          // Session-local name to guest allocation.
+    events          map[int]int             // Event semaphore post counts, local to this process.
+    mutex           map[int]*mutexSemaphore // Process-local recursive mutex semaphores.
+    outputBytes     []byte
+    row             int // Previous VIO row, used when converting screen writes to lines.
 }
 
 // New maps an LX executable under name on a new C: drive.
@@ -197,7 +206,7 @@ func NewWithDirectory(
         mutexNames:   map[string]int{},
         semRefs:      map[int]int{},
         fileLimit:    initialFileLimit,
-        mutex:        map[int]int{},
+        mutex:        map[int]*mutexSemaphore{},
         ExitCode:     exitPending,
     }
 
@@ -270,10 +279,14 @@ func (m *Machine) Stopped() bool {
     return m.stopped
 }
 
-// Close releases a standalone book or the guest's saved callback contexts
-// and emulated processor.
+// Close releases a standalone book or the guest's atom tables, saved
+// callback contexts and emulated processor.
 func (m *Machine) Close() {
-    if m.Presentation != nil && m.viewer != nil {
+    if m.independentViewer() != nil {
+        if m.viewer == nil {
+            m.Presentation = m.previous
+        }
+
         m.viewer = nil
         m.stopped = true
         m.ExitCode = rcOK
@@ -304,6 +317,8 @@ func (m *Machine) Close() {
     }
 
     defer m.cpu.Close()
+
+    m.atoms = atomTables{}
 
     if m.parallel != nil {
         m.parallel.pool.close()
@@ -340,13 +355,15 @@ type exited struct{}
 // runLimits bounds a single guest request, including nested callbacks and
 // pauses for a host repaint. Creating a window or reading a file can add
 // time once per request. Only a growing virtual file can renew the wait
-// between successive blocks.
+// between successive blocks. Background PM worker roots can use a larger
+// instruction count without granting more time to the host request.
 type runLimits struct {
     action   time.Duration // Time to reach the first input wait or output checkpoint.
     window   time.Duration // One extra interval for building controls after startup.
     read     time.Duration // One extra interval when a request reads data from a virtual file.
     progress time.Duration // Allowed gap between writes, zero to disable extensions.
     total    time.Duration // Hard limit including extensions, zero for the normal job limit.
+    worker   uintptr       // Root worker instructions per import, zero to use the ordinary limit.
 }
 
 // Run handles pending reader events or advances the guest until it needs a message, keyboard input
@@ -356,13 +373,11 @@ type runLimits struct {
 // A later event can use the same allowance if it creates new windows.
 // On return to the same interactive client, deliver any deferred mouse release.
 func (m *Machine) Run() error {
-    if m.Presentation != nil && m.viewer != nil {
-        m.viewer.dispatch()
+    if viewer := m.independentViewer(); viewer != nil {
+        viewer.dispatch()
 
         return nil
     }
-
-    m.postObjectTimer(time.Now())
 
     if err := m.runStep(); err != nil {
         return err
@@ -381,7 +396,6 @@ func (m *Machine) Run() error {
 // budget. It returns the guest error before any further input is processed.
 func (m *Machine) runStep() error {
     const (
-        windowAPI      = 3                // LX application type requiring Presentation Manager.
         actionTime     = 3 * time.Second  // Ordinary input without window creation.
         frameTime      = 10 * time.Second // Extra work during WM_CREATE and initial layout.
         callsPerColumn = 32               // Allow periodic paint and resize to overlap at each pixel column.
@@ -395,7 +409,10 @@ func (m *Machine) runStep() error {
     limits := runLimits{action: actionTime}
 
     //the first WM_CREATE and WM_PAINT can include an entire directory tree
-    if m.parent == nil && len(m.Tools) == 0 && m.Image != nil && m.Image.kind == windowAPI {
+    if m.parent == nil && !m.Profile.TimedJobs && m.Image != nil && m.Image.kind == windowAPI {
+        //compute threads can compress a whole image between two calls
+        limits.worker = encodingInstructions
+
         if m.initialized {
             limits.window = frameTime - limits.action
         } else {
@@ -441,7 +458,7 @@ func batchLimits() runLimits {
 // Growing output can renew the wait up to the absolute batch limit.
 // Interactive calls keep the usual limits, including after this call returns.
 func (m *Machine) RunBatch() error {
-    if m.Presentation != nil && m.viewer != nil {
+    if m.independentViewer() != nil {
         return m.Run()
     }
 
@@ -513,16 +530,16 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
     }
 
     if m.BackgroundReady() {
-        if m.pump.work == waitingFrame {
+        if m.pendingWindow == nil && m.pump.work == waitingFrame {
             m.pump.work = activeFrame
         }
 
         m.sliceEnd = now.Add(hostSlice)
     } else if !m.computing {
         m.extended = false
-        jobLimit, _ := m.benchmarkLimits()
+        jobLimit, _ := m.Profile.jobLimits()
 
-        if limits.total > 0 && len(m.Tools) == 0 {
+        if limits.total > 0 && !m.Profile.TimedJobs {
             jobLimit = limits.total
         }
 
@@ -533,10 +550,11 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
         m.outputWait = limits.progress
         m.budget = calls
         m.instructions = instructions
+        m.workerInstructions = limits.worker
         m.sliceEnd = now.Add(hostSlice)
     }
 
-    if m.parallel != nil {
+    if m.parallel != nil && m.pendingWindow == nil {
         m.parallel.pending = false
         m.parallel.ranWorker = false
 
@@ -546,8 +564,9 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
     }
 
     workerFrames := runtime.GOOS == "js" && m.parallel != nil && m.AsyncFrames
+    mediaWaits := runtime.GOOS == "js" && m.Profile.VirtualMedia
 
-    if !m.canOpenModal && !m.AsyncStartup && !workerFrames && len(m.Tools) == 0 {
+    if !m.canOpenModal && !m.AsyncStartup && !workerFrames && !mediaWaits && !m.Profile.TimedJobs {
         return m.runSlice()
     }
 
@@ -555,7 +574,7 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
         m.resume, m.stopModal = iter.Pull(m.runInteractive)
     }
 
-    m.pump.driving = m.AsyncFrames && !m.AsyncStartup && len(m.Tools) == 0
+    m.pump.driving = m.AsyncFrames && !m.AsyncStartup && !m.Profile.TimedJobs
 
     result, ok := m.resume()
 
@@ -577,7 +596,7 @@ func (m *Machine) useAllowance(now time.Time, allowance *time.Duration) {
     extra := *allowance
     *allowance = 0
 
-    if extra <= 0 || len(m.Tools) != 0 || !now.Before(m.deadline) {
+    if extra <= 0 || m.Profile.TimedJobs || !now.Before(m.deadline) {
         return
     }
 
@@ -591,7 +610,7 @@ func (m *Machine) useAllowance(now time.Time, allowance *time.Duration) {
 // extendOutputDeadline gives a growing virtual file time to produce its
 // next block. The absolute job deadline and API budget never move.
 func (m *Machine) extendOutputDeadline(now time.Time) {
-    if m.outputWait <= 0 || len(m.Tools) != 0 || !now.Before(m.deadline) {
+    if m.outputWait <= 0 || m.Profile.TimedJobs || !now.Before(m.deadline) {
         return
     }
 
@@ -609,9 +628,25 @@ func (m *Machine) extendOutputDeadline(now time.Time) {
 }
 
 // runInteractive preserves the guest's nested callback stack while a modal
-// dialog waits for input. Close stops the iterator before freeing CPU contexts.
+// dialog waits for input. It services window queries at the same wait.
+// Close stops the iterator before freeing CPU contexts.
 func (m *Machine) runInteractive(yield func(error) bool) {
-    m.yieldUI = yield
+    m.yieldUI = func(err error) bool {
+        for yield(err) {
+            if m.answerWindowQuery() {
+                //leave the interrupted message wait at the same yield
+                err = nil
+
+                continue
+            }
+
+            m.deliverInputFocus()
+
+            return true
+        }
+
+        return false
+    }
 
     if err := m.runSlice(); err != nil {
         yield(err)
@@ -648,9 +683,12 @@ func (m *Machine) runSlice() (err error) {
     if !m.initialized {
         m.initialized = true
 
-        if len(m.Tools) > 0 {
+        if m.Profile.ExtendedScratch {
             //a cache test writes up to twice the virtual machine's reported physical RAM
             m.Drive.scratch = cacheTestFactor * physicalMemory
+        }
+
+        if m.Profile.VirtualMedia {
             m.media = &virtualMedia{}
         }
 
@@ -658,16 +696,24 @@ func (m *Machine) runSlice() (err error) {
     }
 
     m.shortYields = shortYieldLimit
+
+    if m.answerWindowQuery() {
+        return nil
+    }
+
+    m.deliverInputFocus()
+
     m.display.pending = false
     m.display.clockWake = time.Time{}
 
+    m.expireSemaphoreWaits(time.Now())
     m.completeAudio(time.Now())
     m.playElement(time.Now())
     m.playMusic(time.Now())
 
     //a periodic invalidation can share the queued resize paint
     if len(m.blocked) > 0 && m.resumeSleepers(time.Now(), 0) &&
-        len(m.queue) > 0 && m.queue[len(m.queue) - 1][1] == paint {
+        len(m.queue) > 0 && m.queue[len(m.queue) - 1].event[1] == paint {
         m.runWorker()
     }
 
@@ -711,6 +757,7 @@ func (m *Machine) runSlice() (err error) {
 
     if !m.stopped && m.toolUntil.IsZero() {
         m.syncFrameClient()
+        m.prepareOwnerLists()
         m.prepareMenuLabels()
     }
 
@@ -799,7 +846,6 @@ func (m *Machine) execute() bool {
     const (
         cooperativeInstructions = 1_000_000              // Bound UI polling latency during concurrent work.
         filterInstructions      = 64_000_000             // Initial allowance for long native image filters.
-        encodingInstructions    = 8_000_000              // Limit later encoding passes between host polls.
         transferInstructions    = 65_536                 // Short turns while threads compete for a device.
         workerCallLimit         = 900_000_000            // Long, multi-pass file and memory benchmark jobs.
         toolTimeout             = time.Minute            // One bounded turn for a child job before it yields.
@@ -815,7 +861,7 @@ func (m *Machine) execute() bool {
         owner = m.parent
     }
 
-    cooperative := len(owner.Tools) > 0 &&
+    cooperative := owner.Profile.TimedJobs &&
         owner.yieldUI != nil &&
         (m.parent != nil || m.workerID != mainThreadID)
     limit := m.instructions
@@ -824,10 +870,14 @@ func (m *Machine) execute() bool {
     interactive := m.manualFrame && !cooperative && m.yieldUI != nil
 
     polling := interactive && m.pump.driving
+    computing := !cooperative && !m.manualFrame && m.workerID != mainThreadID &&
+        m.atThreadRoot() && m.workerInstructions > limit
 
-    if polling {
+    if computing {
+        limit = m.workerInstructions
+    } else if polling {
         limit = frameInstructions
-    } else if runtime.GOOS == "js" && m.atMainRoot() && len(m.display.images) != 0 {
+    } else if runtime.GOOS == "js" && m.atMainRoot() && m.renderingVideo() {
         //allow audio refills and key releases during expensive software rendering
         limit = min(limit, frameInstructions)
     } else if interactive && runtime.GOOS == "js" {
@@ -851,6 +901,10 @@ func (m *Machine) execute() bool {
             owner.deadline = time.Now().Add(toolTimeout)
             owner.budget = batchCallLimit
 
+            if owner.deadline.After(owner.jobEnd) {
+                owner.deadline = owner.jobEnd
+            }
+
             if m.workerID != mainThreadID && m.parent == nil {
                 //timed file and memory suites run several passes in one worker
                 owner.budget = workerCallLimit
@@ -861,6 +915,12 @@ func (m *Machine) execute() bool {
 
     isolated := cooperative && m.parent != nil && m.workerID == mainThreadID && len(m.workers) == 0
     timeout, count := cpuSlice(limit, isolated)
+    quantum := count
+
+    if computing && m.yieldUI != nil {
+        _, quantum = cpuSlice(cooperativeInstructions, false)
+    }
+
     pc := m.reg(ip)
     started := time.Now()
     ran := false
@@ -963,7 +1023,14 @@ func (m *Machine) execute() bool {
             size, probe = m.turnSize(count)
         }
 
-        rc := m.emulate(uint64(pc), timeout, size)
+        var rc int32
+
+        if computing && size > quantum && m.yieldUI != nil {
+            rc = m.emulateWorker(pc, size, quantum)
+        } else {
+            rc = m.emulate(uint64(pc), timeout, size)
+        }
+
         ran = true
         pc = m.reg(ip)
         addr := pc - breakpointBytes
@@ -986,7 +1053,7 @@ func (m *Machine) execute() bool {
 
         //a translation block may end before the next PM call
         if rc == ucSuccess && pc != nullPointer &&
-            (cooperative || interactive || m.extendVideo(limit)) {
+            (cooperative || interactive || m.extendVideo(limit) || m.extendAdapterScan(size)) {
             if interactive && limit > encodingInstructions {
                 //subsequent chunks bound host latency during a long encoding pass
                 limit = encodingInstructions

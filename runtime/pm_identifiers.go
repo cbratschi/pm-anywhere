@@ -58,10 +58,14 @@ const (
     fcfSysMenu    = 2      // FCF_SYSMENU
     fcfMenu       = 4      // FCF_MENU
     fcfSizeBorder = 8      // FCF_SIZEBORDER
-    fcfMinMax     = 0x30   // FCF_MINMAX
+    fcfMinButton  = 0x10   // FCF_MINBUTTON
+    fcfMaxButton  = 0x20   // FCF_MAXBUTTON
+    fcfMinMax     = fcfMinButton | fcfMaxButton // FCF_MINMAX
     fcfVertScroll = 0x40   // FCF_VERTSCROLL
     fcfHorzScroll = 0x80   // FCF_HORZSCROLL
     fcfDlgBorder  = 0x100  // FCF_DLGBORDER
+    fcfBorder     = 0x200  // FCF_BORDER
+    fcfIcon       = 0x4000 // FCF_ICON
     fcfAccelTable = 0x8000 // FCF_ACCELTABLE
 )
 
@@ -69,10 +73,15 @@ const (
 const (
     swpSize       = 1      // SWP_SIZE
     swpMove       = 2      // SWP_MOVE
+    swpZOrder     = 4      // SWP_ZORDER
     swpShow       = 8      // SWP_SHOW
     swpHide       = 16     // SWP_HIDE
+    swpNoAdjust   = 0x0040 // SWP_NOADJUST
     swpActivate   = 0x0080 // SWP_ACTIVATE
     swpDeactivate = 0x0100 // SWP_DEACTIVATE
+    swpMinimize   = 0x0400 // SWP_MINIMIZE
+    swpMaximize   = 0x0800 // SWP_MAXIMIZE
+    swpRestore    = 0x1000 // SWP_RESTORE
 )
 
 // qwNext and the other WinQueryWindow relations identify one adjacent window.
@@ -185,6 +194,8 @@ const (
 const (
     wsVisible  = 0x80000000 // WS_VISIBLE
     wsDisabled = 0x40000000 // WS_DISABLED
+    wsMinimized = 0x01000000 // WS_MINIMIZED
+    wsMaximized = 0x00800000 // WS_MAXIMIZED
     wsGroup    = 0x10000    // WS_GROUP
     wsTabStop  = 0x20000    // WS_TABSTOP
 )
@@ -195,6 +206,7 @@ const (
     fsNoMoveWithOwner = 0x0020 // FS_NOMOVEWITHOWNER
     fsSysModal        = 0x0040 // FS_SYSMODAL
     fsDlgBorder       = 0x0080 // FS_DLGBORDER
+    fsBorder          = 0x0100 // FS_BORDER
     fsSizeBorder      = 0x0800 // FS_SIZEBORDER
 )
 
@@ -241,6 +253,7 @@ const (
     kcScanCode   = 4                   // KC_SCANCODE
     kcKeyUp      = 0x40                // KC_KEYUP
     kcPrevDown   = 0x80                // KC_PREVDOWN
+    kcLoneKey    = 0x100               // KC_LONEKEY
     scanShift    = wordBits + byteBits // WM_CHAR high byte of mp1.
     kcShift      = 8                   // KC_SHIFT
     kcCtrl       = 16                  // KC_CTRL
@@ -251,10 +264,15 @@ const (
     noModifiers  = 0                   // No Shift, Ctrl or Alt input flags.
 )
 
-// afChar and afVirtualKey choose how to match an ACCEL entry against WM_CHAR.
+// afChar and the other AF flags are ACCEL.fs values in PMWIN.H. The key
+// selectors and Shift, Ctrl and Alt bits share their KC counterparts.
 const (
-    afChar       = 1 // AF_CHAR
-    afVirtualKey = 2 // AF_VIRTUALKEY
+    afChar       = kcChar       // AF_CHAR
+    afVirtualKey = kcVirtualKey // AF_VIRTUALKEY
+    afScanCode   = kcScanCode   // AF_SCANCODE
+    afLoneKey    = 0x0040       // AF_LONEKEY
+    afSysCommand = 0x0100       // AF_SYSCOMMAND
+    afHelp       = 0x0200       // AF_HELP
 )
 
 // cmdSrcPushButton and related codes identify the source of WM_COMMAND and WM_HELP.
@@ -325,12 +343,16 @@ const (
 
 // sptrArrow and related system pointer IDs select a shape without loading a guest resource.
 const (
-    sptrArrow    = 1 // SPTR_ARROW
-    sptrMove     = 5 // SPTR_MOVE
-    sptrSizeNWSE = 6 // SPTR_SIZENWSE
-    sptrSizeNESW = 7 // SPTR_SIZENESW
-    sptrSizeWE   = 8 // SPTR_SIZEWE
-    sptrSizeNS   = 9 // SPTR_SIZENS
+    sptrArrow    = 1  // SPTR_ARROW
+    sptrText     = 2  // SPTR_TEXT
+    sptrWait     = 3  // SPTR_WAIT
+    sptrSize     = 4  // SPTR_SIZE
+    sptrMove     = 5  // SPTR_MOVE
+    sptrSizeNWSE = 6  // SPTR_SIZENWSE
+    sptrSizeNESW = 7  // SPTR_SIZENESW
+    sptrSizeWE   = 8  // SPTR_SIZEWE
+    sptrSizeNS   = 9  // SPTR_SIZENS
+    sptrIllegal  = 18 // SPTR_ILLEGAL
 )
 
 // systemPointerBase and the other handle ranges keep system graphics separate from LX resources.
@@ -343,8 +365,8 @@ const (
     maskPlaneOffset     = 1 << wordBits // Offset from an icon to its monochrome mask.
     colorPlaneOffset    = 2 << wordBits // Offset from an icon to its color bitmap.
 
-    resourceMaskTag  = (resourcePointerBase + maskPlaneOffset) >> wordBits  // High word of a resource mask.
-    resourceColorTag = (resourcePointerBase + colorPlaneOffset) >> wordBits // High word of a resource color plane.
+    resourceMaskTag  = (resourcePointerBase + maskPlaneOffset) >> wordBits  // Kind byte of a resource mask.
+    resourceColorTag = (resourcePointerBase + colorPlaneOffset) >> wordBits // Kind byte of a resource color plane.
     fileMaskTag      = (fileIconBase + maskPlaneOffset) >> wordBits         // High word of a file icon mask.
     fileColorTag     = (fileIconBase + colorPlaneOffset) >> wordBits        // High word of a file icon color plane.
 )
@@ -358,6 +380,7 @@ const (
 const (
     hwndDesktop = 1 // HWND_DESKTOP
     hwndTop     = 3 // HWND_TOP
+    hwndBottom  = 4 // HWND_BOTTOM
 )
 
 // pmFalse and pmTrue encode the OS/2 BOOL results returned through EAX.

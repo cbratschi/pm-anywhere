@@ -1,9 +1,6 @@
 package pm
 
-import (
-    "strings"
-    "time"
-)
+import "time"
 
 // maxSemaphores applies independently to event and recursive mutex tables.
 // The timer bound limits scheduled notifications against those events.
@@ -41,7 +38,11 @@ func (m *Machine) dosOpenEventSem(p params) int {
         return rcSemNotFound
     }
 
-    return m.retainSemaphore(m.events, id, p[1])
+    if _, ok := m.events[id]; !ok {
+        return rcInvalidHandle
+    }
+
+    return m.retainSemaphore(id, p[1])
 }
 
 // dosCloseEventSem releases one event reference or removes the last handle.
@@ -155,111 +156,22 @@ func (m *Machine) dosResetEventSem(p params) int {
     return rcOK
 }
 
-// dosCreateMutExSem creates a recursive mutex and rejects duplicate names in this
-// process.
-func (m *Machine) dosCreateMutExSem(p params) int {
-    if len(m.mutex) >= maxSemaphores {
-        return rcNotEnoughMemory
+// retainSemaphore acquires another reference to a validated process-local
+// semaphore and writes the resolved handle. The initial open counts as one.
+func (m *Machine) retainSemaphore(id, out int) int {
+    const maxSemaphoreOpens = 65535 // IBM Control Program Guide, semaphore usage count.
+
+    if m.semRefs[id] >= maxSemaphoreOpens - 1 {
+        return rcTooManyOpens
     }
 
-    id := m.next()
-
-    if p[0] != nullPointer {
-        name := strings.ToUpper(m.text(p[0]))
-
-        if m.mutexNames[name] != nullHandle {
-            return rcDuplicateName
-        }
-
-        m.mutexNames[name] = id
-    }
-
-    m.mutex[id] = p[3]
-
-    m.words(p[1], id)
-
-    return rcOK
-}
-
-// dosOpenMutExSem opens a virtual mutex by name or by an existing handle.
-func (m *Machine) dosOpenMutExSem(p params) int {
-    id := m.word(p[1])
-
-    if p[0] != nullPointer {
-        id = m.mutexNames[strings.ToUpper(m.text(p[0]))]
-
-        if id == nullHandle {
-            return rcSemNotFound
-        }
-    }
-
-    return m.retainSemaphore(m.mutex, id, p[1])
-}
-
-// retainSemaphore acquires another reference to a process-local semaphore and writes
-// the resolved handle.
-func (m *Machine) retainSemaphore(table map[int]int, id, out int) int {
-    if _, ok := table[id]; !ok {
-        return rcInvalidHandle
+    if m.semRefs == nil {
+        m.semRefs = make(map[int]int)
     }
 
     m.semRefs[id]++
 
     m.words(out, id)
-
-    return rcOK
-}
-
-// dosRequestMutExSem acquires a virtual mutex recursively during serialized guest
-// execution.
-func (m *Machine) dosRequestMutExSem(p params) int {
-    if _, ok := m.mutex[p[0]]; !ok {
-        return rcInvalidHandle
-    }
-
-    m.mutex[p[0]]++
-
-    return rcOK
-}
-
-// dosReleaseMutExSem releases one level of ownership or reports an unmatched release.
-func (m *Machine) dosReleaseMutExSem(p params) int {
-    depth, ok := m.mutex[p[0]]
-
-    if !ok {
-        return rcInvalidHandle
-    }
-
-    if depth <= 0 {
-        return rcNotOwner
-    }
-
-    m.mutex[p[0]]--
-
-    return rcOK
-}
-
-// dosCloseMutExSem drops a reference and unlinks the name on the final close.
-func (m *Machine) dosCloseMutExSem(p params) int {
-    handle := p[0]
-
-    if _, ok := m.mutex[handle]; !ok {
-        return rcInvalidHandle
-    }
-
-    if m.semRefs[handle] > 0 {
-        m.semRefs[handle]--
-
-        return rcOK
-    }
-
-    delete(m.mutex, handle)
-
-    for name, id := range m.mutexNames {
-        if id == handle {
-            delete(m.mutexNames, name)
-        }
-    }
 
     return rcOK
 }

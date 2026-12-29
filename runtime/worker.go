@@ -13,13 +13,16 @@ type eventTimer struct {
     interval time.Duration // Zero for DosAsyncTimer.
 }
 
-// pollTimers posts due events and resumes their waiters without a host thread.
-func (m *Machine) pollTimers(now time.Time) {
+// expireSemaphoreWaits ends finite waits before a later post or release can
+// acquire the same waiter. An explicitly suspended thread stays suspended.
+func (m *Machine) expireSemaphoreWaits(now time.Time) {
     pending := m.blocked[:0]
 
     for _, w := range m.blocked {
         if w.event != 0 && !w.until.IsZero() && !now.Before(w.until) {
-            w.event = 0
+            w.event = nullHandle
+            w.until = time.Time{}
+            w.waitCode = rcTimeout
 
             if !w.suspended {
                 m.workers = append(m.workers, w)
@@ -32,6 +35,11 @@ func (m *Machine) pollTimers(now time.Time) {
     }
 
     m.blocked = pending
+}
+
+// pollTimers posts due events and resumes their waiters without a host thread.
+func (m *Machine) pollTimers(now time.Time) {
+    m.expireSemaphoreWaits(now)
 
     for id, timer := range m.eventTimers {
         if now.Before(timer.next) {
@@ -69,8 +77,9 @@ type worker struct {
     serialAt              int           // Resume this thread on the process CPU at a known conflicting instruction.
     queue                 *Presentation // PM queue whose next message resumes this thread.
     suspended             bool
-    event                 int       // Nonzero while waiting for an event semaphore.
-    until                 time.Time // Event timeout, cleared on successful post.
+    event                 int       // Nonzero while waiting for an event or mutex semaphore.
+    until                 time.Time // Semaphore deadline, cleared on wakeup.
+    waitCode              int       // Deferred APIRET for a timeout or abandoned mutex.
     wake                  time.Time // DosSleep deadline. Resumption returns NO_ERROR.
 }
 
@@ -78,9 +87,9 @@ type worker struct {
 const noWake = 0
 
 // WakeDelay returns the delay in milliseconds until the next worker turn,
-// object-window timer, video poll, audio refill or MIDI event. Zero means
-// no timer is needed. A modal loop keeps playing queued samples without
-// resuming suspended guest code or delivering DART callbacks to the dialog.
+// PM timer, video poll, audio refill or MIDI event. Zero means
+// no timer is needed. A modal loop keeps its own PM timers and queued
+// audio active while its owner's message loop is suspended.
 func (m *Machine) WakeDelay() int {
     if m.stopped || m.Busy() {
         return noWake
@@ -94,6 +103,11 @@ func (m *Machine) WakeDelay() int {
 
     if wake := m.sequence.wake; !wake.IsZero() && (next.IsZero() || wake.Before(next)) {
         next = wake
+    }
+
+    if _, timer := m.nextTimer(m.queueWait); !timer.next.IsZero() &&
+        (next.IsZero() || timer.next.Before(next)) {
+        next = timer.next
     }
 
     if m.Modal() {
@@ -118,15 +132,16 @@ func (m *Machine) WakeDelay() int {
         next = m.audio.waiting[0].due
     }
 
-    for _, timer := range m.objectTimers {
-        if next.IsZero() || timer.next.Before(next) {
-            next = timer.next
-        }
-    }
-
     for _, w := range m.blocked {
         if !w.suspended && !w.wake.IsZero() && (next.IsZero() || w.wake.Before(next)) {
             next = w.wake
+        }
+
+        //event posts run on the existing polling path, only a timed mutex
+        //request needs a new host turn while its owner remains idle
+        if !w.suspended && m.mutex[w.event] != nil && !w.until.IsZero() &&
+            (next.IsZero() || w.until.Before(next)) {
+            next = w.until
         }
     }
 
@@ -145,7 +160,8 @@ func wakeMilliseconds(next time.Time) int {
 
     remaining := (time.Until(next) + time.Millisecond - 1) / time.Millisecond
 
-    return min(math.MaxInt32, max(nextTurn, int(remaining)))
+    //bound the host wakeup before narrowing a full ULONG interval
+    return int(min(math.MaxInt32, max(nextTurn, remaining)))
 }
 
 // resumeSleepers makes expired DosSleep calls runnable. A synchronous
@@ -370,6 +386,8 @@ func (m *Machine) waitThread(addr, option int) int {
 // releaseWorker cancels pending reads and frees a thread's saved registers
 // and stack mapping.
 func (m *Machine) releaseWorker(w worker) {
+    m.abandonMutexes(w.id)
+
     delete(m.storage.saved, w.id)
     delete(m.pmErrors.pending, w.id)
 
@@ -432,6 +450,37 @@ func (m *Machine) atThreadRoot() bool {
     return m.depth == m.workerDepth
 }
 
+// emulateWorker splits a serial compute turn in backend counter units.
+// A host repaint does not restart the instruction counter, the API budget or
+// the request deadline. A guest trap or fault ends the turn immediately.
+func (m *Machine) emulateWorker(pc int, remaining, quantum uintptr) int32 {
+    const noTimeout = 0 // Use only the backend instruction or translation block counter.
+
+    for {
+        size := min(remaining, quantum)
+        rc := m.emulate(uint64(pc), noTimeout, size)
+        remaining -= size
+
+        if rc != ucSuccess || remaining == 0 {
+            return rc
+        }
+
+        pc = m.reg(ip)
+
+        if pc == nullPointer {
+            return rc
+        }
+
+        if time.Now().After(m.sliceEnd) {
+            m.yieldJob()
+
+            m.sliceEnd = time.Now().Add(hostSlice)
+        }
+
+        check(time.Now().Before(m.deadline), "execution budget exceeded")
+    }
+}
+
 // runWorker dispatches independent native compute turns together if possible.
 // All API calls, waits and fallback execution use the saved process CPU.
 func (m *Machine) runWorker() {
@@ -459,10 +508,10 @@ func (m *Machine) runWorker() {
     if w.ctx != 0 {
         uc(ctxRestore(m.handle, w.ctx))
 
-        if !w.until.IsZero() {
-            m.set(ax, rcTimeout)
+        if w.waitCode != rcOK {
+            m.set(ax, w.waitCode)
 
-            w.until = time.Time{}
+            w.waitCode = rcOK
         }
     } else {
         m.startWorker(&w)
@@ -560,8 +609,8 @@ func (m *Machine) runWorker() {
         w.event, w.until = m.waitEvent, m.waitUntil
         m.waitEvent, m.waitUntil = 0, time.Time{}
     } else {
-        //retry WinGetMsg with its original QMSG destination after a post
-        check(m.LastAPI == "WinGetMsg", "unsupported worker wait")
+        //retry the original PM call only when a matching message arrives
+        check(m.LastAPI == "WinGetMsg" || m.LastAPI == "WinWaitMsg", "unsupported worker wait")
 
         w.queue = m.Presentation
     }
@@ -579,7 +628,7 @@ func (m *Machine) waitingForMessage() bool {
             continue
         }
 
-        if len(w.queue.queue) > 0 {
+        if w.queue.queueReady() {
             w.queue = nil
             m.blocked = append(m.blocked[:i], m.blocked[i + 1:]...)
             m.workers = append(m.workers, w)

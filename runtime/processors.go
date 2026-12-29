@@ -110,8 +110,8 @@ func (m *Machine) canShareCPU() bool {
         return false
     }
 
-    for _, depth := range m.mutex {
-        if depth > 0 {
+    for _, mutex := range m.mutex {
+        if mutex.owned() {
             return false
         }
     }

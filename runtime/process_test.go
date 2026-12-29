@@ -46,7 +46,9 @@ func callOrdinal(t *testing.T, m *Machine, key string, args ...int) int {
         t.Fatalf("missing import %s", key)
     }
 
-    return spec.call(m, p)
+    slot := boundImport{flatExport: spec}
+
+    return slot.invoke(m, p)
 }
 
 // waitForSignal lets a one-argument guest thread wait indefinitely on its
@@ -209,34 +211,54 @@ func TestWindowAllowance(t *testing.T) {
 // Later input, VIO programs and benchmark jobs keep their original limits.
 // Even the extended startup consumes the same number of dispatch iterations.
 func TestPMStartupLimits(t *testing.T) {
+    const (
+        windowProgram = 3                // LX application type requiring PM.
+        textProgram   = 2                // LX application type compatible with PM.
+        initialFrame  = 10 * time.Second // Total time for a new window hierarchy.
+        inputLimit    = 3 * time.Second  // Ordinary PM event or a timed program launch.
+        runCalls      = 1                // The synthetic process only dispatches its exit.
+    )
+
     type startupCase struct {
         name        string
         kind        int
         initialized bool
         tools       map[string][]byte
+        profile     LaunchProfile
         want        time.Duration
         window      time.Duration
     }
 
     cases := []startupCase{{
         name: "first PM frame",
-        kind: 3,
-        want: 10 * time.Second,
+        kind: windowProgram,
+        want: initialFrame,
     }, {
         name:        "later input",
-        kind:        3,
+        kind:        windowProgram,
         initialized: true,
-        want:        3 * time.Second,
-        window:      7 * time.Second,
+        want:        inputLimit,
+        window:      initialFrame - inputLimit,
     }, {
         name: "text mode",
-        kind: 2,
-        want: 3 * time.Second,
+        kind: textProgram,
+        want: inputLimit,
     }, {
-        name:  "benchmark",
-        kind:  3,
+        name:  "helper authorization alone",
+        kind:  windowProgram,
         tools: map[string][]byte{"TOOL.EXE": nil},
-        want:  3 * time.Second,
+        want:  initialFrame,
+    }, {
+        name:    "timed job without helpers",
+        kind:    windowProgram,
+        profile: LaunchProfile{TimedJobs: true},
+        want:    inputLimit,
+    }, {
+        name:    "benchmark with helpers",
+        kind:    windowProgram,
+        tools:   map[string][]byte{"TOOL.EXE": nil},
+        profile: BenchmarkProfile(),
+        want:    inputLimit,
     }}
 
     for _, test := range cases {
@@ -247,6 +269,7 @@ func TestPMStartupLimits(t *testing.T) {
         m.Image.kind = test.kind
         m.initialized = test.initialized
         m.Tools = test.tools
+        m.Profile = test.profile
 
         start := time.Now()
 
@@ -257,7 +280,7 @@ func TestPMStartupLimits(t *testing.T) {
         if m.deadline.Before(start.Add(test.want)) ||
             m.deadline.After(time.Now().Add(test.want)) ||
             m.windowAllowance != test.window ||
-            m.budget != 11999 || m.resume != nil || m.Busy() {
+            m.budget != interactiveCallLimit - runCalls || m.resume != nil || m.Busy() {
             t.Fatalf(
                 "%s: elapsed allowance %s, window reserve %s, remaining calls %d, busy %v",
                 test.name,

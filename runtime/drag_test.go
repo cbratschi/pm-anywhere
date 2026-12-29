@@ -38,7 +38,7 @@ func TestDragDescriptors(t *testing.T) {
 
     if callOrdinal(t, m, "PMDRAG.42", m.clientHWND, 0x329, transfer + 28, 7) != 1 ||
         callOrdinal(t, m, "PMDRAG.42", m.clientHWND, 0x329, transfer + 56, 8) != 0 ||
-        len(m.queue) != 1 || m.queue[0] != (event{m.clientHWND, 0x329, transfer + 28, 7}) {
+        len(m.queue) != 1 || m.queue[0].event != (event{m.clientHWND, 0x329, transfer + 28, 7}) {
         t.Fatal("asynchronous render request was lost or accepted an invalid pointer")
     }
 

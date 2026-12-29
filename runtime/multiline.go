@@ -6,9 +6,12 @@ import (
     "pmanywhere/internal/pmfont"
 )
 
-// defaultMLELimit caps a new multiline entry at 65,535 guest bytes so
-// its length fits in a USHORT until the caller sends MLM_SETTEXTLIMIT.
-const defaultMLELimit = wordMask
+// defaultMLELimit fits a USHORT until the caller sends MLM_SETTEXTLIMIT.
+// The sandbox limits the text and every import buffer to one MiB.
+const (
+    defaultMLELimit = wordMask
+    maxMLEBytes     = 1 << 20
+)
 
 // multiline holds the text and transfer buffer of a PM multi-line entry field.
 // Selection and insertion positions count bytes in the guest code page.
@@ -17,10 +20,14 @@ type multiline struct {
     limit            int
     buffer, capacity int // Guest address and usable bytes for MLM_IMPORT and MLM_EXPORT.
     start, end       int
-    top              int // Byte offset of the first visible character.
+    top              int            // Byte offset of the first visible character.
+    left             int            // Horizontal origin in logical pels.
+    reveal           bool           // Show the caret after a programmatic edit or selection.
+    rows             *multilineRows // Cached CP850 row starts and widths for this text and font.
     readonly         bool
     changed          bool
-    format           int // Guest import and export format selector.
+    format           int                // Guest import and export format selector.
+    undo             *multilineRevision // One PM edit, including the selection before it.
 }
 
 // lineOffset maps an MLE line number to its byte position or the text end.
@@ -44,9 +51,9 @@ func (e *multiline) lineOffset(line int) int {
     return offset
 }
 
-// multilineMessage implements text transfers and navigation on a WC_MLE.
-// Only the explicit guest buffer is read. Text is retained across refreshes.
-func (m *Machine) multilineMessage(h, msg, a, b int) int {
+// multilineEntry initializes the state shared by the PM messages, window
+// text functions and host editor of a WC_MLE.
+func (m *Machine) multilineEntry(h int) *multiline {
     if m.entries == nil {
         m.entries = make(map[int]*multiline)
     }
@@ -55,9 +62,21 @@ func (m *Machine) multilineMessage(h, msg, a, b int) int {
 
     if e == nil {
         e = &multiline{limit: defaultMLELimit, readonly: m.values[pair{h, qwlStyle}] & mlsReadOnly != 0}
+
+        if text := m.titles[h]; text != "" {
+            e.text, _ = singleBytePages[m.queueEncoding()].NewEncoder().String(text)
+        }
+
         m.entries[h] = e
     }
 
+    return e
+}
+
+// multilineMessage implements text transfers and navigation on a WC_MLE.
+// Only the explicit guest buffer is read. Text is retained across refreshes.
+func (m *Machine) multilineMessage(h, msg, a, b int) int {
+    e := m.multilineEntry(h)
     size := len(e.text)
     pos := int(int32(a))
 
@@ -69,7 +88,7 @@ func (m *Machine) multilineMessage(h, msg, a, b int) int {
 
     switch msg {
         case mlmSetTextLimit:
-            e.limit = min(1 << 20, max(size, a))
+            e.limit = min(maxMLEBytes, max(size, a))
 
         case mlmQueryTextLimit:
             return e.limit
@@ -89,6 +108,20 @@ func (m *Machine) multilineMessage(h, msg, a, b int) int {
         case mlmSetFormatRect, mlmEnableRefresh, mlmDisableRefresh:
             //the host paints at the next idle boundary
             return 1
+
+        case mlmSetWrap:
+            var wrap int
+
+            if a != pmFalse {
+                wrap = mlsWordWrap
+            }
+
+            m.setWindowStyle(h, wrap, mlsWordWrap)
+
+            e.reveal = true
+
+        case mlmQueryWrap:
+            return guestBool(m.values[pair{h, qwlStyle}] & mlsWordWrap != 0)
 
         case mlmSetReadOnly:
             e.readonly = a != 0
@@ -129,7 +162,18 @@ func (m *Machine) multilineMessage(h, msg, a, b int) int {
 
         case mlmSetImportExport:
             e.buffer = a
-            e.capacity = min(max(0, b), 1 << 20)
+            e.capacity = min(max(0, b), maxMLEBytes)
+
+        case mlmQueryImportExport:
+            if a != nullPointer {
+                m.words(a, e.buffer)
+            }
+
+            if b != nullPointer {
+                m.words(b, e.capacity)
+            }
+
+            return e.capacity
 
         case mlmImport:
             if a == 0 || e.buffer == 0 || b <= 0 {
@@ -153,6 +197,8 @@ func (m *Machine) multilineMessage(h, msg, a, b int) int {
             e.start = start + n
             e.end = e.start
             e.changed = true
+            e.undo = nil
+            e.reveal = true
 
             m.words(a, e.end)
 
@@ -187,33 +233,57 @@ func (m *Machine) multilineMessage(h, msg, a, b int) int {
         case mlmDelete:
             n := min(max(0, b), size - pos)
 
-            e.text = e.text[:pos] + e.text[pos + n:]
-            e.top = min(e.top, len(e.text))
-            e.start = min(e.start, len(e.text))
-            e.end = min(e.end, len(e.text))
+            if n > 0 {
+                m.replaceMultiline(h, e, pos, pos + n, "")
+            }
 
             return n
 
         case mlmSetSel:
             e.start = pos
             e.end = int(int32(b))
+            e.reveal = true
 
             if e.end < 0 || e.end > size {
                 e.end = size
             }
 
         case mlmQuerySel:
-            if a == 1 {
-                return min(e.start, e.end)
+            return e.querySelection(a)
+
+        case mlmQuerySelText:
+            first, last := e.selection()
+
+            if a != nullPointer {
+                m.write(a, append([]byte(e.text[first:last]), stringTerminator))
             }
 
-            return max(e.start, e.end)
+            return last - first
+
+        case mlmQueryUndo:
+            return guestBool(e.undo != nil)
+
+        case mlmResetUndo:
+            available := e.undo != nil
+            e.undo = nil
+
+            return guestBool(available)
+
+        case mlmUndo:
+            return m.undoMultiline(h, e)
+
+        case mlmInsert, mlmClear, mlmCut, mlmCopy, mlmPaste:
+            return m.multilineCommand(h, e, msg, a)
+
+        case mlmSearch:
+            return m.searchMultiline(h, e, a, b)
 
         case mlmQueryFirstChar:
             return e.top
 
         case mlmSetFirstChar:
             e.top = pos
+            e.reveal = false
 
         default:
             return 0
@@ -253,45 +323,33 @@ func (m *Machine) queryEntryFont(h, addr int) int {
     return 1
 }
 
-// drawEntry clips the visible lines to the guest's text rectangle.
-func (v *ClientView) drawEntry(e *multiline, c dialogItem, f pmfont.Face, x, y int) {
-    v.fillControl(x, y, c.W, c.H, 0xffffff)
-    v.controlEdge(x, y, c.W, c.H, 0x555555, 0xffffff)
+// drawEntry preserves the guest's initial top position while sharing
+// wrapping, brush colors and cell origins with the active editor.
+func (v *ClientView) drawEntry(e *multiline, c dialogItem, f pmfont.Face, x, y int, colors editorColors) {
+    const dark = 0x555555 // Standard PM recessed field shadow.
+
+    v.fillControl(x, y, c.W, c.H, colors.paper)
+    v.controlEdge(x, y, c.W, c.H, dark, pmColor(clrWhite))
 
     if e == nil {
         return
     }
 
-    height := max(1, f.Metrics().Height())
-    end := y + c.H - 2
-    y += 2
-    text := e.text[e.top:]
+    wrap := 0
 
     if c.Style & mlsWordWrap != 0 {
-        //MLS_WORDWRAP reflows text within the visible entry rectangle
-        c.W = max(1, c.W - 6)
-        c.H = max(1, end - y)
-
-        v.wrapStatic(c, decode([]byte(text)), f, x + 3, y)
-
-        return
+        wrap = max(1, c.W - 2 * mleInsetX)
     }
 
-    for text != "" && y + height <= end {
-        line, rest, _ := strings.Cut(text, "\n")
-        value := strings.ReplaceAll(decode([]byte(strings.TrimRight(line, "\r"))), "\t", "    ")
-
-        v.Runs = append(v.Runs, TextRun{
-            Window:    c.Handle,
-            X:         x + 3,
-            Y:         y,
-            Text:      value,
-            Color:     -1,
-            Font:      f,
-            clipWidth: max(1, c.W - 6),
-        })
-
-        text = rest
-        y += height
+    rows := e.indexRows(f.Metrics(), wrap)
+    rows.page = TextViewport{
+        Width:     c.W,
+        Height:    c.H,
+        RowHeight: f.Metrics().Height(),
+        TopRow:    rows.row(e.top),
+        First:     e.hostOffset(e.top),
+        TextWidth: rows.widest,
     }
+
+    rows.drawRows(v, c, f, x, y, colors.ink)
 }

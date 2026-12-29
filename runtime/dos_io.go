@@ -10,6 +10,18 @@ import (
 func (m *Machine) dosClose(p params) int {
     handle := p[0]
 
+    if _, ok := m.services.configFiles[handle]; ok {
+        delete(m.services.configFiles, handle)
+
+        //the caller may close TESTCFG$ before searching the returned ROM bytes
+        if scan := &m.services.adapterScan; scan.handle == handle && scan.call + 1 == m.Calls {
+            scan.call = m.Calls
+            scan.handle = nullHandle
+        }
+
+        return rcOK
+    }
+
     if stream := m.pipes[handle]; stream != nil {
         delete(m.pipes, handle)
 
@@ -234,6 +246,10 @@ func (m *Machine) dosSetFileSize(p params) int {
 // and open action.
 func (m *Machine) dosOpen(p params) int {
     name := m.text(p[0])
+
+    if device := configDeviceName(name); device != "" {
+        return m.openConfigDevice(device, p)
+    }
 
     if handle := m.openDevice(name, p[6]); handle != nullHandle {
         m.words(p[1], handle)

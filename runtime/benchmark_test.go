@@ -107,17 +107,25 @@ func BenchmarkImportDispatch(b *testing.B) {
         request = "PMWIN.979" // WinRequestMutExSem.
     )
 
-    m := &Machine{mutex: map[int]int{mutex: 0}}
+    lock := &mutexSemaphore{}
+    m := &Machine{mutex: map[int]*mutexSemaphore{mutex: lock}}
     p := params{mutex}
+    completed := 0
 
     m.bindImports([]string{request})
     b.ReportAllocs()
 
     for b.Loop() {
+        //restart the fixture before the next request would exceed the OS/2 limit
+        if lock.depth == maxMutexRequests {
+            completed += lock.depth
+            *lock = mutexSemaphore{}
+        }
+
         m.importAt(trapAddress(0)).invoke(m, p)
     }
 
-    if m.mutex[mutex] != b.N {
-        b.Fatalf("recorded %d of %d requests", m.mutex[mutex], b.N)
+    if recorded := completed + lock.depth; recorded != b.N {
+        b.Fatalf("recorded %d of %d requests", recorded, b.N)
     }
 }

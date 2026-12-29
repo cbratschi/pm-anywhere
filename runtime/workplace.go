@@ -180,41 +180,35 @@ func (m *Machine) winQueryObject(p params) int {
     return m.queryObject(m.text(p[0]))
 }
 
-// winOpenObject activates the current guest or navigates an existing virtual browser
-// to a directory.
-func (m *Machine) winOpenObject(p params) int {
-    const (
-        defaultView = 0   // Use the object's default view.
-        openView    = 1   // Request the standard view.
-        folderView  = 101 // Request a folder contents view.
-    )
+// openDefault and openRunning are the WPObject view codes for a program.
+// WinOpenObject reports WPS failures through the caller's PM error state.
+const (
+    openDefault         = 0      // OPEN_DEFAULT
+    openRunning         = 4      // OPEN_RUNNING
+    wperrObjectNotFound = 0x1714 // WPERR_OBJECT_NOT_FOUND
+    wperrInvalidFlags   = 0x1719 // WPERR_INVALID_FLAGS
+)
 
+// winOpenObject surfaces the existing program view when the caller permits
+// reuse. No WPFolder view or document association is registered in this
+// session. A new wpOpen request cannot start a program or a host shell.
+func (m *Machine) winOpenObject(p params) int {
     obj := m.workplace[p[0]]
 
     if obj == nil || !m.objectExists(obj.path) {
+        return m.pmFailure(wperrObjectNotFound)
+    }
+
+    if p[2] != pmFalse && p[2] != pmTrue {
+        return m.pmFailure(wperrInvalidFlags)
+    }
+
+    if p[2] == pmFalse || obj.path != m.Name || m.Drive.dirs[obj.path] ||
+        p[1] != openDefault && p[1] != openRunning {
         return pmFalse
     }
 
-    if p[1] != defaultView && p[1] != openView && p[1] != folderView {
-        return pmFalse
-    }
-
-    if obj.path == m.Name {
-        m.activeWindow = m.frameHWND
-
-        return pmTrue
-    }
-
-    //files require an association. Resubmitting one to its caller loops
-    //through WinOpenObject when the caller delegates the file to WPS
-    if !m.InBrowser() || !m.Drive.dirs[obj.path] {
-        return pmFalse
-    }
-
-    //queue navigation on the existing virtual browser, never a host shell
-    m.queueAddress(obj.path)
-
-    return pmTrue
+    return m.winSetActiveWindow(params{hwndDesktop, m.frameHWND})
 }
 
 // winSetObjectData applies supported setup properties to a live guest object.

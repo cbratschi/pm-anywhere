@@ -35,6 +35,8 @@ const (
     rcInvalidParameter     = 87   // ERROR_INVALID_PARAMETER
     rcInterrupt            = 95   // ERROR_INTERRUPT
     rcBufferOverflow       = 111  // ERROR_BUFFER_OVERFLOW
+    rcProtectionViolation  = 115  // ERROR_PROTECTION_VIOLATION
+    rcInvalidCategory      = 117  // ERROR_INVALID_CATEGORY
     rcInvalidLevel         = 124  // ERROR_INVALID_LEVEL
     rcEnvVarNotFound       = 203  // ERROR_ENVVAR_NOT_FOUND
     rcMessageUnavailable   = 318  // ERROR_MR_UN_ACC_MSGF
@@ -59,17 +61,21 @@ const (
     rcNestingTooDeep      = 650 // ERROR_NESTING_TOO_DEEP
 )
 
-// rcSemTimeout and related synchronization results describe semaphores, timers and pipes.
+// rcTooManySemRequests and related synchronization results describe semaphores, timers and pipes.
 const (
-    rcSemTimeout       = 121 // ERROR_SEM_TIMEOUT
-    rcSemNotFound      = 187 // ERROR_SEM_NOT_FOUND
-    rcPipeBusy         = 231 // ERROR_PIPE_BUSY
-    rcPipeNotConnected = 233 // ERROR_PIPE_NOT_CONNECTED
-    rcDuplicateName    = 285 // ERROR_DUPLICATE_NAME
-    rcNotOwner         = 288 // ERROR_NOT_OWNER
-    rcAlreadyPosted    = 299 // ERROR_ALREADY_POSTED
-    rcAlreadyReset     = 300 // ERROR_ALREADY_RESET
-    rcTimerDateTime    = 327 // ERROR_TS_DATETIME
+    rcTooManySemRequests = 103 // ERROR_TOO_MANY_SEM_REQUESTS
+    rcSemOwnerDied       = 105 // ERROR_SEM_OWNER_DIED
+    rcSemTimeout         = 121 // ERROR_SEM_TIMEOUT
+    rcSemNotFound        = 187 // ERROR_SEM_NOT_FOUND
+    rcPipeBusy           = 231 // ERROR_PIPE_BUSY
+    rcPipeNotConnected   = 233 // ERROR_PIPE_NOT_CONNECTED
+    rcDuplicateName      = 285 // ERROR_DUPLICATE_NAME
+    rcNotOwner           = 288 // ERROR_NOT_OWNER
+    rcTooManyOpens       = 291 // ERROR_TOO_MANY_OPENS
+    rcAlreadyPosted      = 299 // ERROR_ALREADY_POSTED
+    rcAlreadyReset       = 300 // ERROR_ALREADY_RESET
+    rcSemBusy            = 301 // ERROR_SEM_BUSY
+    rcTimerDateTime      = 327 // ERROR_TS_DATETIME
 )
 
 // rcQueueNotOwned and related queue results distinguish ownership, configuration and read failures.
@@ -131,8 +137,57 @@ const (
     pmerrResourceNotFound  = 0x100a // PMERR_RESOURCE_NOT_FOUND
     pmerrInvalidStringParm = 0x100b // PMERR_INVALID_STRING_PARM
     pmerrHeapExhausted     = 0x1011 // PMERR_HEAP_OUT_OF_MEMORY
+    pmerrInvalidFlag       = 0x1019 // PMERR_INVALID_FLAG
+    pmerrInvalidHAccel     = 0x101a // PMERR_INVALID_HACCEL
+    pmerrInvalidParm       = 0x1303 // PMERR_INVALID_PARM
+    pmerrBitmapInUse       = 0x2008 // PMERR_BITMAP_IN_USE
+    pmerrBitmapIsSelected  = 0x2009 // PMERR_BITMAP_IS_SELECTED
+    pmerrDosOpenFailure    = 0x2024 // PMERR_DOSOPEN_FAILURE
+    pmerrDosReadFailure    = 0x2025 // PMERR_DOSREAD_FAILURE
+    pmerrDuplicateSegment  = 0x2027 // PMERR_DUP_SEG
+    pmerrIncompatibleMet   = 0x203b // PMERR_INCOMPATIBLE_METAFILE
+    pmerrIncorrectDCType   = 0x203c // PMERR_INCORRECT_DC_TYPE
+    pmerrInsufficientDisk  = 0x203d // PMERR_INSUFFICIENT_DISK_SPACE
+    pmerrInvBitBltMix      = 0x2046 // PMERR_INV_BITBLT_MIX
+    pmerrInvBitBltStyle    = 0x2047 // PMERR_INV_BITBLT_STYLE
+    pmerrInvColorOptions   = 0x2057 // PMERR_INV_COLOR_OPTIONS
+    pmerrInvCoordinate     = 0x205b // PMERR_INV_COORDINATE
+    pmerrInvDCType         = 0x2060 // PMERR_INV_DC_TYPE
+    pmerrInvGraphicsField  = 0x207a // PMERR_INV_GRAPHICS_FIELD
+    pmerrInvHBitmap        = 0x207b // PMERR_INV_HBITMAP
     pmerrInvHDC            = 0x207c // PMERR_INV_HDC
+    pmerrInvHMF            = 0x207e // PMERR_INV_HMF
+    pmerrInvHPS            = 0x207f // PMERR_INV_HPS
     pmerrInvRegion         = 0x2080 // PMERR_INV_HRGN
+    pmerrInSegment         = 0x208d // PMERR_INV_IN_SEG
+    pmerrInvInfoTable      = 0x208f // PMERR_INV_INFO_TABLE
+    pmerrInvLengthOrCount  = 0x2092 // PMERR_INV_LENGTH_OR_COUNT
+    pmerrInvMetafile       = 0x209d // PMERR_INV_METAFILE
+    pmerrInvMetafileLength = 0x209e // PMERR_INV_METAFILE_LENGTH
+    pmerrInvMetafileOffset = 0x209f // PMERR_INV_METAFILE_OFFSET
+    pmerrInvMicroPS        = 0x20a1 // PMERR_INV_MICROPS_FUNCTION
+    pmerrInvPlayOption     = 0x20b8 // PMERR_INV_PLAY_METAFILE_OPTION
+    pmerrInvRect           = 0x20bd // PMERR_INV_RECT
+    pmerrInvResetOptions   = 0x20c2 // PMERR_INV_RESET_OPTIONS
+    pmerrInvRGBColor       = 0x20c3 // PMERR_INV_RGBCOLOR
+    pmerrInvScanStart      = 0x20c4 // PMERR_INV_SCAN_START
+    pmerrInvSegmentName    = 0x20c8 // PMERR_INV_SEG_NAME
+    pmerrInvSetID          = 0x20ca // PMERR_INV_SETID
+    pmerrNoBitmapSelected  = 0x20e4 // PMERR_NO_BITMAP_SELECTED
+    pmerrPelClipped        = 0x20ef // PMERR_PEL_IS_CLIPPED
+    pmerrPelUnavailable    = 0x20f0 // PMERR_PEL_NOT_AVAILABLE
+    pmerrSetIDInUse        = 0x2102 // PMERR_SETID_IN_USE
+    pmerrTooManyMetafiles  = 0x2106 // PMERR_TOO_MANY_METAFILES_IN_USE
+)
+
+// pmerrInvalidHAtomTbl and related atom errors cover the PM atom table
+// and class names shared by WinRegisterClass and the window creation APIs.
+const (
+    pmerrInvalidHAtomTbl    = 0x1013 // PMERR_INVALID_HATOMTBL
+    pmerrInvalidAtom        = 0x1014 // PMERR_INVALID_ATOM
+    pmerrInvalidAtomName    = 0x1015 // PMERR_INVALID_ATOM_NAME
+    pmerrInvalidIntegerAtom = 0x1016 // PMERR_INVALID_INTEGER_ATOM
+    pmerrAtomNameNotFound   = 0x1017 // PMERR_ATOM_NAME_NOT_FOUND
 )
 
 // diveInvalidInstance and related DIVE results describe access to the virtual linear framebuffer.

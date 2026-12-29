@@ -344,36 +344,19 @@ func (m *Machine) gpiQueryClipRegion(p params) int {
     return m.values[pair{p[0], psClipRegion}]
 }
 
-// gpiQueryClipBox intersects the destination and active clip bounds.
+// gpiQueryClipBox returns the visible device bounds and clipping complexity.
 func (m *Machine) gpiQueryClipBox(p params) int {
-    h := p[0]
-
-    if p[1] == nullPointer {
-        return regionError
+    if m.checkedSpace(p[0]) == nil {
+        return m.pmFailure(pmerrInvHPS)
     }
 
-    size := m.sizes[h]
-
-    if dst := m.bitmaps[m.values[pair{h, psBitmap}]]; dst != nil {
-        size = pair{dst.Bounds().Dx(), dst.Bounds().Dy()}
+    if !m.guestBuffer(p[1], rectBytes, writeAccess) {
+        return m.pmFailure(pmerrInvRect)
     }
 
-    bounds := image.Rect(0, 0, size[0], size[1])
-    complexity := regionRectangle
-
-    if parts, clipped := m.drawingClip(h); clipped {
-        bounds = bounds.Intersect(regionBounds(parts))
-
-        if len(parts) > 1 {
-            complexity = regionComplex
-        }
-    }
+    bounds, complexity := m.effectiveClip(p[0])
 
     m.putGPIRect(p[1], bounds)
-
-    if bounds.Empty() {
-        return regionEmpty
-    }
 
     return complexity
 }

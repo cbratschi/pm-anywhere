@@ -51,6 +51,15 @@ func TestAfterglowImports(t *testing.T) {
         attempts += entry.Calls
     }
 
+    //the frame subclass also calls its saved WC_FRAME procedure
+    for _, entry := range stats.Dynamic {
+        if entry.Key != frameWindowProc.key || entry.Name != frameWindowProc.name {
+            t.Fatalf("unexpected dynamically resolved procedure %+v", entry)
+        }
+
+        attempts += entry.Calls
+    }
+
     if attempts == 0 || attempts != uint64(m.Calls) {
         t.Fatalf("observed %d of %d calls", attempts, m.Calls)
     }

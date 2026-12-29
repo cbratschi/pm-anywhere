@@ -23,6 +23,13 @@ const (
 // in logical pixels. Only the front tab covers the sheet's beveled edge.
 const tabPageOverlap = 5
 
+// tabArrowPadding leaves room beside the scroll triangle in PM pels.
+const tabArrowPadding = 12
+
+// A scroll control has no page ID. Its page field distinguishes the
+// forward arrow from the backward arrow when checking a captured press.
+const nextTabArrow = 1
+
 // hit tests a lower-left PM point, including the diagonal page fold.
 func (tab bookTab) hit(x, y, h int, bottom bool) bool {
     y -= tab.y
@@ -35,8 +42,11 @@ func (tab bookTab) hit(x, y, h int, bottom bool) bool {
                 depth = y - tab.h
             }
 
-            return depth >= 0 && depth < tabPageOverlap &&
-                x >= tab.x && x < tab.x + tab.w
+            if depth >= 0 && depth < tabPageOverlap {
+                left, right := tab.footSides(depth)
+
+                return x >= left && x < right
+            }
         }
 
         return false
@@ -47,6 +57,10 @@ func (tab bookTab) hit(x, y, h int, bottom bool) bool {
 
         if bottom {
             row = y
+        }
+
+        if tab.part == majorTab && !tab.front && row < tabBevel {
+            return false
         }
 
         left, right := tab.tabSides(row, h)
@@ -80,31 +94,35 @@ func (p *Presentation) tabFont(item dialogItem, bold bool) pmfont.Face {
     return font
 }
 
-// tabHeight measures the visible strip outside the page on either edge.
+// tabHeight measures one full tab including the part overlapping the page.
+// The fold at the corner uses the same full dimension.
 func (p *Presentation) tabHeight(item dialogItem) int {
     return min(96, max(24, p.tabFont(item, true).Metrics().Height() + 8))
 }
 
-// tabLayout returns the visible strip and the active dialog in PM coordinates.
+// tabLayout returns the visible strip and fold in PM coordinates.
 // A major page names a tab. Minor pages share that tab and turn at the fold.
-func (p *Presentation) tabLayout(
-    item dialogItem,
-    book *notebook,
-    size pair,
-) ([]bookTab, []dialogItem) {
+func (p *Presentation) tabLayout(item dialogItem, book *notebook) []bookTab {
     h := p.tabHeight(item)
-    base := item.Y + item.H - h
+    strip := h - tabPageOverlap
+    base := item.Y + item.H - strip
     bottom := item.Style & bksMajorTabBottom != 0
-    pageY := item.Y
 
     if bottom {
         base = item.Y
-        pageY += h
     }
 
-    tabs := p.majorTabs(item, book, base, h)
-    right := item.X + item.W - 14
-    top := pageY + item.H - h - 14
+    tabs := p.majorTabs(item, book, base, strip)
+
+    const foldInset = 14 // Upper-right margin of the inset sheet in PM pels.
+
+    right := item.X + item.W - foldInset
+    top := base - foldInset
+
+    if bottom {
+        top = item.Y + item.H - foldInset
+    }
+
     fold := bookTab{x: right - h, y: top - h, w: h, h: h}
 
     if book.active > 1 {
@@ -117,19 +135,7 @@ func (p *Presentation) tabLayout(
         tabs = append(tabs, fold)
     }
 
-    x := item.X + (item.W - size[0]) / 2
-    y := pageY + (item.H - 2 * h - 8 - size[1]) / 2
-    page := book.pages[book.active - 1]
-
-    var items []dialogItem
-
-    for _, control := range p.pages[page.window] {
-        control.X += x
-        control.Y += y
-        items = append(items, control)
-    }
-
-    return tabs, items
+    return tabs
 }
 
 // majorTabs lays out one scrollable row. Scrolling alone never sends a page
@@ -137,17 +143,19 @@ func (p *Presentation) tabLayout(
 func (p *Presentation) majorTabs(item dialogItem, book *notebook, y, h int) []bookTab {
     normal := p.tabFont(item, false).Metrics()
     bold := p.tabFont(item, true).Metrics()
-    active, total := 0, 0
+    active := book.sectionPage(book.active)
+    target := book.cursorPage(true)
+    cursor, total := 0, 0
 
     var all []bookTab
 
     for i, page := range book.pages {
-        if i > 0 && page.style & bkaMajor == 0 {
+        if page.style & bkaMajor == 0 {
             continue
         }
 
-        if i < book.active {
-            active = len(all)
+        if i < target {
+            cursor = len(all)
         }
 
         text := strings.ReplaceAll(page.tab, "~", "")
@@ -163,48 +171,89 @@ func (p *Presentation) majorTabs(item dialogItem, book *notebook, y, h int) []bo
         total += width
     }
 
-    left, right := item.X + 5, item.X + item.W - 5
-    arrow := min(h + 12, (right - left) / 3)
-    overflow := total > right - left && len(all) > 1
-
-    var tabs []bookTab
-
-    if overflow {
-        left += arrow
-        right -= arrow
+    if len(all) == 0 {
+        return nil
     }
 
+    const (
+        inset        = 8 // Major tab origin relative to the Warp 4 panel, in PM pels.
+        arrowSlots   = 3 // Two navigation targets and at least one tab.
+        firstSection = 0 // The first major tab has no predecessor.
+    )
+
+    left, right := item.X + inset, item.X + item.W - inset
+    arrow := min(h + tabArrowPadding, (right - left) / arrowSlots)
+    overflow := total > right - left && len(all) > 1
+
     if !overflow {
-        book.first = 0
+        book.first = firstSection
     } else if book.reveal {
-        book.first = min(book.first, active)
-        used := all[active].w
+        book.first = min(book.first, cursor)
+    }
 
-        for i := active - 1; i >= book.first; i-- {
-            used += all[i].w
+    for _, tab := range all[:book.first] {
+        total -= tab.w
+    }
 
-            if used > right - left {
-                book.first = i + 1
+    //reserve arrows only for hidden sections and reveal the keyboard cursor
+    //even when bringing it into view requires another scrolling arrow
+    var limit, remaining int
 
-                break
-            }
+    for {
+        remaining = right - left
+
+        if book.first > firstSection {
+            remaining -= arrow
         }
+
+        if total > remaining && book.first + 1 < len(all) {
+            remaining -= arrow
+        }
+
+        if remaining <= 0 {
+            return nil
+        }
+
+        limit = book.first
+
+        for limit < len(all) && all[limit].w <= remaining {
+            remaining -= all[limit].w
+
+            limit++
+        }
+
+        if !book.reveal || cursor < limit || cursor == book.first {
+            if limit == book.first {
+                //the first label can exceed the available strip on its own
+                all[limit].w = remaining
+                remaining = 0
+
+                limit++
+            }
+
+            break
+        }
+
+        total -= all[book.first].w
+
+        book.first++
     }
 
     book.reveal = false
 
-    //reserve each label's bold width so selecting a tab cannot clip its neighbors
-    limit := book.first
-    remaining := right - left
+    var tabs []bookTab
 
-    for limit < len(all) && all[limit].w <= remaining {
-        remaining -= all[limit].w
+    if book.first > firstSection {
+        tabs = append(tabs, bookTab{
+            x:       left,
+            y:       y,
+            w:       arrow,
+            h:       h,
+            part:    scrollTabs,
+            section: book.first - 1,
+        })
 
-        limit++
-    }
-
-    if limit == book.first {
-        return nil
+        left += arrow
     }
 
     x := left
@@ -221,7 +270,7 @@ func (p *Presentation) majorTabs(item dialogItem, book *notebook, y, h int) []bo
             remaining -= extra
         }
 
-        if tab.section == active {
+        if tab.page == active {
             tab.front = true
             selected = tab
         } else {
@@ -235,41 +284,27 @@ func (p *Presentation) majorTabs(item dialogItem, book *notebook, y, h int) []bo
         tabs = append(tabs, selected)
     }
 
-    if overflow {
-        first := book.first
-        next := first
-
-        if limit < len(all) {
-            next++
-        }
-
-        tabs = append(
-            tabs,
-            bookTab{
-                x:       left - arrow,
-                y:       y,
-                w:       arrow,
-                h:       h,
-                part:    scrollTabs,
-                section: max(0, first - 1),
-            },
-            bookTab{
-                x:       right,
-                y:       y,
-                w:       arrow,
-                h:       h,
-                part:    scrollTabs,
-                page:    1,
-                section: next,
-            },
-        )
+    if limit < len(all) {
+        tabs = append(tabs, bookTab{
+            x:       right - arrow,
+            y:       y,
+            w:       arrow,
+            h:       h,
+            part:    scrollTabs,
+            page:    nextTabArrow,
+            section: book.first + 1,
+        })
     }
 
     return tabs
 }
 
-// tabColors repeats the Warp 4 pastel palette by major section.
-var tabColors = [...]int{0xffaaaa, 0xaaffaa, 0x8090ff, 0xd4b6aa, 0xffffaa, 0x80d4ff, 0xffb6d4, 0xd4aaff}
+// tabColors is the high-color BKV_AUTOTABCOLORS sequence documented in
+// PM Reference III, BKM_SETTABCOLOR. Minor sheets keep the section's color.
+var tabColors = [...]int{
+    0x55dbff, 0x80dbaa, 0x8092ff, 0xd5b6aa, 0xffffaa,
+    0xaa92aa, 0xff9255, 0xffdb55, 0xffb6aa, 0xffdbaa,
+}
 
 // fillControl appends a solid rectangle in top-down client coordinates.
 func (v *ClientView) fillControl(x, y, w, h, rgb int) {
@@ -295,10 +330,11 @@ func (p *Presentation) drawTabbedBook(
     tabs []bookTab,
 ) {
     h := p.tabHeight(item)
-    x, y, w, height := item.X, v.Height - item.Y - item.H, item.W, item.H - h
+    strip := h - tabPageOverlap
+    x, y, w, height := item.X, v.Height - item.Y - item.H, item.W, item.H - strip
 
     if item.Style & bksMajorTabBottom == 0 {
-        y += h
+        y += strip
     }
 
     //paint every tab with the same outline, then cover the back tabs' feet
@@ -316,8 +352,22 @@ func (p *Presentation) drawTabbedBook(
 
     v.fillControl(x, seam, w, tabPageOverlap, p.controlFace())
     v.controlEdge(x, y, w, height, scrollHighlight, scrollShadow)
-    v.controlEdge(x + 11, y + 11, w - 22, height - 22, 0x808080, 0xffffff)
-    v.controlEdge(x + 12, y + 12, w - 24, height - 24, 0xffffff, 0x808080)
+    v.controlEdge(
+        x + sheetFrame,
+        y + sheetFrame,
+        w - 2 * sheetFrame,
+        height - 2 * sheetFrame,
+        scrollShadow,
+        scrollHighlight,
+    )
+    v.controlEdge(
+        x + sheetLedge,
+        y + sheetLedge,
+        w - 2 * sheetLedge,
+        height - 2 * sheetLedge,
+        scrollHighlight,
+        scrollShadow,
+    )
 
     for _, tab := range tabs {
         if tab.front || tab.part == scrollTabs {
@@ -325,26 +375,15 @@ func (p *Presentation) drawTabbedBook(
         }
     }
 
-    font := p.tabFont(item, true)
-    page := book.pages[book.active - 1]
-    title := page.status
+    p.tabHeading(v, item, book, y, h)
 
-    if title == "" {
-        title = strings.ReplaceAll(page.tab, "~", "")
-    }
+    const (
+        ruleStart   = 16 // Left margin above the application page, in PM pels.
+        ruleMargins = 36 // Clear the page fold and both margins.
+    )
 
-    v.Runs = append(v.Runs, TextRun{
-        Window:    item.Handle,
-        X:         x + 16,
-        Y:         y + 16 + (h - font.Metrics().Height()) / 2,
-        Text:      title,
-        Font:      font,
-        Color:     -1,
-        clipWidth: w - h - 42,
-    })
-
-    v.fillControl(x + 16, y + h + 20, w - h - 36, 1, 0x808080)
-    v.fillControl(x + 16, y + h + 21, w - h - 36, 1, 0xffffff)
+    v.fillControl(x + ruleStart, y + h + headingRule, w - h - ruleMargins, tabBevel, scrollShadow)
+    v.fillControl(x + ruleStart, y + h + headingLight, w - h - ruleMargins, tabBevel, scrollHighlight)
 
     if len(book.pages) > 1 {
         v.pageFold(x + w - 14 - h, y + 14, h, book.active > 1, book.active < len(book.pages))
@@ -363,7 +402,10 @@ func (tab bookTab) tabSides(row, h int) (int, int) {
     step := (slant * min(h, max(0, row)) + h / 2) / h
     inset := slant / 2 - step
 
-    return tab.x + inset, tab.x + tab.w - inset
+    //the double shadow ends beyond the colored shoulder on the sheet
+    shadow := (tabShadow * min(h, max(0, row)) + h / 2) / h
+
+    return tab.x + inset, tab.x + tab.w - inset + shadow
 }
 
 // drawTab draws the slanted tab body and its bevel at device resolution.
@@ -412,45 +454,61 @@ func (p *Presentation) drawTab(v *ClientView, item dialogItem, book *notebook, t
 
     left, right := tab.tabSides(0, h)
 
-    v.fillControl(left + 1, edge, right - left - 3, 1, 0xffffff)
-
-    if tab.part == majorTab {
-        const (
-            shoulder = 3 // The wider part of the tab foot at the page edge.
-            tip      = 1 // Inset bottom corners leave a narrow tip.
-        )
-
-        wide, narrow := lip, lip + shoulder
+    if tab.part == majorTab && !tab.front {
+        //only the raised edge clears the neighboring tabs by one pel
+        v.fillControl(left, edge, right - left, tabBevel, p.controlFace())
 
         if bottom {
-            wide, narrow = lip + tabPageOverlap - shoulder, lip
+            edge -= tabBevel
+        } else {
+            edge += tabBevel
         }
+    }
 
-        v.fillControl(x - shoulder, wide, tab.w + 2 * shoulder, shoulder, rgb)
-        v.fillControl(x - tip, narrow, tab.w + 2 * tip, tabPageOverlap - shoulder, rgb)
+    v.fillControl(left + tabBevel, edge, right - left - 2 * tabBevel, tabBevel, scrollHighlight)
+
+    if tab.front {
+        tab.drawFoot(v, lip, rgb, bottom)
     }
 
     if tab.part == scrollTabs {
-        v.tabArrow(x + tab.w / 2, y + h / 2, tab.page == 1, tab.section != book.first)
+        v.tabArrow(x + tab.w / 2, y + h / 2, tab.page == nextTabArrow, tab.section != book.first)
 
         return
     }
 
-    font := p.tabFont(item, tab.front)
-    metrics := font.Metrics()
-    left = max(6, (tab.w - metrics.Width(tab.caption)) / 2)
+    p.tabContent(v, item, book, tab)
+}
 
-    if tab.w > left + 5 {
-        v.Runs = append(v.Runs, TextRun{
-            Window:    item.Handle,
-            X:         x + left,
-            Y:         y + (h - metrics.Height()) / 2,
-            Text:      tab.caption,
-            Font:      font,
-            Color:     -1,
-            clipWidth: tab.w - left - 4,
-        })
+// footSides follows the five exposed rows at the page seam in Warp 4's
+// System Properties. The highlight ends at the seam, leaving the fill.
+func (tab bookTab) footSides(depth int) (int, int) {
+    inset := [tabPageOverlap]int{0, 1, 1, 2, 3}
+    left, right := tab.tabSides(tab.h, tab.h)
+
+    return left + tabBevel + inset[depth], right - tabShadow - inset[depth]
+}
+
+// drawFoot traces the contour once in logical coordinates. The shared
+// vector painter rasterizes the diagonal corners at the requested DPI.
+func (tab bookTab) drawFoot(v *ClientView, y, rgb int, bottom bool) {
+    const rows = tabPageOverlap + 1 // Include both ends of the outline.
+
+    var points [2 * rows]image.Point
+
+    for i := range rows {
+        left, right := tab.footSides(max(0, i - 1))
+        edge := y + i
+
+        if bottom {
+            edge = y + tabPageOverlap - i
+        }
+
+        points[i] = image.Pt(left, edge)
+        points[len(points) - 1 - i] = image.Pt(right, edge)
     }
+
+    v.polygon(rgb, points[:]...)
 }
 
 // tabArrow draws a horizontal PM scroll triangle around its center.

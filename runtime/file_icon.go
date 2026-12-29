@@ -125,11 +125,17 @@ func (m *Machine) drawPointer(p params) int {
     id := p[3]
 
     if art == nil {
-        id -= resourcePointerBase
-
-        if m.Image.Resource(rtPointer, id) == nil {
-            return 0
+        if pointerTag(id) != resourcePointerTag {
+            return pmFalse
         }
+
+        key, ok := m.pointerKey(id)
+
+        if !ok || m.Image.pointerData(key) == nil {
+            return pmFalse
+        }
+
+        id = key
     }
 
     size := pointerSide

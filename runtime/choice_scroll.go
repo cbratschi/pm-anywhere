@@ -13,6 +13,22 @@ type ChoiceViewport struct {
     Height, ListHandle    int
 }
 
+// Navigate previews a drop-down selection without committing it to the
+// owner. It returns the highlighted row and first visible row, retaining
+// the current viewport when the cursor is already in view. An invalid
+// row or an unrecognized key returns LIT_NONE.
+func (view ChoiceViewport) Navigate(cursor, key int) (row, first int) {
+    row = nextListRow(cursor, view.Total, view.Visible, key)
+
+    if row == litNone {
+        return litNone, view.First
+    }
+
+    first = min(row, max(view.First, row - view.Visible + 1))
+
+    return row, min(first, max(0, view.Total - view.Visible))
+}
+
 // ChoiceBar paints and tracks a list using the frame scrollbar's PM
 // metrics, arrows, grip and repeat intervals. Coordinates are relative to the
 // bar in logical pels. It returns the device raster, new first row and delay
@@ -24,7 +40,19 @@ func (p *Presentation) ChoiceBar(
     x, y int,
 ) (*image.RGBA, int, int) {
     //IBM specifies a disabled bar even in an empty standalone list box
-    disabled := view.Total <= view.Visible
+    c := p.fieldControl(view.ListHandle)
+    live := c != nil && (c.Class == wcListBox || c.simpleCombo()) && view.Total == len(c.items)
+    blocked := live && p.windowDisabled(view.ListHandle)
+
+    if live {
+        view.Visible = p.listPage(c)
+
+        if blocked || action != "scroll" {
+            view.First = max(0, c.topIndex())
+        }
+    }
+
+    disabled := blocked || view.Total <= view.Visible
     captured := p.choiceDrag != nil && p.choiceDrag.handle == view.ListHandle
 
     if captured && (disabled || action == "open" || action == "press") {
@@ -43,13 +71,27 @@ func (p *Presentation) ChoiceBar(
     }
 
     last := max(0, view.Total - view.Visible)
+
+    if live && action != "scroll" {
+        //LM_SETTOPINDEX may explicitly request a partially filled last page
+        last = max(last, view.First)
+    }
+
     rows := scrollbar{
         position: max(0, min(view.First, last)),
         last:     last,
         visible:  view.Visible,
         total:    view.Total,
     }
-    bar := rows.layout(0, ChoiceBarWidth, view.Height, svCyVScrollArrow, false)
+    barHeight := view.Height
+
+    if live && c.listBarHeight(p.sizes[c.Handle][1]) > 0 {
+        // Both axes share the last line of the vertical bevel. The horizontal
+        // layer owns that line and clips it out of the host's list surface.
+        barHeight += listEdge
+    }
+
+    bar := rows.layout(0, ChoiceBarWidth, barHeight, svCyVScrollArrow, blocked)
 
     switch action {
         case "press":
@@ -98,9 +140,13 @@ func (p *Presentation) ChoiceBar(
             }
         }
 
-        bar = rows.layout(0, ChoiceBarWidth, view.Height, svCyVScrollArrow, false)
+        bar = rows.layout(0, ChoiceBarWidth, barHeight, svCyVScrollArrow, blocked)
 
         bar.trackPress(drag)
+    }
+
+    if live {
+        c.port.top = rows.position
     }
 
     client := ClientView{Width: ChoiceBarWidth, Height: view.Height}

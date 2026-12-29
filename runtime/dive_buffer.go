@@ -192,11 +192,25 @@ func (m *Machine) diveAllocImageBuffer(p params) int {
         d.images = make(map[int]*diveImage)
     }
 
-    d.images[id] = buffer
+    m.setDiveImage(id, buffer)
 
     m.words(p[1], id)
 
     return rcOK
+}
+
+// setDiveImage associates or removes an image number. Retire pending
+// physical input before an application buffer or its guest pages disappear.
+func (m *Machine) setDiveImage(id int, buffer *diveImage) {
+    if m.display.videoID == id {
+        m.stopVideo()
+    }
+
+    if buffer == nil {
+        delete(m.display.images, id)
+    } else {
+        m.display.images[id] = buffer
+    }
 }
 
 // diveFreeImageBuffer retires one inactive buffer. Caller-supplied memory
@@ -220,7 +234,7 @@ func (m *Machine) diveFreeImageBuffer(p params) int {
         m.freePages(buffer.address)
     }
 
-    delete(m.display.images, p[1])
+    m.setDiveImage(p[1], nil)
 
     return rcOK
 }

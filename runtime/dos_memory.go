@@ -183,7 +183,7 @@ func (m *Machine) freePages(address int) int {
     //a guest can release an image directly and later reuse its address
     for id, buffer := range m.display.images {
         if buffer.address >= address && buffer.address < address + size {
-            delete(m.display.images, id)
+            m.setDiveImage(id, nil)
         }
     }
 
@@ -197,6 +197,7 @@ func (m *Machine) freePages(address int) int {
     }
 
     delete(m.pmErrors.blocks, address)
+    delete(m.fileDialogLists, address)
     delete(m.giveable, address)
 
     for k, v := range m.shared {

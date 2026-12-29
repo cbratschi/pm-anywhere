@@ -72,6 +72,80 @@ func TestRasterHalftone(t *testing.T) {
     }
 }
 
+// TestRasterStripes compares worker boxes with retained replay after a view
+// translation. A pattern's phase follows the reference point even when its
+// first visible stripe falls inside the clipped area.
+func TestRasterStripes(t *testing.T) {
+    const (
+        id       = 14 // A private retained segment.
+        width    = 21
+        height   = 19
+        originX  = 3
+        originY  = 2
+        dx       = 2
+        dy       = 1
+        interval = 4 // Pels per line interval on the virtual display.
+    )
+
+    for _, symbol := range []int{patSymVert, patSymHoriz} {
+        m := newRasterMachine(t, width, height)
+        h := m.clientHWND
+        dst := m.surface.image
+        ink := rasterColor(pmColor(clrBlue))
+        paper := rasterColor(pmColor(clrWhite))
+
+        m.gpiSetPattern(params{h, symbol})
+        m.gpiSetColor(params{h, clrBlue})
+        m.gpiSetBackColor(params{h, clrWhite})
+        m.gpiSetBackMix(params{h, mixOverpaint})
+        m.words(rasterPage, originX, originY)
+        m.gpiSetPatternRefPoint(params{h, rasterPage})
+
+        for _, retained := range []bool{false, true} {
+            xShift, yShift := 0, 0
+
+            if retained {
+                xShift, yShift = dx, dy
+
+                m.gpiSetDrawingMode(params{h, retainOnly})
+                m.gpiOpenSegment(params{h, id})
+            }
+
+            m.words(rasterPage, -dx, -dy, width - 1, height - 1)
+            m.gpiMove(params{h, rasterPage})
+            m.gpiBox(params{h, drawFill, rasterPage + pointBytes})
+
+            if retained {
+                m.gpiCloseSegment(params{h})
+                m.gpiSetPattern(params{h, solidPattern})
+                m.gpiSetColor(params{h, clrRed})
+
+                m.space(h).defaultView = affine{xx: 1, yy: 1, dx: dx, dy: dy}
+
+                m.gpiDrawChain(params{h})
+            }
+
+            for y := range height {
+                for x := range width {
+                    want := paper
+
+                    if symbol == patSymVert && (x - originX - xShift) % interval == 0 ||
+                        symbol == patSymHoriz && (y - originY - yShift) % interval == 0 {
+                        want = ink
+                    }
+
+                    if got := dst.RGBAAt(x, height - 1 - y); got != want {
+                        t.Fatalf(
+                            "symbol %d retained %t at (%d,%d) = %v, want %v",
+                            symbol, retained, x, y, got, want,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 // TestRasterBitmapCopy checks both directions of a source copy between the
 // screen and a decoded memory bitmap, including their different heights.
 func TestRasterBitmapCopy(t *testing.T) {

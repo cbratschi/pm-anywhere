@@ -150,7 +150,7 @@ func (m *Machine) dosSleep(p params) int {
     )
 
     if m.workerID != mainThreadID && m.atThreadRoot() {
-        if p[0] != yieldOnly && m.parent == nil && len(m.Tools) == 0 && m.term == nil {
+        if p[0] != yieldOnly && m.parent == nil && !m.Profile.TimedJobs && m.term == nil {
             //loaders can yield repeatedly while waiting for their peers
             //give the other threads a turn before reporting an idle window
             if p[0] == shortDelay && m.shortYields > 0 {

@@ -149,17 +149,14 @@ func checkPMViewScreen(t *testing.T, m *Machine) {
         t.Fatal("Escape did not restore the original PM frame", m.sizes[m.clientHWND])
     }
 
+    checkPMViewToolbarEdges(t, m)
     checkImagePosition(t, m)
 }
 
-// checkPMViewToolbar exercises guest-painted buttons and the View menu.
-// Restoring the bar must repaint the original controls with their gaps.
-func checkPMViewToolbar(t *testing.T, m *Machine) {
+// checkPMViewToolbarEdges verifies the guest-painted group on startup and
+// after the frame has attached the same group to a new parent.
+func checkPMViewToolbarEdges(t *testing.T, m *Machine) {
     t.Helper()
-
-    if len(m.Buttons) != 13 || m.ToolbarHeight() != 30 {
-        t.Fatal("missing toolbar", len(m.Buttons), m.ToolbarHeight())
-    }
 
     //the trial paints a single raised group around its buttons, ending
     //at x=322 even if the rest of the client is much wider
@@ -175,6 +172,18 @@ func checkPMViewToolbar(t *testing.T, m *Machine) {
             t.Fatalf("missing guest toolbar edge %+v", edge)
         }
     }
+}
+
+// checkPMViewToolbar exercises guest-painted buttons and the View menu.
+// Restoring the bar must repaint the original controls with their gaps.
+func checkPMViewToolbar(t *testing.T, m *Machine) {
+    t.Helper()
+
+    if len(m.Buttons) != 13 || m.ToolbarHeight() != 30 {
+        t.Fatal("missing toolbar", len(m.Buttons), m.ToolbarHeight())
+    }
+
+    checkPMViewToolbarEdges(t, m)
 
     open := m.Buttons[0]
 
@@ -220,6 +229,46 @@ func checkImagePosition(t *testing.T, m *Machine) {
     }
 }
 
+// checkAboutParagraph compares every word of the guest's original static
+// control with the visible lines. Word breaks depend on the screen font.
+func checkAboutParagraph(t *testing.T, m *Machine, view *ClientView) {
+    t.Helper()
+
+    const ending = "for more information."
+
+    for _, item := range m.dialogItems {
+        text := m.titles[item.Handle]
+
+        if item.Class != wcStatic || !strings.HasSuffix(text, ending) {
+            continue
+        }
+
+        var lines []string
+
+        for _, run := range view.Runs {
+            if run.Window != item.Handle {
+                continue
+            }
+
+            if run.Left() < item.X || run.Left() + run.Font.Metrics().Width(run.Text) > item.X + item.W ||
+                run.Y < view.Height - item.Y - item.H ||
+                run.Y + run.Font.Metrics().Height() > view.Height - item.Y {
+                t.Fatalf("About label outside its original control: %+v", run)
+            }
+
+            lines = append(lines, run.Text)
+        }
+
+        if !slices.Equal(strings.Fields(text), strings.Fields(strings.Join(lines, " "))) {
+            t.Fatalf("incomplete About label: %q", lines)
+        }
+
+        return
+    }
+
+    t.Fatal("missing About paragraph")
+}
+
 // checkPMViewDialogs clicks the original OK controls and checks that the
 // guest's Solarize filter produces a different image at the same size.
 func checkPMViewDialogs(t *testing.T, m *Machine) {
@@ -251,7 +300,7 @@ func checkPMViewDialogs(t *testing.T, m *Machine) {
         }
 
         if test.id == 1139 {
-            requireDialogLabel(t, m, "for more information.")
+            checkAboutParagraph(t, m, v)
         }
 
         if test.id == 1086 {

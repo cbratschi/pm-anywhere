@@ -3,24 +3,129 @@ package pm
 // frameTrim returns the border on each side and the total header height in
 // guest pixels. A vertical scrollbar already occupies space inside the client.
 func (p *Presentation) frameTrim() (pair, int) {
+    return frameTrimFor(p.frameFlags)
+}
+
+// frameTrimFor applies the same PM metrics to desktop and child frames.
+func frameTrimFor(flags int) (pair, int) {
     var border pair
     var header int
 
-    if p.frameFlags & fcfSizeBorder != 0 {
+    if flags & fcfSizeBorder != 0 {
         border = pair{systemValue(svCxSizeBorder), systemValue(svCySizeBorder)}
-    } else if p.frameFlags & fcfDlgBorder != 0 {
+    } else if flags & fcfDlgBorder != 0 {
         border = pair{systemValue(svCxDlgFrame), systemValue(svCyDlgFrame)}
+    } else if flags & fcfBorder != 0 {
+        border = pair{systemValue(svCxBorder), systemValue(svCyBorder)}
     }
 
-    if p.frameFlags & fcfTitleBar != 0 {
+    if flags & fcfTitleBar != 0 {
         header += systemValue(svCyTitleBar)
     }
 
-    if p.frameFlags & fcfMenu != 0 {
+    if flags & fcfMenu != 0 {
         header += systemValue(svCyMenu) + systemValue(svCyBorder)
     }
 
     return border, header
+}
+
+// frameActionBar returns a live FID_MENU belonging to the frame. Ordinary
+// popup menus and FID_SYSMENU keep their independent placement.
+func (p *Presentation) frameActionBar(frame int) int {
+    bar := p.children[pair{frame, fidMenu}]
+
+    if bar == nullHandle || p.parents[bar] != frame || p.destroying[bar] ||
+        p.systemClasses[bar] != wcMenu {
+        return nullHandle
+    }
+
+    if frame == p.frameHWND && p.frameFlags & fcfMenu != 0 && p.menuHWND == bar {
+        return bar
+    }
+
+    if child := p.childFrame(frame); child != nil && child.flags & fcfMenu != 0 {
+        return bar
+    }
+
+    return nullHandle
+}
+
+// layoutActionBar places the standard menu above the client and its dividing
+// rule. The bar can be created at the origin before WM_UPDATEFRAME. Position
+// it before a previously queued WM_PAINT acquires its sibling clip.
+func (p *Presentation) layoutActionBar(frame, left, top, width int) {
+    bar := p.frameActionBar(frame)
+
+    if bar == nullHandle {
+        return
+    }
+
+    before := p.windowCover(bar)
+    p.origins[bar] = pair{left, top + systemValue(svCyBorder)}
+    p.sizes[bar] = pair{width, systemValue(svCyMenu)}
+
+    p.uncoverWindow(bar, before)
+}
+
+// frameBorderFlags selects the frame's own border in FRAMECDATA units.
+// A dialog or a manually assembled frame can carry only an FS_* style.
+// FS_BORDER and FCF_DLGBORDER share a bit but describe different borders.
+func (p *Presentation) frameBorderFlags(frame int) int {
+    const borderMask = fcfSizeBorder | fcfDlgBorder | fcfBorder
+
+    var flags int
+
+    if frame == p.frameHWND {
+        flags = p.frameFlags
+    } else if child := p.childFrame(frame); child != nil {
+        flags = child.flags
+    }
+
+    if flags & borderMask != 0 {
+        return flags & borderMask
+    }
+
+    style := p.values[pair{frame, qwlStyle}]
+
+    switch {
+        case style & fsSizeBorder != 0:
+            return fcfSizeBorder
+
+        case style & fsDlgBorder != 0:
+            return fcfDlgBorder
+
+        case style & fsBorder != 0:
+            return fcfBorder
+    }
+
+    return noFrameBorder
+}
+
+// noFrameBorder means no border selector is recorded for the frame.
+const noFrameBorder = 0
+
+// queryFrameBorder answers WM_QUERYBORDERSIZE in guest pels. The output
+// WPOINT is a POINTL with two LONGs, excluding title and menu heights.
+// An invalid target or unrecognized border leaves the buffer untouched.
+func (m *Machine) queryFrameBorder(frame, out int) int {
+    view := m.messageFrame(frame)
+
+    if !view.liveWindow(frame) || frame != view.frameHWND && view.systemClasses[frame] != wcFrame {
+        return pmFalse
+    }
+
+    flags := view.frameBorderFlags(frame)
+
+    if flags == noFrameBorder || !m.guestBuffer(out, pointBytes, writeAccess) {
+        return pmFalse
+    }
+
+    border, _ := frameTrimFor(flags)
+
+    m.words(out, border[0], border[1])
+
+    return pmTrue
 }
 
 // frameBounds expands the host client to the outer bounds reported to OS/2.
@@ -118,11 +223,36 @@ func (m *Machine) positionDialogControl(p params) {
     }
 }
 
-// setWindowPosition applies SWP flags before reporting size and position changes to PMApp.
+// setWindowPosition offers the proposal to the installed window procedure
+// before applying it and reports the resulting changes to the guest.
 func (m *Machine) setWindowPosition(p params) {
-    beforeSize, beforePos := m.sizes[p[0]], m.origins[p[0]]
+    change := m.trackPosition(p[0])
 
-    if p[0] == m.frameHWND {
+    p = m.positionRequest(p)
+
+    if change.window != nullHandle && p[6] & swpNoAdjust == 0 && p[6] & (swpMove | swpSize) != 0 {
+        p, change.result = m.adjustPosition(p)
+
+        if !m.liveWindow(change.window) {
+            return
+        }
+    }
+
+    if p[6] & (swpMove | swpSize | swpZOrder) != 0 {
+        defer m.uncoverWindow(p[0], m.windowCover(p[0]))
+    }
+
+    if p[6] & swpZOrder != 0 {
+        m.stackWindow(p[0], p[1])
+    }
+
+    if frame := m.childFrame(p[0]); frame != nil {
+        m.applyFrameState(p[0], p[6])
+    }
+
+    desktop := p[0] == m.clientHWND && m.DesktopClient()
+
+    if p[0] == m.frameHWND || desktop {
         if p[6] & swpActivate != 0 {
             m.activateWindow(p[0])
         } else if p[6] & swpDeactivate != 0 && m.activeWindow == p[0] {
@@ -140,12 +270,17 @@ func (m *Machine) setWindowPosition(p params) {
         defer m.changeVisibility(p[0], true)
     }
 
-    if (m.manualFrame || len(m.visibility) != 0) && p[6] & (swpShow | swpHide) != 0 {
-        m.showWindow(p[0], p[6] & swpHide == 0)
+    if p[6] & (swpShow | swpHide) != 0 {
+        visible := p[6] & swpHide == 0
+
+        if m.changeShowing(p[0], visible) {
+            defer m.notifyShowing(p[0], visible)
+        }
     }
 
     if c := m.controls[p[0]]; c != nil {
-        if c.Class == wcListBox && p[6] & swpSize != 0 {
+        if c.Class == wcListBox && change.window == nullHandle &&
+            p[6] & (swpSize | swpNoAdjust) == swpSize {
             p[5] = m.listBoxHeight(p[0], c.Style, p[5])
         }
 
@@ -161,16 +296,6 @@ func (m *Machine) setWindowPosition(p params) {
     if p[6] & swpMove != 0 {
         x, y := int(int32(p[2])), int(int32(p[3]))
         m.origins[p[0]] = pair{x, y}
-
-        if x >= 0 && x <= maxSurfaceAxis && y >= 0 && y <= 128 {
-            for i, b := range m.Buttons {
-                if b.Handle == p[0] {
-                    m.Buttons[i].X, m.Buttons[i].Y = x, y
-
-                    break
-                }
-            }
-        }
     }
 
     //a fixed dialog can resize itself and its child controls during WM_INITDLG
@@ -187,7 +312,7 @@ func (m *Machine) setWindowPosition(p params) {
             p[4] > 0 && p[4] <= maxSurfaceAxis &&
             p[5] > 0 && p[5] <= maxSurfaceAxis {
             if full {
-                m.restoreBars = m.ToolbarHeight() + max(0, m.origins[m.clientHWND][1])
+                m.restoreBars = m.upperInset + max(0, m.origins[m.clientHWND][1])
             }
 
             m.fullScreen = full
@@ -210,29 +335,35 @@ func (m *Machine) setWindowPosition(p params) {
         }
     }
 
-    if p[6] & swpSize != 0 && p[0] != m.clientHWND && p[0] != m.frameHWND {
+    if p[6] & swpSize != 0 && (p[0] != m.clientHWND || desktop) && p[0] != m.frameHWND {
         handle := p[0]
         old := m.sizes[handle]
         next := pair{p[4], p[5]}
         m.sizes[handle] = next
 
-        if next[0] > 0 && next[0] <= 512 && next[1] > 0 && next[1] <= 256 {
-            for i, b := range m.Buttons {
-                if b.Handle == handle {
-                    m.Buttons[i].W, m.Buttons[i].H = next[0], next[1]
-
-                    break
-                }
-            }
+        if desktop && old != next {
+            m.requestDesktopSize()
         }
 
+        if m.systemClasses[handle] == wcComboBox {
+            m.layoutCombo(handle)
+        }
+
+        if frame := m.childFrame(handle); frame != nil {
+            m.layoutChildFrame(handle, frame)
+        }
+
+        //a stock notebook has its own WM_SIZE processing without a guest subclass
         if old != next &&
-            m.procs[handle] != 0 &&
+            (m.procs[handle] != nullPointer || m.books[handle] != nil) &&
             p[4] <= maxSurfaceAxis &&
             p[5] <= maxSurfaceAxis &&
             !m.destroying[handle] {
             m.send(handle, size, old[0] & wordMask | old[1] << wordBits, p[4] | p[5] << wordBits)
-            m.post(event{handle, paint})
+
+            if m.procs[handle] != nullPointer && m.liveWindow(handle) {
+                m.post(event{handle, paint})
+            }
         }
 
         if old != next && m.manualFrame && m.systemClasses[handle] == wcFrame &&
@@ -245,23 +376,16 @@ func (m *Machine) setWindowPosition(p params) {
         }
     }
 
-    if p[6] & (swpMove | swpSize) != 0 &&
-        (!m.manualFrame || m.sizes[p[0]] != beforeSize || m.origins[p[0]] != beforePos) &&
-        m.procs[p[0]] != 0 &&
-        p[0] != m.frameHWND &&
-        !m.destroying[p[0]] {
-        // WM_WINDOWPOSCHANGED carries the complete SWP. PMApp reads
-        // the position here to lay out children and draw separators.
-        size, pos := m.sizes[p[0]], m.origins[p[0]]
-        ptr := frameSWP + frameScratchSize + notificationStride * m.depth
+    if p[6] & (swpMove | swpSize | swpZOrder) != 0 {
+        m.positionToolbarGroup(p[0])
+    }
 
-        m.words(ptr, p[6], size[1], size[0], pos[1], pos[0], p[1], p[0], 0, 0)
-        m.send(p[0], wmWindowPosChanged, ptr, 0)
+    if m.reportPosition(change) & swpMove != 0 && m.liveWindow(p[0]) {
+        pos := m.origins[p[0]]
 
         // A control can be created offscreen and moved into its parent
         // without a size change. Repaint the newly exposed child.
-        if p[6] & swpMove != 0 &&
-            pos[0] >= 0 &&
+        if pos[0] >= 0 &&
             pos[1] >= 0 &&
             m.parents[m.parents[p[0]]] == m.frameHWND &&
             m.parents[p[0]] != m.clientHWND {
@@ -270,8 +394,8 @@ func (m *Machine) setWindowPosition(p params) {
     }
 }
 
-// The default frame procedure supplies one SWP for the client. The guest's
-// subclass changes that entry and appends SWPs for its frame controls.
+// The frame places the client after the default SWPs. The guest's subclass
+// can adjust those entries and append SWPs for its own frame controls.
 // Keep the array separate from the process environment and guest stack.
 const (
     frameSWP           = env + page
@@ -281,55 +405,170 @@ const (
     queryFrameCtlCount = 0x59
 )
 
-// defaultFrame routes frame help requests and supplies the initial FID_CLIENT
-// position for WM_FORMATFRAME.
+// frameScrollInsets reserves the same strips before the first paint and
+// during WM_FORMATFRAME. A narrow frame keeps at least one client pel.
+func (p *Presentation) frameScrollInsets(width, height int) (side, bottom int) {
+    const minimumClient = 1 // PM pels left for each active axis.
+
+    if p.verticalControl() != nullHandle {
+        side = min(systemValue(svCxVScroll), max(0, width - minimumClient))
+    }
+
+    if p.horizontalControl() != nullHandle {
+        bottom = min(systemValue(svCyHScroll), max(0, height - minimumClient))
+    }
+
+    return side, bottom
+}
+
+// frameControlCount counts the SWPs emitted by the default formatter.
+func (p *Presentation) frameControlCount(frame int) int {
+    count := 0
+
+    if p.frameActionBar(frame) != nullHandle {
+        count++
+    }
+
+    if frame == p.frameHWND {
+        if p.verticalControl() != nullHandle {
+            count++
+        }
+
+        if p.horizontalControl() != nullHandle {
+            count++
+        }
+    }
+
+    if p.children[pair{frame, fidClient}] != nullHandle {
+        count++
+    }
+
+    return count
+}
+
+// framePosition writes one packed SWP and returns the next record address.
+// Position and size are in logical pels relative to the frame.
+func (m *Machine) framePosition(at, handle, x, y, width, height int) int {
+    const reserved = 0 // Both reserved DWORDs in each guest SWP must be clear.
+
+    m.words(at, swpMove | swpSize, height, width, y, x, nullHandle, handle, reserved, reserved)
+
+    return at + swpBytes
+}
+
+// defaultFrame forwards commands to FID_CLIENT, routes frame help requests
+// and supplies the default SWPs when the client defers WM_FORMATFRAME.
 // A secondary frame has its own client and an independent layout request.
 func (m *Machine) defaultFrame(frame, msg, swp, rect int) int {
-    const (
-        clientCount = 1 // PM supplies one SWP before the subclass adds controls.
-        swpReserved = 0 // Both reserved DWORDs in the guest SWP must be clear.
-    )
+    if msg == updateFrame || msg == formatFrame {
+        view := m.Presentation
+        client := m.children[pair{frame, fidClient}]
+
+        if client != nullHandle && client != frame && !m.destroying[client] &&
+            m.procs[client] != nullPointer {
+            result := m.send(client, msg, swp, rect)
+
+            if result != unhandledMessage || m.Presentation != view || !m.liveWindow(frame) {
+                return result
+            }
+        }
+    }
 
     switch msg {
+        case wmFocusChange:
+            return m.defaultFocusChange(frame, swp, rect)
+
+        case command:
+            client := m.children[pair{frame, fidClient}]
+
+            if client == nullHandle || client == frame || m.destroying[client] {
+                return unhandledMessage
+            }
+
+            return m.send(client, msg, swp, rect)
+
         case wmSysCommand, hmQueryKeys:
             return m.frameHelp(frame, msg, swp, rect)
 
         case updateFrame:
-            if frame == m.frameHWND {
+            if child := m.childFrame(frame); child != nil {
+                m.layoutChildFrame(frame, child)
+            } else if frame == m.frameHWND {
+                bounds := m.sizes[frame]
+
+                m.layoutActionBar(frame, 0, bounds[1], bounds[0])
+
                 m.pendingLayout = true
-            } else {
+            } else if m.modal != nil && m.modal.frame == frame {
                 m.modal.layout = true
             }
 
             return pmTrue
 
         case queryFrameCtlCount:
-            return clientCount
+            return m.frameControlCount(frame)
 
         case formatFrame:
+            records := m.frameControlCount(frame)
+
+            if records == 0 || !m.guestBuffer(swp, records * swpBytes, writeAccess) ||
+                rect != nullPointer && !m.guestBuffer(rect, rectBytes, writeAccess) {
+                return unhandledMessage
+            }
+
             w, h := m.sizes[frame][0], m.sizes[frame][1]
             client := m.children[pair{frame, fidClient}]
 
-            // The host reports the drawing area without the upper and lower bars.
-            if frame == m.frameHWND && !m.fullScreen && m.restoreBars > 0 {
+            var x, y int
+
+            //embedded frames include their trim in the parent client
+            if child := m.childFrame(frame); child != nil {
+                bounds := child.clientBounds(m.sizes[frame])
+                x, y, w, h = bounds.Min.X, bounds.Min.Y, bounds.Dx(), bounds.Dy()
+            } else if frame == m.frameHWND && !m.fullScreen && m.restoreBars > 0 {
+                // The host reports the drawing area without the upper and lower bars.
                 //the restored controls have no measured height until WM_FORMATFRAME returns
                 h += m.restoreBars
                 m.restoreBars = 0
-            } else if frame == m.frameHWND && !m.fullScreen {
+            } else if frame == m.frameHWND && !m.fullScreen && !m.standardDialogFrame() {
                 h += m.ToolbarHeight()
 
-                if s := m.sizes[m.statusHandle()][1]; s > 0 && s < 128 {
+                if s := m.sizes[m.statusHandle()][1]; s > 0 && s <= maxStatusHeight {
                     h += s
                 }
             }
 
-            m.words(swp, swpMove | swpSize, h, w, 0, 0, nullHandle, client, swpReserved, swpReserved)
+            //FID_CLIENT follows all the standard control positions
+            if bar := m.frameActionBar(frame); bar != nullHandle {
+                top := y + h + systemValue(svCyBorder)
 
-            if rect != 0 {
-                m.words(rect, 0, 0, w, h)
+                swp = m.framePosition(swp, bar, x, top, w, systemValue(svCyMenu))
             }
 
-            return clientCount
+            if frame == m.frameHWND {
+                side, bottom := m.frameScrollInsets(w, h)
+                w -= side
+                h -= bottom
+
+                if bar := m.horizontalControl(); bar != nullHandle {
+                    swp = m.framePosition(swp, bar, x, y, w, bottom)
+                    y += bottom
+                }
+
+                if bar := m.verticalControl(); bar != nullHandle {
+                    swp = m.framePosition(swp, bar, x + w, y, side, h)
+                }
+            }
+
+            if client != nullHandle {
+                m.framePosition(swp, client, x, y, w, h)
+            }
+
+            if rect != nullPointer {
+                m.words(rect, x, y, x + w, y + h)
+            }
+
+            return records
     }
 
     return unhandledMessage
@@ -395,6 +634,56 @@ func (p *Presentation) syncFrameClient() {
     p.paintSerial++
 }
 
+// initialFrameInset measures the strips reserved by a first WM_FORMATFRAME
+// when the guest has not yet assigned usable sizes to their children.
+// Return the full combined height only if it explains the client deficit.
+func (m *Machine) initialFrameInset(count int) int {
+    target := m.sizes[m.frameHWND]
+    clientHeight, bottom := 0, 0
+
+    for i := range count {
+        request := swpRequest(m.read(frameSWP + i * swpBytes, swpBytes))
+
+        if request[0] == m.clientHWND {
+            bottom, clientHeight = request[3], request[5]
+
+            break
+        }
+    }
+
+    if clientHeight <= 0 || clientHeight >= target[1] || bottom > maxStatusHeight {
+        return 0
+    }
+
+    lower, upper := 0, 0
+
+    for i := range count {
+        request := swpRequest(m.read(frameSWP + i * swpBytes, swpBytes))
+        h, x, y := request[0], request[2], request[3]
+        width, height := request[4], request[5]
+
+        if h == m.clientHWND || m.parents[h] != m.frameHWND || m.destroying[h] ||
+            x != 0 || width != target[0] || height <= 0 || m.systemClasses[h] == wcScrollbar {
+            continue
+        }
+
+        if y == 0 && height == bottom {
+            lower = height
+        }
+
+        if y == bottom + clientHeight && height <= maxStripHeight && m.stripContainer(h) {
+            upper = height
+        }
+    }
+
+    if lower == bottom && (clientHeight + lower == target[1] ||
+        clientHeight + lower + upper == target[1]) {
+        return lower + upper
+    }
+
+    return 0
+}
+
 // formatControls asks the original frame procedure to allocate its client
 // and siblings. Deliver WM_SIZE before painting any of their children.
 func (m *Machine) formatControls() {
@@ -404,30 +693,52 @@ func (m *Machine) formatControls() {
 
     n := m.framePositions(m.frameHWND)
 
+    //a guest-sized fixed frame already includes its frame controls
+    if !m.formatted && !m.fullScreen && !m.standardDialogFrame() && n > 0 {
+        if inset := m.initialFrameInset(n); inset > 0 {
+            //let the guest lay out all siblings again at the requested client size
+            m.restoreBars = inset
+            n = m.framePositions(m.frameHWND)
+            m.restoreBars = 0
+        }
+    }
+
     if n == 0 {
         return
     }
 
-    for i := range n {
-        addr := frameSWP + swpBytes * i
-        h := m.word(addr + 24)
+    //a position callback can request another layout with its own SWP array
+    records := m.read(frameSWP, n * swpBytes)
+
+    for len(records) != 0 {
+        position := swpRequest(records)
+        records = records[swpBytes:]
+        h := position[0]
 
         if m.parents[h] != m.frameHWND || m.destroying[h] {
             continue
         }
 
-        next := pair{m.word(addr + 8), m.word(addr + 4)}
+        next := pair{position[4], position[5]}
 
         if next[0] > maxSurfaceAxis || next[1] > maxSurfaceAxis {
             continue
         }
 
-        m.origins[h] = pair{int(int32(m.word(addr + 16))), int(int32(m.word(addr + 12)))}
+        var change positionChange
+
+        if m.manualFrame && m.formatted {
+            change = m.trackPosition(h)
+        }
+
+        m.origins[h] = pair{int(int32(position[2])), int(int32(position[3]))}
         old := m.sizes[h]
         m.sizes[h] = next
 
-        if old != next && m.manualFrame && m.formatted {
-            m.send(h, wmWindowPosChanged, addr, 0)
+        m.reportPosition(change)
+
+        if m.parents[h] != m.frameHWND || m.destroying[h] {
+            continue
         }
 
         if old != next {
@@ -440,27 +751,8 @@ func (m *Machine) formatControls() {
         m.post(event{h, paint})
     }
 
-    if m.manualFrame {
-        m.layoutUserButtons()
-    }
-
     m.formatted = true
-}
+    m.upperInset = m.ToolbarHeight()
 
-// treeWindows follows PMApp's frame and nested title windows. Both tree
-// geometry and item text come from the guest, including the current title.
-func (m *Machine) treeWindows() (panel, title, tree int) {
-    panel = m.children[pair{m.frameHWND, 1001}]
-    title = m.children[pair{panel, 100}]
-    tree = m.children[pair{title, 100}]
-
-    if tree == 0 ||
-        m.destroying[panel] ||
-        m.destroying[tree] ||
-        m.sizes[panel][0] < 1 ||
-        m.sizes[tree][1] > maxSurfaceAxis {
-        return 0, 0, 0
-    }
-
-    return
+    m.layoutToolbar()
 }

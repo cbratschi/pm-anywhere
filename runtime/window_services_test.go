@@ -94,8 +94,8 @@ func TestWindowInputAndDispatch(t *testing.T) {
 
     if callOrdinal(t, m, "PMWIN.902", 17, 0x1100, 42, 1) != 1 ||
         callOrdinal(t, m, "PMWIN.901", 1, 0x1101, 18, 2, 4) != 1 ||
-        len(m.queue) != 3 || m.queue[0] != (event{0, 0x1100, 42, 1}) ||
-        m.queue[2] != (event{m.clientHWND, 0x1101, 18, 2}) {
+        len(m.queue) != 3 || m.queue[0].event != (event{0, 0x1100, 42, 1}) ||
+        m.queue[2].event != (event{m.clientHWND, 0x1101, 18, 2}) {
         t.Fatal("queue dispatch or broadcast order failed")
     }
 }

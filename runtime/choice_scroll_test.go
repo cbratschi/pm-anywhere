@@ -6,6 +6,48 @@ import (
     "testing"
 )
 
+// TestChoiceNavigation keeps a provisional combo selection on a complete
+// row. Page changes use the rendered viewport and never modify the input.
+func TestChoiceNavigation(t *testing.T) {
+    const (
+        rows = 15 // More than two four-row pages, plus a partial last page.
+        visible = 4
+        home = 0
+        middle = 6
+        last = rows - 1
+        finalTop = rows - visible
+    )
+
+    view := ChoiceViewport{First: middle, Visible: visible, Total: rows}
+    type step struct {
+        cursor, key, row, top int
+    }
+
+    tests := []step{
+        {middle, vkEnd, last, finalTop},
+        {last, vkHome, home, home},
+        {middle, vkUp, middle - 1, middle - 1},
+        {middle, vkDown, middle + 1, middle},
+        {middle, vkPageDown, middle + visible, middle + 1},
+        {middle, vkPageUp, middle - visible, middle - visible},
+        {litNone, vkDown, home, home},
+        {middle, vkEsc, litNone, middle},
+    }
+
+    for _, test := range tests {
+        row, top := view.Navigate(test.cursor, test.key)
+
+        if row != test.row || top != test.top || view.First != middle {
+            t.Fatalf("cursor %d, key %d yielded row %d at %d, want %d at %d",
+                test.cursor, test.key, row, top, test.row, test.top)
+        }
+    }
+
+    if row, _ := (ChoiceViewport{}).Navigate(litNone, vkDown); row != litNone {
+        t.Fatal("an empty list acquired a selection")
+    }
+}
+
 // TestChoiceBar compares the entire drop-down bar with a frame bar and
 // drives both repeat phases and a captured thumb beyond the lower edge.
 func TestChoiceBar(t *testing.T) {
@@ -171,7 +213,7 @@ func TestListBoxHeight(t *testing.T) {
     const (
         listID  = 101 // First user-defined control ID in this dialog.
         width   = 120 // Logical pels, wide enough for text and the scroll bar.
-        borders = 2   // Top and bottom edges.
+        borders = 4   // Two one-pel bevels at the top and bottom.
         rows    = 4   // Start with four complete rows and part of the next row.
         half    = 2   // Request an extra half-row at each size.
         absent  = 0   // Zero extent during dialog setup.
@@ -212,7 +254,13 @@ func TestListBoxHeight(t *testing.T) {
             t.Fatalf("style %#x resized height %d, want %d", tc.style, got, tc.want + row)
         }
 
-        if item := m.dialogItems[i]; item.Handle != h || item.H != tc.want + row {
+        items := m.clientItems()
+
+        if len(items) <= i {
+            t.Fatalf("resized list %d missing from %v", h, items)
+        }
+
+        if item := items[i]; item.Handle != h || item.H != tc.want + row {
             t.Fatalf("resized list and painted dialog disagree: %+v", item)
         }
 

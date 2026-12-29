@@ -6,41 +6,49 @@ import (
     "testing"
 )
 
-// TestScrollMessages verifies signed ranges and the packing of both thumb
-// units. Controls without a proportional thumb retain a fixed slider size.
+// TestScrollMessages verifies signed SHORT input, a clamped slider and
+// the packing of both thumb units. Controls without a proportional thumb
+// retain a fixed slider size.
 func TestScrollMessages(t *testing.T) {
     const (
-        h                = 77         // Test control handle.
+        h                = 77 // Test control handle.
+        width            = 14 // Logical PM pels.
+        height           = 160
         negativePosition = 0xfffc     // Signed -4.
         signedRange      = 0x0078fff6 // Signed -10 through 120.
-        thumbSize        = 0x00960014 // 20 visible units of 150 total.
+        first            = 0          // SBM_SETSCROLLBAR substitutes zero for negative first bounds.
+        last             = 120
+        rangeResult      = first | last << wordBits
+        visible          = 20 // Visible application units within the document.
+        total            = 150
+        thumbSize        = visible | total << wordBits
     )
 
     m := &Machine{Presentation: newPresentation()}
     m.frameFlags = fcfVertScroll
     m.children[pair{m.frameHWND, fidVertScroll}] = h
-    m.sizes[h] = pair{14, 160}
+    m.sizes[h] = pair{width, height}
     m.scrollbars[h] = scrollbar{}
 
-    if m.send(h, sbmSetScrollbar, negativePosition, signedRange) != 1 ||
-        m.send(h, sbmQueryPos, 0, 0) != negativePosition ||
-        m.send(h, sbmQueryRange, 0, 0) != signedRange {
-        t.Fatal("signed scroll position or range lost")
+    if m.send(h, sbmSetScrollbar, negativePosition, signedRange) != pmTrue ||
+        m.send(h, sbmQueryPos, unusedParam, unusedParam) != first ||
+        m.send(h, sbmQueryRange, unusedParam, unusedParam) != rangeResult {
+        t.Fatal("negative scroll position and lower bound were not clamped")
     }
 
     if fixed := m.frameBar(); fixed.length == 0 || fixed.length != fixed.arrow {
         t.Fatal("missing fixed-size slider", fixed)
     }
 
-    if m.send(h, sbmSetThumbSize, thumbSize, 0) != 1 {
+    if m.send(h, sbmSetThumbSize, thumbSize, unusedParam) != pmTrue {
         t.Fatal("proportional thumb rejected")
     }
 
     bar := m.frameBar()
 
-    if bar.first != -10 || bar.last != 120 || bar.position != -4 ||
-        bar.visible != 20 || bar.total != 150 ||
-        bar.length != bar.track * bar.visible / bar.total {
+    if bar.first != first || bar.last != last || bar.position != first ||
+        bar.visible != visible || bar.total != total ||
+        bar.length != bar.track * visible / total {
         t.Fatal("invalid scroll units", bar)
     }
 }
@@ -335,7 +343,23 @@ func TestScrollLayer(t *testing.T) {
                 }
             }
 
-            if !smooth {
+            if dpi == logicalDPI {
+                const arrowPels = 2 + 4 + 6 // Three rows in the original Warp 4 screenshot.
+
+                black := 0
+
+                for y := center - 1; y <= center + 1; y++ {
+                    for x := bar.left + 4; x < width - 4; x++ {
+                        if layer.RGBAAt(x, y) == rasterColor(pmColor(clrBlack)) {
+                            black++
+                        }
+                    }
+                }
+
+                if smooth || black != arrowPels {
+                    t.Fatalf("original arrow contains %d black pels, smoothed %t", black, smooth)
+                }
+            } else if !smooth {
                 t.Fatal("arrow is missing its antialiased edge", dpi, center)
             }
         }

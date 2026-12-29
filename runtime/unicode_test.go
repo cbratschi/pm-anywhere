@@ -105,42 +105,54 @@ func TestUnicodeOrdering(t *testing.T) {
 // CP850 round-trip and the query's four optional output structures.
 func TestUconvProgress(t *testing.T) {
     const (
-        in    = rasterPage
-        out   = in + 128
-        slots = in + 256
-        attr  = in + 320
+        input         = rasterPage
+        characters    = 2 // One Latin character and one unmappable snowman.
+        first         = 1 // Stop before the snowman, then resume with one byte free.
+        encoded       = input + (characters + 1) * wordBytes
+        source        = encoded + dwordBytes
+        remaining     = source + dwordBytes
+        target        = remaining + dwordBytes
+        room          = target + dwordBytes
+        replaced      = room + dwordBytes
+        attributes    = replaced + dwordBytes
+        lengths       = attributes + uconvSize
+        continuations = lengths + byteMask + 1
+        ranges        = continuations + byteMask + 1
+        single        = 0x01010101 // Four single-byte lengths in a packed ULONG.
+        pc            = 0x3100     // ESID_sbcs_pc from UCONV.H.
+        substitutions = 1          // Only the snowman is outside CP850.
     )
 
     m := newAPIMachine(t)
+    object := openUconv(t, m, "")
+    args := []int{object, source, remaining, target, room, replaced}
 
-    m.write(in, wideBytes("ö☃"))
-    m.words(slots, in, 2, out, 1, 0)
-
-    args := []int{850, slots, slots + 4, slots + 8, slots + 12, slots + 16}
+    m.write(input, wideBytes("ö☃"))
+    m.words(source, input, characters, encoded, first)
 
     if callOrdinal(t, m, "UCONV.3", args...) != ulsBufferFull ||
-        m.word(slots) != in + 2 || m.word(slots + 4) != 1 ||
-        m.word(slots + 8) != out + 1 || m.word(slots + 12) != 0 {
+        m.word(source) != input + first * wordBytes || m.word(remaining) != characters - first ||
+        m.word(target) != encoded + first || m.word(room) != 0 {
         t.Fatal("conversion did not stop at the end of the output")
     }
 
-    m.words(slots + 12, 4)
+    m.words(room, characters - first)
 
-    if callOrdinal(t, m, "UCONV.3", args...) != 0 ||
-        decode(m.read(out, 2)) != "ö?" || m.word(slots + 16) != 1 {
+    if callOrdinal(t, m, "UCONV.3", args...) != rcOK ||
+        decode(m.read(encoded, characters)) != "ö?" || m.word(replaced) != substitutions {
         t.Fatal("resumed conversion did not account for the substitution")
     }
 
-    m.words(slots, out, 2, in, 2, 0)
+    m.words(source, encoded, characters, input, characters)
 
-    if callOrdinal(t, m, "UCONV.2", args...) != 0 || m.word(in) != '?' << 16 | 'ö' {
+    if callOrdinal(t, m, "UCONV.2", args...) != rcOK || m.word(input) != '?' << wordBits | 'ö' {
         t.Fatal("CP850 input did not map to two UCS-2 units")
     }
 
-    if callOrdinal(t, m, "UCONV.7", 850, attr, 59) != ulsInvalid ||
-        callOrdinal(t, m, "UCONV.7", 850, attr, 60, attr + 64, attr + 320, attr + 576) != 0 ||
-        m.word(attr + 4) != 0x01010101 || m.word(attr + 8) & 65535 != 0x3100 ||
-        m.word(attr + 64) != 0x01010101 || m.word(attr + 320) != 0 {
+    if callOrdinal(t, m, "UCONV.7", object, attributes, uconvSize - 1) != ulsInvalid ||
+        callOrdinal(t, m, "UCONV.7", object, attributes, uconvSize, lengths, continuations, ranges) != rcOK ||
+        m.word(attributes + uconvLengths) != single || m.word(attributes + uconvScheme) & wordMask != pc ||
+        m.word(lengths) != single || m.word(continuations) != 0 {
         t.Fatal("unexpected SBCS converter attributes")
     }
 }

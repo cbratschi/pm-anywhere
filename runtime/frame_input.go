@@ -1,47 +1,79 @@
 package pm
 
-// dialogSurface finds a guest-painted child at a host point in a dialog
-// or a document pane. Standard controls keep their own input handling.
-func (m *Machine) dialogSurface(x, y int) (int, int) {
-    if pane := m.documentPane(); pane != nullHandle && !m.Disabled[pane] {
-        if h, point := m.contextTarget(x, y); h == pane {
-            return h, point
-        }
+import "image"
+
+// dialogSurface finds a guest-painted window under the host pointer in
+// an ordinary client, document or dialog. It returns any hit test error.
+// Stock controls own their events. Guest surfaces also receive the
+// original WM_HITTEST result alongside their local coordinates.
+func (m *Machine) dialogSurface(x, y int) (int, int, int, error) {
+    pane := m.documentPane()
+    hasPanes := pane != nullHandle || m.hasClientPanes()
+    inDialog := m.modal != nil && m.modal.frame != nullHandle
+
+    if !hasPanes && !inDialog {
+        return nullHandle, unusedParam, htNormal, nil
     }
 
-    if m.modal != nil && m.modal.frame != nullHandle {
-        h, point := m.contextTarget(x, y)
-        item, ok := m.activeDialogItem(h)
+    h, point, hit, err := m.contextTarget(x, y)
 
-        if ok && item.Style & wsVisible != 0 && !m.Disabled[h] && m.paintsSurface(item) {
-            return h, point
-        }
+    if err != nil || h == nullHandle || m.windowDisabled(h) {
+        return nullHandle, unusedParam, htNormal, err
     }
 
-    return nullHandle, 0
+    if hasPanes && (h == pane || m.clientPaneTarget(h)) || inDialog && m.dialogSurfaceTarget(h) {
+        return h, point, hit, nil
+    }
+
+    return nullHandle, unusedParam, htNormal, nil
 }
 
-// moveDialogPointer sends WM_MOUSEMOVE to the child that owns the image,
-// splitter or sizing grip. It reports whether the host should repaint and
+// moveDialogPointer sends WM_MOUSEMOVE to the guest-painted surface
+// under the pointer. It reports whether the host should repaint and
 // returns guest execution errors. A pointer change alone needs no new snapshot.
 func (m *Machine) moveDialogPointer(x, y int) (bool, error) {
-    h, point := m.dialogSurface(x, y)
-    m.hotWindow = h
-    m.pointerShape = nullHandle
+    client := m.clientHWND
+    point := image.Pt(x, m.sizes[client][1] - 1 - y)
 
-    if h == nullHandle {
-        return false, nil
+    m.surfacePoint(client, x, y)
+
+    if !point.In(m.clientRect(client)) || m.modal != nil && m.modal.system != nil {
+        return m.pointerMotion(nullHandle, htNormal)
     }
 
-    before, dialog := m.paintSerial, m.modal
+    h, hit, err := m.surfaceHit(client, point)
 
-    m.post(event{h, wmMouseMove, point})
-
-    if err := m.Run(); err != nil {
+    if err != nil {
         return false, err
     }
 
-    return before != m.paintSerial || dialog != m.modal || m.Stopped() || m.Busy(), nil
+    switch {
+        case h == m.bandTarget && m.TracksImagePointer():
+            //the retained bitmap owns only its own hit-tested area
+
+        case m.desktopChild(h) != nullHandle:
+            //a desktop child can accept the hit without taking focus
+
+        case h == client && m.registeredClient():
+            //the client itself owns the exposed area
+
+        case h != m.documentPane() && !m.clientPaneTarget(h) && !m.dialogSurfaceTarget(h):
+            h = nullHandle
+    }
+
+    return m.pointerMotion(h, hit)
+}
+
+// dialogSurfaceTarget identifies a guest-painted child in the active
+// dialog. Ordinary dialog controls handle motion through their own paths.
+func (m *Machine) dialogSurfaceTarget(h int) bool {
+    if m.modal == nil || m.modal.frame == nullHandle {
+        return false
+    }
+
+    item, ok := m.activeDialogItem(h)
+
+    return ok && item.Style & wsVisible != 0 && m.paintsSurface(item)
 }
 
 // PressControl starts a dialog gesture and reports whether the host should
@@ -55,6 +87,24 @@ func (m *Machine) PressControl(x, y, modifiers int) (bool, error) {
         }
 
         return false, nil
+    }
+
+    if x < 0 || y < 0 {
+        if m.gesture.desktop {
+            return true, m.DragTo(x, y, true)
+        }
+    } else if m.popupWindow() == nullHandle {
+        if target, point, hit, handled, err := m.desktopHit(x, y); handled {
+            m.clientPress = clientPress{}
+
+            m.clearPress()
+
+            if err != nil || target == nullHandle {
+                return false, err
+            }
+
+            return true, m.pressOverlay(target, point, hit, modifiers)
+        }
     }
 
     previous := m.pressed
@@ -102,11 +152,28 @@ func (m *Machine) DoubleClick(x, y, modifiers int) error {
         return nil
     }
 
-    h, point := m.dialogSurface(x, y)
+    //a direct DoubleClick supplies the complete gesture. A tracked one
+    //must agree with the latest physical presses across all PM clients
+    if m.trackingButton && !m.clientPress.paired {
+        return m.ClickWithModifiers(x, y, modifiers)
+    }
+
+    m.clientPress = clientPress{}
+    h, point, hit, err := m.dialogSurface(x, y)
+
+    if err != nil {
+        return err
+    }
 
     if h == nullHandle && !m.FixedDialog() && m.modal == nil && m.usesCanvas() {
-        if target, local := m.contextTarget(x, y); target == m.clientHWND {
-            h, point = target, local
+        target, local, code, err := m.contextTarget(x, y)
+
+        if err != nil {
+            return err
+        }
+
+        if target == m.clientHWND {
+            h, point, hit = target, local, code
         }
     }
 
@@ -127,13 +194,14 @@ func (m *Machine) DoubleClick(x, y, modifiers int) error {
     m.clearPress()
 
     m.dragTarget = nullHandle
+    m.gesture = primaryGesture{}
     m.dragModifiers = modifiers & keyModifiers
 
     defer func() {
         m.dragModifiers = noModifiers
     }()
 
-    flags := m.dragModifiers << wordBits
+    flags := mouseParams(hit, m.dragModifiers)
 
     m.post(event{h, wmButton1DblClk, point, flags})
     m.post(event{h, queuedButtonUp, point, flags})

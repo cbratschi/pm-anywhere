@@ -14,7 +14,9 @@ type Mark struct {
     Dotted          bool
     Disk            bool
     arrow           scrollDirection
-    pixels          *image.RGBA // Immutable copy of a dense child blit, in original device bounds.
+    stipple         arrowStipple // Logical bitmap phase of a disabled scrollbar arrow.
+    pixels          *image.RGBA     // Immutable copy of a dense child blit, in original device bounds.
+    clip            image.Rectangle // Optional visible fragment after projecting the HWND.
 }
 
 // pmPalette holds the default GPI colors in CLR index order.
@@ -56,7 +58,7 @@ var pmSpecialColors = [...]pmColorEntry{
     19: {0x000000, true}, // SYSCLR_WINDOWFRAME
     20: {0xffffff, true}, // SYSCLR_WINDOW
     21: {0xcccccc, true}, // SYSCLR_MENU
-    26: {0x000000, true}, // SYSCLR_WINDOWSTATICTEXT
+    26: {0x000080, true}, // SYSCLR_WINDOWSTATICTEXT
     27: {0x000000, true}, // SYSCLR_OUTPUTTEXT
     32: {0x000080, true}, // SYSCLR_HILITEBACKGROUND
     33: {0xffffff, true}, // SYSCLR_HILITEFOREGROUND
@@ -142,21 +144,32 @@ func (p *Presentation) colorMark(h, x1, y1, x2, y2, rgb int, dotted bool) {
         return
     }
 
-    // Subclassed controls often paint incremental updates with WinGetPS.
-    // Drop fully covered rectangles to keep repeated changes bounded.
-    //a status strip also repaints individual cells without WM_PAINT
+    //an opaque fill can replace text without a new WinBeginPaint
     retained := space != nil && space.segments.mode & retainOnly != 0
 
     if !dotted && retained && x1 == 0 && y1 == 0 && x2 == size[0] && y2 == size[1] {
         p.clearText(h)
-    } else if !dotted && (retained || len(p.dialogItems) > 0 ||
-        h != nullHandle && h == p.children[pair{p.frameHWND, statusID}]) {
+    } else if !dotted {
         area := image.Rect(x1, y1, x2, y2)
 
-        p.dropCoveredMarks(h, area)
-        p.dropCoveredText(h, area)
+        //a live BN_PAINT records bitmap positions by mark index until the callback returns
+        if p.buttonPaint == nil || p.buttonPaint.handle != h {
+            p.dropCoveredMarks(h, area)
+        }
+
+        p.dropCoveredContent(h, area)
     }
 
+    p.recordMark(h, image.Rect(x1, y1, x2, y2), rgb, dotted)
+}
+
+// recordMark stores a clipped window primitive in top-left coordinates.
+// The caller handles foreground replacement first so an inversion can
+// preserve the icons and text it operates on.
+func (p *Presentation) recordMark(h int, area image.Rectangle, rgb int, dotted bool) {
+    x1, y1 := area.Min.X, area.Min.Y
+    x2, y2 := area.Max.X, area.Max.Y
+    size := p.sizes[h]
     previous := p.marks[h]
 
     if !dotted && len(previous) > 0 && y2 - y1 == 1 {
@@ -196,6 +209,19 @@ func (p *Presentation) colorMark(h, x1, y1, x2, y2, rgb int, dotted bool) {
 // markColor resolves the retained destination under a PM point. A window's
 // latest opaque fill covers earlier fills in the same presentation space.
 func (p *Presentation) markColor(h, x, y int) int {
+    rgb := p.baseMarkColor(h, x, y)
+
+    for _, part := range p.inversions.windows[h] {
+        if image.Pt(x, y).In(part) {
+            return rgb ^ rgbMask
+        }
+    }
+
+    return rgb
+}
+
+// baseMarkColor samples the retained paint before any reversible border.
+func (p *Presentation) baseMarkColor(h, x, y int) int {
     y = p.sizes[h][1] - 1 - y
 
     for i := len(p.marks[h]) - 1; i >= 0; i-- {
@@ -242,65 +268,36 @@ func (p *Presentation) rectMark(h, x1, y1, x2, y2, rgb int) {
 // invertRect toggles the background and any complete pointer copies inside
 // the supplied lower-left PM rectangle.
 func (m *Machine) invertRect(h, at int) {
-    if at == 0 {
+    if at == nullPointer {
         return
     }
 
-    l, b := int(int32(m.word(at))), int(int32(m.word(at + 4)))
-    r, t := int(int32(m.word(at + 8))), int(int32(m.word(at + 12)))
+    h = m.drawingWindow(h)
+    area := m.gpiRect(at).Intersect(m.clientRect(h))
 
-    if l >= r || b >= t {
+    if area.Empty() {
         return
     }
 
-    m.rectMark(h, l, b, r, t, m.markColor(h, l, b) ^ 0xffffff)
+    background := m.baseMarkColor(h, area.Min.X, area.Min.Y) ^ rgbMask
+
+    m.dropCoveredMarks(h, area)
+    m.recordMark(h, area, background, false)
 
     for i := range m.icons {
         icon := &m.icons[i]
 
-        if icon.Window == h && icon.X >= l && icon.Y >= b &&
-            icon.X + icon.W <= r && icon.Y + icon.H <= t {
+        if icon.Window == h && icon.destination().In(area) {
             icon.Inverted = !icon.Inverted
         }
     }
 }
 
-// toggleOutline applies DB_DESTINVERT to the captured selection. Redrawing
-// the same clipped strips cancels the previous outline without changing the
-// retained paint or using its mark budget. Corners belong to one strip only.
+// toggleOutline prepares the clipped WinTrackRect feedback. This outline
+// belongs to the tracking session and disappears when the session ends.
 func (m *Machine) toggleOutline(h int, bounds image.Rectangle, dx, dy int) {
-    size := m.sizes[h]
-    clip := image.Rect(0, 0, size[0], size[1])
-    l, b, r, t := bounds.Min.X, bounds.Min.Y, bounds.Max.X, bounds.Max.Y
-    bottom := min(t, b + dy)
-    top := max(bottom, t - dy)
-    left := min(r, l + dx)
-    edges := [...]image.Rectangle{
-        image.Rect(l, b, r, bottom),
-        image.Rect(l, top, r, t),
-        image.Rect(l, bottom, left, top),
-        image.Rect(max(left, r - dx), bottom, r, top),
-    }
-
-    var segments [4]Mark
-
-    outline := segments[:0]
-
-    for _, edge := range edges {
-        part := edge.Intersect(clip)
-
-        if part.Empty() {
-            continue
-        }
-
-        outline = append(outline, Mark{
-            X:   part.Min.X,
-            Y:   size[1] - part.Max.Y,
-            W:   part.Dx(),
-            H:   part.Dy(),
-            RGB: 0xffffff,
-        })
-    }
+    parts := borderParts(bounds, dx, dy)
+    outline := inverseMarks(nil, parts, m.clientRect(h), 0, 0)
 
     if slices.Equal(m.dragBorder, outline) {
         m.dragBorder = m.dragBorder[:0]
@@ -308,7 +305,7 @@ func (m *Machine) toggleOutline(h int, bounds image.Rectangle, dx, dy int) {
         return
     }
 
-    m.dragBorder = append(m.dragBorder[:0], outline...)
+    m.dragBorder = outline
 }
 
 // WinDrawBorder uses the low DB_ROP bits for the raster operation and
@@ -316,42 +313,43 @@ func (m *Machine) toggleOutline(h int, bounds image.Rectangle, dx, dy int) {
 const (
     dbDestInvert = 0x0002
     dbROP        = 0x0007
+    dbInterior   = 0x0008 // DB_INTERIOR includes the rectangle inside the border.
     dbRaised     = 0x0400
     dbDepressed  = 0x0800
 )
 
-// drawBorder draws the four inner strips requested by WinDrawBorder.
-// A captured inversion remains separate so repainting selected rows cannot erase it.
-func (m *Machine) drawBorder(p params) {
+// drawBorder draws the inner strips requested by WinDrawBorder and
+// returns its PM success flag. Destination inversion belongs to the PS
+// even when the application releases capture before removing the border.
+func (m *Machine) drawBorder(p params) int {
     h, at, flags := p[0], p[1], p[6]
 
     if at == nullPointer {
-        return
+        return pmFalse
     }
 
     rect := m.gpiRect(at)
     l, b := rect.Min.X, rect.Min.Y
     r, t := rect.Max.X, rect.Max.Y
-    dx, dy := min(p[2], rect.Dx()), min(p[3], rect.Dy())
+    dx := min(int(int32(p[2])), rect.Dx())
+    dy := min(int(int32(p[3])), rect.Dy())
+
+    if flags & dbROP == dbDestInvert {
+        if m.invertBorder(h, rect, dx, dy, flags & dbInterior != 0) {
+            return pmTrue
+        }
+
+        return pmFalse
+    }
 
     if dx <= 0 || dy <= 0 {
-        return
+        return pmTrue
     }
 
     ink := pmColor(int(int32(p[4])))
     upper, lower := ink, ink
 
     switch {
-        case flags & dbROP == dbDestInvert:
-            if h != nullHandle && h == m.dragTarget {
-                m.toggleOutline(h, rect, dx, dy)
-
-                return
-            }
-
-            upper = m.markColor(h, l, b) ^ rgbMask
-            lower = upper
-
         case flags & dbDepressed != 0:
             upper, lower = scrollShadow, scrollHighlight
 
@@ -363,6 +361,8 @@ func (m *Machine) drawBorder(p params) {
     m.rectMark(h, l, t - dy, r, t, upper)
     m.rectMark(h, l, b + dy, l + dx, t - dy, upper)
     m.rectMark(h, r - dx, b + dy, r, t - dy, lower)
+
+    return pmTrue
 }
 
 // vector advances the current point and records or draws line segments.
@@ -411,11 +411,12 @@ func (m *Machine) vector(h, point, count int, draw bool) int {
 // clipping and conversion to top-left coordinates. LINETYPE_ALTERNATE starts
 // transparent, while LINETYPE_DOT starts with the foreground color.
 func (p *Presentation) dottedLine(h, x0, y0, x1, y1 int, alternate bool) {
-    start, end, limit := x0, x1, p.sizes[h][0]
+    size := p.sizes[p.drawingWindow(h)]
+    start, end, limit := x0, x1, size[0]
     vertical := x0 == x1
 
     if vertical {
-        start, end, limit = y0, y1, p.sizes[h][1]
+        start, end, limit = y0, y1, size[1]
     }
 
     low, high := max(0, min(start, end)), min(limit - 1, max(start, end))

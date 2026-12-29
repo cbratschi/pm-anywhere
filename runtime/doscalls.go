@@ -203,28 +203,40 @@ func (m *Machine) dosQueryAppType(p params) int {
 
 // dosGetResource writes the mapped address of a typed LX resource.
 func (m *Machine) dosGetResource(p params) int {
-    key := resourceID{p[1], p[2]}
-    addr, ok := m.Image.resourceAddr[key]
-
-    if !ok {
-        return rcResourceNotFound
-    }
-
-    m.words(p[3], addr)
-
-    return rcOK
+    return m.queryLXResource(p, false)
 }
 
 // dosQueryResourceSize returns the byte length of a mapped LX resource.
 func (m *Machine) dosQueryResourceSize(p params) int {
+    return m.queryLXResource(p, true)
+}
+
+// queryLXResource resolves both the address and size in the specified
+// module. OS/2 passes two ULONGs containing 16-bit type and name IDs.
+func (m *Machine) queryLXResource(p params, sizeOnly bool) int {
+    source := m.dialogModule(p[0])
+
+    if source == nil {
+        return rcInvalidHandle
+    }
+
+    if uint(p[1]) > wordMask || uint(p[2]) > wordMask ||
+        !m.guestBuffer(p[3], dwordBytes, writeAccess) {
+        return rcInvalidParameter
+    }
+
     key := resourceID{p[1], p[2]}
-    _, ok := m.Image.resourceAddr[key]
+    result, ok := source.resourceAddr[key]
 
     if !ok {
         return rcResourceNotFound
     }
 
-    m.words(p[3], len(m.Image.resources[key]))
+    if sizeOnly {
+        result = len(source.resources[key])
+    }
+
+    m.words(p[3], result)
 
     return rcOK
 }

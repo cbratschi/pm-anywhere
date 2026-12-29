@@ -1,38 +1,21 @@
 package pm
 
 import (
-    "bytes"
     "fmt"
     "image"
     "image/draw"
-    "strings"
-
-    "golang.org/x/text/encoding/charmap"
-)
-
-// These IDs are defined by PMApp and File Browser's FBWINDOW.PAS. Resolve
-// HWNDs through their parents on every request because controls can be rebuilt.
-const (
-    toolbarID        = 10
-    statusID         = 11
-    addressCaptionID = 100 // Clickable Address label on the main toolbar.
-    addressID        = 101
-    entryID          = 100
-    filePaneID       = 0xffffffff
-    fileHScrollID    = 200 // Horizontal bar in column mode.
-    fileVScrollID    = 201 // Vertical bar in the document pane.
 )
 
 // ControlBox describes a PM child relative to its parent. The lower-left
 // coordinates and the caption come from WinCreateWindow and WinSetWindowPos.
 type ControlBox struct {
-    X, Y, W, H int
-    Text       string
+    X, Y, W, H     int
+    Text           string
+    NoPointerFocus bool // BS_NOPOINTERFOCUS on a button preserves the active editor.
 }
 
 // controlBox limits uninitialized geometry before handing it to a host.
-func (p *Presentation) controlBox(parent, id int) ControlBox {
-    h := p.children[pair{parent, id}]
+func (p *Presentation) controlBox(h int) ControlBox {
     pos, sz := p.origins[h], p.sizes[h]
 
     if sz[0] < 1 ||
@@ -46,267 +29,105 @@ func (p *Presentation) controlBox(parent, id int) ControlBox {
         return ControlBox{}
     }
 
-    return ControlBox{pos[0], pos[1], sz[0], sz[1], p.titles[h]}
+    return ControlBox{X: pos[0], Y: pos[1], W: sz[0], H: sz[1], Text: p.titles[h]}
 }
 
-// BrowserView describes File Browser's current PM controls and GPI text.
+// BrowserView describes a frame with guest-painted siblings of FID_CLIENT.
 // Coordinates use the host's top-left origin in unscaled client pixels.
 // Text comes from the guest's paint calls, never from a host directory scan.
 type BrowserView struct {
-    HoverWindow                   int // PM handle awaiting a pointer timer, or zero.
-    HoverDelay                    int // Minimum time to the next tick, in milliseconds.
-    HoverSerial                   int // Token invalidated on timer restart.
-    Address                       string
-    Caption, Field, Entry         ControlBox // PMApp label and editable address control.
-    Status                        []string
-    TreeWidth, TreeTop            int        // Left frame-control width and tree input origin.
-    Scroll                        ControlBox // Live WC_SCROLLBAR in top-left client coordinates.
-    ScrollDelay                   int        // Repeat interval in milliseconds while pressed.
-    ScrollMarks                   []Mark     // Above the owner-drawn text and icons.
-    Marks, ToolMarks, StatusMarks []Mark
-    Outline                       []Mark // Clipped destination inversion above the repainted file list.
-    StatusText, ToolText          []TextRun
-    Popup                         *PopupView
-    Tip                           *PopupView  // Non-activating guest window above a clipped tree label.
-    Fields                        []FieldView // Editable standard controls within the client.
-    Split                         int         // Width of the file information area, zero for a full-width viewer.
-    Runs                          []TextRun
-    Icons                         []IconRun // Pointer resource crops painted alongside the text.
+    ClientView
+    HoverWindow           int // PM handle awaiting a pointer timer, or zero.
+    HoverDelay            int // Requested timer interval, in milliseconds.
+    HoverSerial           int // Token invalidated on timer restart.
+    Address               string
+    EntryHandle           int        // Live WC_ENTRYFIELD in the toolbar.
+    EntryLimit            int        // Effective entry limit in guest bytes.
+    Caption, Field, Entry ControlBox // PMApp label and editable address control.
+    Status                []string
+    TreeWidth, TreeTop    int         // Left frame-control width and tree input origin.
+    Strip                 *ClientView // Upper frame controls, including all live editors.
+    ToolMarks             []Mark
+    ToolText              []TextRun
+    Split                 int // Width of the file information area, zero for a full-width viewer.
 }
 
-// browserWindows locates the navigation field and the main owner-drawn pane.
+// browserWindows exposes the single compound entry and largest custom pane
+// for inspection by command-line tools and application tests. Neither handle
+// participates in frame layout or hit testing.
 func (p *Presentation) browserWindows() (entry, body int) {
-    bar := p.children[pair{p.frameHWND, toolbarID}]
-    combo := p.children[pair{bar, addressID}]
+    _, _, entry = p.navigation()
 
-    return p.children[pair{combo, entryID}], p.children[pair{p.clientHWND, filePaneID}]
+    return entry, p.customPane(p.clientHWND)
 }
 
-// InBrowser reports whether a File Browser frame has completed construction.
+// InBrowser reports whether input and drawing use the entire frame band.
+// A left inset remains part of the host surface even while the guest hides
+// its panels. A registered client with a top strip can also span the frame.
 func (m *Machine) InBrowser() bool {
-    entry, body := m.browserWindows()
-
-    return entry != 0 && body != 0 && m.ResourceID == 1000 && !m.destroying[body]
+    return m.clientInset() > 0 || m.hasClientPanes() && m.toolbarHandle() != nullHandle
 }
 
-// Browser collects the most recent paint of the client and its visible child
-// surfaces. Status text can be painted twice when PMApp centers a cell.
+// Browser collects a full frame including the upper and lower strips. The
+// legacy single-entry properties remain available for inspection. All live
+// fields are presented by HWND, even when there is no unique entry.
 func (m *Machine) Browser() *BrowserView {
     if !m.InBrowser() {
         return nil
     }
 
-    entry, body := m.browserWindows()
-    status := m.children[pair{m.frameHWND, statusID}]
-    view := &BrowserView{Address: m.titles[entry], Split: m.origins[body][0]}
-    bar := m.children[pair{m.frameHWND, toolbarID}]
-    view.Caption, view.Field = m.controlBox(bar, addressCaptionID), m.controlBox(bar, addressID)
-    width, height := m.sizes[m.clientHWND][0], m.sizes[m.clientHWND][1]
-    panel, title, tree := m.treeWindows()
-    left := m.origins[m.clientHWND][0]
-
-    if tree != 0 {
-        view.TreeWidth = left
-        view.TreeTop = height - m.sizes[tree][1]
-        view.Marks = offsetMarks(view.Marks, m.marks[panel], 0, 0)
-        view.Marks = offsetMarks(view.Marks, m.marks[title], 0, 0)
-        view.Marks = offsetMarks(view.Marks, m.marks[tree], 0, view.TreeTop)
+    panes := m.clientPanes(true)
+    caption, combo, entry := m.navigation()
+    left := m.clientInset()
+    view := &BrowserView{
+        ClientView:  *m.clientSnapshot(true, panes),
+        Address:     m.titles[entry],
+        EntryHandle: entry,
+        Split:       m.origins[m.customPane(m.clientHWND)][0],
+        Strip:       m.ToolbarContent(),
     }
 
-    view.Popup = m.popupView()
-    scroll := m.fileBar()
-    view.Scroll = scroll.bounds
-    view.ScrollDelay = scroll.bar.delay
-    view.ScrollMarks = scroll.childMarks(m.controlFace())
-
-    if h := m.treeTip(); h != 0 && view.Popup == nil && m.Context == nil {
-        view.Tip = m.popupLayer(h)
+    if c := m.controls[entry]; c != nil {
+        view.EntryLimit = c.entryLimit()
     }
 
-    if timer, ok := m.popupTimers[m.hotWindow]; ok && view.Popup == nil && m.Context == nil {
-        view.HoverWindow = m.hotWindow
-        view.HoverDelay = max(16, timer.delay)
-        view.HoverSerial = timer.serial
+    //these legacy measurements describe the left strip for host diagnostics
+    for _, pane := range panes {
+        if pane.box.Min.X < left && pane.handle != m.clientHWND {
+            view.TreeWidth = left
+            view.TreeTop = pane.clip.Min.Y
+        }
     }
 
-    combo := m.parents[entry]
-    caption := m.children[pair{bar, addressCaptionID}]
-    view.Entry = m.controlBox(combo, entryID)
+    view.HoverWindow, view.HoverDelay, view.HoverSerial = m.PointerTimer()
+    view.Caption, view.Field = m.controlBox(caption), m.controlBox(combo)
+    view.Entry = m.controlBox(entry)
     view.Entry.X += view.Field.X
     view.Entry.Y += view.Field.Y
-    view.ToolMarks = offsetMarks(nil, m.marks[bar], 0, 0)
 
-    for _, h := range []int{caption, combo} {
-        pos := m.origins[h]
-        view.ToolMarks = offsetMarks(view.ToolMarks, m.marks[h], pos[0], m.ToolbarHeight() - pos[1] - m.sizes[h][1])
-    }
+    if view.Strip != nil {
+        view.ToolMarks = view.Strip.Marks
 
-    view.StatusMarks = m.marks[status]
-    view.Marks = offsetMarks(view.Marks, m.marks[m.clientHWND], left, 0)
-    view.Marks = offsetMarks(
-        view.Marks,
-        m.marks[body],
-        left + view.Split,
-        height - m.sizes[body][1] - m.origins[body][1],
-    )
-
-    if m.dragTarget == body {
-        view.Outline = offsetMarks(
-            nil,
-            m.dragBorder,
-            left + view.Split,
-            height - m.sizes[body][1] - m.origins[body][1],
-        )
-    }
-
-    var treeText []TextRun
-
-    for _, line := range m.Labels {
-        if line.Window == caption {
-            line.X += view.Caption.X
-            line.Y = m.ToolbarHeight() - view.Caption.Y - line.Y - line.Font.Metrics().Height()
-
-            //keep the last draw at each origin because focus and hover repaint the caption in place
-            replaced := false
-
-            for i, old := range view.ToolText {
-                if old.X == line.X && old.Y == line.Y && old.Text == line.Text {
-                    view.ToolText[i] = line
-                    replaced = true
-
-                    break
-                }
+        //the legacy inspection fields report entry text separately
+        for _, run := range view.Strip.Runs {
+            if entry == nullHandle || run.Window != entry {
+                view.ToolText = append(view.ToolText, run)
             }
-
-            if !replaced {
-                view.ToolText = append(view.ToolText, line)
-            }
-
-            continue
-        }
-
-        if line.Window == status {
-            if line.Text != "" && (len(view.Status) == 0 || view.Status[len(view.Status) - 1] != line.Text) {
-                view.Status = append(view.Status, line.Text)
-                line.Y = m.sizes[status][1] - line.Y - line.Font.Metrics().Height()
-                view.StatusText = append(view.StatusText, line)
-            }
-
-            continue
-        }
-
-        if tree != 0 && (line.Window == tree || line.Window == title) {
-            line.Y = height - line.Y - line.Font.Metrics().Height()
-
-            right := min(left, m.sizes[line.Window][0])
-            top := height - m.sizes[line.Window][1]
-
-            if line.Color != 0xcccccc &&
-                line.Y >= top &&
-                line.Y + line.Font.Metrics().Height() <= height &&
-                line.Left() >= 0 &&
-                line.Left() < right {
-                line.clipWidth = right - line.Left()
-                treeText = append(treeText, line)
-            }
-
-            continue
-        }
-
-        if line.Window == m.clientHWND && view.Split == 0 {
-            continue
-        }
-
-        h := line.Window
-
-        for depth := 0; h != m.clientHWND && h > 1 && depth < 16; depth++ {
-            if m.destroying[h] {
-                h = 0
-
-                break
-            }
-
-            origin := m.origins[h]
-            line.X += origin[0]
-            line.Y += origin[1]
-            h = m.parents[h]
-        }
-
-        if h != m.clientHWND {
-            continue
-        }
-
-        line.Y = height - line.Y - line.Font.Metrics().Height()
-
-        if line.Y >= -16 && line.Y < height && line.X >= -maxSurfaceAxis && line.X < width {
-            line.X += left
-            view.Runs = append(view.Runs, line)
         }
     }
 
-    m.drawControls(view, width + left, height)
-
-    view.Runs = append(view.Runs, treeText...)
-
-    var treeIcons []IconRun
-
-    for _, icon := range m.icons {
-        if tree != 0 && icon.Window == tree {
-            icon.Y = height - icon.Y - icon.H
-
-            bounds := image.Rect(0, view.TreeTop, min(left, m.sizes[tree][0]), height)
-            rect := image.Rect(icon.X, icon.Y, icon.X + icon.W, icon.Y + icon.H).Intersect(bounds)
-
-            if !rect.Empty() {
-                icon.Source = rect.Sub(image.Pt(icon.X, icon.Y)).
-                    Add(icon.Source.Min).
-                    Intersect(icon.Source)
-                icon.X, icon.Y = rect.Min.X, rect.Min.Y
-                icon.W, icon.H = rect.Dx(), rect.Dy()
-                treeIcons = append(treeIcons, icon)
-            }
-
-            continue
-        }
-
-        if icon.Window == body {
-            icon.X += m.origins[body][0]
-            icon.Y += m.origins[body][1]
-        } else if icon.Window != m.clientHWND || view.Split == 0 {
-            continue
-        }
-
-        icon.Y = height - icon.Y - icon.H
-
-        if icon.Y + icon.H > 0 && icon.Y < height && icon.X >= 0 && icon.X < width {
-            icon.X += left
-            view.Icons = append(view.Icons, icon)
+    for _, line := range view.StatusText {
+        if line.Text != "" {
+            view.Status = append(view.Status, line.Text)
         }
     }
-
-    view.Icons = append(view.Icons, treeIcons...)
 
     return view
 }
 
-// fileBar maps File Browser's document scrollbar to the visible pane. Text
-// viewers scroll vertically. A directory in column view scrolls horizontally.
-func (p *Presentation) fileBar() scrollTarget {
-    _, body := p.browserWindows()
-    pos, size := p.origins[body], p.sizes[body]
-    left := p.origins[p.clientHWND][0] + pos[0]
-    top := p.sizes[p.clientHWND][1] - pos[1] - size[1]
-    vertical := p.childBar(body, fileVScrollID, wmVScroll, left, top)
-
-    if vertical.handle != nullHandle {
-        return vertical
-    }
-
-    return p.childBar(body, fileHScrollID, wmHScroll, left, top)
-}
-
 // IconRun records one GPI copy in client coordinates. Source is the
-// top-left crop of an RT_POINTER resource or a retained bitmap.
+// top-left crop of an RT_POINTER resource or a retained bitmap. Resource
+// includes the module slot for a guest DLL, preserving the source across paints.
 type IconRun struct {
     artwork          *image.RGBA // Immutable file icon or composited pointer pixels.
     Window, Resource int
@@ -350,7 +171,7 @@ func (m *Machine) copyIcon(p params) {
         case ropSourcePaint:
             dst := m.values[pair{target, psBitmap}]
 
-            if (src >> wordBits != resourceColorTag && src >> wordBits != fileColorTag) ||
+            if (pointerTag(src) != resourceColorTag && src >> wordBits != fileColorTag) ||
                 m.bitmaps[dst] == nil {
                 return
             }
@@ -358,7 +179,7 @@ func (m *Machine) copyIcon(p params) {
             first := m.gpiPoint(points + rectBytes)
             last := m.gpiPoint(points + rectBytes + pointBytes)
             rect := image.Rect(first[0], pointerSide - last[1], last[0], pointerSide - first[1])
-            icon := IconRun{Resource: src & wordMask, Source: rect}
+            icon := IconRun{Source: rect}
 
             if src >> wordBits == fileColorTag {
                 icon.Resource = src - colorPlaneOffset
@@ -367,6 +188,14 @@ func (m *Machine) copyIcon(p params) {
                 if icon.artwork == nil {
                     return
                 }
+            } else {
+                key, ok := m.pointerKey(src)
+
+                if !ok {
+                    return
+                }
+
+                icon.Resource = key
             }
 
             m.paintIconPlane(dst, to, icon)
@@ -374,15 +203,14 @@ func (m *Machine) copyIcon(p params) {
         case ropSourceCopy:
             icon, ok := m.planes[src]
 
-            if !ok || len(m.icons) >= maxIconRuns {
+            if !ok {
                 return
             }
 
-            icon.Window, icon.X, icon.Y = target, to.Min.X, to.Min.Y
+            icon.Window, icon.X, icon.Y = m.drawingWindow(target), to.Min.X, to.Min.Y
             icon.W, icon.H = to.Dx(), to.Dy()
-            m.icons = append(m.icons, icon)
 
-            m.paintSerial++
+            m.copyIconRun(icon)
     }
 }
 
@@ -438,6 +266,10 @@ func (m *Machine) Click(x, y int) error {
 // Immediate dispatch returns any guest error. A suspended dialog returns
 // nil and lets Run complete the accepted press and report errors on resume.
 func (m *Machine) ClickWithModifiers(x, y, modifiers int) error {
+    if m.gesture.desktop {
+        return m.DragTo(x, y, true)
+    }
+
     if m.Busy() {
         m.deferRelease(releaseClick, x, y, modifiers)
 
@@ -454,11 +286,35 @@ func (m *Machine) ClickWithModifiers(x, y, modifiers int) error {
         return m.DragTo(x, y, true)
     }
 
-    if hit, err := m.pressScroll(x, y, false); hit {
-        return err
+    if !m.trackingButton {
+        m.clientPress = clientPress{}
+
+        if m.popupWindow() != nullHandle {
+            return m.DismissPopup()
+        }
+
+        if target, point, hit, handled, err := m.desktopHit(x, y); handled {
+            if err != nil || target == nullHandle {
+                return err
+            }
+
+            return m.clickWindow(target, point, hit, modifiers)
+        }
+
+        if hit, err := m.pressScroll(x, y, false); hit {
+            return err
+        }
+
+        if m.overStrip(y) {
+            return m.stripGesture(x, y, modifiers, true)
+        }
     }
 
-    if m.usesCanvas() {
+    if m.stripPress() {
+        return m.trackStrip(x, y, true)
+    }
+
+    if m.trackingButton || m.usesCanvas() || m.overControl(x, y) {
         m.dragModifiers = modifiers & keyModifiers
 
         defer func() {
@@ -475,149 +331,54 @@ func (m *Machine) ClickWithModifiers(x, y, modifiers int) error {
         return nil
     }
 
-    if m.popupWindow() != 0 {
-        return m.DismissPopup()
-    }
+    target, point, hit, err := m.framePointer(x, y)
 
-    if hit, err := m.clickControl(x, y); hit {
+    if err != nil {
         return err
     }
 
-    flags := (modifiers & keyModifiers) << wordBits
-    _, body := m.browserWindows()
-    origin, size := m.origins[body], m.sizes[body]
-    left := m.origins[m.clientHWND][0]
-
-    if x >= 0 && x < left {
-        _, _, tree := m.treeWindows()
-        row := m.sizes[m.clientHWND][1] - 1 - y
-
-        if tree != 0 && row >= 0 && row < m.sizes[tree][1] {
-            m.post(event{tree, wmButton1Click, x | row << wordBits, flags})
-            m.post(event{tree, paint})
-
-            return m.Run()
-        }
-
-        return nil
-    }
-
-    if x >= left && x < left + origin[0] && y >= 0 && y < m.sizes[m.clientHWND][1] {
-        h, pt := m.browserPoint(x, y)
-
-        if h == m.clientHWND {
-            m.post(event{h, wmButton1Click, pt, flags})
-
-            return m.Run()
-        }
-
-        return nil
-    }
-
-    screenX, screenY := x, y
-    x -= origin[0] + left
-    y = m.sizes[m.clientHWND][1] - 1 - y - origin[1]
-
-    if x < 0 || x >= size[0] || y < 0 || y >= size[1] {
-        return nil
-    }
-
-    // Prevent known oversized raw previews before dispatch. The guest's
-    // fallback hex viewer expands the full binary into per-byte objects.
-    view := m.Browser()
-
-    if !m.allowFilePress(view, body, screenX, screenY, modifiers) {
-        return nil
-    }
-
-    pt := x | y << wordBits
-    current := m.Presentation
-    serial := m.paintSerial
-
-    m.post(event{body, wmButton1Down, pt, flags})
-    m.post(event{body, wmButton1Up, pt, flags})
-
-    if err := m.Run(); err != nil {
-        return err
-    }
-
-    if current != m.Presentation || m.stopped || serial == m.paintSerial ||
-        !m.InBrowser() || m.Browser().Address != view.Address || view.Split == 0 {
-        return nil
-    }
-
-    //selection redraws the information pane, the directory and the status bar
-    m.repaintClient()
-    m.post(event{body, paint})
-
-    return m.Run()
+    return m.clickWindow(target, point, hit, modifiers)
 }
 
-// allowFilePress checks the same preview limits for clicks and drags
-// before either gesture reaches the guest's directory procedure.
-func (m *Machine) allowFilePress(view *BrowserView, body, x, y, modifiers int) bool {
-    dir := m.Drive.resolve(view.Address)
-
-    if modifiers & kcShift != 0 || !m.Drive.dirs[dir] {
-        return true
-    }
-
-    for _, r := range view.Runs {
-        if r.Window == body &&
-            r.X - 25 <= x && x < r.X + r.Width() &&
-            y >= r.Y - 2 && y < r.Y + 19 &&
-            !m.canPreview(strings.TrimSuffix(dir, "\\") + "\\" + r.Text) {
-            return false
-        }
-    }
-
-    return true
-}
-
-// EnterAddress sets the virtual entry field and delivers WM_CHAR/VK_ENTER.
-// Only virtual OS/2 paths and guest-defined about: pages can be entered by the host.
+// EnterAddress commits the compound toolbar entry through its PM owner,
+// then delivers Enter if the field is still active. The guest interprets
+// the text. File access always goes through the virtual drive.
 func (m *Machine) EnterAddress(text string) error {
-    if !m.InBrowser() {
-        return fmt.Errorf("no address field")
+    _, _, entry := m.navigation()
+    c := m.controls[entry]
+
+    if c == nil || !m.visibleField(c) || m.windowDisabled(entry) || c.readOnly() {
+        return fmt.Errorf("no editable toolbar entry")
     }
 
-    text = strings.TrimSpace(text)
+    m.clearPress()
 
-    if !strings.HasPrefix(strings.ToLower(text), "about:") {
-        text = m.Drive.resolve(text)
+    if err := m.SetField(entry, text, litNone); err != nil {
+        return err
     }
 
-    encoded, err := charmap.CodePage850.NewEncoder().Bytes([]byte(text))
-
-    if err != nil ||
-        len(encoded) > 230 ||
-        text == "" ||
-        strings.ContainsAny(text, "\x00\r\n") {
-        return fmt.Errorf("use a path on a mounted virtual drive")
-    }
-
-    if !m.canPreview(text) {
+    if _, _, current := m.navigation(); current != entry || m.controls[entry] != c ||
+        m.Stopped() || !m.visibleField(c) || m.windowDisabled(entry) {
         return nil
     }
 
-    m.queueAddress(text)
-
-    return m.Run()
-}
-
-// queueAddress submits a validated virtual path through the existing PM
-// address field. Guest APIs can post it without re-entering the CPU loop.
-func (m *Machine) queueAddress(text string) {
-    entry, _ := m.browserWindows()
-    m.titles[entry] = text
+    m.pointerShape = nullHandle
 
     m.post(event{entry, wmChar, kcVirtualKey, vkEnter << wordBits})
+
+    return m.Run()
 }
 
 // clearText drops a window's old drawing when it repaints or is destroyed.
 // Other windows keep their drawing while the guest updates a single pane.
 func (p *Presentation) clearText(handle int) {
     p.paintSerial++
+
+    p.inversions.replace(handle, nil)
+
+    if p.fixedEdit != nil && p.fixedEdit.original.Window == handle {
+        p.fixedEdit = nil
+    }
 
     p.markCount -= len(p.marks[handle])
 
@@ -643,41 +404,52 @@ func (p *Presentation) clearText(handle int) {
     p.icons = icons
 }
 
-// canPreview prevents opening a second process or exhausting the guest CPU
-// limit converting a large binary to hex. Nothing is removed from the drive.
-func (m *Machine) canPreview(name string) bool {
-    path := m.Drive.resolve(name)
-    data := m.Drive.files[path]
-    reason := ""
-
-    switch {
-        case strings.HasSuffix(path, ".EXE"):
-            reason = "Starting another program from the virtual drive is unavailable. Open an OS/2 EXE in a separate PM Anywhere session."
-
-        case len(data) > 64 << 10 && bytes.IndexByte(data[:4096], 0) >= 0:
-            reason = "Large binary previews are unavailable. For BMP files, use Bitmap Viewer."
-    }
-
-    if reason == "" {
-        return true
-    }
-
-    if len(m.dialogs) < 8 {
-        m.dialogs = append(m.dialogs, Dialog{"PM Anywhere", path + "\n\n" + reason})
-    }
-
-    return false
-}
-
 // Scroll asks the active client or dialog to move by a line or a page.
-// In column mode File Browser may provide a horizontal scrollbar instead.
+// A column view can expose just a horizontal scrollbar.
 func (m *Machine) Scroll(down, page bool) error {
     return m.ScrollAxis(down, page, false)
 }
 
+// frameWheelBar finds a usable scrollbar belonging to the displayed frame
+// client. A nested dialog can share its owner's frame table. In that case
+// only controls in the active dialog may receive the wheel request.
+func (p *Presentation) frameWheelBar(horizontal bool) scrollTarget {
+    if !p.attachedFrameClient() || p.hiddenWindow(p.clientHWND) || p.windowDisabled(p.clientHWND) {
+        return scrollTarget{}
+    }
+
+    //a single active axis accepts either a wheel or a trackpad gesture
+    for _, across := range []bool{horizontal, !horizontal} {
+        h, id, message := p.verticalControl(), fidVertScroll, wmVScroll
+
+        if across {
+            h, id, message = p.horizontalControl(), fidHorzScroll, wmHScroll
+        }
+
+        if h == nullHandle || p.parents[h] != p.frameHWND || p.systemClasses[h] != wcScrollbar ||
+            !p.windowShown(h) {
+            continue
+        }
+
+        bar := p.childBar(p.frameHWND, id, message, 0, 0)
+
+        if bar.bar.length == 0 {
+            continue
+        }
+
+        return bar
+    }
+
+    return scrollTarget{}
+}
+
 // ScrollAxis delivers a wheel or trackpad step to the matching frame axis.
-// File Browser and one-axis dialogs keep their original control routing.
+// Nested controls receive their own ID and owner, including single-axis views.
 func (m *Machine) ScrollAxis(down, page, horizontal bool) error {
+    if m.windows.inputDisabled {
+        return nil
+    }
+
     code := scrollLineUp
 
     switch {
@@ -691,74 +463,30 @@ func (m *Machine) ScrollAxis(down, page, horizontal bool) error {
             code = scrollLineDown
     }
 
-    if m.InBrowser() {
-        bar := m.fileBar()
-
-        if bar.handle != nullHandle {
-            m.post(event{bar.owner, bar.message, bar.id, code << wordBits})
-
-            return m.Run()
-        }
-
-        return nil
-    }
-
-    bottom := m.horizontalBar()
-
-    if bottom.handle != nullHandle && (horizontal || m.verticalControl() == nullHandle) {
-        m.post(event{bottom.owner, wmHScroll, bottom.id, code << wordBits})
-
-        return m.Run()
-    }
-
-    if m.ScrollableDialog() || m.children[pair{m.frameHWND, fidVertScroll}] != nullHandle {
+    if m.ScrollableDialog() {
         m.post(event{m.clientHWND, wmVScroll, fidVertScroll, code << wordBits})
 
         return m.Run()
     }
 
-    for _, item := range m.dialogItems {
-        if bar := m.dialogBar(item); bar.handle != nullHandle && !m.Disabled[bar.handle] {
-            m.post(event{bar.owner, bar.message, bar.id, code << wordBits})
+    bar := m.frameWheelBar(horizontal)
 
-            return m.Run()
-        }
+    if bar.handle == nullHandle {
+        bar = m.wheelBar(horizontal)
     }
 
-    return nil
-}
-
-// Mount installs a read-only snapshot into a running session. File Browser
-// enumerates drives only when it constructs the tree. If the tree is already
-// open, use its own View command to recreate it at the next idle boundary.
-// No synthetic nodes are added. A hidden tree stays hidden.
-func (m *Machine) Mount(letter string, entries map[string][]byte) error {
-    if err := m.Drive.Mount(letter, entries); err != nil {
-        return err
-    }
-
-    if m.InBrowser() {
-        // The directory viewer owns the tree toggle. Leave text or XML
-        // preview through the normal address control before sending it.
-        if !m.Drive.dirs[m.Drive.resolve(m.Browser().Address)] {
-            if err := m.EnterAddress("C:\\"); err != nil {
-                return err
-            }
+    if bar.handle != nullHandle {
+        if m.systemClasses[bar.handle] == wcListBox {
+            return m.scrollList(bar, code, unusedScrollPosition)
         }
 
-        if _, _, tree := m.treeWindows(); tree != 0 {
-            const showTree = 189 // cm_ViewShowTree in FBWindowDef.PAS
-
-            _, body := m.browserWindows()
-
-            for range 2 {
-                m.post(event{body, command, showTree, cmdSrcMenu})
-
-                if err := m.Run(); err != nil {
-                    return err
-                }
-            }
+        if m.systemClasses[bar.handle] == wcMLE {
+            return m.scrollMultiline(bar, code, unusedScrollPosition)
         }
+
+        m.postControl(event{bar.owner, bar.message, bar.id, code << wordBits})
+
+        return m.Run()
     }
 
     return nil

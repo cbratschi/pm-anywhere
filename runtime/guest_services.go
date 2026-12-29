@@ -10,13 +10,17 @@ import (
 // independent of the active presentation, host and other guest machines.
 // Help instances outlive any temporary presentation that displays a topic.
 type guestServices struct {
+    configFiles  map[int]configHandle // Process-local character devices used by DosDevIOCtl.
+    adapterScan  adapterScan          // Bounded processing time for a returned adapter image.
     systemValues map[int]int
     switches     map[int][]byte // Packed SWCNTRL entries in guest handle order.
     help         map[int]*helpInstance
     rexx         map[string]rexxEntry
     metafiles    map[int][]byte
     fileIcons    map[int]*image.RGBA
-    volume       int // Master volume plus one. Zero selects the initial 100 percent.
+    bitmapCopies map[int]int // Live WinGetSysBitmap copies indexed by HBITMAP.
+    bitmapSlot   int         // Rotating slot in the bounded system bitmap range.
+    volume       int         // Master volume plus one. Zero selects the initial 100 percent.
     savedVolume  int
 }
 

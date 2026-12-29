@@ -109,7 +109,7 @@ func readGuestRegister(handle uint32, id int32) uint32
 //go:wasmimport pmcpu writeRegister
 func writeGuestRegister(handle uint32, id int32, value uint32) int32
 
-// runGuest executes up to count translated x86 blocks. The video flag
+// runGuest accepts count units of up to 16 x86 instructions. The video flag
 // permits the fast path for a polling display client. Keep addresses and
 // the timeout as i64 values across the Wasm boundary.
 //
@@ -187,9 +187,10 @@ func hostProcessors() int {
     return SingleProcessor
 }
 
-// cpuSlice charges the maximum 16 instructions for each translated block.
-// The pinned packweb engine counts blocks. A zero count would disable the
-// limit, so reject requests smaller than a single block.
+// cpuSlice rounds down to whole units of 16 instructions. The browser
+// charges each decoded block before running it. Video turns and older CPU
+// modules charge a full unit for every block. Reject a zero unit count
+// because it would disable the engine limit.
 func cpuSlice(instructions uintptr, _ bool) (uint64, uintptr) {
     const blockSize = 16
 
@@ -201,7 +202,7 @@ func cpuSlice(instructions uintptr, _ bool) (uint64, uintptr) {
 // emulate selects the bounded integer path for the main DIVE loop only.
 // Leave speculative turns and nested callbacks on the original engine.
 func (m *Machine) emulate(start, timeout uint64, count uintptr) int32 {
-    video := m.atMainRoot() && len(m.display.images) != 0
+    video := m.atMainRoot() && m.renderingVideo()
 
     return runGuest(uint32(m.handle), start, untilTrap, timeout, uint32(count), video)
 }

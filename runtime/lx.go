@@ -104,6 +104,7 @@ type resourceID struct{ kind, id int }
 type Image struct {
     entries            []entryPoint
     names              map[string]int
+    residentName       string // Original code-page bytes from the ordinal-zero LX module name.
     objects            []object
     resources          map[resourceID][]byte
     resourceAddr       map[resourceID]int // Mapped pointer returned by DosGetResource.
@@ -260,6 +261,10 @@ func (l *linker) decode(data []byte, dll bool) *Image {
 
     for range u(lxImportCount) {
         im.Modules = append(im.Modules, strings.ToUpper(string(mods.take(mods.u8()))))
+    }
+
+    if table := u(lxResidentNames); table != 0 {
+        im.residentName = lxModuleName(reader{hdr, table})
     }
 
     if dll {

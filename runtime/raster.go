@@ -178,11 +178,7 @@ func (m *Machine) rasterCopy(p params) bool {
         return false
     }
 
-    var src image.Image = m.surface.image
-
-    if p[1] != m.clientHWND {
-        src = m.bitmaps[m.values[pair{p[1], psBitmap}]]
-    }
+    src := m.transferPS(h, p[1])
 
     if src == nil {
         return false
@@ -199,9 +195,16 @@ func (m *Machine) rasterCopy(p params) bool {
     return true
 }
 
-// rasterBox fills a worker rectangle with a solid or device-aligned halftone brush.
+// rasterBox fills a worker rectangle with a solid or device-aligned halftone
+// brush. Stripes use paintArea to share the phase with retained output.
 func (m *Machine) rasterBox(p params) bool {
     h := p[0]
+    pattern := m.values[pair{h, psPattern}]
+
+    if pattern == patSymVert || pattern == patSymHoriz {
+        return false
+    }
+
     dst := m.rasterTarget(h)
 
     if dst == nil {
@@ -228,8 +231,6 @@ func (m *Machine) rasterBox(p params) bool {
         max(a[0], b.X) + 1,
         height - min(a[1], b.Y),
     ).Intersect(dst.Rect)
-
-    pattern := m.values[pair{h, psPattern}]
 
     if pattern == patSymHalftone || (pattern > 0 && pattern < solidPattern) {
         origin := image.Pt(m.values[pair{h, psPatternX}], m.values[pair{h, psPatternY}])

@@ -3,15 +3,17 @@ package pm
 // dialogStops walks the visible dialog in PM creation order. A program can
 // nest an entire button row under a tab-stop static or a notebook page.
 // Only the active page participates, and static frames never receive a caret.
-func (p *Presentation) dialogStops() []dialogItem {
+func (p *Presentation) dialogStops(items []dialogItem) []dialogItem {
     var stops []dialogItem
 
-    for _, item := range p.dialogItems {
+    radios := make(map[int]int)
+
+    for _, item := range items {
         if !p.dialogEnabled(item) {
             continue
         }
 
-        if item.tabStop() {
+        if p.tabStop(item, radios) {
             stops = append(stops, item)
         }
 
@@ -19,7 +21,7 @@ func (p *Presentation) dialogStops() []dialogItem {
             _, page := p.bookLayout(item, book)
 
             for _, control := range page {
-                if control.tabStop() && p.dialogEnabled(control) {
+                if p.tabStop(control, radios) && p.dialogEnabled(control) {
                     stops = append(stops, control)
                 }
             }
@@ -31,11 +33,14 @@ func (p *Presentation) dialogStops() []dialogItem {
 
 // tabStop recognizes keyboard controls. A separately grouped push button
 // can be the sole control of a nested group without repeating WS_TABSTOP.
-func (item dialogItem) tabStop() bool {
+func (p *Presentation) tabStop(item dialogItem, radios map[int]int) bool {
     switch item.Class {
         case wcButton:
-            return item.Style & wsTabStop != 0 ||
-                item.Style & (wsGroup | buttonKindMask) == wsGroup | bsPushButton
+            if item.radioButton() {
+                return p.radioTabStop(item.Handle, p.focus, radios) == item.Handle
+            }
+
+            return item.Style & wsTabStop != 0 || item.Style & wsGroup != 0 && item.pushButton()
 
         case wcComboBox, wcEntryField, wcListBox, wcMLE, wcSpinButton,
             wcSlider, wcContainer, wcValueSet, wcNotebook, wcScrollbar:
@@ -56,7 +61,7 @@ func (p *Presentation) dialogEnabled(item dialogItem) bool {
 
     for range maxWindowDepth {
         if h == nullHandle || h == p.clientHWND {
-            return true
+            return !p.windowDisabled(h)
         }
 
         if p.Disabled[h] || p.destroying[h] {
@@ -78,12 +83,14 @@ func (p *Presentation) dialogEnabled(item dialogItem) bool {
 // handle continues from the PM focus. Ignore events from a suspended owner.
 // A help viewer keeps Tab and Enter together on the document's link chain.
 func (m *Machine) TabDialog(from int, reverse bool) error {
-    if m.windows.inputDisabled || !m.FixedDialog() {
+    if m.windows.inputDisabled {
         return nil
     }
 
     if from != nullHandle && !m.isDescendant(from, m.clientHWND) {
-        return nil
+        if _, strip := m.toolbarPosition(from); strip == nullHandle {
+            return nil
+        }
     }
 
     if m.viewer != nil || m.modal != nil && m.modal.handlesTab {
@@ -100,14 +107,15 @@ func (m *Machine) TabDialog(from int, reverse bool) error {
         return m.Run()
     }
 
-    stops := m.dialogStops()
+    if from == nullHandle {
+        from = m.focus
+    }
+
+    from = m.controlTarget(from)
+    stops := m.dialogStops(m.focusItems(from))
 
     if len(stops) == 0 {
         return nil
-    }
-
-    if from == nullHandle {
-        from = m.controlTarget(m.focus)
     }
 
     next := 0
@@ -134,14 +142,10 @@ func (m *Machine) TabDialog(from int, reverse bool) error {
         return nil
     }
 
-    if m.spins[m.focus] != nil {
-        m.notifySpin(m.focus, spbnKillFocus)
-    }
+    m.inputFocus = target
 
-    m.focus = target
-
-    if m.spins[target] != nil {
-        m.notifySpin(target, spbnSetFocus)
+    if stops[next].radioButton() {
+        m.radioFocus(stops[next], false)
     }
 
     return m.Run()
@@ -154,18 +158,26 @@ func (m *Machine) focusedButton(vk int) (bool, error) {
         return false, nil
     }
 
-    for _, item := range m.dialogStops() {
-        if item.Handle == m.focus && item.Class == wcButton &&
-            (vk == vkSpace || item.Style & buttonKindMask == bsPushButton) {
-            return true, m.clickClient(item.X + item.W / 2, m.sizes[m.clientHWND][1] - item.Y - item.H / 2)
-        }
+    item, ok := m.activeDialogItem(m.focus)
+
+    if !ok || item.Class != wcButton || !m.dialogEnabled(item) {
+        return false, nil
     }
 
-    return false, nil
+    if item.pushButton() {
+        m.postControl(m.pushNotification(item, false))
+    } else if vk == vkSpace {
+        m.postControl(m.choiceNotification(item))
+    } else {
+        return false, nil
+    }
+
+    return true, m.Run()
 }
 
 // focusRect draws a one-pel dotted outline inside the focused control.
-// A push button keeps the outside BS_DEFAULT outline and raised edge intact.
+// A push button keeps the BS_DEFAULT border. Checkboxes and radio buttons
+// wrap just the painted text as in the Warp 4 System Confirmations notebook.
 func (v *ClientView) focusRect(item dialogItem) {
     const (
         buttonInset = 4 // Outer stroke, both bevels and a clear pel.
@@ -182,17 +194,51 @@ func (v *ClientView) focusRect(item dialogItem) {
     x, y := item.X + pad, v.Height - item.Y - item.H + pad
     w, h := item.W - 2 * pad, item.H - 2 * pad
 
+    ink := pmColor(clrBlack)
+
+    if item.Class == wcButton && !item.pushButton() {
+        const choiceFocus = 0xa0a0a0 // Dotted gray Warp 4 label cursor, distinct from the mnemonic.
+
+        for _, run := range v.Runs {
+            if run.Window != item.Handle || run.Text == "" {
+                continue
+            }
+
+            x = run.Left() - line
+            y = run.Y - line
+            w = min(run.Width() + 2 * line, item.X + item.W - x)
+            h = min(run.Font.Metrics().Height() + 2 * line, item.H)
+            ink = choiceFocus
+
+            break
+        }
+    }
+
+    v.dottedRect(x, y, w, h, ink)
+}
+
+// dottedRect traces a PM cursor within a logical top-left rectangle.
+// Buttons and list rows share the same pen width and corner phase.
+func (v *ClientView) dottedRect(x, y, w, h, ink int) {
+    const line = 1 // Logical PM pen width.
+
     if w <= line || h <= line {
         return
     }
 
-    ink := pmColor(clrBlack)
+    //the four sides share a checkerboard phase, including the corners
+    const period = 2 * line // One painted pel and one clear pel.
+
+    right, bottom := x + w - line, y + h - line
+    topGap := (x + y) & (period - 1)
+    bottomGap := (x + bottom) & (period - 1)
+    rightGap := (right + y) & (period - 1)
 
     v.Marks = append(
         v.Marks,
-        Mark{X: x, Y: y, W: w, H: line, RGB: ink, Dotted: true},
-        Mark{X: x, Y: y + h - line, W: w, H: line, RGB: ink, Dotted: true},
-        Mark{X: x, Y: y, W: line, H: h, RGB: ink, Dotted: true},
-        Mark{X: x + w - line, Y: y, W: line, H: h, RGB: ink, Dotted: true},
+        Mark{X: x + topGap, Y: y, W: w - topGap, H: line, RGB: ink, Dotted: true},
+        Mark{X: x + bottomGap, Y: bottom, W: w - bottomGap, H: line, RGB: ink, Dotted: true},
+        Mark{X: x, Y: y + topGap, W: line, H: h - topGap, RGB: ink, Dotted: true},
+        Mark{X: right, Y: y + rightGap, W: line, H: h - rightGap, RGB: ink, Dotted: true},
     )
 }

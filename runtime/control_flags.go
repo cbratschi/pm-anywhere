@@ -9,12 +9,25 @@ const (
 // bsPushButton and its siblings select how a button draws and reacts to a click.
 // bsHelp sends WM_HELP when the button is activated.
 const (
-    bsPushButton      = 0     // BS_PUSHBUTTON
-    bsAutoCheckbox    = 2     // BS_AUTOCHECKBOX
-    bsRadioButton     = 3     // BS_RADIOBUTTON
-    bsAutoRadioButton = 4     // BS_AUTORADIOBUTTON
-    bsAuto3State      = 6     // BS_AUTO3STATE
-    bsHelp            = 0x100 // BS_HELP
+    bsPushButton      = 0      // BS_PUSHBUTTON
+    bsCheckbox        = 1      // BS_CHECKBOX
+    bsAutoCheckbox    = 2      // BS_AUTOCHECKBOX
+    bsRadioButton     = 3      // BS_RADIOBUTTON
+    bsAutoRadioButton = 4      // BS_AUTORADIOBUTTON
+    bs3State          = 5      // BS_3STATE
+    bsAuto3State      = 6      // BS_AUTO3STATE
+    bsText            = 0x10   // BS_TEXT adds a label to an image button.
+    bsBitmap          = 0x40   // BS_BITMAP uses the caption to specify RT_BITMAP.
+    bsHelp            = 0x100  // BS_HELP
+    bsSysCommand      = 0x200  // BS_SYSCOMMAND posts WM_SYSCOMMAND to the owner.
+    bsNoCursorSelect  = 0x2000 // BS_NOCURSORSELECT keeps selection on keyboard focus changes.
+)
+
+// BM_QUERYCHECK returns these states in automatic three-state cycle order.
+const (
+    unchecked = 0
+    checked   = 1
+    mixed     = 2
 )
 
 // buttonKindMask excludes the notebook button bit when comparing button types.
@@ -32,9 +45,12 @@ const (
 // litNone is LIT_NONE before a row has been selected in a list or combo.
 const litNone = -1
 
-// lnSelect reports a list box selection change to its owner.
+// lnSelect reports a changed selection. lnEnter reports a separate
+// activation by Return, keypad Enter or a double-click on a list item.
 const (
     lnSelect = 1 // LN_SELECT
+    lnScroll = 4 // LN_SCROLL reports only horizontal motion.
+    lnEnter  = 5 // LN_ENTER
 )
 
 // ssText and related styles select the content or frame of a static control.
@@ -67,10 +83,15 @@ const (
     cbsCompatible   = 8 // CBS_COMPATIBLE
 )
 
-// mlsWordWrap fits an MLE to its visible text width.
+// mlsWordWrap and related MLS_* flags select the layout and editing
+// behavior of a standard WC_MLE.
 const (
-    mlsWordWrap = 1    // MLS_WORDWRAP
-    mlsReadOnly = 0x10 // MLS_READONLY
+    mlsWordWrap    = 1    // MLS_WORDWRAP
+    mlsVScroll     = 0x04 // MLS_VSCROLL
+    mlsHScroll     = 0x08 // MLS_HSCROLL
+    mlsReadOnly    = 0x10 // MLS_READONLY
+    mlsDisableUndo = 0x40 // MLS_DISABLEUNDO
+    mlsScrollbars  = mlsVScroll | mlsHScroll
 )
 
 // slsVertical and related flags describe the slider axis, scale and interaction.
@@ -109,15 +130,18 @@ const (
 // bkaMajorTab and bkaMinorTab select which tab dimensions to set.
 // bkaMajor marks a page that starts a new group.
 const (
-    bkaMajorTab = 1    // BKA_MAJORTAB
-    bkaMinorTab = 2    // BKA_MINORTAB
-    bkaMajor    = 0x40 // BKA_MAJOR
+    bkaMajorTab     = 1      // BKA_MAJORTAB
+    bkaMinorTab     = 2      // BKA_MINORTAB
+    bkaMajor        = 0x40   // BKA_MAJOR
+    bkaAutoPageSize = 0x0100 // BKA_AUTOPAGESIZE positions and sizes the associated window.
 )
 
 // bknPageSelectedPending lets the owner veto a page change before bknPageSelected.
+// bknNewPageSize reports changes to the available application page area.
 const (
     bknPageSelectedPending = 134 // BKN_PAGESELECTEDPENDING
     bknPageSelected        = 130 // BKN_PAGESELECTED
+    bknNewPageSize         = 131 // BKN_NEWPAGESIZE carries the notebook HWND.
 )
 
 // dtQueryExtent and related WinDrawText flags also apply to static labels.
@@ -199,14 +223,17 @@ const (
     bsNoPointerFocus = 0x0800 // BS_NOPOINTERFOCUS preserves keyboard focus on click.
 )
 
-// enChange identifies an updated entry field in WM_CONTROL.
+// enChange, enScroll and enOverflow report distinct WC_ENTRYFIELD events.
 const (
-    enChange = 4 // EN_CHANGE
+    enChange   = 4      // EN_CHANGE
+    enScroll   = 8      // EN_SCROLL
+    enOverflow = 0x0020 // EN_OVERFLOW requests an immediate owner decision.
 )
 
 // cbnEFChange and related notifications distinguish typing from a list selection.
 const (
     cbnEFChange = 1 // CBN_EFCHANGE
+    cbnEFScroll = 2 // CBN_EFSCROLL
     cbnLBSelect = 4 // CBN_LBSELECT
     cbnEnter    = 7 // CBN_ENTER
 )

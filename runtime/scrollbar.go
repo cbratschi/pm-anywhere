@@ -47,25 +47,12 @@ type scrollbar struct {
 func (m *Machine) scrollMessage(hwnd, msg, a, b int, bar scrollbar) int {
     switch msg {
         case sbmSetScrollbar: // SBM_SETSCROLLBAR
+            const minimum = 0 // SBM_SETSCROLLBAR clamps both signed SHORT bounds.
+
             bar.configured = true
-            bar.first, bar.last = int(int16(b)), int(int16(b >> wordBits))
-            requested := int(int16(a))
-            bar.position = max(bar.first, min(bar.last, requested))
-
-            //only notify once if a guest keeps requesting an invalid position
-            key := pair{hwnd, scrollCorrection}
-
-            if bar.position != requested && hwnd == m.children[pair{m.frameHWND, fidVertScroll}] {
-                if m.values[key] == 0 {
-                    correction := scrollPosition << wordBits | bar.position & wordMask
-
-                    m.post(event{m.clientHWND, wmVScroll, fidVertScroll, correction})
-
-                    m.values[key] = 1
-                }
-            } else {
-                delete(m.values, key)
-            }
+            bar.first = max(minimum, int(int16(b)))
+            bar.last = max(bar.first, int(int16(b >> wordBits)))
+            bar.position = max(bar.first, min(bar.last, int(int16(a))))
 
         case sbmSetPos: // SBM_SETPOS
             bar.position = int(int16(a))
@@ -103,6 +90,7 @@ type verticalBar struct {
 
     left, width, height int
     arrow, track        int
+    horizontal          bool // The device swaps axes after painting this strip.
     top, length         int // Zero length indicates an inactive scrollbar.
     pressed             int // Scroll command to draw recessed, or zero.
     delay               int // Milliseconds to the next repeat, or zero.
@@ -112,6 +100,7 @@ type verticalBar struct {
 // point until button release. A held arrow or shaft uses two repeat rates.
 type scrollDrag struct {
     handle   int // A replacement child must not inherit a previous press.
+    message  int // Distinguishes horizontal and vertical strips on the same editor.
     code     int
     x, y     int
     offset   int  // Vertical distance from the thumb's leading edge.
@@ -121,7 +110,8 @@ type scrollDrag struct {
 // frameScrollControl finds an automatically positioned frame scrollbar.
 // Custom frames and dialogs keep their own controls and message routing.
 func (p *Presentation) frameScrollControl(flag, id int) int {
-    if p.frameFlags & flag == 0 || p.manualFrame || p.FixedDialog() {
+    if p.frameFlags & flag == 0 || p.manualFrame || p.FixedDialog() ||
+        p.modal != nil && !p.attachedFrameClient() {
         return nullHandle
     }
 
@@ -144,24 +134,20 @@ func (p *Presentation) horizontalControl() int {
     return p.frameScrollControl(fcfHorzScroll, fidHorzScroll)
 }
 
-// horizontalBar locates the frame's lower strip but sends WM_HSCROLL to
-// the client, as the standard frame procedure does for both axes.
+// horizontalBar locates the lower strip and its current WM_HSCROLL owner.
 func (p *Presentation) horizontalBar() scrollTarget {
-    if p.horizontalControl() == nullHandle {
+    if h := p.horizontalControl(); h == nullHandle || p.hiddenWindow(h) {
         return scrollTarget{}
     }
 
-    target := p.childBar(p.frameHWND, fidHorzScroll, wmHScroll, 0, 0)
-    target.owner = p.clientHWND
-
-    return target
+    return p.childBar(p.frameHWND, fidHorzScroll, wmHScroll, 0, 0)
 }
 
 // frameBar calculates the same slider geometry for drawing and hit testing.
 func (p *Presentation) frameBar() verticalBar {
     h := p.verticalControl()
 
-    if h == 0 {
+    if _, ok := p.scrollbars[h]; !ok || p.hiddenWindow(h) {
         return verticalBar{}
     }
 
@@ -173,10 +159,12 @@ func (p *Presentation) frameBar() verticalBar {
 // layoutBar lays out a scrollbar along its local vertical axis. A horizontal
 // child exchanges its axes at the input and output boundaries.
 func (p *Presentation) layoutBar(h, left, width, height, arrowMetric int) verticalBar {
-    bar := p.scrollbars[h].layout(left, width, height, arrowMetric, p.Disabled[h])
+    bar := p.scrollbars[h].layout(left, width, height, arrowMetric, p.windowDisabled(h))
 
     if bar.length > 0 && p.thumbDrag != nil && p.thumbDrag.handle == h {
         bar.trackPress(p.thumbDrag)
+    } else if bar.length > 0 && p.pressed == h {
+        bar.pressed = p.pressPart
     }
 
     return bar
@@ -192,6 +180,7 @@ func (s scrollbar) layout(left, width, height, arrowMetric int, disabled bool) v
 
     bar := verticalBar{
         scrollbar: s,
+        horizontal: arrowMetric == svCxHScrollArrow,
         left:      left,
         width:     width,
         height:    height,
@@ -242,10 +231,64 @@ func (target scrollTarget) local(x, y int) (int, int) {
     return x, y
 }
 
-// childBar resolves the live position of a WC_SCROLLBAR inside an owner.
-// It draws into its existing rectangle without changing the frame size.
-func (p *Presentation) childBar(owner, id, message, left, top int) scrollTarget {
-    h := p.children[pair{owner, id}]
+// controlBar reuses the standard shaft, arrow, pressed and repeat geometry
+// instead of allocating a second widget with a platform-dependent theme.
+func (p *Presentation) controlBar(h, message int, box ControlBox, state scrollbar) scrollTarget {
+    const localOrigin = 0 // Coordinates are relative to the child strip.
+
+    width, height, arrow, id := box.W, box.H, svCyVScrollArrow, fidVertScroll
+
+    if message == wmHScroll {
+        width, height, arrow, id = box.H, box.W, svCxHScrollArrow, fidHorzScroll
+    }
+
+    bar := state.layout(localOrigin, width, height, arrow, p.windowDisabled(h))
+
+    if drag := p.thumbDrag; bar.length > 0 && drag != nil && drag.handle == h && drag.message == message {
+        bar.trackPress(drag)
+    }
+
+    return scrollTarget{
+        bar:     bar,
+        handle:  h,
+        owner:   h,
+        message: message,
+        id:      id,
+        bounds:  box,
+    }
+}
+
+// destination resolves standard line, page and thumb commands. The step
+// is in the control's own units, usually rows or logical pels. Commands
+// without motion return the current position.
+func (bar verticalBar) destination(code, position, step int) int {
+    switch code {
+        case scrollLineUp:
+            position = bar.position - step
+
+        case scrollLineDown:
+            position = bar.position + step
+
+        case scrollPageUp:
+            position = bar.position - bar.visible
+
+        case scrollPageDown:
+            position = bar.position + bar.visible
+
+        case scrollTrack, scrollPosition:
+            //the captured thumb already supplied an absolute position
+
+        default:
+            return bar.position
+    }
+
+    return max(bar.first, min(bar.last, position))
+}
+
+// childBar locates a WC_SCROLLBAR relative to its parent. Its notification
+// owner can be an unrelated window or NULLHANDLE after WinSetOwner.
+func (p *Presentation) childBar(parent, id, message, left, top int) scrollTarget {
+    h := p.children[pair{parent, id}]
     size, pos := p.sizes[h], p.origins[h]
 
     if _, ok := p.scrollbars[h]; !ok || p.destroying[h] ||
@@ -255,7 +298,7 @@ func (p *Presentation) childBar(owner, id, message, left, top int) scrollTarget 
 
     bounds := ControlBox{
         X: left + pos[0],
-        Y: top + p.sizes[owner][1] - pos[1] - size[1],
+        Y: top + p.sizes[parent][1] - pos[1] - size[1],
         W: size[0],
         H: size[1],
     }
@@ -270,57 +313,23 @@ func (p *Presentation) childBar(owner, id, message, left, top int) scrollTarget 
     return scrollTarget{
         bar:     p.layoutBar(h, localOrigin, width, height, metric),
         handle:  h,
-        owner:   owner,
+        owner:   p.controlOwner(h),
         id:      id,
         message: message,
         bounds:  bounds,
     }
 }
 
-// childMarks reuses the standard PM scrollbar painter. Map its local
-// rectangles and arrow directions to the owner before device scaling.
-func (target scrollTarget) childMarks(face int) []Mark {
-    if target.handle == nullHandle {
-        return nil
-    }
-
-    view := ClientView{Width: target.bar.width, Height: target.bar.height}
-
-    view.drawFrameBar(target.bar, face)
-
-    marks := append(view.ControlMarks(), view.scrollGrip(logicalDPI)...)
-
-    for i := range marks {
-        mark := &marks[i]
-
-        if target.message == wmHScroll {
-            mark.X, mark.Y = mark.Y, mark.X
-            mark.W, mark.H = mark.H, mark.W
-
-            switch mark.arrow {
-                case arrowUp:
-                    mark.arrow = arrowLeft
-
-                case arrowDown:
-                    mark.arrow = arrowRight
-            }
-        }
-
-        mark.X += target.bounds.X
-        mark.Y += target.bounds.Y
-    }
-
-    return marks
+// dialogBar locates a WC_SCROLLBAR at any depth in the active client.
+// A subclass with its own drawing and range keeps its guest procedure.
+func (p *Presentation) dialogBar(item dialogItem) scrollTarget {
+    return p.controlScroll(item, p.sizes[p.clientHWND][1])
 }
 
-// dialogBar resolves a standard child scrollbar, including subclasses that
-// use the system range and painting. A custom-painted control keeps its
-// own marks and handles its input through the guest procedure.
-func (p *Presentation) dialogBar(item dialogItem) scrollTarget {
-    const clientOrigin = 0 // The PM dialog already uses client-relative coordinates.
-
-    if item.Class != wcScrollbar || item.Style & wsVisible == 0 ||
-        p.parents[item.Handle] != p.clientHWND {
+// controlScroll resolves the scrollbar owner and rectangle in a form or
+// tool. Each surface has its own top-left origin for drawing and input.
+func (p *Presentation) controlScroll(item dialogItem, height int) scrollTarget {
+    if item.Class != wcScrollbar || item.Style & wsVisible == 0 {
         return scrollTarget{}
     }
 
@@ -335,31 +344,126 @@ func (p *Presentation) dialogBar(item dialogItem) scrollTarget {
         message = wmVScroll
     }
 
-    return p.childBar(p.clientHWND, item.ID, message, clientOrigin, clientOrigin)
+    parent := p.parents[item.Handle]
+    target := p.childBar(parent, item.ID, message, 0, 0)
+
+    if target.handle != item.Handle {
+        return scrollTarget{}
+    }
+
+    if item.W > 0 && item.H > 0 {
+        target.bounds.X = item.X
+        target.bounds.Y = height - item.Y - item.H
+    }
+
+    return target
 }
 
-// activeScroll finds the captured child, or the standard frame control.
-func (m *Machine) activeScroll() scrollTarget {
-    if m.thumbDrag != nil && m.FixedDialog() {
-        for _, item := range m.dialogItems {
-            if item.Handle == m.thumbDrag.handle {
-                return m.dialogBar(item)
+// wheelBar prefers a matching axis and falls back to the only available
+// child scrollbar. An ordinary mouse wheel can thus scroll a column view.
+func (m *Machine) wheelBar(horizontal bool) scrollTarget {
+    var first scrollTarget
+    var editor scrollTarget
+
+    for _, item := range m.clientItems() {
+        if item.Class == wcMLE && !m.Disabled[item.Handle] {
+            bars := m.multilineBars(item, m.sizes[m.clientHWND][1])
+            target := bars.axis(horizontal)
+
+            if target.handle == nullHandle {
+                target = bars.axis(!horizontal)
             }
+
+            if target.bar.length > 0 {
+                if item.Handle == m.focus {
+                    return target
+                }
+
+                editor = target
+            }
+
+            continue
+        }
+
+        if item.Class == wcListBox {
+            if horizontal {
+                bar := m.listBar(item, m.sizes[m.clientHWND][1])
+
+                if bar.bar.length > 0 && item.Handle == m.focus {
+                    return bar
+                }
+            }
+
+            continue
+        }
+
+        child := m.dialogBar(item)
+
+        if child.handle == nullHandle || m.windowDisabled(child.handle) {
+            continue
+        }
+
+        if horizontal == (child.message == wmHScroll) {
+            return child
+        }
+
+        if first.handle == nullHandle {
+            first = child
         }
     }
 
-    if m.InBrowser() {
-        return m.fileBar()
+    if first.handle == nullHandle {
+        return editor
+    }
+
+    return first
+}
+
+// scrollBaseline maps a secondary control's lower
+// edge in host coordinates. Upper frame controls sit immediately above
+// client row zero. Their local y coordinates therefore become negative.
+func (p *Presentation) scrollBaseline(h int) int {
+    if _, strip := p.toolbarPosition(h); strip != nullHandle && h != strip {
+        return stripBaseline
+    }
+
+    return p.sizes[p.clientHWND][1]
+}
+
+// stripBaseline is the lower edge of the upper strip in client host pels.
+const stripBaseline = 0
+
+// activeScroll finds the captured child, or the standard frame control.
+func (m *Machine) activeScroll() scrollTarget {
+    if m.thumbDrag != nil {
+        h := m.thumbDrag.handle
+        base := m.scrollBaseline(h)
+
+        if item, ok := m.activeDialogItem(h); ok {
+            if item.Class == wcMLE {
+                bars := m.multilineBars(item, base)
+
+                return bars.axis(m.thumbDrag.message == wmHScroll)
+            }
+
+            if item.Class == wcListBox {
+                return m.listBar(item, base)
+            }
+
+            return m.controlScroll(item, base)
+        }
     }
 
     if m.thumbDrag != nil && m.thumbDrag.handle == m.horizontalControl() {
         return m.horizontalBar()
     }
 
+    h := m.verticalControl()
+
     return scrollTarget{
         bar:     m.frameBar(),
-        handle:  m.verticalControl(),
-        owner:   m.clientHWND,
+        handle:  h,
+        owner:   m.controlOwner(h),
         id:      fidVertScroll,
         message: wmVScroll,
     }
@@ -427,18 +531,43 @@ func (m *Machine) pressScroll(x, y int, capture bool) (bool, error) {
         target = bottom
     }
 
-    if m.FixedDialog() {
-        for _, item := range m.dialogItems {
-            child := m.dialogBar(item)
+    parent := m.clientHWND
+    height := m.sizes[parent][1]
+    items := m.clientItems()
 
-            if child.handle != nullHandle && child.bar.contains(child.local(x, y)) {
-                target = child
+    if m.overStrip(y) {
+        parent, height = m.toolbarHandle(), stripBaseline
+        items = m.stripItems(parent)
+    }
+
+    item, _ := m.pickControl(parent, items, x, height - 1 - y)
+
+    if item.Class == wcMLE {
+        bars := m.multilineBars(item, height)
+
+        for _, bar := range []scrollTarget{bars.vertical, bars.horizontal} {
+            if bar.handle != nullHandle && bar.bar.contains(bar.local(x, y)) {
+                target = bar
 
                 break
             }
         }
+    } else if item.Class == wcListBox {
+        bar := m.listBar(item, height)
+
+        if bar.handle != nullHandle && bar.bar.contains(bar.local(x, y)) {
+            target = bar
+        }
+    } else if child := m.controlScroll(item, height); child.handle != nullHandle && child.bar.contains(child.local(x, y)) {
+        target = child
     }
 
+    return m.activateScroll(target, x, y, capture)
+}
+
+// activateScroll uses the same hit test and PM owner notification for a
+// captured drag, a direct click and a matching control press and release.
+func (m *Machine) activateScroll(target scrollTarget, x, y int, capture bool) (bool, error) {
     bar := target.bar
     x, y = target.local(x, y)
 
@@ -448,17 +577,18 @@ func (m *Machine) pressScroll(x, y int, capture bool) (bool, error) {
 
     code := bar.part(x, y)
 
-    if code == 0 {
+    if code == noScrollCommand {
         return true, nil
     }
 
     if capture {
         m.thumbDrag = &scrollDrag{
-            handle: target.handle,
-            code:   code,
-            x:      x,
-            y:      y,
-            offset: y - bar.top,
+            handle:  target.handle,
+            message: target.message,
+            code:    code,
+            x:       x,
+            y:       y,
+            offset:  y - bar.top,
         }
 
         m.paintSerial++
@@ -545,10 +675,18 @@ func (bar verticalBar) dragPosition(drag *scrollDrag) int {
 // notifyScroll delivers WM_VSCROLL or WM_HSCROLL to the PM owner. Only a
 // completed gesture sends SB_ENDSCROLL. The guest updates its own position.
 func (m *Machine) notifyScroll(target scrollTarget, code, position int) error {
-    m.post(event{target.owner, target.message, target.id, code << wordBits | position & wordMask})
+    if m.systemClasses[target.handle] == wcListBox {
+        return m.scrollList(target, code, position)
+    }
+
+    if m.systemClasses[target.handle] == wcMLE {
+        return m.scrollMultiline(target, code, position)
+    }
+
+    m.postControl(event{target.owner, target.message, target.id, code << wordBits | position & wordMask})
 
     if m.thumbDrag == nil && code != scrollEnd {
-        m.post(event{target.owner, target.message, target.id, scrollEnd << wordBits})
+        m.postControl(event{target.owner, target.message, target.id, scrollEnd << wordBits})
     }
 
     return m.Run()
@@ -602,8 +740,10 @@ func (v *ClientView) drawFrameBar(bar verticalBar, face int) {
         upDisabled := bar.position <= bar.first || bar.length == 0
         downDisabled := bar.position >= bar.last || bar.length == 0
 
-        v.scrollArrow(x + width / 2, 1 + bar.arrow / 2, false, upDisabled, up)
-        v.scrollArrow(x + width / 2, height - 2 - bar.arrow / 2, true, downDisabled, down)
+        first := bar.indicator(1 + bar.arrow / 2, false, upDisabled, up)
+        last := bar.indicator(height - 2 - bar.arrow / 2, true, downDisabled, down)
+
+        v.Marks = append(v.Marks, first, last)
     }
 
     if bar.length == 0 {
@@ -629,6 +769,7 @@ func (v *ClientView) drawFrameBar(bar verticalBar, face int) {
     if bar.length > 2 * bevel {
         center := x + width / 2
 
+        v.gripTop = bar.arrow + shaftInset + bevel
         v.grip = image.Rect(
             center - gripHalfWidth,
             bar.top + bevel,
@@ -665,7 +806,10 @@ func (v *ClientView) scrollGrip(dpi int) []Mark {
     width := px(v.grip.Max.X) - left
     start := px(v.grip.Min.Y)
     end := px(v.grip.Max.Y)
-    top := (start + end - bands * pitch + pitch) / (2 * pitch) * pitch
+    // Center the first thumb exactly and keep the same device phase during a drag.
+    span := bands * pitch
+    phase := (px(v.gripTop) + (px(v.grip.Dy()) - span + 1) / 2) % pitch
+    top := (start + end - span + pitch - 2 * phase) / (2 * pitch) * pitch + phase
     dark := pitch / 2
     marks := make([]Mark, 0, 2 * bands)
 
@@ -744,6 +888,34 @@ func (m Mark) Triangle() []image.Point {
     return nil
 }
 
+// indicator gives an unavailable Warp arrow its alternating black pels at
+// logical size. Horizontal glyphs share the strip's checker pattern before
+// swapping axes. At higher densities the vector retains the shadow color.
+func (bar verticalBar) indicator(y int, down, disabled, pressed bool) Mark {
+    glyph := systemArrow(bar.left + bar.width / 2, y, down, disabled, pressed)
+
+    if disabled {
+        glyph.stipple = evenArrow
+
+        const pitch = 2 // Alternate the ink in the transposed strip's checker pattern.
+
+        if bar.horizontal && y % pitch != 0 {
+            glyph.stipple = oddArrow
+        }
+    }
+
+    return glyph
+}
+
+// arrowStipple selects which pels of a disabled system bitmap are inked.
+type arrowStipple uint8
+
+const (
+    solidArrow arrowStipple = iota
+    evenArrow
+    oddArrow
+)
+
 // scrollArrow appends the shared system triangle at the given control center.
 func (v *ClientView) scrollArrow(center, y int, down, disabled, pressed bool) {
     v.Marks = append(v.Marks, systemArrow(center, y, down, disabled, pressed))
@@ -754,9 +926,9 @@ func (v *ClientView) scrollArrow(center, y int, down, disabled, pressed bool) {
 // shifts one logical pixel into the recessed button.
 func systemArrow(center, y int, down, disabled, pressed bool) Mark {
     const (
-        halfWidth  = 4        // Eight logical pixels across the base on standard PM bars.
-        halfHeight = 3        // Six logical pixels from the base to the tip.
-        arrowInk   = 0x000000 // Enabled system arrows use black ink.
+        halfWidth = 3         // Three two-pel steps in a Warp 4 system arrow.
+        height    = halfWidth // Six logical pels across and three high.
+        arrowInk  = 0x000000  // Enabled system arrows use black ink.
     )
 
     if pressed {
@@ -776,9 +948,9 @@ func systemArrow(center, y int, down, disabled, pressed bool) Mark {
 
     return Mark{
         X:     center - halfWidth,
-        Y:     y - halfHeight,
+        Y:     y - height / 2,
         W:     2 * halfWidth,
-        H:     2 * halfHeight,
+        H:     height,
         RGB:   ink,
         arrow: direction,
     }

@@ -56,7 +56,7 @@ func (m *Machine) selectCell(
 
     row := ((y + 1) * c.rows - 1) / item.H + 1
     col := ((x + 1) * c.columns - 1) / item.W + 1
-    address := row | col << 16
+    address := row | col << wordBits
 
     if address == c.selection {
         return nil
@@ -64,7 +64,9 @@ func (m *Machine) selectCell(
 
     c.selection = address
 
-    m.post(event{c.owner, 0x30, c.ID & wordMask | 120 << wordBits, address})
+    const vnSelect = 120 // VN_SELECT in the high USHORT of WM_CONTROL.
+
+    m.postControl(event{c.owner, wmControl, c.ID & wordMask | vnSelect << wordBits, address})
 
     return m.Run()
 }

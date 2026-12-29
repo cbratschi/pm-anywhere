@@ -86,7 +86,7 @@ func (p *Presentation) visibleExtent(hwnd int) image.Rectangle {
             return image.Rectangle{}
         }
 
-        bounds = bounds.Intersect(p.clipWindowRect(h, base))
+        bounds = bounds.Intersect(p.ancestorBounds(h, p.clipWindowRect(h, base)))
 
         if h == p.frameHWND {
             return bounds.Intersect(p.clipWindowRect(hwndDesktop, base))
@@ -126,7 +126,7 @@ func (m *Machine) winQueryVisibleRegion(p params) int {
     parts := []image.Rectangle{bounds}
 
     for child, parent := range view.parents {
-        sibling := parent == view.parents[hwnd] && child > hwnd
+        sibling := parent == view.parents[hwnd] && view.windowOrder(child) > view.windowOrder(hwnd)
         descendant := parent == hwnd && view.values[pair{hwnd, qwlStyle}] & wsClipChildren != 0
 
         if !sibling && !descendant || view.destroying[child] ||

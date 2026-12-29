@@ -29,6 +29,7 @@ func loadSysbench(t *testing.T) *Machine {
         t.Fatal(err)
     }
 
+    m.Profile = BenchmarkProfile()
     m.Tools, err = program.SysbenchFiles(m.Drive, archive)
 
     if err != nil {
@@ -76,6 +77,30 @@ func confirmSysbench(t *testing.T, m *Machine) {
     }
 }
 
+// sysbenchRows fits the expanded result tree into one client using the
+// height reported by its scrollbar. GPI clips text outside the paint area.
+func sysbenchRows(t *testing.T, m *Machine) []string {
+    t.Helper()
+
+    bar := m.frameBar()
+
+    if bar.total <= 0 {
+        t.Fatal("missing expanded results extent", bar)
+    }
+
+    if err := m.Resize(m.sizes[m.frameHWND][0], bar.total); err != nil {
+        t.Fatal(err)
+    }
+
+    var rows []string
+
+    for _, run := range m.Canvas().Runs {
+        rows = append(rows, run.Text)
+    }
+
+    return rows
+}
+
 // TestSysbench opens the original notebook, dismisses it and expands the
 // results tree before testing the default close procedure. The archive and
 // its CPU tests remain optional local fixtures.
@@ -86,6 +111,10 @@ func TestSysbench(t *testing.T) {
     if !strings.Contains(m.Console(), "config.sys...OK") ||
         strings.Contains(m.Console(), "Not enough space") {
         t.Fatal("inconsistent virtual startup files or free space", m.Console())
+    }
+
+    if strings.Contains(m.Console(), "DosOpen") || strings.Contains(m.Console(), "DosDevIOCtl") {
+        t.Fatal("virtual hardware detection failed", m.Console())
     }
 
     if !m.Modal() || view == nil || len(view.Fields) == 0 {
@@ -114,18 +143,39 @@ func TestSysbench(t *testing.T) {
         t.Fatal(err)
     }
 
-    found := false
+    visible := func(label string) bool {
+        for _, run := range m.Canvas().Runs {
+            if strings.Contains(run.Text, label) {
+                return true
+            }
+        }
 
-    for _, line := range m.Canvas().Runs {
-        if strings.Contains(line.Text, "Dhrystone") {
-            found = true
+        return false
+    }
 
-            break
+    if !visible("Dhrystone") {
+        t.Fatal("missing Dhrystone entry in the expanded result tree")
+    }
+
+    //the final group is below the initial viewport
+    const lastGroup = "CD-ROM use CPU load"
+
+    if visible(lastGroup) {
+        t.Fatal("an off-screen result survived the PS clip")
+    }
+
+    for bar := m.frameBar(); bar.position < bar.last; bar = m.frameBar() {
+        if err := m.Scroll(true, true); err != nil {
+            t.Fatal(err)
+        }
+
+        if m.frameBar().position <= bar.position {
+            t.Fatal("page down failed to reach the last group", bar)
         }
     }
 
-    if !found {
-        t.Fatal("missing Dhrystone entry in the expanded result tree")
+    if !visible(lastGroup) {
+        t.Fatal("the final group is missing at the lower scroll limit")
     }
 
     if err := m.Quit(); err != nil {
@@ -337,11 +387,11 @@ func TestSysbenchParallelIO(t *testing.T) {
 
     scores := 0
 
-    for _, line := range m.Canvas().Runs {
-        if (strings.HasPrefix(line.Text, "Disk ") && strings.Contains(line.Text, "Megabytes/second")) ||
-            strings.Contains(line.Text, "Simultaneous I/O-marks") {
-            if strings.Contains(line.Text, "--.---") {
-                t.Fatal("missing result", line.Text)
+    for _, line := range sysbenchRows(t, m) {
+        if (strings.HasPrefix(line, "Disk ") && strings.Contains(line, "Megabytes/second")) ||
+            strings.Contains(line, "Simultaneous I/O-marks") {
+            if strings.Contains(line, "--.---") {
+                t.Fatal("missing result", line)
             }
 
             scores++

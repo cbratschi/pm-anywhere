@@ -1,7 +1,7 @@
 package pm
 
 import (
-    "fmt"
+    "slices"
     "time"
     "unicode/utf8"
 )
@@ -12,7 +12,7 @@ const maxWindowDepth = 64
 // ownsWindow recognizes windows and menus managed by this presentation.
 // A procedure may still read its instance data while handling WM_DESTROY.
 func (p *Presentation) ownsWindow(hwnd int) bool {
-    if hwnd == nullHandle {
+    if hwnd == nullHandle || hwnd == p.frameHWND && p.desktopWindow != nullHandle {
         return false
     }
 
@@ -42,21 +42,32 @@ func (m *Machine) winIsWindow(p params) int {
     return pmTrue
 }
 
-// winIsWindowVisible checks the visible style up to the frame and rejects a
-// destroying ancestor.
+// winIsWindowVisible checks WS_VISIBLE on the window and its entire parent
+// chain in the owning presentation. Occlusion affects WinIsWindowShowing
+// separately and never clears a window's visibility style.
 func (m *Machine) winIsWindowVisible(p params) int {
-    for h, i := p[0], 0; h != nullHandle && i < maxWindowDepth; h, i = m.parents[h], i + 1 {
-        if m.destroying[h] || h == hwndObject {
+    view := m.messageFrame(p[0])
+
+    if !view.liveWindow(p[0]) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    h := p[0]
+
+    for range maxWindowDepth {
+        if h == nullHandle || h == hwndObject || view.destroying[h] {
             return pmFalse
         }
 
-        if h == hwndDesktop || h == m.frameHWND {
+        if style, ok := view.values[pair{h, qwlStyle}]; ok && style & wsVisible == 0 {
+            return pmFalse
+        }
+
+        if h == hwndDesktop {
             return pmTrue
         }
 
-        if style, ok := m.values[pair{h, qwlStyle}]; ok && style & wsVisible == 0 {
-            return pmFalse
-        }
+        h = view.windowParent(h)
     }
 
     return pmFalse
@@ -65,8 +76,8 @@ func (m *Machine) winIsWindowVisible(p params) int {
 // winQueryWindow returns the owner or a window related by hierarchy and stacking
 // order.
 func (m *Machine) winQueryWindow(p params) int {
-    if p[1] == qwOwner && m.owners[p[0]] != nullHandle {
-        return m.owners[p[0]]
+    if p[1] == qwOwner {
+        return m.messageFrame(p[0]).owners[p[0]]
     }
 
     return m.relativeWindow(p[0], p[1])
@@ -86,11 +97,88 @@ func (m *Machine) winQueryWindowProcess(p params) int {
     return pmTrue
 }
 
-// winQueryClassInfo copies the registered CLASSINFO fields in guest order.
-func (m *Machine) winQueryClassInfo(p params) int {
-    class, ok := m.classes[m.text(p[1])]
+// classReference identifies one built-in WC_* class or a registered guest
+// name. A missing WinCreateStdWindow client leaves both fields empty.
+type classReference struct {
+    system int
+    name   string
+}
 
-    if !ok || p[2] == nullPointer {
+// readWindowClass accepts tagged and decimal atom names at the PM boundary.
+// Registered private classes can have a NULL procedure. Their names still
+// distinguish them from unregistered classes.
+func (m *Machine) readWindowClass(address int) (classReference, int) {
+    name, id, problem := m.atomArgument(&m.atoms.system, address)
+
+    if problem != rcOK {
+        return classReference{}, problem
+    }
+
+    if id != noAtom {
+        if standardControlClass(id) || id == wcFrame || id == wcMenu || id == wcTitleBar {
+            return classReference{system: id}, rcOK
+        }
+
+        name = integerAtomName(id)
+    }
+
+    return classReference{name: name}, rcOK
+}
+
+// creationClass resolves the class before allocating any window handles.
+// A null or empty client class is permitted only for WinCreateStdWindow.
+func (m *Machine) creationClass(address int, optional bool) (classReference, int) {
+    if optional && address == nullPointer {
+        return classReference{}, rcOK
+    }
+
+    class, problem := m.readWindowClass(address)
+
+    if problem != rcOK || class.system != registeredClass {
+        return class, problem
+    }
+
+    if class.name == "" {
+        if optional {
+            return class, rcOK
+        }
+
+        return class, pmerrInvalidAtomName
+    }
+
+    if _, ok := m.classes[class.name]; !ok {
+        return class, pmerrAtomNameNotFound
+    }
+
+    return class, rcOK
+}
+
+// winQueryClassInfo copies the registered CLASSINFO fields in guest order.
+// A built-in procedure alone does not supply its registration metadata.
+func (m *Machine) winQueryClassInfo(p params) int {
+    const classInfoBytes = 3 * dwordBytes // flClassStyle, pfnWindowProc, cbWindowData.
+
+    ref, problem := m.readWindowClass(p[1])
+
+    if problem != rcOK {
+        return m.pmFailure(problem)
+    }
+
+    if ref.system != registeredClass {
+        return pmFalse
+    }
+
+    if ref.name == "" {
+        return m.pmFailure(pmerrInvalidAtomName)
+    }
+
+    class, ok := m.classes[ref.name]
+
+    if !ok {
+        return m.pmFailure(pmerrAtomNameNotFound)
+    }
+
+    if !m.guestBuffer(p[2], classInfoBytes, writeAccess) {
         return pmFalse
     }
 
@@ -108,8 +196,9 @@ func (m *Machine) winSubclassWindow(p params) int {
         return m.pmFailure(pmerrInvalidHWND)
     }
 
-    old := view.procs[p[0]]
-    view.procs[p[0]] = p[1]
+    old := m.windowProcedure(view, p[0])
+
+    m.replaceWindowProcedure(view, p[0], p[1])
 
     if old == nullPointer {
         return m.defaultProc
@@ -126,11 +215,43 @@ func (m *Machine) allowWindowCreation() {
     }
 }
 
-// winCreateStdWindow creates a frame and its standard client using the guest class.
+// winCreateStdWindow resolves an optional FID_CLIENT before creating a
+// desktop or embedded frame. Only stock controls can be predefined clients.
 func (m *Machine) winCreateStdWindow(p params) int {
     m.allowWindowCreation()
 
-    return m.standardWindow(p)
+    class, problem := m.creationClass(p[3], true)
+
+    if problem != rcOK {
+        return m.pmFailure(problem)
+    }
+
+    if class.system != registeredClass {
+        if !standardControlClass(class.system) {
+            return nullHandle
+        }
+
+        p[3] = systemClassPrefix | class.system
+    } else if class.name == "" {
+        p[3] = nullPointer
+    }
+
+    //the resource arguments are ignored when no control needs the module
+    if p[2] != nullPointer && m.word(p[2]) & frameResourceFlags != 0 {
+        if uint(p[7]) > wordMask {
+            return m.pmFailure(pmerrParameterRange)
+        }
+
+        if m.dialogModule(p[6]) == nil {
+            return m.pmFailure(pmerrResourceNotFound)
+        }
+    }
+
+    if p[0] != nullHandle && p[0] != hwndDesktop {
+        return m.createChildFrame(p)
+    }
+
+    return m.standardWindow(p, class)
 }
 
 // winCreateWindow creates a guest child or custom frame and initializes its controls.
@@ -140,14 +261,37 @@ func (m *Machine) winCreateWindow(p params) int {
     return m.childWindow(p)
 }
 
-// winRegisterClass records the procedure, style and instance byte count.
-// Bound windows keep their original storage limit if a name is registered again.
+// winRegisterClass saves one private class and its system atom. A guest
+// application cannot register shell classes or shadow a system control.
+// Bound windows keep their original storage limit after a replacement.
 func (m *Machine) winRegisterClass(p params) int {
+    const csPublic = 0x00000010 // CS_PUBLIC in PMWIN.H is reserved for the shell.
+
+    if p[3] & csPublic != 0 {
+        return m.pmFailure(pmerrInvalidFlag)
+    }
+
     if p[4] < 0 || p[4] > maxClassBytes {
         return m.pmFailure(pmerrParameterRange)
     }
 
-    m.classes[m.text(p[1])] = windowClass{
+    class, problem := m.readWindowClass(p[1])
+
+    if problem != rcOK {
+        return m.pmFailure(problem)
+    }
+
+    if class.system != registeredClass || class.name == "" {
+        return m.pmFailure(pmerrInvalidAtomName)
+    }
+
+    //one system atom reference per registered name, even across replacements
+    if _, exists := m.classes[class.name]; !exists &&
+        m.winAddAtom(params{systemAtomTable, p[1]}) == noAtom {
+        return pmFalse
+    }
+
+    m.classes[class.name] = windowClass{
         proc:      p[2],
         style:     p[3],
         dataBytes: p[4],
@@ -156,21 +300,34 @@ func (m *Machine) winRegisterClass(p params) int {
     return pmTrue
 }
 
-// winQueryClassName returns the number of bytes copied for a system atom
-// or the registered name. Subclassing an instance preserves its class name.
+// winQueryClassName copies a canonical system atom or registered class
+// name. The signed LONG capacity includes the terminator. Subclassing a
+// window does not change its class identity.
 func (m *Machine) winQueryClassName(p params) int {
     view := m.messageFrame(p[0])
 
-    if atom := view.systemClasses[p[0]]; atom != noAtom {
-        return m.putText(p[2], fmt.Sprintf("#%d", atom), p[1])
+    if !view.hasFields(p[0]) {
+        return m.pmFailure(pmerrInvalidHWND)
     }
 
-    return m.putText(p[2], view.fields[p[0]].class, p[1])
+    name := view.fields[p[0]].class
+
+    if id := view.systemClasses[p[0]]; id != registeredClass {
+        name = integerAtomName(id)
+    }
+
+    return m.putAtomName(p[2], int(int32(p[1])), name)
 }
 
 // winDestroyWindow tears down a window and releases its frame bindings.
 func (m *Machine) winDestroyWindow(p params) int {
-    m.destroyWindow(p[0])
+    hwnd := p[0]
+
+    if hwnd == hwndDesktop || hwnd == hwndObject || !m.messageFrame(hwnd).liveWindow(hwnd) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    m.destroyWindow(hwnd)
 
     return pmTrue
 }
@@ -180,17 +337,25 @@ func (m *Machine) winBeginEnumWindows(p params) int {
     return m.beginEnumeration(p)
 }
 
-// winGetNextWindow returns and consumes the next handle in an active traversal.
+// winGetNextWindow returns one HWND or NULLHANDLE after the last window.
+// The following call starts at the top of the same enumeration again.
 func (m *Machine) winGetNextWindow(p params) int {
-    handles := m.enumerations[p[0]]
+    walk := m.enumerations[p[0]]
 
-    if len(handles) == 0 {
+    if walk == nil {
         return nullHandle
     }
 
-    m.enumerations[p[0]] = handles[1:]
+    if walk.next == len(walk.children) {
+        walk.next = 0
 
-    return handles[0]
+        return nullHandle
+    }
+
+    h := walk.children[walk.next]
+    walk.next++
+
+    return h
 }
 
 // winEndEnumWindows releases a traversal handle.
@@ -209,39 +374,109 @@ func (m *Machine) winIsChild(p params) int {
     return pmTrue
 }
 
-// winWindowFromID resolves a child control by its parent and identifier.
+// winWindowFromID looks up a child or owned window. Keep direct children
+// first, including the implicit controls of a combo box. The PM Programming
+// Guide also allows a distinct owner to retrieve its window by ID.
 func (m *Machine) winWindowFromID(p params) int {
-    return m.messageFrame(p[0]).controlChild(p[0], p[1])
+    parent, id := p[0], p[1]
+    view := m.messageFrame(parent)
+
+    if h := view.controlChild(parent, id); h != nullHandle && !view.destroying[h] {
+        return h
+    }
+
+    if !view.liveWindow(parent) || id < 0 || id > wordMask {
+        return nullHandle
+    }
+
+    return view.ownedWindow(parent, id)
 }
 
-// winSetParent reparents a control, maintaining its ID mapping and popup state.
+// detachInput releases input held by a window subtree moving to HWND_OBJECT.
+// An object window has no screen representation. Leaving focus there would
+// suppress the next WM_FOCUSCHANGE when the guest shows the window again.
+func (p *Presentation) detachInput(hwnd int) {
+    if hwnd == nullHandle {
+        return
+    }
+
+    if p.focus == hwnd || p.isDescendant(p.focus, hwnd) {
+        p.focus = nullHandle
+    }
+
+    if p.capture == hwnd || p.isDescendant(p.capture, hwnd) {
+        p.capture = nullHandle
+    }
+
+    if p.buttonOrigin == hwnd || p.isDescendant(p.buttonOrigin, hwnd) {
+        p.clearPress()
+    }
+}
+
+// winSetParent changes a window's parent without resetting its ID, owner
+// or timers. Visible regions follow the new ancestry even without redrawing.
 func (m *Machine) winSetParent(p params) int {
-    if p[1] == hwndObject && m.parents[p[0]] == hwndDesktop {
-        delete(m.popupTimers, p[0])
+    if p[0] == p[1] || m.isDescendant(p[1], p[0]) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    if p[1] == hwndObject && m.parents[p[0]] != hwndObject {
+        m.detachInput(p[0])
         m.clearText(p[0])
     }
 
     if parent := m.parents[p[0]]; parent != p[1] {
-        for key, child := range m.children {
-            if key[0] == parent && child == p[0] {
-                delete(m.children, key)
+        defer m.exposeReparented(p[0], m.windowCover(p[0]), p[2] != pmFalse)
 
-                m.children[pair{p[1], key[1]}] = child
+        if len(m.visibility) != 0 {
+            m.changeVisibility(p[0], false)
 
-                break
-            }
+            defer m.changeVisibility(p[0], true)
         }
 
+        if id, found := m.childIdentity(p[0]); found {
+            m.releaseChildID(pair{parent, id}, p[0])
+
+            m.children[pair{p[1], id}] = p[0]
+        }
+
+        m.detachDesktopClient(p[0])
+
         m.parents[p[0]] = p[1]
+
+        if m.formatted {
+            m.layoutToolbar()
+        }
+
+        if len(m.windows.stacking) != 0 {
+            delete(m.windows.stacking, p[0])
+            m.rankWindows(m.windowChildren(parent))
+        }
     }
 
     return pmTrue
 }
 
-// winSetOwner records the owner of the current client window.
+// winSetOwner replaces or clears a window's notification owner without
+// changing its parent, ID, focus or position. An invalid HWND leaves the
+// previous relationship intact and sets PMERR_INVALID_HWND.
 func (m *Machine) winSetOwner(p params) int {
-    if p[0] == m.clientHWND {
-        m.clientOwner = p[1]
+    h, owner := p[0], p[1]
+    view := m.messageFrame(h)
+
+    if !view.liveWindow(h) || h == hwndDesktop || h == hwndObject ||
+        owner != nullHandle && !m.messageFrame(owner).liveWindow(owner) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    view.owners[h] = owner
+
+    if c := view.controls[h]; c != nil {
+        c.owner = owner
+    }
+
+    if h == view.clientHWND {
+        view.clientOwner = owner
     }
 
     return pmTrue
@@ -253,35 +488,51 @@ func (m *Machine) queueText(at int) string {
 }
 
 // winSetWindowText changes a title and updates the associated frame or
-// button label. An owner can implement custom stepping by replacing the
-// focused spin button's entry text in response to an arrow notification.
+// button label. A single-line entry receives a WPM_TEXT request so its
+// subclass and owner can reject or retry an over-limit replacement.
 func (m *Machine) winSetWindowText(p params) int {
+    if view := m.messageFrame(p[0]); view != m.Presentation {
+        defer m.enterFrame(view)()
+    }
+
     p[0] = m.controlTarget(p[0])
 
+    if m.systemClasses[p[0]] == wcMLE {
+        entry := m.multilineEntry(p[0])
+        text := m.stringBytes(p[1], entry.limit)
+        entry.text = string(text)
+        entry.start, entry.end, entry.top = 0, 0, 0
+        entry.left, entry.reveal = 0, false
+        entry.undo = nil
+
+        return pmTrue
+    }
+
+    if c := m.controls[p[0]]; c != nil && c.Class == wcEntryField {
+        return m.setEntryText(c, p[1])
+    }
+
     previous := m.titles[p[0]]
-    spin := m.parents[p[0]]
 
     m.titles[p[0]] = m.queueText(p[1])
 
-    if previous != m.titles[p[0]] && m.spins[spin] != nil &&
-        (m.focus == spin || m.focus == p[0]) && m.children[pair{spin, spinEntryID}] == p[0] {
-        m.notifySpin(spin, spbnChange)
+    if field := m.controls[p[0]]; field != nil && field.Class == wcComboBox {
+        field.firstChar = entryStart
     }
 
-    if p[0] == m.children[pair{m.frameHWND, fidTitleBar}] && p[0] != nullHandle {
-        m.titles[m.frameHWND] = m.titles[p[0]]
+    if parent := m.parents[p[0]]; p[0] != nullHandle && p[0] == m.children[pair{parent, fidTitleBar}] {
+        m.titles[parent] = m.titles[p[0]]
+    } else if title := m.children[pair{p[0], fidTitleBar}]; title != nullHandle {
+        m.titles[title] = m.titles[p[0]]
     }
 
-    if p[0] == m.clientHWND && len(m.dialogItems) > 0 {
+    if p[0] == m.clientHWND && (m.templateWindow || len(m.dialogItems) > 0) {
         m.titles[m.frameHWND] = m.titles[m.clientHWND]
     }
 
-    for i, b := range m.Buttons {
-        if b.Handle == p[0] && b.Resource == nullHandle {
-            m.Buttons[i].Label = m.titles[p[0]]
-
-            break
-        }
+    if m.titles[p[0]] != previous {
+        m.loadButtonBitmap(p[0], m.Image)
+        m.positionToolbarControl(p[0])
     }
 
     return pmTrue
@@ -296,12 +547,32 @@ func (m *Machine) winQueryWindowText(p params) int {
         return 0
     }
 
+    view := m.messageFrame(p[0])
+
+    if entry := view.entries[p[0]]; entry != nil {
+        length := min(len(entry.text), p[1] - terminator)
+
+        m.write(p[2], append([]byte(entry.text[:length]), stringTerminator))
+
+        return length
+    }
+
+    return m.putQueueText(p[2], view.titles[view.controlTarget(p[0])], p[1])
+}
+
+// putQueueText copies a PM caption or list item to a byte buffer in the
+// active queue code page. Capacity includes the NUL and the result excludes it.
+func (m *Machine) putQueueText(address int, text string, capacity int) int {
+    if capacity < singleUnit || address == nullPointer {
+        return 0
+    }
+
     page := singleBytePages[m.queueEncoding()]
 
     var data []byte
 
-    for _, ch := range m.titles[m.controlTarget(p[0])] {
-        if len(data) == p[1] - terminator {
+    for _, ch := range text {
+        if len(data) == capacity - singleUnit {
             break
         }
 
@@ -314,51 +585,139 @@ func (m *Machine) winQueryWindowText(p params) int {
         data = append(data, b)
     }
 
-    m.write(p[2], append(data, stringTerminator))
+    m.write(address, append(data, stringTerminator))
 
     return len(data)
 }
 
 // winQueryWindowTextLength returns the number of characters in the control title.
 func (m *Machine) winQueryWindowTextLength(p params) int {
-    return utf8.RuneCountInString(m.titles[m.controlTarget(p[0])])
+    view := m.messageFrame(p[0])
+
+    if entry := view.entries[p[0]]; entry != nil {
+        return len(entry.text)
+    }
+
+    return utf8.RuneCountInString(view.titles[view.controlTarget(p[0])])
 }
 
-// winEnableWindow changes the disabled state of a guest window.
+// windowDisabled includes an inherited disable without changing a child's
+// WS_DISABLED style. A cycle in the parent chain cannot accept input.
+func (p *Presentation) windowDisabled(h int) bool {
+    for range maxWindowDepth {
+        if p.Disabled[h] {
+            return true
+        }
+
+        if h == nullHandle || h == hwndDesktop || h == hwndObject {
+            return false
+        }
+
+        h = p.windowParent(h)
+    }
+
+    return true
+}
+
+// updateDisabled updates derived input and paint state when WS_DISABLED
+// changes. Descendants inherit the disable without receiving WM_ENABLE or
+// losing their own style. Their owner-drawn surfaces still need repainting.
+func (p *Presentation) updateDisabled(h int, disabled bool) {
+    if p.Disabled[h] == disabled {
+        return
+    }
+
+    before := p.windowDisabled(h)
+    p.Disabled[h] = disabled
+
+    if p.windowDisabled(h) == before {
+        return
+    }
+
+    p.paintSerial++
+
+    if disabled {
+        if p.focus == h || p.isDescendant(p.focus, h) {
+            p.focus = nullHandle
+        }
+
+        if p.pendingFocus == h || p.isDescendant(p.pendingFocus, h) {
+            p.pendingFocus = nullHandle
+        }
+
+        if p.buttonOrigin == h || p.isDescendant(p.buttonOrigin, h) {
+            p.clearPress()
+        }
+    }
+
+    for i := range p.Buttons {
+        button := &p.Buttons[i]
+        button.Disabled = p.windowDisabled(button.Handle)
+    }
+
+    var paintButtons []int
+
+    for child := range p.controls {
+        if p.userButton(child) && !p.destroying[child] && (child == h || p.isDescendant(child, h)) {
+            paintButtons = append(paintButtons, child)
+        }
+    }
+
+    slices.Sort(paintButtons)
+
+    for _, child := range paintButtons {
+        p.post(event{child, paint})
+    }
+}
+
+// winEnableWindow applies WS_DISABLED and sends WM_ENABLE to the addressed
+// procedure before returning. Repeating the existing state is a no-op.
 func (m *Machine) winEnableWindow(p params) int {
-    m.Disabled[p[0]] = p[1] == pmFalse
+    h, disabled := p[0], p[1] == pmFalse
+    view := m.messageFrame(h)
 
-    return pmTrue
-}
+    if !view.liveWindow(h) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
 
-// winIsWindowEnabled reports whether the window accepts interaction.
-func (m *Machine) winIsWindowEnabled(p params) int {
-    if m.Disabled[p[0]] {
-        return pmFalse
+    if view.Disabled[h] != disabled {
+        var style int
+
+        if disabled {
+            style = wsDisabled
+        }
+
+        view.setWindowStyle(h, style, wsDisabled)
+        m.sendWindowMessage(params{h, wmEnable, guestBool(!disabled), unusedParam})
     }
 
     return pmTrue
+}
+
+// winIsWindowEnabled reports the enabled state including disabled parents.
+func (m *Machine) winIsWindowEnabled(p params) int {
+    view := m.messageFrame(p[0])
+
+    if !view.liveWindow(p[0]) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    return guestBool(!view.windowDisabled(p[0]))
 }
 
 // winShowWindow applies visibility to the indicated guest frame or child.
 func (m *Machine) winShowWindow(p params) int {
+    if p[1] != pmFalse {
+        m.resumeDialog(p[0])
+    }
+
     return m.showWindow(p[0], p[1] != pmFalse)
 }
 
-// winFocusChange notifies the previous popup and repaints a newly focused popup.
+// winFocusChange forwards the caller's FC_* flags during both phases
+// of a focus transfer. The HWND belongs to the requesting PM thread.
 func (m *Machine) winFocusChange(p params) int {
-    old := m.popupWindow()
-    m.focus = p[1]
-
-    if old != nullHandle && old != p[1] {
-        m.post(event{old, wmFocusChange, p[1], pmFalse})
-    }
-
-    if h := m.popupWindow(); h != nullHandle && h != old {
-        m.post(event{h, paint})
-    }
-
-    return pmTrue
+    return m.transferFocus(p[1], p[2])
 }
 
 // winSetFocus assigns focus to a local window or requests activation of
@@ -378,15 +737,15 @@ func (m *Machine) winSetFocus(p params) int {
         return pmTrue
     }
 
-    old := m.focus
     m.pendingFocus = nullHandle
-    m.focus = hwnd
 
-    if hwnd == m.clientHWND && m.procs[m.clientHWND] != nullPointer && !m.hasCaret {
-        m.post(event{m.clientHWND, wmSetFocus, old, pmTrue})
+    result := m.transferFocus(hwnd, fcDefault)
+
+    if result == pmTrue {
+        m.refreshPointer()
     }
 
-    return pmTrue
+    return result
 }
 
 // activatePendingFocus switches to a live sibling between messages. A target
@@ -467,6 +826,10 @@ func (m *Machine) winQueryActiveWindow(_ params) int {
 
     if m.modal != nil && m.modal.frame != nullHandle {
         return m.modal.frame
+    }
+
+    if m.DesktopClient() {
+        return m.clientHWND
     }
 
     return m.frameHWND

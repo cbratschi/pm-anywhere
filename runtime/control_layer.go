@@ -2,7 +2,9 @@ package pm
 
 import (
     "image"
+    "image/color"
     "image/draw"
+    "iter"
     "math"
     "slices"
 
@@ -13,10 +15,13 @@ import (
 // controlPath records a filled outline at its position in the PM paint order.
 // Coordinates remain in logical client pixels until a host requests a layer.
 type controlPath struct {
-    before int
-    rgb    int
-    points []image.Point
-    arc    int // Zero for polygons, 1 and 2 for the rim halves, 3 for a filled dot.
+    before  int
+    rgb     int
+    points  []image.Point
+    clip    image.Rectangle  // Optional exposed portion of a nested control in logical pels.
+    arc     int              // A circular disk or one half of a recessed ring.
+    choice  *choiceIndicator // A single PM check or radio indicator at its original origin.
+    caption *captionButton   // One embedded frame button rendered at the host pixel size.
 }
 
 // polygon inserts a closed control outline before the next solid fill.
@@ -28,52 +33,90 @@ func (v *ClientView) polygon(rgb int, points ...image.Point) {
     })
 }
 
-// ControlLayer renders dialog shapes and retained images at the host density.
-// A nil result keeps the inexpensive rectangle path for simple clients.
-// The allocation limit also applies to unusually large guest templates.
-func (v *ClientView) ControlLayer(dpi int) *image.RGBA {
+// deviceShape reports an operation whose geometry must be rendered once
+// in the shared painter at the final density, including clipped fills.
+func (m Mark) deviceShape() bool {
+    return m.pixels != nil || m.Disk || m.Dotted || m.arrow != noArrow || !m.clip.Empty()
+}
+
+// controlSize returns the physical extent of a client that needs the
+// shared shape painter. Both the logical and device dimensions are bounded
+// before multiplication so the same checks apply on 32-bit hosts.
+func (v *ClientView) controlSize(dpi int) image.Point {
     if dpi < logicalDPI || dpi > maxControlDPI ||
-        len(v.paths) == 0 && !slices.ContainsFunc(v.Marks, func(mark Mark) bool { return mark.pixels != nil }) {
+        v.Width < 1 || v.Width > maxSurfaceAxis || v.Height < 1 || v.Height > maxSurfaceAxis {
+        return image.Point{}
+    }
+
+    if !v.controls && len(v.paths) == 0 &&
+        !slices.ContainsFunc(v.Marks, Mark.deviceShape) {
+        return image.Point{}
+    }
+
+    width := (v.Width * dpi + logicalDPI / 2) / logicalDPI
+    height := (v.Height * dpi + logicalDPI / 2) / logicalDPI
+
+    if width > maxSurfaceAxis || height > maxSurfaceAxis || width > maxSurfacePixels / height {
+        return image.Point{}
+    }
+
+    return image.Pt(width, height)
+}
+
+// ControlLayer renders a client that fits a single control backing store.
+// Larger clients can still use the shared painter through ControlBands.
+func (v *ClientView) ControlLayer(dpi int) *image.RGBA {
+    size := v.controlSize(dpi)
+
+    if size.X == 0 || size.X * size.Y > maxControlPixels {
         return nil
     }
 
-    w := (v.Width * dpi + logicalDPI / 2) / logicalDPI
-    h := (v.Height * dpi + logicalDPI / 2) / logicalDPI
-
-    if w < 1 || h < 1 || w > maxSurfaceAxis || h > maxSurfaceAxis || w * h > maxControlPixels {
-        return nil
-    }
-
-    layer := image.NewRGBA(image.Rect(0, 0, w, h))
+    layer := image.NewRGBA(image.Rectangle{Max: size})
 
     v.paintControls(layer, dpi)
 
     return layer
 }
 
-// TrackingStrip paints only the inverted edge over the underlying client.
-// Its bounds preserve the device origin for clipped vector and text output.
-// Invalid sizes return nil just as they do for a full control layer.
-func (v *ClientView) TrackingStrip(edge Mark, dpi int) *image.RGBA {
-    if dpi < logicalDPI || dpi > maxControlDPI {
-        return nil
+// ControlBand holds a horizontal slice of a control layer. The logical
+// position and height locate the slice on a Tk canvas. Image bounds are
+// absolute device coordinates, including the top of the band.
+type ControlBand struct {
+    Top, Height int
+    Image       *image.RGBA
+}
+
+// ControlBands paints one bounded image at a time. Split only on logical
+// row boundaries and round each shared edge once to preserve pen positions
+// and dash phase across adjacent bands. Simple clients yield no images.
+func (v *ClientView) ControlBands(dpi int) iter.Seq[ControlBand] {
+    return func(yield func(ControlBand) bool) {
+        size := v.controlSize(dpi)
+
+        if size.X == 0 {
+            return
+        }
+
+        rows := maxControlPixels / size.X * logicalDPI / dpi
+
+        if size.X * size.Y <= maxControlPixels {
+            rows = v.Height
+        }
+
+        for top := 0; top < v.Height; top += rows {
+            bottom := min(top + rows, v.Height)
+            first := (top * dpi + logicalDPI / 2) / logicalDPI
+            last := (bottom * dpi + logicalDPI / 2) / logicalDPI
+            dst := image.NewRGBA(image.Rect(0, first, size.X, last))
+
+            v.paintControls(dst, dpi)
+
+            if !yield(ControlBand{Top: top, Height: bottom - top, Image: dst}) {
+                return
+            }
+        }
     }
-
-    px := func(n int) int {
-        return (n * dpi + logicalDPI / 2) / logicalDPI
-    }
-    bounds := image.Rect(px(edge.X), px(edge.Y), px(edge.X + edge.W), px(edge.Y + edge.H))
-
-    if bounds.Empty() || bounds.Dx() > maxSurfaceAxis || bounds.Dy() > maxSurfaceAxis ||
-        bounds.Dx() > maxControlPixels / bounds.Dy() {
-        return nil
-    }
-
-    layer := image.NewRGBA(bounds)
-
-    v.PaintAtDPI(layer, dpi)
-
-    return layer
 }
 
 // ScrollLayer renders just the vertical frame control at the host density.
@@ -102,6 +145,29 @@ func (v *ClientView) ScrollLayer(dpi int) *image.RGBA {
     return layer
 }
 
+// deviceRect converts logical GPI coordinates to absolute device edges.
+// One-pel strokes keep a constant weight even at fractional zoom.
+func (mark Mark) deviceRect(dpi int) image.Rectangle {
+    bounds := image.Rect(
+        textPixel(mark.X, dpi),
+        textPixel(mark.Y, dpi),
+        textPixel(mark.X + mark.W, dpi),
+        textPixel(mark.Y + mark.H, dpi),
+    )
+
+    const hairline = 1 // Single PM pel.
+
+    if mark.W == hairline {
+        bounds.Max.X = bounds.Min.X + textPixel(hairline, dpi)
+    }
+
+    if mark.H == hairline {
+        bounds.Max.Y = bounds.Min.Y + textPixel(hairline, dpi)
+    }
+
+    return bounds
+}
+
 // paintControls snaps flat fills to device boundaries and smooths only paths.
 // The same order applies to live windows and suspended dialog owners.
 func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
@@ -117,18 +183,29 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
             paths = paths[1:]
         }
 
+        target := dst
+
+        if !mark.clip.Empty() {
+            r := mark.clip
+            clip := image.Rect(px(r.Min.X), px(r.Min.Y), px(r.Max.X), px(r.Max.Y)).Intersect(dst.Rect)
+
+            if clip.Empty() {
+                continue
+            }
+
+            target = dst.SubImage(clip).(*image.RGBA)
+        }
+
         if mark.pixels != nil {
             bounds := image.Rect(px(mark.X), px(mark.Y), px(mark.X + mark.W), px(mark.Y + mark.H))
 
-            xdraw.ApproxBiLinear.Scale(dst, bounds, mark.pixels, mark.pixels.Bounds(), draw.Src, nil)
+            xdraw.ApproxBiLinear.Scale(target, bounds, mark.pixels, mark.pixels.Bounds(), draw.Src, nil)
 
             continue
         }
 
         if mark.arrow != noArrow {
-            path := controlPath{rgb: mark.RGB, points: mark.Triangle()}
-
-            path.paint(dst, dpi)
+            mark.paintArrow(target, dpi)
 
             continue
         }
@@ -140,29 +217,18 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
                 arc:    filledDisk,
             }
 
-            path.paint(dst, dpi)
+            path.paint(target, dpi)
 
             continue
         }
 
-        const hairline = 1 // A one-pel PM rule has uniform weight at every origin.
-
-        bounds := image.Rect(px(mark.X), px(mark.Y), px(mark.X + mark.W), px(mark.Y + mark.H))
-
-        if mark.W == hairline {
-            bounds.Max.X = bounds.Min.X + px(hairline)
-        }
-
-        if mark.H == hairline {
-            bounds.Max.Y = bounds.Min.Y + px(hairline)
-        }
-
+        bounds := mark.deviceRect(dpi)
         ink := image.NewUniform(rasterColor(mark.RGB))
 
         if mark.Dotted {
             //keep the PM dash and gap the same width at fractional scales
-            dot := px(hairline)
-            clipped := bounds.Intersect(dst.Bounds())
+            dot := px(1) // One PM pel per dot and per gap.
+            clipped := bounds.Intersect(target.Bounds())
             horizontal := mark.W >= mark.H
             start, end := clipped.Min.X, clipped.Max.X
             origin := bounds.Min.X
@@ -183,13 +249,13 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
                     part.Min.Y, part.Max.Y = at, min(at + dot, end)
                 }
 
-                draw.Draw(dst, part, ink, image.Point{}, draw.Src)
+                draw.Draw(target, part, ink, image.Point{}, draw.Src)
             }
 
             continue
         }
 
-        draw.Draw(dst, bounds, ink, image.Point{}, draw.Src)
+        draw.Draw(target, bounds, ink, image.Point{}, draw.Src)
     }
 
     for _, path := range paths {
@@ -204,6 +270,49 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
         bounds := image.Rect(mark.X, mark.Y, mark.X + mark.W, mark.Y + mark.H)
 
         draw.Draw(dst, bounds, image.NewUniform(rasterColor(mark.RGB)), image.Point{}, draw.Src)
+    }
+}
+
+// paintArrow uses the exact PM scan lines at logical resolution. Every
+// larger arrow is drawn from its vertices at the requested device DPI.
+func (m Mark) paintArrow(dst *image.RGBA, dpi int) {
+    if dpi != logicalDPI || m.arrow == arrowLeft || m.arrow == arrowRight {
+        path := controlPath{rgb: m.RGB, points: m.Triangle()}
+
+        path.paint(dst, dpi)
+
+        return
+    }
+
+    ink := image.NewUniform(rasterColor(m.RGB))
+
+    for row := range m.H {
+        inset := row
+
+        if m.arrow == arrowUp {
+            inset = m.H - row - 1
+        }
+
+        y := m.Y + row
+        strip := image.Rect(m.X + inset, y, m.X + m.W - inset, y + 1)
+
+        if m.stipple != solidArrow {
+            const pitch = 2 // Every other pel of the black system bitmap.
+
+            start := strip.Min.X
+
+            if m.stipple == oddArrow {
+                start++
+            }
+
+            for x := start; x < strip.Max.X; x += pitch {
+                dst.SetRGBA(x, y, rasterColor(pmColor(clrBlack)))
+            }
+
+            continue
+        }
+
+        draw.Draw(dst, strip, ink, image.Point{}, draw.Src)
     }
 }
 
@@ -223,7 +332,7 @@ func (v *ClientView) ControlMarks() []Mark {
         out = append(out, v.Marks[first:path.before]...)
         first = path.before
 
-        bounds := path.bounds(96).Intersect(clip)
+        bounds := path.bounds(logicalDPI).Intersect(clip)
 
         if bounds.Empty() || bounds.Dx() > maxControlPixels / bounds.Dy() {
             continue
@@ -231,11 +340,15 @@ func (v *ClientView) ControlMarks() []Mark {
 
         mask := image.NewRGBA(bounds)
 
-        path.paint(mask, 96)
+        path.paint(mask, logicalDPI)
 
         for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
             for x := bounds.Min.X; x < bounds.Max.X; {
-                if mask.RGBAAt(x, y).A < 64 {
+                const coverage = 64 // Retain at least one quarter of a fallback pel.
+
+                pixel := mask.RGBAAt(x, y)
+
+                if pixel.A < coverage {
                     x++
 
                     continue
@@ -243,11 +356,15 @@ func (v *ClientView) ControlMarks() []Mark {
 
                 left := x
 
-                for x < bounds.Max.X && mask.RGBAAt(x, y).A >= 64 {
+                for x < bounds.Max.X && mask.RGBAAt(x, y) == pixel {
                     x++
                 }
 
-                out = append(out, Mark{X: left, Y: y, W: x - left, H: 1, RGB: path.rgb})
+                //the fallback accepts opaque ink, so remove premultiplied coverage
+                ink := color.NRGBAModel.Convert(pixel).(color.NRGBA)
+                ink.A = math.MaxUint8
+
+                out = append(out, Mark{X: left, Y: y, W: x - left, H: 1, RGB: packedRGB(ink)})
             }
         }
     }
@@ -270,12 +387,53 @@ func (path controlPath) bounds(dpi int) image.Rectangle {
     return bounds
 }
 
-// paint limits temporary coverage masks to the visible bounds of one outline.
+// paint keeps the vector rasterizer's coordinate origin fixed when a
+// clipped repaint or a band boundary cuts a path. Translating and clipping
+// a curve before rasterization can change its antialiasing by one shade.
 func (path controlPath) paint(dst *image.RGBA, dpi int) {
-    scale := float32(dpi) / 96
-    bounds := path.bounds(dpi).Intersect(dst.Bounds())
+    bounds := path.bounds(dpi)
+    clip := bounds.Intersect(dst.Bounds())
 
-    if bounds.Empty() {
+    if r := path.clip; !r.Empty() {
+        clip = clip.Intersect(image.Rect(
+            textPixel(r.Min.X, dpi),
+            textPixel(r.Min.Y, dpi),
+            textPixel(r.Max.X, dpi),
+            textPixel(r.Max.Y, dpi),
+        ))
+    }
+
+    if clip.Empty() {
+        return
+    }
+
+    if clip == bounds || bounds.Dx() > maxControlPixels / bounds.Dy() {
+        path.paintOutline(dst, clip, dpi)
+
+        return
+    }
+
+    //preserve the existing colors under partially transparent edges
+    scratch := image.NewRGBA(bounds)
+
+    draw.Draw(scratch, clip, dst, clip.Min, draw.Src)
+    path.paintOutline(scratch, bounds, dpi)
+    draw.Draw(dst, clip, scratch, clip.Min, draw.Src)
+}
+
+// paintOutline rasterizes a shape inside a bounded physical rectangle.
+func (path controlPath) paintOutline(dst *image.RGBA, bounds image.Rectangle, dpi int) {
+    scale := float32(dpi) / logicalDPI
+
+    if path.choice != nil {
+        path.choice.draw(dst, bounds, path.points[0], path.points[1], dpi)
+
+        return
+    }
+
+    if path.caption != nil {
+        path.caption.draw(dst, bounds, path.points[0], path.points[1], dpi)
+
         return
     }
 
@@ -300,46 +458,42 @@ func (path controlPath) paint(dst *image.RGBA, dpi int) {
     pen.Draw(dst, bounds, image.NewUniform(rasterColor(path.rgb)), image.Point{})
 }
 
-// filledDisk selects the complete circular fill in a rounded control path.
-const filledDisk = 3
+// Circle parts used by GPI disks and the opposing PM radio highlights.
+const (
+    leadingArc = iota + 1
+    trailingArc
+    filledDisk
+)
 
-// radio draws a recessed circular rim and an optional selection dot.
-func (v *ClientView) radio(x, y, side, ink int, selected bool) {
-    center := image.Pt(x + side / 2, y + side / 2)
-    bounds := []image.Point{image.Pt(x, y), image.Pt(x + side, y + side)}
-
-    v.paths = append(v.paths,
-        controlPath{before: len(v.Marks), rgb: 0x808080, points: bounds, arc: 1},
-        controlPath{before: len(v.Marks), rgb: 0xffffff, points: bounds, arc: 2},
-    )
-
-    if selected {
-        v.paths = append(v.paths, controlPath{
-            before: len(v.Marks),
-            rgb:    ink,
-            points: []image.Point{center.Sub(image.Pt(3, 3)), center.Add(image.Pt(3, 3))},
-            arc:    filledDisk,
-        })
-    }
-}
-
-// roundButton traces two opposing half rings or one filled disk. Subpixel
-// vertices keep the highlight continuous even at fractional host scales.
+// roundButton traces a circular fill relative to a clipped destination.
 func (path controlPath) roundButton(pen *vector.Rasterizer, scale float32, origin image.Point) {
-    const steps = 24
-
     a, b := path.points[0], path.points[1]
     cx := float32(a.X + b.X) * scale / 2 - float32(origin.X)
     cy := float32(a.Y + b.Y) * scale / 2 - float32(origin.Y)
     radius := float32(b.X - a.X) * scale / 2
+
+    traceCircle(pen, cx, cy, radius, 0, path.arc)
+}
+
+// traceCircle traces a filled disk or a half ring using device coordinates.
+// The rim changes color on the diagonal between the two light sources.
+func traceCircle(pen *vector.Rasterizer, cx, cy, radius, inner float32, part int) {
+    const (
+        steps    = 64 // Keep chords below a physical pixel on a 200 percent radio rim.
+        diagonal = steps / 8
+        half     = steps / 2
+    )
+
     start, end := 0, steps
 
-    switch path.arc {
-        case 1:
-            start, end = 9, 21
+    switch part {
+        case leadingArc:
+            start = half - diagonal
+            end = start + half
 
-        case 2:
-            start, end = 21, 33
+        case trailingArc:
+            start = steps - diagonal
+            end = start + half
     }
 
     for i := start; i <= end; i++ {
@@ -353,13 +507,13 @@ func (path controlPath) roundButton(pen *vector.Rasterizer, scale float32, origi
         }
     }
 
-    if path.arc == filledDisk {
+    if part == filledDisk {
         return
     }
 
     for i := end; i >= start; i-- {
         y, x := math.Sincos(float64(i) * 2 * math.Pi / steps)
 
-        pen.LineTo(cx + float32(x) * (radius - scale), cy + float32(y) * (radius - scale))
+        pen.LineTo(cx + float32(x) * inner, cy + float32(y) * inner)
     }
 }

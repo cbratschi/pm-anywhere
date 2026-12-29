@@ -115,12 +115,12 @@ func (m *Machine) winCompareStrings(p params) int {
 
 // winLoadMessage loads a message resource into a bounded guest buffer.
 func (m *Machine) winLoadMessage(p params) int {
-    return m.loadMessage(p)
+    return m.loadTextResource(p, rtMessage)
 }
 
 // winLoadString copies a string resource in the current guest code page.
 func (m *Machine) winLoadString(p params) int {
-    return m.loadString(p[2], p[3], p[4])
+    return m.loadTextResource(p, rtString)
 }
 
 // winQuerySysValue reports live display levels and available object timers.
@@ -145,7 +145,7 @@ func (m *Machine) winQuerySysValue(p params) int {
                 return m.caret.hideLevel
 
             case svCTimers:
-                return maxQueuedMessages - len(m.objectTimers)
+                return maxQueuedMessages - len(m.windowTimers)
         }
     }
 
@@ -167,24 +167,19 @@ func (m *Machine) winQuerySysColor(p params) int {
     return m.systemColor(int(int32(p[1])))
 }
 
-// winGetSysBitmap returns a supported system bitmap for tree, list or button
-// controls.
+// winGetSysBitmap returns a process-owned copy of a supported system
+// bitmap. Each copy stays valid until the caller releases it with GpiDeleteBitmap.
 func (m *Machine) winGetSysBitmap(p params) int {
-    switch p[1] {
-        case sbmpTreePlus:
-            return treePlus
-
-        case sbmpTreeMinus:
-            return treeMinus
-
-        case sbmpComboDown:
-            return comboDown
-
-        case sbmpCheckBoxes:
-            return checkBoxes
+    if p[0] != hwndDesktop {
+        return m.pmFailure(pmerrInvalidHWND)
     }
 
-    return nullHandle
+    switch p[1] {
+        case sbmpTreePlus, sbmpTreeMinus, sbmpComboDown, sbmpCheckBoxes:
+            return m.copySystemBitmap(systemBitmapBase + p[1])
+    }
+
+    return m.pmFailure(pmerrResourceNotFound)
 }
 
 // winQueryAccelTable returns the accelerator table assigned to a window in its owner
@@ -226,13 +221,25 @@ func (m *Machine) winCopyAccelTable(p params) int {
 
 // winLoadAccelTable loads an accelerator resource under caller ownership.
 func (m *Machine) winLoadAccelTable(p params) int {
-    return m.resourceAccelerator(p[2], false)
+    source := m.dialogModule(p[1])
+
+    if source == nil {
+        return m.pmFailure(pmerrResourceNotFound)
+    }
+
+    return m.moduleAccelerator(source, p[2], false)
 }
 
 // winLoadMenu creates a WC_MENU owned by the supplied window. A subsequent
 // WinSetParent can move the popup to the desktop without changing its owner.
 func (m *Machine) winLoadMenu(p params) int {
-    h := m.loadMenu(m.Image.Resource(rtMenu, p[2]))
+    source := m.dialogModule(p[1])
+
+    if source == nil {
+        return nullHandle
+    }
+
+    h := m.loadMenu(source.Resource(rtMenu, p[2]))
 
     if h == nullHandle {
         return nullHandle

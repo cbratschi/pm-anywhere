@@ -51,6 +51,7 @@ const (
 // maxFrameButtons and the other UI bounds limit storage for guest controls.
 // The toolbar dimensions and offsets are in logical pixels.
 const (
+    maxStatusHeight   = 128  // Pels reserved for a frame's bottom strip before client layout.
     maxFrameButtons   = 128  // Number of toolbar buttons per frame.
     maxButtonWidth    = 512  // Width of a single toolbar button.
     maxButtonHeight   = 256  // Height of a single toolbar button.

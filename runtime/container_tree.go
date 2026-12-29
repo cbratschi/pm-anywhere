@@ -26,7 +26,7 @@ func (m *Machine) prepareContainers() {
         return
     }
 
-    for _, item := range m.dialogItems {
+    for _, item := range m.clientItems() {
         c := m.containers[item.Handle]
 
         if c == nil || !c.dirty || c.attributes & cvTree == 0 || item.W <= 0 || item.H <= 0 {
@@ -157,11 +157,7 @@ func (m *Machine) layoutTree(item dialogItem, c *containerView) {
 // drawRecordIcon sends WM_DRAWITEM with an OWNERITEM and CNRDRAWITEMINFO
 // in the current callback slot. The guest paints the actual icon and mask.
 func (m *Machine) drawRecordIcon(item dialogItem, c *containerView, row *treeRecord) {
-    owner := m.owners[item.Handle]
-
-    if owner == 0 {
-        owner = m.parents[item.Handle]
-    }
+    owner := m.controlOwner(item.Handle)
 
     if owner == 0 || m.procs[owner] == 0 {
         return

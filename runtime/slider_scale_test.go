@@ -105,31 +105,33 @@ func TestObjectTimerOrdering(t *testing.T) {
     late := deadline.Add(missed * period + period / 2)
     input := event{m.clientHWND, wmChar}
 
-    m.objectTimers = map[pair]objectTimer{
+    m.windowTimers = map[pair]windowTimer{
         key: {next: deadline, interval: period},
     }
 
-    m.post(input)
-    m.postObjectTimer(late)
+    m.parents[window] = hwndObject
 
-    if len(m.queue) != 1 || m.queue[0] != input || m.objectTimers[key].next != deadline {
+    m.post(input)
+
+    get := func() int {
+        return callOrdinal(t, m, queueGet, pmAnchor, queueQMSG, nullHandle, unusedParam, unusedParam)
+    }
+
+    if get() != pmTrue || m.word(queueID) != wmChar || m.windowTimers[key].next != deadline {
         t.Fatal("timer overtook pending input")
     }
 
-    m.queue = m.queue[:0]
-
-    m.postObjectTimer(late)
-    m.postObjectTimer(late)
-
-    if len(m.queue) != 1 || m.queue[0] != (event{window, wmTimer, timerID}) ||
-        !m.objectTimers[key].next.Equal(late.Add(period / 2)) {
-        t.Fatal("missed timer periods piled up or changed the phase")
+    if !m.windowTimers[key].nextDeadline(late).Equal(late.Add(period / 2)) {
+        t.Fatal("missed timer periods changed the phase")
     }
 
-    m.queue = m.queue[:0]
+    if get() != pmTrue || m.word(queueID) != wmTimer || m.word(queueQMSG) != window ||
+        m.word(queueMP1) != timerID || !m.windowTimers[key].next.After(deadline) ||
+        len(m.queue) != 0 {
+        t.Fatal("the timer did not advance exactly once after pending input")
+    }
 
     m.winStopTimer(params{nullHandle, window, timerID})
-    m.postObjectTimer(late.Add(period))
 
     if len(m.queue) != 0 || m.WakeDelay() != noWake {
         t.Fatal("a stopped timer woke the host")

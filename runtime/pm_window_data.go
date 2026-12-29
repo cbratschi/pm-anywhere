@@ -34,7 +34,8 @@ type windowFields struct {
     data  []byte
 }
 
-// bindClass installs the guest procedure and instance layout before WM_CREATE.
+// bindClass associates the registered procedure and instance data with
+// the HWND. The class forces its CS_* drawing bits onto the window style.
 func (p *Presentation) bindClass(hwnd int, name string) {
     class, ok := p.classes[name]
 
@@ -46,6 +47,10 @@ func (p *Presentation) bindClass(hwnd int, name string) {
 
     p.procs[hwnd] = class.proc
     p.fields[hwnd] = windowFields{class: name, limit: class.dataBytes}
+
+    if style := class.style & classWindowFlags; style != 0 {
+        p.values[pair{hwnd, qwlStyle}] |= style
+    }
 }
 
 // releaseFields returns the instance budget only after the last WM_DESTROY callback.
@@ -55,22 +60,69 @@ func (p *Presentation) releaseFields(hwnd int) {
     delete(p.fields, hwnd)
 }
 
-// windowID reads a dialog item's own ID even when several labels share it.
-// Other windows use the same parent index as WinWindowFromID.
-func (p *Presentation) windowID(hwnd int) int {
-    if control := p.controls[hwnd]; control != nil && p.standardDialogFrame() {
-        return control.ID & wordMask
+// storedWindowID distinguishes a guest-supplied zero ID from a window
+// without a recorded identifier. QWS_ID belongs to the individual HWND,
+// even when two children share a parent and ID (PM2.INF, topic 2485).
+func (p *Presentation) storedWindowID(hwnd int) (int, bool) {
+    if control := p.controls[hwnd]; control != nil {
+        return control.ID, true
+    }
+
+    id, ok := p.values[pair{hwnd, qwsID}]
+
+    return id, ok
+}
+
+// childIdentity also recognizes implicit frame and combo box children
+// whose only identity is the system-assigned parent index.
+func (p *Presentation) childIdentity(hwnd int) (int, bool) {
+    if id, found := p.storedWindowID(hwnd); found {
+        return id, true
     }
 
     parent := p.windowParent(hwnd)
 
     for key, child := range p.children {
         if key[0] == parent && child == hwnd {
-            return key[1] & wordMask
+            return key[1], true
         }
     }
 
-    return 0
+    return 0, false
+}
+
+// windowID returns the USHORT read by WinQueryWindowUShort.
+func (p *Presentation) windowID(hwnd int) int {
+    id, _ := p.childIdentity(hwnd)
+
+    return id & wordMask
+}
+
+// releaseChildID restores the frontmost surviving sibling on destruction,
+// reparenting or a change of QWS_ID. Removing a different window with the
+// same ID leaves the current WinWindowFromID lookup intact.
+func (p *Presentation) releaseChildID(key pair, hwnd int) {
+    if p.children[key] != hwnd {
+        return
+    }
+
+    delete(p.children, key)
+
+    if !p.liveWindow(key[0]) {
+        return
+    }
+
+    for _, sibling := range p.childChain(key[0]) {
+        if sibling == hwnd {
+            continue
+        }
+
+        if id, found := p.storedWindowID(sibling); found && id == key[1] {
+            p.children[key] = sibling
+
+            return
+        }
+    }
 }
 
 // setWindowID reindexes a child and updates the ID used for control notifications.
@@ -78,14 +130,21 @@ func (p *Presentation) setWindowID(hwnd, id int) {
     parent := p.windowParent(hwnd)
     old := pair{parent, p.windowID(hwnd)}
 
-    if p.children[old] == hwnd {
-        delete(p.children, old)
-    }
+    p.releaseChildID(old, hwnd)
 
+    p.values[pair{hwnd, qwsID}] = id
     p.children[pair{parent, id}] = hwnd
 
     if control := p.controls[hwnd]; control != nil {
         control.ID = id
+    }
+
+    for i := range p.Buttons {
+        if p.Buttons[i].Handle == hwnd {
+            p.Buttons[i].Command = id
+
+            break
+        }
     }
 
     if book := p.books[hwnd]; book != nil {
@@ -188,6 +247,10 @@ func (p *Presentation) setWindowStyle(hwnd, value, mask int) {
     key := pair{hwnd, qwlStyle}
     bits := value & mask
 
+    if (p.values[key] ^ bits) & mask & (wsVisible | wsClipSiblings | wsClipChildren | wsParentClip) != 0 {
+        p.clipRevision++
+    }
+
     p.values[key] = p.values[key] &^ mask | bits
 
     if control := p.controls[hwnd]; control != nil {
@@ -195,22 +258,43 @@ func (p *Presentation) setWindowStyle(hwnd, value, mask int) {
     }
 
     if mask & wsDisabled != 0 {
-        p.Disabled[hwnd] = bits & wsDisabled != 0
+        p.updateDisabled(hwnd, bits & wsDisabled != 0)
     }
 
-    for i := range p.dialogItems {
-        item := &p.dialogItems[i]
+    if mask & (wsVisible | wsDisabled) != 0 ||
+        p.systemClasses[hwnd] == wcStatic && mask & staticKindMask != 0 {
+        p.positionToolbarGroup(hwnd)
+    } else if mask & (buttonKindMask | bsBitmap | bsText | bsDefault | bsNoPointerFocus) != 0 {
+        p.positionToolbarControl(hwnd)
+    }
 
-        if item.Handle == hwnd {
-            item.Style = item.Style &^ mask | bits
+    if book := p.books[hwnd]; book != nil {
+        book.reveal = true
+    }
 
-            if book := p.books[hwnd]; book != nil {
-                book.reveal = true
-            }
+    if setItemStyle(p.dialogItems, hwnd, bits, mask) {
+        return
+    }
 
-            break
+    for _, page := range p.pages {
+        if setItemStyle(page, hwnd, bits, mask) {
+            return
         }
     }
+}
+
+// setItemStyle updates retained style bits for the matching control. It
+// reports whether the window belongs to this dialog or notebook page.
+func setItemStyle(items []dialogItem, hwnd, bits, mask int) bool {
+    for i := range items {
+        if items[i].Handle == hwnd {
+            items[i].Style = items[i].Style &^ mask | bits
+
+            return true
+        }
+    }
+
+    return false
 }
 
 // writeWindowField applies a mask to one guest field. It preserves adjacent
@@ -227,6 +311,10 @@ func (m *Machine) writeWindowField(hwnd, index, width, value, mask int) int {
     switch {
         case offset == qwlStyle && width == dwordBytes:
             view.setWindowStyle(hwnd, value, mask)
+
+            if mask & (buttonKindMask | bsBitmap | bsText) != 0 {
+                view.loadButtonBitmap(hwnd, m.Image)
+            }
 
             return pmTrue
 
@@ -275,6 +363,47 @@ func (m *Machine) winSetWindowUShort(p params) int {
     return m.writeWindowField(p[0], p[1], wordBytes, p[2], wordMask)
 }
 
+// classProcedure returns a callable PM class procedure when dispatch
+// differs from the general WinDefWindowProc fallback.
+func (p *Presentation) classProcedure(h int) *flatExport {
+    switch p.systemClasses[h] {
+        case wcFrame:
+            return frameWindowProc
+
+        case wcListBox:
+            return listWindowProc
+
+        case wcStatic:
+            return staticWindowProc
+    }
+
+    return nil
+}
+
+// windowProcedure resolves the installed subclass or the built-in
+// procedure that the caller can save and invoke through QWP_PFNWP.
+func (m *Machine) windowProcedure(view *Presentation, h int) int {
+    if proc := view.procs[h]; proc != nullPointer {
+        return proc
+    }
+
+    if original := view.classProcedure(h); original != nil {
+        return m.procedureAddress(original)
+    }
+
+    return nullPointer
+}
+
+// replaceWindowProcedure restores native class dispatch when the caller
+// removes a subclass by reinstalling its original PM procedure.
+func (m *Machine) replaceWindowProcedure(view *Presentation, h, proc int) {
+    if original := view.classProcedure(h); original != nil && proc == m.procedures[original] {
+        proc = nullPointer
+    }
+
+    view.procs[h] = proc
+}
+
 // winSetWindowPtr stores four guest bytes or replaces the QWP_PFNWP
 // procedure. It returns a success flag even if the previous value was null.
 func (m *Machine) winSetWindowPtr(p params) int {
@@ -285,7 +414,7 @@ func (m *Machine) winSetWindowPtr(p params) int {
             return m.pmFailure(pmerrInvalidHWND)
         }
 
-        view.procs[p[0]] = p[2]
+        m.replaceWindowProcedure(view, p[0], p[2])
 
         return pmTrue
     }
@@ -305,13 +434,11 @@ func (m *Machine) winQueryWindowPtr(p params) int {
     }
 
     view := m.messageFrame(p[0])
-    proc := view.procs[p[0]]
-
-    if proc == nullPointer && !view.liveWindow(p[0]) {
+    if !view.hasFields(p[0]) {
         return m.pmFailure(pmerrInvalidHWND)
     }
 
-    return proc
+    return m.windowProcedure(view, p[0])
 }
 
 // winQueryWindowULong reads the same flat field as WinQueryWindowPtr.

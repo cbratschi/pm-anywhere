@@ -34,6 +34,8 @@ func (m *Machine) winProcessDlg(p params) int {
         return dialogError
     }
 
+    m.resumeDialog(p[0])
+
     if m.manualFrame &&
         m.systemClasses[p[0]] == wcFrame &&
         p[0] != m.frameHWND {
@@ -45,6 +47,23 @@ func (m *Machine) winProcessDlg(p params) int {
         return m.processStandardDialog()
     }
 
+    if m.templateWindow && p[0] == m.clientHWND && m.modal == nil {
+        if !m.liveWindow(p[0]) {
+            m.pmFailure(pmerrInvalidHWND)
+
+            return dialogError
+        }
+
+        d := &modalDialog{result: didCancel}
+        m.modal = d
+        result := m.processTemplate(p[0], d)
+        m.modal = nil
+
+        m.retainDialog()
+
+        return result
+    }
+
     if m.previous == nil || p[0] != m.clientHWND {
         return dialogError
     }
@@ -54,8 +73,13 @@ func (m *Machine) winProcessDlg(p params) int {
     return m.processDialog(p[0], m.modal)
 }
 
-// winDismissDlg records the result and ends the active guest dialog.
+// winDismissDlg hides a template dialog and completes its modal wait, if any.
+// A program-built frame returns control to the caller of WinProcessDlg.
 func (m *Machine) winDismissDlg(p params) int {
+    if m.templateWindow && p[0] == m.clientHWND {
+        return m.dismissTemplate(p[0], p[1])
+    }
+
     if m.modal == nil && !m.FixedDialog() {
         return pmFalse
     }
@@ -85,15 +109,22 @@ func (m *Machine) winEnumDlgItem(p params) int {
 
 // winSendDlgItemMsg sends a message to a child identified by its dialog ID.
 func (m *Machine) winSendDlgItemMsg(p params) int {
-    return m.send(m.children[pair{p[0], p[1]}], p[2], p[3], p[4])
+    child := m.messageFrame(p[0]).children[pair{p[0], p[1]}]
+
+    if child == nullHandle {
+        return unhandledMessage
+    }
+
+    return m.sendWindowMessage(params{child, p[2], p[3], p[4]})
 }
 
 // numericItem looks up an existing child with a 16-bit dialog ID.
 // A missing item must not silently address a different control via truncation.
 func (m *Machine) numericItem(parent, id int) int {
-    h := m.children[pair{parent, id}]
+    view := m.messageFrame(parent)
+    h := view.children[pair{parent, id}]
 
-    if uint32(id) > wordMask || h == nullHandle || m.destroying[h] {
+    if uint32(id) > wordMask || h == nullHandle || view.destroying[h] {
         m.pmFailure(pmerrInvalidHWND)
 
         return nullHandle
@@ -113,7 +144,7 @@ func (m *Machine) winQueryDlgItemShort(p params) int {
         return pmFalse
     }
 
-    text := strings.Trim(m.titles[h], " \t")
+    text := strings.Trim(m.messageFrame(h).titles[h], " \t")
 
     if p[3] != pmFalse {
         value, err := strconv.ParseInt(text, decimal, wordBits)
@@ -151,7 +182,7 @@ func (m *Machine) winSetDlgItemShort(p params) int {
         value = int(int16(p[2]))
     }
 
-    m.titles[h] = strconv.Itoa(value)
+    m.messageFrame(h).titles[h] = strconv.Itoa(value)
 
     return pmTrue
 }
@@ -159,9 +190,10 @@ func (m *Machine) winSetDlgItemShort(p params) int {
 // winQueryDlgItemTextLength counts guest characters without the final NUL.
 // The item ID is a full ULONG, unlike the numeric dialog helpers' USHORT.
 func (m *Machine) winQueryDlgItemTextLength(p params) int {
-    h := m.children[pair{p[0], p[1]}]
+    view := m.messageFrame(p[0])
+    h := view.children[pair{p[0], p[1]}]
 
-    if h == nullHandle || m.destroying[h] {
+    if h == nullHandle || view.destroying[h] {
         return m.pmFailure(pmerrInvalidHWND)
     }
 
@@ -170,9 +202,10 @@ func (m *Machine) winQueryDlgItemTextLength(p params) int {
 
 // winQueryDlgItemText writes the available text up to the caller's buffer length.
 func (m *Machine) winQueryDlgItemText(p params) int {
-    h := m.children[pair{p[0], p[1]}]
+    view := m.messageFrame(p[0])
+    h := view.children[pair{p[0], p[1]}]
 
-    if h == nullHandle || m.destroying[h] || int32(p[2]) <= 0 || p[3] == nullPointer {
+    if h == nullHandle || view.destroying[h] || int32(p[2]) <= 0 || p[3] == nullPointer {
         return pmFalse
     }
 
@@ -181,15 +214,14 @@ func (m *Machine) winQueryDlgItemText(p params) int {
 
 // winSetDlgItemText changes the title of an existing dialog child.
 func (m *Machine) winSetDlgItemText(p params) int {
-    h := m.children[pair{p[0], p[1]}]
+    view := m.messageFrame(p[0])
+    h := view.children[pair{p[0], p[1]}]
 
-    if h == nullHandle {
+    if h == nullHandle || view.destroying[h] {
         return pmFalse
     }
 
-    m.titles[h] = m.queueText(p[2])
-
-    return pmTrue
+    return m.winSetWindowText(params{h, p[2]})
 }
 
 // winMapDlgPoints converts signed POINTL coordinates in place using the
@@ -228,31 +260,55 @@ func (m *Machine) winFontDlg(p params) int {
 
 // winDefFileDlgProc applies default dialog handling to file chooser messages.
 func (m *Machine) winDefFileDlgProc(p params) int {
+    if m.modal != nil && m.modal.files != nil && p[0] == m.clientHWND {
+        return m.modal.files.dispatch(p)
+    }
+
     return m.winDefDlgProc(p)
 }
 
-// winFileDlg runs the guest file chooser and writes the selected virtual path and
-// result.
+// winFileDlg runs the guest file chooser and writes a virtual path or
+// FILEDLG.papszFQFilename list. A host picker supplies at most one entry.
 func (m *Machine) winFileDlg(p params) int {
     dialog := p[2]
-    save := m.word(dialog + fileFlagsOffset) & fdsSaveAsDialog != 0
+
+    if !m.guestBuffer(dialog, fileListOffset, dataPermissions) {
+        return nullHandle
+    }
+
+    flags := m.word(dialog + fileFlagsOffset)
+    save := flags & fdsSaveAsDialog != 0
+    multiple := flags & fdsMultipleSel != 0
+
+    if multiple && (m.word(dialog) < fileListEnd || !m.guestBuffer(dialog, fileListEnd, dataPermissions)) {
+        return nullHandle
+    }
 
     if m.canShowDialog() && m.Choose == nil && (!save || m.ChooseSave == nil) {
-        return m.chooseDocument(dialog, save)
+        return m.chooseDocument(p)
     }
 
     path := m.pick(save)
+    result := didCancel
 
-    if path == "" {
-        m.words(dialog + fileResultOffset, didCancel)
+    var files []string
 
-        return pmTrue
+    if path != "" {
+        result = didOK
+
+        if multiple {
+            picker := filePicker{Machine: m, save: save, folder: m.Drive.resolve(".")}
+            file := picker.path(path)
+
+            if file == "" || m.Drive.dirs[file] {
+                return nullHandle
+            }
+
+            files = []string{file}
+        }
     }
 
-    m.words(dialog + fileResultOffset, didOK)
-    m.putText(dialog + filePathOffset, path, guestPathBytes)
-
-    return pmTrue
+    return guestBool(m.finishFileDialog(dialog, result, multiple, path, files))
 }
 
 // winMessageBox waits for an explicit guest button in an interactive PM frame.

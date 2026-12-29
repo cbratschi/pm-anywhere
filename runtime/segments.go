@@ -1,5 +1,7 @@
 package pm
 
+import "slices"
+
 // Drawing modes, editing modes and initial attribute numbers from PMGPI.H.
 // The two low drawing-mode bits independently enable output and retention.
 const (
@@ -20,8 +22,9 @@ const (
     unnamedSegment = 0 // Not eligible for correlation.
     untagged       = 0 // Output without a pick identifier.
 
-    // Bound all retained headers and orders across a presentation, including
-    // invisible segments. Limit their immutable text payload separately.
+    // Bound all retained headers, orders and contour vertices across a
+    // presentation, including invisible segments. Limit their immutable text
+    // payload separately.
     maxPictureOrders = 16384
     maxPictureText   = maxFile
 )
@@ -162,6 +165,66 @@ func (m *Machine) gpiQuerySegmentAttrs(p params) int {
     return readSegmentFlag(s.flags, p[2])
 }
 
+// gpiQuerySegmentNames returns the retained identifiers in ascending order.
+// An empty or inverted range probes only its first identifier.
+func (m *Machine) gpiQuerySegmentNames(p params) int {
+    s := m.checkedSpace(p[0])
+    first, last, limit, out := int(int32(p[1])), int(int32(p[2])), int(int32(p[3])), p[4]
+
+    switch {
+        case s == nil:
+            m.pmFailure(pmerrInvHPS)
+
+            return gpiAltError
+
+        case s.options & microSpace != 0:
+            m.pmFailure(pmerrInvMicroPS)
+
+            return gpiAltError
+
+        case first <= unnamedSegment || last <= unnamedSegment:
+            m.pmFailure(pmerrInvSegmentName)
+
+            return gpiAltError
+
+        case limit < 0:
+            m.pmFailure(pmerrInvLengthOrCount)
+
+            return gpiAltError
+    }
+
+    ids := make([]int, 0, len(s.segments.picture))
+
+    for _, segment := range s.segments.picture {
+        if segment.id >= first && segment.id <= max(first, last) {
+            ids = append(ids, segment.id)
+        }
+    }
+
+    count := min(len(ids), limit)
+
+    if count == 0 {
+        return count
+    }
+
+    slices.Sort(ids)
+
+    data := make([]byte, count * dwordBytes)
+
+    for i, id := range ids[:count] {
+        le.PutUint32(data[i * dwordBytes:], uint32(id))
+    }
+
+    if !m.guestBuffer(out, len(data), writeAccess) ||
+        memWrite(m.handle, uint64(out), &data[0], uintptr(len(data))) != ucSuccess {
+        m.pmFailure(pmerrParameterRange)
+
+        return gpiAltError
+    }
+
+    return count
+}
+
 // gpiOpenSegment opens an existing segment at its end or appends a new one.
 // Segment identifiers are signed nonnegative LONGs, independent of guest handles.
 func (m *Machine) gpiOpenSegment(p params) int {
@@ -176,14 +239,17 @@ func (m *Machine) gpiOpenSegment(p params) int {
     segment := c.find(id)
 
     if segment == nil {
-        if m.pictureBudget.orders >= maxPictureOrders {
-            return pmFalse
-        }
-
         segment = &graphicSegment{id: id, flags: c.initial}
-        c.picture = append(c.picture, segment)
 
-        m.pictureBudget.orders++
+        if c.mode & retainOnly != 0 {
+            if m.pictureBudget.orders >= maxPictureOrders {
+                return pmFalse
+            }
+
+            c.picture = append(c.picture, segment)
+
+            m.pictureBudget.orders++
+        }
     }
 
     c.open = segment
@@ -225,13 +291,20 @@ func (m *Machine) gpiQueryTag(p params) int {
 
 // forgetSegment releases the charge for the header and all retained primitives.
 func (p *Presentation) forgetSegment(segment *graphicSegment) {
-    p.pictureBudget.orders -= len(segment.orders) + 1
+    p.pictureBudget.orders--
+
+    for _, order := range segment.orders {
+        p.pictureBudget.orders -= order.charge()
+    }
+
     p.pictureBudget.textBytes -= segment.textBytes
 }
 
-// discardSpace releases retained picture storage with the PS or its window.
+// discardSpace releases selected regions and retained pictures with the PS or its window.
 func (p *Presentation) discardSpace(h int) {
     if space := p.spaces[h]; space != nil {
+        p.discardSpaceClips(h, space, noSavedClips)
+
         for _, segment := range space.segments.picture {
             p.forgetSegment(segment)
         }

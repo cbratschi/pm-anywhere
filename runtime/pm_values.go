@@ -32,16 +32,15 @@ const (
     buttonDrawState = -43 // USERBUTTON.fsStateOld for the next BN_PAINT notification.
 )
 
-// scrollCorrection and the slider slots retain state outside the guest window data.
+// sliderShaft and the remaining slots retain state outside the guest window data.
 // The first four slider keys descend in SMA_* selector order.
 const (
-    scrollCorrection = -41  // A range correction has already been sent to the owner.
-    sliderShaft      = -100 // Shaft dimensions and base for the four SMA_* selectors.
-    sliderOffset     = -101 // Shaft position relative to the control.
-    sliderArmSize    = -102 // Slider arm dimensions.
-    sliderArmPos     = -103 // Slider arm position along the shaft.
-    sliderScale1     = -104 // First scale from the slider control data.
-    sliderScale2     = -105 // Second scale from the slider control data.
+    sliderShaft   = -100 // Shaft dimensions and base for the four SMA_* selectors.
+    sliderOffset  = -101 // Shaft position relative to the control.
+    sliderArmSize = -102 // Slider arm dimensions.
+    sliderArmPos  = -103 // Slider arm position along the shaft.
+    sliderScale1  = -104 // First scale from the slider control data.
+    sliderScale2  = -105 // Second scale from the slider control data.
 )
 
 // helpAssociation and helpHookProc link guest help state to an owner or a message queue.

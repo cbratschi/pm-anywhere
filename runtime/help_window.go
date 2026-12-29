@@ -16,7 +16,9 @@ const (
     helpContents = -1
     helpIndex    = -2
     helpUsage    = -3
-    helpResults  = -4 // Search results in an independent book window.
+    helpResults  = -4
+    helpHistory  = -5 // Viewed pages in session order.
+    helpKeys     = -6
 )
 
 // Help window coordinates use logical 96 DPI pixels, like dialog resources.
@@ -29,7 +31,7 @@ const (
     helpPadding    = 6 // White paper between the article and the one-pel border.
     helpRim        = 1
     helpEdge       = helpPadding + helpRim
-    helpFooter     = 52 // Button row and the paper margin beneath the article.
+    helpFooter     = 43 // Warp 4 control area and paper margin beneath the article.
     helpBottom     = helpHeight - helpFooter
     helpLine       = 18
     helpRowGap     = 4 // Separation between selectable directory and search rows in logical pels.
@@ -38,23 +40,25 @@ const (
     helpWheelStep  = 2 * helpLine // Keep the reader's original two-line wheel increment.
 )
 
-// Help window command IDs are private to its own presentation.
+// helpPrevious and the other CTRL_*_ID values are defined in PMHELP.H.
+// They belong to the IPF control area, independent of standard dialog IDs.
 const (
-    helpPrevious     = 1
-    helpClose        = 2
-    helpShowIndex    = 4
-    helpShowContents = 5
-    helpUp           = 6
-    helpDown         = 7
-    helpQuery        = 8 // WC_ENTRYFIELD containing the search text.
-    helpSearch       = 9
+    helpPrevious     = 1   // CTRL_PREVIOUS_ID
+    helpSearch       = 2   // CTRL_SEARCH_ID
+    helpPrint        = 3   // CTRL_PRINT_ID
+    helpShowIndex    = 4   // CTRL_INDEX_ID
+    helpShowContents = 5   // CTRL_CONTENTS_ID
+    helpBack         = 6   // CTRL_BACK_ID
+    helpForward      = 7   // CTRL_FORWARD_ID
+    helpUserIDBase   = 257 // CTRL_USER_ID_BASE
 )
 
 // helpPosition restores both the topic and the reading position on Previous.
 type helpPosition struct {
     topic    int
     top      int    // Pixel offset from the start of the article.
-    query    string // Search to restore when returning to a results list.
+    query    string // Search to restore when returning to a results list or a highlighted section.
+    scope    int    // Selected IPF search scope, or zero outside a search.
     panel    int    // Selected child topic when replacing a dependent viewport.
     selected bool   // Distinguish an explicit selection from the authored default.
 }
@@ -67,11 +71,13 @@ type helpWindow struct {
     page      helpPage
     current   helpPosition
     previous  []helpPosition
-    focusLink int      // Zero-based link index, or -1 before keyboard navigation.
-    bar       int      // WC_SCROLLBAR child belonging to this reader.
-    search    int      // Entry field of an independent viewer, absent in guest dialogs.
-    language  string   // Language of the current system captions.
-    picture   *Drawing // Visible illustration when there is no modal owner.
+    viewed    []int             // Recently viewed topics in chronological order, including repeats.
+    focusLink int               // Zero-based link index, or -1 before keyboard navigation.
+    bar       int               // WC_SCROLLBAR child belonging to this reader.
+    search    *helpSearchDialog // Active query while the book is suspended.
+    query     string            // Last accepted search string in this book.
+    language  string            // Language of the current system captions.
+    picture   *Drawing          // Visible illustration when there is no modal owner.
 }
 
 // showHelp runs the Help Manager on the same event loop as other PM dialogs.
@@ -97,8 +103,8 @@ func (m *Machine) showHelp(title string, book *ipf.Book, topic int) int {
     return rcOK
 }
 
-// prepare sets up the same PM controls for a system help window and an
-// independently opened book. Only the latter owns its search entry field.
+// prepare sets up the same PM controls and actions for a system help
+// window and an independently opened book.
 func (w *helpWindow) prepare(title string) {
     if title == "" {
         title = w.book.Title
@@ -118,10 +124,9 @@ func (w *helpWindow) prepare(title string) {
     w.language = w.SystemLanguage
 
     w.buttons()
-
-    if w.viewer == w {
-        w.searchControls()
-    }
+    w.menus()
+    w.shortcuts()
+    w.rememberTopic()
 
     w.bar = w.addSystemControl(
         fidVertScroll,
@@ -139,60 +144,82 @@ func (w *helpWindow) prepare(title string) {
 
 // local translates system captions without changing text from the guest.
 func (w *helpWindow) local(english, german string) string {
-    if w.SystemLanguage == "de" {
-        return german
-    }
-
-    return english
+    return w.dialogLabel(english, german)
 }
 
-// buttons creates standard PM push buttons along the bottom of the help client.
+// buttons builds the standard IPF cover-page controls in PMHELP.H order.
+// Widths are logical pels measured on Warp 4 and in the Toolkit IPF
+// Reference. Longer translations expand only their own buttons.
 func (w *helpWindow) buttons() {
     const (
-        margin = 9  // Logical pels around the footer row.
-        pitch  = 98 // Distance between the left edges of neighboring buttons.
-        width  = 92
-        height = 25
+        left          = 2 // Warp 4 control area, relative to the inside of the frame.
+        bottom        = 3
+        gap           = 3
+        height        = 28
+        inset         = 7 // Text clearance on each side of a translated caption.
+        previousWidth = 69
+        searchWidth   = 68
+        printWidth    = 58
+        indexWidth    = 48
+        contentsWidth = 68
+        backWidth     = 44
+        forwardWidth  = 65
     )
 
-    labels := []struct {
-        id   int
-        text string
+    controls := []struct {
+        id    int
+        text  string
+        width int
     }{{
-        id:   helpPrevious,
-        text: w.local("~Previous", "~Zurück"),
+        id:    helpPrevious,
+        text:  w.local("Pr~evious", "~Zurück"),
+        width: previousWidth,
     }, {
-        id:   helpShowContents,
-        text: w.local("~Contents", "~Inhalt"),
+        id:    helpSearch,
+        text:  w.local("~Search...", "~Suchen..."),
+        width: searchWidth,
     }, {
-        id:   helpShowIndex,
-        text: w.local("~Index", "Inde~x"),
+        id:    helpPrint,
+        text:  w.local("~Print...", "~Drucken..."),
+        width: printWidth,
     }, {
-        id:   helpUp,
-        text: w.local("Page ~up", "Bild a~uf"),
+        id:    helpShowIndex,
+        text:  w.local("~Index", "Inde~x"),
+        width: indexWidth,
     }, {
-        id:   helpDown,
-        text: w.local("Page ~down", "Bild a~b"),
+        id:    helpShowContents,
+        text:  w.local("~Contents", "~Inhalt"),
+        width: contentsWidth,
     }, {
-        id:   helpClose,
-        text: w.local("C~lose", "~Schliessen"),
+        id:    helpBack,
+        text:  w.local("~Back", "~Rückwärts"),
+        width: backWidth,
+    }, {
+        id:    helpForward,
+        text:  w.local("~Forward", "~Vorwärts"),
+        width: forwardWidth,
     }}
 
-    for i, label := range labels {
-        if h := w.children[pair{w.clientHWND, label.id}]; h != nullHandle {
-            w.titles[h] = label.text
-        } else {
-            w.addSystemControl(
-                label.id,
-                wcButton,
-                bsPushButton,
-                label.text,
-                margin + pitch * i,
-                margin,
-                width,
-                height,
-            )
+    x := left
+
+    for _, control := range controls {
+        if control.id == helpShowContents && !w.book.Document {
+            break
         }
+
+        label := strings.ReplaceAll(control.text, "~", "")
+        width := max(control.width, w.face(w.clientHWND).Metrics().Width(label) + 2 * inset)
+        h := w.children[pair{w.clientHWND, control.id}]
+
+        if h == nullHandle {
+            w.addSystemControl(control.id, wcButton, bsPushButton, control.text, x, bottom, width, height)
+        } else {
+            w.titles[h] = control.text
+
+            w.setWindowPosition(params{h, nullHandle, x, bottom, width, height, swpMove | swpSize})
+        }
+
+        x += width + gap
     }
 }
 
@@ -208,8 +235,14 @@ func (w *helpWindow) open(pos helpPosition) bool {
         case helpUsage:
             w.instructions(&page)
 
+        case helpKeys:
+            w.keyInstructions(&page)
+
+        case helpHistory:
+            w.viewedPages(&page)
+
         case helpResults:
-            w.results(&page, pos.query)
+            w.results(&page, pos)
 
         default:
             parts, err := w.book.Article(pos.topic)
@@ -222,6 +255,14 @@ func (w *helpWindow) open(pos helpPosition) bool {
 
             if !page.splitPanels(parts, w.book, pos) {
                 page.layout(parts, w.book)
+            }
+
+            if pos.scope == searchCurrent {
+                page.findMatches(pos.query)
+
+                if len(page.matches) == 0 {
+                    page.title += w.local(" - No matching text", " - Kein passender Text")
+                }
             }
     }
 
@@ -302,8 +343,12 @@ func (w *helpWindow) instructions(page *helpPage) {
     page.title = w.local("Using Help", "Hilfe benutzen")
     lines := []string{
         w.local(
-            "Choose Contents to browse topics or Index for an alphabetical list.",
-            "Inhalt zeigt die Themen nach Kapiteln. Index sortiert sie alphabetisch.",
+            "Choose Options, Contents to browse topics or Index for an alphabetical list.",
+            "Optionen, Inhalt zeigt die Themen nach Kapiteln. Index sortiert sie alphabetisch.",
+        ),
+        w.local(
+            "Choose Search to find a word or phrase in a section or in the index.",
+            "Suchen findet Wörter oder Ausdrücke in einem Abschnitt oder im Index.",
         ),
         w.local(
             "Click a blue link or press Tab and Enter to follow it.",
@@ -314,8 +359,8 @@ func (w *helpWindow) instructions(page *helpPage) {
             "Blättern Sie mit den Pfeiltasten oder Bild auf und Bild ab.",
         ),
         w.local(
-            "Choose Previous to return to the last topic. Press Esc to close Help.",
-            "Zurück öffnet das letzte Thema. Esc schliesst die Hilfe.",
+            "Choose Previous or press Esc to go back. Press F3 to close Help.",
+            "Zurück oder Esc öffnet das letzte Thema. F3 schliesst die Hilfe.",
         ),
     }
 
@@ -360,6 +405,8 @@ func (w *helpWindow) visit(next helpPosition) {
     }
 
     w.previous = append(w.previous, old)
+
+    w.rememberTopic()
 }
 
 // back restores the previous article including its scroll offset.
@@ -369,8 +416,10 @@ func (w *helpWindow) back() {
     if last >= 0 && w.open(w.previous[last]) {
         w.previous = w.previous[:last]
 
-        if w.current.topic == helpResults {
-            w.titles[w.search] = w.current.query
+        w.rememberTopic()
+
+        if w.current.query != "" {
+            w.query = w.current.query
         }
     }
 }
@@ -410,13 +459,21 @@ func (w *helpWindow) message(msg event) {
             return
 
         case command:
+            w.focus = w.clientHWND
+
             switch msg[2] & wordMask {
-                case helpClose:
+                case helpExit:
                     w.dismiss()
 
                     return
 
                 case helpPrevious:
+                    if len(w.previous) == 0 && !w.book.Document {
+                        w.dismiss()
+
+                        return
+                    }
+
                     w.back()
 
                 case helpShowContents:
@@ -425,14 +482,26 @@ func (w *helpWindow) message(msg event) {
                 case helpShowIndex:
                     w.follow(helpIndex)
 
-                case helpUp:
-                    w.current.top -= helpStep
+                case helpBack, helpForward:
+                    if topic, ok := w.adjacent(msg[2] & wordMask); ok {
+                        w.follow(topic)
+                    }
 
-                case helpDown:
-                    w.current.top += helpStep
+                case helpShowHistory:
+                    if len(w.viewed) != 0 {
+                        w.follow(helpHistory)
+                    }
 
                 case helpSearch:
-                    w.find()
+                    w.beginSearch()
+
+                    return
+
+                case helpShowUsage:
+                    w.follow(helpUsage)
+
+                case helpShowKeys:
+                    w.follow(helpKeys)
             }
 
         case wmButton1Click:

@@ -166,7 +166,8 @@ func (m *Machine) winSwitchToProgram(p params) int {
     }
 
     m.activeWindow = window
-    m.focus = m.clientHWND
+
+    m.transferFocus(m.clientHWND, fcDefault)
 
     return rcOK
 }

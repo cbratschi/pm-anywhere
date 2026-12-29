@@ -10,7 +10,7 @@ import (
 // can set the title and library after WinCreateHelpInstance returns.
 type helpInstance struct {
     owner   int
-    table   int // HELPTABLE address or a resource ID with a high word of 0xffff.
+    table   helpTable
     title   string
     library string
     busy    bool // Prevent a callback from recursively opening the same window.
@@ -18,20 +18,23 @@ type helpInstance struct {
 
 // Help Manager display requests and notifications exchanged with the guest.
 const (
-    wmHelp       = 0x22
-    hmDisplay    = 0x222
-    hmGeneral    = 0x223
-    hmSetTitle   = 0x227
-    hmIndex      = 0x22a
-    hmContents   = 0x22b
-    hmKeys       = 0x22c
-    hmSetLibrary = 0x22d
-    hmQueryKeys  = 0x230
+    wmHelp        = 0x22
+    hmDisplay     = 0x222
+    hmGeneral     = 0x223
+    hmLoadTable   = 0x225 // HM_LOAD_HELP_TABLE
+    hmCreateTable = 0x226 // HM_CREATE_HELP_TABLE
+    hmSetTitle    = 0x227
+    hmIndex       = 0x22a
+    hmContents    = 0x22b
+    hmKeys        = 0x22c
+    hmSetLibrary  = 0x22d
+    hmQueryKeys   = 0x230
 )
 
 // Help Manager return codes identify a missing file, an unreadable format
 // and a valid book with no matching topic.
 const (
+    helpMissingTable = 0x1009 // HMERR_HELPTABLE_UNDEFINE
     helpOpenError    = 0x2003
     helpInvalidBook  = 0x2006
     helpMissingPanel = 0x2010
@@ -41,16 +44,27 @@ const (
 // A missing or truncated initialization record cannot create a help instance.
 func (m *Machine) createHelp(at int) int {
     const (
-        resultOffset  = dwordBytes      // HELPINIT.ulReturnCode.
-        tableOffset   = 3 * dwordBytes  // HELPINIT.phtHelpTable.
-        titleOffset   = 8 * dwordBytes  // HELPINIT.pszHelpWindowTitle.
-        libraryOffset = 10 * dwordBytes // HELPINIT.pszHelpLibraryName.
+        resultOffset  = dwordBytes               // HELPINIT.ulReturnCode.
+        tableOffset   = 3 * dwordBytes           // HELPINIT.phtHelpTable.
+        moduleOffset  = tableOffset + dwordBytes // HELPINIT.hmodHelpTableModule.
+        titleOffset   = 8 * dwordBytes           // HELPINIT.pszHelpWindowTitle.
+        libraryOffset = 10 * dwordBytes          // HELPINIT.pszHelpLibraryName.
         initBytes     = libraryOffset + dwordBytes
         maxInstances  = 64 // Bound retained guest windows and library names per process.
     )
 
-    if at == nullPointer || m.word(at) < initBytes || len(m.services.help) >= maxInstances {
+    if !m.guestBuffer(at, initBytes, readAccess) ||
+        !m.guestBuffer(at + resultOffset, dwordBytes, writeAccess) ||
+        m.word(at) < initBytes || len(m.services.help) >= maxInstances {
         return nullHandle
+    }
+
+    //HELPINIT can precede the installation of a usable help table
+    ref := m.word(at + tableOffset)
+    table := helpTable{address: ref}
+
+    if ref >> wordBits == helpResourceTag {
+        table, _ = m.resourceHelpTable(m.word(at + moduleOffset), ref & wordMask)
     }
 
     if m.services.help == nil {
@@ -61,7 +75,7 @@ func (m *Machine) createHelp(at int) int {
     //the help manager exposes a subclassable window without a visible frame
     m.parents[handle] = hwndObject
     m.services.help[handle] = &helpInstance{
-        table:   m.word(at + tableOffset),
+        table:   table,
         title:   m.text(m.word(at + titleOffset)),
         library: m.text(m.word(at + libraryOffset)),
     }
@@ -105,7 +119,7 @@ func (m *Machine) destroyHelp(handle int) int {
 
     delete(m.services.help, handle)
 
-    for p := m.messageSource(); p != nil; p = p.previous {
+    for p := range m.messageFrames {
         if p.parents[handle] == hwndObject {
             p.releaseFields(handle)
             p.finishUpdate(handle)
@@ -128,6 +142,17 @@ func (m *Machine) destroyHelp(handle int) int {
 // File lookup and decoding are deferred until the program requests a topic.
 func (m *Machine) helpMessage(h *helpInstance, msg, a, b int) int {
     switch msg {
+        case hmLoadTable:
+            //PMHELP.H packs the resource ID below the 0xffff identity flag
+            if a >> wordBits != helpResourceTag {
+                return helpMissingTable
+            }
+
+            return h.replaceTable(m.resourceHelpTable(b, a & wordMask))
+
+        case hmCreateTable:
+            return h.replaceTable(m.memoryHelpTable(a))
+
         case hmSetTitle:
             h.title = m.text(a)
 
@@ -311,31 +336,62 @@ func (m *Machine) queryHelp(window int) int {
     return 0
 }
 
-// contextHelp handles WM_HELP only after the application's own window
-// procedure has declined the request. A matching dialog or control takes
-// precedence over the frame's general panel.
-func (m *Machine) contextHelp(window, item int) int {
+// defaultHelp forwards an unhandled WM_HELP through the parent chain.
+// A row of push buttons can be nested several levels inside a dialog.
+// Give each guest procedure a chance to select its own help panel before
+// consulting the Help Manager at the client or top-level window.
+func (m *Machine) defaultHelp(window, a, b int) int {
+    for range maxWindowDepth {
+        parent := m.parents[window]
+
+        if window == m.clientHWND || window == m.frameHWND ||
+            parent == nullHandle || parent == hwndDesktop {
+            return m.contextHelp(window, a & wordMask, b & wordMask)
+        }
+
+        if parent == window || m.destroying[parent] || m.depth >= maxCallbackDepth {
+            return unhandledMessage
+        }
+
+        if m.procs[parent] != nullPointer {
+            return m.send(parent, wmHelp, a, b)
+        }
+
+        window = parent
+    }
+
+    return unhandledMessage
+}
+
+// contextHelp handles WM_HELP after the guest declines it. A Help button
+// asks about the focused item regardless of the button's own QWS_ID.
+func (m *Machine) contextHelp(window, item, source int) int {
+    const (
+        focusItem = 0 // An unqualified WM_HELP requests the focused item.
+        noPanel   = 0 // HELPTABLE has no panel for this window.
+    )
+
     h := m.services.help[m.queryHelp(window)]
 
     if h == nil {
-        return 0
+        return unhandledMessage
     }
 
-    if item == 0 || item == 3 {
+    if item == focusItem || source == cmdSrcPushButton {
         item = m.winQueryWindowUShort(params{m.focus, qwsID})
     }
 
     id := m.generalPanel(h, window, item)
 
-    if id == 0 && window == m.clientHWND && m.ResourceID != 0 {
+    if id == noPanel && window == m.clientHWND && m.ResourceID != nullHandle {
         id = m.tablePanel(h.table, m.ResourceID, item)
     }
 
-    if id == 0 {
-        return m.helpMessage(h, hmGeneral, 0, 0)
+    if id == noPanel {
+        return m.helpMessage(h, hmGeneral, unusedParam, unusedParam)
     }
 
-    return m.helpMessage(h, hmDisplay, int(id), 0)
+    return m.helpMessage(h, hmDisplay, int(id), unusedParam)
 }
 
 // generalPanel resolves a PM window ID against the application's help table.
@@ -347,90 +403,4 @@ func (m *Machine) generalPanel(h *helpInstance, window, item int) uint16 {
     id := m.winQueryWindowUShort(params{window, qwsID})
 
     return m.tablePanel(h.table, id, item)
-}
-
-// tablePanel reads packed HELPTABLE entries up to the zero window ID.
-// Resource tables stay inside the LX. In-memory tables have a finite scan limit.
-func (m *Machine) tablePanel(table, window, item int) uint16 {
-    if table == 0 || window == 0 {
-        return 0
-    }
-
-    var records []byte
-
-    resource := uint32(table) >> 16 == 0xffff
-
-    if resource {
-        records = m.Image.Resource(rtHelpTable, table & wordMask)
-    }
-
-    for i := 0; i < 4096; i += 8 {
-        var record []byte
-
-        if resource {
-            if i + 8 > len(records) {
-                return 0
-            }
-
-            record = records[i : i + 8]
-        } else {
-            if le.Uint16(m.read(table + i, 2)) == 0 {
-                return 0
-            }
-
-            record = m.read(table + i, 8)
-        }
-
-        id := int(le.Uint16(record))
-
-        if id == 0 {
-            break
-        }
-
-        if id != window {
-            continue
-        }
-
-        sub := le.Uint32(record[2:])
-
-        if sub >> 16 == 0xffff && item > 0 {
-            entries := m.Image.Resource(rtHelpSubTable, int(sub & wordMask))
-
-            if panel := subtablePanel(entries, item); panel != 0 {
-                return panel
-            }
-        }
-
-        return le.Uint16(record[6:])
-    }
-
-    return 0
-}
-
-// subtablePanel reads an RT_HELPSUBTABLE with a record width in words.
-// Extra words in each entry are application-defined and do not name topics.
-func subtablePanel(entries []byte, item int) uint16 {
-    if len(entries) < 2 {
-        return 0
-    }
-
-    step := int(le.Uint16(entries)) * 2
-
-    if step < 4 {
-        return 0
-    }
-
-    for pos := 2; pos + step <= len(entries); pos += step {
-        id := le.Uint16(entries[pos:])
-
-        if id == 0 {
-            break
-        }
-
-        if int(id) == item {
-            return le.Uint16(entries[pos + 2:])
-        }
-    }
-
-    return 0
 }

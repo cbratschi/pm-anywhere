@@ -9,6 +9,32 @@ import (
     "pmanywhere/program"
 )
 
+// browserBackID and its siblings identify the buttons created by File
+// Browser 1.01. These IDs belong to the fixture's toolbar, not its menu.
+const (
+    browserBackID    = 102
+    browserForwardID = 103
+    browserHomeID    = 104
+    browserRefreshID = 105
+    browserApplyID   = 140
+)
+
+// browserButton resolves a visible toolbar control before activating it.
+// File Browser can rebuild this strip when switching to a settings page.
+func browserButton(t *testing.T, m *Machine, id int) int {
+    t.Helper()
+
+    for _, button := range m.Buttons {
+        if button.Command == id {
+            return button.Handle
+        }
+    }
+
+    t.Fatalf("missing File Browser toolbar control %d", id)
+
+    return nullHandle
+}
+
 // browserLine locates a GPI run by guest-supplied text. Finding a virtual file
 // through Drive.Names would not verify that the application displayed it.
 func browserLine(t *testing.T, m *Machine, text string) TextRun {
@@ -132,11 +158,11 @@ func TestFileBrowserNavigation(t *testing.T) {
         t.Fatal(m.Browser())
     }
 
-    ok(m.Command(102))
+    ok(m.ToolbarButton(browserButton(t, m, browserBackID)))
     browserLine(t, m, "HELLO.XML")
-    ok(m.Command(103))
+    ok(m.ToolbarButton(browserButton(t, m, browserForwardID)))
     browserLine(t, m, "Original guest text")
-    ok(m.Command(102))
+    ok(m.ToolbarButton(browserButton(t, m, browserBackID)))
 
     var lines strings.Builder
 
@@ -145,14 +171,26 @@ func TestFileBrowserNavigation(t *testing.T) {
     }
 
     put("LONG.TXT", lines.String())
-    ok(m.Command(105))
+    ok(m.ToolbarButton(browserButton(t, m, browserRefreshID)))
     browserLine(t, m, "LONG.TXT")
 
-    if err := m.EnterAddress("D:\\private.txt"); err == nil || m.Stopped() {
-        t.Fatal("drive escape or lost session")
+    const absent = "D:\\private.txt" // This session has no mounted D drive.
+
+    ok(m.EnterAddress(absent))
+
+    if m.Drive.resolve(absent) != "" || m.Browser().Address != absent || m.Stopped() {
+        t.Fatal("unavailable drive escaped the virtual session or the guest lost its input")
     }
 
-    ok(m.EnterAddress("long.txt"))
+    const relative = "long.txt"
+
+    ok(m.EnterAddress(relative))
+
+    if m.Browser().Address != relative {
+        t.Fatalf("host replaced the typed entry with %q", m.Browser().Address)
+    }
+
+
     browserLine(t, m, "Line 0")
     ok(m.Scroll(true, true))
 
@@ -162,7 +200,7 @@ func TestFileBrowserNavigation(t *testing.T) {
 
     ok(m.EnterAddress("C:\\HELLO.XML"))
     browserLine(t, m, "hello")
-    ok(m.Command(104))
+    ok(m.ToolbarButton(browserButton(t, m, browserHomeID)))
 
     if m.Browser().Address != "about:help" {
         t.Fatal(m.Browser())
@@ -172,11 +210,29 @@ func TestFileBrowserNavigation(t *testing.T) {
 
     row = browserLine(t, m, "FBROWSER.EXE")
 
-    ok(m.Click(row.X + 1, row.Y + 8))
+    const (
+        insideName = 1 // Just inside the guest label, measured in logical pels.
+        insideLine = 8
+    )
 
-    if len(m.TakeDialogs()) == 0 || m.Stopped() {
-        t.Fatal("nested launch must leave this session usable")
+    var trace strings.Builder
+    m.Trace = &trace
+
+    ok(m.Click(row.X + insideName, row.Y + insideLine))
+
+    for m.Busy() {
+        ok(m.Run())
     }
+
+    m.Trace = nil
+
+    if !strings.Contains(trace.String(), "WinStartApp") || m.Stopped() ||
+        len(m.TakeDialogs()) != 0 || m.Browser().Address != "C:\\FBROWSER.EXE" {
+        t.Fatal("guest could not handle the rejected launch using its own viewer")
+    }
+
+    ok(m.ToolbarButton(browserButton(t, m, browserBackID)))
+    browserLine(t, m, "NOTES.TXT")
 
     ok(m.Quit())
 
@@ -211,6 +267,11 @@ func TestFileBrowserColumnScroll(t *testing.T) {
     if err := m.Resize(width, height); err != nil {
         t.Fatal(err)
     }
+
+    const (
+        fileHScrollID = 200 // Child ID in the original column view.
+        fileVScrollID = 201 // Child ID in the original vertical view.
+    )
 
     _, body := m.browserWindows()
     h := m.children[pair{body, fileHScrollID}]
@@ -266,7 +327,6 @@ func TestFileBrowserInfo(t *testing.T) {
         hook        = "FBCHOOK.DLL"
         startup     = "AUTOEXEC.BAT"
         info        = 111 // File Browser's Info... command.
-        back        = 102 // Back to the directory viewer.
     )
 
     m := loadTest(t, archive, programName, root)
@@ -349,7 +409,7 @@ func TestFileBrowserInfo(t *testing.T) {
                     }
             }
 
-            if err := m.Command(back); err != nil {
+            if err := m.ToolbarButton(browserButton(t, m, browserBackID)); err != nil {
                 t.Fatal(err)
             }
         }
@@ -444,8 +504,6 @@ func TestFileBrowserFrames(t *testing.T) {
 func TestFileBrowserSharedHome(t *testing.T) {
     const (
         newWindow = 100 // File Browser 1.01 New Window command.
-        home      = 104 // Home toolbar button.
-        apply     = 140 // Accept edits on the settings page.
         root      = "C:\\"
         notes     = "NOTES.TXT"
     )
@@ -490,7 +548,7 @@ func TestFileBrowserSharedHome(t *testing.T) {
         }
     }
 
-    if err := m.Command(apply); err != nil {
+    if err := m.ToolbarButton(browserButton(t, m, browserApplyID)); err != nil {
         t.Fatal(err)
     }
 
@@ -498,7 +556,7 @@ func TestFileBrowserSharedHome(t *testing.T) {
         t.Fatal("setting Home changed the first address")
     }
 
-    if err := m.Command(home); err != nil {
+    if err := m.ToolbarButton(browserButton(t, m, browserHomeID)); err != nil {
         t.Fatal(err)
     }
 
@@ -554,8 +612,12 @@ func TestFileBrowserHover(t *testing.T) {
     }
 
     const (
-        expanderX = 18 // Center of the root's plus sign in client pixels.
-        rowOffset = 7  // Vertical center relative to the text.
+        expanderX     = 18  // Center of the root's plus sign in client pixels.
+        rowOffset     = 7   // Vertical center relative to the text.
+        shadowOffset  = 1   // The guest draws its label shadow down and to the right.
+        timerDelay    = 100 // Guest interval in milliseconds.
+        sampleTicks   = 4   // Cover distinct frames of the sign animation.
+        extendedTicks = 160 // Unretired direct GPI strokes exhausted the mark budget by tick 32.
     )
 
     drive := browserTreeRow(t, m.Browser(), "C:\\")
@@ -566,16 +628,16 @@ func TestFileBrowserHover(t *testing.T) {
 
     v := m.Browser()
 
-    if v.HoverWindow == 0 || v.HoverDelay != 100 || v.HoverSerial == 0 {
+    if v.HoverWindow == nullHandle || v.HoverDelay != timerDelay || v.HoverSerial == 0 {
         t.Fatal("missing animation timer")
     }
 
     before := slices.Clone(m.marks[v.HoverWindow])
 
-    for range 4 {
+    for range sampleTicks {
         tick := m.Browser()
 
-        if err := m.PointerTimeout(tick.HoverWindow, tick.HoverSerial); err != nil {
+        if err := advanceTimer(t, m, tick.HoverWindow); err != nil {
             t.Fatal(err)
         }
     }
@@ -588,6 +650,37 @@ func TestFileBrowserHover(t *testing.T) {
 
     if err := m.PointerTimeout(v.HoverWindow, v.HoverSerial); err != nil || calls != m.Calls {
         t.Fatal("expired timer reached the guest", err)
+    }
+
+    for range extendedTicks {
+        h, _, _ := m.PointerTimer()
+
+        if h != v.HoverWindow {
+            t.Fatal("lost the tree's timer during animation")
+        }
+
+        if err := advanceTimer(t, m, h); err != nil {
+            t.Fatal(err)
+        }
+    }
+
+    if len(m.marks[v.HoverWindow]) >= maxWindowMarks || m.markCount >= maxSessionMarks {
+        t.Fatal("repeated direct paints exhausted the retained mark budget")
+    }
+
+    var labels []TextRun
+
+    for _, run := range m.Browser().Runs {
+        if run.Window == v.HoverWindow && run.Text == drive.Text {
+            labels = append(labels, run)
+        }
+    }
+
+    const pairSize = 2 // Shadow followed by foreground in the guest's GPI order.
+
+    if len(labels) != pairSize || labels[0].X != labels[1].X + shadowOffset ||
+        labels[0].Y != labels[1].Y + shadowOffset || labels[0].RGB() == labels[1].RGB() {
+        t.Fatal("the tree label lost its offset shadow or accumulated stale text", labels)
     }
 }
 
@@ -673,15 +766,27 @@ func TestFileBrowserCapture(t *testing.T) {
     before := m.Browser()
     bar := before.Field
 
-    for _, point := range []pair{{before.TreeWidth - 1, 55}, {bar.X + bar.W + 4, -11}} {
+    for i, point := range []pair{{before.TreeWidth - 1, 55}, {bar.X + bar.W + 4, -11}} {
         x, y := point[0], point[1]
 
         if _, err := m.MovePointer(x, y); err != nil {
             t.Fatal(err)
         }
 
-        if m.ResizeCursor() != "ew-resize" {
-            t.Fatalf("missing resize cursor at %v", point)
+        if i == 0 {
+            if m.SystemCursor() != "ew-resize" {
+                t.Fatalf("missing predefined resize cursor at %v", point)
+            }
+        } else {
+            //the toolbar uses the full-color entry of a pointer array
+            const (
+                toolbarPointer = 101
+                hotspotX       = 16
+                hotspotY       = 15
+                solidPels      = 114
+            )
+
+            requireOriginalPointer(t, m, toolbarPointer, hotspotX, hotspotY, solidPels)
         }
 
         if err := m.BeginDrag(x, y, 0); err != nil {
@@ -709,11 +814,15 @@ func TestFileBrowserCapture(t *testing.T) {
         t.Fatal(err)
     }
 
-    if len(m.dragBorder) != 4 {
+    const sides = 4 // The guest inverts a rectangular selection.
+
+    initial := m.Browser().Outline
+
+    if len(initial) != sides {
         t.Fatal("missing selection outline")
     }
 
-    width := m.dragBorder[0].W
+    width := initial[0].W
 
     if err := m.DragTo(row.X + 44, row.Y - 10, false); err != nil {
         t.Fatal(err)
@@ -721,7 +830,7 @@ func TestFileBrowserCapture(t *testing.T) {
 
     outline := m.Browser().Outline
 
-    if len(outline) != 4 || outline[0].W >= width || outline[0].RGB != 0xffffff {
+    if len(outline) != sides || outline[0].W >= width || outline[0].RGB != rgbMask {
         t.Fatal("missing inversion on the smaller rectangle", outline)
     }
 
@@ -741,14 +850,27 @@ func TestFileBrowserCapture(t *testing.T) {
         t.Fatal("returning to the anchor left a stale border")
     }
 
-    if err := m.DragTo(row.X - 29, row.Y - 10, true); err != nil {
+    const (
+        pastIcon = 29 // End just beyond the folder pane's icon column.
+        aboveName = 10 // Most of a line above the name, in PM pels.
+        lastMotion = 1 // Final diagonal step between motion and button up.
+    )
+
+    endX, endY := row.X - pastIcon, row.Y - aboveName
+
+    if err := m.DragTo(endX + lastMotion, endY + lastMotion, false); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := m.DragTo(endX, endY, true); err != nil {
         t.Fatal(err)
     }
 
     selected := m.Browser()
+    expected := append(slices.Clone(before.Status), "1 file/9 bytes selected")
 
-    if m.capture != 0 || len(m.dragBorder) != 0 ||
-        !slices.Contains(selected.Status, "1 file/9 bytes selected") {
+    if m.capture != nullHandle || len(selected.Outline) != 0 ||
+        !slices.Equal(selected.Status, expected) {
         t.Fatal("unexpected selection", selected.Status)
     }
 
@@ -776,6 +898,10 @@ func TestFileBrowserCapture(t *testing.T) {
 
     if err := m.ClickWithModifiers(row.X + 3, row.Y + 6, 8); err != nil {
         t.Fatal(err)
+    }
+
+    if status := m.Browser().Status; !slices.Equal(status, before.Status) {
+        t.Fatal("deselection changed unaffected status fields", status)
     }
 
     for _, icon := range m.Browser().Icons {

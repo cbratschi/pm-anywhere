@@ -15,7 +15,7 @@ const (
     maxRelativePathBytes = 230
     maxDriveFiles        = drivequota.Files
     maxDriveDirectories  = drivequota.Directories
-    fixedCapacity        = 2 * maxFile // Base virtual capacity before tool scratch space.
+    fixedCapacity        = 2 * maxFile // Base virtual capacity before optional scratch space.
 )
 
 // Drive is a writable, in-memory C: and optional read-only snapshots. Paths never
@@ -27,7 +27,7 @@ type Drive struct {
 
     placements map[placementKey]windowPlacement // Window profile entries for this virtual drive only.
 
-    scratch  int                     // Extra volatile bytes reserved for sessions with virtual benchmark media.
+    scratch  int                     // Extra volatile bytes reserved by LaunchProfile.ExtendedScratch.
     ea       map[string][]byte       // Packed FEA2 lists owned by the virtual C: drive.
     metadata map[string]fileMetadata // OS/2 timestamps and DOS attributes by canonical name.
     files    map[string][]byte

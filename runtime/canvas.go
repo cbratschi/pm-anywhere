@@ -14,19 +14,30 @@ type ClientView struct {
     ScrollDelay        int             // Milliseconds before repeating an arrow or page, zero when idle.
     scroll             *ClientView     // Frame control drawn separately from the guest's GPI fills.
     grip               image.Rectangle // Logical strip available for the frame slider's ridges.
+    gripTop            int             // Strip origin with the thumb at the start of its track.
     Dialog             bool
-    Focus              int  // Focused control HWND for keyboard traversal, or zero outside a dialog.
+    Focus              int  // Focused child HWND, or zero when the client owns the focus.
+    TabStops           bool // The active control list accepts Tab navigation.
     TextInput          bool // The guest created a caret in this client.
     Marks, StatusMarks []Mark
-    Outline            []Mark        // WinTrackRect inverts these strips after the client has painted.
+    Outline            []Mark        // Destination inversions and the temporary WinTrackRect border.
+    controls           bool          // Standard PM chrome must use the common device painter.
     paths              []controlPath // Vector outlines interleaved with the solid fills.
     Runs, StatusText   []TextRun
+    Icons              []IconRun // Retained GPI pointer copies above the client background.
+    iconSource         *Image    // Guest resource directory for copies without embedded artwork.
+    face               int       // Background of undrawn pels, with the Warp default for a zero value.
     StatusHeight       int
-    Picture            *Drawing // Image painted by a child of a program-built dialog.
-    CaretStyle         int      // OS/2 CURSOR_* flags, including frame and flash.
+    Picture            *Drawing   // Image painted by a child of a program-built dialog.
+    Tip                *PopupView // Front nonactivating desktop layer and its visible siblings.
+    Popup              *PopupView // Focused desktop layer and visible owner windows.
+    CaretStyle         int        // OS/2 CURSOR_* flags, including frame and flash.
     Caret              *Mark
-    ScrollControls     []ControlBox // Visible child and lower frame scrollbar hit areas.
-    Fields             []FieldView  // Active entry fields and choices on the visible dialog page.
+    scrollChildren     []scrollChild // Corresponding PM state in paint order.
+    ScrollControls     []ControlBox  // Visible child and lower frame scrollbar hit areas.
+    separateButtons    bool          // The host places the original push-button faces above this surface.
+    Buttons            []ControlBox  // Enabled buttons and their BS_NOPOINTERFOCUS policy.
+    Fields             []FieldView   // Active entry fields and choices on the visible dialog page.
 }
 
 // documentPane identifies the registered drawing window inside a manual
@@ -49,13 +60,18 @@ func (p *Presentation) documentPane() int {
 
 // usesCanvas includes owner-drawn PM clients without a caret or dialog.
 // A full-screen image can lose its status bar while its child still handles
-// pointer input. Plain bitmap viewers and file managers use separate paths.
+// pointer input. Compound frames and plain bitmap views have their own hosts.
 func (m *Machine) usesCanvas() bool {
     if m.InBrowser() {
         return false
     }
 
-    if m.hasCaret || len(m.dialogItems) > 0 || m.documentPane() != nullHandle {
+    if m.DesktopClient() {
+        return !m.hiddenWindow(m.clientHWND) && m.desktopSize() != (pair{})
+    }
+
+    if m.hasCaret || len(m.clientItems()) > 0 || m.documentPane() != nullHandle || m.hasClientPanes() ||
+        len(m.inversions.windows[m.clientHWND]) != 0 {
         return true
     }
 
@@ -66,7 +82,13 @@ func (m *Machine) usesCanvas() bool {
 
     marks := m.marks[m.clientHWND]
 
-    if len(marks) > 1 || len(marks) == 1 && marks[0].Disk ||
+    //a solid background and a painted status window are a complete client
+    if status := m.statusHandle(); len(marks) != 0 && status != nullHandle &&
+        !m.destroying[status] && m.sizes[status][1] > 0 {
+        return true
+    }
+
+    if len(marks) > 1 || len(marks) == 1 && (marks[0].Disk || marks[0].pixels != nil) ||
         m.verticalControl() != nullHandle || m.horizontalControl() != nullHandle {
         return true
     }
@@ -87,8 +109,29 @@ func (m *Machine) Canvas() *ClientView {
         return nil
     }
 
+    return m.clientSnapshot(false, nil)
+}
+
+// clientSnapshot paints the common PM client and its controls. A frame
+// projection includes the horizontal inset reserved by WM_FORMATFRAME,
+// while an isolated dialog keeps its own origin and dimensions.
+func (m *Machine) clientSnapshot(combined bool, layers []clientPane) *ClientView {
     size := m.sizes[m.clientHWND]
-    v := &ClientView{Width: size[0], Height: size[1], Dialog: m.FixedDialog()}
+    left := 0
+
+    if combined {
+        left = m.clientInset()
+    }
+
+    v := &ClientView{
+        Width:      left + size[0],
+        Height:     size[1],
+        Dialog:     m.FixedDialog(),
+        face:       m.controlFace(),
+        iconSource: m.Image,
+        Tip:        m.tipView(combined),
+        Popup:      m.popupView(),
+    }
 
     if m.viewer != nil {
         v.Picture = m.viewer.picture
@@ -98,7 +141,7 @@ func (m *Machine) Canvas() *ClientView {
 
     v.TextInput = m.hasCaret
     status := m.statusHandle()
-    v.StatusHeight = min(128, max(0, m.sizes[status][1]))
+    v.StatusHeight = m.sizes[status][1]
     v.StatusMarks = m.statusMarks(status)
 
     if v.Dialog {
@@ -107,7 +150,11 @@ func (m *Machine) Canvas() *ClientView {
         }
     }
 
-    if m.Drawing == nil {
+    panes := combined || m.hasClientPanes()
+
+    if panes && !combined {
+        layers = m.clientPanes(false)
+    } else if !panes && m.Drawing == nil {
         v.Marks = append(v.Marks, m.marks[m.clientHWND]...)
     }
 
@@ -123,6 +170,10 @@ func (m *Machine) Canvas() *ClientView {
     for _, run := range m.Labels {
         switch run.Window {
             case m.clientHWND:
+                if panes {
+                    continue
+                }
+
                 if v.ScrollWidth > 0 {
                     available := size[0] - run.Left()
 
@@ -151,7 +202,7 @@ func (m *Machine) Canvas() *ClientView {
         c.height > 0 &&
         c.height <= 512 {
         v.CaretStyle = c.style
-        v.Caret = &Mark{X: c.x, Y: v.Height - c.y - c.height, W: c.width, H: c.height}
+        v.Caret = &Mark{X: left + c.x, Y: v.Height - c.y - c.height, W: c.width, H: c.height}
     }
 
     if pane := m.documentPane(); pane != nullHandle {
@@ -164,45 +215,24 @@ func (m *Machine) Canvas() *ClientView {
         })
     }
 
-    for _, item := range m.dialogItems {
-        if item.Style & wsVisible != 0 {
-            if book := m.books[item.Handle]; book != nil {
-                m.drawBook(v, item, book)
-            } else {
-                m.drawItem(v, item)
-                m.addField(v, item)
-            }
-        }
+    if !panes {
+        m.addInversions(v, m.clientHWND, 0, 0)
     }
 
-    if v.Dialog && m.focus != m.clientHWND {
-        v.Focus = m.controlTarget(m.focus)
-
-        for _, item := range m.dialogStops() {
-            if item.Handle == v.Focus {
-                if !isFieldClass(item.Class) && item.Class != wcMLE {
-                    v.focusRect(item)
-                }
-
-                break
-            }
-        }
-    }
+    m.drawClientItems(v, m.clientItems(), layers)
 
     if track := m.windows.tracking; track != nil {
         parent, child := m.origin(m.clientHWND), m.origin(track.window)
-        x := child[0] - parent[0]
+        x := left + child[0] - parent[0]
         y := v.Height - m.sizes[track.window][1] - child[1] + parent[1]
-        v.Outline = offsetMarks(nil, m.dragBorder, x, y)
+        v.Outline = offsetMarks(v.Outline, m.dragBorder, x, y)
     }
 
     //keep the top-left client coordinates fixed when attaching the lower frame strip
     if bottom := m.horizontalBar(); bottom.handle != nullHandle {
-        v.ScrollControls = append(v.ScrollControls, bottom.bounds)
-        v.ScrollDelay = max(v.ScrollDelay, bottom.bar.delay)
-        v.Marks = append(v.Marks, bottom.childMarks(m.controlFace())...)
+        v.addScroll(bottom, m.controlFace())
 
-        v.fillControl(size[0], v.Height, v.ScrollWidth, bottom.bounds.H, m.controlFace())
+        v.fillControl(left + size[0], v.Height, v.ScrollWidth, bottom.bounds.H, m.controlFace())
 
         v.Height += bottom.bounds.H
     }
@@ -210,12 +240,121 @@ func (m *Machine) Canvas() *ClientView {
     return v
 }
 
+// drawClientItems computes keyboard focus in dialog order. Guest-painted
+// panes and standard controls then share the same visible areas.
+func (m *Machine) drawClientItems(v *ClientView, items []dialogItem, panes []clientPane) {
+    if len(items) == 0 && len(panes) == 0 {
+        return
+    }
+
+    stops := m.dialogStops(items)
+    v.TabStops = len(stops) != 0
+
+    var focus dialogItem
+
+    if m.focus != m.clientHWND {
+        v.Focus = m.fieldFocus()
+
+        for _, item := range stops {
+            if item.Handle == v.Focus && !isFieldClass(item.Class) && item.Class != wcMLE {
+                focus = item
+
+                break
+            }
+        }
+    }
+
+    m.drawControlGroup(v, items, panes, focus, maxWindowDepth)
+}
+
+// drawControlGroup paints one dialog or notebook page in live sibling order.
+// The field list retains the declaration order used for keyboard traversal.
+func (m *Machine) drawControlGroup(
+    v *ClientView,
+    items []dialogItem,
+    panes []clientPane,
+    focus dialogItem,
+    depth int,
+) {
+    if depth <= 0 {
+        return
+    }
+
+    start := len(v.Fields)
+    order := m.paintOrder(items)
+    clips := m.controlClips(v, order, panes)
+
+    for i, item := range order {
+        //separate button faces still occlude the stock controls behind them
+        if v.separateButtons && item.pushButton() {
+            continue
+        }
+
+        parts := clips[i]
+        view := v
+
+        if parts != nil {
+            if len(parts) == 0 {
+                continue
+            }
+
+            view = &ClientView{
+                Width:      v.Width,
+                Height:     v.Height,
+                Dialog:     v.Dialog,
+                face:       v.face,
+                iconSource: v.iconSource,
+            }
+        }
+
+        if item.Class == wcFrame {
+            top := v.Height - item.Y
+
+            v.coverFrame(image.Rect(item.X, top - item.H, item.X + item.W, top))
+        }
+
+        if book := m.books[item.Handle]; book != nil {
+            page := m.drawBook(view, item, book)
+
+            m.drawControlGroup(view, page, nil, focus, depth - 1)
+        } else {
+            if item.Class == wcMLE && item.Style & mlsScrollbars != 0 {
+                m.multilineEntry(item.Handle)
+            }
+
+            m.drawItem(view, item)
+            m.addField(view, item)
+        }
+
+        //the notebook draws its own cursor on the selected tab
+        if item.Class != wcNotebook && focus.Handle != nullHandle && focus.Handle == item.Handle {
+            view.focusRect(focus)
+        }
+
+        if parts != nil {
+            v.clippedControl(view, parts)
+        }
+    }
+
+    if len(items) > 1 && len(v.Fields) > start + 1 && &items[0] != &order[0] {
+        positions := make(map[int]int, len(items))
+
+        for i, item := range items {
+            positions[item.Handle] = i
+        }
+
+        slices.SortStableFunc(v.Fields[start:], func(a, b FieldView) int {
+            return positions[m.controlTarget(a.Handle)] - positions[m.controlTarget(b.Handle)]
+        })
+    }
+}
+
 // statusMarks composites visible children of a program-built status bar.
 // A child may supply its own resize grip or another owner-drawn indicator.
 func (p *Presentation) statusMarks(status int) []Mark {
     base := p.marks[status]
 
-    if status == 0 || !p.manualFrame {
+    if status == nullHandle {
         return base
     }
 
@@ -232,7 +371,7 @@ func (p *Presentation) statusMarks(status int) []Mark {
         return base
     }
 
-    slices.Sort(children)
+    p.sortWindows(children)
 
     out := slices.Clone(base)
 
@@ -246,29 +385,34 @@ func (p *Presentation) statusMarks(status int) []Mark {
 }
 
 // controlTextColor preserves a guest's explicit RGB or indexed label color.
-// Modeless palettes use blue annotations and black editable values. Ordinary
-// dialog labels retain their system text color.
+// Static text and group titles use SYSCLR_WINDOWSTATICTEXT on every frame.
 func (p *Presentation) controlTextColor(c dialogItem, run *TextRun) {
     const sysclrWindowStaticText = -26 // SYSCLR_WINDOWSTATICTEXT
 
     run.Color = clrBlack
 
-    if p.Disabled[c.Handle] {
+    if p.windowDisabled(c.Handle) || c.simpleCombo() && !p.editableComboChild(c.Handle) {
         run.Color = clrDarkGray
 
         return
     }
 
-    if c.Class != wcStatic || c.Style & staticKindMask != ssText {
+    if c.Class == wcEntryField || c.Class == wcComboBox {
+        run.resolved = p.editorColors(c.Handle).ink + 1
+
+        return
+    }
+
+    kind := c.Style & staticKindMask
+
+    if c.Class != wcStatic || kind != ssText && kind != ssGroupBox {
         return
     }
 
     if rgb, ok := p.presentationColor(c.Handle, ppForegroundColor, ppForegroundColorIndex); ok {
         run.resolved = rgb + 1
-    } else if rgb, ok := p.windows.colors[sysclrWindowStaticText]; ok {
-        run.resolved = rgb + 1
-    } else if p.floating != nullHandle && p.isDescendant(c.Handle, p.floating) {
-        run.Color = clrDarkBlue
+    } else {
+        run.resolved = p.systemColor(sysclrWindowStaticText) + 1
     }
 }
 
@@ -280,6 +424,8 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
     if w <= 0 || h <= 0 || x >= v.Width || x + w <= 0 || y >= v.Height || y + h <= 0 {
         return
     }
+
+    p.addInversions(v, c.Handle, x, y)
 
     if p.paintsSurface(c) {
         v.Marks = offsetMarks(v.Marks, p.marks[c.Handle], x, y)
@@ -303,9 +449,39 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
     )
 
     face := p.controlFace()
+
+    if c.Class == wcScrollbar {
+        if child := p.controlScroll(c, v.Height); child.handle != nullHandle {
+            v.addScroll(child, p.controlFace())
+        } else {
+            v.Marks = offsetMarks(v.Marks, p.marks[c.Handle], x, y)
+        }
+
+        return
+    }
+
+    v.controls = true
+
+    if p.childFrame(c.Handle) != nil {
+        p.drawChildFrame(v, c, y)
+
+        return
+    }
+
     fill, edge := v.fillControl, v.controlEdge
 
     raw := p.titles[c.Handle]
+
+    var bitmap *image.RGBA
+
+    if c.pushButton() && c.Style & bsBitmap != 0 {
+        var button Button
+
+        button.setCaption(c.Style, raw)
+
+        raw = button.Label
+        bitmap = p.buttonBitmap(c.Handle, button.Resource)
+    }
 
     if c.Class == wcSpinButton && raw == "" {
         raw = p.titles[p.children[pair{c.Handle, spinEntryID}]]
@@ -320,6 +496,11 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
 
     if c.Class == wcEntryField || c.Class == wcComboBox {
         caption = raw
+
+        if field := p.controls[c.Handle]; field != nil && field.firstChar > entryStart {
+            chars := []rune(raw)
+            caption = string(chars[min(len(chars), field.firstChar):])
+        }
     }
 
     font := p.face(c.Handle)
@@ -329,13 +510,56 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
 
     switch c.Class {
         case wcMLE: // WC_MLE
-            v.drawEntry(p.entries[c.Handle], c, font, x, y)
+            entry := p.entries[c.Handle]
+            bars := p.multilineBars(c, v.Height)
+            colors := p.editorColors(c.Handle)
+
+            if bars.vertical.handle != nullHandle || bars.horizontal.handle != nullHandle {
+                fill(x, y, w, h, face)
+
+                page := entry.rows.page
+
+                fill(x, y, page.Width, page.Height, colors.paper)
+                edge(x, y, page.Width, page.Height, dark, light)
+                entry.rows.drawRows(v, c, font, x, y, colors.ink)
+
+                for _, strip := range []scrollTarget{bars.vertical, bars.horizontal} {
+                    if strip.handle != nullHandle {
+                        v.addScroll(strip, face)
+                    }
+                }
+            } else {
+                v.drawEntry(entry, c, font, x, y, colors)
+            }
 
             return
 
         case wcListBox: // WC_LISTBOX
-            fill(x, y, w, h, light)
-            edge(x, y, w, h, dark, light)
+            strip := p.listBar(c, v.Height)
+
+            fill(x, y, w, h, face)
+            v.recessedEdge(x, y, w, h, p.systemColor(sysClrButtonDark), p.systemColor(sysClrButtonLight))
+
+            if strip.handle != nullHandle {
+                h -= strip.bounds.H
+
+                // The horizontal and vertical bars share a lit seam above the corner.
+                corner := strip.bounds.X + strip.bounds.W
+
+                fill(corner, strip.bounds.Y, x + w - corner - listEdge, listEdge, p.systemColor(sysClrButtonLight))
+                v.addScroll(strip, face)
+            }
+
+            box := listAreas(ControlBox{X: x, Y: y, W: w, H: h}).Rows
+
+            if box.W > 0 && box.H > 0 {
+                fill(box.X, box.Y, box.W, box.H, p.editorColors(c.Handle).paper)
+                v.controlEdge(
+                    box.X - listEdge, box.Y - listEdge,
+                    box.W + 2 * listEdge, box.H + 2 * listEdge,
+                    pmColor(clrBlack), face,
+                )
+            }
 
             return
 
@@ -366,17 +590,6 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
 
             return
 
-        case wcScrollbar:
-            if child := p.dialogBar(c); child.handle != nullHandle {
-                v.ScrollControls = append(v.ScrollControls, child.bounds)
-                v.ScrollDelay = max(v.ScrollDelay, child.bar.delay)
-                v.Marks = append(v.Marks, child.childMarks(face)...)
-            } else {
-                v.Marks = offsetMarks(v.Marks, p.marks[c.Handle], x, y)
-            }
-
-            return
-
         case wcContainer: // WC_CONTAINER
             p.drawContainer(v, c, x, y)
 
@@ -390,12 +603,8 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
         case wcStatic: // WC_STATIC
             kind := c.Style & staticKindMask
 
-            if kind == ssFgndRect || kind == ssHalftoneRect {
-                ink := 0
-
-                if kind == ssHalftoneRect {
-                    ink = 0x808080
-                }
+            if kind >= ssFgndRect && kind <= ssBkgndRect {
+                ink := [...]int{pmColor(clrBlack), pmColor(clrDarkGray), face}[kind - ssFgndRect]
 
                 fill(x, y, w, h, ink)
 
@@ -408,8 +617,6 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                 if kind == ssFgndFrame {
                     if rgb, ok := p.presentationColor(c.Handle, ppForegroundColor, ppForegroundColorIndex); ok {
                         ink = rgb
-                    } else if p.floating != nullHandle && p.isDescendant(c.Handle, p.floating) {
-                        ink = pmColor(clrDarkGray)
                     }
                 }
 
@@ -478,6 +685,18 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             }
 
         case wcButton: // WC_BUTTON
+            preserve := c.Style & bsNoPointerFocus != 0
+
+            if !p.windowDisabled(c.Handle) {
+                v.Buttons = append(v.Buttons, ControlBox{
+                    X:              x,
+                    Y:              y,
+                    W:              w,
+                    H:              h,
+                    NoPointerFocus: preserve,
+                })
+            }
+
             if c.Style & buttonKindMask == bsUserButton && len(p.marks[c.Handle]) != 0 {
                 v.Marks = offsetMarks(v.Marks, p.marks[c.Handle], x, y)
 
@@ -485,10 +704,20 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             }
 
             if c.pushButton() {
-                pressed := p.pressed == c.Handle && c.Handle != nullHandle
+                pressed := p.buttonHighlighted(c.Handle)
                 left = x + (w - tw) / 2
 
                 p.drawPushButton(v, c, y, pressed)
+
+                if bitmap != nil {
+                    textHeight := th
+
+                    if caption == "" {
+                        textHeight = 0
+                    }
+
+                    top = p.drawButtonBitmap(v, c, bitmap, y, textHeight, pressed)
+                }
 
                 if pressed {
                     left++
@@ -496,8 +725,8 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                 }
             } else {
                 kind := c.Style & buttonKindMask
-                radio := kind == bsRadioButton || kind == bsAutoRadioButton
-                gap := 18
+                side := min(choiceSide, w, h)
+                gap := side + choiceLabelGap
 
                 //a choice button can occupy the caption of a separate SS_GROUPBOX
                 background := face
@@ -507,30 +736,6 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                 }
 
                 fill(x, y, w, h, background)
-
-                //PMApp can size a checkbox to the measured label plus a narrow indicator
-                if available := w - tw; available >= 12 && !radio {
-                    gap = min(gap, available)
-                }
-
-                if tw > w - gap && radio {
-                    //keep the guest's row height when the host font has wider advances
-                    gap = 14
-
-                    for width := font.Width() - 1; width >= max(6, font.Width() * 3 / 4); width-- {
-                        candidate := font
-                        candidate.BoxWidth = width
-                        fitted := candidate.Metrics()
-
-                        if fitted.Width(caption) <= w - gap {
-                            font, metrics = candidate, fitted
-
-                            break
-                        }
-                    }
-                }
-
-                side := min(14, gap - 2)
 
                 if background != face {
                     //the selector keeps its system face inside a colored caption
@@ -543,35 +748,56 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                     side,
                     kind,
                     p.checks[c.Handle],
-                    p.Disabled[c.Handle],
+                    p.windowDisabled(c.Handle),
                 )
 
                 left += gap
             }
 
         case wcEntryField: // WC_ENTRYFIELD
-            fill(x, y, w, h, light)
+            fill(x, y, w, h, p.editorColors(c.Handle).paper)
 
-            //nested readouts can share the surrounding field's single bevel
+            //ES_MARGIN requests the entry's own bevel, independent of any parent
             if c.Style & entryMargin != 0 {
                 const inset = 1 // Logical pel between the two recessed edges.
 
                 edge(x, y, w, h, p.systemColor(sysClrButtonDark), light)
                 edge(x + inset, y + inset, w - 2 * inset, h - 2 * inset, pmColor(clrBlack), face)
-            } else if p.systemClasses[p.parents[c.Handle]] != wcEntryField {
-                edge(x, y, w, h, dark, light)
             }
 
-            left += 2
+            left += entryRim(c.Style)
 
-        case wcComboBox, wcSpinButton: // WC_COMBOBOX and WC_SPINBUTTON
-            if c.Class == wcSpinButton {
-                h = p.spinHeight(c)
-                y += c.H - h
-            } else {
-                h = min(h, comboFieldHeight)
+        case wcComboBox:
+            h = p.comboHeight(c.Handle, h)
+
+            handle := p.children[pair{c.Handle, comboListID}]
+
+            if c.simpleCombo() && c.H > h && p.fieldControl(handle) != nil {
+                list := dialogItem{
+                    Handle: handle,
+                    Class:  wcListBox,
+                    X:      x + p.origins[handle][0],
+                    Y:      c.Y,
+                    W:      p.sizes[handle][0],
+                    H:      c.H - h,
+                }
+
+                p.drawItem(v, list)
             }
 
+            if edit := p.children[pair{c.Handle, comboEditID}]; c.simpleCombo() &&
+                edit != nullHandle && p.hiddenWindow(edit) {
+                return
+            }
+
+            top = y + (h - th) / 2
+            left += entryTextInset
+
+            p.comboFrame(v, c, y, h)
+
+        case wcSpinButton:
+            h = p.spinHeight(c)
+            y += c.H - h
             top = y + (h - th) / 2
 
             fill(x, y, w, h, light)
@@ -583,27 +809,15 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             fill(arrowX, arrowY, spinArrowWidth, arrowHeight, face)
             edge(arrowX, arrowY, spinArrowWidth, arrowHeight, light, dark)
 
-            if c.Class == wcSpinButton {
-                step := spinIdle
+            step := spinIdle
 
-                if p.pressed == c.Handle {
-                    step = p.spinStep
-                }
-
-                v.spinArrows(arrowX, arrowY, spinArrowWidth, arrowHeight, step)
-            } else {
-                v.scrollArrow(
-                    arrowX + spinArrowWidth / 2,
-                    arrowY + arrowHeight / 2,
-                    true,
-                    p.Disabled[c.Handle],
-                    false,
-                )
+            if p.pressed == c.Handle {
+                step = p.pressPart
             }
 
-            const inputInset = 4 // Text padding inside the left edge, in PM pels.
+            v.spinArrows(arrowX, arrowY, spinArrowWidth, arrowHeight, step)
 
-            left += inputInset
+            left += spinTextInset
     }
 
     if c.Class == wcEntryField || c.Class == wcComboBox || c.Class == wcSpinButton ||
@@ -611,11 +825,14 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
         limit := x + w - left
 
         switch c.Class {
-            case wcComboBox, wcSpinButton:
+            case wcComboBox:
+                limit = c.comboEntryWidth(w) - (left - x) - comboRim
+
+            case wcSpinButton:
                 limit -= spinArrowWidth + 2 * spinRim
 
             case wcEntryField:
-                limit -= 2
+                limit -= entryRim(c.Style)
         }
 
         if metrics.Width(caption) > limit {
@@ -666,6 +883,23 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
 
     run := TextRun{Window: c.Handle, X: left, Y: top, Text: caption, Font: font}
 
+    if c.Class == wcEntryField || c.Class == wcComboBox {
+        rim := comboRim
+
+        if c.Class == wcEntryField {
+            rim = entryRim(c.Style)
+        }
+
+        if h <= 2 * rim {
+            return
+        }
+
+        if h - 2 * rim < th {
+            //the live editor leaves both recessed edges exposed
+            run.clip = image.Rect(0, y + rim - top, run.Width(), y + h - rim - top)
+        }
+    }
+
     p.controlTextColor(c, &run)
 
     v.Runs = append(v.Runs, run)
@@ -694,23 +928,33 @@ const (
     sysClrButtonLight   = -41 // SYSCLR_BUTTONLIGHT
 )
 
-// drawPushButton paints the PM rim inside the control's hit rectangle.
-// Only BS_DEFAULT occupies the outer pel. A press reverses the inner bevel
-// while preserving the assigned face and the default command indicator.
-func (p *Presentation) drawPushButton(v *ClientView, c dialogItem, y int, pressed bool) {
-    const (
-        rim   = 1 // Logical pel reserved for the default indicator.
-        bevel = 2 // Highlight and shadow thickness in logical pels.
-    )
+// pushButtonRim and pushButtonBevel reserve space around a WC_BUTTON
+// caption or image in logical pels at every display density.
+const (
+    pushButtonRim   = 1 // Outer pel reserved for the default indicator.
+    pushButtonBevel = 2 // Highlight and shadow thickness.
+)
 
-    x, w, h := c.X, c.W, c.H
+// buttonMiddle resolves the system face and the control's background
+// override for both text and bitmap push buttons.
+func (p *Presentation) buttonMiddle(handle int) int {
     face := p.controlFace()
 
     if rgb, ok := p.windows.colors[sysClrButtonMiddle]; ok {
         face = rgb
     }
 
-    middle := p.buttonParameterColor(c.Handle, ppButtonBackgroundColor, face)
+    return p.buttonParameterColor(handle, ppButtonBackgroundColor, face)
+}
+
+// drawPushButton paints the PM rim inside the control's hit rectangle.
+// Only BS_DEFAULT occupies the outer pel. A press reverses the inner bevel
+// while preserving the assigned face and the default command indicator.
+func (p *Presentation) drawPushButton(v *ClientView, c dialogItem, y int, pressed bool) {
+    const rim = pushButtonRim
+
+    x, w, h := c.X, c.W, c.H
+    middle := p.buttonMiddle(c.Handle)
 
     if c.Style & bsNoBorder != 0 || min(w, h) <= 2 * rim {
         v.fillControl(x, y, w, h, middle)
@@ -720,22 +964,22 @@ func (p *Presentation) drawPushButton(v *ClientView, c dialogItem, y int, presse
 
     light := p.buttonParameterColor(c.Handle, ppButtonBorderLightColor, p.systemColor(sysClrButtonLight))
     dark := p.buttonParameterColor(c.Handle, ppButtonBorderDarkColor, p.systemColor(sysClrButtonDark))
-    outer := dark
+    outer, trailing := dark, light
 
     if c.Style & bsDefault != 0 {
         v.controlEdge(x, y, w, h, p.systemColor(sysClrButtonDefault), light)
 
-        outer = middle
+        outer, trailing = middle, middle
     }
 
     v.fillControl(x + rim, y + rim, w - 2 * rim, h - 2 * rim, middle)
-    v.controlEdge(x + rim, y + rim, w - 2 * rim, h - 2 * rim, outer, light)
+    v.controlEdge(x + rim, y + rim, w - 2 * rim, h - 2 * rim, outer, trailing)
 
     if pressed {
         light, dark = dark, light
     }
 
-    for i := rim + 1; i <= rim + bevel && 2 * i < min(w, h); i++ {
+    for i := rim + 1; i <= rim + pushButtonBevel && 2 * i < min(w, h); i++ {
         v.controlEdge(x + i, y + i, w - 2 * i, h - 2 * i, light, dark)
     }
 }
@@ -771,52 +1015,6 @@ func (v *ClientView) drawStaticIcon(item dialogItem, x, y int) {
 
             start = end
         }
-    }
-}
-
-// choiceButton draws the sunken PM check or radio indicator independently
-// from the guest's label. Three-state buttons can show a mixed value.
-func (v *ClientView) choiceButton(x, y, side, kind, state int, disabled bool) {
-    ink := 0
-
-    if disabled {
-        ink = 0x808080
-    }
-
-    if kind == bsRadioButton || kind == bsAutoRadioButton {
-        v.radio(x, y, side, ink, state != 0)
-
-        return
-    }
-
-    v.controlEdge(x, y, side, side, 0x808080, 0xffffff)
-    v.controlEdge(x + 1, y + 1, side - 2, side - 2, 0x555555, 0xffffff)
-
-    switch state {
-        case 1:
-            l, t, r, b := x + 2, y + 2, x + side - 2, y + side - 2
-
-            v.polygon(
-                ink,
-                image.Pt(l, t),
-                image.Pt(l + 1, t),
-                image.Pt(r, b - 1),
-                image.Pt(r, b),
-                image.Pt(r - 1, b),
-                image.Pt(l, t + 1),
-            )
-            v.polygon(
-                ink,
-                image.Pt(l, b),
-                image.Pt(l, b - 1),
-                image.Pt(r - 1, t),
-                image.Pt(r, t),
-                image.Pt(r, t + 1),
-                image.Pt(l + 1, b),
-            )
-
-        case 2:
-            v.fillControl(x + 3, y + 3, side - 6, side - 6, 0x808080)
     }
 }
 

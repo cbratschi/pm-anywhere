@@ -90,22 +90,33 @@ func (p *Presentation) Modal() bool {
 // dialogBox dispatches input to a modal dialog until WinDismissDlg returns
 // control to the guest. The owner stays suspended, including its PM queue.
 func (m *Machine) dialogBox(p params) int {
-    if m.yieldUI == nil || len(m.Image.Resource(rtDialog, p[4])) < 14 {
-        return 0xffff
+    if m.yieldUI == nil {
+        return dialogError
     }
 
     m.pushFrame()
 
-    d := &modalDialog{result: 2}
+    d := &modalDialog{result: didCancel}
     m.modal = d
     hwnd := m.loadDialog(p)
+
+    if hwnd == nullHandle {
+        m.Presentation = m.previous
+
+        return dialogError
+    }
 
     return m.processDialog(hwnd, d)
 }
 
-// processDialog dispatches input on a loaded dialog until the guest dismisses it.
+// processDialog owns its window. It disposes of the entire dialog after
+// its PM message loop, then restores the suspended presentation.
 func (m *Machine) processDialog(hwnd int, d *modalDialog) int {
-    m.dialogLoop(hwnd, d)
+    if m.templateWindow {
+        d.result = m.processTemplate(hwnd, d)
+    } else {
+        m.dialogLoop(hwnd, d)
+    }
 
     m.destroyWindow(hwnd)
 
@@ -119,17 +130,43 @@ func (m *Machine) processDialog(hwnd int, d *modalDialog) int {
 
 // dialogLoop runs a nested PM queue until dismissal, destruction or shutdown.
 func (m *Machine) dialogLoop(hwnd int, d *modalDialog) int {
+    reveal := m.templateWindow && hwnd == m.clientHWND && m.hiddenWindow(hwnd)
+
     for !d.done && !m.destroying[hwnd] {
+        //a newly imported file can trigger guest directory and filter callbacks
+        if d.files != nil && d.files.imported != "" {
+            d.files.selectImport()
+
+            continue
+        }
+
+        if len(m.queue) == 0 && !d.layout && m.selectTimer(messageFilter{}) {
+            msg := m.readTimer(true)
+
+            m.send(msg[0], msg[1], msg[2], msg[3])
+
+            continue
+        }
+
         if len(m.queue) == 0 {
+            //a posted dismissal can complete before the first visible frame
+            if reveal {
+                reveal = false
+
+                m.showWindow(hwnd, true)
+
+                continue
+            }
+
             if d.layout {
                 m.formatDialogFrame(d)
 
                 continue
             }
 
-            if d.frame != nullHandle && m.workerTIB == nullPointer &&
-                len(m.workers) > 0 && !m.frameTurnDone() {
-                //a reused file dialog can request a fresh directory scan
+            if m.workerTIB == nullPointer && len(m.workers) > 0 && !m.frameTurnDone() {
+                //a resource dialog can start workers during WM_INITDLG just
+                //as a program-built frame can start a new directory scan
                 if m.pump.driving {
                     m.pump.work = activeFrame
                 }
@@ -155,8 +192,9 @@ func (m *Machine) dialogLoop(hwnd int, d *modalDialog) int {
 
             m.prepareContainers()
             m.prepareSliders()
+            m.prepareOwnerLists()
 
-            if d.frame != nullHandle && m.pump.work == activeFrame {
+            if m.pump.work == activeFrame {
                 if len(m.workers) > 0 {
                     m.pump.work = waitingFrame
                 } else {
@@ -171,10 +209,19 @@ func (m *Machine) dialogLoop(hwnd int, d *modalDialog) int {
             continue
         }
 
-        msg := m.frontEvent()
-        m.queue = m.queue[1:]
+        msg := m.retrieveMessage(true)
 
         if msg[1] == quit {
+            if m.templateWindow {
+                m.dismissTemplate(hwnd, didCancel)
+
+                if m.previous != nil {
+                    m.previous.post(msg)
+                } else {
+                    m.post(msg)
+                }
+            }
+
             break
         }
 
@@ -190,14 +237,24 @@ func (m *Machine) dialogLoop(hwnd int, d *modalDialog) int {
     return d.result
 }
 
-// secondaryFrame locates the newest visible desktop frame at a message wait.
+// secondaryFrame locates the top visible desktop frame at a message wait.
 // A nested loop can surface a window owned by its active frame or a child,
 // but must never suspend the frame in favor of one of its own ancestors.
+// Hosts currently expose one palette. Choose it once in desktop stacking
+// order, so a sibling cannot replace it between unrelated PM messages.
 func (m *Machine) secondaryFrame() int {
-    var top int
+    var top, tool int
 
     for hwnd, class := range m.systemClasses {
-        if m.modal != nil && class == wcFrame {
+        if class != wcFrame || hwnd == m.frameHWND ||
+            m.parents[hwnd] != hwndDesktop || m.destroying[hwnd] ||
+            m.values[pair{hwnd, qwlStyle}] & wsVisible == 0 ||
+            m.children[pair{hwnd, fidClient}] == nullHandle ||
+            m.sizes[hwnd][0] <= 0 || m.sizes[hwnd][1] <= 0 {
+            continue
+        }
+
+        if m.modal != nil {
             owner := m.owners[hwnd]
 
             if owner != m.modal.frame && !m.isDescendant(owner, m.modal.frame) ||
@@ -206,28 +263,28 @@ func (m *Machine) secondaryFrame() int {
             }
         }
 
-        if class == wcFrame && hwnd != m.frameHWND && hwnd > top &&
-            m.parents[hwnd] == hwndDesktop && !m.destroying[hwnd] &&
-            m.titles[hwnd] != "" && m.values[pair{hwnd, qwlStyle}] & wsVisible != 0 &&
-            m.children[pair{hwnd, fidClient}] != 0 &&
-            m.sizes[hwnd][0] > 0 && m.sizes[hwnd][1] > 0 {
-            if hwnd == m.floating {
-                continue
+        if m.toolFrame(hwnd) {
+            if tool == nullHandle || m.windowOrder(hwnd) > m.windowOrder(tool) {
+                tool = hwnd
             }
 
-            if m.toolFrame(hwnd) {
-                m.floating = hwnd
+            continue
+        }
 
-                for _, item := range m.frameItems(hwnd) {
-                    if m.paintsSurface(item) || m.userButton(item.Handle) {
-                        m.send(item.Handle, paint, 0, 0)
-                    }
-                }
-
-                continue
-            }
-
+        if m.titles[hwnd] != "" && (top == nullHandle || m.windowOrder(hwnd) > m.windowOrder(top)) {
             top = hwnd
+        }
+    }
+
+    if tool != m.floating && !m.Modal() {
+        m.floating = tool
+
+        if tool != nullHandle {
+            for _, item := range m.frameItems(tool) {
+                if m.paintsSurface(item) || m.userButton(item.Handle) {
+                    m.send(item.Handle, paint, unusedParam, unusedParam)
+                }
+            }
         }
     }
 
@@ -259,21 +316,37 @@ func (m *Machine) positionDialogItems(frame int) {
     m.locateItems(frame, m.dialogItems)
 }
 
-// frameItems returns the visible descendants in creation order. Both modal
-// dialogs and modeless tools use the same guest IDs, classes and styles.
+// frameItems returns the visible descendants in creation order. WinWindowFromID
+// indexes a single child per ID, while several labels can share an ID.
+// Keep the other labels by their handles in modal and modeless frames.
 func (m *Machine) frameItems(hwnd int) []dialogItem {
-    var items []dialogItem
+    ids := make(map[int]int, len(m.children))
 
     for key, handle := range m.children {
+        ids[handle] = key[1]
+    }
+
+    for handle, c := range m.controls {
+        ids[handle] = c.ID
+    }
+
+    var items []dialogItem
+
+    for handle, id := range ids {
         class, style := m.systemClasses[handle], m.values[pair{handle, qwlStyle}]
 
-        if !m.isDescendant(handle, hwnd) || style & wsVisible == 0 ||
-            class == 0 && m.procs[handle] == 0 {
+        if m.destroying[handle] || style & wsVisible == 0 || !m.isDescendant(handle, hwnd) ||
+            class == registeredClass && m.procs[handle] == nullPointer {
+            continue
+        }
+
+        //the combo paints its own entry and list as one compound control
+        if m.controlTarget(handle) != handle {
             continue
         }
 
         items = append(items, dialogItem{
-            ID:     key[1],
+            ID:     id,
             Class:  class,
             Handle: handle,
             Style:  style,

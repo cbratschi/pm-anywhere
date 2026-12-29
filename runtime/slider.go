@@ -315,7 +315,7 @@ func (p *Presentation) drawSlider(v *ClientView, item dialogItem, x, y int) {
 // prepareSliders lets a program paint an owner-drawn shaft while its PM
 // callback stack is live. Subsequent host paints reuse its retained marks.
 func (m *Machine) prepareSliders() {
-    for _, item := range m.dialogItems {
+    for _, item := range m.clientItems() {
         h := item.Handle
 
         if item.Class != wcSlider || item.Style & slsOwnerDraw == 0 ||
@@ -323,11 +323,7 @@ func (m *Machine) prepareSliders() {
             continue
         }
 
-        owner := m.owners[h]
-
-        if owner == 0 {
-            owner = m.parents[h]
-        }
+        owner := m.controlOwner(h)
 
         s := m.layoutSlider(item)
         r := s.shaft.Intersect(image.Rect(0, 0, item.W, item.H))
@@ -340,28 +336,21 @@ func (m *Machine) prepareSliders() {
 }
 
 // sliderAt returns the enabled slider under a top-left client press.
-func (p *Presentation) sliderAt(client int, items []dialogItem, x, y int) int {
-    row := p.sizes[client][1] - 1 - y
+func (m *Machine) sliderAt(client int, items []dialogItem, x, y int) int {
+    row := m.sizes[client][1] - 1 - y
+    item, _ := m.pickControl(client, items, x, row)
 
-    for _, item := range items {
-        if item.Class == wcSlider && item.Style & (wsVisible | slsReadOnly) == wsVisible &&
-            !p.Disabled[item.Handle] && x >= item.X && x < item.X + item.W &&
-            row >= item.Y && row < item.Y + item.H {
-            return item.Handle
-        }
+    if item.Class == wcSlider && item.Style & slsReadOnly == 0 && !m.windowDisabled(item.Handle) {
+        return item.Handle
     }
 
     return nullHandle
 }
 
-// toolSlider refreshes the captured slider's position after a palette resize.
+// toolSlider refreshes the captured slider's position after its parent moves.
 func (m *Machine) toolSlider(handle int) (dialogItem, bool) {
-    if m.activeTool(handle) {
-        items := m.frameItems(handle)
-
-        m.locateItems(handle, items)
-
-        for _, item := range items {
+    if m.controlSurface(handle) {
+        for _, item := range m.surfaceControls(handle) {
             if item.Handle == m.sliderDrag && item.Class == wcSlider {
                 return item, true
             }
@@ -423,13 +412,9 @@ func (m *Machine) moveSlider(client int, item dialogItem, x, y int, tracking boo
     }
 
     m.values[key] = value
-    owner := m.owners[h]
+    owner := m.controlOwner(h)
 
-    if owner == 0 {
-        owner = m.parents[h]
-    }
-
-    m.post(event{owner, wmControl, item.ID | code << wordBits, value})
+    m.postControl(event{owner, wmControl, item.ID | code << wordBits, value})
 
     return true, m.Run()
 }

@@ -45,45 +45,56 @@ func TestCurrentPointText(t *testing.T) {
     }
 }
 
-// TestWindowPSClipping intersects a saved application clip with a visible
-// child exclusion. A nested WinGetPS cannot release the temporary region.
+// TestWindowPSClipping selects an application clip over a system exclusion.
+// A second PS on the same window must not inherit either clip.
 func TestWindowPSClipping(t *testing.T) {
+    const (
+        childOrigin = 20 // A ten-pel square inside the application clip.
+        childSide   = 10
+        areaWanted  = 800 // A 30 by 30 application region less the child.
+    )
+
     m := newAPIMachine(t)
     h := m.clientHWND
-    child := m.next()
-    original := m.next()
+    child, original := m.next(), m.next()
     m.parents[child] = h
-    m.origins[child] = pair{20, 20}
-    m.sizes[child] = pair{10, 10}
-    m.values[pair{child, 0xfffffffe}] = 0x80000000
+    m.origins[child] = pair{childOrigin, childOrigin}
+    m.sizes[child] = pair{childSide, childSide}
+    m.values[pair{child, qwlStyle}] = wsVisible
     m.regions[original] = image.Rect(10, 10, 40, 40)
-    m.values[pair{h, -11}] = original
 
-    ps := callOrdinal(t, m, "PMWIN.749", h, 0, 16)
-    clip := m.values[pair{h, -11}]
+    ps := callOrdinal(t, m, "PMWIN.749", h, nullHandle, psfClipChildren)
 
-    if ps != h || clip == 0 || clip == original {
-        t.Fatal("WinGetClipPS failed")
+    if ps == nullHandle || ps == h || m.values[pair{ps, psClipRegion}] != nullHandle ||
+        callOrdinal(t, m, "PMGPI.516", ps, original, nullPointer) != regionRectangle {
+        t.Fatal("WinGetClipPS did not return an independent cache space")
     }
 
+    parts, clipped := m.drawingClip(ps)
     area := 0
 
-    for _, r := range m.regionParts(clip) {
-        if !r.In(m.regions[original]) || r.Overlaps(image.Rect(20, 20, 30, 30)) {
+    for _, r := range parts {
+        if !r.In(m.regions[original]) || r.Overlaps(m.windowRect(child)) {
             t.Fatal("child or application clip was ignored", r)
         }
 
         area += r.Dx() * r.Dy()
     }
 
-    if area != 800 || callOrdinal(t, m, "PMWIN.757", h) != h ||
-        callOrdinal(t, m, "PMWIN.848", h) == 0 || m.values[pair{h, -11}] != clip {
+    borrowed := callOrdinal(t, m, "PMWIN.757", h)
+    _, limited := m.drawingClip(borrowed)
+
+    if !clipped || limited || area != areaWanted || borrowed == nullHandle ||
+        borrowed == h || borrowed == ps || callOrdinal(t, m, "PMWIN.848", borrowed) != pmTrue ||
+        m.values[pair{ps, psClipRegion}] != original {
         t.Fatal("nested PS changed the active clip", area)
     }
 
-    if callOrdinal(t, m, "PMWIN.848", h) == 0 || m.values[pair{h, -11}] != original ||
-        len(m.clipSessions) != 0 || len(m.regions) != 1 || len(m.bands) != 0 {
-        t.Fatal("temporary clipping region leaked")
+    if callOrdinal(t, m, "PMGPI.516", ps, nullHandle, rasterPage) != regionRectangle ||
+        m.word(rasterPage) != original || callOrdinal(t, m, "PMWIN.848", ps) != pmTrue ||
+        m.values[pair{h, psClipRegion}] != nullHandle || len(m.cachedSpaces) != 0 ||
+        len(m.regions) != 1 || len(m.bands) != 0 {
+        t.Fatal("system clipping changed the application region")
     }
 }
 
@@ -99,27 +110,32 @@ func TestPaintClipping(t *testing.T) {
     m.regions[borrowed] = image.Rect(7, 9, 47, 51)
     m.values[key] = saved
 
-    if callOrdinal(t, m, "PMWIN.703", h, 0, 0) != h || m.values[key] != 0 {
+    first := callOrdinal(t, m, "PMWIN.703", h, nullHandle, nullPointer)
+    outer := pair{first, psClipRegion}
+
+    if first == nullHandle || m.values[outer] != nullHandle || m.values[key] != saved {
         t.Fatal("paint inherited the previous window clip")
     }
 
     temporary := m.next()
-    m.values[key] = temporary
+    m.values[outer] = temporary
     m.regions[temporary] = image.Rect(1, 1, 20, 35)
+    second := callOrdinal(t, m, "PMWIN.703", h, nullHandle, nullPointer)
+    inner := pair{second, psClipRegion}
 
-    if callOrdinal(t, m, "PMWIN.703", h, 0, 0) != h || m.values[key] != 0 {
+    if second == nullHandle || m.values[inner] != nullHandle || m.values[outer] != temporary {
         t.Fatal("nested paint inherited the outer clip")
     }
 
-    m.values[key] = borrowed
+    m.values[inner] = borrowed
 
-    if callOrdinal(t, m, "PMWIN.738", h) != 1 || m.values[key] != temporary ||
-        m.regionType(borrowed) == 0 {
+    if callOrdinal(t, m, "PMWIN.738", second) != pmTrue || m.values[outer] != temporary ||
+        m.regionType(borrowed) == regionError {
         t.Fatal("nested paint lost a borrowed region or the outer clip")
     }
 
-    if callOrdinal(t, m, "PMWIN.738", h) != 1 || m.values[key] != saved ||
-        m.regionType(temporary) != 0 || len(m.paintClips) != 0 {
+    if callOrdinal(t, m, "PMWIN.738", first) != pmTrue || m.values[key] != saved ||
+        m.regionType(temporary) != regionError || len(m.paintClips) != 0 {
         t.Fatal("paint did not restore the application clip")
     }
 
@@ -143,12 +159,13 @@ func TestPaintClipping(t *testing.T) {
     }
 }
 
-// TestMetafileLifetime checks lossless storage and independent handles
-// without relying on metafile playback or a host file path.
+// TestMetafileLifetime checks independent handles and the transfer from
+// memory to a new virtual file. A failed save must leave the HMF live.
 func TestMetafileLifetime(t *testing.T) {
     const (
-        source = rasterPage
-        target = source + 64
+        capacity = 64 // Filename buffers include the terminating NUL.
+        source   = rasterPage
+        target   = source + capacity
     )
 
     m := newAPIMachine(t)
@@ -158,19 +175,25 @@ func TestMetafileLifetime(t *testing.T) {
         t.Fatal(err)
     }
 
-    m.putText(source, "A.MET", 64)
-    m.putText(target, "B.MET", 64)
+    m.putText(source, "A.MET", capacity)
+    m.putText(target, "B.MET", capacity)
 
-    first := callOrdinal(t, m, "PMGPI.401", 16, source)
+    first := callOrdinal(t, m, "PMGPI.401", pmAnchor, source)
     second := callOrdinal(t, m, "PMGPI.365", first)
 
-    if first == 0 || second == 0 || first == second ||
-        callOrdinal(t, m, "PMGPI.375", first) == 0 ||
-        callOrdinal(t, m, "PMGPI.500", first, target) != 0 ||
-        callOrdinal(t, m, "PMGPI.500", second, target) == 0 ||
-        callOrdinal(t, m, "PMGPI.375", second) == 0 {
-        t.Fatal("invalid metafile copy, save or delete result")
+    if first == nullHandle || second == nullHandle || first == second ||
+        callOrdinal(t, m, "PMGPI.375", first) != pmTrue {
+        t.Fatal("invalid metafile copy or delete result")
     }
+
+    checkGPIError(t, m, callOrdinal(t, m, "PMGPI.500", first, target), pmFalse, pmerrInvHMF)
+    checkGPIError(t, m, callOrdinal(t, m, "PMGPI.500", second, source), pmFalse, pmerrDosOpenFailure)
+
+    if callOrdinal(t, m, "PMGPI.500", second, target) != pmTrue {
+        t.Fatal("failed to save a valid copy")
+    }
+
+    checkGPIError(t, m, callOrdinal(t, m, "PMGPI.375", second), pmFalse, pmerrInvHMF)
 
     saved, err := m.Drive.CopyFile("B.MET")
 

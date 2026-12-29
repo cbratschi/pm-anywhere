@@ -2,6 +2,65 @@ package pm
 
 import "testing"
 
+// clickAddressCaption presses inside the actual caption in the unmodified
+// File Browser fixture. The application owns the resulting bookmark menu.
+func clickAddressCaption(m *Machine) error {
+    box := m.Browser().Caption
+    x, y := box.X + box.W / 2, -box.Y - box.H / 2
+
+    if err := m.BeginDrag(x, y, noModifiers); err != nil {
+        return err
+    }
+
+    return m.DragTo(x, y, true)
+}
+
+// clickAddressArrow activates the visible space to the right of the entry.
+// The guest decides which popup, if any, should receive focus.
+func clickAddressArrow(m *Machine) error {
+    view := m.Browser()
+    field := view.Field
+    start := view.Entry.X + view.Entry.W
+    x, y := (start + field.X + field.W) / 2, -field.Y - field.H / 2
+
+    if err := m.BeginDrag(x, y, noModifiers); err != nil {
+        return err
+    }
+
+    return m.DragTo(x, y, true)
+}
+
+// TestPopupKeyboardReopen closes a window through WM_CHAR, leaving the
+// guest to move it under HWND_OBJECT before it reuses the same window.
+// The next focus change must repaint it even if the size did not change.
+func TestPopupKeyboardReopen(t *testing.T) {
+    m := loadTest(t, "fbrowser.zip", "FBROWSER.EXE", "C:\\")
+
+    if err := m.Run(); err != nil {
+        t.Fatal(err)
+    }
+
+    for _, step := range []string{"initial", "reopened"} {
+        if err := clickAddressCaption(m); err != nil {
+            t.Fatal(err)
+        }
+
+        menu := m.Browser().Popup
+
+        if menu == nil || len(menu.Marks) == 0 || len(menu.Runs) == 0 || len(menu.Icons) == 0 {
+            t.Fatalf("missing %s menu content", step)
+        }
+
+        if err := m.Key(noCharacter, vkEsc, noModifiers); err != nil {
+            t.Fatal(err)
+        }
+
+        if m.focus == menu.Handle || m.parents[menu.Handle] != hwndObject {
+            t.Fatalf("focus on a detached %s menu", step)
+        }
+    }
+}
+
 // popupRow returns a point inside a visible label in the English File Browser
 // fixture. The guest still hit-tests the click and builds the resulting menu.
 func popupRow(t *testing.T, menu *PopupView, title string) pair {
@@ -30,7 +89,7 @@ func TestBookmarkContext(t *testing.T) {
         t.Fatal(err)
     }
 
-    if err := m.Bookmarks(); err != nil {
+    if err := clickAddressCaption(m); err != nil {
         t.Fatal(err)
     }
 
@@ -63,7 +122,7 @@ func TestBookmarkContext(t *testing.T) {
         t.Fatal(err)
     }
 
-    if err := m.PopupTimeout(root.Handle, m.popupTimers[root.Handle].serial); err != nil {
+    if err := advanceTimer(t, m, root.Handle); err != nil {
         t.Fatal(err)
     }
 
@@ -126,7 +185,7 @@ func TestBookmarkEdit(t *testing.T) {
 
     owner := m.Presentation
 
-    if err := m.Bookmarks(); err != nil {
+    if err := clickAddressCaption(m); err != nil {
         t.Fatal(err)
     }
 
@@ -138,7 +197,7 @@ func TestBookmarkEdit(t *testing.T) {
         t.Fatal(err)
     }
 
-    if err := m.Bookmarks(); err != nil {
+    if err := clickAddressCaption(m); err != nil {
         t.Fatal(err)
     }
 
@@ -199,7 +258,7 @@ func bookmarkNameField(t *testing.T, m *Machine) FieldView {
         t.Fatal("expected a field for every bookmark property")
     }
 
-    for _, item := range m.dialogItems {
+    for _, item := range m.clientItems() {
         if item.X < 0 || item.Y < 0 ||
             item.X + item.W > canvas.Width || item.Y + item.H > canvas.Height {
             t.Fatalf("control %d extends beyond the dialog", item.Handle)

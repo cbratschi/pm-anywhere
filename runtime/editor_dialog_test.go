@@ -180,6 +180,46 @@ func TestEditorReopenCalculator(t *testing.T) {
     }
 }
 
+// TestEditorOptionsAfterCalculator closes two consecutive dialogs on the
+// first idle turn. The preferences notebook starts threads that read and
+// update controls owned by the dialog during initialization.
+func TestEditorOptionsAfterCalculator(t *testing.T) {
+    const (
+        calculator  = 601 // Editor+ Tools > Calc.
+        preferences = 701 // Editor+ Options > Preferences.
+        about       = 999 // Editor+ Help > About.
+    )
+
+    for _, async := range []bool{false, true} {
+        m := loadTest(t, "edp101b2.zip", "EDITOR.EXE", "")
+        m.AsyncFrames = async
+
+        if err := m.Run(); err != nil {
+            t.Fatal(err)
+        }
+
+        editor := m.FrameHandle()
+
+        for _, action := range []int{calculator, preferences, about} {
+            if err := m.Command(action); err != nil {
+                t.Fatalf("opening %d with async=%v failed: %v", action, async, err)
+            }
+
+            if m.FrameHandle() == editor || m.Canvas() == nil {
+                t.Fatalf("missing dialog %d", action)
+            }
+
+            if err := m.Quit(); err != nil {
+                t.Fatalf("closing %d with async=%v failed: %v", action, async, err)
+            }
+
+            if m.FrameHandle() != editor || m.HasPreviousFrame() || m.Busy() {
+                t.Fatalf("editor did not resume after %d", action)
+            }
+        }
+    }
+}
+
 // TestEditorSearchAfterCalculator finds and replaces text twice in the same
 // document. A worker's incremental redraw must not leave the old text visible.
 func TestEditorSearchAfterCalculator(t *testing.T) {

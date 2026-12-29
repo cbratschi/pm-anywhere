@@ -9,10 +9,12 @@ import (
 // simpleRaster keeps the direct worker loop for untransformed, unclipped
 // primitives. A path bracket always takes precedence over immediate output.
 func (p *Presentation) simpleRaster(h int) bool {
-    if p.paintDamage(p.drawingWindow(h)) != nil {
-        return false
-    }
+    return p.paintDamage(h) == nil && p.plainDevice(h)
+}
 
+// plainDevice allows direct output for identity transforms and default
+// drawing controls. Callers must still enforce the system's visible region.
+func (p *Presentation) plainDevice(h int) bool {
     s := p.spaces[h]
 
     if s == nil {
@@ -20,6 +22,7 @@ func (p *Presentation) simpleRaster(h int) bool {
     }
 
     return p.recorders[s.device] == nil &&
+        s.field == nil &&
         s.controls[displayControl] != drawControlOff &&
         s.controls[boundaryControl] == drawControlOff &&
         !s.path.open &&
@@ -251,10 +254,12 @@ func (m *Machine) strokeSegment(h int, a, b pair, width int) {
             return
         }
 
-        if !m.workerFrame && m.sizes[h] != (pair{}) && m.values[pair{h, psClipRegion}] == 0 {
-            m.dottedLine(h, x, y, u, v, pattern == 9)
+        if !m.workerFrame && m.sizes[m.drawingWindow(h)] != (pair{}) {
+            if _, clipped := m.drawingClip(h); !clipped {
+                m.dottedLine(h, x, y, u, v, pattern == 9)
 
-            return
+                return
+            }
         }
     }
 

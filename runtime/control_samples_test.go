@@ -58,7 +58,7 @@ func TestControlGallery(t *testing.T) {
 
     classes := make(map[int]bool)
 
-    for _, item := range m.dialogItems {
+    for _, item := range m.clientItems() {
         if m.liveWindow(item.Handle) && m.systemClasses[item.Handle] == item.Class {
             classes[item.Class] = true
         }

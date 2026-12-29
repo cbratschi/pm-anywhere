@@ -35,24 +35,27 @@ func (p *Presentation) iconPointer(hwnd int) int {
 // Clearing a pointer suppresses both the owner and resource fallbacks.
 func (m *Machine) frameIconMessage(hwnd, msg, pointer int) int {
     if msg == wmSetIcon {
-        if pointer == 0 {
+        //a signed MRESULT can carry an opaque HPOINTER with bit 31 set
+        pointer = int(uint32(pointer))
+
+        if pointer == nullHandle {
             pointer = clearedIcon
         }
 
         m.values[pair{hwnd, framePointer}] = pointer
 
-        return 1
+        return pmTrue
     }
 
-    if current := m.iconPointer(hwnd); current != 0 {
-        return max(0, current)
+    if current := m.iconPointer(hwnd); current != nullHandle {
+        if current == clearedIcon {
+            return nullHandle
+        }
+
+        return current
     }
 
-    if m.Image.Resource(rtPointer, m.ResourceID) != nil {
-        return resourcePointerBase + m.ResourceID
-    }
-
-    return 0
+    return m.frameResourcePointer(m.resourceModule, m.ResourceID)
 }
 
 // IconID returns the active frame's RT_POINTER identifier. A dialog can
@@ -64,28 +67,44 @@ func (p *Presentation) IconID() int {
         return 0
     }
 
-    if pointer < resourcePointerBase || pointer > resourcePointerBase + wordMask {
+    if pointerTag(pointer) != resourcePointerTag {
         return p.ResourceID
     }
 
-    return pointer - resourcePointerBase
+    return pointer & wordMask
 }
 
 // systemFrameIcon lies outside the unsigned RT_POINTER resource ID range.
 // Only host display requests use this value. WM_QUERYICON stays unchanged.
 const systemFrameIcon = -1
 
-// FrameIconID supplies a PM miniature for a dialog without a resource.
-// An explicit WM_SETICON clear or an inherited guest pointer takes priority.
+// FrameIconID identifies the icon for Image.Icon, including its module.
+// The guest-visible IconID stays 16-bit. A fixed dialog with no matching
+// resource uses the PM miniature until WM_SETICON selects or clears one.
 func (p *Presentation) FrameIconID() int {
-    id := p.IconID()
+    pointer := p.iconPointer(p.iconWindow())
 
-    if (id == nullHandle || p.missingDialogIcon) &&
-        p.iconPointer(p.iconWindow()) == nullPointer && p.FixedDialog() {
+    if pointer == clearedIcon {
+        return nullHandle
+    }
+
+    if pointerTag(pointer) == resourcePointerTag {
+        if key, ok := p.pointerKey(pointer); ok {
+            return key
+        }
+
+        return pointer & wordMask
+    }
+
+    if pointer == nullHandle && (p.ResourceID == nullHandle || p.missingDialogIcon) && p.FixedDialog() {
         return systemFrameIcon
     }
 
-    return id
+    if uint(p.ResourceID) > wordMask {
+        return nullHandle
+    }
+
+    return pointerResource(p.resourceModule, p.ResourceID)
 }
 
 // Icon returns the richest supported application icon for a PM frame.
@@ -166,7 +185,7 @@ func (plane iconPlane) preferredTo(other iconPlane) bool {
 // colorIcon walks the bitmap array once and decodes only the chosen plane.
 // GPI pointer crops use fixed 32-pixel coordinates even on high-DPI hosts.
 func (source *Image) colorIcon(id int, pointer bool) image.Image {
-    return decodeIconFile(source.Resource(rtPointer, id), pointer)
+    return decodeIconFile(source.pointerData(id), pointer)
 }
 
 // decodeIconFile selects the best compatible color plane from one icon array.

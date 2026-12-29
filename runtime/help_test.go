@@ -103,21 +103,26 @@ func requireHelpPage(t *testing.T, m *Machine, depth int, title string) {
 
     view := m.Canvas()
 
-    if m.Title() != "PMView Help" || m.ModalDepth() != depth ||
-        !m.ScrollableDialog() || view == nil || len(view.Runs) == 0 ||
-        view.Runs[0].Text != title {
+    var heading string
+
+    if view != nil && len(view.Runs) > 0 {
+        heading = view.Runs[0].Text
+    }
+
+    if m.Title() != "PMView Help" || m.ModalDepth() != depth || !m.ScrollableDialog() || heading != title {
         t.Fatalf(
-            "expected %q at depth %d, got %q at %d",
+            "expected %q at depth %d, got %q in %q at %d",
             title,
             depth,
+            heading,
             m.Title(),
             m.ModalDepth(),
         )
     }
 }
 
-// TestPMViewHelpScroll exercises the content bar separately from the page
-// buttons and keeps the reading position when returning from another topic.
+// TestPMViewHelpScroll exercises the content bar and keeps the reading
+// position when returning from another topic.
 func TestPMViewHelpScroll(t *testing.T) {
     const (
         contents    = 1129 // PMView Help > Contents.
@@ -278,6 +283,81 @@ func TestPMViewHelp(t *testing.T) {
     }
 }
 
+// TestPMViewHelpSearch opens a nested PM search window over the original
+// keyboard help and verifies that Cancel and Escape preserve both owners.
+func TestPMViewHelpSearch(t *testing.T) {
+    const (
+        keysHelp    = 1131 // PMView Keys Help.
+        helpDepth   = 1
+        searchDepth = helpDepth + 1
+        queryFields = 1 // WC_ENTRYFIELD for the search string.
+        query       = "General keys"
+    )
+
+    m, _ := pmViewPair(t)
+    owner := m.FrameHandle()
+    tables := len(m.tables)
+
+    pmViewBook(t, m)
+
+    if err := m.Command(keysHelp); err != nil {
+        t.Fatal(err)
+    }
+
+    requireHelpPage(t, m, helpDepth, "Shortcut keys")
+
+    reader := m.FrameHandle()
+
+    for _, action := range []int{didCancel, didOK} {
+        clickPMViewLabel(t, m, "Search...")
+
+        view := m.Canvas()
+
+        if m.Title() != "Search" || m.ModalDepth() != searchDepth || len(view.Fields) != queryFields ||
+            m.focus != view.Fields[0].Handle || m.ScrollableDialog() {
+            t.Fatal("invalid nested search dialog", m.Title(), m.ModalDepth())
+        }
+
+        pressDialogButton(t, m, searchSections)
+
+        if err := m.SetField(view.Fields[0].Handle, query, litNone); err != nil {
+            t.Fatal(err)
+        }
+
+        if m.ModalDepth() != searchDepth {
+            t.Fatal("editing the field prematurely submitted the dialog")
+        }
+
+        pressDialogButton(t, m, action)
+
+        if m.FrameHandle() != reader {
+            t.Fatal("search did not resume the original Help window")
+        }
+
+        if action == didCancel {
+            requireHelpPage(t, m, helpDepth, "Shortcut keys")
+        }
+    }
+
+    requireHelpPage(t, m, helpDepth, "Search results (1) - General keys")
+
+    requireDialogLabel(t, m, "Shortcut keys")
+
+    if err := m.Key(noCharacter, vkEsc, noModifiers); err != nil {
+        t.Fatal(err)
+    }
+
+    requireHelpPage(t, m, helpDepth, "Shortcut keys")
+
+    if err := m.Key(noCharacter, vkEsc, noModifiers); err != nil {
+        t.Fatal(err)
+    }
+
+    if m.Modal() || m.FrameHandle() != owner || len(m.tables) != tables {
+        t.Fatal("closing Help changed the owner's frame or accelerators")
+    }
+}
+
 // TestPMViewHelpContext verifies the LX help table through F1 and BS_HELP.
 // Both requests must preserve the current dialog and its original owner.
 func TestPMViewHelpContext(t *testing.T) {
@@ -301,6 +381,13 @@ func TestPMViewHelpContext(t *testing.T) {
     } {
         if err := m.Command(test.command); err != nil {
             t.Fatal(err)
+        }
+
+        //image previews may yield to the web host before WM_INITDLG
+        for m.Busy() {
+            if err := m.Run(); err != nil {
+                t.Fatal(err)
+            }
         }
 
         dialog := m.FrameHandle()

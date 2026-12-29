@@ -70,7 +70,7 @@ func TestVisibleRegionLifecycle(t *testing.T) {
 
     if callOrdinal(t, m, subscribe, h, pmTrue) != pmTrue ||
         callOrdinal(t, m, subscribe, h, pmTrue) != pmTrue ||
-        !slices.Equal(m.queue, []event{enabled}) {
+        !slices.Equal(queuedEvents(m.queue), []event{enabled}) {
         t.Fatalf("unexpected initial notifications %v", m.queue)
     }
 
@@ -86,7 +86,7 @@ func TestVisibleRegionLifecycle(t *testing.T) {
         swpMove,
     })
 
-    if !slices.Equal(m.queue, []event{disabled, enabled}) ||
+    if !slices.Equal(queuedEvents(m.queue), []event{disabled, enabled}) ||
         callOrdinal(t, m, query, h, region) != regionRectangle ||
         m.regions[region] != image.Rect(overhang, 0, apiSurfaceExtent, apiSurfaceExtent) {
         t.Fatalf("move produced notifications %v and region %v", m.queue, m.regions[region])
@@ -96,7 +96,7 @@ func TestVisibleRegionLifecycle(t *testing.T) {
 
     m.showWindow(h, false)
 
-    if !slices.Equal(m.queue, []event{disabled}) ||
+    if !slices.Equal(queuedEvents(m.queue), []event{disabled}) ||
         callOrdinal(t, m, query, h, region) != regionEmpty {
         t.Fatal("hidden client still has a visible region")
     }
@@ -117,8 +117,7 @@ func TestVideoKeyTransitions(t *testing.T) {
         scanA  = 0x1e // PC set 1 make code for the A key.
     )
 
-    m := newAPIMachine(t)
-    m.display.images = map[int]*diveImage{diveFirstImage: {}}
+    m := newVideoMachine(t)
     key := event{m.clientHWND, wmChar, singleKey | kcChar, letter}
 
     down := m.videoPress(key, scanCode(letter, noVirtualKey))
@@ -137,7 +136,7 @@ func TestVideoKeyTransitions(t *testing.T) {
     }
 
     if !m.releaseScan(scanA, noModifiers) || m.releaseScan(scanA, noModifiers) ||
-        !slices.Equal(m.queue, []event{release}) {
+        !slices.Equal(queuedEvents(m.queue), []event{release}) {
         t.Fatalf("bad key release %v", m.queue)
     }
 }
@@ -152,8 +151,7 @@ func TestVideoDigitRelease(t *testing.T) {
         expectedReleases = 2
     )
 
-    m := newAPIMachine(t)
-    m.display.images = map[int]*diveImage{diveFirstImage: {}}
+    m := newVideoMachine(t)
 
     for i, digit := range []rune{firstDigit, nextDigit} {
         key := event{m.clientHWND, wmChar, singleKey | kcChar, int(digit)}
@@ -170,7 +168,7 @@ func TestVideoDigitRelease(t *testing.T) {
         t.Fatal("number-row keys remain pressed", m.queue, m.display.held)
     }
 
-    for i, release := range m.queue {
+    for i, release := range queuedEvents(m.queue) {
         if release[2] & (kcChar | kcKeyUp) != kcChar | kcKeyUp || release[3] != firstDigit + i {
             t.Fatalf("unidentifiable number-row release: %#v", release)
         }
@@ -212,9 +210,7 @@ func TestVideoButton(t *testing.T) {
         released = outside & wordMask | (videoClientHeight - 1 - y) << wordBits
     )
 
-    m := newAPIMachine(t)
-    m.display.images = map[int]*diveImage{diveFirstImage: {}}
-    m.sizes[m.clientHWND] = pair{videoClientWidth, videoClientHeight}
+    m := newVideoMachine(t)
 
     if m.postVideoButton(videoPrimaryButton, outside, y, noModifiers, true) ||
         !m.postVideoButton(videoPrimaryButton, x, y, kcCtrl, true) ||
@@ -229,7 +225,7 @@ func TestVideoButton(t *testing.T) {
         {m.clientHWND, wmButton1Up, released, noModifiers},
     }
 
-    if !slices.Equal(m.queue, want) {
+    if !slices.Equal(queuedEvents(m.queue), want) {
         t.Fatalf("button events %#v, want %#v", m.queue, want)
     }
 }
@@ -243,9 +239,7 @@ func TestVideoDialogRelease(t *testing.T) {
         center = x | (videoClientHeight - 1 - y) << wordBits
     )
 
-    m := newAPIMachine(t)
-    m.display.images = map[int]*diveImage{diveFirstImage: {}}
-    m.sizes[m.clientHWND] = pair{videoClientWidth, videoClientHeight}
+    m := newVideoMachine(t)
     owner := m.Presentation
 
     if !m.postVideoButton(videoPrimaryButton, x, y, noModifiers, true) {
@@ -259,7 +253,7 @@ func TestVideoDialogRelease(t *testing.T) {
         {owner.clientHWND, wmButton1Up, center, noModifiers},
     }
 
-    if !slices.Equal(owner.queue, want) || len(m.queue) != 0 || m.releaseVideoInput() {
+    if !slices.Equal(queuedEvents(owner.queue), want) || len(m.queue) != 0 || m.releaseVideoInput() {
         t.Fatalf("incorrect release target: owner %#v, dialog %#v", owner.queue, m.queue)
     }
 }
@@ -274,8 +268,7 @@ func TestVideoRunLimits(t *testing.T) {
         distant         = time.Second // Later than the pending audio event.
     )
 
-    m := newAPIMachine(t)
-    m.display.images = map[int]*diveImage{diveFirstImage: {}}
+    m := newVideoMachine(t)
 
     if !m.extendVideo(allowance) || m.extendVideo(allowance) {
         t.Fatal("uninterrupted DIVE loop escaped the batch limit")

@@ -7,7 +7,8 @@ type notebook struct {
     original      pair // Original notebook dimensions before fitting the child pages.
     client        pair // Dialog dimensions from the guest template.
     first         int  // First visible major tab when the strip overflows.
-    reveal        bool // Scroll the newly selected page's major tab into view.
+    reveal        bool // Scroll the newly selected page or cursor into view.
+    cursor        int  // One-based keyboard selection, independent of the top page.
     pages         []bookPage
     active        int         // One-based page ID, or zero before the first selection.
     colors        map[int]int // Presentation colors by BKA selector.
@@ -17,8 +18,21 @@ type notebook struct {
 
 // bookPage binds the guest's tab and status labels to its child dialog.
 type bookPage struct {
-    window, style, data int
-    tab, status         string
+    window, style, data      int
+    original                 *pair       // Natural extent before BKA_AUTOPAGESIZE, even if initially empty.
+    dialog                   *bookDialog // Pending template released before WM_INITDLG.
+    tab, status              string      // Primary label, using the major one when both tabs exist.
+    minorTab                 string      // Distinct minor label on a page with both tab attributes.
+    majorBitmap, minorBitmap int         // Guest-owned HBITMAPs, never copied or deleted here.
+}
+
+// tabBitmap selects the HBITMAP for the label displayed by this tab.
+func (page bookPage) tabBitmap() int {
+    if page.style & bkaMajor != 0 {
+        return page.majorBitmap
+    }
+
+    return page.minorBitmap
 }
 
 // bookMessage handles append-order PM notebook pages and their attributes.
@@ -27,6 +41,9 @@ func (m *Machine) bookMessage(book *notebook, msg, a, b int) int {
     n := len(book.pages)
 
     switch msg {
+        case bkmCalcPageRect:
+            return m.calcBookPageRect(book, a, b)
+
         case bkmInsertPage:
             if n >= maxBookPages {
                 return 0
@@ -74,15 +91,26 @@ func (m *Machine) bookMessage(book *notebook, msg, a, b int) int {
 
         case bkmSetDimensions:
             if b & (bkaMajorTab | bkaMinorTab) != 0 {
+                previous := m.pageArea(book)
                 book.width = min(maxTabWidth, a & wordMask)
                 book.height = min(maxTabHeight, a >> wordBits & wordMask)
+
+                if m.pageArea(book) != previous {
+                    m.resizeNotebook(book)
+                }
             }
 
             return 1
     }
 
     if a < 1 || a > n {
-        return 0
+        switch msg {
+            case bkmQueryPageData, bkmQueryPageWindowHWND, bkmQueryPageStyle,
+                bkmQueryTabBitmap, bkmQueryTabText, bkmQueryStatusLineText:
+                return bookErrInvalidParameters
+        }
+
+        return pmFalse
     }
 
     page := &book.pages[a - 1]
@@ -101,13 +129,27 @@ func (m *Machine) bookMessage(book *notebook, msg, a, b int) int {
             page.data = b
 
         case bkmSetPageWindowHWND:
-            page.window = b
+            page.setWindow(b, nil)
 
-        case bkmSetStatusLineText:
-            page.status = m.text(b)
+            m.associatePage(book, a)
 
-        case bkmSetTabText:
-            page.tab = m.text(b)
+        case bkmSetPageInfo, bkmQueryPageInfo:
+            return m.bookPageInfo(book, a, b, msg == bkmQueryPageInfo)
+
+        case bkmSetStatusLineText, bkmSetTabText:
+            return m.setBookText(page, msg, b)
+
+        case bkmQueryStatusLineText:
+            return m.queryBookText(b, page.status)
+
+        case bkmQueryTabText:
+            return m.queryBookText(b, page.tab)
+
+        case bkmSetTabBitmap:
+            return m.setBookBitmap(page, b)
+
+        case bkmQueryTabBitmap:
+            return page.tabBitmap()
 
         case bkmQueryPageStyle:
             return page.style
@@ -123,6 +165,11 @@ func (m *Machine) bookMessage(book *notebook, msg, a, b int) int {
 // a change by clearing the proposed page ID during BKN_PAGESELECTEDPENDING.
 func (m *Machine) turnPage(book *notebook, id int) {
     if id == book.active {
+        book.cursor = followBookPage
+        book.reveal = true
+
+        m.loadBookPage(book, id)
+
         return
     }
 
@@ -139,8 +186,15 @@ func (m *Machine) turnPage(book *notebook, id int) {
 
     next := m.word(address + 8)
 
-    if next > 0 && next <= len(book.pages) {
+    if next > 0 && next <= len(book.pages) && m.books[book.handle] == book {
+        m.loadBookPage(book, next)
+
+        if m.books[book.handle] != book {
+            return
+        }
+
         book.active = next
+        book.cursor = followBookPage
         book.reveal = true
 
         m.send(parent, wmControl, book.id | bknPageSelected << wordBits, address)
@@ -168,7 +222,14 @@ func (p *Presentation) SetControlTheme(theme string) {
 
         for i, item := range current.dialogItems {
             if book := current.books[item.Handle]; book != nil {
+                before := current.sizes[item.Handle]
+
                 current.sizeBook(&current.dialogItems[i], book)
+
+                //deliver changed trim to the guest on the next protected PM turn
+                if after := current.sizes[item.Handle]; before != after || item.Style & bksTabbedDialog != 0 {
+                    current.post(book.sizeEvent(before, after))
+                }
             }
         }
     }
@@ -184,13 +245,16 @@ func (p *Presentation) themeOwner() *Presentation {
     return p.previous
 }
 
+// warpControlFace is the Warp palette default for SYSCLR_DIALOGBACKGROUND.
+const warpControlFace = 0xcccccc
+
 // controlFace returns the dialog color shared with the host's frame chrome.
 func (p *Presentation) controlFace() int {
     if p.ecs {
         return 0xd7d7d7
     }
 
-    return 0xcccccc
+    return warpControlFace
 }
 
 // tabbed checks BKS_TABBEDDIALOG, which Warp 3 does not recognize.
@@ -216,8 +280,14 @@ func (p *Presentation) sizeBook(item *dialogItem, book *notebook) {
     normal := p.tabFont(*item, false).Metrics()
 
     for _, page := range book.pages {
-        width = max(width, p.sizes[page.window][0])
-        height = max(height, p.sizes[page.window][1])
+        extent := p.sizes[page.window]
+
+        if page.original != nil {
+            extent = *page.original
+        }
+
+        width = max(width, extent[0])
+        height = max(height, extent[1])
         label := strings.ReplaceAll(page.tab, "~", "")
         labelWidth = max(labelWidth, normal.Width(label), bold.Width(label), bold.Width(page.status))
         book.width = max(book.width, metrics.Width(label) + 12)
@@ -227,13 +297,21 @@ func (p *Presentation) sizeBook(item *dialogItem, book *notebook) {
     item.W, item.H = book.original[0], book.original[1]
     size := book.client
 
+    insets := p.pageInsets(book)
+    trim := insets.lower.Add(insets.upper)
+    item.W = min(maxSurfaceAxis, max(item.W, width + trim.X))
+    item.H = min(maxSurfaceAxis, max(item.H, height + trim.Y))
+
     if p.tabbed(*item) {
         book.reveal = true
-        arrows := 2 * (p.tabHeight(*item) + 12)
-        item.W = min(maxSurfaceAxis, max(item.W, width + 22, labelWidth + arrows + 32))
-        item.H = min(maxSurfaceAxis, max(item.H, height + 2 * p.tabHeight(*item) + 30))
-    } else {
-        item.W = min(maxSurfaceAxis, max(item.W, width + book.width + 12))
+
+        const (
+            arrowCount   = 2  // One scroll button at each end of the strip.
+            stripPadding = 32 // Space at the ends of the tab strip.
+        )
+
+        arrows := arrowCount * (p.tabHeight(*item) + tabArrowPadding)
+        item.W = min(maxSurfaceAxis, max(item.W, labelWidth + arrows + stripPadding))
     }
 
     size[0] = min(maxSurfaceAxis, size[0] + item.W - book.original[0])
@@ -273,35 +351,25 @@ func (p *Presentation) bookLayout(item dialogItem, book *notebook) ([]bookTab, [
     var tabs []bookTab
 
     page := book.pages[book.active - 1]
-    size := p.sizes[page.window]
-
-    //a dialog template can be narrower than its controls before notebook layout
-    for _, control := range p.pages[page.window] {
-        size[0] = max(size[0], control.X + control.W)
-    }
+    items := p.pageControls(item, book)
 
     if p.tabbed(item) {
-        return p.tabLayout(item, book, size)
+        return p.tabLayout(item, book), items
     }
 
     pageX, tabX := book.boundEdges(item)
     right := pageX + item.W - book.width
     y := item.Y + item.H
-    first := book.active - 1
-
-    for first > 0 && book.pages[first].style & bkaMajor == 0 {
-        first--
-    }
-
+    first := book.sectionPage(book.active) - 1
     front := first
 
-    if book.pages[book.active - 1].tab != book.pages[first].tab {
+    if page.style & bkaMinor != 0 {
         front = book.active - 1
     }
 
     for i, entry := range book.pages {
         if entry.style & bkaMajor == 0 &&
-            (i <= first || !book.inSection(first, i) || entry.tab == book.pages[first].tab) {
+            (entry.style & bkaMinor == 0 || i < first || !book.inSection(first, i)) {
             continue
         }
 
@@ -330,25 +398,14 @@ func (p *Presentation) bookLayout(item dialogItem, book *notebook) ([]bookTab, [
         if id > 0 && id <= len(book.pages) {
             tabs = append(tabs, bookTab{
                 x:       right - 53 + i * 22,
-                y:       item.Y + 8,
+                y:       item.Y + boundButtonY,
                 w:       22,
-                h:       20,
+                h:       boundButtonHeight,
                 page:    id,
                 part:    pageTurn,
                 section: i,
             })
         }
-    }
-
-    x := pageX + (item.W - book.width - size[0]) / 2
-    y = item.Y + 24 + max(0, (item.H - 24 - size[1]) / 2)
-
-    var items []dialogItem
-
-    for _, control := range p.pages[page.window] {
-        control.X += x
-        control.Y += y
-        items = append(items, control)
     }
 
     return tabs, items
@@ -365,12 +422,13 @@ func (b *notebook) inSection(first, index int) bool {
     return true
 }
 
-// drawBook draws the visible tabs, status text and original dialog controls.
-func (p *Presentation) drawBook(v *ClientView, item dialogItem, book *notebook) {
+// drawBook paints the tabs and status, then returns the positioned controls
+// of the current page for the same stacking pass as any other dialog.
+func (p *Presentation) drawBook(v *ClientView, item dialogItem, book *notebook) []dialogItem {
     tabs, items := p.bookLayout(item, book)
 
     if book.active == 0 {
-        return
+        return nil
     }
 
     if p.tabbed(item) {
@@ -379,21 +437,16 @@ func (p *Presentation) drawBook(v *ClientView, item dialogItem, book *notebook) 
         p.drawBoundBook(v, item, book, tabs)
     }
 
-    for _, c := range items {
-        if c.Style & wsVisible != 0 {
-            p.drawItem(v, c)
-            p.addField(v, c)
-        }
-    }
+    return items
 }
 
 // bookBinding draws the PM solid spine or a row of metal loops on the edge
 // opposite the tabs. Dimensions are logical pixels within the page stack.
 func (v *ClientView) bookBinding(x, y, height int, spiral bool) {
     const (
-        inset      = 2
-        spine      = 4
-        wire       = 1
+        inset      = boundSpineInset
+        spine      = boundSpine
+        wire       = tabBevel
         pitch      = 9 // Space occupied by one loop and its gap.
         hole       = 3
         loopWidth  = inset + spine + wire
@@ -419,12 +472,11 @@ func (v *ClientView) bookBinding(x, y, height int, spiral bool) {
 // stacked back pages, square section tabs and paired page buttons.
 func (p *Presentation) drawBoundBook(v *ClientView, item dialogItem, book *notebook, tabs []bookTab) {
     const (
-        stack        = 6 // Two back pages, each offset by three logical pixels.
+        stack        = boundStack // Two back pages, each offset by three logical pixels.
         sheetOffset  = stack / 2
         rim          = 1 // PM bevel width in logical pixels.
         inactiveTab  = 0xaaaaaa
         darkEdge     = 0x555555
-        labelInset   = 4
         statusInset  = 10
         statusHeight = 24
     )
@@ -500,24 +552,17 @@ func (p *Presentation) drawBoundBook(v *ClientView, item dialogItem, book *noteb
             paintTab(tab)
         }
 
-        v.Runs = append(v.Runs, TextRun{
-            Window: item.Handle,
-            X:      tab.x + labelInset,
-            Y:      top + (tab.h - font.Metrics().Height()) / 2,
-            Text:   strings.ReplaceAll(tab.caption, "~", ""),
-            Font:   font,
-            Color:  clrBlack,
-        })
+        p.tabContent(v, item, book, tab)
     }
 
-    if status := book.pages[book.active - 1].status; status != "" {
+    if page := book.pages[book.active - 1]; page.style & bkaStatusTextOn != 0 && page.status != "" {
         v.Runs = append(v.Runs, TextRun{
-            Window: item.Handle,
-            X:      x + statusInset,
-            Y:      v.Height - item.Y - statusHeight,
-            Text:   status,
-            Font:   font,
-            Color:  clrBlack,
+            Window:   item.Handle,
+            X:        x + statusInset,
+            Y:        v.Height - item.Y - statusHeight,
+            Text:     page.status,
+            Font:     font,
+            resolved: p.editorColors(item.Handle).ink + 1,
         })
     }
 }

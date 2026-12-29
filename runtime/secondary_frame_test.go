@@ -7,6 +7,7 @@ import (
     "slices"
     "strings"
     "testing"
+    "time"
 
     "pmanywhere/program"
 )
@@ -307,7 +308,7 @@ func checkSelectionInfo(t *testing.T, m *Machine, tool *ToolWindow) {
 
     m.locateItems(tool.Handle, items)
 
-    var left dialogItem
+    var left, corner dialogItem
     var spins, handles, captions int
 
     for _, item := range items {
@@ -316,6 +317,7 @@ func checkSelectionInfo(t *testing.T, m *Machine, tool *ToolWindow) {
                 t.Fatalf("missing black corner at %d,%d, got %#x", item.X, item.Y, got)
             }
 
+            corner = item
             handles++
         }
 
@@ -355,6 +357,15 @@ func checkSelectionInfo(t *testing.T, m *Machine, tool *ToolWindow) {
             handles,
             captions,
         )
+    }
+
+    //a user may leave the palette idle before moving back over its subclassed controls
+    m.deadline = time.Time{}
+    x := corner.X + corner.W / 2
+    y := view.Height - 1 - corner.Y - corner.H / 2
+
+    if _, err := m.MoveToolPointer(tool.Handle, x, y, false); err != nil {
+        t.Fatal(err)
     }
 
     //sample the middle of each diagonal half, away from the dividing line
@@ -547,21 +558,36 @@ func checkPMViewHandleDrag(t *testing.T, m *Machine, x, y int, want string) {
     t.Fatalf("dragging from (%d, %d) did not produce %s", x, y, want)
 }
 
+// finishPMViewDialogStep lets the guest finish its current UI turn before
+// reading dialog state or sending more input. Closing a dialog must leave
+// the original document process alive even when its last worker has finished.
+func finishPMViewDialogStep(t *testing.T, m *Machine, err error) {
+    t.Helper()
+    finishPMViewStep(t, m, err)
+
+    if m.Stopped() {
+        t.Fatalf("PMView exited during a dialog action after %s with status %d", m.LastAPI, m.ExitCode)
+    }
+}
+
 // TestPMViewSecondaryFrames reopens the same guest windows in sequence.
 // A fresh process per command would miss stale document and window pointers.
 func TestPMViewSecondaryFrames(t *testing.T) {
     m, stats := pmViewPair(t)
 
-    if err := m.Resize(742, 478); err != nil {
-        t.Fatal(err)
-    }
+    const (
+        clientWidth  = 742 // Logical pels for the resized document and its restored owner.
+        clientHeight = 478
+        labelX       = 4 // Interior click offsets from the top left of each guest label.
+        labelY       = 6
+    )
+
+    finishPMViewDialogStep(t, m, m.Resize(clientWidth, clientHeight))
 
     owner, size := m.clientHWND, m.sizes[m.clientHWND]
 
     for _, id := range []int{1128, 1027, 1003, 1007, 1031, 1128, 1027, 1003} {
-        if err := m.Command(id); err != nil {
-            t.Fatal(err)
-        }
+        finishPMViewDialogStep(t, m, m.Command(id))
 
         view := m.Canvas()
 
@@ -598,11 +624,10 @@ func TestPMViewSecondaryFrames(t *testing.T) {
         }
 
         if id == 1027 {
-            if err := m.Quit(); err != nil {
-                t.Fatal(err)
-            }
+            finishPMViewDialogStep(t, m, m.Quit())
         } else {
-            pressDialogButton(t, m, 2)
+            pressDialogButton(t, m, didCancel)
+            finishPMViewDialogStep(t, m, nil)
         }
 
         if m.ExitCode != -1 || m.Modal() ||
@@ -612,18 +637,14 @@ func TestPMViewSecondaryFrames(t *testing.T) {
         }
     }
 
-    if err := m.Command(1003); err != nil {
-        t.Fatal(err)
-    }
+    finishPMViewDialogStep(t, m, m.Command(pmViewFileOpen))
 
     checkPMViewFilter(t, m)
 
     for _, label := range []string{"JULIA.BMP", "Open"} {
         run := requireDialogLabel(t, m, label)
 
-        if err := m.Click(run.X + 4, run.Y + 6); err != nil {
-            t.Fatal(err)
-        }
+        finishPMViewDialogStep(t, m, m.Click(run.X + labelX, run.Y + labelY))
     }
 
     if m.Modal() || m.ExitCode != -1 ||
@@ -689,9 +710,7 @@ func checkPMViewFilter(t *testing.T, m *Machine) {
                 t.Fatalf("missing file type %q", prefix)
             }
 
-            if err := m.SetField(field.Handle, "", index); err != nil {
-                t.Fatal(err)
-            }
+            finishPMViewDialogStep(t, m, m.SetField(field.Handle, "", index))
 
             if prefix == "TIF -" {
                 for _, row := range m.Canvas().Runs {
@@ -766,7 +785,8 @@ func checkPMViewThumbnails(t *testing.T, m *Machine, view *ClientView) {
     }
 }
 
-// clickPMViewLabel sends both halves of a mouse click to a visible guest label.
+// clickPMViewLabel sends both halves of a mouse click to a visible guest label
+// and waits for the next input turn.
 func clickPMViewLabel(t *testing.T, m *Machine, label string) {
     t.Helper()
 
@@ -775,9 +795,7 @@ func clickPMViewLabel(t *testing.T, m *Machine, label string) {
 
     m.PressButton(x, y)
 
-    if err := m.Click(x, y); err != nil {
-        t.Fatal(err)
-    }
+    finishPMViewDialogStep(t, m, m.Click(x, y))
 }
 
 // TestPMViewFolderTree follows the guest's own lazy directory enumeration
@@ -802,9 +820,7 @@ func TestPMViewFolderTree(t *testing.T) {
         }
     }
 
-    if err := m.Command(1003); err != nil {
-        t.Fatal(err)
-    }
+    finishPMViewDialogStep(t, m, m.Command(pmViewFileOpen))
 
     expandPMViewRow(t, m, "Drive C")
     requireDialogLabel(t, m, "LANDSCAPES")
@@ -859,9 +875,7 @@ func expandPMViewRow(t *testing.T, m *Machine, label string) {
         x := item.X + row.line.Min.X + 5
         y := m.Canvas().Height - item.Y - item.H + row.line.Min.Y + row.line.Dy() / 2
 
-        if err := m.Click(x, y); err != nil {
-            t.Fatal(err)
-        }
+        finishPMViewDialogStep(t, m, m.Click(x, y))
 
         return
     }
@@ -872,11 +886,11 @@ func expandPMViewRow(t *testing.T, m *Machine, label string) {
 // TestPMViewSaveCopy checks the owner after a nested options dialog, commits
 // an editable combo and compares the two guest files without their BMP headers.
 func TestPMViewSaveCopy(t *testing.T) {
+    const pmViewFileSave = 1007 // File Save As in the English 3.23 trial.
+
     m, _ := pmViewPair(t)
 
-    if err := m.Command(1007); err != nil {
-        t.Fatal(err)
-    }
+    finishPMViewDialogStep(t, m, m.Command(pmViewFileSave))
 
     owner := m.DialogHandle()
 
@@ -901,9 +915,7 @@ func TestPMViewSaveCopy(t *testing.T) {
 
     name := requireDialogLabel(t, m, "SPIRAL.bmp")
 
-    if err := m.SetField(name.Window, "NEWCOPY.bmp", -1); err != nil {
-        t.Fatal(err)
-    }
+    finishPMViewDialogStep(t, m, m.SetField(name.Window, "NEWCOPY.bmp", litNone))
 
     clickPMViewLabel(t, m, "Save")
 

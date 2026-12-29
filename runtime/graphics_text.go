@@ -149,7 +149,8 @@ func (m *Machine) gpiQueryTextAlignment(p params) int {
     return pmTrue
 }
 
-// gpiQueryFonts enumerates matching private typefaces.
+// gpiQueryFonts returns the number of matching fonts left after filling
+// the guest's FONTMETRICS array, or GPI_ALTERROR on failure.
 func (m *Machine) gpiQueryFonts(p params) int {
     return m.queryFonts(p)
 }

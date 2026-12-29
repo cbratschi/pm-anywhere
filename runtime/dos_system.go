@@ -17,7 +17,7 @@ func (m *Machine) dosGetDateTime(p params) int {
 
     now := time.Now()
 
-    if d := &m.display; len(d.images) != 0 && m.atMainRoot() {
+    if d := &m.display; m.atMainRoot() && m.renderingVideo() {
         if d.lastClockCall + 1 != m.Calls {
             d.polls = 0
         }
@@ -128,7 +128,7 @@ func (m *Machine) dosQuerySysInfo(p params) int {
         maxSliceMS        = 16                         // Longest advertised scheduler timeslice in milliseconds.
         warpMajor         = 20                         // OS/2 2.x and Warp use major version 20.
         warpMinor         = 40                         // Warp 4 minor version.
-        timerInterval     = 160                        // QSV_TIMER_INTERVAL in tenths of a millisecond.
+        timerInterval     = pmTickUnits                // QSV_TIMER_INTERVAL in tenths of a millisecond.
         foregroundSession = 1                          // The guest's own foreground session.
         rootProcess       = 1                          // Account for the owner of the child process slots.
     )
@@ -213,6 +213,16 @@ func (m *Machine) dosMapCase(p params) int {
     }
 
     data := m.read(p[2], p[0])
+
+    upperCP850(data)
+    m.write(p[2], data)
+
+    return rcOK
+}
+
+// upperCP850 preserves character positions by replacing only encoded
+// single-byte uppercase equivalents in the virtual desktop code page.
+func upperCP850(data []byte) {
     cp := charmap.CodePage850
 
     for i, b := range data {
@@ -220,10 +230,6 @@ func (m *Machine) dosMapCase(p params) int {
             data[i] = upper
         }
     }
-
-    m.write(p[2], data)
-
-    return rcOK
 }
 
 // dosQueryCtryInfo returns a bounded prefix of the virtual US country record.
@@ -303,8 +309,13 @@ func (m *Machine) dosTmrQueryTime(p params) int {
     return rcOK
 }
 
-// dosDevIOCtl routes supported guest device controls through virtual media.
+// dosDevIOCtl routes a request by handle before interpreting the category.
+// The configuration devices and virtual CD drive all use category 80h.
 func (m *Machine) dosDevIOCtl(p params) int {
+    if configHandleNumber(p[0]) {
+        return m.configControl(p)
+    }
+
     if rc, handled := m.disketteParameters(p); handled {
         return rc
     }

@@ -74,7 +74,7 @@ func TestFileBrowserFolderHover(t *testing.T) {
     for tick := step; tick <= icon.W / 2; tick += step {
         view := m.Browser()
 
-        if err := m.PointerTimeout(view.HoverWindow, view.HoverSerial); err != nil {
+        if err := advanceTimer(t, m, view.HoverWindow); err != nil {
             t.Fatal(err)
         }
 
@@ -86,4 +86,31 @@ func TestFileBrowserFolderHover(t *testing.T) {
     }
 
     check(0)
+}
+
+// treeWindows follows the guest's left frame sibling and its two nested
+// owner-drawn panes. Hidden panes are absent from paint and hit testing.
+func (m *Machine) treeWindows() (panel, title, tree int) {
+    pos := m.origins[m.clientHWND]
+
+    if pos[0] <= 0 {
+        return
+    }
+
+    for h, parent := range m.parents {
+        if parent == m.frameHWND && m.origins[h] == (pair{0, pos[1]}) &&
+            m.sizes[h] == (pair{pos[0], m.sizes[m.clientHWND][1]}) &&
+            !m.hiddenWindow(h) && !m.destroying[h] && h > panel {
+            panel = h
+        }
+    }
+
+    title = m.customPane(panel)
+    tree = m.customPane(title)
+
+    if tree == nullHandle {
+        return nullHandle, nullHandle, nullHandle
+    }
+
+    return
 }

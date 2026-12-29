@@ -72,7 +72,7 @@ func TestBrowserFormChecks(t *testing.T) {
             t.Fatal("active CBXML checkbox was disabled")
         }
 
-        before := m.Browser().Marks
+        before := m.Browser().ControlMarks()
         checked := m.checks[item.Handle]
         x := item.X + item.H / 2
         y := m.sizes[m.clientHWND][1] - item.Y - item.H / 2
@@ -81,7 +81,7 @@ func TestBrowserFormChecks(t *testing.T) {
             t.Fatal(err)
         }
 
-        if m.checks[item.Handle] == checked || slices.Equal(before, m.Browser().Marks) {
+        if m.checks[item.Handle] == checked || slices.Equal(before, m.Browser().ControlMarks()) {
             t.Fatal("CBXML checkbox did not change visible state")
         }
 
@@ -144,21 +144,16 @@ func checkScrollChild(t *testing.T, m *Machine, message int) {
     const noModifiers = 0 // Plain primary-button gesture.
 
     view := m.Browser()
-    box := view.Scroll
-    target := m.fileBar()
+    target := m.wheelBar(message == wmHScroll)
+    box := target.bounds
     bar := target.bar
 
     if target.message != message || box.W <= 0 || box.H <= 0 ||
-        len(view.ScrollMarks) == 0 || bar.length == 0 {
+        !slices.Contains(view.ScrollControls, box) || bar.length == 0 {
         t.Fatal("missing interactive document scrollbar", target)
     }
 
-    for _, mark := range view.ScrollMarks {
-        if mark.X < box.X || mark.Y < box.Y ||
-            mark.X + mark.W > box.X + box.W || mark.Y + mark.H > box.Y + box.H {
-            t.Fatal("scrollbar painted outside its window", mark, box)
-        }
-    }
+    checkChildLayers(t, &view.ClientView, target)
 
     point := func(offset int) (int, int) {
         if message == wmHScroll {
@@ -174,7 +169,7 @@ func checkScrollChild(t *testing.T, m *Machine, message int) {
         t.Fatal(err)
     }
 
-    first := m.fileBar().bar.position
+    first := m.wheelBar(message == wmHScroll).bar.position
 
     if first <= bar.position || m.Browser().ScrollDelay <= 0 {
         t.Fatal("arrow did not move the child or arm repeat", first, bar)
@@ -188,7 +183,7 @@ func checkScrollChild(t *testing.T, m *Machine, message int) {
         t.Fatal(err)
     }
 
-    bar = m.fileBar().bar
+    bar = m.wheelBar(message == wmHScroll).bar
 
     if bar.position <= first || m.Browser().ScrollDelay != 0 {
         t.Fatal("repeat or release failed", bar)
@@ -206,7 +201,7 @@ func checkScrollChild(t *testing.T, m *Machine, message int) {
         t.Fatal(err)
     }
 
-    if last := m.fileBar().bar; last.position != last.last || m.thumbDrag != nil {
+    if last := m.wheelBar(message == wmHScroll).bar; last.position != last.last || m.thumbDrag != nil {
         t.Fatal("thumb did not reach the last position", last)
     }
 }

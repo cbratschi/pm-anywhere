@@ -105,7 +105,18 @@ func (m *Machine) dosSetRelMaxFH(p params) int {
 }
 
 // dosQueryFHState reports the virtual read and write mode for a valid handle.
+// Driver handles preserve the mode specified at open time.
 func (m *Machine) dosQueryFHState(p params) int {
+    if file, ok := m.services.configFiles[p[0]]; ok {
+        if !m.guestBuffer(p[1], dwordBytes, writeAccess) {
+            return rcInvalidAddress
+        }
+
+        m.words(p[1], file.mode)
+
+        return rcOK
+    }
+
     if p[0] >= firstFileHandle && m.Drive.handles[p[0]] == nil {
         return rcInvalidHandle
     }
@@ -115,12 +126,29 @@ func (m *Machine) dosQueryFHState(p params) int {
     return rcOK
 }
 
-// dosQueryHType reports a regular file without special device attributes.
+// dosQueryHType distinguishes local configuration devices from regular files.
 func (m *Machine) dosQueryHType(p params) int {
     const (
-        diskFile           = 0 // HANDTYPE_FILE
-        noDeviceAttributes = 0 // Regular file, no device-driver flags.
+        diskFile           = 0      // HANDTYPE_FILE
+        characterDevice    = 1      // HANDTYPE_DEVICE
+        characterAttribute = 0x8000 // Character device bit in the driver attribute word.
+        noDeviceAttributes = 0      // Regular file, no device-driver flags.
     )
+
+    if configHandleNumber(p[0]) {
+        if _, ok := m.services.configFiles[p[0]]; !ok {
+            return rcInvalidHandle
+        }
+
+        if !m.guestBuffer(p[1], dwordBytes, writeAccess) || !m.guestBuffer(p[2], dwordBytes, writeAccess) {
+            return rcInvalidAddress
+        }
+
+        m.words(p[1], characterDevice)
+        m.words(p[2], characterAttribute)
+
+        return rcOK
+    }
 
     m.words(p[1], diskFile)
     m.words(p[2], noDeviceAttributes)

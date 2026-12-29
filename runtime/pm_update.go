@@ -44,6 +44,10 @@ func regionBounds(parts []image.Rectangle) image.Rectangle {
 
 // invalidateAll records full damage without enqueueing a second WM_PAINT.
 func (p *Presentation) invalidateAll(hwnd int) {
+    if c := p.controls[hwnd]; c.ownerList() {
+        c.port.page = nil
+    }
+
     previous := p.updates[hwnd]
     p.updates[hwnd] = windowUpdate{full: true, newer: previous.observed || previous.newer}
 }
@@ -52,7 +56,7 @@ func (p *Presentation) invalidateAll(hwnd int) {
 // unrelated events, including mouse releases queued after a paint.
 func (p *Presentation) removePaint(hwnd int) {
     for i, msg := range p.queue {
-        if msg == (event{hwnd, paint}) {
+        if msg.event == (event{hwnd, paint}) {
             p.queue = slices.Delete(p.queue, i, i + 1)
 
             return
@@ -106,6 +110,10 @@ func (p *Presentation) invalidateParts(hwnd int, parts []image.Rectangle) {
         if !ok {
             p.invalidateAll(hwnd)
         } else {
+            if c := p.controls[hwnd]; c.ownerList() {
+                c.port.page.invalidateRows(parts)
+            }
+
             p.updates[hwnd] = windowUpdate{
                 parts: combined,
                 newer: previous.observed || previous.newer,
@@ -113,7 +121,7 @@ func (p *Presentation) invalidateParts(hwnd int, parts []image.Rectangle) {
         }
     }
 
-    p.enqueue(event{hwnd, paint})
+    p.enqueue(event{hwnd, paint}, p.pointer)
 }
 
 // validateParts subtracts a region from a stable snapshot. A rectangle
@@ -145,7 +153,7 @@ func (p *Presentation) validateParts(hwnd int, parts []image.Rectangle) {
 
     p.updates[hwnd] = windowUpdate{parts: remaining, observed: old.observed}
 
-    p.enqueue(event{hwnd, paint})
+    p.enqueue(event{hwnd, paint}, p.pointer)
 }
 
 // clippedParts copies a disjoint region into window coordinates. A nil

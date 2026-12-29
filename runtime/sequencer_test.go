@@ -129,7 +129,7 @@ func TestMIDIStream(t *testing.T) {
     expectedSamples := int(duration * outputRate / time.Second) * audioStereo
 
     if m.sequence.playing || !audible || samples != expectedSamples ||
-        !slices.Equal(m.queue, []event{expectedEvent}) {
+        !slices.Equal(queuedEvents(m.queue), []event{expectedEvent}) {
         t.Fatalf(
             "expected a half-second note and one notification, got %d samples and %v",
             samples,
@@ -149,7 +149,7 @@ func TestMIDIStream(t *testing.T) {
 
     expectedEvent[2] |= mciNotifyAborted
 
-    if !slices.Equal(m.queue, []event{expectedEvent}) ||
+    if !slices.Equal(queuedEvents(m.queue), []event{expectedEvent}) ||
         callOrdinal(t, m, command, sequenceDevice, mciClose) != rcOK ||
         callOrdinal(t, m, command, sequenceDevice, mciPlay) != mciInvalidDevice {
         t.Fatal("an interrupted playlist must signal cancellation once and release the device")

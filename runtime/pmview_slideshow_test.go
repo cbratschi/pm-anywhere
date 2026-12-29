@@ -2,6 +2,7 @@ package pm
 
 import (
     "image"
+    "maps"
     "slices"
     "strings"
     "testing"
@@ -9,23 +10,53 @@ import (
 )
 
 // showButtonY and the button centers locate the trial's four controller buttons
-// in logical client pixels. The advance interval is PMView's factory setting.
+// in logical client pixels. The trial starts separate timers to animate the
+// Play button and advance the slide at the factory interval.
 const (
     showButtonY = 20
     showStopX   = 183
     showPauseX  = 238
     showPlayX   = 294
+    showAnimate = 250 * time.Millisecond
     showAdvance = 5 * time.Second
 )
 
 // pmViewAllFiles applies a context command to the two real bitmap files.
-func pmViewAllFiles(t *testing.T, m *Machine, command int) {
+// It returns the timers already running in File Open before the command.
+func pmViewAllFiles(t *testing.T, m *Machine, command int) map[pair]windowTimer {
     t.Helper()
 
     selectPMViewJulia(t, m, noModifiers)
     pmViewStep(t, m.Key('/', noVirtualKey, kcCtrl))
     pmViewStep(t, m.ContextAt(pmViewJuliaX, pmViewJuliaY))
-    pmViewStep(t, m.Command(command))
+
+    pending := maps.Clone(m.windowTimers)
+
+    finishPMViewStep(t, m, m.Command(command))
+
+    return pending
+}
+
+// finishPMViewHover lets the trial cancel its thumbnail hover timer after
+// leaving File Open. Advance each unchanged deadline once. Timers created
+// or restarted by the slideshow keep their real deadlines.
+func finishPMViewHover(t *testing.T, m *Machine, pending map[pair]windowTimer) {
+    t.Helper()
+
+    for key, timer := range pending {
+        if m.windowTimers[key] != timer {
+            continue
+        }
+
+        timer.next = time.Now()
+        m.windowTimers[key] = timer
+
+        finishPMViewStep(t, m, m.Run())
+
+        if _, running := m.windowTimers[key]; running {
+            t.Fatalf("File Open hover timer %v survived its callback after closing", key)
+        }
+    }
 }
 
 // startPMViewShow asks the guest to attach icons if requested and opens
@@ -39,7 +70,7 @@ func startPMViewShow(t *testing.T, icons bool) (*Machine, int) {
 
     if icons {
         pmViewAllFiles(t, m, pmViewCreateIcons)
-        pmViewStep(t, m.Command(pmViewRefresh))
+        finishPMViewStep(t, m, m.Command(pmViewRefresh))
 
         for _, path := range []string{"C:\\JULIA.BMP", "C:\\SPIRAL.BMP"} {
             records, bad := unpackAttributes(m.Drive.ea[path], false)
@@ -52,7 +83,9 @@ func startPMViewShow(t *testing.T, icons bool) (*Machine, int) {
         }
     }
 
-    pmViewAllFiles(t, m, pmViewOpenShow)
+    pending := pmViewAllFiles(t, m, pmViewOpenShow)
+
+    finishPMViewHover(t, m, pending)
 
     tool := m.FloatingWindow()
 
@@ -85,8 +118,12 @@ func showButton(t *testing.T, m *Machine, handle, x int) {
         t.Fatal(err)
     }
 
-    pmViewStep(t, m.ClickTool(handle, x, showButtonY))
+    finishPMViewStep(t, m, m.ClickTool(handle, x, showButtonY))
 }
+
+// showGlyphRadius measures the sampled square from each glyph's center,
+// excluding the controller's frame and button bevels.
+const showGlyphRadius = 8
 
 // showGlyphs samples the black ink at the center of each controller
 // button. Comparing shapes catches swapped glyphs as well as lost images.
@@ -95,7 +132,6 @@ func showGlyphs(t *testing.T, tool *ToolWindow) []bool {
 
     const (
         reverseX = 129 // Rev precedes Stop in the controller.
-        radius   = 8   // Interior of the glyph, excluding all button edges.
         centerY  = 22
     )
 
@@ -110,8 +146,8 @@ func showGlyphs(t *testing.T, tool *ToolWindow) []bool {
     for _, x := range []int{reverseX, showStopX, showPauseX, showPlayX} {
         start := len(result)
 
-        for y := centerY - radius; y < centerY + radius; y++ {
-            for col := x - radius; col < x + radius; col++ {
+        for y := centerY - showGlyphRadius; y < centerY + showGlyphRadius; y++ {
+            for col := x - showGlyphRadius; col < x + showGlyphRadius; col++ {
                 pixel := frame.RGBAAt(col, y)
                 result = append(result, pixel.R | pixel.G | pixel.B == 0 && pixel.A != 0)
             }
@@ -123,6 +159,60 @@ func showGlyphs(t *testing.T, tool *ToolWindow) []bool {
     }
 
     return result
+}
+
+// playingGlyphs checks the three stationary buttons and every pel of the
+// animated Play glyph. Slower hosts may finish the first image several
+// animation frames later. The returned sample can be checked for motion.
+func playingGlyphs(t *testing.T, tool *ToolWindow, idle []bool) []bool {
+    t.Helper()
+
+    const (
+        side = 2 * showGlyphRadius
+        span = 15 // The trial wraps the triangle within the first 15 columns.
+    )
+
+    actual := showGlyphs(t, tool)
+    expected := slices.Clone(idle)
+    play := len(idle) - side * side
+
+    //the five horizontal offsets were measured over full cycles of the original trial
+    for _, offset := range [...]int{0, 4, 6, 9, 11} {
+        for row := play; row < len(idle); row += side {
+            for x := range span {
+                expected[row + (x + offset) % span] = idle[row + x]
+            }
+        }
+
+        if slices.Equal(actual, expected) {
+            return actual
+        }
+    }
+
+    t.Fatal("playback changed a stationary glyph or corrupted the moving Play triangle")
+
+    return nil
+}
+
+// fireShowTimer makes one existing guest timer due and drains its callbacks.
+// The animation and slide timers keep their own handles and intervals.
+func fireShowTimer(t *testing.T, m *Machine, interval time.Duration) {
+    t.Helper()
+
+    for key, timer := range m.windowTimers {
+        if timer.interval != interval {
+            continue
+        }
+
+        timer.next = time.Now().Add(-interval)
+        m.windowTimers[key] = timer
+
+        finishPMViewStep(t, m, m.Run())
+
+        return
+    }
+
+    t.Fatalf("missing controller timer with interval %v", interval)
 }
 
 // showPosition checks the real slider's two adjacent buttons and the
@@ -155,8 +245,8 @@ func showPosition(t *testing.T, m *Machine, handle int) int {
 }
 
 // TestPMViewPreload checks a real attached thumbnail and accelerated
-// playback. Only the guest's slide deadline is made due, without sleeping
-// through the full interval or synthesizing a guest command.
+// playback. Once File Open is idle, exercise the animation and slide
+// deadlines separately without sleeping or synthesizing a command.
 func TestPMViewPreload(t *testing.T) {
     const (
         firstSlide  = 0
@@ -173,17 +263,17 @@ func TestPMViewPreload(t *testing.T) {
 
     pmViewStep(t, m.ClickTool(handle, outside, outside))
 
-    if m.trackingButton || m.pressed != nullHandle || m.Drawing != nil {
+    if m.trackingButton || m.pressed != nullHandle || m.Drawing != nil || m.WakeDelay() != noWake {
         t.Fatal("canceling Play started playback or retained the pressed control")
     }
 
     showButton(t, m, handle, showPlayX)
 
     tool := m.FloatingWindow()
+    playing := playingGlyphs(t, tool, before)
 
-    if !slices.Equal(showGlyphs(t, tool), before) || m.Drawing == nil ||
-        showPosition(t, m, handle) != secondSlide || m.WakeDelay() <= noWake {
-        t.Fatal("Play lost a button, the main image, the playback timer or the preload position")
+    if m.Drawing == nil || showPosition(t, m, handle) != secondSlide || m.WakeDelay() <= noWake {
+        t.Fatal("Play lost the main image, the playback timer or the preload position")
     }
 
     //the two sample fractals both have saturated pixels inside the preview
@@ -207,25 +297,23 @@ func TestPMViewPreload(t *testing.T) {
         t.Fatal("attached icon did not reach the controller preview")
     }
 
-    for key, timer := range m.objectTimers {
-        if timer.interval == showAdvance {
-            timer.next = time.Now().Add(-showAdvance)
-            m.objectTimers[key] = timer
+    fireShowTimer(t, m, showAnimate)
 
-            break
-        }
+    if slices.Equal(playingGlyphs(t, m.FloatingWindow(), before), playing) ||
+        showPosition(t, m, handle) != secondSlide {
+        t.Fatal("the Play animation stalled or changed the slide")
     }
 
-    pmViewStep(t, m.Run())
+    fireShowTimer(t, m, showAdvance)
+    playingGlyphs(t, m.FloatingWindow(), before)
 
-    if showPosition(t, m, handle) != firstSlide ||
-        !slices.Equal(showGlyphs(t, m.FloatingWindow()), before) {
-        t.Fatal("advancing to the second image left stale controls")
+    if showPosition(t, m, handle) != firstSlide {
+        t.Fatal("advancing to the second image left a stale slider position")
     }
 
     showButton(t, m, handle, showPauseX)
 
-    for _, timer := range m.objectTimers {
+    for _, timer := range m.windowTimers {
         if timer.interval == showAdvance {
             t.Fatal("Pause did not cancel the slide advance timer")
         }
@@ -233,8 +321,12 @@ func TestPMViewPreload(t *testing.T) {
 
     showButton(t, m, handle, showStopX)
 
-    if !slices.Equal(showGlyphs(t, m.FloatingWindow()), before) || m.WakeDelay() != noWake {
-        t.Fatal("Stop lost a button or left a timer active")
+    if !slices.Equal(showGlyphs(t, m.FloatingWindow()), before) {
+        t.Fatal("Stop changed the controller button glyphs")
+    }
+
+    if delay := m.WakeDelay(); delay != noWake {
+        t.Fatalf("Stop left a wakeup in %d ms with timers %v", delay, m.windowTimers)
     }
 }
 
@@ -288,7 +380,7 @@ func checkPMViewControllerClose(t *testing.T, phase string) {
         pmViewStep(t, m.Key(noCharacter, vkEsc, noModifiers))
     }
 
-    pmViewStep(t, m.Command(pmViewFileOpen))
+    finishPMViewStep(t, m, m.Command(pmViewFileOpen))
 
     if !m.Modal() || m.Title() != "File Open" {
         t.Fatal("main window did not accept File Open after the controller closed")

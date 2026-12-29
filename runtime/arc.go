@@ -1,6 +1,9 @@
 package pm
 
-import "math"
+import (
+    "image"
+    "math"
+)
 
 // arcRadiusLimit bounds the number of pixels sampled for a single guest arc.
 const arcRadiusLimit = 8192
@@ -169,8 +172,10 @@ func (m *Machine) retainDisk(h, mode int, radius float64) bool {
         hairline    = 1 // One logical pel around the filled area.
     )
 
-    if mode != drawOutlineFill || h != m.clientHWND || m.workerFrame ||
-        !m.simpleRaster(h) || m.values[pair{h, psBitmap}] != nullHandle ||
+    window := m.drawingWindow(h)
+
+    if mode != drawOutlineFill || !m.liveWindow(window) || m.workerFrame && window == m.clientHWND ||
+        !m.plainDevice(h) || m.values[pair{h, psBitmap}] != nullHandle ||
         m.values[pair{h, psLineWidthGeom}] > hairline {
         return false
     }
@@ -188,18 +193,27 @@ func (m *Machine) retainDisk(h, mode int, radius float64) bool {
 
     extent := math.Abs(float64(s.arc[0])) * radius
     r := int(extent)
-    center, size := m.positions[h], m.sizes[h]
+    center, size := m.positions[h], m.sizes[window]
     x, y := center[0] - r, center[1] - r
     diameter := r * 2 + hairline
 
     if extent > arcRadiusLimit || extent != float64(r) || r < hairline ||
         size[0] > maxSurfaceAxis || size[1] > maxSurfaceAxis ||
         x < 0 || y < 0 || x + diameter > size[0] || y + diameter > size[1] ||
-        len(m.marks[h]) >= maxWindowMarks || m.markCount >= maxSessionMarks {
+        len(m.marks[window]) >= maxWindowMarks || m.markCount >= maxSessionMarks {
         return false
     }
 
-    m.marks[h] = append(m.marks[h], Mark{
+    if parts := m.paintDamage(h); parts != nil {
+        bounds := image.Rect(x, y, x + diameter, y + diameter)
+        outside, ok := subtractRegion([]image.Rectangle{bounds}, parts)
+
+        if !ok || len(outside) != 0 {
+            return false
+        }
+    }
+
+    m.marks[window] = append(m.marks[window], Mark{
         X:    x,
         Y:    size[1] - y - diameter,
         W:    diameter,

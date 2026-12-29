@@ -146,9 +146,20 @@ func (m *Machine) queryMemory(p params) int {
         return rcInvalidParameter
     }
 
+    region := m.memorySpan(p[0], count)
+
+    m.words(p[1], region.end - region.start)
+    m.words(p[2], region.flags)
+
+    return rcOK
+}
+
+// memorySpan describes at most count bytes starting at address, stopping at
+// the first allocation or protection boundary recognized by DosQueryMem.
+func (m *Machine) memorySpan(address, count int) memoryRange {
     region := memoryRange{
-        start: p[0],
-        end:   min(virtualAddressLimit, p[0] + count),
+        start: address,
+        end:   min(virtualAddressLimit, address + count),
         flags: pagFree,
     }
 
@@ -167,7 +178,7 @@ func (m *Machine) queryMemory(p params) int {
 
     if m.Image != nil {
         for _, obj := range m.Image.objects {
-            region.consider(obj.addr, len(obj.data), pagCommit | obj.flags & 7)
+            region.consider(obj.addr, len(obj.data), pagCommit | obj.flags & objectAccessMask)
         }
     }
 
@@ -175,8 +186,8 @@ func (m *Machine) queryMemory(p params) int {
         block := m.allocationPages(base)
         flags := block.initial
 
-        if block.values != nil && p[0] >= base && p[0] < base + size {
-            index := (p[0] - base) / page
+        if block.values != nil && address >= base && address < base + size {
+            index := (address - base) / page
             flags = int(block.values[index])
 
             for i := index + 1; i < len(block.values); i++ {
@@ -195,8 +206,39 @@ func (m *Machine) queryMemory(p params) int {
         region.consider(base, size, flags)
     }
 
-    m.words(p[1], region.end - region.start)
-    m.words(p[2], region.flags)
+    return region
+}
 
-    return 0
+// guestBuffer checks guest page permissions and CPU backing before a packet
+// transfer. A direct CPU mapping can exist outside the DosQueryMem table.
+// Probe every touched page, including the last byte of an unaligned ULONG.
+func (m *Machine) guestBuffer(address, size, access int) bool {
+    const probeBytes = 1 // One mapped byte proves the page has CPU backing.
+
+    if address <= nullPointer || size <= 0 || size > virtualAddressLimit - address {
+        return false
+    }
+
+    end := address + size
+
+    for address < end {
+        span := m.memorySpan(address, end - address)
+
+        if span.end <= address || span.flags != pagFree &&
+            span.flags & (pagGuard | pagCommit | access) != pagCommit | access {
+            return false
+        }
+
+        var probe byte
+
+        for at := address; at < span.end; at = (at & -page) + page {
+            if memRead(m.handle, uint64(at), &probe, probeBytes) != ucSuccess {
+                return false
+            }
+        }
+
+        address = span.end
+    }
+
+    return true
 }

@@ -14,11 +14,15 @@ func (m *Machine) winCalcFrameRect(p params) int {
         return pmFalse
     }
 
-    if view.manualFrame || p[0] != view.frameHWND {
+    flags := view.frameFlags
+
+    if frame := view.childFrame(p[0]); frame != nil {
+        flags = frame.flags
+    } else if view.manualFrame || p[0] != view.frameHWND {
         return pmTrue
     }
 
-    border, header := view.frameTrim()
+    border, header := frameTrimFor(flags)
     lower := image.Pt(border[0], border[1])
     upper := image.Pt(border[0], border[1] + header)
     rect := m.gpiRect(p[1])
@@ -53,10 +57,21 @@ func (m *Machine) winPtInRect(p params) int {
     return guestBool(image.Pt(point[0], point[1]).In(rect))
 }
 
-// winGetMaxPosition writes the screen bounds as the maximized window position.
+// winGetMaxPosition maximizes a child inside its own parent and a desktop
+// frame inside the virtual screen.
 func (m *Machine) winGetMaxPosition(p params) int {
+    if p[1] == nullPointer {
+        return pmFalse
+    }
+
     width := systemValue(svCxScreen)
     height := systemValue(svCyScreen)
+    view := m.messageFrame(p[0])
+
+    if view.childFrame(p[0]) != nil {
+        bounds := view.sizes[view.parents[p[0]]]
+        width, height = bounds[0], bounds[1]
+    }
 
     m.writeInitialPosition(p[1], p[0], width, height)
 
@@ -74,36 +89,53 @@ func (m *Machine) winQueryWindowRect(p params) int {
 
 // winQueryWindowPos writes a packed SWP in the coordinate system of the owning frame.
 func (m *Machine) winQueryWindowPos(p params) int {
-    const (
-        noChanges = 0 // SWP.fl has no pending position flags on a query.
-        reserved  = 0 // SWP.ulReserved1 and SWP.ulReserved2 must be clear.
-    )
+    m.writeSWP(p[1], m.windowPosition(p[0]))
 
-    view := m.messageFrame(p[0])
-    s := view.sizes[p[0]]
-    pos := view.origins[p[0]]
+    return pmTrue
+}
 
-    if p[0] == hwndDesktop {
+// windowPosition returns the complete WinQueryWindowPos state in
+// WinSetWindowPos argument order, before filtering any changed flags.
+func (m *Machine) windowPosition(h int) params {
+    view := m.messageFrame(h)
+    s := view.sizes[h]
+    pos := view.origins[h]
+
+    if h == hwndDesktop {
         s = pair{systemValue(svCxScreen), systemValue(svCyScreen)}
-    } else if p[0] == view.frameHWND {
+    } else if h == view.frameHWND {
         s, pos = view.frameBounds()
     }
 
-    //SWP stores cy before cx and y before x, followed by hwndInsertBehind and hwnd
-    m.words(
-        p[1],
-        noChanges,
-        s[1],
-        s[0],
-        pos[1],
-        pos[0],
-        nullHandle,
-        p[0],
-        reserved,
-        reserved,
-    )
+    flags := swpMove | swpSize
+    style := view.values[pair{h, qwlStyle}]
+    behind := m.relativeWindow(h, qwPrev)
 
-    return pmTrue
+    if behind == nullHandle {
+        behind = hwndTop
+    }
+
+    if h == m.winQueryActiveWindow(params{}) {
+        flags |= swpActivate
+    } else {
+        flags |= swpDeactivate
+    }
+
+    if style & wsMinimized != 0 {
+        flags |= swpMinimize
+    } else if style & wsMaximized != 0 {
+        flags |= swpMaximize
+    }
+
+    return params{h, behind, pos[0], pos[1], s[0], s[1], flags}
+}
+
+// writeSWP reverses the WinSetWindowPos argument order for the guest's
+// SWP layout. The two reserved DWORDs must be clear.
+func (m *Machine) writeSWP(address int, p params) {
+    const reserved = 0
+
+    m.words(address, p[6], p[5], p[4], p[3], p[2], p[1], p[0], reserved, reserved)
 }
 
 // winSetWindowPos applies the requested movement, size and visibility flags.
@@ -114,6 +146,10 @@ func (m *Machine) winSetWindowPos(p params) int {
 // applyWindowPosition updates a window in its own presentation. A profile
 // restore also delivers parameter notifications to that window's queue.
 func (m *Machine) applyWindowPosition(p params, attributes map[int][]byte) int {
+    if p[6] & swpShow != 0 {
+        m.resumeDialog(p[0])
+    }
+
     active := m.Presentation
     owner := active.messageFrame(p[0])
 

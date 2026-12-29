@@ -300,7 +300,7 @@ func TestGuestHistory(t *testing.T) {
     }
 
     ok(m.EnterAddress("C:\\NOTES.TXT"))
-    ok(m.ToggleHistory())
+    ok(clickAddressArrow(m))
 
     popup := m.Browser().Popup
 
@@ -312,18 +312,19 @@ func TestGuestHistory(t *testing.T) {
         t.Fatal("guest history", popup)
     }
 
-    ok(m.PopupKey(0xf))
+    //outside dismissal transfers focus through WM_FOCUSCHANGE
+    ok(m.DismissPopup())
 
     if m.Browser().Popup != nil || m.Browser().Address != "C:\\NOTES.TXT" {
-        t.Fatal("Escape changed the location")
+        t.Fatal("outside dismissal changed the location")
     }
 
-    ok(m.ToggleHistory())
+    ok(clickAddressArrow(m))
 
     popup = m.Browser().Popup
 
     if popup == nil || len(popup.Runs) != 2 {
-        t.Fatal("reopen after Escape", popup)
+        t.Fatal("reopen after outside dismissal", popup)
     }
 
     row := popup.Runs[1]
@@ -334,8 +335,8 @@ func TestGuestHistory(t *testing.T) {
         t.Fatal("history pointer selection")
     }
 
-    ok(m.ToggleHistory())
-    ok(m.PopupKey(0x18))
+    ok(clickAddressArrow(m))
+    ok(m.PopupKey(vkDown))
 
     p := m.Browser().Popup
 
@@ -343,10 +344,18 @@ func TestGuestHistory(t *testing.T) {
         t.Fatal("history highlight", p)
     }
 
-    ok(m.PopupKey(0x1e))
+    ok(m.PopupKey(vkEnter))
 
     if m.Browser().Popup != nil || m.Browser().Address != "C:\\NOTES.TXT" {
         t.Fatal("keyboard history selection")
+    }
+
+    //Escape follows the owner's WM_CHAR path, independently of a focus transfer
+    ok(clickAddressArrow(m))
+    ok(m.PopupKey(vkEsc))
+
+    if m.Browser().Popup != nil || m.Browser().Address != "C:\\NOTES.TXT" {
+        t.Fatal("Escape changed the location")
     }
 
     ok(m.Quit())

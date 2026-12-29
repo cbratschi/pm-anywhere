@@ -43,6 +43,8 @@ func (m *Machine) diveSetupBlitter(p params) int {
     }
 
     if p[1] == nullPointer {
+        m.stopVideo()
+
         d.blitter = diveBlitter{}
 
         return rcOK
@@ -125,6 +127,11 @@ func (m *Machine) diveSetupBlitter(p params) int {
     }
 
     d.blitter = next
+    d.preparing = nullHandle
+
+    if next.targetsClient(m.Presentation) {
+        d.preparing = m.clientHWND
+    }
 
     return rcOK
 }
@@ -148,6 +155,37 @@ func (d *diveDisplay) buffer(id int) *diveImage {
     }
 
     return d.images[id]
+}
+
+// targetsClient recognizes a PM visible-region setup before the first
+// frame. DIVE_FULLY_VISIBLE alone is ambiguous because an offscreen
+// conversion may use it too. No setup grants input to the blitter.
+func (b *diveBlitter) targetsClient(p *Presentation) bool {
+    h := p.clientHWND
+
+    if !p.visibility[h] || b.full || b.target.Empty() || b.target != p.clientRect(h) {
+        return false
+    }
+
+    origin := p.origin(h)
+
+    return b.screen == image.Pt(origin[0], origin[1]) && b.intersects(b.target)
+}
+
+// intersects reports whether any destination pixel survives the clip.
+// Passing a nonempty list does not guarantee that it covers the blit.
+func (b *diveBlitter) intersects(bounds image.Rectangle) bool {
+    if b.full {
+        return true
+    }
+
+    for _, visible := range b.visible {
+        if bounds.Overlaps(visible) {
+            return true
+        }
+    }
+
+    return false
 }
 
 // diveBlitImage converts one image into a BGR4 target. Each source snapshot
@@ -191,6 +229,8 @@ func (m *Machine) diveBlitImage(p params) int {
 
     screen := p[2] == diveScreenBuffer || p[2] == diveScreen
 
+    d.preparing = nullHandle
+
     if !screen {
         b.screen = image.Point{}
         b.full = true
@@ -198,7 +238,11 @@ func (m *Machine) diveBlitImage(p params) int {
 
     bounds := image.Rectangle{Max: dst.size}.Sub(b.screen).Intersect(b.target)
 
-    if bounds.Empty() || !b.full && len(b.visible) == 0 {
+    if bounds.Empty() || !b.intersects(bounds) {
+        if screen {
+            m.stopVideo()
+        }
+
         return rcOK
     }
 
@@ -308,10 +352,12 @@ func (m *Machine) diveBlitImage(p params) int {
     }
 
     if frame != nil {
+        d.videoID = p[1]
         d.presented = true
 
         m.setClientDrawing(&Drawing{
             Image:  frame,
+            video:  d.images[p[1]],
             Opaque: complete,
             X:      bounds.Min.X,
             Y:      max(0, m.sizes[m.clientHWND][1] - bounds.Max.Y),

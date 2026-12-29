@@ -5,10 +5,23 @@ import (
     "slices"
 )
 
-// VideoInput reports a continuous DIVE client that needs physical key
-// transitions even when the image occupies the entire canvas.
+// VideoInput reports a DIVE frame covering the current PM client. An
+// embedded movie must not take pointer input from the rest of a window.
 func (m *Machine) VideoInput() bool {
-    return len(m.display.images) != 0 && !m.Modal() && !m.FixedDialog()
+    if !m.videoClient() || m.Modal() || m.FixedDialog() {
+        return false
+    }
+
+    h := m.clientHWND
+
+    if m.focus != h || m.capture != nullHandle && m.capture != h {
+        return false
+    }
+
+    frame := m.Drawing
+    size := m.sizes[h]
+
+    return frame.X == 0 && frame.Y == 0 && frame.W == size[0] && frame.H == size[1]
 }
 
 // videoPress records the make code and the original target so a later
@@ -41,7 +54,7 @@ func (m *Machine) releaseScan(scan, modifiers int) bool {
 
     delete(m.display.held, scan)
 
-    if !m.VideoInput() || !m.liveWindow(msg[0]) {
+    if !m.liveWindow(msg[0]) {
         return false
     }
 
@@ -80,7 +93,7 @@ func (m *Machine) VideoButton(button, x, y, modifiers int, down bool) error {
 func (m *Machine) postVideoButton(button, x, y, modifiers int, down bool) bool {
     const firstButton = 1 // WM_BUTTON1DOWN addresses the primary button.
 
-    if button < firstButton || button > mouseButtons || !m.VideoInput() {
+    if button < firstButton || button > mouseButtons {
         return false
     }
 
@@ -100,7 +113,7 @@ func (m *Machine) postVideoButton(button, x, y, modifiers int, down bool) bool {
 
     size := m.sizes[m.clientHWND]
 
-    if release[0] != nullHandle || m.windows.inputDisabled || m.Busy() ||
+    if release[0] != nullHandle || !m.VideoInput() || m.windows.inputDisabled || m.Busy() ||
         x < 0 || x >= size[0] || y < 0 || y >= size[1] {
         return false
     }

@@ -318,6 +318,12 @@ func (p *Presentation) addSystemControl(
     }
 
     handle := p.next()
+    p.parents[handle] = p.clientHWND
+
+    if class == wcListBox {
+        h = p.listBoxHeight(handle, style, h)
+    }
+
     item := dialogItem{
         ID:     id,
         Class:  class,
@@ -329,13 +335,15 @@ func (p *Presentation) addSystemControl(
         H:      h,
     }
 
-    p.parents[handle] = p.clientHWND
-    p.values[pair{handle, qwlStyle}] = item.Style
     p.children[pair{p.clientHWND, id}] = handle
     p.origins[handle] = pair{x, y}
     p.sizes[handle] = pair{w, h}
     p.titles[handle] = label
     p.dialogItems = append(p.dialogItems, item)
+
+    //like a DLGTEMPLATE, a stock dialog declares each child behind the previous one
+    p.stackWindow(handle, hwndBottom)
+    p.registerControl(item, p.clientHWND)
 
     return handle
 }
@@ -356,14 +364,11 @@ func (p *fontPicker) combo(id, x, width int, text string, choices []string) {
     }
 
     handle := p.addSystemControl(id, wcComboBox, style, text, x, y, width, height)
-    p.controls[handle] = &standardControl{
-        dialogItem: p.dialogItems[len(p.dialogItems) - 1],
-        owner:      p.clientHWND,
-        selection:  slices.Index(choices, text),
-        items:      choices,
-        handles:    make([]int, len(choices)),
-        limit:      limit,
-    }
+    c := p.controls[handle]
+    c.selection = slices.Index(choices, text)
+    c.items = choices
+    c.handles = make([]int, len(choices))
+    c.limit = limit
 }
 
 // child returns a picker control handle by its standard dialog ID.

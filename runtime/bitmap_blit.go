@@ -3,6 +3,7 @@ package pm
 import (
     "image"
     "image/draw"
+    "slices"
 )
 
 // bitmapTransfer keeps OS/2 rectangles in device coordinates until the last
@@ -15,7 +16,70 @@ type bitmapTransfer struct {
     height  int // Height of the complete target in device pixels.
     rop     int // Truth table indexed by pattern, source and destination bits.
     pattern bitmapPattern
-    mode    int // Combination of source pixels when reducing the image.
+    button  *buttonPaint // Active BN_PAINT destination, if the PS belongs to its owner.
+    mode    int          // Combination of source pixels when reducing the image.
+}
+
+// usesSource compares ROP truth table entries that differ only in their
+// source bit. A source-independent fill never reads the guest's pixel data.
+func (op *bitmapTransfer) usesSource() bool {
+    const (
+        sourceShift = 2    // S is the middle bit of the P,S,T selector.
+        lowPairs    = 0x33 // Compare both values of T for each P.
+    )
+
+    return (op.rop ^ op.rop >> sourceShift) & lowPairs != 0
+}
+
+// usesPattern compares the two halves of the P,S,T truth table.
+func (op *bitmapTransfer) usesPattern() bool {
+    const (
+        patternShift = 4 // Four combinations of S and T per value of P.
+        lowHalf      = 1 << patternShift - 1
+    )
+
+    return op.rop >> patternShift != op.rop & lowHalf
+}
+
+// transferSource expands a monochrome source with the destination PS image
+// colors. Only the palette is private to this transfer. The source bits and
+// colors selected in the memory PS must remain unchanged.
+func (p *Presentation) transferSource(h, source int) image.Image {
+    const monoColors = 1 << bitmapMono // One background and one foreground entry.
+
+    src := p.bitmaps[source]
+    target := p.values[pair{h, psBitmap}]
+
+    if p.bitmapDepth(source) == bitmapMono && p.bitmapDepth(target) != bitmapMono {
+        if plane, ok := src.(*image.Paletted); ok && len(plane.Palette) >= monoColors {
+            mask := *plane
+            mask.Palette = slices.Clone(plane.Palette)
+
+            p.imagePalette(h, &mask)
+
+            return &mask
+        }
+    }
+
+    return src
+}
+
+// transferPS takes the selected source bitmap from its own presentation.
+// GpiBitBlt uses the destination's colors for monochrome expansion. A
+// raster client can also supply its current pixels through a window PS.
+func (p *Presentation) transferPS(target, source int) image.Image {
+    from := p.spaceFrame(source)
+    bitmap := from.values[pair{source, psBitmap}]
+
+    if bitmap != nullHandle {
+        return p.transferSource(target, bitmap)
+    }
+
+    if from.workerFrame && from.surface != nil && from.drawingWindow(source) == from.clientHWND {
+        return from.surface.image
+    }
+
+    return nil
 }
 
 // bitmapBlit handles memory and owner-drawn output for GpiBitBlt and
@@ -32,20 +96,19 @@ func (m *Machine) bitmapBlit(p params, world bool) int {
         mode: p[5] & 3,
     }
 
-    //compare truth table entries that differ only in their source bit
-    if (op.rop ^ op.rop >> 2) & 0x33 != 0 {
-        if !world {
-            source = m.values[pair{source, psBitmap}]
+    if op.usesSource() {
+        if world {
+            op.src = m.transferSource(h, source)
+        } else {
+            op.src = m.transferPS(h, source)
         }
-
-        op.src = m.bitmaps[source]
 
         if p[2] == 2 || op.src == nil {
             return 0
         }
     }
 
-    if op.rop >> 4 != op.rop & 15 {
+    if op.usesPattern() {
         op.pattern = m.currentPattern(h)
     }
 
@@ -63,31 +126,26 @@ func (m *Machine) drawTransfer(h int, op *bitmapTransfer) int {
         return 1
     }
 
-    if c := m.containers[h]; c != nil && c.target != nil {
+    window := m.drawingWindow(h)
+
+    if button := m.buttonPaint; button != nil && button.handle == window {
+        button.flush(m.marks[window])
+
+        op.button = button
+        op.dst = button.face
+        op.height = op.dst.Bounds().Dy()
+    } else if c := m.containers[window]; c != nil && c.target != nil {
         op.dst = c.target
-        op.height = m.sizes[h][1]
+        op.height = m.sizes[window][1]
     } else if target := m.writableBitmap(h); target != nil {
         op.dst = target
         op.height = target.Bounds().Dy()
-    } else if m.workerFrame && h == m.clientHWND && m.surface != nil {
+    } else if m.workerFrame && window == m.clientHWND && m.surface != nil {
         op.dst = m.surface.image
         op.height = op.dst.Bounds().Dy()
         m.surface.dirty = true
-    } else if size := m.sizes[h]; size[0] > 0 && size[1] > 0 {
-        area := op.to.Intersect(image.Rect(0, 0, size[0], size[1]))
-
-        if area.Empty() {
-            return 1
-        }
-
-        if area.Dx() * area.Dy() > 65536 {
-            return 0
-        }
-
-        op.height = size[1]
-        op.dst = m.windowPixels(h, area)
-
-        defer m.retainPixels(h, area, op.dst)
+    } else if size := m.sizes[window]; size[0] > 0 && size[1] > 0 {
+        return m.transferWindow(h, window, op)
     } else {
         return 0
     }
@@ -110,6 +168,50 @@ func (m *Machine) drawTransfer(h int, op *bitmapTransfer) int {
     }
 
     return 1
+}
+
+// transferAreas intersects a device-space destination with the system,
+// page and application clips. Its disjoint results keep the unclipped
+// transfer origin available for sampling, even on an obscured window.
+func (p *Presentation) transferAreas(h int, target image.Rectangle) []image.Rectangle {
+    if target.Empty() {
+        return nil
+    }
+
+    if clips, limited := p.drawingClip(h); limited {
+        return markClips(nil, target, clips)
+    }
+
+    return []image.Rectangle{target}
+}
+
+// transferWindow reconstructs and replaces only the visible bands of
+// a window raster. A bounding rectangle would also erase retained text,
+// icons and inversions in the holes of a complex clip.
+func (m *Machine) transferWindow(h, window int, op *bitmapTransfer) int {
+    const maxWindowTransfer = 65536 // Bound scratch pixels per window blit.
+
+    target := op.to.Intersect(m.clientRect(window))
+    areas := m.transferAreas(h, target)
+
+    if len(areas) == 0 {
+        return pmTrue
+    }
+
+    if target.Dx() * target.Dy() > maxWindowTransfer || len(areas) > maxWindowMarks {
+        return pmFalse
+    }
+
+    op.height = m.sizes[window][1]
+
+    for _, area := range areas {
+        op.dst = m.windowPixels(window, area)
+
+        op.copyPart(area)
+        m.retainPixels(window, area, op.dst)
+    }
+
+    return pmTrue
 }
 
 // windowPixels reconstructs the visible background for mask and color
@@ -175,6 +277,7 @@ func (p *Presentation) retainImage(h int, pixels *image.RGBA) {
     area := image.Rect(bounds.Min.X, height - bounds.Max.Y, bounds.Max.X, height - bounds.Min.Y)
 
     p.dropCoveredMarks(h, area)
+    p.dropCoveredContent(h, area)
 
     p.marks[h] = append(p.marks[h], Mark{
         X:      bounds.Min.X,
@@ -191,15 +294,14 @@ func (p *Presentation) retainImage(h int, pixels *image.RGBA) {
 // retainPixels replaces fully covered marks with the final blit. A dense
 // control image can need more runs than an entire window's stroke budget.
 func (p *Presentation) retainPixels(h int, area image.Rectangle, pixels *image.RGBA) {
-    if area.Dx() * area.Dy() >= maxWindowMarks &&
-        (h == p.documentPane() || p.paletteControl(h) ||
-            p.modal != nil && p.isDescendant(h, p.clientHWND)) {
+    if area.Dx() * area.Dy() >= maxWindowMarks {
         p.retainImage(h, pixels)
 
         return
     }
 
     p.dropCoveredMarks(h, area)
+    p.dropCoveredContent(h, area)
 
     height := p.sizes[h][1]
     bounds := pixels.Bounds()
@@ -248,8 +350,19 @@ func (m *Machine) transferBounds(op *bitmapTransfer, h, count, ptr int, world bo
         high = m.gpiPoint(ptr + 24)
     }
 
+    return op.setBounds(a, b, low, high)
+}
+
+// setBounds limits both input and output spans, including the combined
+// work for transfers that enlarge one axis and shrink the other.
+func (op *bitmapTransfer) setBounds(a, b, low, high pair) bool {
+    const (
+        maxOffset       = 1 << wordBits // Allow translated offscreen coordinates near a device.
+        maxSourcePixels = 8_000_000     // Bound sampling work for a single raster transfer.
+    )
+
     for _, point := range []pair{a, b, low, high} {
-        if point[0] < -65536 || point[0] > 65536 || point[1] < -65536 || point[1] > 65536 {
+        if point[0] < -maxOffset || point[0] > maxOffset || point[1] < -maxOffset || point[1] > maxOffset {
             return false
         }
     }
@@ -260,7 +373,7 @@ func (m *Machine) transferBounds(op *bitmapTransfer, h, count, ptr int, world bo
     return !op.to.Empty() && !op.from.Empty() &&
         op.to.Dx() <= maxSurfaceAxis && op.to.Dy() <= maxSurfaceAxis &&
         op.from.Dx() <= maxSurfaceAxis && op.from.Dy() <= maxSurfaceAxis &&
-        op.from.Dx() * op.from.Dy() <= 8000000 &&
+        op.from.Dx() * op.from.Dy() <= maxSourcePixels &&
         max(op.to.Dx(), op.from.Dx()) * max(op.to.Dy(), op.from.Dy()) <= maxSurfacePixels
 }
 
@@ -275,7 +388,11 @@ func (op *bitmapTransfer) copyPart(rect image.Rectangle) {
         return
     }
 
-    if op.rop == 0xcc && op.from.Size() == op.to.Size() {
+    if op.button != nil {
+        op.button.recordCopy(image.Rect(rect.Min.X, op.height - rect.Max.Y, rect.Max.X, op.height - rect.Min.Y))
+    }
+
+    if op.rop == ropSourceCopy && op.from.Size() == op.to.Size() {
         source := op.src.Bounds()
         point := image.Pt(
             source.Min.X + op.from.Min.X + rect.Min.X - op.to.Min.X,
@@ -298,11 +415,11 @@ func (op *bitmapTransfer) copyPart(rect image.Rectangle) {
                 continue
             }
 
-            if op.rop != 0xcc {
+            if op.rop != ropSourceCopy {
                 previous := packedRGB(op.dst.RGBAAt(x, row))
                 low := combinePixels(op.rop, pixel, previous)
 
-                if op.rop >> 4 != op.rop & 15 {
+                if op.usesPattern() {
                     mask, covered := op.pattern.sample(x, y)
 
                     if !covered {

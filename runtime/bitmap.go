@@ -247,8 +247,8 @@ func (m *Machine) storeImage(raw []byte) int {
     return id
 }
 
-// treePlus, treeMinus, comboDown and checkBoxes name the PM system bitmaps outside
-// the guest resource range. The combo glyph is centered in an eight-pixel cell.
+// treePlus, treeMinus, comboDown and checkBoxes name internal PM artwork.
+// The guest receives separate handles for its copies of each system bitmap.
 const (
     treePlus   = systemBitmapBase + sbmpTreePlus
     treeMinus  = systemBitmapBase + sbmpTreeMinus
@@ -271,17 +271,15 @@ var treeFrame = [...]image.Rectangle{
     image.Rect(6, 6, 13, 7),
 }
 
+// treePlusStem is the only stroke that distinguishes the two signs.
+var treePlusStem = image.Rect(9, 3, 10, 10)
+
 // drawTreeBitmap paints a PM tree sign with the caller's foreground and
 // background colors. It returns zero for an empty source or destination.
 func (m *Machine) drawTreeBitmap(p params) int {
     if p[3] == 0 {
         return 0
     }
-
-    const (
-        invert  = 1
-        stretch = 4
-    )
 
     source := image.Rect(0, 0, treeBitmapSize, treeBitmapSize)
 
@@ -295,7 +293,7 @@ func (m *Machine) drawTreeBitmap(p params) int {
 
     var dest image.Rectangle
 
-    if p[6] & stretch != 0 {
+    if p[6] & dbmStretch != 0 {
         dest = m.gpiRect(p[3])
 
         if dest.Empty() || dest.Dx() > maxSurfaceAxis || dest.Dy() > maxSurfaceAxis {
@@ -308,7 +306,8 @@ func (m *Machine) drawTreeBitmap(p params) int {
 
     ink, paper := int(int32(p[4])), int(int32(p[5]))
 
-    if p[6] & invert != 0 {
+    if p[6] & dbmInvert != 0 {
+        //inverting the one-bit source exchanges its two logical colors
         ink, paper = paper, ink
     }
 
@@ -320,7 +319,7 @@ func (m *Machine) drawTreeBitmap(p params) int {
     }
 
     if p[1] == treePlus {
-        m.paintTreeStroke(p[0], source, dest, image.Rect(9, 3, 10, 10), ink)
+        m.paintTreeStroke(p[0], source, dest, treePlusStem, ink)
     }
 
     return 1
@@ -347,13 +346,18 @@ func (m *Machine) paintTreeStroke(h int, source, dest, stroke image.Rectangle, i
 }
 
 // drawComboDown retains the system bitmap as the same triangle used by PM
-// dropdown lists and scrollbars. Only a clipped glyph needs rasterization
-// at the guest resolution before it can enter the display list.
-func (m *Machine) drawComboDown(target, dest int) {
+// dropdown lists and scrollbars. DBM_INVERT complements the source ink
+// before scaling. The transparent corners leave the existing face intact.
+func (m *Machine) drawComboDown(target, dest, flags int) {
     size := m.sizes[target]
     point := m.gpiPoint(dest)
     center := image.Pt(point[0] + comboCell / 2, point[1] + comboCell / 2)
     glyph := systemArrow(center.X, size[1] - center.Y, true, false, false)
+
+    if flags & dbmInvert != 0 {
+        glyph.RGB ^= rgbMask
+    }
+
     area := image.Rect(glyph.X, glyph.Y, glyph.X + glyph.W, glyph.Y + glyph.H)
     client := image.Rect(0, 0, size[0], size[1])
 
@@ -363,9 +367,8 @@ func (m *Machine) drawComboDown(target, dest int) {
         if !clip.Empty() {
             rect := image.Rect(clip.Min.X, size[1] - clip.Max.Y, clip.Max.X, size[1] - clip.Min.Y)
             pixels := m.windowPixels(target, rect)
-            path := controlPath{rgb: glyph.RGB, points: glyph.Triangle()}
 
-            path.paint(pixels, logicalDPI)
+            glyph.paintArrow(pixels, logicalDPI)
             m.retainPixels(target, rect, pixels)
         }
 
@@ -381,9 +384,10 @@ func (m *Machine) drawComboDown(target, dest int) {
 }
 
 // drawBitmap converts OS/2 bottom-left coordinates to host top-left pixels.
-// The desktop scales the source only when the destination size changes.
+// Resolve the destination HWND independently of its borrowed PS, and
+// scale the source only when the destination dimensions change.
 func (m *Machine) drawBitmap(p params) int {
-    target, bitmapID, sourceRect, dest, flags := p[0], p[1], p[2], p[3], p[6]
+    target, bitmapID := m.drawingWindow(p[0]), p[1]
 
     if m.modal != nil && target != m.clientHWND && !m.isDescendant(target, m.clientHWND) {
         //a background worker can preview an effect on a disabled owner
@@ -401,57 +405,168 @@ func (m *Machine) drawBitmap(p params) int {
         }
     }
 
+    if _, original := m.bitmaps[bitmapID].(systemGlyph); original {
+        //keep scalable artwork only until GPI writes to this copy
+        bitmapID = m.services.bitmapCopies[bitmapID]
+        p[1] = bitmapID
+    }
+
     if bitmapID == treePlus || bitmapID == treeMinus {
         return m.drawTreeBitmap(p)
     }
 
-    if bitmapID == comboDown && dest != nullPointer {
-        m.drawComboDown(target, dest)
+    if bitmapID == comboDown && p[3] != nullPointer {
+        m.drawComboDown(target, p[3], p[6])
 
         return pmTrue
     }
 
     im := m.bitmaps[bitmapID]
 
-    if im == nil {
-        return 0
+    if im == nil || im.Bounds().Empty() {
+        return pmFalse
     }
 
-    if target != m.clientHWND && (m.paletteControl(target) ||
-        (m.modal != nil || m.manualFrame && sourceRect != nullPointer) && m.isDescendant(target, m.clientHWND)) {
+    if target != m.clientHWND || m.hasClientPanes() {
         return m.blitChild(p, im)
     }
 
-    if target == m.clientHWND {
-        signed := func(ptr int) int { return int(int32(m.word(ptr))) }
-        x, y := signed(dest), signed(dest + 4)
-        s := im.Bounds().Size()
-        w, h := s.X, s.Y
+    return m.blitClient(p, im)
+}
 
-        if flags & 4 != 0 {
-            w = signed(dest + 8) - x
-            h = signed(dest + 12) - y
+// WinDrawBitmap flags describe the raster operation and the destination
+// pointer layout. A POINTL is sufficient unless DBM_STRETCH is set.
+const (
+    dbmInvert  = 0x0001 // DBM_INVERT uses ROP_NOTSRCCOPY.
+    dbmStretch = 0x0004 // DBM_STRETCH supplies a destination RECTL.
+)
+
+// screenBitmap keeps the original sampling rectangles beside the visible
+// parts of one WinDrawBitmap operation. All three use top-left coordinates.
+type screenBitmap struct {
+    area  image.Rectangle
+    dest  image.Rectangle
+    parts []image.Rectangle
+}
+
+// screenBitmapPlan validates the optional bitmap subrectangle, decodes
+// the target in device pels and applies the destination PS clip. A nil
+// source pointer means the entire bitmap, regardless of the window class.
+func (m *Machine) screenBitmapPlan(p params, target int, bounds image.Rectangle) (screenBitmap, bool) {
+    var plan screenBitmap
+
+    plan.area = bounds
+
+    if p[2] != nullPointer {
+        if !m.guestBuffer(p[2], rectBytes, readAccess) {
+            return plan, false
         }
 
-        check(
-            w > 0 && h > 0 &&
-                w <= maxSurfaceAxis && h <= maxSurfaceAxis &&
-                w * h <= maxSurfacePixels,
-            "invalid bitmap destination",
-        )
-        check(sourceRect == 0, "source clipping is not implemented")
+        crop := m.gpiRect(p[2])
 
-        m.setClientDrawing(&Drawing{
-            Image:   im,
-            X:       x,
-            Y:       m.sizes[m.clientHWND][1] - y - h,
-            W:       w,
-            H:       h,
-            Stretch: flags & 4 != 0,
-        })
+        if crop.Empty() || !crop.In(bounds.Sub(bounds.Min)) {
+            return plan, false
+        }
+
+        plan.area = bitmapRows(crop, bounds.Dy()).Add(bounds.Min)
     }
 
-    return 1
+    var to image.Rectangle
+
+    if p[6] & dbmStretch != 0 {
+        if !m.guestBuffer(p[3], rectBytes, readAccess) {
+            return plan, false
+        }
+
+        to = m.gpiRect(p[3])
+    } else {
+        if !m.guestBuffer(p[3], pointBytes, readAccess) {
+            return plan, false
+        }
+
+        point := m.gpiPoint(p[3])
+        to = plan.area.Sub(plan.area.Min).Add(image.Pt(point[0], point[1]))
+    }
+
+    if to.Empty() || to.Dx() > maxSurfaceAxis || to.Dy() > maxSurfaceAxis ||
+        to.Dx() * to.Dy() > maxSurfacePixels {
+        return plan, false
+    }
+
+    height := m.sizes[target][1]
+    plan.dest = bitmapRows(to, height)
+    plan.parts = m.transferAreas(p[0], to.Intersect(m.clientRect(target)))
+
+    for i, r := range plan.parts {
+        plan.parts[i] = bitmapRows(r, height)
+    }
+
+    return plan, true
+}
+
+// blitClient preserves the native size and stretch request for a direct
+// client image. A partial repaint instead composes a new, bounded snapshot
+// so a clip hole cannot erase the prior picture or mutate a published one.
+func (m *Machine) blitClient(p params, src image.Image) int {
+    plan, ok := m.screenBitmapPlan(p, m.clientHWND, src.Bounds())
+
+    if !ok {
+        return pmFalse
+    }
+
+    if len(plan.parts) == 0 {
+        return pmTrue
+    }
+
+    var prior image.Rectangle
+
+    if d := m.Drawing; d != nil && m.bandTarget == nullHandle {
+        prior = image.Rect(d.X, d.Y, d.X + d.W, d.Y + d.H)
+    }
+
+    box := plan.dest
+
+    if len(plan.parts) == 1 && plan.parts[0] == box && prior.In(box) {
+        if plan.area != src.Bounds() {
+            crop := image.NewRGBA(image.Rectangle{Max: plan.area.Size()})
+
+            draw.Draw(crop, crop.Rect, src, plan.area.Min, draw.Src)
+
+            src = crop
+        }
+    } else {
+        box = regionBounds(plan.parts).Union(prior).Intersect(m.clientRect(m.clientHWND))
+
+        if box.Empty() || box.Dx() > maxSurfaceAxis || box.Dy() > maxSurfaceAxis ||
+            box.Dx() * box.Dy() > maxSurfacePixels {
+            return pmFalse
+        }
+
+        canvas := image.NewRGBA(image.Rectangle{Max: box.Size()})
+
+        if !prior.Empty() {
+            old := m.Drawing.Image
+
+            xdraw.NearestNeighbor.Scale(canvas, prior.Sub(box.Min), old, old.Bounds(), draw.Src, nil)
+        }
+
+        for _, part := range plan.parts {
+            copyBitmapPart(canvas, plan.dest.Sub(box.Min), src, plan.area, part.Sub(box.Min))
+        }
+
+        src = canvas
+    }
+
+    m.setClientDrawing(&Drawing{
+        Image:   src,
+        X:       box.Min.X,
+        Y:       box.Min.Y,
+        W:       box.Dx(),
+        H:       box.Dy(),
+        Stretch: p[6] & dbmStretch != 0,
+    })
+
+    return pmTrue
 }
 
 // setClientDrawing replaces the full client image and detaches any retained
@@ -521,66 +636,83 @@ func (m *Machine) placeChildDrawings() {
     }
 }
 
-// blitChild composites bitmap bands and DBM_STRETCH requests in a child PS.
+// bitmapRows maps a half-open PM device rectangle to the top-left image
+// coordinates of the same pels. The conversion is its own inverse.
+func bitmapRows(r image.Rectangle, height int) image.Rectangle {
+    return image.Rectangle{
+        Min: image.Pt(r.Min.X, height - r.Max.Y),
+        Max: image.Pt(r.Max.X, height - r.Min.Y),
+    }
+}
+
+// copyBitmapPart copies one visible part of a WinDrawBitmap request. The
+// complete source and destination remain fixed across clip boundaries.
+func copyBitmapPart(dst *image.RGBA, dest image.Rectangle, src image.Image, area, part image.Rectangle) {
+    if dest.Size() == area.Size() {
+        draw.Draw(dst, part, src, area.Min.Add(part.Min.Sub(dest.Min)), draw.Src)
+
+        return
+    }
+
+    pixels := dst.SubImage(part).(*image.RGBA)
+
+    xdraw.NearestNeighbor.Scale(pixels, dest, src, area, draw.Src, nil)
+}
+
+// blitChild composites button images, bitmap bands and DBM_STRETCH requests
+// in a child PS.
 // Source and destination rectangles have bottom-left origins. A retained
 // surface remains valid after the guest deletes the source bitmap.
 func (m *Machine) blitChild(p params, src image.Image) int {
-    target := p[0]
+    target := m.drawingWindow(p[0])
     extent := m.sizes[target]
     w, h := extent[0], extent[1]
 
     if w < 1 || h < 1 ||
         w > maxSurfaceAxis || h > maxSurfaceAxis ||
-        w * h > maxControlPixels || p[3] == 0 {
-        return 0
+        w * h > maxControlPixels {
+        return pmFalse
     }
 
-    area := src.Bounds()
+    plan, ok := m.screenBitmapPlan(p, target, src.Bounds())
 
-    if p[2] != 0 {
-        r := m.gpiRect(p[2])
-
-        if r.Empty() {
-            return 0
-        }
-
-        area = image.Rect(
-            area.Min.X + r.Min.X,
-            area.Max.Y - r.Max.Y,
-            area.Min.X + r.Max.X,
-            area.Max.Y - r.Min.Y,
-        )
+    if !ok {
+        return pmFalse
     }
 
-    point := m.gpiPoint(p[3])
-    dest := image.Rect(point[0], h - point[1] - area.Dy(), point[0] + area.Dx(), h - point[1])
-
-    if p[6] & 4 != 0 {
-        r := m.gpiRect(p[3])
-
-        if r.Empty() || r.Dx() > maxSurfaceAxis || r.Dy() > maxSurfaceAxis {
-            return 0
-        }
-
-        dest = image.Rect(r.Min.X, h - r.Max.Y, r.Max.X, h - r.Min.Y)
+    if len(plan.parts) == 0 {
+        return pmTrue
     }
 
     bounds := image.Rect(0, 0, w, h)
+    area, dest, parts := plan.area, plan.dest, plan.parts
 
-    if dest.Intersect(bounds).Empty() {
-        return 1
+    if button := m.buttonPaint; button != nil && button.handle == target {
+        //keep BN_PAINT fills and bitmap copies in the order the owner requested
+        button.flush(m.marks[target])
+
+        for _, part := range parts {
+            copyBitmapPart(button.face, dest, src, area, part)
+            button.recordCopy(part)
+        }
+
+        return pmTrue
     }
 
-    if m.paletteControl(target) || target == m.documentPane() {
-        if !area.In(src.Bounds()) {
+    //an ordinary child owns its retained pixels independently of the
+    //document and the modal window's transparent bitmap planes
+    if m.userButton(target) || m.paletteControl(target) || target == m.documentPane() ||
+        !m.isDescendant(target, m.clientHWND) || m.modal == nil && !m.manualFrame {
+        if len(parts) > maxPictures {
             return pmFalse
         }
 
-        //an auxiliary control must never replace the document's bitmap bands
-        patch := image.NewRGBA(dest.Intersect(bounds))
+        for _, part := range parts {
+            patch := image.NewRGBA(part)
 
-        xdraw.NearestNeighbor.Scale(patch, dest, src, area, draw.Src, nil)
-        m.retainImage(target, patch)
+            copyBitmapPart(patch, dest, src, area, part)
+            m.retainImage(target, patch)
+        }
 
         return pmTrue
     }
@@ -608,14 +740,8 @@ func (m *Machine) blitChild(p params, src image.Image) int {
         m.bandTarget = target
     }
 
-    if dest.Size() == area.Size() {
-        draw.Draw(m.bandSurface, dest, src, area.Min, draw.Src)
-    } else {
-        if !area.In(src.Bounds()) {
-            return 0
-        }
-
-        xdraw.NearestNeighbor.Scale(m.bandSurface, dest, src, area, draw.Src, nil)
+    for _, part := range parts {
+        copyBitmapPart(m.bandSurface, dest, src, area, part)
     }
 
     picture := &Drawing{

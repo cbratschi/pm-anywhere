@@ -6,6 +6,8 @@ const (
     orderLine = iota
     orderBox
     orderText
+    orderContour
+    orderBitmap
 )
 
 // linePel is the cosmetic line width in device pixels.
@@ -18,7 +20,9 @@ type graphicOrder struct {
     start, end pair
     style      *orderStyle
     box        int
-    text       *TextRun // Offset from the baseline, including vertical alignment.
+    text       *TextRun     // Offset from the baseline, including vertical alignment.
+    contour    []pair       // A closed area or stroke, sampled in world coordinates.
+    bitmap     *bitmapOrder // A decoded GpiDrawBits source and transfer options.
     underscore bool
 }
 
@@ -27,6 +31,17 @@ type orderStyle struct {
     model                 affine
     line, area            attributeBundle
     lineType, fallbackInk int
+    direct                bool // The imported order carries literal RGB values.
+}
+
+// charge counts a primitive, its variable-length geometry and any
+// immutable bitmap payload stored with the order.
+func (o graphicOrder) charge() int {
+    if o.bitmap != nil {
+        return 1 + o.bitmap.storageCharge()
+    }
+
+    return 1 + len(o.contour)
 }
 
 // textSize counts the stored payload for the presentation's retention limit.
@@ -58,6 +73,7 @@ func (p *Presentation) retainOrder(h int, order graphicOrder) (bool, bool) {
 
     index := len(segment.orders)
     textBytes := order.textSize()
+    count := order.charge()
 
     if chain.edit == segmentReplace {
         if index == 0 {
@@ -67,11 +83,10 @@ func (p *Presentation) retainOrder(h int, order graphicOrder) (bool, bool) {
         index--
 
         textBytes -= segment.orders[index].textSize()
-    } else if p.pictureBudget.orders >= maxPictureOrders {
-        return false, false
+        count -= segment.orders[index].charge()
     }
 
-    if textBytes > maxPictureText - p.pictureBudget.textBytes {
+    if count > maxPictureOrders - p.pictureBudget.orders || textBytes > maxPictureText - p.pictureBudget.textBytes {
         return false, false
     }
 
@@ -93,13 +108,12 @@ func (p *Presentation) retainOrder(h int, order graphicOrder) (bool, bool) {
 
     if index == len(segment.orders) {
         segment.orders = append(segment.orders, order)
-
-        p.pictureBudget.orders++
     } else {
         segment.orders[index] = order
     }
 
     segment.textBytes += textBytes
+    p.pictureBudget.orders += count
     p.pictureBudget.textBytes += textBytes
 
     return visible, true
@@ -114,9 +128,16 @@ func (m *Machine) replaySegment(h int, segment *graphicSegment) {
     lineKey := pair{h, psLineType}
     lineType, hasType := m.values[lineKey]
     ink, hasInk := m.inks[h]
+    colors, palette := space.colors, space.palette
 
     for _, order := range segment.orders {
         style := order.style
+        space.colors, space.palette = colors, palette
+
+        if style.direct {
+            space.colors, space.palette = logicalColors{format: directRGB}, nullHandle
+        }
+
         space.model = style.model
         space.attrs[linePrimitive - 1] = style.line
         space.attrs[areaPrimitive - 1] = style.area
@@ -131,10 +152,21 @@ func (m *Machine) replaySegment(h int, segment *graphicSegment) {
 
             case orderText:
                 m.outputText(*order.text, order.start, order.underscore)
+
+            case orderContour:
+                m.outputContours(h, [][]pair{order.contour}, order.box != drawOutline, order.box != drawFill, 0)
+
+            case orderBitmap:
+                var op bitmapTransfer
+
+                if m.bitmapTarget(h, order, &op) {
+                    m.drawTransfer(h, &op)
+                }
         }
     }
 
     space.model = model
+    space.colors, space.palette = colors, palette
     space.attrs[linePrimitive - 1], space.attrs[areaPrimitive - 1] = line, area
 
     if hasType {

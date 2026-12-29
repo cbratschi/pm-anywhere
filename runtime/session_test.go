@@ -158,6 +158,7 @@ func TestToolTurns(t *testing.T) {
         stack: heap + len(page),
     }
     parent := &Machine{
+        Profile:  BenchmarkProfile(),
         Tools:    map[string][]byte{"tool": nil},
         sliceEnd: time.Now().Add(time.Minute),
         yieldUI: func(error) bool {

@@ -3,6 +3,7 @@ package pm
 import (
     "bytes"
     "math"
+    "slices"
     "strconv"
     "strings"
 
@@ -39,7 +40,7 @@ var pmDefaults = [svCSysValues]int{
     svCxVScroll:      verticalScrollWidth,
     svCyHScroll:      16,
     svCyVScrollArrow: 17,
-    svCxHScrollArrow: 16,
+    svCxHScrollArrow: 17, // Warp 4 Open and Display use the same button length on both axes.
     svCxBorder:       1,
     svCyBorder:       1,
     svCxDlgFrame:     4,
@@ -99,24 +100,25 @@ func systemValue(index int) int {
 // for unknown handles or unsupported sizes. The monochrome mask contains
 // a pair of vertically stacked images.
 func (m *Machine) bitmapInfo(handle, out int, legacy bool) int {
-    const monochromeDepth = 1 // One bit per pel in a two-color mask.
+    if out == nullPointer {
+        return pmFalse
+    }
 
-    if out == 0 {
-        return 0
+    if m.releasedSystemBitmap(handle) {
+        return m.pmFailure(pmerrInvHBitmap)
     }
 
     var width, height, depth int
 
     switch {
-        case handle == treePlus || handle == treeMinus:
-            width, height, depth = treeBitmapSize, treeBitmapSize, monochromeDepth
+        case m.services.bitmapCopies[handle] == checkBoxes:
+            //only the atlas dimensions are known for this system bitmap
+            const (
+                columns = 4 // Button states across the original cell strip.
+                rows    = 3 // Button styles along the vertical axis.
+            )
 
-        case handle == checkBoxes:
-            //four states across and three button styles down
-            width, height, depth = 52, 39, 4
-
-        case handle == comboDown:
-            width, height, depth = comboCell, comboCell, monochromeDepth
+            width, height, depth = columns * choiceSide, rows * choiceSide, bitmapVGA
 
         case m.bitmaps[handle] != nil:
             bounds := m.bitmaps[handle].Bounds()
@@ -131,18 +133,21 @@ func (m *Machine) bitmapInfo(handle, out int, legacy bool) int {
         case handle >> wordBits == fileColorTag && m.services.fileIcons[handle - colorPlaneOffset] != nil:
             width, height, depth = 32, 32, 24
 
-        case handle >> wordBits == resourceMaskTag || handle >> wordBits == resourceColorTag:
-            raw := m.Image.Resource(rtPointer, handle & wordMask)
+        case pointerTag(handle) == resourceMaskTag || pointerTag(handle) == resourceColorTag:
+            plane := readPointerPlane(m.pointerFile(handle))
 
-            if len(raw) < 26 {
+            if plane.side == 0 {
                 return 0
             }
 
-            width, height, depth = int(le.Uint16(raw[18:])), int(le.Uint16(raw[20:])), 1
+            width, height, depth = plane.side, maskHalves * plane.side, maskDepth
 
-            if handle >> wordBits == resourceColorTag {
-                height /= 2
-                depth = 4
+            if pointerTag(handle) == resourceColorTag {
+                if plane.depth == maskDepth {
+                    return 0
+                }
+
+                height, depth = plane.side, plane.depth
             }
 
         default:
@@ -170,50 +175,51 @@ func (m *Machine) bitmapInfo(handle, out int, legacy bool) int {
     return 1
 }
 
-// relativeWindow resolves QW_PARENT, QW_OWNER and adjacent siblings using
-// creation order as the initial stacking order. Host windows are invisible.
+// relativeWindow resolves QW_PARENT, QW_FRAMEOWNER and adjacent siblings. PM
+// queries walk from front to back, the reverse of the painter's order.
 func (m *Machine) relativeWindow(hwnd, relation int) int {
-    parent := m.parents[hwnd]
+    view := m.messageFrame(hwnd)
 
-    if relation == qwParent {
-        return parent
+    switch relation {
+        case qwParent:
+            return view.windowParent(hwnd)
+
+        case qwFrameOwner:
+            return view.frameOwner(hwnd)
+
+        case qwTop, qwBottom:
+            children := view.windowChildren(hwnd)
+
+            if len(children) == 0 {
+                return nullHandle
+            }
+
+            if relation == qwTop {
+                return children[len(children) - 1]
+            }
+
+            return children[0]
+
+        case qwNext, qwNextTop, qwPrev, qwPrevTop:
+            siblings := view.windowChildren(view.windowParent(hwnd))
+            index := slices.Index(siblings, hwnd)
+
+            if index < 0 {
+                return nullHandle
+            }
+
+            if relation == qwNext || relation == qwNextTop {
+                index--
+            } else {
+                index++
+            }
+
+            if index >= 0 && index < len(siblings) {
+                return siblings[index]
+            }
     }
 
-    if relation == qwOwner || relation == qwFrameOwner {
-        return 0
-    }
-
-    found := 0
-
-    for id, owner := range m.parents {
-        if m.destroying[id] {
-            continue
-        }
-
-        switch relation {
-            case qwNext, qwNextTop:
-                if owner == parent && id > hwnd && (found == 0 || id < found) {
-                    found = id
-                }
-
-            case qwPrev, qwPrevTop:
-                if owner == parent && id < hwnd && id > found {
-                    found = id
-                }
-
-            case qwTop:
-                if owner == hwnd && (found == 0 || id < found) {
-                    found = id
-                }
-
-            case qwBottom:
-                if owner == hwnd && id > found {
-                    found = id
-                }
-        }
-    }
-
-    return found
+    return nullHandle
 }
 
 // face resolves a logical set on a presentation space, then the window's
@@ -225,7 +231,9 @@ func (p *Presentation) face(h int) pmfont.Face {
         return f
     }
 
-    for i := 0; i < 64 && h != 0; i++ {
+    h = p.drawingWindow(h)
+
+    for i := 0; i < maxWindowDepth && h != nullHandle; i++ {
         if f, ok := p.fonts[pair{h, 0}]; ok {
             return f
         }
@@ -257,8 +265,9 @@ func (p *Presentation) gpiFace(h int) pmfont.Face {
 // fontCatalog keeps scalable and bitmap face identities stable across guest
 // presentation spaces. It never exposes a host font pointer or path.
 type fontCatalog struct {
-    ids   map[pmfont.Face]int
-    faces []pmfont.Face
+    ids    map[pmfont.Face]int
+    faces  []pmfont.Face
+    screen []pmfont.Face // Portable inventory for this process, independent of lMatch order.
 }
 
 // match returns a positive OS/2 engine-font identifier or zero at capacity.
@@ -286,7 +295,7 @@ func (c *fontCatalog) lookup(id int, name string, em int) pmfont.Face {
     if id > 0 && id <= len(c.faces) {
         f := c.faces[id - 1]
 
-        if name == "" || strings.EqualFold(name, f.Name) {
+        if name == "" || strings.EqualFold(name, f.Name) || matchesShortFace(name, f.Name) {
             return f
         }
     }
@@ -425,25 +434,14 @@ func logicalFace(name string, em int) pmfont.Face {
     }
 }
 
-// setWindowFont parses PM's point-size.face presentation parameter. The
-// PMView Selection Info palette uses a 15-pel cell for the 8-point Helv
-// screen strike. Ordinary dialog and container metrics use the point size.
+// setWindowFont maps a PM point-size.face parameter to the same screen
+// metrics for every parent, including floating frames and notebook pages.
 func (p *Presentation) setWindowFont(hwnd int, value string) {
     points, name, ok := strings.Cut(value, ".")
     n, err := strconv.Atoi(points)
 
     if ok && err == nil && n > 0 && n <= maximumPoints && name != "" {
-        const (
-            helvScreenPoints = 8
-            helvScreenEm     = 13 // Em plus the two-pel line gap gives the Helv cell.
-        )
-
         face := logicalFace(name, (n * logicalDPI + pointsPerInch / 2) / pointsPerInch)
-
-        if n == helvScreenPoints && strings.EqualFold(name, "Helv") && p.paletteControl(hwnd) {
-            face.Em = helvScreenEm
-            face.BoxWidth = helvScreenEm
-        }
 
         p.fonts[pair{hwnd, defaultSetID}] = face
     }
@@ -479,65 +477,26 @@ func (m *Machine) queryWindowFont(p params) int {
     return m.putText(p[5], value, p[4]) + 1
 }
 
-// screenFonts returns the stable PM aliases exposed through GpiQueryFonts.
-// The standard chooser alone can browse additional local system families.
-func screenFonts() []pmfont.Face {
-    return []pmfont.Face{
-        pmfont.Default,
-        logicalFace("Helvetica", 12),
-        logicalFace("Courier", 12),
-        logicalFace("System VIO", 12),
-    }
-}
-
-// queryFonts enumerates the runtime's screen and logical font families.
-// The guest first requests a count and then supplies a FONTMETRICS array.
-func (m *Machine) queryFonts(p params) int {
-    if p[3] == 0 {
-        return -1
-    }
-
-    faces := screenFonts()
-
-    if p[2] != 0 {
-        name := m.text(p[2])
-
-        if name != "" {
-            faces = []pmfont.Face{logicalFace(name, m.face(p[0]).Size())}
-        }
-    }
-
-    capacity := min(len(faces), max(0, int(int32(m.word(p[3])))))
-    count := 0
-
-    if p[5] != 0 && p[4] >= 68 && p[4] <= 512 {
-        for _, face := range faces[:capacity] {
-            count += m.writeFontMetrics(face, p[4], p[5] + p[4] * count)
-        }
-    }
-
-    m.words(p[3], count)
-
-    return len(faces) - count
-}
-
 // fontMetrics writes the packed FONTMETRICS fields in guest byte order.
 // Fields after lMaxBaselineExt include 16-bit values. Respect short buffers.
 func (m *Machine) fontMetrics(h, size, out int) int {
+    if size < 0 || size > maxMetricsBytes || size > 0 && !m.guestBuffer(out, size, writeAccess) {
+        return m.pmFailure(pmerrInvLengthOrCount)
+    }
+
     return m.writeFontMetrics(m.face(h), size, out)
 }
 
 // writeFontMetrics stores the measured fields of a single face in guest memory.
 func (m *Machine) writeFontMetrics(f pmfont.Face, size, out int) int {
-    if size < 68 || size > 512 {
-        return 0
+    if size == 0 {
+        return pmTrue
     }
 
+    requested := f.Size()
+    f = f.ScreenCell()
     metrics := f.Metrics()
-    buf := make([]byte, 512)
-
-    copy(buf[:31], f.Name)
-    copy(buf[32:63], f.Name)
+    buf := make([]byte, maxMetricsBytes)
 
     short := func(offset, v int) { le.PutUint16(buf[offset:], uint16(v)) }
     long := func(offset, v int) { le.PutUint32(buf[offset:], uint32(v)) }
@@ -568,12 +527,12 @@ func (m *Machine) writeFontMetrics(f pmfont.Face, size, out int) int {
     short(132, 255)
     short(134, '?')
     short(136, ' ')
-    short(138, (f.Size() * 720 + 48) / 96)
+    short(138, (requested * 720 + 48) / 96)
     short(140, 45)
     short(142, 360)
 
     if metrics.Fixed {
-        short(144, 1)
+        short(fmTypeOffset, fmTypeFixed)
     }
 
     if metrics.XHeight > 0 {
@@ -627,6 +586,7 @@ func (m *Machine) writeFontMetrics(f pmfont.Face, size, out int) int {
         selection |= 2
     }
 
+    writeFaceIdentity(buf, f)
     short(148, selection)
     long(204, m.matchedFonts.match(f))
 

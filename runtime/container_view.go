@@ -146,17 +146,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
         }
 
         width := right - left
-        cellFont := font
-        longest := font.Metrics().Width(caption)
-
-        for _, row := range view.rows {
-            longest = max(longest, font.Metrics().Width(row[column]))
-        }
-
-        if longest > 0 && longest > width - 6 {
-            cellFont.BoxWidth = max(6, font.Width() * (width - 6) / longest)
-        }
-
+        //clip each field to its column without changing other records' fonts
         if titles {
             v.fillControl(left, y + 1, width, height + 2, p.controlFace())
             v.controlEdge(left, y + 1, width, height + 2, 0xffffff, 0x808080)
@@ -167,7 +157,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
                 Y:         y + 2,
                 Text:      caption,
                 Color:     -1,
-                Font:      cellFont,
+                Font:      font,
                 clipWidth: max(1, width - 6),
             })
         }
@@ -185,7 +175,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
                 Y:         line,
                 Text:      row[column],
                 Color:     view.recordInk(v, i, left, line, width, height),
-                Font:      cellFont,
+                Font:      font,
                 clipWidth: max(1, width - 6),
             })
         }

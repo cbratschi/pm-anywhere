@@ -2,7 +2,7 @@ package pm
 
 import "time"
 
-// frameWork tracks runnable threads that share a program-built PM frame.
+// frameWork tracks runnable threads that share a PM frame or dialog.
 // Short setup jobs run first. A long job can give up its CPU at a thread
 // boundary, leaving the guest's own message loop available between turns.
 type frameWork uint8
@@ -50,7 +50,7 @@ func (m *Machine) WakeWorker() (bool, error) {
             return false, nil
         }
 
-        if m.Modal() {
+        if m.Modal() && !m.timerReady(m.queueWait) {
             //the sequencer belongs to the process even while WinDlgBox owns input
             m.playElement(time.Now())
             m.playMusic(time.Now())

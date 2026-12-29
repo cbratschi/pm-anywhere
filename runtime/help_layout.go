@@ -31,10 +31,11 @@ type helpPage struct {
     runs       []TextRun
     links      []helpLink
     figures    []helpFigure
-    width      int // Logical pels for one panel. Zero uses the entire article area.
-    fixedRuns  int // Initial runs belonging to the stationary navigation panel.
-    fixedLinks int // Initial link hit areas in that same panel.
-    divider    int // Horizontal offset of an authored panel boundary.
+    matches    []image.Rectangle // Search hits in the scrolling part of this page.
+    width      int               // Logical pels for one panel. Zero uses the entire article area.
+    fixedRuns  int               // Initial runs belonging to the stationary navigation panel.
+    fixedLinks int               // Initial link hit areas in that same panel.
+    divider    int               // Horizontal offset of an authored panel boundary.
 }
 
 // contentWidth returns the width available to text and illustrations.
@@ -288,18 +289,7 @@ func (w *helpWindow) paint() {
 
     w.updateBar(limit)
 
-    for _, button := range w.dialogItems {
-        switch button.ID {
-            case helpPrevious:
-                w.Disabled[button.Handle] = len(w.previous) == 0
-
-            case helpUp:
-                w.Disabled[button.Handle] = top == 0
-
-            case helpDown:
-                w.Disabled[button.Handle] = top == limit
-        }
-    }
+    w.updateActions()
 
     w.marks[w.clientHWND] = []Mark{{
         X:   helpLeft - helpEdge,
@@ -315,12 +305,6 @@ func (w *helpWindow) paint() {
         RGB: 0xffffff,
     }}
 
-    titleWidth := helpRight - helpLeft
-
-    if w.search != nullHandle {
-        titleWidth = w.origins[w.search][0] - helpLeft - helpPadding
-    }
-
     title := pmfont.Default
     title.Bold = true
     w.Labels = []TextRun{{
@@ -330,7 +314,7 @@ func (w *helpWindow) paint() {
         Text:      w.page.title,
         Font:      title,
         Color:     7,
-        clipWidth: titleWidth,
+        clipWidth: helpRight - helpLeft,
     }}
 
     if w.page.divider > 0 {
@@ -378,8 +362,12 @@ func (w *helpWindow) paint() {
         w.Labels = append(w.Labels, run)
     }
 
+    for _, hit := range w.page.matches {
+        w.highlight(hit, top)
+    }
+
     if w.focusLink >= 0 {
-        w.highlight(w.page.links[w.focusLink].bounds)
+        w.highlight(w.page.links[w.focusLink].bounds, w.linkScroll(w.focusLink))
     }
 
     if w.viewer == w {
@@ -389,9 +377,10 @@ func (w *helpWindow) paint() {
     }
 }
 
-// highlight shows keyboard focus without changing the guest book's link text.
-func (w *helpWindow) highlight(bounds image.Rectangle) {
-    area := bounds.Add(image.Pt(helpLeft, helpTop - w.linkScroll(w.focusLink)))
+// highlight marks a search match or keyboard focus without changing the
+// original text. A stationary navigation panel has no scroll offset.
+func (w *helpWindow) highlight(bounds image.Rectangle, top int) {
+    area := bounds.Add(image.Pt(helpLeft, helpTop - top))
     area = area.Intersect(image.Rect(helpLeft, helpTop, helpRight, helpBottom))
 
     if area.Empty() {

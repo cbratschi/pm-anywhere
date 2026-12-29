@@ -5,10 +5,6 @@ import (
     "image/color"
     "image/draw"
     "time"
-
-    xdraw "golang.org/x/image/draw"
-
-    "pmanywhere/internal/pmfont"
 )
 
 // diveBase reserves the gap between the DOS heap and the worker stacks.
@@ -26,6 +22,8 @@ type diveDisplay struct {
     nextFrame           time.Time
     images              map[int]*diveImage
     source, destination divePalette
+    preparing           int       // Subscribed PM client preparing its first complete screen frame.
+    videoID             int       // DIVE image number last blitted to the display.
     presented           bool      // A complete blit is ready for the host.
     pending             bool      // A polling guest yielded between frames.
     polls               int       // Consecutive DosGetDateTime calls between host turns.
@@ -200,6 +198,8 @@ func (m *Machine) diveClose(p params) int {
         return diveInvalidInstance
     }
 
+    m.stopVideo()
+
     for _, buffer := range d.images {
         if buffer.owned {
             m.freePages(buffer.address)
@@ -256,72 +256,7 @@ func (m *Machine) seedVideo(w, h int) {
 // PaintSurface replays a suspended PM client into a clipped 96 DPI surface.
 // Only guest graphics and text are included in the snapshot.
 func (v *ClientView) PaintSurface(screen *image.RGBA) {
-    v.PaintAtDPI(screen, 96)
-}
-
-// PaintAtDPI replays shapes, pictures and text at the host density before
-// inverting any tracking strips. The supplied image bounds clip the result
-// without changing the guest layout.
-func (v *ClientView) PaintAtDPI(screen *image.RGBA, dpi int) {
-    dpi = min(384, max(96, dpi))
-    px := func(n int) int {
-        return (n * dpi + 48) / 96
-    }
-
-    rect := screen.Rect.Intersect(image.Rect(0, 0, px(v.Width), px(v.Height)))
-    client := screen.SubImage(rect)
-    background := image.NewUniform(color.RGBA{204, 204, 204, 255})
-
-    draw.Draw(screen, rect, background, image.Point{}, draw.Src)
-
-    if rect.Empty() {
-        return
-    }
-
-    target := client.(*image.RGBA)
-
-    v.paintControls(target, dpi)
-
-    if picture := v.Picture; picture != nil && picture.Image != nil {
-        origin := image.Pt(px(picture.X), px(picture.Y))
-        dest := image.Rect(0, 0, px(picture.W), px(picture.H)).Add(origin)
-
-        xdraw.ApproxBiLinear.Scale(target, dest, picture.Image, picture.Image.Bounds(), draw.Over, nil)
-    }
-
-    var painter pmfont.Painter
-
-    for _, run := range v.Runs {
-        if run.Y < 0 || px(run.Y) >= rect.Max.Y {
-            continue
-        }
-
-        width := min(v.Width - run.Left(), run.Width())
-
-        if width <= 0 {
-            continue
-        }
-
-        strip := painter.Draw(run.Font, run.Text, run.RGB(), dpi, width)
-        dest := strip.Rect.Add(image.Pt(px(run.Left()), px(run.Y)))
-
-        draw.Draw(target, dest, strip, image.Point{}, draw.Over)
-    }
-
-    for _, edge := range v.Outline {
-        bounds := image.Rect(px(edge.X), px(edge.Y), px(edge.X + edge.W), px(edge.Y + edge.H))
-
-        area := bounds.Intersect(rect)
-
-        for y := area.Min.Y; y < area.Max.Y; y++ {
-            for x := area.Min.X; x < area.Max.X; x++ {
-                ink := target.RGBAAt(x, y)
-                ink.R, ink.G, ink.B = ^ink.R, ^ink.G, ^ink.B
-
-                target.SetRGBA(x, y, ink)
-            }
-        }
-    }
+    v.PaintAtDPI(screen, logicalDPI)
 }
 
 // presentVideo copies top-down BGR4 pixels at a bounded refresh rate so a
@@ -358,6 +293,50 @@ func (m *Machine) presentVideo() {
     d.nextFrame = time.Now().Add(80 * time.Millisecond)
 }
 
+// videoClient identifies an actual image-to-screen presentation. A guest
+// can use DIVE solely for offscreen conversions. Image IDs are reusable,
+// so the visible frame must still refer to the same allocation.
+func (m *Machine) videoClient() bool {
+    if m.display.videoID == nullHandle {
+        return false
+    }
+
+    frame := m.Drawing
+
+    if frame == nil || frame.video == nil || m.display.images[m.display.videoID] != frame.video {
+        return false
+    }
+
+    enabled, subscribed := m.visibility[m.clientHWND]
+
+    return !subscribed || enabled
+}
+
+// renderingVideo also covers preparation of the first frame. A client
+// that subscribed to PM visibility and supplied its exact screen region
+// can need a bounded render turn before it calls DiveBlitImage.
+func (m *Machine) renderingVideo() bool {
+    d := &m.display
+
+    return m.videoClient() || d.preparing != nullHandle && d.preparing == m.clientHWND &&
+        m.visibility[d.preparing] && len(d.images) != 0
+}
+
+// stopVideo retires the current screen source before its association is
+// removed. Keep the last immutable pixels available for ordinary PM paint.
+func (m *Machine) stopVideo() {
+    d := &m.display
+
+    m.releaseVideoInput()
+
+    d.preparing = nullHandle
+    d.videoID = nullHandle
+    d.presented = false
+    d.polls = 0
+    d.clockWake = time.Time{}
+    d.uninterrupted = 0
+}
+
 // VideoPending reports a runnable DIVE client after a frame or time slice.
 // A browser message can resume it without accumulating nested timer delays.
 // Clock polling still waits for the next guest tick or audio deadline.
@@ -371,7 +350,7 @@ func (m *Machine) VideoPending() bool {
 func (m *Machine) extendVideo(limit uintptr) bool {
     d := &m.display
 
-    if len(d.images) == 0 || !m.atMainRoot() {
+    if !m.atMainRoot() || !m.renderingVideo() {
         return false
     }
 
@@ -394,7 +373,7 @@ func (m *Machine) yieldVideo(started, now time.Time) bool {
     polling := !d.presented && d.clockWake.IsZero() &&
         now.Sub(started) < pollInterval && m.budget > reserveCalls
 
-    if len(d.images) == 0 || m.process.mustComplete[mainThreadID] != 0 || polling {
+    if polling || m.process.mustComplete[mainThreadID] != 0 || !m.renderingVideo() {
         return false
     }
 

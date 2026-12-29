@@ -55,9 +55,17 @@ func (m *Machine) winQueryWindowDC(p params) int {
     return hwnd
 }
 
-// drawingWindow routes a private presentation space to its associated
-// window. Colors, transforms and clip regions still belong to the space.
+// drawingWindow routes a cache or private presentation space to its
+// window. Colors, transforms and clip regions still belong to the PS.
 func (p *Presentation) drawingWindow(h int) int {
+    if paint := p.activePaint(h); paint != nil {
+        return paint.window
+    }
+
+    if target := p.cachedSpaces[h].target; target != nullHandle {
+        return target
+    }
+
     if s := p.spaces[h]; s != nil && p.windowDCs[s.device] {
         return s.device
     }
@@ -74,8 +82,16 @@ func (p *Presentation) closeWindowDC(hwnd int) {
 
     delete(p.windowDCs, hwnd)
 
-    for _, s := range p.spaces {
-        if s.device == hwnd {
+    p.detachDevice(hwnd)
+}
+
+// detachDevice releases currently selected clip regions as the DC closes.
+// Associated presentation spaces can be reused on another device.
+func (p *Presentation) detachDevice(device int) {
+    for h, s := range p.spaces {
+        if s.device == device {
+            p.discardSpaceClips(h, s, noSavedClips)
+
             s.device = nullHandle
         }
     }
@@ -179,7 +195,7 @@ func (m *Machine) devOpenDC(p params) int {
     }
 }
 
-// devCloseDC releases a private device context. Metafile contexts yield
+// devCloseDC detaches private spaces and closes their device. Metafile contexts yield
 // a new HMF on success or DEV_ERROR if recording exceeded its bounds.
 func (m *Machine) devCloseDC(p params) int {
     if _, ok := m.devices[p[0]]; !ok {
@@ -187,6 +203,7 @@ func (m *Machine) devCloseDC(p params) int {
     }
 
     delete(m.devices, p[0])
+    m.detachDevice(p[0])
 
     if page := m.recorders[p[0]]; page != nil {
         delete(m.recorders, p[0])

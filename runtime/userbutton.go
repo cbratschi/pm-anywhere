@@ -5,145 +5,145 @@ import (
     "image/color"
     "image/draw"
     "slices"
+
+    "pmanywhere/internal/chrome"
 )
 
 // maxToolbarDepth bounds walks of the guest's parent hierarchy, including
 // malformed trees with a cycle between nested toolbar containers.
 const maxToolbarDepth = 32
 
-// toolbarPosition maps a nested control into a bar above the client.
-// Bound the parent walk because the guest supplies the window hierarchy.
-func (p *Presentation) toolbarPosition(handle int) (pair, bool) {
+// ToolbarMinimumWidth returns the host width needed to expose the last
+// visible button, or zero if the strip is empty. Both hosts use logical PM
+// pels and cap the request to keep oversized guest layouts resizable.
+func (p *Presentation) ToolbarMinimumWidth() int {
+    const (
+        trailingMargin = 6   // Seamless clearance after the last button.
+        toolbarLimit   = 900 // Maximum minimum width requested by the strip.
+    )
+
+    if p.ToolbarHeight() <= 0 {
+        return 0
+    }
+
+    extent := 0
+
+    for _, button := range p.Buttons {
+        if !button.covered() {
+            extent = max(extent, button.X + button.visibleFace().Max.X)
+        }
+    }
+
+    if extent <= 0 {
+        return 0
+    }
+
+    return min(extent + 2 * chrome.FrameInset + trailingMargin, toolbarLimit)
+}
+
+// toolbarPosition maps a visible control into the upper frame strip. A
+// control outside the strip or below a detached group has no host surface.
+func (p *Presentation) toolbarPosition(handle int) (pair, int) {
     var pos pair
 
     for range maxToolbarDepth {
         parent := p.parents[handle]
 
-        if parent == 0 || parent == p.clientHWND || p.destroying[handle] {
+        if parent == nullHandle || parent == p.clientHWND || p.destroying[handle] || p.hiddenWindow(handle) {
+            break
+        }
+
+        if parent == p.frameHWND {
+            if handle == p.toolbarHandle() {
+                return pos, handle
+            }
+
             break
         }
 
         origin := p.origins[handle]
-
-        if parent == p.frameHWND {
-            top := p.origins[p.clientHWND][1] + p.sizes[p.clientHWND][1]
-
-            return pos, origin[1] >= top && p.sizes[handle][1] > 0
-        }
-
         pos[0] += origin[0]
         pos[1] += origin[1]
         handle = parent
     }
 
-    return pair{}, false
+    return pair{}, nullHandle
 }
 
-// ToolbarMarks returns the background and edges painted by the containers
-// around owner-drawn toolbar buttons. The outer strip can span a whole frame
-// while an inner bevel ends at the last button. Browser bars already include
-// their own address controls and background in BrowserView.ToolMarks.
+// positionToolbarGroup refreshes the whole strip after a change to its
+// stacking order or geometry. A moved child may uncover unrelated siblings.
+func (p *Presentation) positionToolbarGroup(h int) {
+    if h == nullHandle || !p.formatted || h == p.frameHWND {
+        return
+    }
+
+    if h == p.clientHWND || p.parents[h] == p.frameHWND ||
+        !p.isDescendant(h, p.clientHWND) && p.isDescendant(h, p.toolbarHandle()) {
+        p.layoutToolbar()
+    }
+}
+
+// ToolbarMarks returns the background and container edges of the complete
+// strip, including strips containing only stock controls or text.
 func (m *Machine) ToolbarMarks() []Mark {
-    if len(m.Buttons) == 0 || m.InBrowser() {
-        return nil
+    if strip := m.ToolbarContent(); strip != nil {
+        return strip.Marks
     }
 
-    var marks []Mark
-    var chain []int
-
-    height := m.ToolbarHeight()
-    seen := make(map[int]bool)
-
-    for _, button := range m.Buttons {
-        if !button.OwnerDraw || button.Face == nil {
-            continue
-        }
-
-        chain = chain[:0]
-        h := m.parents[button.Handle]
-
-        for range maxToolbarDepth {
-            if h == nullHandle || h == m.frameHWND || h == m.clientHWND || seen[h] {
-                break
-            }
-
-            seen[h] = true
-            chain = append(chain, h)
-            h = m.parents[h]
-        }
-
-        for _, parent := range slices.Backward(chain) {
-            pos, visible := m.toolbarPosition(parent)
-
-            if visible {
-                top := height - pos[1] - m.sizes[parent][1]
-                marks = offsetMarks(marks, m.marks[parent], pos[0], top)
-            }
-        }
-    }
-
-    return marks
+    return nil
 }
 
-// layoutUserButtons follows the guest's WM_FORMATFRAME result. Keep the
-// last painted surfaces while visible and repaint newly exposed controls.
-func (m *Machine) layoutUserButtons() {
-    old := m.Buttons
+// layoutToolbar follows the guest's WM_FORMATFRAME result. Registered
+// controls include nested strips and those parked outside the frame during
+// creation. A later WM_SIZE can reposition individual buttons again.
+func (p *Presentation) layoutToolbar() {
+    if !p.formatted {
+        return
+    }
+
+    strip := p.toolbarHandle()
+    height := p.sizes[strip][1]
+    items := p.stripItems(strip)
+
+    var visible [][]image.Rectangle
+
+    if len(items) != 0 {
+        visible, _ = p.controlRegions(height, items, p.stripPanes(strip))
+    }
 
     var buttons []Button
 
-    for _, button := range old {
-        if !m.userButton(button.Handle) {
+    for i, item := range items {
+        button, ok := p.projectToolbarButton(item, visible[i], height)
+
+        if ok {
+            check(len(buttons) < maxFrameButtons, "toolbar limit")
+
             buttons = append(buttons, button)
         }
     }
 
-    for key, handle := range m.children {
-        if !m.userButton(handle) {
-            continue
-        }
+    //post BN_PAINT requests in creation order even when the same ID is reused
+    slices.SortFunc(buttons, func(a, b Button) int { return a.Handle - b.Handle })
 
-        pos, visible := m.toolbarPosition(handle)
-        size := m.sizes[handle]
+    for i := range buttons {
+        previous, _ := p.toolbarControl(buttons[i].Handle)
 
-        if !visible || size[0] < 1 || size[1] < 1 ||
-            size[0] > 256 || size[1] > 256 || pos[0] < 0 || pos[1] < 0 ||
-            pos[0] > maxSurfaceAxis || pos[1] > 256 {
-            continue
-        }
-
-        check(len(buttons) < 128, "toolbar limit")
-
-        button := Button{
-            Handle:    handle,
-            OwnerDraw: true,
-            Command:   key[1],
-            X:         pos[0],
-            Y:         pos[1],
-            W:         size[0],
-            H:         size[1],
-        }
-
-        for _, previous := range old {
-            if previous.Handle == handle && previous.W == button.W && previous.H == button.H {
-                button.Face = previous.Face
-
-                break
-            }
-        }
-
-        if button.Face == nil {
-            m.post(event{handle, paint})
-        }
-
-        buttons = append(buttons, button)
+        p.refreshToolbarButton(&buttons[i], previous)
     }
 
-    slices.SortFunc(buttons, func(a, b Button) int {
-        return a.Handle - b.Handle
-    })
+    _, hot := p.toolbarControl(p.hotWindow)
+    _, held := p.toolbarControl(p.buttonOrigin)
+    p.Buttons = buttons
 
-    m.Buttons = buttons
+    if _, live := p.toolbarControl(p.hotWindow); hot && !live {
+        p.hotWindow = nullHandle
+        p.pointerShape = nullHandle
+    }
+
+    if _, live := p.toolbarControl(p.buttonOrigin); held && !live {
+        p.clearPress()
+    }
 }
 
 // bnPaint identifies BN_PAINT in the high word of WM_CONTROL. The high byte
@@ -168,13 +168,14 @@ func (p *Presentation) userButton(handle int) bool {
 type buttonPaint struct {
     handle   int
     face     *image.RGBA
-    consumed int // Number of marks already rasterized before the next blit.
+    consumed int          // Number of marks already rasterized before the next blit.
+    copies   []buttonCopy // Bitmap destinations in GPI drawing order.
 }
 
 // paintUserButton asks the control owner to paint a USERBUTTON structure.
 // The last 24 bytes of each callback's SWP slot are free for this record.
-// Toolbar faces remain bitmaps. A dialog or palette retains the completed
-// raster in the same layer as its other child windows.
+// A toolbar keeps scalable GPI marks and runs. A dialog or palette retains
+// the completed raster in the same layer as its other child windows.
 func (m *Machine) paintUserButton(handle int) int {
     if m.buttonPaint != nil && m.buttonPaint.handle == handle {
         return unhandledMessage
@@ -183,40 +184,14 @@ func (m *Machine) paintUserButton(handle int) int {
     dimensions := m.sizes[handle]
     id := m.windowID(handle)
 
-    for _, button := range m.Buttons {
-        if button.Handle == handle {
-            dimensions = pair{button.W, button.H}
-            id = button.Command
-
-            break
-        }
-    }
-
-    owner := m.owners[handle]
-
-    if owner == nullHandle {
-        owner = m.parents[handle]
-    }
+    owner := m.controlOwner(handle)
 
     if owner == nullHandle || dimensions[0] <= 0 || dimensions[0] > maxButtonWidth ||
         dimensions[1] <= 0 || dimensions[1] > maxButtonHeight {
         return unhandledMessage
     }
 
-    state := m.checks[handle]
-
-    if m.Disabled[handle] {
-        state |= bdsDisabled
-    }
-
-    if m.pressed == handle {
-        state |= bdsHilited
-    }
-
-    if m.values[pair{handle, qwlStyle}] & bsDefault != 0 {
-        state |= bdsDefault
-    }
-
+    state := m.buttonState(handle)
     key := pair{handle, buttonDrawState}
     old, painted := m.values[key]
 
@@ -244,8 +219,10 @@ func (m *Machine) paintUserButton(handle int) int {
     target.flush(m.marks[handle])
 
     for i := range m.Buttons {
-        if m.Buttons[i].Handle == handle {
-            m.Buttons[i].Face = target.face
+        button := &m.Buttons[i]
+
+        if button.Handle == handle {
+            m.captureToolbarPaint(button, target)
 
             return result
         }
@@ -306,91 +283,14 @@ func (target *buttonPaint) fill(rect image.Rectangle, rgb int) {
 // flush draws any pending solid rectangles before the next raster operation.
 func (target *buttonPaint) flush(marks []Mark) {
     for _, mark := range marks[min(target.consumed, len(marks)):] {
-        target.fill(image.Rect(mark.X, mark.Y, mark.X + mark.W, mark.Y + mark.H), mark.RGB)
+        area := image.Rect(mark.X, mark.Y, mark.X + mark.W, mark.Y + mark.H)
+
+        if mark.pixels != nil {
+            draw.Draw(target.face, area, mark.pixels, mark.pixels.Bounds().Min, draw.Src)
+        } else {
+            target.fill(area, mark.RGB)
+        }
     }
 
     target.consumed = len(marks)
-}
-
-// buttonBitBlt copies a selected memory bitmap into a user button PS.
-// Three POINTLs specify an exclusive destination rectangle and a source
-// origin. PM uses lower-left coordinates for both. Return GPI_ERROR for
-// unsupported operations or presentation spaces.
-func (m *Machine) buttonBitBlt(p params) int {
-    target := m.buttonPaint
-    source := m.bitmaps[m.values[pair{p[1], psBitmap}]]
-
-    if target == nil || target.handle != p[0] || source == nil || p[2] != 3 ||
-        (p[4] != 0xcc && p[4] != 0x66 && p[4] != 0x88) {
-        return 0
-    }
-
-    points := m.read(p[3], 24)
-
-    var xy [6]int
-
-    for i := range xy {
-        xy[i] = int(int32(le.Uint32(points[i * 4:])))
-    }
-
-    if mono, ok := source.(*image.Paletted); ok && len(mono.Palette) == 2 {
-        //expand a monochrome mask using the destination PS without changing the shared bitmap
-        mask := *mono
-        mask.Palette = color.Palette{
-            m.buttonColor(p[0], m.values[pair{p[0], psBackColor}]),
-            m.buttonColor(p[0], m.inks[p[0]]),
-        }
-
-        source = &mask
-    }
-
-    target.flush(m.marks[p[0]])
-    target.blit(source, xy, p[4])
-
-    return 1
-}
-
-// buttonColor resolves a monochrome blit's foreground or background color.
-func (p *Presentation) buttonColor(handle, ink int) color.RGBA {
-    if ink < 0 || p.values[pair{handle, psColorFormat}] != 3 {
-        ink = pmColor(int(int32(ink)))
-    }
-
-    return color.RGBA{byte(ink >> 16), byte(ink >> 8), byte(ink), 255}
-}
-
-// blit clips both planes and combines opaque source and destination pixels.
-// ROP_SRCINVERT and ROP_SRCAND let the owner composite monochrome masks.
-func (target *buttonPaint) blit(source image.Image, xy [6]int, op int) {
-    bounds := target.face.Bounds()
-    src := source.Bounds()
-
-    for y := max(0, xy[1]); y < min(bounds.Dy(), xy[3]); y++ {
-        for x := max(0, xy[0]); x < min(bounds.Dx(), xy[2]); x++ {
-            sx, sy := xy[4] + x - xy[0], xy[5] + y - xy[1]
-
-            if sx < 0 || sy < 0 || sx >= src.Dx() || sy >= src.Dy() {
-                continue
-            }
-
-            r, g, b, _ := source.At(src.Min.X + sx, src.Max.Y - 1 - sy).RGBA()
-            ink := color.RGBA{byte(r >> 8), byte(g >> 8), byte(b >> 8), 255}
-            row := bounds.Max.Y - 1 - y
-            dst := target.face.RGBAAt(x, row)
-
-            switch op {
-                case 0x66:
-                    ink.R ^= dst.R
-                    ink.G ^= dst.G
-                    ink.B ^= dst.B
-
-                case 0x88:
-                    ink.R &= dst.R
-                    ink.G &= dst.G
-                    ink.B &= dst.B
-            }
-
-            target.face.SetRGBA(x, row, ink)
-        }
-    }
 }

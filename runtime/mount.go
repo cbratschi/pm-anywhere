@@ -228,3 +228,10 @@ func (d *Drive) resolve(name string) string {
 
     return canonical(letter, s)
 }
+
+// Mount attaches a read-only snapshot to this session without sending
+// commands to any PM window. The guest observes the new drive mask on
+// its next query. Invalid entries leave the virtual drive unchanged.
+func (m *Machine) Mount(letter string, entries map[string][]byte) error {
+    return m.Drive.Mount(letter, entries)
+}

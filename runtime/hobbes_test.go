@@ -170,6 +170,37 @@ func TestPMCalc(t *testing.T) {
     }
 }
 
+// checkMetafileTree plays the exported picture into an independent window
+// so the guest can continue to scroll and repaint its original presentation.
+func checkMetafileTree(t *testing.T, data []byte) {
+    t.Helper()
+
+    const (
+        noOptions = 0
+        capacity  = 1 // Empty, NUL-terminated description.
+    )
+
+    m := newAPIMachine(t)
+    file := m.storeMetafile(data)
+
+    rc := callOrdinal(
+        t, m, "PMGPI.411", m.clientHWND, file,
+        noOptions, nullPointer, nullPointer, capacity, rasterPage,
+    )
+
+    if rc != pmTrue {
+        t.Fatalf("playing saved tree failed with %#x", m.takePMError(false))
+    }
+
+    for _, suffix := range []string{" Tree Window", " Titlebar"} {
+        found := slices.ContainsFunc(m.Labels, func(run TextRun) bool { return strings.HasSuffix(run.Text, suffix) })
+
+        if !found {
+            t.Fatalf("replayed tree lost %q", suffix)
+        }
+    }
+}
+
 // TestPMTree exercises the original PM menu and extension on the private
 // desktop. Retained picking must follow both axes after repeated scrolling.
 func TestPMTree(t *testing.T) {
@@ -250,6 +281,8 @@ func TestPMTree(t *testing.T) {
     if err != nil || !bytes.Contains(data, []byte(" Tree Window")) || !bytes.Contains(data, []byte(" Titlebar")) {
         t.Fatalf("missing tree in %d-byte metafile: %v", len(data), err)
     }
+
+    checkMetafileTree(t, data)
 
     if len(m.recorders) != 0 || len(m.services.metafiles) != 0 || !slices.Equal(before.Runs, m.Canvas().Runs) {
         t.Fatal("saving left a live metafile or changed the displayed tree")

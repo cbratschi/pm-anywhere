@@ -1,69 +1,143 @@
 package pm
 
-// winCreatePointerIndirect retains a private copy of a packed POINTERINFO and returns
-// the new handle.
-func (m *Machine) winCreatePointerIndirect(p params) int {
-    const infoBytes = 7 * dwordBytes // Flag, two hotspot coordinates and four bitmap handles.
+import "slices"
 
-    if len(m.pointers) >= maxWindowPointers || p[1] == nullPointer {
+// pmerrInvalidHPTR is PMERR_INVALID_HPTR for an unavailable or invalid HPOINTER.
+const pmerrInvalidHPTR = 0x101b
+
+// pointerInfo holds the packed 32-bit POINTERINFO fields in PMWIN.H order.
+type pointerInfo [pointerFields]int
+
+// pointerFlag and the remaining indices address POINTERINFO in ULONGs.
+const (
+    pointerFlag = iota
+    pointerHotX
+    pointerHotY
+    pointerMask
+    pointerColor
+    pointerMiniMask
+    pointerMiniColor
+    pointerFields
+    pointerInfoBytes = pointerFields * dwordBytes
+)
+
+// guestPointer retains the descriptor and pixels independently of the
+// caller's POINTERINFO storage and source bitmap lifetime.
+type guestPointer struct {
+    info    pointerInfo
+    artwork pointerArtwork
+    thread  int // Only the creator can call WinDestroyPointer.
+}
+
+// winCreatePointer constructs a monochrome pointer from a double-height
+// GPI mask. The final two arguments are LONGs measured from the lower left.
+func (m *Machine) winCreatePointer(p params) int {
+    info := pointerInfo{
+        pointerFlag: p[2],
+        pointerHotX: p[3],
+        pointerHotY: p[4],
+        pointerMask: p[1],
+    }
+
+    return m.createPointer(info)
+}
+
+// winCreatePointerIndirect snapshots the caller's packed POINTERINFO
+// and the bitmaps for the normal-size pointer.
+func (m *Machine) winCreatePointerIndirect(p params) int {
+    if !m.guestBuffer(p[1], pointerInfoBytes, readAccess) {
+        return nullHandle
+    }
+
+    data := m.read(p[1], pointerInfoBytes)
+
+    var info pointerInfo
+
+    for i := range info {
+        info[i] = int(le.Uint32(data[i * dwordBytes:]))
+    }
+
+    return m.createPointer(info)
+}
+
+// createPointer validates and retains a private pointer. An invalid bitmap
+// or exhausted per-process storage returns NULLHANDLE without a partial entry.
+func (m *Machine) createPointer(info pointerInfo) int {
+    if len(m.pointers) >= maxWindowPointers || info[pointerMask] == nullHandle {
+        return nullHandle
+    }
+
+    artwork := m.snapshotPointer(info)
+
+    if artwork.pixels == nil {
+        return nullHandle
+    }
+
+    bounds := artwork.pixels.Bounds()
+    pixels := bounds.Dx() * bounds.Dy()
+
+    for _, pointer := range m.pointers {
+        size := pointer.artwork.pixels.Bounds().Size()
+        pixels += size.X * size.Y
+    }
+
+    if pixels > maxPicturePixels {
         return nullHandle
     }
 
     handle := m.next()
-    m.pointers[handle] = m.read(p[1], infoBytes)
+    m.pointers[handle] = guestPointer{info: info, artwork: artwork, thread: m.workerID}
 
     return handle
 }
 
-// winQueryPointerInfo writes the hotspot and bitmap plane handles for a file icon,
-// custom pointer or LX pointer.
+// winQueryPointerInfo writes the hotspot and bitmap plane handles for a file
+// icon, custom pointer or LX resource. Bitmap-array offsets never describe
+// the hotspot. Use the same full-size entry selected for display.
 func (m *Machine) winQueryPointerInfo(p params) int {
-    const (
-        fileHeader = 26     // Smallest accepted OS/2 bitmap file header.
-        xHotspot   = 6      // BITMAPFILEHEADER.xHotspot
-        yHotspot   = 8      // BITMAPFILEHEADER.yHotspot
-        isPointer  = pmTrue // POINTERINFO.fPointer
-        iconOrigin = 0      // File icons place both hotspot coordinates at the origin.
-    )
+    handle, out := p[0], p[1]
 
-    if m.services.fileIcons[p[0]] != nil {
-        m.words(
-            p[1],
-            isPointer,
-            iconOrigin,
-            iconOrigin,
-            p[0] + maskPlaneOffset,
-            p[0] + colorPlaneOffset,
-            nullHandle,
-            nullHandle,
-        )
-
-        return pmTrue
-    }
-
-    if data := m.pointers[p[0]]; data != nil {
-        m.write(p[1], data)
-
-        return pmTrue
-    }
-
-    raw := m.Image.Resource(rtPointer, p[0] - resourcePointerBase)
-
-    if len(raw) < fileHeader {
+    if !m.guestBuffer(out, pointerInfoBytes, writeAccess) {
         return pmFalse
     }
 
-    // Pointer plane handles refer to the mask and color bitmap headers.
-    m.words(
-        p[1],
-        isPointer,
-        int(le.Uint16(raw[xHotspot:])),
-        int(le.Uint16(raw[yHotspot:])),
-        p[0] + maskPlaneOffset,
-        p[0] + colorPlaneOffset,
-        nullHandle,
-        nullHandle,
-    )
+    if pointer, ok := m.pointers[handle]; ok {
+        m.words(out, pointer.info[:]...)
+
+        return pmTrue
+    }
+
+    info := pointerInfo{
+        pointerFlag:  pmTrue,
+        pointerMask:  handle + maskPlaneOffset,
+        pointerColor: handle + colorPlaneOffset,
+    }
+
+    if m.services.fileIcons[handle] != nil {
+        info[pointerFlag] = pmFalse
+    } else {
+        if pointerTag(handle) != resourcePointerTag {
+            return m.pmFailure(pmerrInvalidHPTR)
+        }
+
+        plane := readPointerPlane(m.pointerFile(handle))
+
+        if plane.side == 0 {
+            return m.pmFailure(pmerrInvalidHPTR)
+        }
+
+        info[pointerHotX], info[pointerHotY] = plane.hotspot.X, plane.hotspot.Y
+
+        if plane.icon {
+            info[pointerFlag] = pmFalse
+        }
+
+        if plane.depth == maskDepth {
+            info[pointerColor] = nullHandle
+        }
+    }
+
+    m.words(out, info[:]...)
 
     return pmTrue
 }
@@ -73,13 +147,34 @@ func (m *Machine) winQuerySysPointer(p params) int {
     return systemPointerBase + p[1]
 }
 
-// winLoadPointer resolves a pointer resource in the loaded image.
+// winLoadPointer creates a private HPOINTER for every successful request.
+// Pixel storage is immutable and shared across independently owned copies.
 func (m *Machine) winLoadPointer(p params) int {
-    if m.Image.Resource(rtPointer, p[2]) == nil {
+    if p[0] != hwndDesktop {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    ref := m.frameResourcePointer(p[1], p[2])
+
+    if ref == nullHandle {
+        return m.pmFailure(pmerrResourceNotFound)
+    }
+
+    if len(m.pointerCopies) >= maxWindowPointers {
         return nullHandle
     }
 
-    return resourcePointerBase + p[2]
+    for copyID := range maxWindowPointers {
+        slot := copyID << pointerSlotShift | p[2]
+
+        if _, used := m.pointerCopies[slot]; !used {
+            m.pointerCopies[slot] = pointerCopy{key: ref &^ pointerTagMask, thread: m.workerID}
+
+            return resourcePointerBase | slot
+        }
+    }
+
+    return nullHandle
 }
 
 // winDrawPointer draws a pointer from guest resource or file icon planes.
@@ -106,9 +201,30 @@ func (m *Machine) winSetPointer(p params) int {
     return pmTrue
 }
 
-// winDestroyPointer removes a pointer and clears the active shape if it was selected.
+// winDestroyPointer releases a private pointer created by this thread.
+// Neither system shapes nor the frame's own icon belong to the caller.
 func (m *Machine) winDestroyPointer(p params) int {
-    delete(m.pointers, p[0])
+    if pointerTag(p[0]) == resourcePointerTag {
+        slot := p[0] &^ pointerTagMask
+        loaded, ok := m.pointerCopies[slot]
+
+        if !ok || loaded.thread != m.workerID || p[0] & frameResourceBit != 0 {
+            return m.pmFailure(pmerrInvalidHPTR)
+        }
+
+        delete(m.pointerCopies, slot)
+
+        if loaded.key | resourcePointerBase == m.resourceShape {
+            m.resourceShape = nullHandle
+            m.resourceArtwork = pointerArtwork{}
+        }
+    } else {
+        if pointer, ok := m.pointers[p[0]]; !ok || pointer.thread != m.workerID {
+            return m.pmFailure(pmerrInvalidHPTR)
+        }
+
+        delete(m.pointers, p[0])
+    }
 
     if p[0] == m.pointerShape {
         m.pointerShape = nullHandle
@@ -131,20 +247,78 @@ func (m *Machine) winSetPointerPos(p params) int {
     return pmTrue
 }
 
-// winQueryMsgPos writes the pointer position relative to the desktop.
+// winQueryMsgPos writes the last retrieved QMSG.ptl in desktop coordinates.
+// An invalid POINTL destination leaves guest memory untouched.
 func (m *Machine) winQueryMsgPos(p params) int {
-    origin := m.origins[m.frameHWND]
+    if !m.guestBuffer(p[1], pointBytes, writeAccess) {
+        return pmFalse
+    }
 
-    m.words(p[1], m.pointer[0] + origin[0], m.pointer[1] + origin[1])
+    at := m.lastMessage.at
+
+    m.words(p[1], at[0], at[1])
 
     return pmTrue
 }
 
-// winSetCapture assigns or releases virtual mouse capture.
+// winSetCapture routes pointing device messages to the guest's capture
+// window. Releasing it posts a fresh WM_MOUSEMOVE to the uncovered HWND,
+// even if the pointer stayed at the same desktop location.
 func (m *Machine) winSetCapture(p params) int {
+    previous := m.capture
     m.capture = p[1]
 
+    if previous != nullHandle && m.capture == nullHandle {
+        m.reactivatePointer(previous)
+    }
+
     return pmTrue
+}
+
+// discardPointerTarget retires input state for a disappearing PM subtree.
+// A pending capture-release move can outlive the callback that posted it.
+// Keep unrelated motion and other messages in their original queue order.
+func (p *Presentation) discardPointerTarget(hwnd int) {
+    removed := func(h int) bool {
+        for range maxWindowDepth {
+            if h == hwnd {
+                return true
+            }
+
+            if h == nullHandle || h == hwndDesktop || h == hwndObject {
+                return false
+            }
+
+            h = p.windowParent(h)
+        }
+
+        return false
+    }
+
+    if removed(p.hotWindow) {
+        p.hotWindow = nullHandle
+        p.pointerShape = nullHandle
+    }
+
+    if removed(p.capture) {
+        p.capture = nullHandle
+    }
+
+    if removed(p.gesture.target) {
+        p.gesture = primaryGesture{}
+    }
+
+    if removed(p.dragTarget) {
+        p.dragTarget = nullHandle
+        p.dragModifiers = noModifiers
+    }
+
+    p.queue = slices.DeleteFunc(p.queue, func(msg queuedMessage) bool {
+        id := msg.event[1]
+
+        return (id == wmMouseMove || id == wmMouseEnter || id == wmMouseLeave) &&
+            removed(msg.event[0])
+    })
 }
 
 // winQueryCapture returns the window holding capture.

@@ -1,14 +1,12 @@
 package pm
 
-import (
-    "bytes"
-    "fmt"
-)
+import "bytes"
 
-// resourceAccelerator loads an RT_ACCELTABLE and records whether the
-// frame owns it. WinLoadAccelTable alone leaves ownership with the caller.
-func (m *Machine) resourceAccelerator(id int, attached bool) int {
-    handle := m.newAccel(m.Image.Resource(rtAccelTable, id))
+// moduleAccelerator loads the table from the frame or dialog module.
+// An attached table belongs to its frame. WinLoadAccelTable alone leaves
+// ownership with the caller.
+func (m *Machine) moduleAccelerator(module *Image, id int, attached bool) int {
+    handle := m.newAccel(module.Resource(rtAccelTable, id))
 
     if handle != 0 {
         m.frameTables[handle] = attached
@@ -40,7 +38,7 @@ func (m *Machine) destroyAccelerators(p params) int {
 
     delete(m.tables, p[0])
 
-    for view := m.messageSource(); view != nil; view = view.previous {
+    for view := range m.messageFrames {
         delete(view.frameTables, p[0])
 
         for window, table := range view.accels {
@@ -70,15 +68,24 @@ func (m *Machine) copyAccelerators(p params) int {
     return n
 }
 
-// beginEnumeration takes a stable snapshot of the current child windows.
+// windowEnumeration retains the original order until WinEndEnumWindows.
+// A NULLHANDLE between passes separates complete walks of the same list.
+type windowEnumeration struct {
+    children []int
+    next     int
+}
+
+// beginEnumeration snapshots immediate children from the topmost down.
+// Changes to visibility, lifetime or stacking do not mutate the snapshot.
 func (m *Machine) beginEnumeration(p params) int {
     if m.enumerations == nil {
-        m.enumerations = make(map[int][]int)
+        m.enumerations = make(map[int]*windowEnumeration)
     }
 
     id := m.next()
+    children := m.messageFrame(p[0]).childChain(p[0])
 
-    m.enumerations[id] = m.windowChildren(p[0])
+    m.enumerations[id] = &windowEnumeration{children: children}
 
     return id
 }
@@ -135,6 +142,11 @@ func (m *Machine) pushFrame() {
 
     old := m.Presentation
     m.Presentation = newPresentation()
+    if old.dismissed == nil {
+        old.dismissed = &dismissedWindows{}
+    }
+
+    m.dismissed = old.dismissed
     m.previous = old
     m.warp3 = old.warp3
     m.ecs = old.ecs
@@ -142,6 +154,9 @@ func (m *Machine) pushFrame() {
     m.serial = old.serial
     m.bitmaps = old.bitmaps
     m.bitmapDepths = old.bitmapDepths
+    m.bitmapSizes = old.bitmapSizes
+    m.pointers = old.pointers
+    m.pointerCopies = old.pointerCopies
     m.tables = old.tables
     m.timerSerial = old.timerSerial
     m.frameHWND, m.clientHWND, m.menuHWND = m.next(), m.next(), m.next()
@@ -162,7 +177,7 @@ func (m *Machine) writeInitialPosition(address, handle, width, height int) {
 // A null class leaves FID_CLIENT free for a later child such as a dialog.
 // A registered client receives WM_CREATE before the size and paint events.
 // The frame inherits the nearest document frame's dimensions across temporary dialogs.
-func (m *Machine) standardWindow(p params) int {
+func (m *Machine) standardWindow(p params, class classReference) int {
     className, caption, resourceID, clientOut := p[3], p[4], p[7], p[8]
 
     if m.previous != nil && m.destroying[m.frameHWND] {
@@ -180,7 +195,8 @@ func (m *Machine) standardWindow(p params) int {
 
     bounds := base.sizes[base.frameHWND]
 
-    if m.procs[m.clientHWND] != nullPointer {
+    if m.procs[m.clientHWND] != nullPointer || m.controls[m.clientHWND] != nil ||
+        m.fields[m.clientHWND].class != "" {
         m.pushFrame()
 
         m.workerFrame = m.workerID != 0
@@ -198,20 +214,15 @@ func (m *Machine) standardWindow(p params) int {
         m.frameFlags = m.word(p[2])
     }
 
+    m.resourceModule = nullHandle
+
+    if m.frameFlags & frameResourceFlags != 0 {
+        m.resourceModule = p[6]
+    }
+
     m.createFrameControls(m.frameHWND, m.frameFlags)
-
-    if p[2] != 0 && m.frameFlags & fcfAccelTable != 0 {
-        m.accels[m.frameHWND] = m.resourceAccelerator(resourceID, true)
-    }
-
-    m.titles[m.frameHWND] = m.text(caption)
-
-    if res := m.Image.Resource(rtMenu, resourceID); res != nil {
-        m.Menu = parseMenu(&reader{res, 0}, 0)
-        m.children[pair{m.frameHWND, fidMenu}] = m.menuHWND
-        m.parents[m.menuHWND] = m.frameHWND
-        m.systemClasses[m.menuHWND] = wcMenu
-    }
+    m.loadFrameResources(m.frameHWND, m.frameFlags, m.resourceModule, resourceID)
+    m.winSetWindowText(params{m.frameHWND, caption})
 
     if className == nullPointer {
         if clientOut != nullPointer {
@@ -221,13 +232,24 @@ func (m *Machine) standardWindow(p params) int {
         return m.frameHWND
     }
 
+    if class.system != registeredClass {
+        client := m.standardClient(m.frameHWND, className, p[5], bounds)
+
+        if clientOut != nullPointer {
+            m.words(clientOut, client)
+        }
+
+        m.resize(bounds[0], bounds[1])
+
+        return m.frameHWND
+    }
+
     m.parents[m.clientHWND] = m.frameHWND
 
     //the frame controls initial visibility of its standard client
     m.values[pair{m.clientHWND, qwlStyle}] = p[5] | wsVisible
 
-    m.bindClass(m.clientHWND, m.text(className))
-    check(m.procs[m.clientHWND] != nullPointer, "unknown PM client class")
+    m.bindClass(m.clientHWND, class.name)
 
     m.children[pair{m.frameHWND, fidClient}] = m.clientHWND
 
@@ -238,6 +260,9 @@ func (m *Machine) standardWindow(p params) int {
         m.words(clientOut, owner.clientHWND)
     }
 
+    //a reserved client handle has not yet received its first focus
+    owner.focus = nullHandle
+
     m.send(owner.clientHWND, create, unusedParam, unusedParam)
     owner.resize(bounds[0], bounds[1])
 
@@ -245,23 +270,19 @@ func (m *Machine) standardWindow(p params) int {
 }
 
 // childWindow creates a PM control or a registered child window. A WC_MENU
-// can supply a frame action bar without an RT_MENU resource. PMApp's bitmap
-// buttons encode their command ID as the control ID minus 0x2000.
+// can supply a frame action bar without an RT_MENU resource. A WC_BUTTON
+// keeps its ID and owner even when it belongs to a frame toolbar. Visible
+// registered windows receive their initial paint after WM_CREATE returns.
 func (m *Machine) childWindow(p params) int {
-    const (
-        buttonCommandOffset = 0x2000 // Added to command IDs by PMApp.
-        frameDataSize       = 10     // Size of the packed FRAMECDATA in bytes.
-        valueSetDataSize    = 8      // Header followed by the grid dimensions.
-    )
+    class, problem := m.creationClass(p[1], false)
 
-    parent, class, caption := p[0], p[1], p[2]
+    if problem != rcOK {
+        return m.pmFailure(pmerrInvalidParm)
+    }
+
+    parent, classID, caption := p[0], class.system, p[2]
     left, width, height, id := p[4], p[6], p[7], p[10]
     handle := m.next()
-    classID := 0
-
-    if class >= systemClassPrefix {
-        classID = class & wordMask
-    }
 
     if classID == wcMenu && len(m.loadedMenus) >= maxLoadedMenus {
         return nullHandle
@@ -273,197 +294,135 @@ func (m *Machine) childWindow(p params) int {
 
     m.parents[handle] = parent
 
+    m.clipRevision++
+
+    //a new sibling can cover another button without moving that button
+    if m.formatted && parent != m.clientHWND && !m.isDescendant(parent, m.clientHWND) {
+        defer m.positionToolbarGroup(handle)
+    }
+
+    title := m.text(caption)
+
     if classID == wcListBox {
         height = m.listBoxHeight(handle, p[3], height)
+    } else if classID == wcEntryField && p[3] & entryAutoSize != 0 {
+        width, height = entryTextSize(title, int(int32(width)), int(int32(height)), entryDeviceUnit)
     }
 
     m.children[pair{parent, id}] = handle
+    m.values[pair{handle, qwsID}] = id
     m.sizes[handle] = pair{width, height}
     m.origins[handle] = pair{int(int32(left)), int(int32(p[5]))}
-    title := m.text(caption)
     m.titles[handle] = title
     m.values[pair{handle, qwlStyle}] = p[3]
+
+    if p[9] != hwndTop && p[9] != nullHandle {
+        m.stackWindow(handle, p[9])
+    }
 
     if classID == wcMenu {
         m.systemClasses[handle] = wcMenu
         m.owners[handle] = p[8]
         m.loadedMenus[handle] = nil
 
-        if parent == m.frameHWND && id == fidMenu && p[3] & msActionBar != 0 {
-            m.attachMenu(handle)
+        if id == fidMenu && p[3] & msActionBar != 0 {
+            if parent == m.frameHWND {
+                m.attachMenu(handle)
 
-            m.frameFlags |= fcfMenu
+                m.frameFlags |= fcfMenu
+            } else if child := m.childFrame(parent); child != nil {
+                child.flags |= fcfMenu
+            }
         }
 
         return handle
     }
 
-    if classID == wcFrame && parent == hwndDesktop &&
-        !m.manualFrame && m.procs[m.clientHWND] == 0 {
+    //a desktop tool must not replace an existing frame with a stock client
+    if classID == wcFrame && parent == hwndDesktop && !m.manualFrame &&
+        m.systemClasses[m.frameHWND] != wcFrame && m.procs[m.clientHWND] == nullPointer {
         m.attachFrame(handle, p[11])
+    } else if classID == wcFrame && m.isDescendant(handle, m.clientHWND) {
+        m.registerChildFrame(handle, id, p[3], p[8])
+
+        if p[11] != nullPointer {
+            m.winCreateFrameControls(params{handle, p[11], caption})
+        }
     } else if m.manualFrame && classID == wcFrame &&
         p[11] != 0 && m.word(p[11]) & wordMask >= frameDataSize {
-        m.createFrameControls(handle, m.word(p[11] + 2))
+        m.createFrameControls(handle, m.word(p[11] + frameCreateFlags))
     }
 
-    field := isFieldClass(classID)
-    paneControl := field || classID == wcButton || classID == wcStatic || classID == wcValueSet
-    dialogControl := paneControl || classID == wcSlider || classID == wcSpinButton ||
-        classID == wcNotebook || classID == wcContainer || classID == wcMLE || classID == wcScrollbar
-    inDialog := dialogControl && parent == m.clientHWND && m.standardDialogFrame()
+    control := standardControlClass(classID)
+    frameClient := parent == m.frameHWND && id == fidClient && m.modal == nil
+    inClient := control && (frameClient ||
+        m.clientHWND != nullHandle && m.isDescendant(handle, m.clientHWND))
 
-    if m.manualFrame || inDialog {
+    if !control && m.controls[handle] == nil {
         m.owners[handle] = p[8]
 
-        if classID == wcSlider && p[11] != 0 && m.word(p[11]) >= sliderDataSize {
-            m.readSliderData(handle, p[11])
-        }
-
-        if class >= systemClassPrefix {
+        if classID != registeredClass {
             m.systemClasses[handle] = classID
         }
-
-        if classID == wcSpinButton {
-            if m.spins == nil {
-                m.spins = make(map[int]*spinControl)
-            }
-
-            m.spins[handle] = &spinControl{}
-
-            //the spin button owns an entry field with ID 1
-            entry := m.next()
-
-            m.children[pair{handle, spinEntryID}] = entry
-            m.parents[entry] = handle
-            m.owners[entry] = handle
-            m.systemClasses[entry] = wcEntryField
-            m.controls[entry] = &standardControl{
-                owner:     handle,
-                selection: litNone,
-                dialogItem: dialogItem{
-                    Handle: entry,
-                    ID:     spinEntryID,
-                    Class:  wcEntryField,
-                },
-            }
-        }
-
-        if classID == wcNotebook {
-            if m.books == nil {
-                m.books = make(map[int]*notebook)
-            }
-
-            m.books[handle] = &notebook{handle: handle, id: id}
-        }
-
-        if parent == m.frameHWND && id == fidClient && m.modal == nil {
-            m.clientHWND = handle
-            m.focus = handle
-            m.sizes[handle] = m.sizes[parent]
-        }
     }
 
-    if classID == wcScrollbar {
-        m.scrollbars[handle] = scrollbar{}
+    if frameClient && (m.manualFrame || control) {
+        m.clientHWND = handle
+        m.focus = handle
+        m.sizes[handle] = m.sizes[parent]
     }
 
-    if inDialog || paneControl && m.inFilePane(parent) || field && m.manualFrame {
-        owner := p[8]
-
-        if owner == nullHandle {
-            owner = parent
-        }
-
+    if control {
         item := dialogItem{
             ID:     id,
             Handle: handle,
             Class:  classID,
             Style:  p[3],
+            X:      m.origins[handle][0],
+            Y:      m.origins[handle][1],
+            W:      m.sizes[handle][0],
+            H:      m.sizes[handle][1],
         }
 
-        if inDialog {
-            //static labels often share a 16-bit ID, so preserve each handle in creation order
-            item.ID &= wordMask
-            item.X, item.Y = m.origins[handle][0], m.origins[handle][1]
-            item.W, item.H = width, height
-            m.systemClasses[handle] = classID
-            m.owners[handle] = owner
-            m.dialogItems = append(m.dialogItems, item)
+        c := m.registerControl(item, p[8])
+        data := p[11]
+
+        if classID == wcListBox {
+            m.measureListItem(c, litNone)
         }
 
-        m.controls[handle] = &standardControl{
-            owner:      owner,
-            selection:  litNone,
-            dialogItem: item,
+        if classID == wcButton {
+            m.loadButtonBitmap(handle, m.Image)
         }
 
-        if classID == wcValueSet && p[11] != 0 && m.word(p[11]) & wordMask >= valueSetDataSize {
-            m.controls[handle].initCells(m.word(p[11] + 4))
+        if classID == wcEntryField && data != nullPointer &&
+            int(le.Uint16(m.read(data, wordBytes))) >= entryDataBytes {
+            c.initEntry(m.read(data, entryDataBytes))
         }
 
-        m.Disabled[handle] = p[3] & wsDisabled != 0
+        if classID == wcSlider && data != nullPointer && m.word(data) >= sliderDataSize {
+            m.readSliderData(handle, data)
+        }
 
-        return handle
+        if classID == wcValueSet && data != nullPointer && m.word(data) & wordMask >= valueSetDataSize {
+            c.initCells(m.word(data + valueSetGridOffset))
+        }
+
+        if inClient || isFieldClass(classID) && m.manualFrame {
+            return handle
+        }
     }
 
-    if classID == wcButton {
-        var rid int
-
-        _, bitmapErr := fmt.Sscanf(title, "#%d", &rid)
-
-        // PMApp also puts ordinary WC_BUTTON text controls in the toolbar.
-        // Keep their PM IDs, positions and original captions.
-        if bitmapErr == nil ||
-            parent == m.children[pair{m.frameHWND, toolbarID}] && parent != 0 && title != "" {
-            label := ""
-
-            if bitmapErr != nil {
-                label = title
-            }
-
-            check(len(m.Buttons) < maxFrameButtons, "toolbar limit")
-
-            commandID := id
-
-            if id >= buttonCommandOffset {
-                commandID -= buttonCommandOffset
-            }
-
-            if len(m.Buttons) > 0 && left == 0 {
-                left = m.Buttons[len(m.Buttons) - 1].X + max(width, 24)
-            }
-
-            // PM coordinates are signed. Keep unreasonable guest geometry out of
-            // native window managers, including unsigned "default size" sentinels.
-            // Some toolbars park controls below the window until WinSetWindowPos.
-            bottom := max(0, int(int32(p[5])))
-
-            if left < 0 ||
-                left > maxSurfaceAxis ||
-                bottom > maxButtonBottom ||
-                width < 1 ||
-                width > maxButtonWidth ||
-                height < 1 ||
-                height > maxButtonHeight {
-                return handle
-            }
-
-            m.Buttons = append(m.Buttons, Button{
-                OwnerDraw: p[3] & buttonKindMask == bsUserButton,
-                Handle:    handle,
-                Resource:  rid,
-                Label:     label,
-                Command:   commandID,
-                X:         left,
-                Y:         bottom,
-                W:         width,
-                H:         height,
-            })
-        }
-    } else if class < systemClassPrefix {
-        m.bindClass(handle, m.text(class))
+    if classID == registeredClass {
+        m.bindClass(handle, class.name)
 
         m.send(handle, create, p[11], 0)
+        m.adjustCreatedPosition(handle, p)
+
+        if m.procs[handle] != nullPointer && !m.destroying[handle] && !m.hiddenWindow(handle) &&
+            m.parents[handle] != hwndObject && !m.clientRect(handle).Empty() {
+            m.post(event{handle, paint})
+        }
     }
 
     return handle
@@ -482,11 +441,11 @@ func (p *Presentation) messageSource() *Presentation {
 // messageFrame finds a guest window in a suspended presentation. A nested
 // WinSendMsg can also query the original sender while its callback runs.
 func (p *Presentation) messageFrame(hwnd int) *Presentation {
-    if p.previous == nil && p.sender == nil {
+    if p.previous == nil && p.sender == nil && (p.dismissed == nil || len(p.dismissed.windows) == 0) {
         return p
     }
 
-    for view := p.messageSource(); view != nil; view = view.previous {
+    for view := range p.messageFrames {
         if hwnd == view.frameHWND || hwnd == view.clientHWND || view.parents[hwnd] != 0 {
             return view
         }
@@ -495,74 +454,59 @@ func (p *Presentation) messageFrame(hwnd int) *Presentation {
     return p
 }
 
-// sendWindowMessage delivers WinSendMsg in the receiving frame's context.
-// A modeless dialog can notify an inactive document before it is destroyed.
-// Both frames allocate window handles and timers from the same sequences.
-func (m *Machine) sendWindowMessage(p params) int {
+// enterFrame enters a suspended receiving frame for synchronous dispatch.
+// Invoke the returned function on exit to restore the sender. Both frames
+// allocate window handles and timers from the same sequences.
+func (m *Machine) enterFrame(target *Presentation) func() {
     active := m.Presentation
-    target := active.messageFrame(p[0])
-
-    if target == active || target.destroying[p[0]] {
-        return m.sendToOwner(p)
-    }
-
     sender := target.sender
     target.sender = active.messageSource()
     target.serial, target.timerSerial = active.serial, active.timerSerial
     m.Presentation = target
 
-    defer func() {
+    return func() {
         active.serial, active.timerSerial = target.serial, target.timerSerial
         target.sender = sender
         m.Presentation = active
-    }()
+    }
+}
+
+// sendWindowMessage delivers WinSendMsg in the receiving frame's context.
+// A modeless dialog can notify an inactive document before it is destroyed.
+func (m *Machine) sendWindowMessage(p params) int {
+    if target := m.messageFrame(p[0]); target != m.Presentation && !target.destroying[p[0]] {
+        defer m.enterFrame(target)()
+    }
 
     return m.sendToOwner(p)
 }
 
-// nextMessage fills a guest QMSG. WinPeekMsg can inspect without removing
-// the event. An empty blocking queue yields to the host without spinning
-// and lets native owners process pending input between parallel workers.
+// nextMessage decodes WinGetMsg or WinPeekMsg and fills a guest QMSG only
+// for a match. The two calls share the filter and differ on removal and quit.
 func (m *Machine) nextMessage(p params, blocking bool) int {
     qmsg, flags := p[1], p[5]
 
-    //resume only after WM_DESTROY and all nested guest callbacks return
-    if (blocking || m.depth == rootDepth) && m.previous != nil && m.destroying[m.frameHWND] {
-        m.previous.serial = m.serial
-        m.previous.timerSerial = m.timerSerial
-        m.Presentation = m.previous
-
-        m.post(event{m.clientHWND, paint})
+    if !blocking && flags &^ pmRemove != 0 {
+        return m.pmFailure(pmerrInvalidFlag)
     }
 
-    if m.pendingFocus != nullHandle && len(m.queue) == 0 && m.atMainRoot() {
-        m.activatePendingFocus()
+    filter := messageFilter{
+        window: p[2],
+        first:  uint32(p[3]),
+        last:   uint32(p[4]),
+    }
+    index, result := m.selectMessage(filter, blocking)
+
+    if result != pmTrue {
+        return result
     }
 
-    if blocking && len(m.queue) == 0 && m.manualFrame &&
-        m.modal == nil && m.atMainRoot() && m.yieldUI != nil {
-        m.discoverFrame()
-    }
+    const reserved = 0 // QMSG.reserved is private to PM.
 
-    if len(m.queue) == 0 {
-        if !blocking {
-            return pmFalse
-        }
+    msg := m.readMessageAt(index, blocking || flags & pmRemove != 0)
+    sample := m.lastMessage
 
-        if m.parallel != nil && m.AsyncWorkers {
-            m.yieldWorkers()
-        }
-
-        return wait
-    }
-
-    msg := m.frontEvent()
-
-    if blocking || flags & pmRemove != 0 {
-        m.queue = m.queue[1:]
-    }
-
-    m.words(qmsg, msg[0], msg[1], msg[2], msg[3], 0, 0, 0, 0)
+    m.words(qmsg, msg[0], msg[1], msg[2], msg[3], sample.time, sample.at[0], sample.at[1], reserved)
 
     //WinPeekMsg callers must inspect WM_QUIT in QMSG themselves
     if blocking && msg[1] == quit {
@@ -610,7 +554,7 @@ func (m *Machine) releaseWindowBindings(hwnd int) {
 // releaseFrameTable transfers a shared resource to another bound frame.
 // Only the last frame using the table drops the process-wide handle.
 func (p *Presentation) releaseFrameTable(table int) {
-    for view := p.messageSource(); view != nil; view = view.previous {
+    for view := range p.messageFrames {
         if view == p || view.destroying[view.frameHWND] {
             continue
         }
@@ -627,15 +571,27 @@ func (p *Presentation) releaseFrameTable(table int) {
     delete(p.tables, table)
 }
 
-// destroyWindow notifies the client before its parent. A callback may try to
-// destroy the same handle again, so mark it before dispatching WM_DESTROY.
+// destroyWindow hides a window and sends WM_DESTROY while its children
+// are still available to its procedure. Mark it before dispatch so a
+// reentrant call or a cycle of ownership cannot destroy it twice.
 func (m *Machine) destroyWindow(hwnd int) {
-    if hwnd == 0 || m.destroying[hwnd] {
+    if target := m.messageFrame(hwnd); target != m.Presentation {
+        defer m.enterFrame(target)()
+    }
+
+    if hwnd == nullHandle || m.destroying[hwnd] {
         return
     }
 
+    const hidden = 0 // Clear WS_VISIBLE before WM_DESTROY, including on retained templates.
+
+    cover := m.windowCover(hwnd)
     m.destroying[hwnd] = true
 
+    m.setWindowStyle(hwnd, hidden, wsVisible)
+    m.uncoverWindow(hwnd, cover)
+
+    m.discardPointerTarget(hwnd)
     delete(m.visibility, hwnd)
 
     if hwnd == m.frameHWND {
@@ -643,40 +599,22 @@ func (m *Machine) destroyWindow(hwnd int) {
     }
 
     //a modeless desktop dialog saves its state while its guest object is still live
-    if hwnd == m.clientHWND && m.FixedDialog() && m.modal == nil &&
+    if hwnd == m.clientHWND && (m.templateWindow || len(m.dialogItems) > 0) && m.modal == nil &&
         m.previous != nil && m.parents[m.frameHWND] == hwndDesktop {
-        m.send(hwnd, wmSaveApplication, 0, 0)
+        m.send(hwnd, wmSaveApplication, unusedParam, unusedParam)
     }
 
-    if c := m.controls[hwnd]; c != nil && c.Class == wcComboBox {
-        for _, id := range []int{comboListID, comboEditID} {
-            key := pair{hwnd, id}
-            child := m.children[key]
-
-            if child != 0 {
-                m.destroyWindow(child)
-                delete(m.children, key)
-                delete(m.parents, child)
-                delete(m.sizes, child)
-                delete(m.origins, child)
-            }
-        }
-    }
-
-    m.releaseWindowState(hwnd)
-
-    if hwnd == m.clientHWND && len(m.dialogItems) > 0 &&
-        (m.modal == nil || m.modal.frame == 0) {
+    if hwnd == m.clientHWND && (m.templateWindow || len(m.dialogItems) > 0) &&
+        (m.modal == nil || m.modal.frame == nullHandle) {
         m.destroying[m.frameHWND] = true
     }
 
-    if hwnd == m.frameHWND {
-        m.send(m.clientHWND, destroy, 0, 0)
-        m.releaseFields(m.clientHWND)
-        m.finishUpdate(m.clientHWND)
-    }
+    m.send(hwnd, destroy, unusedParam, unusedParam)
+    m.destroyDependents(hwnd)
 
-    m.send(hwnd, destroy, 0, 0)
+    //a procedure can release a retained WinGetPS space during WM_DESTROY
+    m.releaseWindowState(hwnd)
+    m.clearWindowInput(hwnd)
     m.releaseWindowBindings(hwnd)
     m.releaseFields(hwnd)
     m.finishUpdate(hwnd)
@@ -704,11 +642,12 @@ func (m *Machine) destroyWindow(hwnd int) {
     delete(m.systemClasses, hwnd)
     delete(m.inks, hwnd)
     delete(m.scrollbars, hwnd)
-    delete(m.popupTimers, hwnd)
 
-    for key := range m.objectTimers {
-        if key[0] == hwnd {
-            delete(m.objectTimers, key)
+    subtree := messageFilter{window: hwnd}
+
+    for key := range m.windowTimers {
+        if m.matchesMessage(subtree, key[0], wmTimer) {
+            delete(m.windowTimers, key)
         }
     }
 
@@ -731,58 +670,37 @@ func (m *Machine) destroyWindow(hwnd int) {
                 m.releaseMenu(menu)
             }
         }
-
-        for key, child := range m.children {
-            if child == hwnd {
-                delete(m.children, key)
-            }
-        }
-
-        delete(m.pages, hwnd)
     }
 
+    m.unlinkWindow(hwnd)
+    delete(m.pages, hwnd)
     m.releaseMenu(hwnd)
     delete(m.checks, hwnd)
 
     delete(m.procs, hwnd)
+
+    if hwnd == m.clientHWND {
+        m.dismissed.forget(m.Presentation)
+    }
 
     if hwnd == m.frameHWND && m.previous == nil {
         m.post(event{0, quit})
     }
 }
 
-// loadString selects one of sixteen length-prefixed strings after the code page
-// field in an RT_STRING resource. The return value excludes the trailing NUL.
-func (m *Machine) loadString(id, capacity, destination int) int {
-    raw := m.Image.Resource(rtString, id / 16 + 1)
-
-    if raw == nil {
-        return 0
-    }
-
-    r := reader{raw, 2}
-
-    for range id % 16 {
-        r.take(r.u8())
-    }
-
-    text := bytes.TrimRight(r.take(r.u8()), "\x00")
-
-    return m.putText(destination, decode(text), capacity)
-}
-
-// origin accumulates parent coordinates, bounding guest-created cycles.
+// origin translates a PM window's origin into desktop coordinates. Use
+// the same implicit frame ancestry as WinQueryWindow and bound cycles.
 func (m *Presentation) origin(hwnd int) pair {
     var point pair
 
-    for range 64 {
-        if hwnd == 0 || hwnd == 1 {
+    for range maxWindowDepth {
+        if hwnd == nullHandle || hwnd == hwndDesktop {
             return point
         }
 
         point[0] += m.origins[hwnd][0]
         point[1] += m.origins[hwnd][1]
-        hwnd = m.parents[hwnd]
+        hwnd = m.windowParent(hwnd)
     }
 
     panic("invalid PM parent chain")

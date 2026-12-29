@@ -7,9 +7,16 @@ import (
     "pmanywhere/program"
 )
 
-// TestGallery runs Bitmap Viewer's own Next and Previous menu commands. Both
-// images live inside the same BA file, so directory enumeration cannot fake it.
+// TestGallery runs Bitmap Viewer's own Next and Previous commands through
+// the menu and toolbar. Both images live inside the same BA file.
 func TestGallery(t *testing.T) {
+    const (
+        nextMenu       = 202 // Menu IDs and distinct WC_BUTTON IDs in Bitmap Viewer 1.20.
+        previousMenu   = 203
+        nextButton     = 0x20ca
+        previousButton = 0x20cb
+    )
+
     m := loadTest(t, "bitmap.zip", "", "C:\\GALLERY.BMP")
     data, err := program.DemoGallery("../apps/SPIRAL.BMP", "../apps/JULIA.BMP")
 
@@ -37,6 +44,8 @@ func TestGallery(t *testing.T) {
         t.Fatal("missing icon or toolbar", m.Buttons)
     }
 
+    verifyToolbarBitmaps(t, m)
+
     // The 10-pixel break separates Open from the pair of touching arrows.
     for i, x := range []int{6, 41, 66} {
         b := m.Buttons[i]
@@ -48,7 +57,7 @@ func TestGallery(t *testing.T) {
 
     initial := m.Drawing.Image.At(0, 0)
 
-    for _, id := range []int{202, 203} {
+    for _, id := range []int{nextMenu, previousMenu} {
         if enabled, _ := m.MenuState(id); !enabled {
             t.Fatalf("menu %d disabled", id)
         }
@@ -57,8 +66,20 @@ func TestGallery(t *testing.T) {
             t.Fatal(err)
         }
 
-        if m.Drawing == nil || (m.Drawing.Image.At(0, 0) == initial) != (id == 203) {
+        if m.Drawing == nil || (m.Drawing.Image.At(0, 0) == initial) != (id == previousMenu) {
             t.Fatalf("wrong bitmap after command %d", id)
+        }
+    }
+
+    for _, id := range []int{nextButton, previousButton} {
+        handle := m.winWindowFromID(params{m.toolbarHandle(), id})
+
+        if err = m.ToolbarButton(handle); err != nil {
+            t.Fatal(err)
+        }
+
+        if m.Drawing == nil || (m.Drawing.Image.At(0, 0) == initial) != (id == previousButton) {
+            t.Fatalf("the frame did not forward toolbar ID %#x to its client", id)
         }
     }
 

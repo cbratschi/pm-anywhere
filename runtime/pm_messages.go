@@ -1,8 +1,12 @@
 package pm
 
-// wmSetWindowParams and the other WM messages are shared by window classes.
+// wmNull and the other WM messages are shared by window classes.
 // The receiver interprets both MPARAM words according to the message ID.
 const (
+    wmNull               = 0x00  // WM_NULL
+    wmEnable             = 0x04  // WM_ENABLE
+    wmShow               = 0x05  // WM_SHOW
+    wmAdjustWindowPos    = 0x08  // WM_ADJUSTWINDOWPOS
     wmSetWindowParams    = 0x0a  // WM_SETWINDOWPARAMS
     wmQueryWindowParams  = 0x0b  // WM_QUERYWINDOWPARAMS
     wmActivate           = 0x0d  // WM_ACTIVATE
@@ -16,6 +20,7 @@ const (
     wmInitMenu           = 0x33  // WM_INITMENU
     wmMenuEnd            = 0x35  // WM_MENUEND
     wmDrawItem           = 0x36  // WM_DRAWITEM
+    wmMeasureItem        = 0x37  // WM_MEASUREITEM
     wmControlPointer     = 0x38  // WM_CONTROLPOINTER
     wmInitDlg            = 0x3b  // WM_INITDLG
     wmSaveApplication    = 0x3e  // WM_SAVEAPPLICATION
@@ -27,6 +32,7 @@ const (
     wmSetAccelTable      = 0x49  // WM_SETACCELTABLE
     wmQueryAccelTable    = 0x4a  // WM_QUERYACCELTABLE
     wmQueryTrackInfo     = 0x4c  // WM_QUERYTRACKINFO
+    wmQueryBorderSize    = 0x4d  // WM_QUERYBORDERSIZE
     wmWindowPosChanged   = 0x55  // WM_WINDOWPOSCHANGED
     wmRenderFmt          = 0x60  // WM_RENDERFMT
     wmDestroyClipboard   = 0x62  // WM_DESTROYCLIPBOARD
@@ -45,31 +51,44 @@ const (
     wmButton2MotionStart = 0x414 // WM_BUTTON2MOTIONSTART
     wmButton2MotionEnd   = 0x415 // WM_BUTTON2MOTIONEND
     wmButton2Click       = 0x416 // WM_BUTTON2CLICK
+    wmMouseEnter         = 0x41e // WM_MOUSEENTER, Warp 4.
+    wmMouseLeave         = 0x41f // WM_MOUSELEAVE, Warp 4.
     wmContextMenu        = 0x424 // WM_CONTEXTMENU
+    wmBeginSelect        = 0x427 // WM_BEGINSELECT
+    wmEndSelect          = 0x428 // WM_ENDSELECT
 )
 
-// bmClick activates a button. The check messages exchange its current state.
+// bmClick and related WC_BUTTON messages activate a control or exchange
+// its check, highlight and default states. The first argument is a USHORT.
 const (
-    bmClick      = 0x120 // BM_CLICK
-    bmQueryCheck = 0x124 // BM_QUERYCHECK
-    bmSetCheck   = 0x125 // BM_SETCHECK
+    bmClick           = 0x120 // BM_CLICK
+    bmQueryCheckIndex = 0x121 // BM_QUERYCHECKINDEX
+    bmQueryHilite     = 0x122 // BM_QUERYHILITE
+    bmSetHilite       = 0x123 // BM_SETHILITE
+    bmQueryCheck      = 0x124 // BM_QUERYCHECK
+    bmSetCheck        = 0x125 // BM_SETCHECK
+    bmSetDefault      = 0x126 // BM_SETDEFAULT
 )
 
 // emQuerySel and related entry field messages use byte positions in guest text.
 const (
-    emQuerySel      = 0x141 // EM_QUERYSEL
-    emSetSel        = 0x142 // EM_SETSEL
-    emSetTextLimit  = 0x143 // EM_SETTEXTLIMIT
-    emClear         = 0x146 // EM_CLEAR
-    emQueryReadOnly = 0x14a // EM_QUERYREADONLY
-    emSetReadOnly   = 0x14b // EM_SETREADONLY
-    emSetInsertMode = 0x14c // EM_SETINSERTMODE
+    emQuerySel       = 0x141 // EM_QUERYSEL
+    emSetSel         = 0x142 // EM_SETSEL
+    emSetTextLimit   = 0x143 // EM_SETTEXTLIMIT
+    emClear          = 0x146 // EM_CLEAR
+    emPaste          = 0x147 // EM_PASTE
+    emQueryFirstChar = 0x148 // EM_QUERYFIRSTCHAR
+    emSetFirstChar   = 0x149 // EM_SETFIRSTCHAR
+    emQueryReadOnly  = 0x14a // EM_QUERYREADONLY
+    emSetReadOnly    = 0x14b // EM_SETREADONLY
+    emSetInsertMode  = 0x14c // EM_SETINSERTMODE
 )
 
 // lmQueryItemCount and the other list box messages address zero-based items.
 const (
     lmQueryItemCount      = 0x160 // LM_QUERYITEMCOUNT
     lmInsertItem          = 0x161 // LM_INSERTITEM
+    lmSetTopIndex         = 0x162 // LM_SETTOPINDEX
     lmDeleteItem          = 0x163 // LM_DELETEITEM
     lmSelectItem          = 0x164 // LM_SELECTITEM
     lmQuerySelection      = 0x165 // LM_QUERYSELECTION
@@ -78,7 +97,12 @@ const (
     lmQueryItemText       = 0x168 // LM_QUERYITEMTEXT
     lmSetItemHandle       = 0x169 // LM_SETITEMHANDLE
     lmQueryItemHandle     = 0x16a // LM_QUERYITEMHANDLE
+    lmSearchString        = 0x16b // LM_SEARCHSTRING
+    lmSetItemHeight       = 0x16c // LM_SETITEMHEIGHT
+    lmQueryTopIndex       = 0x16d // LM_QUERYTOPINDEX
     lmDeleteAll           = 0x16e // LM_DELETEALL
+    lmInsertMultItems     = 0x16f // LM_INSERTMULTITEMS
+    lmSetItemWidth        = 0x660 // LM_SETITEMWIDTH
 )
 
 // mmInsertItem and the other menu messages operate on PM menu handles.
@@ -120,6 +144,8 @@ const (
     mlmSetTextLimit          = 0x1b0 // MLM_SETTEXTLIMIT
     mlmQueryTextLimit        = 0x1b1 // MLM_QUERYTEXTLIMIT
     mlmSetFormatRect         = 0x1b2 // MLM_SETFORMATRECT
+    mlmSetWrap               = 0x1b4 // MLM_SETWRAP
+    mlmQueryWrap             = 0x1b5 // MLM_QUERYWRAP
     mlmSetReadOnly           = 0x1b8 // MLM_SETREADONLY
     mlmQueryReadOnly         = 0x1b9 // MLM_QUERYREADONLY
     mlmQueryChanged          = 0x1ba // MLM_QUERYCHANGED
@@ -136,14 +162,24 @@ const (
     mlmDelete                = 0x1c6 // MLM_DELETE
     mlmQueryFormatLineLength = 0x1c7 // MLM_QUERYFORMATLINELENGTH
     mlmQueryFormatTextLength = 0x1c8 // MLM_QUERYFORMATTEXTLENGTH
+    mlmInsert                = 0x1c9 // MLM_INSERT
     mlmSetSel                = 0x1ca // MLM_SETSEL
     mlmQuerySel              = 0x1cb // MLM_QUERYSEL
+    mlmQuerySelText          = 0x1cc // MLM_QUERYSELTEXT
+    mlmQueryUndo             = 0x1cd // MLM_QUERYUNDO
+    mlmUndo                  = 0x1ce // MLM_UNDO
+    mlmResetUndo             = 0x1cf // MLM_RESETUNDO
     mlmQueryFont             = 0x1d0 // MLM_QUERYFONT
     mlmSetFont               = 0x1d1 // MLM_SETFONT
     mlmQueryFirstChar        = 0x1d6 // MLM_QUERYFIRSTCHAR
     mlmSetFirstChar          = 0x1d7 // MLM_SETFIRSTCHAR
+    mlmCut                   = 0x1d8 // MLM_CUT
+    mlmCopy                  = 0x1d9 // MLM_COPY
+    mlmPaste                 = 0x1da // MLM_PASTE
+    mlmClear                 = 0x1db // MLM_CLEAR
     mlmEnableRefresh         = 0x1dc // MLM_ENABLEREFRESH
     mlmDisableRefresh        = 0x1dd // MLM_DISABLEREFRESH
+    mlmSearch                = 0x1de // MLM_SEARCH
     mlmQueryImportExport     = 0x1df // MLM_QUERYIMPORTEXPORT
 )
 
@@ -202,14 +238,19 @@ const (
     bkmQueryPageID         = 0x359 // BKM_QUERYPAGEID
     bkmQueryPageData       = 0x35a // BKM_QUERYPAGEDATA
     bkmQueryPageWindowHWND = 0x35b // BKM_QUERYPAGEWINDOWHWND
+    bkmQueryTabBitmap      = 0x35c // BKM_QUERYTABBITMAP
+    bkmQueryTabText        = 0x35d // BKM_QUERYTABTEXT
     bkmSetDimensions       = 0x35e // BKM_SETDIMENSIONS
     bkmSetPageData         = 0x35f // BKM_SETPAGEDATA
     bkmSetPageWindowHWND   = 0x360 // BKM_SETPAGEWINDOWHWND
     bkmSetStatusLineText   = 0x361 // BKM_SETSTATUSLINETEXT
+    bkmSetTabBitmap        = 0x362 // BKM_SETTABBITMAP
     bkmSetTabText          = 0x363 // BKM_SETTABTEXT
     bkmSetNotebookColors   = 0x364 // BKM_SETNOTEBOOKCOLORS
     bkmQueryPageStyle      = 0x365 // BKM_QUERYPAGESTYLE
     bkmQueryStatusLineText = 0x366 // BKM_QUERYSTATUSLINETEXT
+    bkmSetPageInfo         = 0x367 // BKM_SETPAGEINFO
+    bkmQueryPageInfo       = 0x368 // BKM_QUERYPAGEINFO
 )
 
 // vmQueryItem and related value set messages address cells by row and column.

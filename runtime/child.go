@@ -1,20 +1,6 @@
 package pm
 
-import (
-    "runtime"
-    "time"
-)
-
-// benchmarkLimits returns wall-clock limits for a complete job and each
-// helper. Only WebAssembly sessions with explicitly supplied benchmark
-// tools get extra time for translated CPU loops. Guest timers are unchanged.
-func (m *Machine) benchmarkLimits() (time.Duration, time.Duration) {
-    if runtime.GOOS == "js" && len(m.Tools) > 0 {
-        return 2 * time.Hour, 10 * time.Minute
-    }
-
-    return 45 * time.Minute, 5 * time.Minute
-}
+import "time"
 
 // ChildProgram describes a guest tool explicitly made available to a parent.
 // A child runs in its own CPU, with no host pathname or process access.
@@ -160,9 +146,12 @@ func (m *Machine) execGuest(p params) int {
     return 0
 }
 
-// queueTool assigns a process ID and independent device handles to a tool.
-// Full queues reject the launch and release the child's CPU immediately.
+// queueTool assigns a process ID and the parent's bounded resource profile.
+// The child has independent handles and no executable grants. Full queues
+// reject the launch and release the child's CPU immediately.
 func (m *Machine) queueTool(child *Machine, result int) int {
+    const timedHelperCalls = 1_200_000 // Dispatch ceiling for a CPU-intensive helper pass.
+
     for i, current := range m.toolsRunning {
         if current != nil {
             continue
@@ -170,13 +159,22 @@ func (m *Machine) queueTool(child *Machine, result int) int {
 
         pid := i + 2
         m.toolsRunning[i] = child
-        child.media = &virtualMedia{}
+        child.Profile = m.Profile
 
-        //a timed helper can spend minutes in a single CPU-intensive pass
-        child.budget = 1200000
-        child.instructions = 30000000
-        _, limit := m.benchmarkLimits()
+        _, limit := m.Profile.jobLimits()
+        child.budget = timedHelperCalls
+        child.instructions = batchInstructions
         child.deadline = time.Now().Add(limit)
+
+        if !m.Profile.TimedJobs {
+            //an ordinary helper cannot outlive or gain more work than its launching action
+            child.budget = min(m.budget, batchCallLimit)
+            child.instructions = min(m.instructions, batchInstructions)
+
+            if child.deadline.After(m.deadline) {
+                child.deadline = m.deadline
+            }
+        }
 
         if child.deadline.After(m.jobEnd) {
             child.deadline = m.jobEnd
@@ -196,7 +194,7 @@ func (m *Machine) queueTool(child *Machine, result int) int {
 // waitChild collects a specific child or the first available exit status.
 // A polling wait advances each runnable tool once without waiting for I/O.
 func (m *Machine) waitChild(p params) int {
-    if m.Child == nil && len(m.Tools) > 0 {
+    if m.Child == nil && m.toolsRunning != [maxChildProcesses]*Machine{} {
         return m.waitTool(p)
     }
 
@@ -215,6 +213,16 @@ func (m *Machine) waitChild(p params) int {
     return 0
 }
 
+// mainReadReady reports when a helper's pending device read completes.
+// The zero time means no device is blocking the main thread.
+func (m *Machine) mainReadReady() time.Time {
+    if m.media == nil {
+        return time.Time{}
+    }
+
+    return m.media.ready[mainThreadID]
+}
+
 // advanceTool runs one turn unless the main thread is waiting for its
 // device. The result is the earliest time the process can run again.
 func (m *Machine) advanceTool() time.Time {
@@ -230,7 +238,7 @@ func (m *Machine) advanceTool() time.Time {
         return time.Time{}
     }
 
-    ready := m.media.ready[0]
+    ready := m.mainReadReady()
 
     if now.Before(ready) && len(m.workers) == 0 {
         return ready
@@ -250,7 +258,7 @@ func (m *Machine) advanceTool() time.Time {
         return time.Time{}
     }
 
-    return m.media.ready[0]
+    return m.mainReadReady()
 }
 
 // waitTool interleaves the queued CPUs until the requested child exits.

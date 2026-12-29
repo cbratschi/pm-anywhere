@@ -2,11 +2,11 @@ package pm
 
 import "testing"
 
-// pressDialogButton clicks a control from the original dialog template.
+// pressDialogButton clicks a control at its visible position on the current PM client.
 func pressDialogButton(t *testing.T, m *Machine, id int) {
     t.Helper()
 
-    for _, c := range m.dialogItems {
+    for _, c := range m.clientItems() {
         if c.ID == id {
             if err := m.Click(c.X + c.W / 2, m.Canvas().Height - c.Y - c.H / 2); err != nil {
                 t.Fatal(err)

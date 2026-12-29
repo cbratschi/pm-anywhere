@@ -73,6 +73,11 @@ func (m *Machine) gpiCorrelateChain(p params) int {
 // Text uses the measured cell strip. An outline excludes the box interior.
 func (o graphicOrder) picked(view affine, pick image.Rectangle) bool {
     transform := o.style.model.then(view)
+
+    if o.kind == orderContour {
+        return o.pickContour(transform, pick)
+    }
+
     a, ok := transform.apply(o.start)
 
     if !ok {
@@ -124,6 +129,42 @@ func (o graphicOrder) picked(view affine, pick image.Rectangle) bool {
 
     return valid && inside[0] >= min(o.start[0], o.end[0]) && inside[0] <= max(o.start[0], o.end[0]) &&
         inside[1] >= min(o.start[1], o.end[1]) && inside[1] <= max(o.start[1], o.end[1])
+}
+
+// pickContour tests the edges of a closed contour and uses the alternate
+// fill rule when the aperture lies wholly inside a filled area.
+func (o graphicOrder) pickContour(transform affine, pick image.Rectangle) bool {
+    last, ok := transform.apply(o.contour[len(o.contour) - 1])
+    inside := false
+
+    if !ok {
+        return false
+    }
+
+    for _, vertex := range o.contour {
+        point, valid := transform.apply(vertex)
+
+        if !valid {
+            return false
+        }
+
+        if lineHits(last, point, pick) {
+            return true
+        }
+
+        if (point[1] > pick.Min.Y) != (last[1] > pick.Min.Y) {
+            t := (float64(pick.Min.Y) - float64(last[1])) / (float64(point[1]) - float64(last[1]))
+            x := float64(last[0]) + t * (float64(point[0]) - float64(last[0]))
+
+            if x > float64(pick.Min.X) {
+                inside = !inside
+            }
+        }
+
+        last = point
+    }
+
+    return inside && o.box != drawOutline
 }
 
 // lineHits intersects the segment's parameter interval with the aperture

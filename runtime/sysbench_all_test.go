@@ -80,10 +80,7 @@ func TestSysbenchAll(t *testing.T) {
         Host:    runtime.GOOS + "/" + runtime.GOARCH,
         Title:   m.Title(),
         Seconds: elapsed.Seconds(),
-    }
-
-    for _, row := range m.Canvas().Runs {
-        result.Rows = append(result.Rows, row.Text)
+        Rows:    sysbenchRows(t, m),
     }
 
     if err := result.validate(); err != nil {

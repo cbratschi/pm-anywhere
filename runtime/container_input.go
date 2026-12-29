@@ -69,7 +69,7 @@ func (m *Machine) clickRecord(item dialogItem, view *containerView, y int) error
         return nil
     }
 
-    m.focus = item.Handle
+    m.inputFocus = item.Handle
 
     m.post(event{item.Handle, cmSetRecordEmphasis, record, emphasis << wordBits | pmTrue})
 
@@ -102,7 +102,7 @@ func (m *Machine) clickTree(h int, c *containerView, x, y int) error {
             return nil
         }
 
-        m.focus = h
+        m.inputFocus = h
 
         m.post(event{h, cmSetRecordEmphasis, row.address, 5 << wordBits | 1})
 
@@ -112,11 +112,26 @@ func (m *Machine) clickTree(h int, c *containerView, x, y int) error {
     return nil
 }
 
-// activeDialogItem returns a live control's ID and guest bounds.
+// activeDialogItem returns a live control's ID and guest bounds. It uses
+// the same client coordinates as painting, including the active notebook page.
 func (p *Presentation) activeDialogItem(h int) (dialogItem, bool) {
-    for _, item := range p.dialogItems {
+    if p.destroying[h] {
+        return dialogItem{}, false
+    }
+
+    for _, item := range p.focusItems(h) {
         if item.Handle == h {
             return item, true
+        }
+
+        if book := p.books[item.Handle]; book != nil && item.Style & wsVisible != 0 {
+            _, page := p.bookLayout(item, book)
+
+            for _, child := range page {
+                if child.Handle == h {
+                    return child, true
+                }
+            }
         }
     }
 
@@ -132,11 +147,7 @@ func (m *Machine) notifyContainer(h, code, data int) {
         return
     }
 
-    owner := m.owners[h]
-
-    if owner == 0 {
-        owner = m.parents[h]
-    }
+    owner := m.controlOwner(h)
 
     m.send(owner, wmControl, item.ID & wordMask | code << wordBits, data)
 }

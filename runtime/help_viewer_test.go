@@ -133,8 +133,8 @@ func TestHelpViewer(t *testing.T) {
         library      = "PMTREE.HLP"
         topicCount   = 89 // Panels in the original PMTree 3.0 library.
         keywordCount = 90 // Eight primary terms and 82 subentries in the IPFC index.
-        oneSearch    = 1  // Clicking Search after a focus loss adds one history position.
-        matches      = 3  // Both the Desktop heading and body references count.
+        oneSearch    = 1  // Committing the dialog adds one history position.
+        matches      = 3  // Desktop occurs in three original sections.
     )
 
     data := fixtureFile(t, "PMANYWHERE_TEST_PMTREE", library)
@@ -197,15 +197,16 @@ func TestHelpViewer(t *testing.T) {
         t.Fatalf("keyboard history failed, %v", err)
     }
 
-    if err := m.Key('f', noVirtualKey, kcCtrl); err != nil || m.focus != reader.search {
+    if err := m.Key('s', noVirtualKey, kcCtrl); err != nil ||
+        reader.search == nil || m.focus != reader.search.field {
         t.Fatalf("search shortcut missed its entry field, %v", err)
     }
 
-    if err := m.SetField(reader.search, "Desktop", litNone); err != nil {
+    if err := m.SetField(reader.search.field, "Desktop", litNone); err != nil {
         t.Fatal(err)
     }
 
-    if err := m.Command(helpSearch); err != nil || reader.current.topic != helpResults ||
+    if err := m.Command(didOK); err != nil || reader.current.topic != helpResults ||
         len(reader.page.links) != matches || len(reader.previous) != oneSearch {
         t.Fatalf("duplicate or missing search after a field commit, %v", err)
     }
@@ -224,7 +225,8 @@ func TestHelpViewer(t *testing.T) {
 
     m.SystemLanguage = "de"
 
-    if err := m.Run(); err != nil || reader.current != result || reader.page.title != "Suchergebnisse (3)" {
+    if err := m.Run(); err != nil || reader.current != result ||
+        reader.page.title != "Suchergebnisse (3) - Desktop" {
         t.Fatalf("changing language lost the current search, %v", err)
     }
 

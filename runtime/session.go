@@ -65,10 +65,46 @@ func (m *Machine) SessionCommand(id, sessionID int) (*SessionStart, error) {
 // Once the command returns, no later guest event can consume unused slots.
 // Guest faults are returned without starting any child sessions.
 func (m *Machine) SessionStarts(id, firstID, slots int) ([]*SessionStart, error) {
+    return m.startFromControl(m.Command, id, firstID, slots)
+}
+
+// ToolbarStarts gives a real toolbar activation the same temporary session
+// reservations as a menu. It returns independent starts or the guest error.
+func (m *Machine) ToolbarStarts(handle int, pointer bool, firstID, slots int) ([]*SessionStart, error) {
+    action := m.ToolbarKey
+
+    if pointer {
+        action = m.ToolbarButton
+    }
+
+    return m.startFromControl(action, handle, firstID, slots)
+}
+
+// ToolbarPointerStarts dispatches a toolbar event with the same session
+// reservations as a keyboard action. The point is relative to the button's
+// top-left corner in guest pels. Only the guest can request a new process.
+func (m *Machine) ToolbarPointerStarts(
+    handle int,
+    phase string,
+    x, y, firstID, slots int,
+) ([]*SessionStart, error) {
+    dispatch := func(h int) error {
+        return m.ToolbarPointer(h, phase, x, y)
+    }
+
+    return m.startFromControl(dispatch, handle, firstID, slots)
+}
+
+// startFromControl limits session creation to the duration of the original
+// PM action. It copies the guest's files only when a session was requested.
+func (m *Machine) startFromControl(
+    action func(int) error,
+    id, firstID, slots int,
+) ([]*SessionStart, error) {
     if firstID < firstChildSession || slots <= noSessionSlots || m.process.source == nil ||
         m.parent != nil || m.term != nil || m.Drive.scratch != 0 ||
         m.process.sessionID != noSessionID {
-        return nil, m.Command(id)
+        return nil, action(id)
     }
 
     m.process.sessionID = firstID
@@ -80,7 +116,7 @@ func (m *Machine) SessionStarts(id, firstID, slots int) ([]*SessionStart, error)
         m.process.documents = nil
     }()
 
-    if err := m.Command(id); err != nil {
+    if err := action(id); err != nil {
         return nil, err
     }
 

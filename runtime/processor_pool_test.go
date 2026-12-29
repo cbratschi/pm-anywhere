@@ -508,6 +508,7 @@ func TestProcessorDevices(t *testing.T) {
 
         m := workerPair(t, code)
         m.Drive = NewDrive()
+        m.Profile = BenchmarkProfile()
         m.Tools = map[string][]byte{"tool": nil}
         m.releasePorts = attachPorts(m.handle, &m.sound)
         m.sound.reply[0] = answer

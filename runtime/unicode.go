@@ -1,6 +1,7 @@
 package pm
 
 import (
+    "strconv"
     "strings"
     "unicode"
     "unicode/utf16"
@@ -10,22 +11,25 @@ import (
 
 // The OS/2 Universal Language Support library has its own error namespace.
 const (
-    ulsBadHandle   = 0x20408
-    ulsNoMemory    = 0x2040d
-    ulsInvalid     = 0x2040e
-    ulsBadObject   = 0x2040f
-    ulsNoMatch     = 0x20411
-    ulsBufferFull  = 0x20412
-    ulsUnsupported = 0x20414
+    ulsIllegalSequence = 0x20402 // ULS_ILLEGALSEQUENCE
+    ulsBadHandle       = 0x20408
+    ulsNoMemory        = 0x2040d
+    ulsInvalid         = 0x2040e
+    ulsBadObject       = 0x2040f
+    ulsNoMatch         = 0x20411
+    ulsBufferFull      = 0x20412
+    ulsUnsupported     = 0x20414
+    ulsBadAttr         = 0x20415 // ULS_BADATTR
 )
 
-// unicodeState owns guest-visible result buffers, locale handles and the
-// stable character type table. Each machine has an independent locale cache.
+// unicodeState owns guest-visible result buffers, locale and conversion
+// handles and the stable character type table for one process.
 type unicodeState struct {
-    blocks   map[int]bool // True for a UniLconv, false for an allocated string.
-    types    int          // Base of the lazily initialized UNICTYPE table.
-    locales  map[int]*guestLocale
-    fallback *guestLocale
+    converters map[int]*uconvObject
+    blocks     map[int]bool // True for a UniLconv, false for an allocated string.
+    types      int          // Base of the lazily initialized UNICTYPE table.
+    locales    map[int]*guestLocale
+    fallback   *guestLocale
 }
 
 // maxWideUnits bounds wide string scans in 16-bit units. Limiting a
@@ -181,15 +185,23 @@ func wideBytes(value string) []byte {
     return data
 }
 
+// windowsWestern is the OS/2 number for the Western Windows conversion table.
+const windowsWestern = 1252
+
 // singleBytePages maps the guest's PC and Western Windows code pages.
 var singleBytePages = map[int]*charmap.Charmap{
-    437:  charmap.CodePage437,
-    850:  charmap.CodePage850,
-    1252: charmap.Windows1252,
+    pcCodePage:     charmap.CodePage437,
+    guestCodePage:  charmap.CodePage850,
+    windowsWestern: charmap.Windows1252,
 }
 
-// uniMapCpToUcsCp maps a supported OEM code page or the default to its terminated
-// Unicode converter name.
+// converterName returns the canonical OS/2 name of a supported table.
+func converterName(cp int) string {
+    return "IBM-" + strconv.Itoa(cp)
+}
+
+// uniMapCpToUcsCp returns a terminated Unicode converter name. Both the
+// supplied capacity and the required size count UniChars.
 func (m *Machine) uniMapCpToUcsCp(p params) int {
     const defaultPage = 0 // Select the current process encoding.
 
@@ -199,16 +211,18 @@ func (m *Machine) uniMapCpToUcsCp(p params) int {
         cp = guestCodePage
     }
 
-    name := singleBytePages[cp]
-
-    if name == nil {
-        return ulsNoMatch
+    if singleBytePages[cp] == nil {
+        return ulsInvalid
     }
 
     value := wideBytes(converterName(cp))
 
-    if len(value) > p[2] {
+    if len(value) / wordBytes > p[2] {
         return ulsBufferFull
+    }
+
+    if !m.guestBuffer(p[1], len(value), writeAccess) {
+        return ulsInvalid
     }
 
     m.write(p[1], value)
@@ -216,193 +230,143 @@ func (m *Machine) uniMapCpToUcsCp(p params) int {
     return rcOK
 }
 
-// uniCreateUconvObject returns an immutable SBCS converter handle equal to its OS/2
-// code page number.
+// uniCreateUconvObject opens a private converter with its own attributes.
+// An empty Unicode name selects the simulated process code page.
 func (m *Machine) uniCreateUconvObject(p params) int {
-    const maxName = 128 // Maximum converter name in UCS-2 units.
+    const (
+        maxName    = 128 // Bound a modifier list in UCS-2 units.
+        maxObjects = 128 // Match the per-process locale object limit.
+    )
 
-    name := strings.ToUpper(string(utf16.Decode(m.wideString(p[0], maxName))))
-    name, _, _ = strings.Cut(name, "@")
+    if !m.guestBuffer(p[1], dwordBytes, writeAccess) {
+        return ulsInvalid
+    }
 
-    if name == "" {
-        name = converterName(guestCodePage)
+    data, terminated, ok := m.unicodeUnits(p[0], maxName, wordBytes)
+
+    if !ok || !terminated {
+        return ulsInvalid
+    }
+
+    var name strings.Builder
+
+    for i := 0; i < len(data) - wordBytes; i += wordBytes {
+        name.WriteRune(rune(le.Uint16(data[i:])))
+    }
+
+    table, modifiers, specified := strings.Cut(name.String(), "@")
+
+    if specified && modifiers == "" {
+        return ulsInvalid
+    }
+
+    if table == "" {
+        table = converterName(guestCodePage)
     }
 
     for cp := range singleBytePages {
-        if name == converterName(cp) {
-            m.words(p[1], cp)
-
-            return rcOK
+        if !strings.EqualFold(table, converterName(cp)) {
+            continue
         }
+
+        object := newUconv(cp)
+
+        if rc := object.setModifiers(modifiers); rc != rcOK {
+            return rc
+        }
+
+        if len(m.nls.converters) >= maxObjects {
+            return ulsNoMemory
+        }
+
+        if m.nls.converters == nil {
+            m.nls.converters = make(map[int]*uconvObject)
+        }
+
+        handle := m.next()
+        m.nls.converters[handle] = object
+
+        m.words(p[1], handle)
+
+        return rcOK
     }
 
-    return ulsNoMatch
+    return ulsInvalid
 }
 
-// uniFreeUconvObject validates a shared converter handle without freeing the
-// immutable table.
+// uniFreeUconvObject retires one handle, leaving other converters intact.
 func (m *Machine) uniFreeUconvObject(p params) int {
-    table := singleBytePages[p[0]]
-
-    if table == nil {
+    if m.nls.converters[p[0]] == nil {
         return ulsBadObject
+    }
+
+    delete(m.nls.converters, p[0])
+
+    return rcOK
+}
+
+// uniQueryUconvObject writes optional attributes, start-byte lengths,
+// continuation flags and user-defined character ranges for a single-byte
+// encoding. Validate all four output buffers before copying the first one.
+func (m *Machine) uniQueryUconvObject(p params) int {
+    object := m.nls.converters[p[0]]
+
+    if object == nil {
+        return ulsBadObject
+    }
+
+    const (
+        tableBytes = byteMask + 1 // One length or continuation flag for each byte.
+        userRanges = 32           // UCONV.H udcrange_t array of USHORT pairs.
+        rangeBytes = userRanges * 2 * wordBytes
+    )
+
+    attrs, size, first, other, ranges := p[1], p[2], p[3], p[4], p[5]
+
+    if attrs != nullPointer && (size < uconvSize || !m.guestBuffer(attrs, uconvSize, writeAccess)) ||
+        first != nullPointer && !m.guestBuffer(first, tableBytes, writeAccess) ||
+        other != nullPointer && !m.guestBuffer(other, tableBytes, writeAccess) ||
+        ranges != nullPointer && !m.guestBuffer(ranges, rangeBytes, writeAccess) {
+        return ulsInvalid
+    }
+
+    if attrs != nullPointer {
+        m.write(attrs, object.attributes())
+    }
+
+    if first != nullPointer {
+        table := make([]byte, tableBytes)
+
+        for i := range table {
+            table[i] = singleUnit
+        }
+
+        m.write(first, table)
+    }
+
+    if other != nullPointer {
+        m.write(other, make([]byte, tableBytes))
+    }
+
+    if ranges != nullPointer {
+        m.write(ranges, make([]byte, rangeBytes))
     }
 
     return rcOK
 }
 
-// uniQueryUconvObject copies the attributes of a valid single-byte converter.
-func (m *Machine) uniQueryUconvObject(p params) int {
-    table := singleBytePages[p[0]]
+// uniSetUconvObject reads a complete uconv_attribute_t in guest layout.
+// A rejected update leaves the converter unchanged.
+func (m *Machine) uniSetUconvObject(p params) int {
+    object := m.nls.converters[p[0]]
 
-    if table == nil {
+    if object == nil {
         return ulsBadObject
     }
 
-    return m.queryConverter(p)
-}
-
-// uniUconvToUcs expands guest bytes into 16-bit units and updates the caller's
-// cursors.
-func (m *Machine) uniUconvToUcs(p params) int {
-    table := singleBytePages[p[0]]
-
-    if table == nil {
-        return ulsBadObject
+    if !m.guestBuffer(p[1], uconvSize, readAccess) {
+        return ulsBadAttr
     }
 
-    return m.convertString(table, p, false)
-}
-
-// uniUconvFromUcs converts 16-bit units to guest bytes and updates the caller's
-// cursors.
-func (m *Machine) uniUconvFromUcs(p params) int {
-    table := singleBytePages[p[0]]
-
-    if table == nil {
-        return ulsBadObject
-    }
-
-    return m.convertString(table, p, true)
-}
-
-// converterName returns the canonical OS/2 name of a supported table.
-func converterName(cp int) string {
-    switch cp {
-        case 437:
-            return "IBM-437"
-
-        case 1252:
-            return "IBM-1252"
-
-        default:
-            return "IBM-850"
-    }
-}
-
-// queryConverter writes optional uconv_attribute_t, lead byte, continuation
-// byte and user-defined range tables for a stateless single-byte encoding.
-func (m *Machine) queryConverter(p params) int {
-    if p[1] != 0 {
-        if p[2] < 60 {
-            return ulsInvalid
-        }
-
-        data := make([]byte, 60)
-        encoding := uint16(0x3100)
-
-        if p[0] == 1252 {
-            encoding = 0x4105
-        }
-
-        copy(data[4:], []byte{1, 1, 1, 1})
-        le.PutUint16(data[8:], encoding)
-        le.PutUint32(data[16:], 0xffffffff)
-
-        data[10] = 3
-        data[24] = 1
-        data[26] = 1
-        data[28] = '?'
-
-        le.PutUint16(data[44:], 0xfffd)
-        m.write(p[1], data)
-    }
-
-    if p[3] != 0 {
-        table := make([]byte, 256)
-
-        for i := range table {
-            table[i] = 1
-        }
-
-        m.write(p[3], table)
-    }
-
-    if p[4] != 0 {
-        m.write(p[4], make([]byte, 256))
-    }
-
-    if p[5] != 0 {
-        m.write(p[5], make([]byte, 128))
-    }
-
-    return 0
-}
-
-// convertString converts a bounded prefix in either direction and advances
-// the caller's pointers and remaining counts. Substitutions are counted even
-// when the destination fills and the caller has to resume the operation.
-func (m *Machine) convertString(table *charmap.Charmap, p params, fromUCS bool) int {
-    src, left := m.word(p[1]), m.word(p[2])
-    dst, room := m.word(p[3]), m.word(p[4])
-    count := min(left, room, 1 << 20)
-    consumed, produced := count, 2 * count
-    substitutions := 0
-
-    if fromUCS {
-        consumed, produced = 2 * count, count
-    }
-
-    input := m.read(src, consumed)
-    output := make([]byte, produced)
-
-    if fromUCS {
-        for i := range count {
-            ch, ok := table.EncodeRune(rune(le.Uint16(input[2 * i:])))
-
-            if !ok {
-                ch = '?'
-
-                substitutions++
-            }
-
-            output[i] = ch
-        }
-    } else {
-        for i, c := range input {
-            ch := table.DecodeByte(c)
-
-            if ch == unicode.ReplacementChar {
-                substitutions++
-            }
-
-            le.PutUint16(output[2 * i:], uint16(ch))
-        }
-    }
-
-    m.write(dst, output)
-    m.words(p[1], src + consumed)
-    m.words(p[2], left - count)
-    m.words(p[3], dst + produced)
-    m.words(p[4], room - count)
-
-    if p[5] != 0 {
-        m.words(p[5], substitutions)
-    }
-
-    if count < left {
-        return ulsBufferFull
-    }
-
-    return 0
+    return object.setAttributes(m.read(p[1], uconvSize))
 }

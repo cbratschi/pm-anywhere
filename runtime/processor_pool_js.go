@@ -19,7 +19,7 @@ type processorPool struct {
 type replica struct {
     pagesJS []any
     result  js.Value
-    count   uintptr // Unicorn translation blocks charged for this turn.
+    count   uintptr // Whole CPU allowance units from cpuSlice.
     waiting bool
 }
 
@@ -99,10 +99,10 @@ func (pool *processorPool) compute(m *Machine, count int) bool {
 // launch supplies pages for the instruction stream, stack, TIB and GDT.
 // Subsequent page requests go through the same permission checks.
 func (lane *workerCPU) launch(index int) bool {
-    const maxBlocks = 64 << 10 // At most 1,048,576 guest instructions in the pinned engine.
+    const maxUnits = 64 << 10 // At most 1,048,576 guest instructions in the pinned engine.
 
     turn := lane.thread.turn
-    lane.count = min(turn.remaining - finalInstruction, maxBlocks)
+    lane.count = min(turn.remaining - finalInstruction, maxUnits)
 
     for _, address := range [...]int{turn.entry, turn.stack, lane.thread.base, gdt, traps} {
         base := address &^ (page - 1)

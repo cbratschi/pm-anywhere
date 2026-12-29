@@ -86,19 +86,6 @@ func (m *Machine) gpiQueryCurrentPosition(p params) int {
     return pmTrue
 }
 
-// gpiQueryPel samples a selected bitmap or the retained drawing at a device point.
-func (m *Machine) gpiQueryPel(p params) int {
-    point := m.gpiPoint(p[1])
-
-    if src := m.bitmaps[m.values[pair{p[0], psBitmap}]]; src != nil {
-        b := src.Bounds()
-
-        return packedRGB(src.At(b.Min.X + point[0], b.Max.Y - 1 - point[1]))
-    }
-
-    return m.markColor(p[0], point[0], point[1])
-}
-
 // gpiCharString validates the byte count and draws from the current position.
 func (m *Machine) gpiCharString(p params) int {
     if p[1] < 0 || p[1] > maxGPITextBytes || p[1] != 0 && p[2] == nullPointer {
@@ -132,17 +119,13 @@ func (m *Machine) gpiBitBlt(p params) int {
         return pmTrue
     }
 
-    if m.buttonPaint != nil && p[0] == m.buttonPaint.handle && p[2] == copyPointCount {
-        return m.buttonBitBlt(p)
-    }
-
     return m.bitmapBlit(p, false)
 }
 
 // gpiWCBitBlt handles icon planes or a world-coordinate bitmap transfer.
 func (m *Machine) gpiWCBitBlt(p params) int {
     if _, icon := m.planes[p[1]]; icon ||
-        p[1] >> wordBits == resourceMaskTag || p[1] >> wordBits == resourceColorTag ||
+        pointerTag(p[1]) == resourceMaskTag || pointerTag(p[1]) == resourceColorTag ||
         p[1] >> wordBits == fileMaskTag || p[1] >> wordBits == fileColorTag {
         m.copyIcon(p)
 
@@ -153,9 +136,14 @@ func (m *Machine) gpiWCBitBlt(p params) int {
 }
 
 // gpiSetBitmap selects a writable bitmap and returns the previous handle.
+// A bitmap already in use leaves the existing selection unchanged.
 func (m *Machine) gpiSetBitmap(p params) int {
-    if p[1] != nullHandle && m.bitmapTagged(p[1]) {
-        return gpiAltError
+    if m.releasedSystemBitmap(p[1]) {
+        return m.gpiAltFailure(pmerrInvHBitmap)
+    }
+
+    if p[1] != nullHandle && m.bitmapUseOf(p[1]) != bitmapAvailable {
+        return m.gpiAltFailure(pmerrBitmapInUse)
     }
 
     old := m.values[pair{p[0], psBitmap}]
@@ -166,7 +154,13 @@ func (m *Machine) gpiSetBitmap(p params) int {
 
 // gpiLoadBitmap loads an LX bitmap resource into the current guest.
 func (m *Machine) gpiLoadBitmap(p params) int {
-    return m.storeImage(m.Image.Resource(rtBitmap, p[2]))
+    source := m.dialogModule(p[1])
+
+    if source == nil {
+        return nullHandle
+    }
+
+    return m.storeImage(source.Resource(rtBitmap, p[2]))
 }
 
 // gpiCreateBitmap allocates a guest bitmap with optional initial scan lines.
@@ -180,14 +174,25 @@ func (m *Machine) gpiCreateBitmap(p params) int {
     return m.bitmap(p[1], p[3], p[4])
 }
 
-// gpiDeleteBitmap releases an untagged bitmap and its associated planes.
+// gpiDeleteBitmap releases the bitmap and its associated planes only
+// after all memory selections and pattern tags have been released.
 func (m *Machine) gpiDeleteBitmap(p params) int {
-    if m.bitmapTagged(p[0]) {
-        return pmFalse
+    if p[0] == nullHandle || m.releasedSystemBitmap(p[0]) {
+        return m.pmFailure(pmerrInvHBitmap)
     }
 
+    switch m.bitmapUseOf(p[0]) {
+        case bitmapSelected:
+            return m.pmFailure(pmerrBitmapIsSelected)
+
+        case bitmapTagged:
+            return pmFalse
+    }
+
+    delete(m.services.bitmapCopies, p[0])
     delete(m.bitmaps, p[0])
     delete(m.bitmapDepths, p[0])
+    delete(m.bitmapSizes, p[0])
     delete(m.planes, p[0])
 
     return pmTrue

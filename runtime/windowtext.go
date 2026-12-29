@@ -9,8 +9,10 @@ import (
 // fully covered labels. It returns false for an empty clipping area.
 // A full client clip keeps the offscreen rows available for scrolling.
 func (p *Presentation) eraseTextCells(h int, area image.Rectangle, ink int) bool {
+    window := p.drawingWindow(h)
+
     if clip, ok := p.regions[p.values[pair{h, psClipRegion}]]; ok {
-        size := p.sizes[h]
+        size := p.sizes[window]
 
         if !image.Rect(0, 0, size[0], size[1]).In(clip) {
             area = area.Intersect(clip)
@@ -22,8 +24,8 @@ func (p *Presentation) eraseTextCells(h int, area image.Rectangle, ink int) bool
     }
 
     if len(p.dialogItems) == 0 {
-        p.dropCoveredMarks(h, area)
-        p.dropCoveredText(h, area)
+        p.dropCoveredMarks(window, area)
+        p.dropCoveredText(window, area)
     }
 
     p.mark(h, area.Min.X, area.Min.Y, area.Max.X, area.Max.Y, ink, false)
@@ -31,19 +33,30 @@ func (p *Presentation) eraseTextCells(h int, area image.Rectangle, ink int) bool
     return true
 }
 
-// dropCoveredText removes labels overwritten by an opaque fill in this window.
-// A partial intersection leaves the original run intact.
+// dropCoveredText removes a glyph run only when the opaque fill covers
+// every visible pel in its cell. A clipped suffix cannot leave stale
+// text behind when a frame narrows. Exact fixed-width edits retain the
+// neighboring glyphs. Keep other partial and offscreen runs.
 func (p *Presentation) dropCoveredText(h int, area image.Rectangle) {
+    if p.eraseFixedRow(h, area) {
+        return
+    }
+
+    bounds := p.clientRect(h)
     kept := p.Labels[:0]
 
     for _, run := range p.Labels {
-        if run.Window == h && !run.Font.Vertical &&
-            run.Y >= area.Min.Y && run.Y < area.Max.Y {
-            x := run.Left()
+        if run.Window == h && !run.Font.Vertical && run.Y < area.Max.Y {
+            left := run.Left()
             top := run.Y + run.Font.Metrics().Height()
 
-            if top <= area.Max.Y && x >= area.Min.X && x + run.Width() <= area.Max.X {
-                continue
+            if top > area.Min.Y && left < area.Max.X {
+                cell := image.Rect(left, run.Y, left + run.Width(), top)
+                visible := cell.Intersect(bounds)
+
+                if cell.In(area) || !visible.Empty() && visible.In(area) {
+                    continue
+                }
             }
         }
 
@@ -117,7 +130,7 @@ func (m *Machine) windowText(p params) int {
         }
     }
 
-    if len(m.Labels) >= maxWindowLabels {
+    if len(m.Labels) >= maxWindowLabels && m.fixedEdit == nil {
         return n
     }
 
@@ -140,7 +153,7 @@ func (m *Machine) windowText(p params) int {
         X:      x,
         Y:      y,
         Text:   decode(data),
-        Align:  2,
+        Align:  textLeft,
         Color:  int(int32(p[4])),
         Font:   face,
     }
@@ -149,7 +162,9 @@ func (m *Machine) windowText(p params) int {
         m.applyTextColor(&run)
     }
 
-    m.retainText(run)
+    complete := x >= at(0) && x + width <= at(8) && y >= at(4) && y + height <= top
+
+    m.retainText(run, complete)
 
     if style & dtUnderscore != 0 || face.Underscore {
         m.underline(run, 0, width)

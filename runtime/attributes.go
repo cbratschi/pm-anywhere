@@ -161,7 +161,8 @@ func (p *Presentation) setPrimitive(h, kind, field int, value pair, reset bool) 
     }
 }
 
-// primitiveInk chooses the current foreground index for an individual primitive.
+// primitiveInk returns the foreground of one GPI primitive. The default
+// matches GpiQueryColor. Explicit palette index zero selects CLR_BACKGROUND.
 func (p *Presentation) primitiveInk(h, kind int) int {
     if s := p.spaces[h]; s != nil {
         b := &s.attrs[kind - 1]
@@ -170,12 +171,16 @@ func (p *Presentation) primitiveInk(h, kind int) int {
             return b.fields[colorField][0]
         }
 
-        if s.attrs[0].mask & 1 != 0 {
-            return -1
+        if s.attrs[linePrimitive - 1].mask & (1 << colorField) != 0 {
+            return clrBlack
         }
     }
 
-    return p.inks[h]
+    if ink, set := p.inks[h]; set {
+        return ink
+    }
+
+    return clrBlack
 }
 
 // primitiveAttributes reads or writes exactly the selected bundle fields.
@@ -244,21 +249,25 @@ func (m *Machine) primitiveAttributes(set bool, p params) int {
 }
 
 // setBitmapID associates an unselected bitmap with a free local pattern ID.
-func (p *Presentation) setBitmapID(h, bitmap, id int) int {
-    if id < 1 || id > 254 || p.bitmaps[bitmap] == nil || p.bitmapTagged(bitmap) {
-        return 0
+// IDs are local to the PS, while selection and tagging reserve the bitmap
+// throughout the process.
+func (m *Machine) setBitmapID(h, bitmap, id int) int {
+    if id <= defaultSetID || id > maxSetID {
+        return m.pmFailure(pmerrInvSetID)
     }
 
-    s := p.space(h)
-
-    if _, used := p.fonts[pair{h, id}]; used || s.bitmapIDs[id] != 0 {
-        return 0
+    if m.bitmaps[bitmap] == nil {
+        return m.pmFailure(pmerrInvHBitmap)
     }
 
-    for key, value := range p.values {
-        if key[1] == psBitmap && value == bitmap {
-            return 0
-        }
+    if m.bitmapUseOf(bitmap) != bitmapAvailable {
+        return m.pmFailure(pmerrBitmapInUse)
+    }
+
+    s := m.space(h)
+
+    if _, used := m.fonts[pair{h, id}]; used || s.bitmapIDs[id] != nullHandle {
+        return m.pmFailure(pmerrSetIDInUse)
     }
 
     if s.bitmapIDs == nil {
@@ -267,5 +276,5 @@ func (p *Presentation) setBitmapID(h, bitmap, id int) int {
 
     s.bitmapIDs[id] = bitmap
 
-    return 1
+    return pmTrue
 }

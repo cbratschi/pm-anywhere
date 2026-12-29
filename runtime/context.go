@@ -29,7 +29,8 @@ func (m *Machine) loadMenu(resource []byte) int {
     return h
 }
 
-// findMenuItem also returns the containing slice for MM_DELETEITEM.
+// findMenuItem searches the addressed menu before visiting its submenus.
+// It also returns the containing slice for MM_DELETEITEM.
 func findMenuItem(items *[]Menu, id int, recursive bool) (*[]Menu, int) {
     for i := range *items {
         item := &(*items)[i]
@@ -37,9 +38,11 @@ func findMenuItem(items *[]Menu, id int, recursive bool) (*[]Menu, int) {
         if item.ID == id {
             return items, i
         }
+    }
 
-        if recursive {
-            if sub, j := findMenuItem(&item.Children, id, true); sub != nil {
+    if recursive {
+        for i := range *items {
+            if sub, j := findMenuItem(&(*items)[i].Children, id, true); sub != nil {
                 return sub, j
             }
         }
@@ -235,38 +238,34 @@ func (m *Machine) menuMessage(h, msg, a, b int) int {
             return pmTrue
 
         case mmSetItem:
-            if b == 0 {
-                return 0
+            const (
+                itemFlags = dwordBytes     // Packed afAttribute and id.
+                itemData  = 3 * dwordBytes // hItem follows hwndSubMenu.
+                itemBytes = itemData + dwordBytes
+            )
+
+            if !m.guestBuffer(b, itemBytes, readAccess) {
+                return pmFalse
             }
 
-            pos := m.word(b) & wordMask
-            id := m.word(b + 4) >> wordBits
+            //MM_SETITEM identifies its target by MENUITEM.id and ignores iPosition
+            flags := m.word(b + itemFlags)
+            sub, index := findMenuItem(&items, flags >> wordBits, a >> wordBits != pmFalse)
 
-            if a >> wordBits != 0 {
-                sub, index := findMenuItem(&items, id, true)
-
-                if index < 0 {
-                    return 0
-                }
-
-                items, pos = *sub, index
+            if index < 0 {
+                return pmFalse
             }
 
-            if pos >= len(items) {
-                return 0
-            }
-
-            item := &items[pos]
+            item := &(*sub)[index]
             item.style = m.word(b) >> wordBits
-            item.attributes = m.word(b + 4) & wordMask
-            item.ID = m.word(b + 4) >> wordBits
-            item.data = m.word(b + 12)
+            item.attributes = flags & wordMask
+            item.data = m.word(b + itemData)
 
             if h == m.menuHWND || m.isDescendant(h, m.menuHWND) {
                 m.attributes[item.ID] = item.attributes
             }
 
-            return 1
+            return pmTrue
 
         case mmQueryItemCount:
             return len(items)
@@ -531,34 +530,37 @@ func (m *Machine) syncMenu(items []Menu) {
 }
 
 // contextTarget resolves the child and mouse position for WM_CONTEXTMENU.
+// It propagates guest errors before the menu notification can be posted.
 // Pointer coordinates are in desktop space, message coordinates in child space.
-func (m *Machine) contextTarget(x, y int) (int, int) {
-    if m.InBrowser() {
-        return m.browserPoint(x, y)
+// Physical button events also need the low word returned by WM_HITTEST.
+func (m *Machine) contextTarget(x, y int) (int, int, int, error) {
+    if m.InBrowser() || m.overStrip(y) {
+        return m.framePointer(x, y)
     }
 
     if !m.usesCanvas() || m.modal != nil && m.modal.system != nil {
-        return 0, 0
+        return nullHandle, unusedParam, htNormal, nil
     }
 
     client := m.clientHWND
     point := image.Pt(x, m.sizes[client][1] - 1 - y)
-    h := m.windowAt(client, point, true)
 
-    if h == 0 {
-        return 0, 0
+    m.surfacePoint(client, x, y)
+
+    h, hit, err := m.surfaceHit(client, point)
+
+    if err != nil || h == nullHandle {
+        return nullHandle, unusedParam, htNormal, err
     }
 
-    origin, child := m.origin(client), m.origin(h)
-    m.pointer = pair{origin[0] + point.X, origin[1] + point.Y}
-    dx, dy := m.pointer[0] - child[0], m.pointer[1] - child[1]
-
-    return h, dx & wordMask | (dy & wordMask) << wordBits
+    return h, m.localPointer(h), hit, nil
 }
 
 // ContextAt delivers WM_CONTEXTMENU to the PM child under the pointer. The
 // owner uses WinQueryPointerPos and WinMapWindowPoints to place the menu.
 func (m *Machine) ContextAt(x, y int) error {
+    m.clientPress = clientPress{}
+
     if m.windows.inputDisabled || m.dragTarget != 0 || m.thumbDrag != nil {
         return nil
     }
@@ -569,10 +571,10 @@ func (m *Machine) ContextAt(x, y int) error {
         }
     }
 
-    h, pt := m.contextTarget(x, y)
+    h, pt, _, err := m.contextTarget(x, y)
 
-    if h == 0 {
-        return nil
+    if err != nil || h == nullHandle {
+        return err
     }
 
     if _, err := m.MovePointer(x, y); err != nil {

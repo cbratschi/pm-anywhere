@@ -8,96 +8,141 @@ import (
     "golang.org/x/text/language"
 )
 
-// compareStrings translates the requested single-byte code page and country
-// before returning one of the OS/2 WCS values.
+// PMWIN.H comparison results and WinCompareStrings default selectors.
+const (
+    wcsError = 0 // WCS_ERROR
+    wcsEQ    = 1 // WCS_EQ
+    wcsLT    = 2 // WCS_LT
+    wcsGT    = 3 // WCS_GT
+
+    currentPMCodePage = 0 // Use the caller's active PM code page.
+    defaultPMCountry  = 0 // Select the virtual system's country.
+)
+
+// pmCollation selects the WinCompareStrings ordering for a supported
+// country. List insertion uses the same collator with the system default.
+func (m *Machine) pmCollation(country int) *collate.Collator {
+    if m.windows.collation != nil && m.windows.country == country {
+        return m.windows.collation
+    }
+
+    name, ok := countryLocales[country]
+
+    if !ok {
+        return nil
+    }
+
+    tag := language.English
+
+    if makeGuestLocale(name).german {
+        tag = language.German
+    }
+
+    m.windows.collation = collate.New(tag)
+    m.windows.country = country
+
+    return m.windows.collation
+}
+
+// pmStringAt reads a bounded, terminated PM string in the supplied code page.
+// Neither malformed memory nor an unterminated buffer can produce a partial key.
+func (m *Machine) pmStringAt(address, codePage int) (string, bool) {
+    raw, terminated, ok := m.unicodeUnits(address, maxGuestText + singleUnit, singleUnit)
+
+    if !ok || !terminated {
+        return "", false
+    }
+
+    return dialogCaption(raw[:len(raw) - singleUnit], codePage), true
+}
+
+// compareStrings translates both strings in the requested code page and
+// returns the OS/2 WCS result for the requested country's collating order.
 func (m *Machine) compareStrings(p params) int {
-    if p[3] == 0 || p[4] == 0 || p[5] != 0 {
+    if p[3] == nullPointer || p[4] == nullPointer || p[5] != unusedParam {
         return m.pmFailure(pmerrInvalidStringParm)
     }
 
     cp := p[1]
 
-    if cp == 0 {
-        cp = 850
+    if cp == currentPMCodePage {
+        cp = m.queueEncoding()
     }
 
-    table := singleBytePages[cp]
-    locale := makeGuestLocale(countryLocales[p[2]])
+    order := m.pmCollation(p[2])
 
-    if table == nil || countryLocales[p[2]] == "" {
-        return 0
+    if singleBytePages[cp] == nil || order == nil {
+        return wcsError
     }
 
-    left, right := m.text(p[3]), m.text(p[4])
+    left, leftOK := m.pmStringAt(p[3], cp)
+    right, rightOK := m.pmStringAt(p[4], cp)
 
-    if cp != 850 {
-        first, _ := singleBytePages[850].NewEncoder().Bytes([]byte(left))
-        second, _ := singleBytePages[850].NewEncoder().Bytes([]byte(right))
-        left, _ = table.NewDecoder().String(string(first))
-        right, _ = table.NewDecoder().String(string(second))
+    if !leftOK || !rightOK {
+        return m.pmFailure(pmerrInvalidStringParm)
     }
 
-    if m.windows.collation == nil || m.windows.country != locale.country {
-        tag := language.English
+    result := order.CompareString(left, right)
 
-        if locale.german {
-            tag = language.German
-        }
+    switch {
+        case result < 0:
+            return wcsLT
 
-        m.windows.collation = collate.New(tag)
-        m.windows.country = locale.country
+        case result > 0:
+            return wcsGT
     }
 
-    switch m.windows.collation.CompareString(left, right) {
-        case -1:
-            return 2
-
-        case 1:
-            return 3
-    }
-
-    return 1
+    return wcsEQ
 }
 
-// loadMessage reads a length-prefixed RT_MESSAGE entry from the selected
-// executable or one of its prelinked guest DLLs. Malformed tables fail locally.
-func (m *Machine) loadMessage(p params) int {
-    if p[4] == 0 || int32(p[3]) <= 0 || m.Image == nil {
+// loadTextResource reads the RT_STRING and RT_MESSAGE bundles described
+// by DosGetResource. Each bundle starts with a code page and contains
+// length-prefixed strings. Truncated data cannot reach the caller's buffer.
+func (m *Machine) loadTextResource(p params, kind int) int {
+    const (
+        bundle      = 16 // IBM Control Program reference, DosGetResource.
+        firstBundle = 1
+        lengthBytes = 1 // UCHAR preceding each string.
+        terminator  = 1 // Space for the trailing NUL in the output buffer.
+    )
+
+    module := m.dialogModule(p[1])
+    id, size, out := p[2], p[3], p[4]
+
+    if out == nullPointer || int32(size) <= 0 || id < 0 {
         return 0
     }
 
-    image := m.Image
-
-    if p[1] > 1 {
-        if p[1] - 2 >= len(image.libraries) {
-            return 0
-        }
-
-        image = image.libraries[p[1] - 2].image
+    if module == nil {
+        return m.pmFailure(pmerrResourceNotFound)
     }
 
-    data := image.Resource(rtMessage, p[2] / 16 + 1)
+    data := module.Resource(kind, id / bundle + firstBundle)
 
-    if len(data) < 2 {
-        return 0
+    if len(data) < wordBytes {
+        return m.pmFailure(pmerrResourceNotFound)
     }
 
-    data = data[2:]
+    data = data[wordBytes:]
 
-    for index := 0; index <= p[2] % 16; index++ {
-        if len(data) == 0 || int(data[0]) + 1 > len(data) {
-            return 0
+    for index := 0; index <= id % bundle; index++ {
+        if len(data) < lengthBytes || int(data[0]) > len(data) - lengthBytes {
+            return m.pmFailure(pmerrResourceNotFound)
         }
 
-        size := int(data[0])
+        next := lengthBytes + int(data[0])
 
-        if index == p[2] % 16 {
-            text := bytes.TrimRight(data[1:1 + size], "\x00")
+        if index == id % bundle {
+            text := bytes.TrimRight(data[lengthBytes:next], "\x00")
 
-            return m.putText(p[4], decode(text), p[3])
+            if !m.guestBuffer(out, min(size, len(text) + terminator), writeAccess) {
+                return 0
+            }
+
+            return m.putText(out, decode(text), size)
         }
 
-        data = data[1 + size:]
+        data = data[next:]
     }
 
     return 0
@@ -294,6 +339,10 @@ func (m *Machine) winRemovePresParam(p params) int {
 // notifyParameter queues a presentation change only for a live window with space in
 // its message queue.
 func (m *Machine) notifyParameter(hwnd, id int) {
+    if c := m.controls[hwnd]; c.ownerList() && m.procs[hwnd] == nullPointer {
+        m.measureListItem(c, litNone)
+    }
+
     if m.procs[hwnd] != nullPointer && !m.destroying[hwnd] && len(m.queue) < maxQueuedMessages {
         m.post(event{hwnd, wmPresParamChanged, id, 0})
     }

@@ -13,12 +13,10 @@ func (m *Machine) collectBookPages() {
             continue
         }
 
-        if book.active == 0 && len(book.pages) > 0 {
-            book.active = 1
-        }
+        m.selectInitialPage(book)
 
         for _, page := range book.pages {
-            if page.window != 0 {
+            if page.window != nullHandle {
                 pages[page.window] = true
             }
         }
@@ -32,10 +30,8 @@ func (m *Machine) collectBookPages() {
         m.pages = make(map[int][]dialogItem)
     }
 
-    for page := range pages {
-        delete(m.pages, page)
-    }
-
+    //keep controls already loaded by a template or moved on a previous pass
+    //several notebook pages can share the same application window
     outer := m.dialogItems[:0]
 
     for _, item := range m.dialogItems {
@@ -59,10 +55,7 @@ func (m *Machine) collectBookPages() {
         }
 
         item.X, item.Y = pos[0], pos[1]
-        size := m.sizes[parent]
-        size[0] = max(size[0], item.X + item.W)
-        size[1] = max(size[1], item.Y + item.H)
-        m.sizes[parent] = size
+        //a child can extend beyond its page without resizing the parent HWND
         m.pages[parent] = append(m.pages[parent], item)
     }
 

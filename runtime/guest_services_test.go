@@ -44,7 +44,7 @@ func TestPrivateServices(t *testing.T) {
 
     if callOrdinal(t, m, "PMWP.149", 16, 99) != 0 ||
         callOrdinal(t, m, "PMWP.149", 16, 17) == 0 ||
-        len(m.queue) != 1 || m.queue[0][1] != quit || len(other.queue) != 0 {
+        len(m.queue) != 1 || m.queue[0].event[1] != quit || len(other.queue) != 0 {
         t.Fatal("shutdown escaped the virtual message queue")
     }
 }
@@ -218,7 +218,7 @@ func TestDDEConversation(t *testing.T) {
     m.words(block, 1, 1 << 16, 12 | 16 << 16)
 
     if callOrdinal(t, m, "PMWIN.719", m.clientHWND, m.frameHWND, 0xa3, block, 2) == 0 ||
-        len(m.queue) != 1 || m.queue[0] != (event{m.clientHWND, 0xa3, m.frameHWND, block}) {
+        len(m.queue) != 1 || m.queue[0].event != (event{m.clientHWND, 0xa3, m.frameHWND, block}) {
         t.Fatal("DDE data message lost its sender or block")
     }
 
