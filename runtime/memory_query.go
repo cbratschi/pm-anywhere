@@ -166,6 +166,14 @@ func (m *Machine) memorySpan(address, count int) memoryRange {
     region.consider(gdt, processAreaBytes, pagCommit | dataPermissions)
     region.consider(gis, page, pagCommit | pagShared | readAccess)
     region.consider(traps, trapPageBytes, pagCommit | trapPermissions)
+
+    if m.apiThunk.mapped {
+        region.consider(apiThunkBase, apiThunkCodeBytes, pagCommit | trapPermissions)
+        region.consider(apiThunkTables, apiThunkTableCount * apiThunkTableBytes, pagCommit | readAccess)
+        region.consider(apiThunkConfig, page, pagCommit | readAccess)
+        region.consider(apiThunkRing, apiThunkRingBytes, pagCommit | dataPermissions)
+    }
+
     region.consider(m.workerTIB, m.process.activeStack, pagCommit | dataPermissions)
 
     for _, list := range [][]worker{m.workers, m.blocked} {

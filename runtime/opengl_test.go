@@ -418,7 +418,7 @@ func TestOpenGLOGFViewer(t *testing.T) {
         t.Helper()
 
         //Files are private evidence, never a bundled fixture or public asset.
-        path := "../../ogf-phase7-" + runtime.GOOS + "-" + label + ".png"
+        path := "../../ogf-phase9-" + runtime.GOOS + "-" + label + ".png"
         f, err := os.Create(path)
 
         if err != nil {
@@ -477,7 +477,7 @@ func TestOpenGLOGFViewer(t *testing.T) {
 
     save("orbit", m.opengl.front[context.window])
     t.Logf("original %d orbit frames in %v (%.1f fps), %d API calls/frame", orbitFrames, elapsed, float64(orbitFrames) / elapsed.Seconds(), (m.Calls - calls) / orbitFrames)
-    t.Logf("hardware raster: %d successful submissions, %d fallbacks; %d native GL batches in %d attempts", context.gpuFrames, context.gpuFallbacks, m.glFast.batches, m.glFast.attempts)
+    t.Logf("hardware raster: %d successful submissions, %d fallbacks; %d native GL batches in %d attempts; %d thunk calls in %d batches", context.gpuFrames, context.gpuFallbacks, m.glFast.batches, m.glFast.attempts, m.apiThunk.calls, m.apiThunk.batches)
 
     if os.Getenv("PMANYWHERE_GL_FAST") == "1" && m.glFast.batches == 0 {
         t.Fatal("requested native GL fast path did not execute")

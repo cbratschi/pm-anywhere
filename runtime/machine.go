@@ -61,8 +61,9 @@ type Machine struct {
     clipboard       privateClipboard
     alarm           int           // Pending WinAlarm type plus one. Zero means no sound at this yield.
     services        guestServices // Machine-local PM, multimedia and scripting state.
-    glFast          glFastState   // Optional native scalar GL interrupt batches.
-    opengl          glState       // Process-local IBM OpenGL contexts and current thread bindings.
+    apiThunk        apiThunkState
+    glFast          glFastState // Optional native scalar GL interrupt batches.
+    opengl          glState     // Process-local IBM OpenGL contexts and current thread bindings.
     workplace       workplaceState
     process         processState
     term            *terminal     // Non-nil for interactive sessions.
@@ -256,6 +257,10 @@ func NewWithDirectory(
     }
 
     m.setup(im, m.Name, args)
+
+    for i := range m.imports {
+        m.installAPIThunk(i)
+    }
 
     if len(im.farImports) != 0 {
         m.segments[traps] = im.aliases[traps]
@@ -1037,7 +1042,10 @@ func (m *Machine) execute() bool {
 
         batched := false
 
-        if !parallel && !cooperative && !computing && m.glFastEligible() {
+        glHook := !parallel && !cooperative && !computing && m.Image.thunkMode != "1" && m.glFastEligible()
+        thunks := m.prepareAPIThunks(!parallel && !cooperative && !computing && !polling && !glHook)
+
+        if glHook {
             code, after, _, limited := m.glFastTurn(pc, size)
 
             if code >= 0 {
@@ -1059,6 +1067,18 @@ func (m *Machine) execute() bool {
             }
 
             pc = m.reg(ip)
+
+            if thunks {
+                //Complete a partially executed ring publication before exposing a CPU yield.
+                for steps := 0; rc == ucSuccess && insideAPIThunk(pc); steps++ {
+                    check(steps < apiThunkBytes, "incomplete API thunk")
+
+                    rc = m.emulate(uint64(pc), timeout, 1)
+                    pc = m.reg(ip)
+                }
+
+                m.drainAPIThunks()
+            }
         }
 
         ran = true
@@ -1146,6 +1166,13 @@ func (m *Machine) execute() bool {
 
         if m.Trace != nil {
             fmt.Fprintf(m.Trace, "%s%s %x\n", strings.Repeat("  ", m.depth), slot.name, p[:traceArgumentCount])
+        }
+
+        if m.apiThunk.mapped {
+            switch slot.name {
+                case "DosRequestMutExSem", "WinRequestMutExSem", "DosReleaseMutExSem":
+                    m.apiThunk.mutexCandidate = p[0]
+            }
         }
 
         result := slot.invoke(m, p)

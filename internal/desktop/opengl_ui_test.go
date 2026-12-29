@@ -154,6 +154,8 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
         return err
     }
 
+    priorThunks := m.APIThunkStats()
+
     for i := range frameCount {
         if logo {
             call("event", "generate", ".paper.view", "<B1-Motion>", "-x", num(x + dx * (i + 1)), "-y", num(y + dy * (i + 1)))
@@ -243,6 +245,13 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
     }
 
     stats := m.OpenGLRasterStats()
+    thunks := m.APIThunkStats()
+
+    fmt.Printf("%s generated ABI calls=%d batches=%d during input\n", member, thunks.Calls - priorThunks.Calls, thunks.Batches - priorThunks.Batches)
+
+    if !logo && os.Getenv("PMANYWHERE_API_THUNKS") == "1" && thunks.Calls == priorThunks.Calls {
+        return fmt.Errorf("%s did not use the generated API route during input", member)
+    }
 
     fmt.Printf("%s Metal submissions=%d software replays=%d native batches=%d\n", member, stats.MetalSubmissions, stats.SoftwareReplays, stats.NativeBatches)
 

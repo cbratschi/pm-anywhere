@@ -50,7 +50,7 @@ func (m *Machine) flatToSel(addr int) int {
         return nullPointer
     }
 
-    if index, ok := m.importIndex(addr); ok {
+    if index, ok := m.importIndex(m.fallbackAPIAddress(addr)); ok {
         addr = m.termStub(index)
     }
 

@@ -307,7 +307,7 @@ func (m *Machine) procedureAddress(spec *flatExport) int {
 
         for index, slot := range m.imports {
             if m.procedures[slot.flatExport] == nullPointer {
-                m.procedures[slot.flatExport] = trapAddress(index)
+                m.procedures[slot.flatExport] = m.boundEntryAddress(index, slot.flatExport)
             }
         }
     }
@@ -325,8 +325,14 @@ func (m *Machine) procedureAddress(spec *flatExport) int {
             slot.counter = m.audit.addDynamic(spec)
         }
 
-        addr = trapAddress(len(m.imports))
+        index := len(m.imports)
+        addr = m.boundEntryAddress(index, spec)
         m.imports = append(m.imports, slot)
+
+        if m.Image != nil && m.handle != 0 && addr != trapAddress(index) {
+            m.installAPIThunk(index)
+        }
+
         m.procedures[spec] = addr
 
         if spec.flags & defaultWindowProc != 0 {

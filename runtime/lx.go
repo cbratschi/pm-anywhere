@@ -109,8 +109,9 @@ type Image struct {
     resources          map[resourceID][]byte
     resourceAddr       map[resourceID]int // Mapped pointer returned by DosGetResource.
     aliases            map[int]int
-    farImports         []int // Flat import indexes in the order of fixed 16:16 entry points.
-    portIO             bool  // Image has IOPL call gates.
+    thunkMode          string // Optional generated flat ABI.
+    farImports         []int  // Flat import indexes in the order of fixed 16:16 entry points.
+    portIO             bool   // Image has IOPL call gates.
     entry, stack, kind int
     libraries          []library // Dependency order for DLL initialization.
     Pages              int       // Logical pages described by the LX page table.

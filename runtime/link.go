@@ -26,6 +26,7 @@ type linker struct {
     imports          []string
     farImports       []int // Flat import indexes in the order of fixed 16:16 entry points.
     addresses        map[string]int
+    thunkMode        string
     budget, nextBase int
 }
 
@@ -44,6 +45,7 @@ func link(data []byte, files map[string][]byte) (im *Image, err error) {
         aliases:   map[int]int{},
         addresses: map[string]int{},
         budget:    maxModuleFixups,
+        thunkMode: apiThunkMode(),
     }
 
     check(len(files) <= maxGuestLibraries, "too many guest libraries")
@@ -72,6 +74,7 @@ func link(data []byte, files map[string][]byte) (im *Image, err error) {
     im.libraries = l.libraries
     im.Imports = l.imports
     im.farImports = l.farImports
+    im.thunkMode = l.thunkMode
 
     for _, lib := range im.libraries {
         im.objects = append(im.objects, lib.image.objects...)
@@ -126,6 +129,11 @@ func (l *linker) resolveFar(module, key string, ord int) int {
     }
 
     index := (flat - trapAddress(0)) / flatStubBytes
+
+    if insideAPIThunk(flat) {
+        index = (flat - apiThunkBase) / apiThunkBytes
+    }
+
     slot := slices.Index(l.farImports, index)
 
     if slot < 0 {
@@ -171,7 +179,7 @@ func (l *linker) resolve(module, key string, ord int) int {
         check(len(l.imports) < maxFlatImports, "too many imports")
 
         l.imports = append(l.imports, key)
-        l.addresses[key] = trapAddress(len(l.imports) - 1)
+        l.addresses[key] = apiEntryAddress(l.thunkMode, len(l.imports) - 1, exports.resolve(key))
     }
 
     return l.addresses[key]
