@@ -89,7 +89,7 @@ func (v *ClientView) ScrollLayer(dpi int) *image.RGBA {
     px := func(n int) int {
         return (n * dpi + logicalDPI / 2) / logicalDPI
     }
-    bounds := image.Rect(px(v.Width - v.ScrollWidth), 0, px(v.Width), px(v.Height))
+    bounds := image.Rect(px(v.Width - v.ScrollWidth), 0, px(v.Width), px(v.scroll.Height))
 
     if bounds.Empty() || bounds.Dx() > maxControlPixels / bounds.Dy() {
         return nil

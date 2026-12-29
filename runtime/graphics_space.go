@@ -12,15 +12,16 @@ import (
 // drawingState contains the current attributes and mappings saved by GpiSavePS.
 // Region and palette handles remain references to the original resources.
 type drawingState struct {
-    model     affine
-    view      image.Rectangle // Presentation page in device pixels.
-    arc       [4]int          // P, Q, R and S of the current ellipse.
-    pick      pair            // Pick aperture center in page coordinates.
-    aperture  pair            // Zero selects the default character cell height.
-    attrs     [5]attributeBundle
-    palette   int
-    colors    logicalColors
-    bitmapIDs map[int]int
+    model       affine
+    defaultView affine          // CVTC_DEFAULTPAGE to CVTC_PAGE, independent of the device viewport.
+    view        image.Rectangle // Presentation page in device pixels.
+    arc         [4]int          // P, Q, R and S of the current ellipse.
+    pick        pair            // Pick aperture center in page coordinates.
+    aperture    pair            // Zero selects the default character cell height.
+    attrs       [5]attributeBundle
+    palette     int
+    colors      logicalColors
+    bitmapIDs   map[int]int
 }
 
 // savedSpace stores legacy individual attributes alongside the structured state.
@@ -38,6 +39,7 @@ type savedSpace struct {
 // draw controls and inclusive model-space boundary have independent lifetimes.
 type graphicsSpace struct {
     drawingState
+    segments segmentChain // Retained picture and editing state live outside GpiSavePS.
     device   int
     options  int
     size     pair
@@ -55,10 +57,12 @@ func defaultSpace(device int, size pair) *graphicsSpace {
 
     return &graphicsSpace{
         drawingState: drawingState{
-            model: identityTransform,
-            view:  image.Rect(0, 0, size[0], size[1]),
-            arc:   [4]int{1, 1, 0, 0},
+            model:       identityTransform,
+            defaultView: identityTransform,
+            view:        image.Rect(0, 0, size[0], size[1]),
+            arc:         [4]int{1, 1, 0, 0},
         },
+        segments: segmentChain{mode: drawImmediate, edit: segmentInsert, initial: segmentDefaults},
         device:   device,
         options:  longFormat | pagePixels,
         size:     size,
@@ -345,7 +349,7 @@ func (m *Machine) gpiDestroyPS(p params) int {
     m.clearDrawingAttributes(p[0])
     delete(m.values, pair{p[0], psBitmap})
     delete(m.values, pair{p[0], psAttrMode})
-    delete(m.spaces, p[0])
+    m.discardSpace(p[0])
 
     return pmTrue
 }
@@ -459,6 +463,15 @@ func (m *Machine) gpiQueryPickApertureSize(p params) int {
         return pmFalse
     }
 
+    value := s.pickSize()
+
+    m.words(p[1], value[:]...)
+
+    return pmTrue
+}
+
+// pickSize returns the current aperture in page units for queries and picking.
+func (s *graphicsSpace) pickSize() pair {
     const charHeight = 11 // CAPS_CHAR_HEIGHT in pixels.
 
     value := s.aperture
@@ -469,9 +482,7 @@ func (m *Machine) gpiQueryPickApertureSize(p params) int {
         value = pair{int(math.Round(height / view.xx)), int(math.Round(height / view.yy))}
     }
 
-    m.words(p[1], value[:]...)
-
-    return pmTrue
+    return value
 }
 
 // gpiSetPickApertureSize sets an explicit positive size or restores the default
@@ -581,5 +592,5 @@ func (p *Presentation) outputPoint(h int, point pair) (pair, bool) {
         return pair{}, false
     }
 
-    return s.model.then(s.deviceTransform()).apply(point)
+    return s.worldToDevice().apply(point)
 }

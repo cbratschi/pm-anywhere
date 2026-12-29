@@ -1,4 +1,4 @@
-// Package pmfont measures and paints CP850 text on a 96 dpi PM display.
+// Package pmfont measures and paints PM text on a 96 dpi display.
 // The same logical advances are used for GPI queries, layout and rasterization.
 package pmfont
 
@@ -306,13 +306,60 @@ func (m *Metrics) Measure(data []byte) int {
     return n
 }
 
+// textCell uses the fast CP850 table when possible. A supplemental glyph
+// from the bundled outline keeps the selected font's baseline and cell size.
+type textCell struct {
+    code       byte
+    supplement sfnt.GlyphIndex
+    advance    int
+}
+
+// cell measures text from additional PM code pages without changing the
+// CP850 byte tables used for DOS and existing application fonts.
+func (m *Metrics) cell(r rune) textCell {
+    b, ok := charmap.CodePage850.EncodeRune(r)
+    cell := textCell{code: b, advance: m.widths[b]}
+
+    if ok {
+        return cell
+    }
+
+    var buf sfnt.Buffer
+
+    face := regular()
+    id, err := face.GlyphIndex(&buf, r)
+
+    if err != nil || id == missingGlyph {
+        return cell
+    }
+
+    cell.supplement = id
+
+    if m.Fixed {
+        cell.advance = m.Average
+
+        return cell
+    }
+
+    em := m.horizontal
+
+    if em <= 0 {
+        em = m.Height()
+    }
+
+    if advance, err := face.GlyphAdvance(&buf, id, fixed.I(em), font.HintingFull); err == nil {
+        cell.advance = max(1, advance.Round())
+    }
+
+    return cell
+}
+
 // Width measures the UTF-8 representation exposed to host applications.
 func (m *Metrics) Width(text string) int {
     n := 0
 
     for _, r := range text {
-        b, _ := charmap.CodePage850.EncodeRune(r)
-        n += m.widths[b]
+        n += m.cell(r).advance
     }
 
     return n
@@ -326,12 +373,13 @@ type Painter struct {
     outlines map[*Metrics]*Metrics
 }
 
-// glyph identifies a cached coverage mask by font metrics, pixel phase and CP850 code.
+// glyph distinguishes supplemental outlines that share the CP850 replacement code.
 type glyph struct {
-    face  *Metrics
-    phase int
-    shift int // Horizontal optical correction in private outline units.
-    code  byte
+    face       *Metrics
+    phase      int
+    shift      int // Horizontal optical correction in private outline units.
+    code       byte
+    supplement sfnt.GlyphIndex
 }
 
 // logicalDPI is the guest's baseline screen resolution.
@@ -344,8 +392,9 @@ func (p *Painter) px(n int) int {
 
 // mask rasterizes a single cell at the final device density. Rounding the
 // baseline once keeps adjacent characters level even at fractional scaling.
-func (p *Painter) mask(f Face, m *Metrics, b byte, x, shift int) *image.Alpha {
-    k := glyph{face: m, code: b, shift: shift}
+func (p *Painter) mask(f Face, m *Metrics, cell textCell, x, shift int) *image.Alpha {
+    b := cell.code
+    k := glyph{face: m, code: b, shift: shift, supplement: cell.supplement}
 
     if m.bitmap != nil || m.positioning != nil {
         k.phase = x * p.dpi % logicalDPI
@@ -357,6 +406,17 @@ func (p *Painter) mask(f Face, m *Metrics, b byte, x, shift int) *image.Alpha {
 
     if len(p.masks) >= 1024 {
         clear(p.masks)
+    }
+
+    if cell.supplement != missingGlyph {
+        m = &Metrics{
+            outline:    regular(),
+            horizontal: f.Width(),
+            Ascent:     m.Ascent,
+            Descent:    m.Descent,
+            fitAdvance: true,
+        }
+        m.glyphs[b], m.widths[b] = cell.supplement, cell.advance
     }
 
     if m.bitmap != nil && m.vector == nil {
@@ -556,22 +616,24 @@ func (p *Painter) Draw(f Face, text string, ink, dpi, limit int) *image.RGBA {
 
     for len(text) > 0 && x < w {
         r, size := utf8.DecodeRuneInString(text)
-        b, _ := charmap.CodePage850.EncodeRune(r)
+        cell := m.cell(r)
         origin, shift := p.px(x), 0
         text = text[size:]
 
-        if m.positioning != nil {
+        if m.positioning != nil && cell.supplement == missingGlyph {
             //the mask carries the fractional part of the original PM position
             origin = x * p.dpi / logicalDPI
 
             if len(text) > 0 {
                 next, _ := utf8.DecodeRuneInString(text)
-                code, _ := charmap.CodePage850.EncodeRune(next)
-                shift = m.positioning[b][code]
+
+                if code, ok := charmap.CodePage850.EncodeRune(next); ok {
+                    shift = m.positioning[cell.code][code]
+                }
             }
         }
 
-        mask := p.mask(f, raster, b, x, shift)
+        mask := p.mask(f, raster, cell, x, shift)
 
         draw.DrawMask(
             out,
@@ -583,7 +645,7 @@ func (p *Painter) Draw(f Face, text string, ink, dpi, limit int) *image.RGBA {
             draw.Over,
         )
 
-        x += m.widths[b]
+        x += cell.advance
     }
 
     if f.Shear != 0 {

@@ -16,6 +16,7 @@ const (
     helpContents = -1
     helpIndex    = -2
     helpUsage    = -3
+    helpResults  = -4 // Search results in an independent book window.
 )
 
 // Help window coordinates use logical 96 DPI pixels, like dialog resources.
@@ -31,6 +32,7 @@ const (
     helpFooter     = 52 // Button row and the paper margin beneath the article.
     helpBottom     = helpHeight - helpFooter
     helpLine       = 18
+    helpRowGap     = 4 // Separation between selectable directory and search rows in logical pels.
     helpViewHeight = helpBottom - helpTop
     helpStep       = helpViewHeight - helpLine
     helpWheelStep  = 2 * helpLine // Keep the reader's original two-line wheel increment.
@@ -44,12 +46,17 @@ const (
     helpShowContents = 5
     helpUp           = 6
     helpDown         = 7
+    helpQuery        = 8 // WC_ENTRYFIELD containing the search text.
+    helpSearch       = 9
 )
 
 // helpPosition restores both the topic and the reading position on Previous.
 type helpPosition struct {
-    topic int
-    top   int // Pixel offset from the start of the article.
+    topic    int
+    top      int    // Pixel offset from the start of the article.
+    query    string // Search to restore when returning to a results list.
+    panel    int    // Selected child topic when replacing a dependent viewport.
+    selected bool   // Distinguish an explicit selection from the authored default.
 }
 
 // helpWindow keeps the suspended application intact while the user follows
@@ -60,8 +67,11 @@ type helpWindow struct {
     page      helpPage
     current   helpPosition
     previous  []helpPosition
-    focusLink int // Zero-based link index, or -1 before keyboard navigation.
-    bar       int // WC_SCROLLBAR child belonging to this reader.
+    focusLink int      // Zero-based link index, or -1 before keyboard navigation.
+    bar       int      // WC_SCROLLBAR child belonging to this reader.
+    search    int      // Entry field of an independent viewer, absent in guest dialogs.
+    language  string   // Language of the current system captions.
+    picture   *Drawing // Visible illustration when there is no modal owner.
 }
 
 // showHelp runs the Help Manager on the same event loop as other PM dialogs.
@@ -73,14 +83,6 @@ func (m *Machine) showHelp(title string, book *ipf.Book, topic int) int {
         return helpInvalidBook
     }
 
-    if title == "" {
-        title = book.Title
-    }
-
-    if title == "" {
-        title = w.local("Help", "Hilfe")
-    }
-
     m.pushFrame()
 
     m.modal = &modalDialog{
@@ -89,15 +91,37 @@ func (m *Machine) showHelp(title string, book *ipf.Book, topic int) int {
         handlesTab: true,
     }
 
-    for _, h := range []int{m.frameHWND, m.clientHWND} {
-        m.titles[h] = title
-        m.sizes[h] = pair{helpWidth, helpHeight}
+    w.prepare(title)
+    m.processDialog(m.clientHWND, m.modal)
+
+    return rcOK
+}
+
+// prepare sets up the same PM controls for a system help window and an
+// independently opened book. Only the latter owns its search entry field.
+func (w *helpWindow) prepare(title string) {
+    if title == "" {
+        title = w.book.Title
     }
 
-    m.parents[m.frameHWND] = 1
-    m.parents[m.clientHWND] = m.frameHWND
+    if title == "" {
+        title = w.local("Help", "Hilfe")
+    }
+
+    for _, h := range []int{w.frameHWND, w.clientHWND} {
+        w.titles[h] = title
+        w.sizes[h] = pair{helpWidth, helpHeight}
+    }
+
+    w.parents[w.frameHWND] = hwndDesktop
+    w.parents[w.clientHWND] = w.frameHWND
+    w.language = w.SystemLanguage
 
     w.buttons()
+
+    if w.viewer == w {
+        w.searchControls()
+    }
 
     w.bar = w.addSystemControl(
         fidVertScroll,
@@ -111,9 +135,6 @@ func (m *Machine) showHelp(title string, book *ipf.Book, topic int) int {
     )
 
     w.paint()
-    m.processDialog(m.clientHWND, m.modal)
-
-    return 0
 }
 
 // local translates system captions without changing text from the guest.
@@ -127,6 +148,13 @@ func (w *helpWindow) local(english, german string) string {
 
 // buttons creates standard PM push buttons along the bottom of the help client.
 func (w *helpWindow) buttons() {
+    const (
+        margin = 9  // Logical pels around the footer row.
+        pitch  = 98 // Distance between the left edges of neighboring buttons.
+        width  = 92
+        height = 25
+    )
+
     labels := []struct {
         id   int
         text string
@@ -151,7 +179,20 @@ func (w *helpWindow) buttons() {
     }}
 
     for i, label := range labels {
-        w.addSystemControl(label.id, 3, 0, label.text, 9 + 98 * i, 9, 92, 25)
+        if h := w.children[pair{w.clientHWND, label.id}]; h != nullHandle {
+            w.titles[h] = label.text
+        } else {
+            w.addSystemControl(
+                label.id,
+                wcButton,
+                bsPushButton,
+                label.text,
+                margin + pitch * i,
+                margin,
+                width,
+                height,
+            )
+        }
     }
 }
 
@@ -167,6 +208,9 @@ func (w *helpWindow) open(pos helpPosition) bool {
         case helpUsage:
             w.instructions(&page)
 
+        case helpResults:
+            w.results(&page, pos.query)
+
         default:
             parts, err := w.book.Article(pos.topic)
 
@@ -176,7 +220,9 @@ func (w *helpWindow) open(pos helpPosition) bool {
 
             page.title = w.book.Topics[pos.topic].Title
 
-            page.layout(parts, w.book)
+            if !page.splitPanels(parts, w.book, pos) {
+                page.layout(parts, w.book)
+            }
     }
 
     w.page = page
@@ -186,11 +232,39 @@ func (w *helpWindow) open(pos helpPosition) bool {
     return true
 }
 
-// directory builds the visible contents tree or an alphabetical title list.
-// Hidden topics remain accessible through numbered panels and internal links.
-func (w *helpWindow) directory(page *helpPage, alphabetical bool) {
+// directory shows the contents tree or the author's keyword index. Books
+// without a supported index get an alphabetical directory of visible titles.
+// An explicit keyword can also lead to a hidden panel.
+func (w *helpWindow) directory(page *helpPage, index bool) {
+    const (
+        rootLevel  = 1  // IPFC heading levels start at :h1.
+        indentStep = 14 // Logical pels for each additional directory level.
+    )
+
     titles := w.book.Topics
     page.title = w.local("Contents", "Inhalt")
+
+    if index {
+        page.title = "Index"
+
+        if len(w.book.Index) != 0 {
+            for _, term := range w.book.Index {
+                indent := 0
+                face := pmfont.Default
+                face.Bold = !term.Secondary
+
+                if term.Secondary {
+                    indent = indentStep
+                }
+
+                page.text(term.Text, indent, page.height, face, term.Topic)
+
+                page.height += face.Metrics().Height() + helpRowGap
+            }
+
+            return
+        }
+    }
 
     var order []int
 
@@ -200,27 +274,25 @@ func (w *helpWindow) directory(page *helpPage, alphabetical bool) {
         }
     }
 
-    if alphabetical {
-        page.title = "Index"
-
+    if index {
         slices.SortStableFunc(order, func(a, b int) int {
-            return strings.Compare(titles[a].Title, titles[b].Title)
+            return strings.Compare(strings.ToLower(titles[a].Title), strings.ToLower(titles[b].Title))
         })
     }
 
     for _, i := range order {
         topic := titles[i]
-        indent := max(0, topic.Level - 1) * 14
+        indent := max(0, topic.Level - rootLevel) * indentStep
         face := pmfont.Default
-        face.Bold = topic.Level == 1 && !alphabetical
+        face.Bold = topic.Level == rootLevel && !index
 
-        if alphabetical {
+        if index {
             indent = 0
         }
 
         page.text(topic.Title, indent, page.height, face, i)
 
-        page.height += face.Metrics().Height() + 4
+        page.height += face.Metrics().Height() + helpRowGap
     }
 }
 
@@ -254,15 +326,36 @@ func (w *helpWindow) instructions(page *helpPage) {
     }
 }
 
-// follow records a bounded history only when the new topic opened.
+// follow opens a topic at its beginning and preserves the previous position.
 func (w *helpWindow) follow(topic int) {
-    old := w.current
+    w.visit(helpPosition{topic: topic})
+}
 
-    if !w.open(helpPosition{topic: topic}) {
+// openLink keeps an authored split panel visible when its table of links
+// changes the other viewport. Other links replace the entire topic.
+func (w *helpWindow) openLink(index int) {
+    topic := w.page.links[index].topic
+
+    if index < w.page.fixedLinks {
+        w.visit(helpPosition{topic: w.current.topic, panel: topic, selected: true})
+
         return
     }
 
-    if len(w.previous) == 64 {
+    w.follow(topic)
+}
+
+// visit records a bounded history only when the new topic opened.
+func (w *helpWindow) visit(next helpPosition) {
+    const historyLimit = 64 // Positions retained by a single Help Manager window.
+
+    old := w.current
+
+    if !w.open(next) {
+        return
+    }
+
+    if len(w.previous) == historyLimit {
         w.previous = w.previous[1:]
     }
 
@@ -275,6 +368,10 @@ func (w *helpWindow) back() {
 
     if last >= 0 && w.open(w.previous[last]) {
         w.previous = w.previous[:last]
+
+        if w.current.topic == helpResults {
+            w.titles[w.search] = w.current.query
+        }
     }
 }
 
@@ -308,14 +405,14 @@ func (w *helpWindow) updateBar(limit int) {
 func (w *helpWindow) message(msg event) {
     switch msg[1] {
         case closeMsg:
-            w.modal.done = true
+            w.dismiss()
 
             return
 
         case command:
             switch msg[2] & wordMask {
                 case helpClose:
-                    w.modal.done = true
+                    w.dismiss()
 
                     return
 
@@ -333,9 +430,12 @@ func (w *helpWindow) message(msg event) {
 
                 case helpDown:
                     w.current.top += helpStep
+
+                case helpSearch:
+                    w.find()
             }
 
-        case 0x413: // WM_BUTTON1CLICK
+        case wmButton1Click:
             x := msg[2] & wordMask - helpLeft
             y := helpHeight - 1 - (msg[2] >> wordBits & wordMask) - helpTop
 
@@ -343,11 +443,11 @@ func (w *helpWindow) message(msg event) {
                 return
             }
 
-            point := image.Pt(x, y + w.current.top)
+            for i, link := range w.page.links {
+                point := image.Pt(x, y + w.linkScroll(i))
 
-            for _, link := range w.page.links {
                 if point.In(link.bounds) {
-                    w.follow(link.topic)
+                    w.openLink(i)
 
                     break
                 }
@@ -378,7 +478,7 @@ func (w *helpWindow) message(msg event) {
             }
 
         case wmChar: // WM_CHAR
-            w.key(msg[3] >> 16 & 255, msg[2])
+            w.key(msg[3] >> wordBits & wordMask, msg[2])
 
         default:
             return
@@ -406,13 +506,15 @@ func (w *helpWindow) key(vk, flags int) {
                 w.focusLink = (w.focusLink + 1) % len(links)
             }
 
-            bounds := links[w.focusLink].bounds
-            w.current.top = min(w.current.top, bounds.Min.Y)
-            w.current.top = max(w.current.top, bounds.Max.Y - (helpBottom - helpTop))
+            if w.focusLink >= w.page.fixedLinks {
+                bounds := links[w.focusLink].bounds
+                w.current.top = min(w.current.top, bounds.Min.Y)
+                w.current.top = max(w.current.top, bounds.Max.Y - (helpBottom - helpTop))
+            }
 
         case vkNewline, vkEnter:
             if w.focusLink >= 0 {
-                w.follow(links[w.focusLink].topic)
+                w.openLink(w.focusLink)
             }
 
         case vkPageUp:

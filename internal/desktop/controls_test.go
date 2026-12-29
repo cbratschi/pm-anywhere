@@ -37,6 +37,12 @@ func checkControlsWindow(path string, check func(*window) error) (err error) {
 
     defer m.Close()
 
+    return checkPMWindow(m, check)
+}
+
+// checkPMWindow presents a private fixture at 150 percent through the normal
+// Tk adapter and drains initial layout events before exercising its controls.
+func checkPMWindow(m *pm.Machine, check func(*window) error) error {
     m.StandardDialogs = true
 
     if err := m.Run(); err != nil {

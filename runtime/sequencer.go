@@ -115,22 +115,27 @@ const (
     mciNotifyAborted    = 2
 )
 
-// notifySequence posts at most once. OS/2 packs the reason and device
-// into the low words of mp1 and mp2 respectively.
-func (m *Machine) notifySequence(reason int) {
-    s := &m.sequence
-
-    if s.notify == nullHandle {
+// postMCINotify publishes a completed operation to a live PM window.
+// OS/2 packs the reason and device into the low words of mp1 and mp2.
+func (m *Machine) postMCINotify(hwnd, user, device, command, reason int) {
+    if hwnd == nullHandle {
         return
     }
 
-    owner := m.messageFrame(s.notify)
-    mp1 := reason | s.user << wordBits
-    mp2 := sequenceDevice | s.command << wordBits
+    owner := m.messageFrame(hwnd)
+    mp1 := reason | user << wordBits
+    mp2 := device | command << wordBits
 
-    if owner.liveWindow(s.notify) {
-        owner.post(event{s.notify, mmMCINotify, mp1, mp2})
+    if owner.liveWindow(hwnd) {
+        owner.post(event{hwnd, mmMCINotify, mp1, mp2})
     }
+}
+
+// notifySequence completes the active MIDI request at most once.
+func (m *Machine) notifySequence(reason int) {
+    s := &m.sequence
+
+    m.postMCINotify(s.notify, s.user, sequenceDevice, s.command, reason)
 
     s.notify = nullHandle
 }

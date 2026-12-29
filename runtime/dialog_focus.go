@@ -86,7 +86,7 @@ func (m *Machine) TabDialog(from int, reverse bool) error {
         return nil
     }
 
-    if m.modal != nil && m.modal.handlesTab {
+    if m.viewer != nil || m.modal != nil && m.modal.handlesTab {
         flags := kcVirtualKey | singleKey
 
         if reverse {

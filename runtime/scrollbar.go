@@ -118,20 +118,43 @@ type scrollDrag struct {
     repeated bool // The initial delay has elapsed.
 }
 
-// verticalControl returns the standard frame control, excluding scrollbars
-// owned and positioned by a custom frame or a guest dialog.
-func (p *Presentation) verticalControl() int {
-    if p.frameFlags & fcfVertScroll == 0 || p.manualFrame || p.FixedDialog() {
-        return 0
+// frameScrollControl finds an automatically positioned frame scrollbar.
+// Custom frames and dialogs keep their own controls and message routing.
+func (p *Presentation) frameScrollControl(flag, id int) int {
+    if p.frameFlags & flag == 0 || p.manualFrame || p.FixedDialog() {
+        return nullHandle
     }
 
-    h := p.children[pair{p.frameHWND, fidVertScroll}]
+    h := p.children[pair{p.frameHWND, id}]
 
-    if h == 0 || p.destroying[h] {
-        return 0
+    if p.destroying[h] {
+        return nullHandle
     }
 
     return h
+}
+
+// verticalControl returns the live FID_VERTSCROLL of the standard frame.
+func (p *Presentation) verticalControl() int {
+    return p.frameScrollControl(fcfVertScroll, fidVertScroll)
+}
+
+// horizontalControl returns the live FID_HORZSCROLL of the standard frame.
+func (p *Presentation) horizontalControl() int {
+    return p.frameScrollControl(fcfHorzScroll, fidHorzScroll)
+}
+
+// horizontalBar locates the frame's lower strip but sends WM_HSCROLL to
+// the client, as the standard frame procedure does for both axes.
+func (p *Presentation) horizontalBar() scrollTarget {
+    if p.horizontalControl() == nullHandle {
+        return scrollTarget{}
+    }
+
+    target := p.childBar(p.frameHWND, fidHorzScroll, wmHScroll, 0, 0)
+    target.owner = p.clientHWND
+
+    return target
 }
 
 // frameBar calculates the same slider geometry for drawing and hit testing.
@@ -329,6 +352,10 @@ func (m *Machine) activeScroll() scrollTarget {
         return m.fileBar()
     }
 
+    if m.thumbDrag != nil && m.thumbDrag.handle == m.horizontalControl() {
+        return m.horizontalBar()
+    }
+
     return scrollTarget{
         bar:     m.frameBar(),
         handle:  m.verticalControl(),
@@ -395,6 +422,10 @@ func (bar *verticalBar) trackPress(drag *scrollDrag) {
 // or page command takes effect immediately, before the first repeat.
 func (m *Machine) pressScroll(x, y int, capture bool) (bool, error) {
     target := m.activeScroll()
+
+    if bottom := m.horizontalBar(); bottom.handle != nullHandle && bottom.bar.contains(bottom.local(x, y)) {
+        target = bottom
+    }
 
     if m.FixedDialog() {
         for _, item := range m.dialogItems {

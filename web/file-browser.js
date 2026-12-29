@@ -1974,7 +1974,7 @@ function bindFileBrowser() {
                 wheelFrame = 0;
 
                 if (canScroll()) {
-                    send('scroll', delta > 0, false);
+                    send('scroll', delta > 0, false, horizontal);
                 }
             });
         },

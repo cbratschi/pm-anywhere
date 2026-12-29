@@ -5,6 +5,76 @@ import (
     "testing"
 )
 
+// TestButtonPalette exercises a legacy indexed background, inherited PM
+// button colors and the pressed and borderless variants at logical size.
+func TestButtonPalette(t *testing.T) {
+    const (
+        id     = 73 // Local push-button identifier in this synthetic dialog.
+        width  = 50 // Logical pels, with a central sample well inside the rim.
+        height = 24
+        center = width / 2
+        bevel  = 2        // First pel of the raised highlight inside the default outline.
+        parent = 0x154464 // Explicitly different RGB values expose implicit recoloring.
+        light  = 0xc3efed
+        dark   = 0x562052
+        local  = 0x018756
+        edge   = 0 // First row, reserved for the default indicator.
+    )
+
+    p := newPresentation()
+    button := p.addSystemControl(id, wcButton, bsPushButton | bsDefault, "Key", 0, 0, width, height)
+    item := p.dialogItems[0]
+    face := pair{p.clientHWND, ppButtonBackgroundColor}
+
+    p.storeParameter(face, le.AppendUint32(nil, parent))
+    p.storeParameter(pair{p.clientHWND, ppButtonBorderDarkColor}, le.AppendUint32(nil, dark))
+    p.storeParameter(pair{button, ppButtonBorderLightColor}, le.AppendUint32(nil, light))
+
+    if color := p.buttonParameterColor(button, ppButtonBackgroundColor, dark); color != parent {
+        t.Fatalf("inherited button color = %#x", color)
+    }
+
+    p.storeParameter(pair{button, ppBackgroundColorIndex}, le.AppendUint32(nil, clrDarkBlue))
+
+    for _, pressed := range []bool{false, true} {
+        view := &ClientView{Width: width, Height: height, Dialog: true}
+
+        p.drawPushButton(view, item, edge, pressed)
+
+        strip := image.NewRGBA(image.Rect(0, 0, width, height))
+        top, bottom := light, dark
+
+        view.paintControls(strip, logicalDPI)
+
+        if pressed {
+            top, bottom = bottom, top
+        }
+
+        if strip.RGBAAt(center, height / 2) != rasterColor(pmColor(clrDarkBlue)) ||
+            strip.RGBAAt(center, edge) != rasterColor(pmColor(clrBlack)) ||
+            strip.RGBAAt(center, bevel) != rasterColor(top) ||
+            strip.RGBAAt(center, height - 1 - bevel) != rasterColor(bottom) {
+            t.Fatalf("wrong face, default rim or bevel, pressed %t", pressed)
+        }
+    }
+
+    p.storeParameter(pair{button, ppButtonBackgroundColor}, le.AppendUint32(nil, local))
+
+    item.Style |= bsNoBorder
+    view := &ClientView{Width: width, Height: height, Dialog: true}
+
+    p.drawPushButton(view, item, edge, true)
+
+    strip := image.NewRGBA(image.Rect(0, 0, width, height))
+
+    view.paintControls(strip, logicalDPI)
+
+    if strip.RGBAAt(center, height / 2) != rasterColor(local) ||
+        strip.RGBAAt(center, edge) != rasterColor(local) {
+        t.Fatal("borderless button lost the local PP_BUTTONBACKGROUNDCOLOR")
+    }
+}
+
 // TestDialogParameters builds an unaligned DLGTITEM parameter list and
 // verifies inheritance, per-line alignment and rejection of a bad tail.
 func TestDialogParameters(t *testing.T) {

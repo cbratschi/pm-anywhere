@@ -53,6 +53,23 @@ class PMPlayback {
         }
     }
 
+    /**
+     * Waits for the final queued Web Audio samples of a windowless player.
+     * @returns {Promise<void>} Resolves once both timelines have drained.
+     */
+    async drain() {
+        const sources = [...this.effects.sources, ...this.music.sources];
+
+        await Promise.all(
+            sources.map(
+                (source) =>
+                    new Promise((resolve) =>
+                        source.addEventListener('ended', resolve, { once: true }),
+                    ),
+            ),
+        );
+    }
+
     /** Cancels both timelines before another guest can use this frame. */
     stop() {
         this.effects.stop();

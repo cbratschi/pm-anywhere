@@ -123,9 +123,11 @@ func (p *Presentation) mark(h, x1, y1, x2, y2, ink int, dotted bool) {
     p.colorMark(h, x1, y1, x2, y2, p.resolveColor(h, ink), dotted)
 }
 
-// colorMark clips and retains a resolved RGB stroke. Compare the final color
-// before coalescing scan lines so adjacent bitmap runs keep distinct colors.
+// colorMark clips and retains a resolved RGB stroke. A full background
+// replacement on a retained PS also clears partly offscreen text. Compare
+// the final color before coalescing adjacent bitmap scan lines.
 func (p *Presentation) colorMark(h, x1, y1, x2, y2, rgb int, dotted bool) {
+    space := p.spaces[h]
     h = p.drawingWindow(h)
     size, ok := p.sizes[h]
 
@@ -143,7 +145,12 @@ func (p *Presentation) colorMark(h, x1, y1, x2, y2, rgb int, dotted bool) {
     // Subclassed controls often paint incremental updates with WinGetPS.
     // Drop fully covered rectangles to keep repeated changes bounded.
     //a status strip also repaints individual cells without WM_PAINT
-    if !dotted && (len(p.dialogItems) > 0 || h != nullHandle && h == p.children[pair{p.frameHWND, statusID}]) {
+    retained := space != nil && space.segments.mode & retainOnly != 0
+
+    if !dotted && retained && x1 == 0 && y1 == 0 && x2 == size[0] && y2 == size[1] {
+        p.clearText(h)
+    } else if !dotted && (retained || len(p.dialogItems) > 0 ||
+        h != nullHandle && h == p.children[pair{p.frameHWND, statusID}]) {
         area := image.Rect(x1, y1, x2, y2)
 
         p.dropCoveredMarks(h, area)
@@ -360,17 +367,19 @@ func (m *Machine) drawBorder(p params) {
 
 // vector advances the current point and records or draws line segments.
 // Coordinates stay in world units until each primitive reaches its destination.
-func (m *Machine) vector(h, point, count int, draw bool) {
-    if point == 0 || count < 1 || count > 1024 {
-        return
+func (m *Machine) vector(h, point, count int, draw bool) int {
+    const maxPolylinePoints = 1024 // Bound guest POINTL decoding for a single order.
+
+    if point == nullPointer || count < onePoint || count > maxPolylinePoints {
+        return pmFalse
     }
 
-    data := m.read(point, count * 8)
+    data := m.read(point, count * pointBytes)
     prev := m.positions[h]
     s := m.spaces[h]
 
     for i := range count {
-        next := pointPair(data[i * 8:])
+        next := pointPair(data[i * pointBytes:])
 
         if s != nil && s.path.open {
             if draw {
@@ -379,11 +388,14 @@ func (m *Machine) vector(h, point, count int, draw bool) {
                 s.path.moved = true
             }
         } else if draw {
-            first, ok := m.outputPoint(h, prev)
-            last, visible := m.outputPoint(h, next)
+            visible, ok := m.retainOrder(h, graphicOrder{kind: orderLine, start: prev, end: next})
 
-            if ok && visible {
-                m.strokeSegment(h, first, last, 1)
+            if !ok {
+                return pmFalse
+            }
+
+            if visible {
+                m.outputLine(h, prev, next)
             }
         }
 
@@ -391,6 +403,8 @@ func (m *Machine) vector(h, point, count int, draw bool) {
     }
 
     m.positions[h] = prev
+
+    return pmTrue
 }
 
 // dottedLine preserves the phase of an OS/2 stroke after direction changes,

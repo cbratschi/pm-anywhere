@@ -39,14 +39,17 @@ const (
 
 // scSize and related commands identify actions in the frame system menu.
 const (
-    scSize     = 0x8000 // SC_SIZE
-    scMove     = 0x8001 // SC_MOVE
-    scMinimize = 0x8002 // SC_MINIMIZE
-    scMaximize = 0x8003 // SC_MAXIMIZE
-    scClose    = 0x8004 // SC_CLOSE
-    scAppMenu  = 0x8006 // SC_APPMENU
-    scSysMenu  = 0x8007 // SC_SYSMENU
-    scRestore  = 0x8008 // SC_RESTORE
+    scSize         = 0x8000 // SC_SIZE
+    scMove         = 0x8001 // SC_MOVE
+    scMinimize     = 0x8002 // SC_MINIMIZE
+    scMaximize     = 0x8003 // SC_MAXIMIZE
+    scClose        = 0x8004 // SC_CLOSE
+    scAppMenu      = 0x8006 // SC_APPMENU
+    scSysMenu      = 0x8007 // SC_SYSMENU
+    scRestore      = 0x8008 // SC_RESTORE
+    scHelpKeys     = 0x8012 // SC_HELPKEYS
+    scHelpIndex    = 0x8013 // SC_HELPINDEX
+    scHelpExtended = 0x8014 // SC_HELPEXTENDED
 )
 
 // fcfTitleBar and related FRAMECDATA flags request standard frame controls.
@@ -64,10 +67,12 @@ const (
 
 // swpSize and the other SWP flags select which parts of a position request take effect.
 const (
-    swpSize = 1  // SWP_SIZE
-    swpMove = 2  // SWP_MOVE
-    swpShow = 8  // SWP_SHOW
-    swpHide = 16 // SWP_HIDE
+    swpSize       = 1      // SWP_SIZE
+    swpMove       = 2      // SWP_MOVE
+    swpShow       = 8      // SWP_SHOW
+    swpHide       = 16     // SWP_HIDE
+    swpActivate   = 0x0080 // SWP_ACTIVATE
+    swpDeactivate = 0x0100 // SWP_DEACTIVATE
 )
 
 // qwNext and the other WinQueryWindow relations identify one adjacent window.
@@ -206,6 +211,8 @@ const (
 const (
     misSeparator       = 4      // MIS_SEPARATOR
     misSubmenu         = 16     // MIS_SUBMENU
+    misSysCommand      = 0x0040 // MIS_SYSCOMMAND
+    misHelp            = 0x0080 // MIS_HELP
     misButtonSeparator = 0x0200 // MIS_BUTTONSEPARATOR places a separate item at the right.
 )
 

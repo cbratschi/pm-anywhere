@@ -92,19 +92,48 @@ func (p *Presentation) dialogParameters(hwnd int, template []byte, offset int) {
     }
 }
 
-// loadDialog creates a top-level dialog or a child page. All controls and
-// their presentation parameters are available before WM_INITDLG runs.
+// dialogBranch tracks the direct children still to read from a DLGTEMPLATE.
+// Their window coordinates stay parent-relative while drawing uses the root.
+type dialogBranch struct {
+    parent, remaining int
+    x, y              int // Parent origin in dialog client pixels.
+}
+
+// dialogCaption decodes a DLGTITEM in the resource's own code page.
+// Unspecified or unavailable encodings use the process code page.
+func dialogCaption(value []byte, page int) string {
+    if mapping := singleBytePages[page]; mapping != nil {
+        text, _ := mapping.NewDecoder().Bytes(value)
+
+        return string(text)
+    }
+
+    return decode(value)
+}
+
+// loadDialog creates a top-level dialog, a frame client or a child page.
+// Nested template children retain their PM parent and control IDs. All
+// controls and their presentation parameters exist before WM_INITDLG.
 func (m *Machine) loadDialog(p params) int {
+    const (
+        templateHeader = 7 * wordBytes // DLGTEMPLATE before adlgti.
+        codePageOffset = 2 * wordBytes // After cbTemplate and type.
+        itemsOffset    = codePageOffset + wordBytes
+    )
+
     b := m.Image.Resource(rtDialog, p[4])
 
-    if len(b) < 14 {
+    if len(b) < templateHeader {
         return 0
     }
 
-    check(int(le.Uint16(b)) >= 14 && int(le.Uint16(b)) <= len(b), "invalid dialog length")
+    check(int(le.Uint16(b)) >= templateHeader && int(le.Uint16(b)) <= len(b), "invalid dialog length")
 
     b = b[:int(le.Uint16(b))]
-    r := reader{b, int(le.Uint16(b[6:]))}
+    page := int(le.Uint16(b[codePageOffset:]))
+    r := reader{b, int(le.Uint16(b[itemsOffset:]))}
+    embedded := p[0] == m.frameHWND && m.procs[m.clientHWND] == nullPointer &&
+        m.parents[m.frameHWND] == hwndDesktop
 
     var root int
 
@@ -117,19 +146,29 @@ func (m *Machine) loadDialog(p params) int {
         }
 
         root = m.clientHWND
-        m.parents = map[int]int{m.frameHWND: p[0], root: m.frameHWND}
+
+        if !embedded {
+            m.parents = map[int]int{m.frameHWND: p[0]}
+        }
+
+        m.parents[root] = m.frameHWND
+        m.owners[root] = p[1]
         m.spins = make(map[int]*spinControl)
         m.books = make(map[int]*notebook)
         m.pages = make(map[int][]dialogItem)
         m.ResourceID = p[4]
         m.missingDialogIcon = len(m.Image.Resource(rtPointer, m.ResourceID)) == 0
-        m.accels[m.frameHWND] = m.resourceAccelerator(p[4], true)
+
+        if m.accels[m.frameHWND] == nullHandle {
+            m.accels[m.frameHWND] = m.resourceAccelerator(p[4], true)
+        }
     }
 
     m.procs[root] = p[2]
     count := 1
 
     var items []dialogItem
+    var branches []dialogBranch
 
     for i := 0; i < count; i++ {
         r.u16()
@@ -163,7 +202,7 @@ func (m *Machine) loadDialog(p params) int {
                     icon, _ = m.Image.Icon(resource).(*image.RGBA)
                 }
             } else {
-                text = decode(value)
+                text = dialogCaption(value, page)
             }
         }
 
@@ -178,29 +217,56 @@ func (m *Machine) loadDialog(p params) int {
             )
 
             count += children
+            branches = append(branches, dialogBranch{parent: root, remaining: children})
             m.titles[root] = text
             m.sizes[root] = pair{w, h}
+            m.values[pair{root, qwlStyle}] = style
+            m.systemClasses[root] = class
 
             m.dialogParameters(root, b, presParams)
 
             if root == m.clientHWND {
-                m.titles[m.frameHWND] = text
+                if embedded {
+                    m.children[pair{m.frameHWND, id}] = root
+                } else {
+                    m.titles[m.frameHWND] = text
+                }
+
                 m.sizes[m.frameHWND] = pair{w, h}
             }
 
             continue
         }
 
-        check(children == 0, "nested dialog template unsupported")
+        for len(branches) > 0 && branches[len(branches) - 1].remaining == 0 {
+            branches = branches[:len(branches) - 1]
+        }
 
+        check(len(branches) > 0 && len(branches) < maxWindowDepth &&
+            count + children <= maxDialogChildren + 1, "invalid dialog hierarchy")
+
+        branch := &branches[len(branches) - 1]
+
+        branch.remaining--
+
+        parent := branch.parent
         handle := m.next()
-        m.parents[handle] = root
+        m.parents[handle] = parent
+        m.owners[handle] = parent
+        m.systemClasses[handle] = class
         m.values[pair{handle, qwlStyle}] = style
-        m.children[pair{root, id}] = handle
+        m.children[pair{parent, id}] = handle
         m.titles[handle] = text
         m.sizes[handle] = pair{w, h}
         m.origins[handle] = pair{x, y}
         m.Disabled[handle] = style & wsDisabled != 0
+        x += branch.x
+        y += branch.y
+
+        if children > 0 {
+            count += children
+            branches = append(branches, dialogBranch{handle, children, x, y})
+        }
 
         m.dialogParameters(handle, b, presParams)
 
@@ -240,7 +306,7 @@ func (m *Machine) loadDialog(p params) int {
                 m.books[handle] = &notebook{handle: handle, id: id}
 
             case wcComboBox, wcEntryField, wcListBox, wcValueSet:
-                c := &standardControl{dialogItem: item, owner: root, selection: -1}
+                c := &standardControl{dialogItem: item, owner: parent, selection: litNone}
                 m.controls[handle] = c
 
                 if class == wcValueSet && data > 0 && data + 8 <= len(b) {

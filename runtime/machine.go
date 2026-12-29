@@ -117,6 +117,7 @@ type Machine struct {
     workers       []worker
     blocked       []worker // Suspended or waiting for a semaphore.
     pmErrors      pmErrorState
+    queuePage     int         // WinSetCp encoding of the virtual PM queue, defaulting to CP850.
     matchedFonts  fontCatalog // Process-local identities returned in FONTMETRICS.lMatch.
     storage       threadStorage
     nls           unicodeState
@@ -141,6 +142,7 @@ type Machine struct {
     sliceEnd      time.Time            // Next cooperative refresh for an explicit tool session.
     streams       map[int]*mediaStream // Bounded MMIO views of guest data.
     sequence      sequencer            // MMPM/2 playlist, independent of the DART mixer.
+    element       mediaElement         // File-backed MCI device on the virtual drive.
     audio         audioMixer           // Per-process MMPM/2 playback state.
     display       diveDisplay          // Private direct video mapping for this guest.
     workerID      int
@@ -268,8 +270,17 @@ func (m *Machine) Stopped() bool {
     return m.stopped
 }
 
-// Close releases saved callback contexts and the emulated processor.
+// Close releases a standalone book or the guest's saved callback contexts
+// and emulated processor.
 func (m *Machine) Close() {
+    if m.Presentation != nil && m.viewer != nil {
+        m.viewer = nil
+        m.stopped = true
+        m.ExitCode = rcOK
+
+        return
+    }
+
     if m.handle == 0 {
         return
     }
@@ -338,13 +349,19 @@ type runLimits struct {
     total    time.Duration // Hard limit including extensions, zero for the normal job limit.
 }
 
-// Run advances execution until the guest needs a message, keyboard input
+// Run handles pending reader events or advances the guest until it needs a message, keyboard input
 // or a timer, exits or faults. A fault is terminal. Resume a busy tool or
 // startup with Run and a suspended console prompt with ConsoleKey. A PM
 // application gets extra time to build its first frame on a slow CPU.
 // A later event can use the same allowance if it creates new windows.
 // On return to the same interactive client, deliver any deferred mouse release.
 func (m *Machine) Run() error {
+    if m.Presentation != nil && m.viewer != nil {
+        m.viewer.dispatch()
+
+        return nil
+    }
+
     m.postObjectTimer(time.Now())
 
     if err := m.runStep(); err != nil {
@@ -424,6 +441,10 @@ func batchLimits() runLimits {
 // Growing output can renew the wait up to the absolute batch limit.
 // Interactive calls keep the usual limits, including after this call returns.
 func (m *Machine) RunBatch() error {
+    if m.Presentation != nil && m.viewer != nil {
+        return m.Run()
+    }
+
     return m.run(batchLimits(), batchCallLimit, batchInstructions)
 }
 
@@ -641,6 +662,7 @@ func (m *Machine) runSlice() (err error) {
     m.display.clockWake = time.Time{}
 
     m.completeAudio(time.Now())
+    m.playElement(time.Now())
     m.playMusic(time.Now())
 
     //a periodic invalidation can share the queued resize paint

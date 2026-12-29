@@ -44,9 +44,7 @@ const onePoint = 1
 
 // gpiSetCurrentPosition moves the pen without drawing.
 func (m *Machine) gpiSetCurrentPosition(p params) int {
-    m.vector(p[0], p[1], onePoint, false)
-
-    return pmTrue
+    return m.vector(p[0], p[1], onePoint, false)
 }
 
 // gpiMove sets the pen to the supplied world coordinate.
@@ -61,16 +59,12 @@ func (m *Machine) gpiLine(p params) int {
         return pmTrue
     }
 
-    m.vector(p[0], p[1], onePoint, true)
-
-    return pmTrue
+    return m.vector(p[0], p[1], onePoint, true)
 }
 
 // gpiPolyLine draws the requested sequence of connected segments.
 func (m *Machine) gpiPolyLine(p params) int {
-    m.vector(p[0], p[2], p[1], true)
-
-    return pmTrue
+    return m.vector(p[0], p[2], p[1], true)
 }
 
 // gpiBox draws a box, falling back to the transformed path for unsupported worker
@@ -123,17 +117,13 @@ func (m *Machine) gpiCharStringAt(p params) int {
         return p[2]
     }
 
-    m.drawText(p[0], p[1], p[2], p[3], false)
-
-    return p[2]
+    return m.drawText(p[0], p[1], p[2], p[3], false)
 }
 
 // gpiCharStringPosAt draws positioned text with the requested underscore and returns
 // its byte count.
 func (m *Machine) gpiCharStringPosAt(p params) int {
-    m.drawText(p[0], p[1], p[4], p[5], p[3] & textUnderscore != 0)
-
-    return p[4]
+    return m.drawText(p[0], p[1], p[4], p[5], p[3] & textUnderscore != 0)
 }
 
 // gpiBitBlt copies pixels between device-coordinate presentation spaces.

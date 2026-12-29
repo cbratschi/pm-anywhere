@@ -8,6 +8,19 @@ import (
 // maxMenuItems limits both resource and program-built PM menus per level.
 const maxMenuItems = 256
 
+// message selects the PM notification encoded in the menu item's style.
+func (item Menu) message() int {
+    if item.style & misSysCommand != 0 {
+        return wmSysCommand
+    }
+
+    if item.style & misHelp != 0 {
+        return wmHelp
+    }
+
+    return command
+}
+
 // RightAligned reports whether a PM action bar entry belongs at the right
 // edge. Keep the Help cascade there even when the resource only specifies
 // MIS_SUBMENU. Its mnemonic and the host's language can vary independently.

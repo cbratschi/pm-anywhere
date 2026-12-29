@@ -37,12 +37,22 @@ func (m *Machine) gpiConvert(p params) int {
 // gpiSetModelTransformMatrix combines the supplied model transform with the current
 // matrix.
 func (m *Machine) gpiSetModelTransformMatrix(p params) int {
-    return m.modelTransform(true, p)
+    return m.spaceMatrix(&m.space(p[0]).model, true, p)
 }
 
 // gpiQueryModelTransformMatrix writes the requested prefix of the model matrix.
 func (m *Machine) gpiQueryModelTransformMatrix(p params) int {
-    return m.modelTransform(false, p)
+    return m.spaceMatrix(&m.space(p[0]).model, false, p)
+}
+
+// gpiSetDefaultViewMatrix changes the view of all segments without editing them.
+func (m *Machine) gpiSetDefaultViewMatrix(p params) int {
+    return m.spaceMatrix(&m.space(p[0]).defaultView, true, p)
+}
+
+// gpiQueryDefaultViewMatrix copies a prefix of the default viewing MATRIXLF.
+func (m *Machine) gpiQueryDefaultViewMatrix(p params) int {
+    return m.spaceMatrix(&m.space(p[0]).defaultView, false, p)
 }
 
 // gpiSetAttrs updates selected fields of one attribute bundle.

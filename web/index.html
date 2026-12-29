@@ -72,6 +72,10 @@
                 <i class="openIcon"></i>
                 <span data-de="Programm öffnen…">Open program…</span>
             </button>
+            <button id="openHelp">
+                <i class="openIcon"></i>
+                <span data-de="Hilfedatei öffnen…">Open help file…</span>
+            </button>
             <button id="showDesktop">
                 <i class="switchIcon"></i>
                 <span data-de="Arbeitsoberfläche">Show desktop</span>
@@ -86,8 +90,9 @@
             id="file"
             type="file"
             multiple
-            accept=".zip,.exe,.dll,.ttf,.otf,.ttc,.otc,.fnt"
+            accept=".zip,.exe,.dll,.hlp,.inf,.wav,.mid,.midi,.ttf,.otf,.ttc,.otc,.fnt"
         />
+        <input id="helpFiles" type="file" accept=".hlp,.inf" hidden multiple />
         <input id="vpArchive" type="file" accept=".zip" hidden />
         <dialog
             id="launchDialog"

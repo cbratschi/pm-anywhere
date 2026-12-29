@@ -131,6 +131,7 @@ type Presentation struct {
     timerSerial              int
     dialogItems              []dialogItem
     modal                    *modalDialog
+    viewer                   *helpWindow // Independent IPF document with no suspended LX program.
     containers               map[int]*containerView
     books                    map[int]*notebook
     pages                    map[int][]dialogItem
@@ -164,8 +165,10 @@ type Presentation struct {
     regions       map[int]image.Rectangle   // Device bounds of each GPI region.
     bands         map[int][]image.Rectangle // Disjoint rectangles for nonrectangular regions.
     spaces        map[int]*graphicsSpace    // Extended GPI state, allocated on first use.
+    pictureBudget pictureBudget             // Retained segments across this presentation's spaces.
     palettes      map[int][]int             // Guest RGB entries with high-byte palette flags.
     devices       map[int]int               // Device context type per DevOpenDC handle.
+    recorders     map[int]*metafilePage     // Drawing orders keyed by open metafile DC.
     windowDCs     map[int]bool              // Windows with an explicit WinOpenWindowDC call.
     values        map[pair]int              // System styles and private presentation state.
     children      map[pair]int              // Child HWND by parent and control ID.
@@ -386,8 +389,8 @@ func (p *Presentation) enqueue(e event) {
     p.queue = append(p.queue, e)
 }
 
-// resize packs width and height into the low and high words of WM_SIZE.
-// The old dimensions precede the new ones. Repainting follows the size change.
+// resize reserves the standard frame bars before packing the old and new
+// client sizes into WM_SIZE. The shared corner belongs to neither control.
 func (p *Presentation) resize(w, h int) {
     if len(p.visibility) > 0 && p.sizes[p.frameHWND] != (pair{w, h}) {
         p.changeVisibility(p.frameHWND, false)
@@ -404,18 +407,33 @@ func (p *Presentation) resize(w, h int) {
 
     p.sizes[p.frameHWND] = pair{w, h}
 
-    if bar := p.verticalControl(); bar != 0 {
+    bottom := p.horizontalControl()
+    strip := 0
+
+    if bottom != nullHandle {
+        strip = min(systemValue(svCyHScroll), max(0, h - 1))
+        h -= strip
+        p.thumbDrag = nil
+    }
+
+    if bar := p.verticalControl(); bar != nullHandle {
         width := min(systemValue(svCxVScroll), max(0, w - 1))
         w -= width
-        p.origins[bar] = pair{w, 0}
+        p.origins[bar] = pair{w, strip}
         p.sizes[bar] = pair{width, h}
         p.thumbDrag = nil
+    }
+
+    if bottom != nullHandle {
+        p.origins[bottom] = pair{}
+        p.sizes[bottom] = pair{w, strip}
+        p.origins[p.clientHWND] = pair{0, strip}
     }
 
     old := p.sizes[p.clientHWND]
     p.sizes[p.clientHWND] = pair{w, h}
 
-    p.post(event{p.clientHWND, size, old[0] | old[1] << 16, w | h << 16})
+    p.post(event{p.clientHWND, size, old[0] | old[1] << wordBits, w | h << wordBits})
     p.post(event{p.clientHWND, paint})
 }
 
@@ -475,7 +493,18 @@ func (m *Machine) Command(id int) error {
         }
     }
 
-    m.post(event{m.commandTarget(), command, id, cmdSrcMenu})
+    target := m.commandTarget()
+    message := command
+
+    if items, i := findMenuItem(&m.Menu, id, true); i >= 0 {
+        message = (*items)[i].message()
+
+        if message == wmSysCommand && target == m.clientHWND {
+            target = m.frameHWND
+        }
+    }
+
+    m.post(event{target, message, id, cmdSrcMenu})
 
     return m.Run()
 }
@@ -499,6 +528,11 @@ func (m *Machine) Quit() error {
 // send processes control, menu and Help Manager requests locally or re-enters
 // a guest window procedure. Unlike post, it immediately returns the result.
 func (m *Machine) send(hwnd, msg, a, b int) int {
+    if hwnd == m.frameHWND && m.procs[hwnd] == nullPointer &&
+        (msg == wmSysCommand || msg == hmQueryKeys) {
+        return m.defaultFrame(hwnd, msg, a, b)
+    }
+
     if msg >= helpMessageFirst && msg <= helpMessageLast {
         if h := m.services.help[hwnd]; h != nil {
             return m.helpMessage(h, msg, a, b)
@@ -543,6 +577,11 @@ func (m *Machine) send(hwnd, msg, a, b int) int {
 
     if len(m.dialogItems) > 0 {
         switch msg {
+            case bmClick:
+                if item, ok := m.activeDialogItem(hwnd); ok && item.Class == wcButton {
+                    return m.clickDialogButton(item)
+                }
+
             case bmSetCheck:
                 m.checks[hwnd] = a & 3
 
@@ -641,25 +680,24 @@ func (r TextRun) Width() int {
     return width
 }
 
-// drawText collects explicitly sized CP850 text without scanning for a NUL.
-func (m *Machine) drawText(hwnd, point, length, data int, underscore bool) {
-    if length == 0 || length > maxGPITextBytes || len(m.Labels) >= maxWindowLabels {
-        return
+// drawText captures explicitly sized text, advances the pen and returns the
+// byte count. The font and baseline survive later edits to the guest buffer.
+func (m *Machine) drawText(hwnd, point, length, data int, underscore bool) int {
+    if length < 0 || length > maxGPITextBytes || length != 0 && data == nullPointer {
+        return gpiAltError
+    }
+
+    if length == 0 {
+        return length
     }
 
     at := m.positions[hwnd]
 
-    if point != 0 {
+    if point != nullPointer {
         at = m.gpiPoint(point)
     }
 
-    position, visible := m.outputPoint(hwnd, at)
-
-    if !visible {
-        return
-    }
-
-    x, y := position[0], position[1]
+    y := 0
     face := m.gpiFace(hwnd)
     metrics := face.Metrics()
 
@@ -678,11 +716,8 @@ func (m *Machine) drawText(hwnd, point, length, data int, underscore bool) {
 
     raw := m.read(data, length)
 
-    m.paintSerial++
-
     run := TextRun{
         Window: hwnd,
-        X:      x,
         Y:      y,
         Text:   decode(raw),
         Align:  m.values[pair{hwnd, psTextAlignX}],
@@ -690,7 +725,22 @@ func (m *Machine) drawText(hwnd, point, length, data int, underscore bool) {
     }
 
     m.applyTextColor(&run)
-    m.retainText(run)
+
+    underline := underscore || face.Underscore
+    draw, ok := m.retainOrder(hwnd, graphicOrder{
+        kind:       orderText,
+        start:      at,
+        text:       &run,
+        underscore: underline,
+    })
+
+    if !ok {
+        return gpiAltError
+    }
+
+    if draw {
+        m.outputText(run, at, underline)
+    }
 
     if face.Vertical {
         at[1] += metrics.Measure(raw)
@@ -700,8 +750,46 @@ func (m *Machine) drawText(hwnd, point, length, data int, underscore bool) {
 
     m.positions[hwnd] = at
 
-    if underscore || face.Underscore {
-        m.underline(run, 0, metrics.Measure(raw))
+    return length
+}
+
+// outputText places a captured run at the current view's device baseline.
+func (p *Presentation) outputText(run TextRun, at pair, underline bool) {
+    position, visible := p.outputPoint(run.Window, at)
+
+    if !visible {
+        return
+    }
+
+    run.X += position[0]
+    run.Y += position[1]
+
+    if page := p.metafileOutput(run.Window); page != nil {
+        page.text(run, underline)
+
+        return
+    }
+
+    if len(p.Labels) >= maxWindowLabels {
+        return
+    }
+
+    if space := p.spaces[run.Window]; space != nil && space.segments.mode & retainOnly != 0 {
+        size := p.sizes[p.drawingWindow(run.Window)]
+
+        if size[0] > 0 && size[1] > 0 &&
+            (run.Left() >= size[0] || run.Left() + run.Width() <= 0 ||
+                run.Y >= size[1] || run.Y + run.Font.Metrics().Height() <= 0) {
+            return
+        }
+    }
+
+    p.paintSerial++
+
+    p.retainText(run)
+
+    if underline {
+        p.underline(run, 0, run.Font.Metrics().Width(run.Text))
     }
 }
 

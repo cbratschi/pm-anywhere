@@ -661,7 +661,7 @@ func (m *Machine) contextCommand(id int) error {
         }
 
         if len(item.Children) == 0 && item.Label != "" && item.attributes & miaDisabled == 0 {
-            m.post(event{c.Owner, command, id, cmdSrcMenu})
+            m.post(event{c.Owner, item.message(), id, cmdSrcMenu})
         }
     }
 

@@ -187,7 +187,7 @@ func (m *Machine) winSetDlgItemText(p params) int {
         return pmFalse
     }
 
-    m.titles[h] = m.text(p[2])
+    m.titles[h] = m.queueText(p[2])
 
     return pmTrue
 }

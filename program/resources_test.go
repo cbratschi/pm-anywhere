@@ -110,7 +110,8 @@ func TestArchiveResourceLimits(t *testing.T) {
 
     inputs, err := ArchiveInputs(configOnly, autoSelect)
 
-    if err != nil || inputs.Directory != nil || inputs.DocumentArgument("art.bmp") != "C:\\art.bmp" {
+    if err != nil || inputs.Directory != nil || inputs.DocumentArgument("art.bmp") != "C:\\art.bmp" ||
+        inputs.DocumentArgument("two notes.wav") != "\"C:\\two notes.wav\"" {
         t.Fatalf("settings alone changed the private drive: %v", err)
     }
 

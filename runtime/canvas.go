@@ -25,7 +25,7 @@ type ClientView struct {
     Picture            *Drawing // Image painted by a child of a program-built dialog.
     CaretStyle         int      // OS/2 CURSOR_* flags, including frame and flash.
     Caret              *Mark
-    ScrollControls     []ControlBox // Visible WC_SCROLLBAR hit areas inside a dialog.
+    ScrollControls     []ControlBox // Visible child and lower frame scrollbar hit areas.
     Fields             []FieldView  // Active entry fields and choices on the visible dialog page.
 }
 
@@ -66,7 +66,8 @@ func (m *Machine) usesCanvas() bool {
 
     marks := m.marks[m.clientHWND]
 
-    if len(marks) > 1 || len(marks) == 1 && marks[0].Disk || m.verticalControl() != nullHandle {
+    if len(marks) > 1 || len(marks) == 1 && marks[0].Disk ||
+        m.verticalControl() != nullHandle || m.horizontalControl() != nullHandle {
         return true
     }
 
@@ -89,7 +90,9 @@ func (m *Machine) Canvas() *ClientView {
     size := m.sizes[m.clientHWND]
     v := &ClientView{Width: size[0], Height: size[1], Dialog: m.FixedDialog()}
 
-    if m.modal != nil {
+    if m.viewer != nil {
+        v.Picture = m.viewer.picture
+    } else if m.modal != nil {
         v.Picture = m.modal.childPicture(size)
     }
 
@@ -97,6 +100,12 @@ func (m *Machine) Canvas() *ClientView {
     status := m.statusHandle()
     v.StatusHeight = min(128, max(0, m.sizes[status][1]))
     v.StatusMarks = m.statusMarks(status)
+
+    if v.Dialog {
+        if rgb, ok := m.presentationColor(m.clientHWND, ppBackgroundColor, ppBackgroundColorIndex); ok {
+            v.fillControl(0, 0, v.Width, v.Height, rgb)
+        }
+    }
 
     if m.Drawing == nil {
         v.Marks = append(v.Marks, m.marks[m.clientHWND]...)
@@ -185,6 +194,17 @@ func (m *Machine) Canvas() *ClientView {
         x := child[0] - parent[0]
         y := v.Height - m.sizes[track.window][1] - child[1] + parent[1]
         v.Outline = offsetMarks(nil, m.dragBorder, x, y)
+    }
+
+    //keep the top-left client coordinates fixed when attaching the lower frame strip
+    if bottom := m.horizontalBar(); bottom.handle != nullHandle {
+        v.ScrollControls = append(v.ScrollControls, bottom.bounds)
+        v.ScrollDelay = max(v.ScrollDelay, bottom.bar.delay)
+        v.Marks = append(v.Marks, bottom.childMarks(m.controlFace())...)
+
+        v.fillControl(size[0], v.Height, v.ScrollWidth, bottom.bounds.H, m.controlFace())
+
+        v.Height += bottom.bounds.H
     }
 
     return v
@@ -292,6 +312,11 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
     }
 
     caption := strings.ReplaceAll(raw, "~", "")
+
+    if c.Class == wcButton {
+        //PC text mode encodes the horizontal double arrow at the group separator
+        caption = strings.ReplaceAll(caption, "\x1d", "↔")
+    }
 
     if c.Class == wcEntryField || c.Class == wcComboBox {
         caption = raw
@@ -460,23 +485,14 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             }
 
             if c.pushButton() {
-                if c.Style & bsDefault != 0 {
-                    edge(x - 1, y - 1, w + 2, h + 2, 0, 0)
-                }
-
-                edge(x, y, w, h, 0, 0)
-
+                pressed := p.pressed == c.Handle && c.Handle != nullHandle
                 left = x + (w - tw) / 2
 
-                if p.pressed == c.Handle && c.Handle != 0 {
-                    edge(x + 1, y + 1, w - 2, h - 2, dark, light)
-                    edge(x + 2, y + 2, w - 4, h - 4, 0x808080, light)
+                p.drawPushButton(v, c, y, pressed)
 
+                if pressed {
                     left++
                     top++
-                } else {
-                    edge(x + 1, y + 1, w - 2, h - 2, light, dark)
-                    edge(x + 2, y + 2, w - 4, h - 4, light, 0x808080)
                 }
             } else {
                 kind := c.Style & buttonKindMask
@@ -516,6 +532,11 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
 
                 side := min(14, gap - 2)
 
+                if background != face {
+                    //the selector keeps its system face inside a colored caption
+                    fill(x, y + (h - side) / 2, side, side, face)
+                }
+
                 v.choiceButton(
                     x,
                     y + (h - side) / 2,
@@ -530,7 +551,16 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
 
         case wcEntryField: // WC_ENTRYFIELD
             fill(x, y, w, h, light)
-            edge(x, y, w, h, dark, light)
+
+            //nested readouts can share the surrounding field's single bevel
+            if c.Style & entryMargin != 0 {
+                const inset = 1 // Logical pel between the two recessed edges.
+
+                edge(x, y, w, h, p.systemColor(sysClrButtonDark), light)
+                edge(x + inset, y + inset, w - 2 * inset, h - 2 * inset, pmColor(clrBlack), face)
+            } else if p.systemClasses[p.parents[c.Handle]] != wcEntryField {
+                edge(x, y, w, h, dark, light)
+            }
 
             left += 2
 
@@ -609,6 +639,18 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
         return
     }
 
+    if c.Class == wcEntryField {
+        space := w - metrics.Width(caption)
+
+        switch c.Style & entryAlignment {
+            case entryCenter:
+                left = x + space / 2
+
+            case entryRight:
+                left = x + space - (left - x)
+        }
+    }
+
     if c.Class == wcSpinButton {
         //align the clipped value within the entry, excluding the arrow button
         space := w - spinArrowWidth - metrics.Width(caption)
@@ -642,6 +684,59 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             metrics.UnderlineSize(),
             run.RGB(),
         )
+    }
+}
+
+// Standard PM push-button shades from PMWIN.H, distinct from logical GPI colors.
+const (
+    sysClrButtonDefault = -38 // SYSCLR_BUTTONDEFAULT
+    sysClrButtonDark    = -39 // SYSCLR_BUTTONDARK
+    sysClrButtonLight   = -41 // SYSCLR_BUTTONLIGHT
+)
+
+// drawPushButton paints the PM rim inside the control's hit rectangle.
+// Only BS_DEFAULT occupies the outer pel. A press reverses the inner bevel
+// while preserving the assigned face and the default command indicator.
+func (p *Presentation) drawPushButton(v *ClientView, c dialogItem, y int, pressed bool) {
+    const (
+        rim   = 1 // Logical pel reserved for the default indicator.
+        bevel = 2 // Highlight and shadow thickness in logical pels.
+    )
+
+    x, w, h := c.X, c.W, c.H
+    face := p.controlFace()
+
+    if rgb, ok := p.windows.colors[sysClrButtonMiddle]; ok {
+        face = rgb
+    }
+
+    middle := p.buttonParameterColor(c.Handle, ppButtonBackgroundColor, face)
+
+    if c.Style & bsNoBorder != 0 || min(w, h) <= 2 * rim {
+        v.fillControl(x, y, w, h, middle)
+
+        return
+    }
+
+    light := p.buttonParameterColor(c.Handle, ppButtonBorderLightColor, p.systemColor(sysClrButtonLight))
+    dark := p.buttonParameterColor(c.Handle, ppButtonBorderDarkColor, p.systemColor(sysClrButtonDark))
+    outer := dark
+
+    if c.Style & bsDefault != 0 {
+        v.controlEdge(x, y, w, h, p.systemColor(sysClrButtonDefault), light)
+
+        outer = middle
+    }
+
+    v.fillControl(x + rim, y + rim, w - 2 * rim, h - 2 * rim, middle)
+    v.controlEdge(x + rim, y + rim, w - 2 * rim, h - 2 * rim, outer, light)
+
+    if pressed {
+        light, dark = dark, light
+    }
+
+    for i := rim + 1; i <= rim + bevel && 2 * i < min(w, h); i++ {
+        v.controlEdge(x + i, y + i, w - 2 * i, h - 2 * i, light, dark)
     }
 }
 

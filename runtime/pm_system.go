@@ -21,6 +21,19 @@ func (m *Machine) winAlarm(p params) int {
     return pmTrue
 }
 
+// pcCodePage is the original IBM PC encoding used by US PM applications.
+const pcCodePage = 437
+
+// queueEncoding returns the PM keyboard and control code page. DOS file
+// names and the console continue to use the process encoding.
+func (m *Machine) queueEncoding() int {
+    if m.queuePage == pcCodePage {
+        return pcCodePage
+    }
+
+    return guestCodePage
+}
+
 // winQueryCp returns the code page of the session's PM message queue.
 // A null handle denotes the calling thread's queue.
 func (m *Machine) winQueryCp(p params) int {
@@ -28,38 +41,38 @@ func (m *Machine) winQueryCp(p params) int {
         return m.pmFailure(pmerrInvalidHMQ)
     }
 
-    return guestCodePage
+    return m.queueEncoding()
 }
 
-// winQueryCpList reports the same installed code page as DosQueryCp.
-// The capacity counts ULONG entries, not bytes. A size query writes nothing.
+// winQueryCpList reports the total count of PM queue encodings. The caller's
+// capacity counts ULONG entries. A size query writes nothing.
 func (m *Machine) winQueryCpList(p params) int {
-    const (
-        installedPages = 1 // The virtual session installs only CP850.
-        sizeOnly       = 0 // Query the number of installed pages without a buffer.
-    )
+    pages := [...]int{guestCodePage, pcCodePage}
+    count := min(len(pages), p[1])
 
-    if p[1] != sizeOnly {
+    if count > 0 {
         if p[2] == nullPointer {
             return m.pmFailure(pmerrParameterRange)
         }
 
-        m.words(p[2], guestCodePage)
+        m.words(p[2], pages[:count]...)
     }
 
-    return installedPages
+    return len(pages)
 }
 
-// winSetCp selects the installed queue encoding. Conversion tables for
-// other encodings do not make them available as PM keyboard code pages.
+// winSetCp selects the encoding for subsequent PM input and control text.
+// Invalid handles and unavailable pages leave the previous choice intact.
 func (m *Machine) winSetCp(p params) int {
-    if m.winQueryCp(p) != guestCodePage {
+    if m.winQueryCp(p) == pmFalse {
         return pmFalse
     }
 
-    if p[1] != guestCodePage {
+    if p[1] != guestCodePage && p[1] != pcCodePage {
         return m.pmFailure(pmerrResourceNotFound)
     }
+
+    m.queuePage = p[1]
 
     return pmTrue
 }

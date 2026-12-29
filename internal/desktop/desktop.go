@@ -173,6 +173,12 @@ func Run(m *pm.Machine, opts Options) (err error) {
         }
     }()
 
+    if m.AudioOnly() {
+        if err := playBackground(m); err != nil || m.Stopped() {
+            return err
+        }
+    }
+
     if err := initialize(); err != nil {
         return err
     }
@@ -257,7 +263,11 @@ func (w *window) dispatch(event []string) error {
             }
 
         case "scroll":
-            return w.guest.Scroll(event[1] == "down", event[2] == "page")
+            const axisArgument = 3 // Optional axis after the direction and step size.
+
+            horizontal := len(event) > axisArgument && event[axisArgument] == "horizontal"
+
+            return w.guest.ScrollAxis(event[1] == "down", event[2] == "page", horizontal)
 
         case "navigate":
             if w.guest.Context != nil {

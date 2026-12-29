@@ -2,9 +2,37 @@ package pm
 
 import "image"
 
-// winCalcFrameRect leaves the guest rectangle unchanged because seamless hosts
-// reserve chrome outside it.
-func (m *Machine) winCalcFrameRect(_ params) int {
+// winCalcFrameRect converts between frame and client bounds in PM coordinates.
+// A true fClient removes the standard frame trim. Manually assembled frames
+// and their secondary WC_FRAME windows keep client coordinates throughout
+// WM_FORMATFRAME. Their host draws the decorations outside these bounds.
+func (m *Machine) winCalcFrameRect(p params) int {
+    view := m.messageFrame(p[0])
+
+    if p[1] == nullPointer || p[0] == nullHandle ||
+        p[0] != view.frameHWND && view.systemClasses[p[0]] != wcFrame {
+        return pmFalse
+    }
+
+    if view.manualFrame || p[0] != view.frameHWND {
+        return pmTrue
+    }
+
+    border, header := view.frameTrim()
+    lower := image.Pt(border[0], border[1])
+    upper := image.Pt(border[0], border[1] + header)
+    rect := m.gpiRect(p[1])
+
+    if p[2] != pmFalse {
+        rect.Min = rect.Min.Add(lower)
+        rect.Max = rect.Max.Sub(upper)
+    } else {
+        rect.Min = rect.Min.Sub(lower)
+        rect.Max = rect.Max.Add(upper)
+    }
+
+    m.putGPIRect(p[1], rect)
+
     return pmTrue
 }
 

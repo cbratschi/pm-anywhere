@@ -1,6 +1,52 @@
 package pm
 
-import "testing"
+import (
+    "image"
+    "testing"
+)
+
+// TestFrameRect checks both directions of the standard frame conversion.
+// Manual child frames use their own client layout even before WinProcessDlg.
+func TestFrameRect(t *testing.T) {
+    const (
+        calculate = "PMWIN.704" // WinCalcFrameRect.
+        bounds    = rasterPage  // Packed four-LONG RECTL on the scratch page.
+    )
+
+    m := newAPIMachine(t)
+    m.frameFlags = fcfDlgBorder | fcfTitleBar | fcfMenu
+    client := image.Rect(-7, 11, 113, 63) // Signed, nonsquare bounds catch swapped coordinates.
+    inset := image.Pt(systemValue(svCxDlgFrame), systemValue(svCyDlgFrame))
+    header := systemValue(svCyTitleBar) + systemValue(svCyMenu) + systemValue(svCyBorder)
+    outer := image.Rectangle{
+        Min: client.Min.Sub(inset),
+        Max: client.Max.Add(inset).Add(image.Pt(0, header)),
+    }
+
+    m.putGPIRect(bounds, client)
+
+    if callOrdinal(t, m, calculate, m.frameHWND, bounds, pmFalse) != pmTrue || m.gpiRect(bounds) != outer {
+        t.Fatal("standard frame trim was lost")
+    }
+
+    if callOrdinal(t, m, calculate, m.frameHWND, bounds, pmTrue) != pmTrue || m.gpiRect(bounds) != client {
+        t.Fatal("standard frame conversion did not round-trip")
+    }
+
+    m.manualFrame = true
+    secondary := m.next()
+    m.systemClasses[secondary] = wcFrame
+    m.parents[secondary] = hwndDesktop
+
+    if callOrdinal(t, m, calculate, secondary, bounds, pmFalse) != pmTrue || m.gpiRect(bounds) != client {
+        t.Fatal("valid secondary frame rejected or sized with the main frame decorations")
+    }
+
+    if callOrdinal(t, m, calculate, m.clientHWND, bounds, pmFalse) != pmFalse ||
+        callOrdinal(t, m, calculate, secondary, nullPointer, pmTrue) != pmFalse {
+        t.Fatal("accepted invalid frame or rectangle")
+    }
+}
 
 // TestWindowPlacement saves a PMTree-style profile entry, destroys the
 // original window and restores the entry into a new window on the same drive.

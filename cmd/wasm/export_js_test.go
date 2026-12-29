@@ -18,6 +18,7 @@ func TestExportSelection(t *testing.T) {
         backup    = "C:\\BACKUP\\NOTES.TXT"
         script    = "C:\\START.CMD"
         emptyFile = "C:\\EMPTY.BIN"
+        drawing   = "C:\\TREE.MET"
         text      = "Gr\x81ezi\r\n" // CP850 text must survive a browser round trip.
         binary    = "\x00\xff\x00"  // Neither a text conversion nor a terminating NUL is valid.
     )
@@ -28,6 +29,7 @@ func TestExportSelection(t *testing.T) {
         backup:    binary,
         script:    "echo test",
         emptyFile: "",
+        drawing:   binary,
     }
 
     for name, data := range inputs {
@@ -40,6 +42,12 @@ func TestExportSelection(t *testing.T) {
 
     if err != nil || name != "NOTES.TXT" || string(data) != text {
         t.Fatalf("document %q, contents %q, error %v", name, data, err)
+    }
+
+    name, data, err = exportSelection(m, js.ValueOf([]any{drawing}))
+
+    if err != nil || name != "TREE.MET" || string(data) != binary {
+        t.Fatalf("metafile %q, contents %q, error %v", name, data, err)
     }
 
     name, data, err = exportSelection(m, js.ValueOf([]any{script}))

@@ -94,7 +94,7 @@ func unsafeExportCharacter(r rune) bool {
 func downloadName(base string) string {
     switch strings.ToLower(path.Ext(base)) {
         case ".bin", ".txt", ".log", ".pas", ".xml", ".bmp", ".bma", ".ico", ".png",
-            ".gif", ".jpg", ".jpeg", ".tif", ".tiff", ".pcx", ".tga", ".sav", ".dsg":
+            ".gif", ".jpg", ".jpeg", ".tif", ".tiff", ".pcx", ".tga", ".met", ".sav", ".dsg":
             return base
     }
 

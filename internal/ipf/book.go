@@ -21,6 +21,7 @@ var le = binary.LittleEndian
 type Book struct {
     Title  string
     Topics []Topic
+    Index  []Keyword // Optional IPFC primary and secondary index in display order.
 
     data   []byte
     words  []string
@@ -32,11 +33,13 @@ type Book struct {
 
 // Topic identifies a table of contents row. Hidden topics remain link targets.
 type Topic struct {
-    Title  string
-    Level  int
-    Hidden bool
+    Title        string
+    Level        int
+    Hidden       bool
+    WidthPercent int // Requested panel width, zero for nonpercentage sizes.
 
-    cells []byte // Little-endian cell numbers in display order.
+    cells    []byte // Little-endian cell numbers in display order.
+    noSearch bool   // Authored IPFC exclusion, independent of TOC visibility.
 }
 
 // region returns a range inside data or nil for an invalid offset or length.
@@ -105,6 +108,8 @@ func Open(data []byte) (*Book, error) {
         return nil, errBook
     }
 
+    book.Index = book.readIndex(encoding)
+
     return book, nil
 }
 
@@ -156,9 +161,85 @@ func decode(encoding *charmap.Charmap, raw []byte) string {
     return text.String()
 }
 
+// topicPayload locates the cell list and title in an IPFC contents record.
+// An extended record can describe several optional panel attributes. Only
+// the five fields defined by the on-disk ExtTocEntry layout occupy space
+// after its flags. Save relative widths and search exclusions on the topic.
+// A nil result indicates an incomplete header or attribute list.
+func (t *Topic) topicPayload(record []byte) []byte {
+    const (
+        header         = 3 // Record length, flags and cell count.
+        extended       = 0x20
+        attributeBytes = 2                    // USHORT field or flag word.
+        geometryBytes  = 1 + 2 * attributeBytes // Unit selectors and two coordinates.
+        hasPosition    = 0x0001
+        hasSize        = 0x0002
+        hasStyle       = 0x0008
+        noSearch       = 0x0010
+        hasControls    = 0x0040
+        hasGroup       = 0x0400
+        widthMask      = 0x0f // Low nibble of PageSize stores the horizontal units.
+        percent        = 1    // RELATIVE_PERCENT in the extended TOC.
+        widthOffset    = 1    // USHORT following the packed unit selectors.
+    )
+
+    if len(record) < header {
+        return nil
+    }
+
+    if record[1] & extended == 0 {
+        return record[header:]
+    }
+
+    start := header + attributeBytes
+
+    if len(record) < start {
+        return nil
+    }
+
+    flags := le.Uint16(record[header:])
+
+    if flags & hasPosition != 0 {
+        start += geometryBytes
+    }
+
+    if flags & hasSize != 0 {
+        if start + geometryBytes > len(record) {
+            return nil
+        }
+
+        if record[start] & widthMask == percent {
+            t.WidthPercent = int(le.Uint16(record[start + widthOffset:]))
+        }
+
+        start += geometryBytes
+    }
+
+    for _, mask := range []uint16{hasStyle, hasGroup, hasControls} {
+        if flags & mask != 0 {
+            start += attributeBytes
+        }
+    }
+
+    if start > len(record) {
+        return nil
+    }
+
+    t.noSearch = flags & noSearch != 0
+
+    return record[start:]
+}
+
 // readTopics validates each variable-length contents record against the
 // declared contents section before reading its cell references and title.
 func (b *Book) readTopics(encoding *charmap.Charmap) bool {
+    const (
+        cellBytes       = 2 // One USHORT cell index per reference.
+        cellOffsetBytes = 4 // An absolute ULONG offset per global cell.
+        levelMask       = 0x0f
+        hidden          = 0x40
+    )
+
     count := int(le.Uint16(b.data[8:]))
     start := offset(b.data, 10)
     contents := region(b.data, start, offset(b.data, 14))
@@ -178,29 +259,29 @@ func (b *Book) readTopics(encoding *charmap.Charmap) bool {
         }
 
         record := region(contents, pos - start, int(contents[pos - start]))
+        topic := &b.Topics[i]
+        payload := topic.topicPayload(record)
 
-        if len(record) < 3 || record[1] & 0x20 != 0 {
+        if payload == nil {
             return false
         }
 
-        end := 3 + 2 * int(record[2])
+        end := cellBytes * int(record[2])
 
-        if end > len(record) {
+        if end > len(payload) {
             return false
         }
 
-        for j := 3; j < end; j += 2 {
-            if int(le.Uint16(record[j:])) >= len(b.cells) / 4 {
+        for j := 0; j < end; j += cellBytes {
+            if int(le.Uint16(payload[j:])) >= len(b.cells) / cellOffsetBytes {
                 return false
             }
         }
 
-        b.Topics[i] = Topic{
-            Title:  decode(encoding, record[end:]),
-            Level:  int(record[1] & 15),
-            Hidden: record[1] & 0x40 != 0,
-            cells:  record[3:end],
-        }
+        topic.Title = decode(encoding, payload[end:])
+        topic.Level = int(record[1] & levelMask)
+        topic.Hidden = record[1] & hidden != 0
+        topic.cells = payload[:end]
     }
 
     return true

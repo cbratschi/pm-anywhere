@@ -1,10 +1,40 @@
 package desktop
 
 import (
+    "fmt"
     "time"
 
     pm "pmanywhere/runtime"
 )
+
+// playBackground pumps a PM object window until the program exits or
+// creates a frame. It uses the regular host output and mixer without
+// opening an empty Tk window. Completion still runs in the guest.
+func playBackground(m *pm.Machine) error {
+    var mixer nativeMixer
+    var output audioOutput
+
+    defer output.close()
+
+    for m.AudioOnly() {
+        mixer.sync(m)
+        output.play(m.TakeAudio())
+
+        delay := m.WakeDelay()
+
+        if delay <= 0 {
+            return fmt.Errorf("background player has no pending audio or PM timer")
+        }
+
+        time.Sleep(time.Duration(delay) * time.Millisecond)
+
+        if _, err := m.WakeWorker(); err != nil {
+            return err
+        }
+    }
+
+    return nil
+}
 
 // audioQueueLimit bounds native playback backlog to the maximum number
 // of buffers accepted in a single virtual DART submission.

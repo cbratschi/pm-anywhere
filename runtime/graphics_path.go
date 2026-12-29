@@ -134,7 +134,7 @@ func contourRegion(contours [][]pair, winding bool) ([]image.Rectangle, bool) {
 
 // deviceContours transforms a copy so a conversion never mutates a saved path.
 func (s *graphicsSpace) deviceContours(contours [][]pair) ([][]pair, bool) {
-    transform := s.model.then(s.deviceTransform())
+    transform := s.worldToDevice()
     mapped := make([][]pair, len(contours))
 
     for i, points := range contours {

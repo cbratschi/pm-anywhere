@@ -1,17 +1,19 @@
 package ipf
 
-// Span represents one word, line break or inline picture in document order.
+// Span represents one word, line break, automatic panel or inline picture.
 // A line break contains one newline, a paragraph break contains two.
 type Span struct {
-    Text     string
-    Space    bool // Insert a space before this word unless it starts a line.
-    Indent   int  // Left margin in text columns.
-    Bold     bool
-    Italic   bool
-    Fixed    bool
-    Link     int // Local topic index, or -1 outside a link.
-    Picture  int // Absolute file offset, or zero for text.
-    Centered bool
+    Text      string
+    Space     bool // Insert a space before this word unless it starts a line.
+    Indent    int  // Left margin in text columns.
+    Bold      bool
+    Italic    bool
+    Fixed     bool
+    Link      int  // Local topic index, or -1 outside a link.
+    Automatic bool // IPFC automatic link. The destination supplies the content.
+    Split     bool // An automatically opened child panel alongside the main topic.
+    Picture   int  // Absolute file offset, or zero for text.
+    Centered  bool
 }
 
 // decoder retains formatting and pending word spacing across cell boundaries.
@@ -163,11 +165,28 @@ func (d *decoder) escape(code byte, data []byte) bool {
             d.style.Bold = data[0] == 2 || data[0] == 4 || data[0] == 6
 
         case 0x05:
-            if len(data) < 2 || int(le.Uint16(data)) >= len(d.book.Topics) {
+            const (
+                targetBytes = 2 // Little-endian TOC index.
+                flagBytes   = 2 // Optional IPFC link flags before viewport parameters.
+                automatic   = 0x40
+                split       = 0x80
+            )
+
+            if len(data) < targetBytes || int(le.Uint16(data)) >= len(d.book.Topics) {
                 return false
             }
 
-            d.style.Link = int(le.Uint16(data))
+            target := int(le.Uint16(data))
+
+            if len(data) >= targetBytes + flagBytes && data[targetBytes] & automatic != 0 {
+                d.spans = append(d.spans, Span{
+                    Link:      target,
+                    Automatic: true,
+                    Split:     data[targetBytes] & split != 0,
+                })
+            } else {
+                d.style.Link = target
+            }
 
         case 0x08:
             d.style.Link = -1

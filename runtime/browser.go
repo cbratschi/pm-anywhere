@@ -672,6 +672,12 @@ func (m *Machine) canPreview(name string) bool {
 // Scroll asks the active client or dialog to move by a line or a page.
 // In column mode File Browser may provide a horizontal scrollbar instead.
 func (m *Machine) Scroll(down, page bool) error {
+    return m.ScrollAxis(down, page, false)
+}
+
+// ScrollAxis delivers a wheel or trackpad step to the matching frame axis.
+// File Browser and one-axis dialogs keep their original control routing.
+func (m *Machine) ScrollAxis(down, page, horizontal bool) error {
     code := scrollLineUp
 
     switch {
@@ -695,6 +701,14 @@ func (m *Machine) Scroll(down, page bool) error {
         }
 
         return nil
+    }
+
+    bottom := m.horizontalBar()
+
+    if bottom.handle != nullHandle && (horizontal || m.verticalControl() == nullHandle) {
+        m.post(event{bottom.owner, wmHScroll, bottom.id, code << wordBits})
+
+        return m.Run()
     }
 
     if m.ScrollableDialog() || m.children[pair{m.frameHWND, fidVertScroll}] != nullHandle {

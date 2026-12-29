@@ -2,16 +2,17 @@ package pm
 
 import "testing"
 
-// TestPMQueueCodePage checks PMCalc's WinSetCp import against the installed
-// queue page. The list capacity is an element count even on 64-bit hosts.
+// TestPMQueueCodePage checks selection, conversion and bounded queue lists.
+// The list capacity is an element count even on 64-bit hosts.
 func TestPMQueueCodePage(t *testing.T) {
     const (
         query       = "PMWIN.810" // WinQueryCp.
         list        = "PMWIN.811" // WinQueryCpList.
         selectPage  = "PMWIN.857" // WinSetCp.
-        installed   = 1           // The virtual session installs CP850 only.
+        installed   = 2           // Western European and US PC queue encodings.
+        firstOnly   = 1           // Room for just the default page.
         sizeOnly    = 0           // Return the count without writing entries.
-        unavailable = 437         // A converter exists but not a second queue code page.
+        unavailable = 1252        // Windows conversion table, unavailable to PM queues.
         output      = rasterPage
         guard       = 0xa5a55a5a // Detect a stray second ULONG.
     )
@@ -21,9 +22,23 @@ func TestPMQueueCodePage(t *testing.T) {
     m.words(output, guard, guard)
 
     if callOrdinal(t, m, list, pmAnchor, sizeOnly, nullPointer) != installed ||
-        callOrdinal(t, m, list, pmAnchor, installed + 1, output) != installed ||
+        callOrdinal(t, m, list, pmAnchor, firstOnly, output) != installed ||
         m.word(output) != guestCodePage || m.word(output + dwordBytes) != guard {
         t.Fatal("code-page query wrote the wrong number of entries")
+    }
+
+    if callOrdinal(t, m, list, pmAnchor, installed, output) != installed ||
+        m.word(output + dwordBytes) != pcCodePage ||
+        callOrdinal(t, m, selectPage, pmQueue, pcCodePage) != pmTrue ||
+        callOrdinal(t, m, query, pmQueue) != pcCodePage {
+        t.Fatal("missing PC code page or failed queue switch")
+    }
+
+    //CP437 PI occupies the same byte as CP850 LATIN CAPITAL LETTER O WITH GRAVE
+    m.write(output, []byte{0xe3, 0})
+
+    if m.queueText(output) != "π" || m.text(output) != "Ò" {
+        t.Fatal("PM and DOS encodings did not remain independent")
     }
 
     if callOrdinal(t, m, selectPage, pmQueue, guestCodePage) != pmTrue ||

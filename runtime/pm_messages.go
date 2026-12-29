@@ -5,6 +5,7 @@ package pm
 const (
     wmSetWindowParams    = 0x0a  // WM_SETWINDOWPARAMS
     wmQueryWindowParams  = 0x0b  // WM_QUERYWINDOWPARAMS
+    wmActivate           = 0x0d  // WM_ACTIVATE
     wmSetFocus           = 0x0f  // WM_SETFOCUS
     wmSysCommand         = 0x21  // WM_SYSCOMMAND
     wmTimer              = 0x24  // WM_TIMER
@@ -47,8 +48,9 @@ const (
     wmContextMenu        = 0x424 // WM_CONTEXTMENU
 )
 
-// bmQueryCheck and bmSetCheck exchange a button’s check state.
+// bmClick activates a button. The check messages exchange its current state.
 const (
+    bmClick      = 0x120 // BM_CLICK
     bmQueryCheck = 0x124 // BM_QUERYCHECK
     bmSetCheck   = 0x125 // BM_SETCHECK
 )

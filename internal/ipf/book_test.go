@@ -3,6 +3,7 @@ package ipf
 import (
     "bytes"
     "image"
+    "slices"
     "testing"
 )
 
@@ -69,6 +70,93 @@ func sampleBook() []byte {
     return data
 }
 
+// TestExtendedTopics checks optional IPFC panel fields, the authored width
+// and search exclusions. The packed flags select position, dimensions,
+// viewport, style, no-search, control group, window group and parent.
+func TestExtendedTopics(t *testing.T) {
+    const (
+        tocStart      = 10 // HSP absolute TOC record area and byte length.
+        tocSize       = 14
+        tocIndex      = 180 // Absolute offsets of both records in sampleBook.
+        offsetBytes   = 4
+        cellStart     = 21 // Header, 16-bit flags and all five optional fields.
+        expectedWidth = 30 // Percent, from the horizontal PageSize field.
+    )
+
+    first := []byte{
+        27, 0x21, 1, 0x5f, 0x0c,
+        0x44, 1, 0, 4, 0,
+        0x11, 30, 0, 100, 0,
+        0x08, 0x67, 1, 0, 2, 0,
+        0, 0, 'H', 'o', 'm', 'e',
+    }
+    second := []byte("\x08\x42\x01\x00\x00Two")
+    data := sampleBook()
+    start := len(data)
+
+    le.PutUint32(data[tocStart:], uint32(start))
+    le.PutUint32(data[tocSize:], uint32(len(first) + len(second)))
+    le.PutUint32(data[tocIndex:], uint32(start))
+    le.PutUint32(data[tocIndex + offsetBytes:], uint32(start + len(first)))
+
+    data = append(data, first...)
+    data = append(data, second...)
+
+    book, err := Open(data)
+
+    if err != nil || book.Topics[0].Title != "Home" || book.Topics[0].WidthPercent != expectedWidth {
+        t.Fatalf("lost the extended TOC record: %v", err)
+    }
+
+    if spans, err := book.Article(0); err != nil || len(spans) == 0 || spans[0].Text != "Hello" {
+        t.Fatalf("incorrect cell offset after panel attributes: %v", err)
+    }
+
+    if hits, complete := book.Search("Hello"); !complete || !slices.Equal(hits, []int{1}) {
+        t.Fatalf("search exclusion leaked to another topic: %v", hits)
+    }
+
+    for size := 0; size <= cellStart; size++ {
+        data[start] = byte(size)
+
+        if _, err := Open(data); err == nil {
+            t.Fatalf("accepted %d bytes of the extended record", size)
+        }
+    }
+}
+
+// TestAutomaticPanels checks a split link and a dependent link followed
+// by an ordinary dictionary word. Neither link changes the word's style.
+func TestAutomaticPanels(t *testing.T) {
+    const (
+        streamLength = 234 // Cell text length in sampleBook, followed by byte codes.
+        stream       = 236
+        spanCount    = 3 // Two automatic targets and one unlinked word.
+        noLink       = -1
+    )
+
+    data := sampleBook()
+    raw := []byte{0xff, 6, 5, 1, 0, 0xc0, 0, 0xff, 6, 5, 0, 0, 0x44, 2, 1}
+
+    le.PutUint16(data[streamLength:], uint16(len(raw)))
+    copy(data[stream:], raw)
+
+    book, err := Open(data)
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    parts, err := book.Article(0)
+
+    if err != nil || len(parts) != spanCount ||
+        !parts[0].Automatic || !parts[0].Split || parts[0].Link != 1 ||
+        !parts[1].Automatic || parts[1].Split || parts[1].Link != 0 ||
+        parts[2].Text != "Hello" || parts[2].Link != noLink {
+        t.Fatalf("incorrect local panel links: %+v, %v", parts, err)
+    }
+}
+
 // TestBook checks local links, spacing around punctuation and hidden panels.
 func TestBook(t *testing.T) {
     book, err := Open(sampleBook())
@@ -100,6 +188,110 @@ func TestBook(t *testing.T) {
         spans[1].Text != "world" || !spans[1].Space || spans[1].Link != 1 ||
         spans[2].Text != "!" || spans[2].Space || spans[2].Link != -1 {
         t.Fatalf("unexpected text or link boundaries %+v", spans)
+    }
+}
+
+// TestKeywordIndex checks a two-level index with a hidden target and makes
+// sure a malformed optional index leaves the rest of the manual readable.
+func TestKeywordIndex(t *testing.T) {
+    const (
+        countOffset = 34 // nindex, indexstart and indexlen in the HSP header.
+        startOffset = 36
+        sizeOffset  = 40
+        count       = 2 // One primary and one secondary keyword.
+        first       = 0 // Home is the first TOC entry.
+        second      = 1 // Two is a hidden topic in sampleBook.
+    )
+
+    //packed byte length, level, extension count, USHORT topic and unpadded text
+    records := []byte("\x04\x01\x00\x00\x00Main\x03\x02\x00\x01\x00Sub")
+    data := sampleBook()
+
+    le.PutUint16(data[countOffset:], count)
+    le.PutUint32(data[startOffset:], uint32(len(data)))
+    le.PutUint32(data[sizeOffset:], uint32(len(records)))
+
+    data = append(data, records...)
+    book, err := Open(data)
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    want := []Keyword{{
+        Text:  "Main",
+        Topic: first,
+    }, {
+        Text:      "Sub",
+        Topic:     second,
+        Secondary: true,
+    }}
+
+    if !slices.Equal(book.Index, want) {
+        t.Fatalf("incorrect keyword list %+v", book.Index)
+    }
+
+    for _, at := range []int{countOffset, startOffset, sizeOffset, len(data) - len(records)} {
+        bad := bytes.Clone(data)
+        bad[at] = 0xff // Oversized count, file offset, byte length or first keyword.
+        fallback, err := Open(bad)
+
+        if err != nil || len(fallback.Index) != 0 || fallback.Topics[first].Title != "Home" {
+            t.Fatalf("damaged optional index at %d broke the contents, %v", at, err)
+        }
+    }
+}
+
+// TestSearch checks matches across a local link, whitespace and punctuation,
+// including direct matches in a hidden topic's title.
+func TestSearch(t *testing.T) {
+    book, err := Open(sampleBook())
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    for _, tc := range []struct {
+        phrase string
+        want   []int
+    }{{
+        phrase: "  HELLO\tworld! ",
+        want:   []int{0, 1}, // The hidden topic reuses the same text cell.
+    }, {
+        phrase: "home",
+        want:   []int{0},
+    }, {
+        phrase: "two",
+        want:   []int{1},
+    }, {
+        phrase: "missing",
+    }, {
+        phrase: " \t",
+    }} {
+        hits, complete := book.Search(tc.phrase)
+
+        if !complete || !slices.Equal(hits, tc.want) {
+            t.Errorf("search %q returned %v, complete %t", tc.phrase, hits, complete)
+        }
+    }
+
+    //an unreadable body must not hide later matches or claim a complete scan
+    const cellOffset = 196 // First cell address in sampleBook.
+
+    damaged := sampleBook()
+
+    le.PutUint32(damaged[cellOffset:], uint32(len(damaged)))
+
+    book, err = Open(damaged)
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    hits, complete := book.Search("two")
+
+    if complete || !slices.Equal(hits, []int{1}) {
+        t.Errorf("damaged search returned %v, complete %t", hits, complete)
     }
 }
 

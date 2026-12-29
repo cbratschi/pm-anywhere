@@ -6,27 +6,34 @@ const maxMetafiles = 256
 
 // gpiLoadMetaFile loads a bounded immutable copy of an existing virtual file.
 func (m *Machine) gpiLoadMetaFile(p params) int {
-    files := m.services.metafiles
     key := m.Drive.resolve(m.text(p[1]))
     data := m.Drive.files[key]
 
-    if len(data) == 0 || len(data) > maxFile || len(files) >= maxMetafiles {
+    if !m.canStoreMetafile(len(data)) {
         return nullHandle
     }
 
-    total := len(data)
+    return m.storeMetafile(append([]byte(nil), data...))
+}
 
-    for _, other := range files {
-        total += len(other)
+// canStoreMetafile applies the same guest byte and handle limits to loaded
+// files and to new pictures returned by DevCloseDC.
+func (m *Machine) canStoreMetafile(size int) bool {
+    files := m.services.metafiles
+
+    if size <= 0 || size > maxFile || len(files) >= maxMetafiles {
+        return false
     }
 
-    if total > maxFile {
-        return nullHandle
+    for _, file := range files {
+        size += len(file)
+
+        if size > maxFile {
+            return false
+        }
     }
 
-    data = append([]byte(nil), data...)
-
-    return m.storeMetafile(data)
+    return true
 }
 
 // gpiCopyMetaFile gives an existing PM metafile another handle without duplicating

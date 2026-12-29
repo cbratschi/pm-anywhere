@@ -52,7 +52,7 @@ func (p *Presentation) currentPattern(h int) bitmapPattern {
         return pattern
     }
 
-    origin, ok := s.model.then(s.deviceTransform()).apply(area.fields[6])
+    origin, ok := s.worldToDevice().apply(area.fields[6])
 
     if ok {
         pattern.origin = image.Pt(origin[0], origin[1])

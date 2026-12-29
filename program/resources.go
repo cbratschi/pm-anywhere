@@ -24,12 +24,17 @@ type Companions struct {
 // DocumentArgument gives the first imported document a path relative to
 // the application's private directory. Programs installed at the root
 // can rely on an absolute path when constructing a file picker mask.
+// Keep a name containing whitespace together as one OS/2 argument.
 func (c Companions) DocumentArgument(name string) string {
-    if c.Directory != nil {
-        return name
+    if c.Directory == nil {
+        name = "C:\\" + name
     }
 
-    return "C:\\" + name
+    if strings.ContainsAny(name, " \t") {
+        return "\"" + name + "\""
+    }
+
+    return name
 }
 
 // ArchiveInputs selects the directory containing the chosen executable

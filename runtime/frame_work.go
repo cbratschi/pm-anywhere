@@ -52,6 +52,7 @@ func (m *Machine) WakeWorker() (bool, error) {
 
         if m.Modal() {
             //the sequencer belongs to the process even while WinDlgBox owns input
+            m.playElement(time.Now())
             m.playMusic(time.Now())
 
             return false, nil

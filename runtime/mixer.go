@@ -49,7 +49,7 @@ type mixCompletion struct {
 // AudioReady reports when output levels should be sampled just before
 // sending new music or waveform data to the host.
 func (m *Machine) AudioReady() bool {
-    return len(m.sequence.ready) != 0 ||
+    return len(m.sequence.ready) != 0 || len(m.element.ready) != 0 ||
         len(m.audio.ready) != 0 && !time.Now().Before(m.audio.wake)
 }
 
@@ -69,6 +69,12 @@ func (m *Machine) TakeAudio() []AudioPacket {
     }
 
     packets = m.drainWave(time.Now(), packets)
+
+    for _, packet := range m.element.ready {
+        packets = append(packets, m.mixPacket(packet))
+    }
+
+    m.element.ready = nil
 
     for _, packet := range m.sequence.ready {
         packets = append(packets, m.mixPacket(packet))
@@ -305,14 +311,20 @@ func (m *Machine) mixWrite(p params) int {
 // decode normalizes one guest buffer to signed PCM. The current output
 // controls apply later when a slice of this buffer reaches the host.
 func (a *audioMixer) decode(raw []byte) AudioPacket {
+    return decodePCM(raw, a.bits, a.rate, a.channels)
+}
+
+// decodePCM normalizes one whole-frame slice from DART or a WAVE file.
+// Eight-bit samples use unsigned silence and sixteen-bit samples are signed.
+func decodePCM(raw []byte, bits, rate, channels int) AudioPacket {
     const center = 1 << (byteBits - 1) // Unsigned PCM silence.
 
-    samples := make([]int16, len(raw) / (a.bits / byteBits))
+    samples := make([]int16, len(raw) / (bits / byteBits))
 
     for i := range samples {
         var value int
 
-        if a.bits == byteBits {
+        if bits == byteBits {
             value = (int(raw[i]) - center) << byteBits
         } else {
             value = int(int16(le.Uint16(raw[i * wordBytes:])))
@@ -321,7 +333,7 @@ func (a *audioMixer) decode(raw []byte) AudioPacket {
         samples[i] = int16(value)
     }
 
-    return AudioPacket{Rate: a.rate, Channels: a.channels, Samples: samples}
+    return AudioPacket{Rate: rate, Channels: channels, Samples: samples}
 }
 
 // completeAudio calls guest code on the process CPU only. Callbacks may

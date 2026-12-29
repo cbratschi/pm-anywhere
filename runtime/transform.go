@@ -228,46 +228,44 @@ func (m *Machine) writeTransform(current, next affine, out, mode, centerAddr int
     return pmTrue
 }
 
-// modelTransform reads or changes the world-to-model mapping of a PS.
-func (m *Machine) modelTransform(set bool, p params) int {
-    s := m.space(p[0])
-
+// spaceMatrix reads or changes a PS mapping at the precision of a guest MATRIXLF.
+func (m *Machine) spaceMatrix(matrix *affine, set bool, p params) int {
     if !set {
-        if p[1] < 1 || p[1] > 9 || p[2] == 0 {
-            return 0
+        if p[1] <= 0 || p[1] > matrixEntries || p[2] == nullPointer {
+            return pmFalse
         }
 
-        words, ok := s.model.matrixWords()
+        words, ok := matrix.matrixWords()
 
         if !ok {
-            return 0
+            return pmFalse
         }
 
         m.words(p[2], words[:p[1]]...)
 
-        return 1
+        return pmTrue
     }
 
     value, ok := m.readMatrix(p[2], p[1])
 
     if !ok {
-        return 0
+        return pmFalse
     }
 
-    result, valid := combineTransform(s.model, value, p[3])
+    result, valid := combineTransform(*matrix, value, p[3])
 
     if !valid {
-        return 0
+        return pmFalse
     }
 
     words, fits := result.matrixWords()
 
     if !fits {
-        return 0
+        return pmFalse
     }
 
     //retain only the precision representable in a guest MATRIXLF
-    s.model = affine{
+    *matrix = affine{
         xx: fixedValue(words[0]),
         xy: fixedValue(words[1]),
         yx: fixedValue(words[3]),
@@ -276,7 +274,7 @@ func (m *Machine) modelTransform(set bool, p params) int {
         dy: float64(words[7]),
     }
 
-    return 1
+    return pmTrue
 }
 
 // deviceTransform maps presentation page units into the device viewport.
@@ -293,21 +291,38 @@ func (s *graphicsSpace) deviceTransform() affine {
     }
 }
 
+// worldToDevice applies the model, default viewing and device transforms in order.
+func (s *graphicsSpace) worldToDevice() affine {
+    return s.model.then(s.defaultView).then(s.deviceTransform())
+}
+
 // coordinateTransform composes only the steps between the two requested
 // coordinate spaces. An unrelated singular world matrix must not block a
 // conversion from device to page coordinates.
 func (s *graphicsSpace) coordinateTransform(from, to int) (affine, bool) {
-    if from < 1 || from > 5 || to < 1 || to > 5 {
+    const (
+        world  = 1 // CVTC_WORLD
+        page   = 4 // CVTC_PAGE, after the default viewing transform.
+        device = 5 // CVTC_DEVICE
+    )
+
+    start, end := min(from, to), max(from, to)
+
+    if start < world || end > device {
         return affine{}, false
     }
 
     a := identityTransform
 
-    if min(from, to) == 1 && from != to {
+    if start == world && end > world {
         a = s.model
     }
 
-    if max(from, to) == 5 && from != to {
+    if start < page && end >= page {
+        a = a.then(s.defaultView)
+    }
+
+    if end == device && start < device {
         a = a.then(s.deviceTransform())
     }
 

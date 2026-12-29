@@ -203,19 +203,29 @@ func decode(b []byte) string {
     return string(text)
 }
 
+// maxGuestText limits a scalar ASCIIZ argument in guest bytes.
+const maxGuestText = 1024
+
+// stringTerminator is the single NUL byte ending an OS/2 ASCIIZ string.
+const stringTerminator = 0
+
 // text reads a bounded ASCIIZ string without crossing an unmapped page after
 // its terminator. The OS/2 null pointer represents an omitted string.
 func (c *cpu) text(p int) string {
-    const maxGuestText = 1024 // Byte limit for a NUL-terminated scalar argument.
-
     return c.textLimit(p, maxGuestText)
 }
 
 // textLimit reads at most limit guest bytes up to the first NUL, even
 // when the caller's field ends in the middle of a mapped page.
 func (c *cpu) textLimit(p, limit int) string {
-    if p == 0 {
-        return ""
+    return decode(c.stringBytes(p, limit))
+}
+
+// stringBytes reads a bounded ASCIIZ argument without assuming a code page.
+// A null address denotes an omitted string.
+func (c *cpu) stringBytes(p, limit int) []byte {
+    if p == nullPointer {
+        return nil
     }
 
     var data []byte
@@ -223,15 +233,15 @@ func (c *cpu) textLimit(p, limit int) string {
     for len(data) < limit {
         b := c.read(p, min(page - p % page, limit - len(data)))
 
-        if i := bytes.IndexByte(b, 0); i >= 0 {
-            return decode(append(data, b[:i]...))
+        if i := bytes.IndexByte(b, stringTerminator); i >= 0 {
+            return append(data, b[:i]...)
         }
 
         data = append(data, b...)
         p += len(b)
     }
 
-    return decode(data)
+    return data
 }
 
 // putText writes a NUL-terminated CP850 string into a guest buffer.
@@ -247,7 +257,7 @@ func (c *cpu) putText(p int, s string, limit int) int {
 
     b = b[:min(len(b), limit - 1)]
 
-    c.write(p, append(b, 0))
+    c.write(p, append(b, stringTerminator))
 
     return len(b)
 }

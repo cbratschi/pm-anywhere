@@ -18,6 +18,14 @@ import (
 // maxFile caps each archive and the selected uncompressed executable.
 const maxFile = drivequota.FileBytes
 
+// IsHelpFile identifies a selected OS/2 book by its file extension. The
+// IPF reader validates its contents before the host opens a window.
+func IsHelpFile(name string) bool {
+    ext := filepath.Ext(name)
+
+    return strings.EqualFold(ext, ".hlp") || strings.EqualFold(ext, ".inf")
+}
+
 // ReadFile reads a bounded regular file for import into a private drive.
 func ReadFile(path string) ([]byte, error) {
     data, _, err := readDatedFile(path)

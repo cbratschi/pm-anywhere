@@ -7,6 +7,16 @@ import (
     "time"
 )
 
+// quarterNoteSMF returns a format-zero SMF at 96 ticks per quarter with
+// A4 sounding for one quarter at the default tempo.
+func quarterNoteSMF() []byte {
+    return []byte{
+        'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96,
+        'M', 'T', 'r', 'k', 0, 0, 0, 12,
+        0, 0x90, 69, 100, 96, 0x80, 69, 0, 0, 0xff, 0x2f, 0,
+    }
+}
+
 // TestMIDIStream opens a read-only MMIO memory element, translates one
 // quarter note and feeds it to the same playlist ABI as an OS/2 program.
 func TestMIDIStream(t *testing.T) {
@@ -41,11 +51,7 @@ func TestMIDIStream(t *testing.T) {
     )
 
     //SMF type zero, 96 ticks per quarter, A4 for exactly one quarter
-    file := []byte{
-        'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96,
-        'M', 'T', 'r', 'k', 0, 0, 0, 12,
-        0, 0x90, 69, 100, 96, 0x80, 69, 0, 0, 0xff, 0x2f, 0,
-    }
+    file := quarterNoteSMF()
     expected := []byte{0x90, 69, 100, 0xf0, 0, 0, 0x3a, 96, 0xf7, 0x80, 69, 0}
 
     m := newAPIMachine(t)

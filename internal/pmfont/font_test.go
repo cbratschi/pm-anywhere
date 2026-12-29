@@ -70,6 +70,46 @@ func TestWorkplace(t *testing.T) {
     }
 }
 
+// TestSupplementalGlyphs verifies PM's PC symbols at normal and fractional
+// scale with no privately installed screen font.
+func TestSupplementalGlyphs(t *testing.T) {
+    checkCalculatorGlyphs(t)
+}
+
+// checkCalculatorGlyphs exercises repeated fallback lookups in one painter.
+// Distinct symbols must not share the cached CP850 substitution character.
+func checkCalculatorGlyphs(t *testing.T) {
+    t.Helper()
+
+    const (
+        scaled = logicalDPI * 3 / 2 // 150 percent, including fractional cell boundaries.
+        ink    = 0x111111           // Nonzero RGB identifies a painted glyph in a transparent strip.
+        limit  = 64                 // Device pixels, wider than any individual calculator caption.
+    )
+
+    var painter Painter
+
+    for _, dpi := range []int{logicalDPI, scaled} {
+        masks := make(map[string]rune)
+
+        for _, symbol := range "?π↔∙•" {
+            strip := painter.Draw(Default, string(symbol), ink, dpi, limit)
+
+            if strip == nil || strip.Bounds().Empty() || bytes.Equal(strip.Pix, make([]byte, len(strip.Pix))) {
+                t.Fatalf("missing glyph %q at %d dpi", symbol, dpi)
+            }
+
+            key := string(strip.Pix)
+
+            if other, exists := masks[key]; exists {
+                t.Fatalf("%q reused the glyph for %q at %d dpi", symbol, other, dpi)
+            }
+
+            masks[key] = symbol
+        }
+    }
+}
+
 // TestPersonalCache is optional. No IBM font or derived glyphs are fixtures.
 func TestPersonalCache(t *testing.T) {
     path := os.Getenv("PMANYWHERE_TEST_FONT")
@@ -93,6 +133,8 @@ func TestPersonalCache(t *testing.T) {
     }
 
     defer InstallWarpSans(nil)
+
+    checkCalculatorGlyphs(t)
 
     for _, bold := range []bool{false, true} {
         for _, em := range []int{12, 15} {

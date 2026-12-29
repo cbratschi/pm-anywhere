@@ -91,8 +91,8 @@ func (m *Machine) PressControl(x, y, modifiers int) (bool, error) {
         m.dragTarget != nullHandle || m.Busy(), nil
 }
 
-// DoubleClick completes the second press over a guest-painted child,
-// deferring its release while the guest is busy.
+// DoubleClick completes the second press over a guest-painted client, child or
+// subclassed dialog button, deferring its release while the guest is busy.
 // The guest decides whether to open a file, enter a directory or do nothing.
 // It returns any guest execution error.
 func (m *Machine) DoubleClick(x, y, modifiers int) error {
@@ -103,6 +103,22 @@ func (m *Machine) DoubleClick(x, y, modifiers int) error {
     }
 
     h, point := m.dialogSurface(x, y)
+
+    if h == nullHandle && !m.FixedDialog() && m.modal == nil && m.usesCanvas() {
+        if target, local := m.contextTarget(x, y); target == m.clientHWND {
+            h, point = target, local
+        }
+    }
+
+    if h == nullHandle && m.FixedDialog() {
+        button, _ := m.buttonAt(x, y)
+
+        if item, ok := m.activeDialogItem(button); ok && item.pushButton() && m.procs[button] != nullPointer {
+            localX := x - item.X
+            localY := m.sizes[m.clientHWND][1] - 1 - y - item.Y
+            h, point = button, localX & wordMask | localY << wordBits
+        }
+    }
 
     if h == nullHandle || m.windows.tracking != nil || m.windows.inputDisabled {
         return m.ClickWithModifiers(x, y, modifiers)

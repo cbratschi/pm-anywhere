@@ -16,7 +16,7 @@ func (p *Presentation) ownsWindow(hwnd int) bool {
         return false
     }
 
-    if hwnd == hwndDesktop || hwnd == p.frameHWND || hwnd == p.clientHWND ||
+    if hwnd == hwndDesktop || hwnd == hwndObject || hwnd == p.frameHWND || hwnd == p.clientHWND ||
         p.parents[hwnd] != nullHandle {
         return true
     }
@@ -247,6 +247,11 @@ func (m *Machine) winSetOwner(p params) int {
     return pmTrue
 }
 
+// queueText reads a control caption using the active PM queue encoding.
+func (m *Machine) queueText(at int) string {
+    return dialogCaption(m.stringBytes(at, maxGuestText), m.queueEncoding())
+}
+
 // winSetWindowText changes a title and updates the associated frame or
 // button label. An owner can implement custom stepping by replacing the
 // focused spin button's entry text in response to an arrow notification.
@@ -256,7 +261,7 @@ func (m *Machine) winSetWindowText(p params) int {
     previous := m.titles[p[0]]
     spin := m.parents[p[0]]
 
-    m.titles[p[0]] = m.text(p[1])
+    m.titles[p[0]] = m.queueText(p[1])
 
     if previous != m.titles[p[0]] && m.spins[spin] != nil &&
         (m.focus == spin || m.focus == p[0]) && m.children[pair{spin, spinEntryID}] == p[0] {
@@ -282,9 +287,36 @@ func (m *Machine) winSetWindowText(p params) int {
     return pmTrue
 }
 
-// winQueryWindowText copies the control title to a bounded guest buffer.
+// winQueryWindowText copies the control title in the active queue encoding.
+// Replace unrepresentable characters when crossing resource code pages.
 func (m *Machine) winQueryWindowText(p params) int {
-    return m.putText(p[2], m.titles[m.controlTarget(p[0])], p[1])
+    const terminator = 1 // Capacity includes the trailing NUL.
+
+    if p[1] < terminator || p[2] == nullPointer {
+        return 0
+    }
+
+    page := singleBytePages[m.queueEncoding()]
+
+    var data []byte
+
+    for _, ch := range m.titles[m.controlTarget(p[0])] {
+        if len(data) == p[1] - terminator {
+            break
+        }
+
+        b, ok := page.EncodeRune(ch)
+
+        if !ok {
+            b = '?'
+        }
+
+        data = append(data, b)
+    }
+
+    m.write(p[2], append(data, stringTerminator))
+
+    return len(data)
 }
 
 // winQueryWindowTextLength returns the number of characters in the control title.
@@ -389,9 +421,41 @@ func (m *Machine) winSetActiveWindow(p params) int {
         return m.pmFailure(pmerrInvalidHWND) // PMERR_INVALID_HWND
     }
 
-    m.activeWindow = p[1]
+    m.activateWindow(p[1])
 
     return pmTrue
+}
+
+// activateWindow sends WM_ACTIVATE only when the active window changes.
+// PM identifies the main window in mp2 even when FID_CLIENT receives it.
+// A guest can associate its help instance during this callback.
+func (m *Machine) activateWindow(hwnd int) {
+    old := m.activeWindow
+
+    if hwnd == old {
+        return
+    }
+
+    m.activeWindow = hwnd
+
+    if old != nullHandle && !m.destroying[old] {
+        m.notifyActivation(old, pmFalse)
+    }
+
+    if hwnd != nullHandle && m.activeWindow == hwnd {
+        m.notifyActivation(hwnd, pmTrue)
+    }
+}
+
+// notifyActivation routes a frame notification to its client when present.
+func (m *Machine) notifyActivation(hwnd, active int) {
+    target := hwnd
+
+    if child := m.children[pair{hwnd, fidClient}]; child != nullHandle {
+        target = child
+    }
+
+    m.send(target, wmActivate, active, hwnd)
 }
 
 // winQueryActiveWindow returns the active window, modal frame or current top-level

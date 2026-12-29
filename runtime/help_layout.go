@@ -26,11 +26,73 @@ type helpFigure struct {
 // helpPage retains layout in top-left logical coordinates. Scrolling copies
 // only visible lines and never needs to decompress the source again.
 type helpPage struct {
-    title   string
-    height  int
-    runs    []TextRun
-    links   []helpLink
-    figures []helpFigure
+    title      string
+    height     int
+    runs       []TextRun
+    links      []helpLink
+    figures    []helpFigure
+    width      int // Logical pels for one panel. Zero uses the entire article area.
+    fixedRuns  int // Initial runs belonging to the stationary navigation panel.
+    fixedLinks int // Initial link hit areas in that same panel.
+    divider    int // Horizontal offset of an authored panel boundary.
+}
+
+// contentWidth returns the width available to text and illustrations.
+func (p *helpPage) contentWidth() int {
+    if p.width > 0 {
+        return p.width
+    }
+
+    return helpRight - helpLeft
+}
+
+// exampleFace keeps preformatted columns together when a narrower Courier
+// cell fits the entire example. Allow one logical pel of adjustment per cell
+// and keep the original height and line spacing. Longer examples still wrap.
+func (p *helpPage) exampleFace(spans []ipf.Span) pmfont.Face {
+    const maxAdjustment = 1 // Maximum reduction in a fixed character advance, in pels.
+
+    face := logicalFace("Courier", pmfont.Default.Size())
+    metrics := face.Metrics()
+    widest, current := 0, 0
+
+    for _, span := range spans {
+        if !span.Fixed || strings.HasPrefix(span.Text, "\n") {
+            current = 0
+
+            continue
+        }
+
+        if span.Space && current != 0 {
+            current += metrics.Width(" ")
+        }
+
+        current += metrics.Width(span.Text)
+        widest = max(current, widest)
+    }
+
+    if widest <= p.contentWidth() {
+        return face
+    }
+
+    advance := metrics.Width("M")
+    minimum := advance - maxAdjustment
+
+    for width := face.Size() - 1; width > 0; width-- {
+        candidate := face
+        candidate.BoxWidth = width
+        cell := candidate.Metrics().Width("M")
+
+        if cell < minimum {
+            break
+        }
+
+        if widest * cell <= p.contentWidth() * advance {
+            return candidate
+        }
+    }
+
+    return face
 }
 
 // layout flows dictionary words through the selected screen font. Fixed
@@ -40,7 +102,7 @@ func (p *helpPage) layout(spans []ipf.Span, book *ipf.Book) {
 
     remaining, attempts := maxPixels, 0
     normal := pmfont.Default
-    fixed := logicalFace("Courier", 12)
+    fixed := p.exampleFace(spans)
     line := max(normal.Metrics().Height(), fixed.Metrics().Height()) + 2
     x := 0
 
@@ -48,6 +110,19 @@ func (p *helpPage) layout(spans []ipf.Span, book *ipf.Book) {
         margin := min(24, span.Indent) * 6
 
         switch {
+            case span.Automatic:
+                //keep unusual arrangements and nested panels accessible without recursive expansion
+                if x > 0 {
+                    p.height += line
+                    x = 0
+                }
+
+                p.text(book.Topics[span.Link].Title, margin, p.height, normal, span.Link)
+
+                p.height += line
+
+                continue
+
             case span.Picture > 0:
                 if x > 0 {
                     p.height += line
@@ -96,7 +171,7 @@ func (p *helpPage) layout(spans []ipf.Span, book *ipf.Book) {
             gap = metrics.Width(" ")
         }
 
-        if x != 0 && x + gap + width > helpRight - helpLeft {
+        if x != 0 && x + gap + width > p.contentWidth() {
             p.height += line
             x = 0
             gap = 0
@@ -128,7 +203,7 @@ func (p *helpPage) text(text string, x, y int, face pmfont.Face, link int) {
         Text:      text,
         Color:     7,
         Font:      face,
-        clipWidth: max(1, helpRight - helpLeft - x),
+        clipWidth: max(1, p.contentWidth() - x),
     }
 
     if link >= 0 {
@@ -172,7 +247,7 @@ func (p *helpPage) figure(book *ipf.Book, span ipf.Span, remaining int) int {
     var pixels image.Image = source
 
     size := source.Bounds().Size()
-    width := helpRight - helpLeft
+    width := p.contentWidth()
 
     if size.X > width {
         height := max(1, size.Y * width / size.X)
@@ -205,6 +280,8 @@ func (p *helpPage) figure(book *ipf.Book, span ipf.Span, remaining int) int {
 // paint maps the current page to the PM client. All captions, text, images
 // and hit regions use the same logical coordinates on both host adapters.
 func (w *helpWindow) paint() {
+    const borderRGB = 0x777777 // Shared paper outline and split-panel divider.
+
     limit := max(0, w.page.height - helpViewHeight)
     top := min(max(0, w.current.top), limit)
     w.current.top = top
@@ -229,7 +306,7 @@ func (w *helpWindow) paint() {
         Y:   helpTop - helpEdge,
         W:   helpRight - helpLeft + 2 * helpEdge,
         H:   helpViewHeight + 2 * helpEdge,
-        RGB: 0x777777,
+        RGB: borderRGB,
     }, {
         X:   helpLeft - helpPadding,
         Y:   helpTop - helpPadding,
@@ -237,6 +314,12 @@ func (w *helpWindow) paint() {
         H:   helpViewHeight + 2 * helpPadding,
         RGB: 0xffffff,
     }}
+
+    titleWidth := helpRight - helpLeft
+
+    if w.search != nullHandle {
+        titleWidth = w.origins[w.search][0] - helpLeft - helpPadding
+    }
 
     title := pmfont.Default
     title.Bold = true
@@ -247,12 +330,26 @@ func (w *helpWindow) paint() {
         Text:      w.page.title,
         Font:      title,
         Color:     7,
-        clipWidth: helpRight - helpLeft,
+        clipWidth: titleWidth,
     }}
 
-    for _, run := range w.page.runs {
+    if w.page.divider > 0 {
+        w.marks[w.clientHWND] = append(w.marks[w.clientHWND], Mark{
+            X:   helpLeft + w.page.divider,
+            Y:   helpTop - helpPadding,
+            W:   helpRim,
+            H:   helpViewHeight + 2 * helpPadding,
+            RGB: borderRGB,
+        })
+    }
+
+    for i, run := range w.page.runs {
         y := run.Y - top + helpTop
         height := run.Font.Metrics().Height()
+
+        if i < w.page.fixedRuns {
+            y = run.Y + helpTop
+        }
 
         if y + height > helpBottom {
             break
@@ -285,12 +382,16 @@ func (w *helpWindow) paint() {
         w.highlight(w.page.links[w.focusLink].bounds)
     }
 
-    w.modal.picture = w.page.picture(top)
+    if w.viewer == w {
+        w.picture = w.page.picture(top)
+    } else {
+        w.modal.picture = w.page.picture(top)
+    }
 }
 
 // highlight shows keyboard focus without changing the guest book's link text.
 func (w *helpWindow) highlight(bounds image.Rectangle) {
-    area := bounds.Add(image.Pt(helpLeft, helpTop - w.current.top))
+    area := bounds.Add(image.Pt(helpLeft, helpTop - w.linkScroll(w.focusLink)))
     area = area.Intersect(image.Rect(helpLeft, helpTop, helpRight, helpBottom))
 
     if area.Empty() {

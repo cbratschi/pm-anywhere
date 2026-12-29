@@ -1,8 +1,9 @@
 package pm
 
-// bsDefault marks the button activated by Enter in a PM dialog.
+// Push-button styles select the default command and whether to draw a rim.
 const (
-    bsDefault = 0x400 // BS_DEFAULT
+    bsDefault  = 0x400  // BS_DEFAULT
+    bsNoBorder = 0x1000 // BS_NOBORDER
 )
 
 // bsPushButton and its siblings select how a button draws and reacts to a click.

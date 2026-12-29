@@ -142,8 +142,14 @@ func (p *Presentation) inFilePane(h int) bool {
     return false
 }
 
-// entryReadOnly is the ES_READONLY style of a single-line entry field.
-const entryReadOnly = 0x20
+// Single-line entry-field styles in PMWIN.H. Left alignment has no bits set.
+const (
+    entryCenter    = 0x01 // ES_CENTER
+    entryRight     = 0x02 // ES_RIGHT
+    entryAlignment = entryCenter | entryRight
+    entryMargin    = 0x08 // ES_MARGIN
+    entryReadOnly  = 0x20 // ES_READONLY
+)
 
 // readOnly reports whether the entry rejects edits from the host.
 func (c *standardControl) readOnly() bool {
@@ -668,6 +674,29 @@ func (m *Machine) editMultiline(c *standardControl, value string) error {
     m.post(event{c.owner, wmControl, c.ID & wordMask | mlnChange << wordBits, c.Handle})
 
     return m.Run()
+}
+
+// clickDialogButton delivers BM_CLICK synchronously, including during
+// WM_INITDLG when the dialog is not yet visible or accepting pointer input.
+func (m *Machine) clickDialogButton(item dialogItem) int {
+    if m.Disabled[item.Handle] {
+        return pmFalse
+    }
+
+    owner := m.owners[item.Handle]
+
+    if owner == nullHandle {
+        owner = m.parents[item.Handle]
+    }
+
+    if item.pushButton() {
+        m.send(owner, command, item.ID, cmdSrcPushButton)
+    } else {
+        m.updateCheck(item, m.dialogItems)
+        m.send(owner, wmControl, item.ID | bnClicked << wordBits, item.Handle)
+    }
+
+    return pmTrue
 }
 
 // updateCheck applies automatic button styles before BN_CLICKED. Radio groups

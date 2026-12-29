@@ -155,6 +155,10 @@ function updateOwners(task, depth) {
  * Raises the selected task together with its modal owner.
  */
 function setActive(task, focus = true) {
+    if (task?.audioOnly) {
+        return;
+    }
+
     closeMenus();
 
     active = task;
@@ -613,7 +617,7 @@ function taskButton(name, key) {
  * @param {string|null} key Catalog program or null for a selected file.
  * @param {object} [options] Guest files, existing launch progress or a frame owner.
  */
-function launch(key, { file, libraries, owner, handle, kit, start, family, progress } = {}) {
+function launch(key, { file, inputs, owner, handle, kit, start, family, progress } = {}) {
     closeMenus();
 
     byId('notice').hidden = true;
@@ -642,7 +646,7 @@ function launch(key, { file, libraries, owner, handle, kit, start, family, progr
         button,
         key,
         file,
-        libraries,
+        inputs,
         engine,
         //only guest-created windows share style, never two independent launches
         family: owner?.family || family || { style: stylePicker.value },
@@ -699,13 +703,18 @@ function launch(key, { file, libraries, owner, handle, kit, start, family, progr
 }
 
 /**
- * Associates selected application DLLs with a single program.
+ * Starts a single selected program with its DLLs and documents already on
+ * its drive. A standalone IPF book opens in a separate reader, even while
+ * another program has focus.
  * @param {FileList|File[]} files Files explicitly selected or dropped by the user.
  */
 function openFiles(files) {
     const selected = Array.from(files);
     const libraries = selected.filter((file) => /\.dll$/i.test(file.name));
     const programs = selected.filter((file) => /\.(exe|zip)$/i.test(file.name));
+    const documents = selected.filter(
+        (file) => !/\.(exe|zip|dll|ttf|otf|ttc|otc|fnt)$/i.test(file.name),
+    );
 
     if (libraries.length && programs.length !== 1) {
         report(
@@ -725,7 +734,13 @@ function openFiles(files) {
 
             report(local('Font for new windows', 'Schrift für neue Fenster') + ' · ' + file.name);
         } else if (/\.(exe|zip)$/i.test(file.name)) {
-            launch(null, { file, libraries });
+            const inputs = programs.length === 1 ? [...libraries, ...documents] : libraries;
+
+            launch(null, { file, inputs });
+        } else if (programs.length === 1) {
+            continue;
+        } else if (/\.(hlp|inf)$/i.test(file.name)) {
+            launch(null, { file });
         } else if (active) {
             sendTo(active, 'document', { file });
         } else {
@@ -843,7 +858,7 @@ async function startSession(task, acceptsTrialFiles) {
     sendTo(task, 'start', {
         key: task.key,
         file: task.file,
-        libraries: task.libraries,
+        inputs: task.inputs,
         font: fontFile,
         kit: files ? null : task.kit,
         trial: files,
@@ -857,7 +872,7 @@ async function startSession(task, acceptsTrialFiles) {
     task.installation = null;
     task.start = null;
     task.file = null;
-    task.libraries = null;
+    task.inputs = null;
 }
 
 /**
@@ -904,6 +919,26 @@ function onSessionMessage(event) {
 
         case 'present':
             presentTask(task);
+
+            break;
+
+        case 'audioOnly':
+            task.audioOnly = true;
+
+            task.progress?.finish();
+
+            task.progress = null;
+
+            button.removeAttribute('aria-busy');
+
+            button.title = local('Stop playback', 'Wiedergabe stoppen') + ' · ' + frame.title;
+            button.onclick = () => dispose(task);
+
+            if (task === active) {
+                minimize(task);
+            } else {
+                hideTask(task);
+            }
 
             break;
 
@@ -1088,7 +1123,7 @@ function switchTasks() {
     for (const task of sessions.values()) {
         const entry = taskButton(task.button.title, task.key);
 
-        entry.onclick = () => setActive(task);
+        entry.onclick = () => (task.audioOnly ? dispose(task) : setActive(task));
 
         list.append(entry);
     }
@@ -1191,6 +1226,16 @@ async function init() {
 
     await vpLauncher.init(response);
 
+    //a private offline launcher can supply local File objects before startup
+    if (location.protocol === 'file:' && offlineKit?.startFiles?.length) {
+        const files = offlineKit.startFiles;
+
+        delete offlineKit.startFiles;
+        openFiles(files);
+
+        return;
+    }
+
     if (location.hash === '#vp-ide') {
         return vpLauncher.open();
     }
@@ -1239,7 +1284,11 @@ byId('launch').onclick = () => {
     closeMenus();
     byId('file').click();
 };
-byId('file').onchange = (event) => {
+byId('openHelp').onclick = () => {
+    closeMenus();
+    byId('helpFiles').click();
+};
+byId('helpFiles').onchange = byId('file').onchange = (event) => {
     openFiles(event.target.files);
 
     event.target.value = '';

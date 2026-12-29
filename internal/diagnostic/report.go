@@ -53,6 +53,13 @@ func Failure(name string, err error, lang string) string {
                 "Der LX-Lader kann die Importe oder Adressanpassungen dieser EXE noch nicht verarbeiten.",
             )
 
+        case has("OS/2 help"):
+            explanation = local(
+                lang,
+                "Choose a compiled OS/2 Help Manager or Information Presentation Facility book (.HLP or .INF).",
+                "Eine kompilierte OS/2-Hilfedatei (.HLP oder .INF) auswählen.",
+            )
+
         case has("LX") || has("MZ header") || has("oversized EXE") || has("zip:"):
             explanation = local(
                 lang,

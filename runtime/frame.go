@@ -122,6 +122,14 @@ func (m *Machine) positionDialogControl(p params) {
 func (m *Machine) setWindowPosition(p params) {
     beforeSize, beforePos := m.sizes[p[0]], m.origins[p[0]]
 
+    if p[0] == m.frameHWND {
+        if p[6] & swpActivate != 0 {
+            m.activateWindow(p[0])
+        } else if p[6] & swpDeactivate != 0 && m.activeWindow == p[0] {
+            m.activateWindow(nullHandle)
+        }
+    }
+
     _, clientSubscribed := m.visibility[m.clientHWND]
     _, frameSubscribed := m.visibility[m.frameHWND]
     tracksFrame := clientSubscribed || frameSubscribed
@@ -273,7 +281,8 @@ const (
     queryFrameCtlCount = 0x59
 )
 
-// defaultFrame supplies the initial FID_CLIENT position for WM_FORMATFRAME.
+// defaultFrame routes frame help requests and supplies the initial FID_CLIENT
+// position for WM_FORMATFRAME.
 // A secondary frame has its own client and an independent layout request.
 func (m *Machine) defaultFrame(frame, msg, swp, rect int) int {
     const (
@@ -282,6 +291,9 @@ func (m *Machine) defaultFrame(frame, msg, swp, rect int) int {
     )
 
     switch msg {
+        case wmSysCommand, hmQueryKeys:
+            return m.frameHelp(frame, msg, swp, rect)
+
         case updateFrame:
             if frame == m.frameHWND {
                 m.pendingLayout = true

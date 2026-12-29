@@ -410,6 +410,7 @@ func view(first bool) map[string]any {
     audio := audioPackets()
     result := map[string]any{
         "title":         guest.Title(),
+        "audioOnly":     guest.AudioOnly(),
         "code":          guest.ExitCode,
         "previousFrame": guest.HasPreviousFrame(),
         "frameID":       guest.HostFrame(),

@@ -3,7 +3,6 @@ package pm
 import (
     "bytes"
     "fmt"
-    "sort"
 )
 
 // resourceAccelerator loads an RT_ACCELTABLE and records whether the
@@ -79,21 +78,7 @@ func (m *Machine) beginEnumeration(p params) int {
 
     id := m.next()
 
-    var handles []int
-
-    if p[0] == 1 && m.procs[m.clientHWND] != 0 {
-        handles = append(handles, m.frameHWND)
-    }
-
-    for key, child := range m.children {
-        if key[0] == p[0] && !m.destroying[child] {
-            handles = append(handles, child)
-        }
-    }
-
-    sort.Ints(handles)
-
-    m.enumerations[id] = handles
+    m.enumerations[id] = m.windowChildren(p[0])
 
     return id
 }
@@ -173,9 +158,10 @@ func (m *Machine) writeInitialPosition(address, handle, width, height int) {
     m.words(address, swpMove | swpSize, height, width, 0, 0, hwndTop, handle, 0, 0)
 }
 
-// standardWindow binds the registered client procedure, loads its menu and
-// delivers WM_CREATE before the initial size and paint events. It inherits
-// the nearest document frame's dimensions across temporary dialogs.
+// standardWindow loads a frame and optionally creates its registered client.
+// A null class leaves FID_CLIENT free for a later child such as a dialog.
+// A registered client receives WM_CREATE before the size and paint events.
+// The frame inherits the nearest document frame's dimensions across temporary dialogs.
 func (m *Machine) standardWindow(p params) int {
     className, caption, resourceID, clientOut := p[3], p[4], p[7], p[8]
 
@@ -194,7 +180,7 @@ func (m *Machine) standardWindow(p params) int {
 
     bounds := base.sizes[base.frameHWND]
 
-    if m.procs[m.clientHWND] != 0 {
+    if m.procs[m.clientHWND] != nullPointer {
         m.pushFrame()
 
         m.workerFrame = m.workerID != 0
@@ -204,26 +190,15 @@ func (m *Machine) standardWindow(p params) int {
 
     //object windows such as Help Manager instances can predate a visible frame
     m.parents[m.frameHWND] = hwndDesktop
-    m.parents[m.clientHWND] = m.frameHWND
-    m.parents[m.menuHWND] = m.frameHWND
     m.ResourceID = resourceID
     m.values[pair{m.frameHWND, qwlStyle}] = p[1]
-    //the frame controls initial visibility of its standard client
-    m.values[pair{m.clientHWND, qwlStyle}] = p[5] | wsVisible
+    m.systemClasses[m.frameHWND] = wcFrame
 
     if p[2] != 0 {
         m.frameFlags = m.word(p[2])
     }
 
-    //FCF_VERTSCROLL installs the standard vertical frame control
-    if p[2] != 0 && m.frameFlags & fcfVertScroll != 0 {
-        handle := m.next()
-        m.children[pair{m.frameHWND, fidVertScroll}] = handle
-        m.systemClasses[handle] = wcScrollbar
-        m.owners[handle] = m.frameHWND
-        m.parents[handle] = m.frameHWND
-        m.scrollbars[handle] = scrollbar{}
-    }
+    m.createFrameControls(m.frameHWND, m.frameFlags)
 
     if p[2] != 0 && m.frameFlags & fcfAccelTable != 0 {
         m.accels[m.frameHWND] = m.resourceAccelerator(resourceID, true)
@@ -231,21 +206,38 @@ func (m *Machine) standardWindow(p params) int {
 
     m.titles[m.frameHWND] = m.text(caption)
 
-    m.bindClass(m.clientHWND, m.text(className))
-
-    check(m.procs[m.clientHWND] != 0, "unknown PM client class")
-
-    m.children[pair{m.frameHWND, fidClient}] = m.clientHWND
-
     if res := m.Image.Resource(rtMenu, resourceID); res != nil {
         m.Menu = parseMenu(&reader{res, 0}, 0)
         m.children[pair{m.frameHWND, fidMenu}] = m.menuHWND
+        m.parents[m.menuHWND] = m.frameHWND
+        m.systemClasses[m.menuHWND] = wcMenu
     }
+
+    if className == nullPointer {
+        if clientOut != nullPointer {
+            m.words(clientOut, nullHandle)
+        }
+
+        return m.frameHWND
+    }
+
+    m.parents[m.clientHWND] = m.frameHWND
+
+    //the frame controls initial visibility of its standard client
+    m.values[pair{m.clientHWND, qwlStyle}] = p[5] | wsVisible
+
+    m.bindClass(m.clientHWND, m.text(className))
+    check(m.procs[m.clientHWND] != nullPointer, "unknown PM client class")
+
+    m.children[pair{m.frameHWND, fidClient}] = m.clientHWND
 
     //WM_CREATE can open a modeless dialog with a different frame and queue
     owner := m.Presentation
 
-    m.words(clientOut, owner.clientHWND)
+    if clientOut != nullPointer {
+        m.words(clientOut, owner.clientHWND)
+    }
+
     m.send(owner.clientHWND, create, unusedParam, unusedParam)
     owner.resize(bounds[0], bounds[1])
 
@@ -707,7 +699,7 @@ func (m *Machine) destroyWindow(hwnd int) {
         m.clearSliderScale(hwnd)
     }
 
-    delete(m.spaces, hwnd)
+    m.discardSpace(hwnd)
     delete(m.owners, hwnd)
     delete(m.systemClasses, hwnd)
     delete(m.inks, hwnd)

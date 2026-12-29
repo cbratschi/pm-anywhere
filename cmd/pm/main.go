@@ -1,4 +1,4 @@
-// Command pm starts one OS/2 LX executable in a private PM Anywhere session.
+// Command pm starts an OS/2 LX program or reads an OS/2 help book in a private session.
 package main
 
 import (
@@ -81,7 +81,7 @@ func main() {
     )
 
     flag.BoolVar(&o.headless, "headless", false, "stop a PM application at its first idle state")
-    flag.BoolVar(&o.inspect, "inspect", false, "print LX metadata without starting the CPU")
+    flag.BoolVar(&o.inspect, "inspect", false, "print LX or IPF metadata without starting the CPU")
 
     audit := flag.Bool(
         "audit",
@@ -122,7 +122,10 @@ func main() {
     })
 
     flag.Usage = func() {
-        fmt.Fprintln(flag.CommandLine.Output(), "Usage: pm [options] [program.exe | archive.zip] [file ...]")
+        fmt.Fprintln(
+            flag.CommandLine.Output(),
+            "Usage: pm [options] [program.exe | archive.zip | book.hlp | book.inf] [file ...]",
+        )
         flag.PrintDefaults()
     }
 
@@ -301,7 +304,44 @@ func (o *options) readArchive() ([]byte, error) {
     }
 }
 
-// start prepares the private drive and any companion files before running the guest.
+// startHelp opens a standalone book using the normal PM host. Inspection and
+// headless runs report the title and topic count without starting a desktop.
+func startHelp(o options, data []byte) (int, error) {
+    if o.member != "" || o.guestArgs != "" || o.apis || o.audit != nil || o.stdin ||
+        len(o.imports) != 0 || len(o.mounts) != 0 || o.export != "" {
+        return launchFailure, fmt.Errorf("open one OS/2 help file without program arguments or attachments")
+    }
+
+    viewer, err := pm.NewHelpViewer(filepath.Base(o.path), data)
+
+    if err != nil {
+        return launchFailure, err
+    }
+
+    defer viewer.Close()
+
+    viewer.SystemLanguage = o.Language
+
+    if err := viewer.Run(); err != nil {
+        return launchFailure, err
+    }
+
+    const success = 0 // Normal command-line exit status.
+
+    if o.headless || o.inspect {
+        fmt.Printf("%s   IPF   %d topics\n", viewer.Title(), viewer.HelpTopicCount())
+
+        return success, nil
+    }
+
+    if err := desktop.Run(viewer, o.Options); err != nil {
+        return launchFailure, err
+    }
+
+    return success, nil
+}
+
+// start opens a local book or prepares the private drive and any companion files before running the guest.
 // Console programs and inspection runs never enter the desktop event loop.
 func start(o options) (int, error) {
     if err := o.Validate(); err != nil {
@@ -378,6 +418,10 @@ func start(o options) (int, error) {
 
     if archive, err = o.readArchive(); err != nil {
         return 1, err
+    }
+
+    if program.IsHelpFile(o.path) {
+        return startHelp(o, archive)
     }
 
     name, data, err := program.Decode(filepath.Base(o.path), archive, o.member)

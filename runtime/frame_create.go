@@ -74,6 +74,7 @@ func (m *Machine) createFrameControls(handle, flags int) {
         {fcfTitleBar, fidTitleBar, wcTitleBar},
         {fcfSysMenu, fidSysMenu, wcMenu},
         {fcfMinMax, fidMinMax, wcButton},
+        //FCF_VERTSCROLL installs the standard vertical frame control
         {fcfVertScroll, fidVertScroll, wcScrollbar},
         {fcfHorzScroll, fidHorzScroll, wcScrollbar},
     } {
@@ -86,6 +87,10 @@ func (m *Machine) createFrameControls(handle, flags int) {
         m.children[pair{handle, part.id}] = h
         m.systemClasses[h] = part.class
         m.owners[h] = handle
+
+        if part.class == wcScrollbar {
+            m.scrollbars[h] = scrollbar{}
+        }
 
         if part.id == fidSysMenu {
             m.loadedMenus[h] = []Menu{{
@@ -193,9 +198,7 @@ func (m *Machine) showWindow(handle int, visible bool) int {
         return 0
     }
 
-    if c := m.controls[handle]; c != nil {
-        c.Style = m.values[key]
-    }
+    m.setWindowStyle(handle, m.values[key], wsVisible)
 
     if visible && m.modal != nil && m.modal.frame != nullHandle &&
         m.isDescendant(handle, m.modal.frame) {

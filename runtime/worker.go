@@ -78,7 +78,7 @@ type worker struct {
 const noWake = 0
 
 // WakeDelay returns the delay in milliseconds until the next worker turn,
-// object-window timer, video poll, DART refill or MIDI event. Zero means
+// object-window timer, video poll, audio refill or MIDI event. Zero means
 // no timer is needed. A modal loop keeps playing queued samples without
 // resuming suspended guest code or delivering DART callbacks to the dialog.
 func (m *Machine) WakeDelay() int {
@@ -87,6 +87,10 @@ func (m *Machine) WakeDelay() int {
     }
 
     next := m.audio.wake
+
+    if wake := m.element.wake; !wake.IsZero() && (next.IsZero() || wake.Before(next)) {
+        next = wake
+    }
 
     if wake := m.sequence.wake; !wake.IsZero() && (next.IsZero() || wake.Before(next)) {
         next = wake

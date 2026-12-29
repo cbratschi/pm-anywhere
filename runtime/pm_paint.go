@@ -122,6 +122,7 @@ func (m *Machine) winScrollWindow(p params) int {
 
 // winBeginPaint consumes the pending area and returns its bounding RECTL.
 // A directly sent WM_PAINT has no queued damage and uses the whole window.
+// An explicitly supplied presentation space retains its graphics and view.
 func (m *Machine) winBeginPaint(p params) int {
     hwnd := p[0]
     view := m.messageFrame(hwnd)
@@ -151,6 +152,10 @@ func (m *Machine) winBeginPaint(p params) int {
         m.putGPIRect(p[2], bounds)
     }
 
+    if p[1] != nullHandle && view.drawingWindow(p[1]) == hwnd {
+        return p[1]
+    }
+
     return hwnd
 }
 
@@ -174,9 +179,11 @@ func (p *Presentation) clearPaintSurface(hwnd int) {
     }
 }
 
-// winEndPaint restores the drawing clip from before WinBeginPaint.
+// winEndPaint restores the paint window's clip for implicit and private spaces.
 func (m *Machine) winEndPaint(p params) int {
-    m.messageFrame(p[0]).endPaintClip(p[0])
+    view := m.messageFrame(p[0])
+
+    view.endPaintClip(view.drawingWindow(p[0]))
 
     return pmTrue
 }

@@ -153,6 +153,10 @@ func (m *Machine) turnPage(book *notebook, id int) {
 func (p *Presentation) SetControlTheme(theme string) {
     legacy := theme == "warp3"
 
+    if p.viewer != nil {
+        p.viewer.translate()
+    }
+
     for current := p; current != nil; current = current.themeOwner() {
         current.ecs = theme == "ecs"
 

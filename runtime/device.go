@@ -130,14 +130,17 @@ func (m *Machine) deviceEscape(p params) int {
     return 0
 }
 
-// deviceError is the negative OS/2 DEV_ERROR result. Guest contexts
-// expose a private display and memory devices only.
+// deviceError is the negative OS/2 DEV_ERROR result.
 const deviceError = -1
 
-// memoryDevice selects an off-screen device context (OD_MEMORY).
-const memoryDevice = 8
+// These PMDEV.H contexts draw into private guest memory or a metafile.
+const (
+    metafileDevice  = 7 // OD_METAFILE
+    memoryDevice    = 8 // OD_MEMORY
+    metafileNoQuery = 9 // OD_METAFILE_NOQUERY
+)
 
-// devOpenDC opens an eligible display or memory context without loading host drivers.
+// devOpenDC opens a virtual display, memory or metafile context without host drivers.
 func (m *Machine) devOpenDC(p params) int {
     const (
         maxDevices        = 1024 // Bound retained context handles within this process.
@@ -150,6 +153,21 @@ func (m *Machine) devOpenDC(p params) int {
     }
 
     switch p[1] {
+        case metafileDevice, metafileNoQuery:
+            if len(m.recorders) >= maxMetafileRecorders {
+                return deviceError
+            }
+
+            if m.recorders == nil {
+                m.recorders = make(map[int]*metafilePage)
+            }
+
+            handle := m.next()
+            m.devices[handle] = p[1]
+            m.recorders[handle] = &metafilePage{}
+
+            return handle
+
         case screenDevice, informationDevice, memoryDevice:
             handle := m.next()
             m.devices[handle] = p[1]
@@ -161,13 +179,26 @@ func (m *Machine) devOpenDC(p params) int {
     }
 }
 
-// devCloseDC validates and releases a private device context.
+// devCloseDC releases a private device context. Metafile contexts yield
+// a new HMF on success or DEV_ERROR if recording exceeded its bounds.
 func (m *Machine) devCloseDC(p params) int {
     if _, ok := m.devices[p[0]]; !ok {
         return deviceError
     }
 
     delete(m.devices, p[0])
+
+    if page := m.recorders[p[0]]; page != nil {
+        delete(m.recorders, p[0])
+
+        data := page.document()
+
+        if !m.canStoreMetafile(len(data)) {
+            return deviceError
+        }
+
+        return m.storeMetafile(data)
+    }
 
     return rcOK
 }

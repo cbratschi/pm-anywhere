@@ -424,6 +424,23 @@ func action(_ js.Value, args []js.Value) (result any) {
 
             lastBitmap, lastPreview = nil, nil
             archive := bytesFrom(args[2])
+
+            if !independent && program.IsHelpFile(args[1].String()) {
+                reader, err := pm.NewHelpViewer(args[1].String(), archive)
+
+                if err != nil {
+                    return err.Error()
+                }
+
+                if guest != nil {
+                    guest.Close()
+                }
+
+                guest = reader
+
+                return startupView()
+            }
+
             name, data, e := program.Decode(args[1].String(), archive, member)
 
             if e != nil {
@@ -659,7 +676,10 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
         case "scroll":
-            err = guest.Scroll(args[1].Bool(), args[2].Bool())
+            const axisArgument = 3 // Optional horizontal flag following direction and page.
+
+            horizontal := len(args) > axisArgument && args[axisArgument].Bool()
+            err = guest.ScrollAxis(args[1].Bool(), args[2].Bool(), horizontal)
 
         case "editDone":
             err = guest.FinishEdit(args[1].Int(), args[2].String(), args[3].Bool())

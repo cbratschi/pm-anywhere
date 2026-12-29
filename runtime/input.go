@@ -1,7 +1,5 @@
 package pm
 
-import "golang.org/x/text/encoding/charmap"
-
 // commandTarget respects explicit ownership by a subclassed frame. The
 // focused client receives WM_CHAR, but its owner handles File commands.
 func (m *Machine) commandTarget() int {
@@ -69,7 +67,7 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
     flags, code := modifiers & keyModifiers, 0
 
     if ch > 0 {
-        b, ok := charmap.CodePage850.EncodeRune(ch)
+        b, ok := singleBytePages[m.queueEncoding()].EncodeRune(ch)
 
         if !ok {
             return nil
@@ -91,6 +89,17 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
 
     if vk == vkInsert && flags & keyModifiers == 0 {
         m.setInsertMode(m.winQuerySysValue(params{hwndDesktop, svInsertMode}) == pmFalse)
+    }
+
+    //a dialog's explicit accelerators take precedence over default Esc and Enter
+    if m.FixedDialog() {
+        table := m.tables[m.accels[m.clientHWND]]
+
+        if id, ok := matchAccelerator(table, code, vk, flags); ok {
+            m.post(event{m.clientHWND, command, id, cmdSrcAccelerator})
+
+            return m.Run()
+        }
     }
 
     if m.FixedDialog() && flags & (kcCtrl | kcAlt) == 0 {
@@ -149,11 +158,20 @@ func (m *Machine) Key(ch rune, vk, modifiers int) error {
     return m.Run()
 }
 
-// Accelerator resolves the active frame's packed ACCELTABLE. The host can
-// use the command ID to prepare a virtual picker before dispatch.
+// Accelerator checks a dialog client's own ACCELTABLE before its frame.
+// The host can use the command ID to prepare a virtual picker before dispatch.
 func (p *Presentation) Accelerator(code, vk, flags int) (int, bool) {
-    table := p.tables[p.accels[p.frameHWND]]
+    for _, window := range []int{p.clientHWND, p.frameHWND} {
+        if id, ok := matchAccelerator(p.tables[p.accels[window]], code, vk, flags); ok {
+            return id, true
+        }
+    }
 
+    return 0, false
+}
+
+// matchAccelerator matches one packed ACCELTABLE by character or virtual key.
+func matchAccelerator(table []byte, code, vk, flags int) (int, bool) {
     if len(table) < 4 {
         return 0, false
     }

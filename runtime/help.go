@@ -174,6 +174,39 @@ func (m *Machine) helpMessage(h *helpInstance, msg, a, b int) int {
     return m.showHelp(h.title, book, topic)
 }
 
+// frameHelp translates the standard SC_HELP commands for the associated
+// help manager. Without an association the client receives the original
+// command. The client also supplies its own HM_QUERY_KEYS_HELP panel ID.
+func (m *Machine) frameHelp(frame, msg, a, b int) int {
+    if msg == wmSysCommand {
+        var request int
+
+        switch a & wordMask {
+            case scHelpKeys:
+                request = hmKeys
+
+            case scHelpIndex:
+                request = hmIndex
+
+            case scHelpExtended:
+                request = hmGeneral
+
+            default:
+                return unhandledMessage
+        }
+
+        if manager := m.queryHelp(frame); manager != nullHandle {
+            return m.send(manager, request, unusedParam, unusedParam)
+        }
+    }
+
+    if child := m.children[pair{frame, fidClient}]; child != nullHandle && child != frame {
+        return m.send(child, msg, a, b)
+    }
+
+    return unhandledMessage
+}
+
 // helpLibrary resolves a single quoted or unquoted path on the virtual drive.
 // The book references only bytes on the private drive or an imported snapshot.
 func (m *Machine) helpLibrary(name string) []byte {

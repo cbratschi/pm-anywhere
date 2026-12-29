@@ -76,6 +76,18 @@ func TestMain(m *testing.M) {
             }
 
             if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMCALC"), (*window).checkCalculator)
+            }
+
+            if frameErr == nil {
+                frameErr = checkTreeWindow(os.Getenv("PMANYWHERE_TEST_PMTREE"))
+            }
+
+            if frameErr == nil {
+                frameErr = checkHelpViewer(os.Getenv("PMANYWHERE_TEST_PMTREE"))
+            }
+
+            if frameErr == nil {
                 frameErr = checkClientWindow("edp101b2.zip", "EDITOR.EXE")
             }
 

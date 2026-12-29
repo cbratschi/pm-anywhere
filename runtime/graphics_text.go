@@ -110,6 +110,19 @@ func (m *Machine) gpiSetCharMode(p params) int {
     return pmTrue
 }
 
+// gpiQueryDefCharBox returns the unscaled logical font cell in whole page units.
+func (m *Machine) gpiQueryDefCharBox(p params) int {
+    if p[1] == nullPointer {
+        return pmFalse
+    }
+
+    face := m.face(p[0])
+
+    m.words(p[1], face.Width(), face.Size())
+
+    return pmTrue
+}
+
 // gpiQueryCharBox writes width and height as signed 16.16 values.
 func (m *Machine) gpiQueryCharBox(p params) int {
     f := m.face(p[0])

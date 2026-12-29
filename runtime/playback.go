@@ -91,7 +91,8 @@ func (m *Machine) TakeMixerChange() (MixerLevels, bool) {
 
 // UsesMixer indicates whether this session can adjust or consume audio.
 func (m *Machine) UsesMixer() bool {
-    return m.releasePorts != nil || m.audio.open || m.sequence.player != nil || m.sound.changed
+    return m.releasePorts != nil || m.audio.open || m.sequence.player != nil ||
+        m.element.alias != "" || m.sound.changed
 }
 
 // toneFilter keeps the low-pass histories for the two shelf controls.

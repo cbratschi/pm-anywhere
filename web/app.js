@@ -1,7 +1,7 @@
 'use strict';
 
-// One program can load this many guest DLLs from the same selection.
-const guestLibraryLimit = 32;
+// Bound the number of companion files supplied to a single program launch.
+const guestInputLimit = 32;
 
 // Reserve both PM frame edges and the trailing toolbar margin. Match the
 // native adapter's upper bound for applications that lay out very wide bars.
@@ -710,9 +710,126 @@ function wakeWorker(current) {
 }
 
 /**
+ * Schedules the next file playback turn after audio is enabled. The guest
+ * owns only a PM object window, so leave its desktop task in the background.
+ * @param {object} result Audio packets and delay from one guest turn.
+ */
+function playBackground(result) {
+    const first = !guest?.audioOnly;
+
+    guest = result;
+    running = true;
+
+    clearTimeout(workerTimer);
+
+    /** Submit the first packet only after the browser allows playback. */
+    function deliver() {
+        if (guest !== result) {
+            return;
+        }
+
+        if (first) {
+            frame.hidden = true;
+
+            notifyDesktop('audioOnly');
+        }
+
+        if (result.audio) {
+            playback.play(result.audio);
+
+            delete result.audio;
+        }
+
+        if (result.workerDelay > 0) {
+            workerTimer = setTimeout(wakeWorker, result.workerDelay, session);
+        } else {
+            endSession();
+        }
+    }
+
+    if (!first) {
+        deliver();
+
+        return;
+    }
+
+    playback.requested = true;
+
+    playback.enable();
+
+    const context = playback.context;
+
+    if (!context) {
+        return failed(local('Audio is unavailable.', 'Audio ist nicht verfügbar.'));
+    }
+
+    if (context.state === 'running') {
+        deliver();
+
+        return;
+    }
+
+    const prompt = el('message');
+
+    let delivered = false;
+
+    /** A user gesture can resume a suspended context without losing the first note. */
+    function resume() {
+        if (delivered || context.state !== 'running' || guest !== result) {
+            return;
+        }
+
+        delivered = true;
+
+        context.removeEventListener('statechange', resume);
+
+        prompt.onclose = null;
+
+        if (prompt.open) {
+            prompt.close();
+        }
+
+        deliver();
+    }
+
+    /** Asks for a user gesture only if the context is still suspended on the next frame. */
+    function requestPlayback() {
+        if (guest !== result || context.state === 'running') {
+            return;
+        }
+
+        prompt.returnValue = '';
+
+        message(programName, local('Press OK to play audio.', 'Mit OK die Wiedergabe starten.'));
+
+        /** Cancel abandons the object window without starting the host audio device. */
+        prompt.onclose = () => {
+            if (prompt.returnValue === 'cancel') {
+                context.removeEventListener('statechange', resume);
+                endSession();
+
+                return;
+            }
+
+            context.resume().then(resume).catch(failed);
+        };
+    }
+
+    context.addEventListener('statechange', resume);
+
+    //allow an automatically starting AudioContext to enter the running state
+    requestAnimationFrame(requestPlayback);
+}
+
+/**
  * Dispatches an input or command to the current guest session.
  */
 function send(...args) {
+    //an object window takes no input or resize events while waiting for sound permission
+    if (guest?.audioOnly && !['workerWake', 'quit', 'load', 'loadSession'].includes(args[0])) {
+        return;
+    }
+
     if (guest?.fileRequest && !['fileReply', 'quit', 'load'].includes(args[0])) {
         return;
     }
@@ -743,6 +860,26 @@ function send(...args) {
 
     if (typeof result === 'string') {
         return failed(result);
+    }
+
+    if (result.audioOnly) {
+        return playBackground(result);
+    }
+
+    if (guest?.audioOnly && result.code >= 0) {
+        const current = guest;
+
+        /** Ends only the original session after the device clock catches up with its callback. */
+        function finishPlayback() {
+            if (guest === current) {
+                endSession();
+            }
+        }
+
+        //the device clock can run a few samples behind the guest callback
+        playback.drain().then(finishPlayback);
+
+        return;
     }
 
     if (result.audio) {
@@ -992,6 +1129,10 @@ function loadImage(action, name, data, member, input) {
  * Applies the selected theme and client size when the first complete frame arrives.
  */
 function finishLoad() {
+    if (guest?.audioOnly) {
+        return;
+    }
+
     if (running && (el('stylePicker').value !== 'warp4' || el('language').value === 'de')) {
         send('theme', el('stylePicker').value, el('language').value);
     }
@@ -1198,9 +1339,9 @@ function chooseMember(name, members) {
  * Opens a guest program or supplies document data to the active program.
  * @param {File} file Program, archive or document.
  * @param {boolean} [asInput=false] Supply a document to the running guest.
- * @param {File[]} [libraries=[]] Additional modules selected alongside the program.
+ * @param {File[]} [inputs=[]] DLLs and documents selected alongside the program.
  */
-async function openFile(file, asInput = false, libraries = []) {
+async function openFile(file, asInput = false, inputs = []) {
     if (!file || el('launch').disabled) {
         return;
     }
@@ -1223,7 +1364,7 @@ async function openFile(file, asInput = false, libraries = []) {
             return;
         }
 
-        if (running && guest.browser && (asInput || !/\.(zip|exe)$/i.test(file.name))) {
+        if (running && guest.browser && (asInput || !/\.(zip|exe|hlp|inf)$/i.test(file.name))) {
             const result = pmAction('import', file.name, data);
 
             if (typeof result === 'string') {
@@ -1242,7 +1383,10 @@ async function openFile(file, asInput = false, libraries = []) {
         if (
             asInput ||
             /\.bmp$/i.test(file.name) ||
-            (running && guest.canvas && !guest.canvas.dialog && !/\.(zip|exe)$/i.test(file.name))
+            (running &&
+                guest.canvas &&
+                !guest.canvas.dialog &&
+                !/\.(zip|exe|hlp|inf)$/i.test(file.name))
         ) {
             if (!running) {
                 return message('PM Anywhere', 'Open Bitmap Viewer first.');
@@ -1289,21 +1433,21 @@ async function openFile(file, asInput = false, libraries = []) {
             }
         }
 
-        const modules = [];
+        const companions = [];
 
         let size = 0;
 
-        for (const library of libraries) {
-            size += library.size;
+        for (const input of inputs) {
+            size += input.size;
 
-            if (size > guestFileBytes || libraries.length > guestLibraryLimit) {
-                throw Error('Application DLLs exceed the 16 MiB or 32 module limit.');
+            if (size > guestFileBytes || inputs.length > guestInputLimit) {
+                throw Error('Application inputs exceed the 16 MiB or 32 file limit.');
             }
 
-            modules.push(library.name, new Uint8Array(await library.arrayBuffer()));
+            companions.push(input.name, new Uint8Array(await input.arrayBuffer()));
         }
 
-        load(file.name, data, member, ...modules);
+        load(file.name, data, member, ...companions);
     } catch (error) {
         message('PM Anywhere', String(error));
     }
@@ -1985,7 +2129,7 @@ async function startProgram(data) {
     }
 
     if (data.file) {
-        return openFile(data.file, false, data.libraries);
+        return openFile(data.file, false, data.inputs);
     }
 
     switch (data.key) {

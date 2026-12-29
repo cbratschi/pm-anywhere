@@ -19,9 +19,9 @@ type modalDialog struct {
     handlesTab bool        // Its client uses WM_CHAR for navigation within the content.
 }
 
-// ScrollableDialog reports whether wheel input belongs to the active dialog.
+// ScrollableDialog reports whether a reader or active dialog accepts wheel input.
 func (p *Presentation) ScrollableDialog() bool {
-    return p.modal != nil && p.modal.scrollable
+    return p.viewer != nil || p.modal != nil && p.modal.scrollable
 }
 
 // HostFrame identifies the frame that owns the active modal dialog.

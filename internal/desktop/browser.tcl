@@ -139,10 +139,11 @@ proc bindClientWheel {widget} {
 
 # Coalesce a queued direction while the guest is still painting. A physical
 # wheel detent is one PM line whether the host sends 1 or 120 units.
-proc clientWheel {delta} {
+proc clientWheel {delta {horizontal 0}} {
     if {!$delta} {return}
     set direction [expr {$delta < 0 ? "down" : "up"}]
     set action [list scroll $direction line]
+    if {$horizontal} {lappend action horizontal}
     if {[lindex $::pending end] ne $action} {post {*}$action}
 }
 
@@ -151,9 +152,13 @@ proc clientWheel {delta} {
 proc clientTouchpad {packed} {
     lassign [tk::PreciseScrollDeltas $packed] dx dy
     set delta $dy
+    set horizontal 0
     if {[info exists ::scrollBox]} {
         foreach {left top width height} $::scrollBox {
-            if {$width > $height && abs($dx) > abs($dy)} {set delta $dx}
+            if {$width > $height && abs($dx) > abs($dy)} {
+                set delta $dx
+                set horizontal 1
+            }
         }
     }
     if {!$delta} {return}
@@ -163,18 +168,20 @@ proc clientTouchpad {packed} {
     set gestureGap 160
     set line [px 14]
     if {![info exists ::wheelLast] || $now-$::wheelLast > $gestureGap ||
+        ![info exists ::wheelHorizontal] || $horizontal != $::wheelHorizontal ||
         ($delta > 0) != ($::wheelDelta > 0)} {
         set ::wheelDistance 0
-        clientWheel $delta
+        clientWheel $delta $horizontal
     } else {
         incr ::wheelDistance [expr {abs($delta)}]
         if {$::wheelDistance >= $line} {
             set ::wheelDistance [expr {$::wheelDistance % $line}]
-            clientWheel $delta
+            clientWheel $delta $horizontal
         }
     }
     set ::wheelLast $now
     set ::wheelDelta $delta
+    set ::wheelHorizontal $horizontal
 }
 
 # Keep at most one timer per captured arrow or shaft. The runtime decides
