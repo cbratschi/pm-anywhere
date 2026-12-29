@@ -6,9 +6,15 @@ root=$(CDPATH='' cd -P "$(dirname "$0")/.." && pwd)
 bin=$root
 apps=$root/apps
 pascal=$root/web/demos/pascal
+local_examples=
 
 if [ -f "$root/go.mod" ] && [ -d "$root/release" ]; then
     bin=$root/release
+
+    # Private test programs and their offline pages stay outside release packages.
+    if [ -f "$bin/run.sh" ]; then
+        local_examples=$bin/run.sh
+    fi
 fi
 
 # Check local inputs for guests without an on-demand launcher.
@@ -21,18 +27,34 @@ require_file() {
 
 # Forward remaining arguments as separate words, including paths with spaces.
 launch() {
-    if [ ! -x "$bin/$1" ]; then
-        printf 'Missing executable: %s/%s\n' "$bin" "$1" >&2
-        exit 1
-    fi
-
     tool=$1
     shift
+
+    # Keep the native and browser examples on the same local build.
+    if [ -n "$local_examples" ]; then
+        case "$tool" in
+            pm|pmweb) exec sh "$local_examples" "--$tool" "$@" ;;
+        esac
+    fi
+
+    if [ ! -x "$bin/$tool" ]; then
+        printf 'Missing executable: %s/%s\n' "$bin" "$tool" >&2
+        exit 1
+    fi
 
     exec "$bin/$tool" "$@"
 }
 
-example=${1:-help}
+example=${1:---help}
+
+if [ -n "$local_examples" ]; then
+    case "$example" in
+        pmcalc|pmtree|qplay|mdiedit|fbthumb|fbcenter|controls|pmcheck|pmtrace|pmentry|pmpane|pmps|pmorder|pmkeys|pmstack|pmclip|pmlist|pmbook|pmstrip|pmpage|pmband|pmdesk|pmbound|pmdlg|pmlimit|pmsbmp|help|hlp|--web)
+            exec sh "$local_examples" "$@"
+            ;;
+    esac
+fi
+
 if [ "$#" -gt 0 ]; then
     shift
 fi
@@ -119,6 +141,11 @@ case "$example" in
         printf '%s\n' 'Usage: sh examples/run.sh NAME [arguments]' \
             'bitmap  files  controls  editor  mixomat  sound  doom  sysbench  pmview' \
             'afterglow  vp  vp-afterglow  playground  web'
+
+        if [ -n "$local_examples" ]; then
+            printf '%s\n' 'Local tests: pmcalc  pmtree  mdiedit  fbthumb  fbcenter  qplay [audio]  help [book]  pmcheck  pmtrace  pmentry  pmpane  pmps  pmorder  pmkeys  pmstack  pmclip  pmlist  pmbook  pmstrip  pmpage  pmband  pmdesk  pmbound  pmdlg  pmlimit  pmsbmp' \
+                'Add --web before a local test, controls, files or sysbench for the offline page.'
+        fi
 
         case "$example" in
             help|-h|--help) exit 0 ;;
