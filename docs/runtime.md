@@ -878,3 +878,13 @@ for File Browser, PMView and Mesh Tool were 31.0→30.4 ms, 125.8→123.6 ms and
 381.5→358.1 ms respectively with generated thunks disabled. Logical API
 counts and titles matched in each pair. The fused path is a modest general
 improvement, not a replacement for the generated batch interface.
+
+A native input timing split after the fused bridge measured median 16.9 ms
+in guest dispatch (including GPU execution and readback), 0.34 ms in host
+refresh (of which image upload was roughly 0.1 ms), and another 13.0 ms
+in the test's synchronous Tk/AppKit idle-draw wait. The 30.5-ms median is
+therefore not evidence that the image copy itself costs 13 ms, nor a
+measurement of physical display refresh. The next presentation experiment
+should decouple rendering from synchronous display waits and measure
+completed frames separately. Direct GPU presentation remains unimplemented;
+it must preserve the CPU reference image and required synchronous readback.
