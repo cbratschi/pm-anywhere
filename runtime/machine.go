@@ -61,6 +61,7 @@ type Machine struct {
     clipboard       privateClipboard
     alarm           int           // Pending WinAlarm type plus one. Zero means no sound at this yield.
     services        guestServices // Machine-local PM, multimedia and scripting state.
+    glFast          glFastState   // Optional native scalar GL interrupt batches.
     opengl          glState       // Process-local IBM OpenGL contexts and current thread bindings.
     workplace       workplaceState
     process         processState
@@ -1034,14 +1035,33 @@ func (m *Machine) execute() bool {
 
         var rc int32
 
-        if computing && size > quantum && m.yieldUI != nil {
-            rc = m.emulateWorker(pc, size, quantum)
-        } else {
-            rc = m.emulate(uint64(pc), timeout, size)
+        batched := false
+
+        if !parallel && !cooperative && !computing && m.glFastEligible() {
+            code, after, _, limited := m.glFastTurn(pc, size)
+
+            if code >= 0 {
+                rc, pc, batched = code, after, true
+
+                if limited && rc == ucSuccess {
+                    ran = true
+
+                    continue
+                }
+            }
+        }
+
+        if !batched {
+            if computing && size > quantum && m.yieldUI != nil {
+                rc = m.emulateWorker(pc, size, quantum)
+            } else {
+                rc = m.emulate(uint64(pc), timeout, size)
+            }
+
+            pc = m.reg(ip)
         }
 
         ran = true
-        pc = m.reg(ip)
         addr := pc - breakpointBytes
 
         if probe && rc == ucSuccess && pc != nullPointer {

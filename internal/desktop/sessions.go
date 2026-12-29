@@ -5,6 +5,7 @@ import (
     "os"
     "slices"
     "strings"
+    "time"
 
     pm "pmanywhere/runtime"
 )
@@ -132,6 +133,19 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
     }
 
     if w.glFrame != nil && event[0] == "key" {
+        if os.Getenv("PMANYWHERE_GL_INPUT_TRACE") != "" {
+            started := time.Now()
+            prior := w.glFrame
+            calls := m.Calls
+
+            defer func() {
+                stats := m.OpenGLRasterStats()
+
+                fmt.Fprintf(os.Stderr, "GL key completed: %v calls=%d changed=%t metal=%d batches=%d\n",
+                    time.Since(started), m.Calls - calls, w.glFrame != prior, stats.MetalSubmissions, stats.NativeBatches)
+            }()
+        }
+
         if err := m.FocusOpenGLClient(); err != nil {
             return nil, false, err
         }

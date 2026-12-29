@@ -52,6 +52,8 @@ static int install_ports(uintptr_t h, int kind, int in, int out) {
     return rc ? rc : p_hook_add((engine *)h, &hook, kind, (void *)output_port, NULL, all_start, all_end, out);
 }
 static int (*p_emu_start)(engine *, uint64_t, uint64_t, uint64_t, size_t);
+static int (*p_emu_stop)(engine *);
+static int (*p_hook_del)(engine *, size_t);
 static int (*p_context_alloc)(engine *, context **);
 static int (*p_context_save)(engine *, context *);
 static int (*p_context_restore)(engine *, context *);
@@ -76,7 +78,9 @@ static int load_unicorn(const char *path, char *message, size_t n) {
     BIND(reg_read);
     BIND(reg_write);
     BIND(emu_start);
+    BIND(emu_stop);
     BIND(hook_add);
+    BIND(hook_del);
     BIND(context_alloc);
     BIND(context_save);
     BIND(context_restore);
@@ -117,6 +121,153 @@ static int write_reg(uintptr_t h, int reg, const void *p) { return p_reg_write((
 static int start_engine(uintptr_t h, uint64_t start, uint64_t end, uint64_t timeout, size_t count) {
     return p_emu_start((engine *)h, start, end, timeout, count);
 }
+// The GL fast path only handles known void calls over the flat import ABI.
+// Capture the raw array elements at the actual guest interrupt, before guest
+// instructions can change their storage. All other interrupts stop normally.
+enum {
+    PM_GL_MAX_ARGS = 6,
+    PM_GL_FLAT_ARGUMENTS = 12, // Ordinary maximum flat OS/2 argument words.
+    PM_GL_STUB_BYTES = 2,
+    PM_GL_BREAKPOINT_BYTES = 1,
+    PM_GL_ARRAYS = 4,
+    PM_GL_ARRAY_BYTES = 32,
+    PM_GL_ARRAY_FLAG = 128,
+    PM_GL_ARG_MASK = 127,
+    PM_GL_INT3 = 3,
+    PM_GL_EXCEPTION = 21,
+    PM_GL_INTR_HOOK = 1
+};
+
+typedef struct {
+    uint32_t address, stride, size;
+} pm_gl_array;
+
+typedef struct {
+    uint32_t slot, args[PM_GL_MAX_ARGS], read_mask;
+    uint8_t arrays[PM_GL_ARRAYS][PM_GL_ARRAY_BYTES];
+} pm_gl_call;
+
+typedef struct {
+    const uint8_t *whitelist;
+    unsigned slots;
+    const pm_gl_array *arrays;
+    pm_gl_call *calls;
+    unsigned capacity, used;
+    uint32_t trap_base, stack_top, address_limit;
+    int pc_reg, sp_reg, ax_reg, cs_reg;
+    uint32_t flat_selector;
+    int stopped_on_trap, stopped_on_limit;
+} pm_gl_batch;
+
+static void gl_batch_interrupt(engine *cpu, uint32_t interrupt, void *userdata) {
+    pm_gl_batch *batch = userdata;
+    uint32_t pc = 0;
+    if (interrupt != PM_GL_INT3 || p_reg_read(cpu, batch->pc_reg, &pc) ||
+        pc <= batch->trap_base || ((pc - PM_GL_BREAKPOINT_BYTES - batch->trap_base) % PM_GL_STUB_BYTES)) {
+        batch->stopped_on_trap = 1;
+        p_emu_stop(cpu);
+        return;
+    }
+
+    const uint32_t slot = (pc - PM_GL_BREAKPOINT_BYTES - batch->trap_base) / PM_GL_STUB_BYTES - 1;
+    const unsigned flag = slot < batch->slots ? batch->whitelist[slot] : 0;
+    const unsigned argc = (flag & PM_GL_ARG_MASK);
+    if (!flag || !argc || argc - 1 > PM_GL_MAX_ARGS || batch->used >= batch->capacity) {
+        batch->stopped_on_trap = 1;
+        p_emu_stop(cpu);
+        return;
+    }
+
+    uint32_t selector = 0;
+    if (p_reg_read(cpu, batch->cs_reg, &selector) || (selector & 0xffff) != batch->flat_selector) {
+        batch->stopped_on_trap = 1;
+        p_emu_stop(cpu);
+        return;
+    }
+
+    pm_gl_call *call = &batch->calls[batch->used];
+    call->slot = slot;
+    call->read_mask = 0;
+    uint32_t sp = 0;
+    if (p_reg_read(cpu, batch->sp_reg, &sp)) {
+        batch->stopped_on_trap = 1;
+        p_emu_stop(cpu);
+        return;
+    }
+    uint64_t start = (uint64_t)sp + sizeof(uint32_t);
+    uint32_t raw[PM_GL_FLAT_ARGUMENTS] = {0};
+    size_t bytes = sizeof(raw);
+    if (start <= batch->stack_top && bytes > batch->stack_top - start) {
+        bytes = batch->stack_top - start;
+    }
+    size_t wanted = (argc - 1) * sizeof(uint32_t);
+    if (wanted > bytes || (bytes && p_mem_read(cpu, start, raw, bytes))) {
+        batch->stopped_on_trap = 1;
+        p_emu_stop(cpu);
+        return;
+    }
+
+    for (unsigned i = 0; i < argc - 1; ++i) {
+        call->args[i] = raw[i];
+    }
+
+    if (flag & PM_GL_ARRAY_FLAG) {
+        const int32_t index = (int32_t)call->args[0];
+        for (unsigned i = 0; i < PM_GL_ARRAYS; ++i) {
+            const pm_gl_array array = batch->arrays[i];
+            if (index < 0 || !array.address || !array.stride || !array.size ||
+                array.size > PM_GL_ARRAY_BYTES) {
+                continue;
+            }
+            const uint64_t address = (uint64_t)array.address + (uint64_t)index * array.stride;
+            if (address >= batch->address_limit || array.size > batch->address_limit - address) {
+                continue;
+            }
+            if (!p_mem_read(cpu, address, call->arrays[i], array.size)) {
+                call->read_mask |= 1u << i;
+            }
+        }
+    }
+
+    // Every whitelisted API is void and returns the runtime's unused zero.
+    uint32_t unused = 0;
+    if (p_reg_write(cpu, batch->ax_reg, &unused)) {
+        batch->stopped_on_trap = 1;
+        p_emu_stop(cpu);
+        return;
+    }
+    if (++batch->used == batch->capacity) {
+        batch->stopped_on_limit = 1;
+        p_emu_stop(cpu);
+    }
+}
+
+static int start_gl_batch(uintptr_t handle, uint64_t start, size_t count,
+    const uint8_t *whitelist, unsigned slots, const pm_gl_array *arrays,
+    pm_gl_call *calls, unsigned capacity, uint32_t trap_base, uint32_t stack_top,
+    uint32_t address_limit, int pc_reg, int sp_reg, int ax_reg, int cs_reg, uint32_t flat_selector,
+    uint32_t *pc, unsigned *used, int *limit) {
+    engine *cpu = (engine *)handle;
+    pm_gl_batch batch = {whitelist, slots, arrays, calls, capacity, 0,
+        trap_base, stack_top, address_limit, pc_reg, sp_reg, ax_reg, cs_reg, flat_selector, 0, 0};
+    size_t hook;
+    if (p_hook_add(cpu, &hook, PM_GL_INTR_HOOK, (void *)gl_batch_interrupt, &batch, all_start, all_end)) {
+        return -1;
+    }
+
+    int rc = p_emu_start(cpu, start, 0, 0, count);
+    int removed = p_hook_del(cpu, hook);
+    if (removed || p_reg_read(cpu, pc_reg, pc)) {
+        return -2;
+    }
+    *used = batch.used;
+    *limit = batch.stopped_on_limit;
+    if (batch.stopped_on_trap && !rc) {
+        return PM_GL_EXCEPTION;
+    }
+    return rc;
+}
+
 static int save_context(uintptr_t h, uintptr_t c) { return p_context_save((engine *)h, (context *)c); }
 static int restore_context(uintptr_t h, uintptr_t c) { return p_context_restore((engine *)h, (context *)c); }
 static int free_context(uintptr_t c) { return p_context_free((context *)c); }
@@ -187,6 +338,23 @@ func loadCPU(path string) {
             C.uint64_t(timeout),
             C.size_t(count),
         ))
+    }
+
+    nativeGLBatch = func(m *Machine, pc int, count uintptr, whitelist []byte, arrays *[glFastArrays]glFastArray, calls []glFastCall) (int32, int, int, bool) {
+        var after C.uint32_t
+        var used C.uint
+        var limit C.int
+
+        rc := C.start_gl_batch(
+            C.uintptr_t(m.handle), C.uint64_t(pc), C.size_t(count),
+            (*C.uint8_t)(unsafe.Pointer(&whitelist[0])), C.uint(len(whitelist)),
+            (*C.pm_gl_array)(unsafe.Pointer(&arrays[0])),
+            (*C.pm_gl_call)(unsafe.Pointer(&calls[0])), C.uint(len(calls)),
+            C.uint32_t(traps), C.uint32_t(m.Image.stack), C.uint32_t(virtualAddressLimit),
+            C.int(ip), C.int(sp), C.int(ax), C.int(cs), C.uint32_t(flatCodeSelector), &after, &used, &limit,
+        )
+
+        return int32(rc), int(after), int(used), limit != 0
     }
 
     ctxAlloc = func(h uintptr, out *uintptr) int32 {

@@ -47,15 +47,14 @@ func (a glMatrix) multiply(b glMatrix) glMatrix {
 
 // vector applies a homogeneous column-vector transform.
 func (a glMatrix) vector(b glVector) glVector {
-    var out glVector
-
-    for row := range glMatrixOrder {
-        for k := range glMatrixOrder {
-            out[row] += a[k * glMatrixOrder + row] * b[k]
-        }
+    // The four fixed column contributions retain the reference order and
+    // avoid inner-loop indexing for the most frequent vertex operation.
+    return glVector{
+        a[0] * b[0] + a[4] * b[1] + a[8] * b[2] + a[12] * b[3],
+        a[1] * b[0] + a[5] * b[1] + a[9] * b[2] + a[13] * b[3],
+        a[2] * b[0] + a[6] * b[1] + a[10] * b[2] + a[14] * b[3],
+        a[3] * b[0] + a[7] * b[1] + a[11] * b[2] + a[15] * b[3],
     }
-
-    return out
 }
 
 // glStack returns the selected fixed-function stack and its depth limit.

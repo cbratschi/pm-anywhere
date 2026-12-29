@@ -223,6 +223,8 @@ func (m *Machine) bindImports(keys []string) exportFlags {
     check(len(keys) <= maxFlatImports, "too many imports")
 
     m.imports = make([]boundImport, len(keys))
+    m.glFast.whitelist = nil
+    m.glFast.enabled = false
     m.procedures = nil
     m.defaultProc = nullPointer
 

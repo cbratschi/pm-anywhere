@@ -789,3 +789,34 @@ has not claimed a keyboard target. A real native event-queue test with
 and without a preceding click verifies repeated original orbit and C/V
 zoom input across independent launches. Optional `PMANYWHERE_GL_INPUT_TRACE=1`
 reports only window-local event delivery, not typed text.
+
+Phase seven adds an explicit Apple silicon native experiment
+(`PMANYWHERE_GL_FAST=1`) to reduce repeated CGo/Unicorn import
+transitions in plain GL workloads. A bounded native INT3 hook captures
+only selected scalar void GL operations and the exact client-array
+bytes read at their original interrupt, not guest pointers for later
+reading. Every other API stops the engine at its existing trap and
+uses ordinary dispatch. The original handlers retain their order,
+errors, recorded call count and execution budget. APIs invoking guest callbacks,
+cooperative jobs, worker turns, tracing, auditing and unsupported
+contexts keep the reference route. Guest memory protection spans and
+position-only unlit vertices are reused within one immutable-state
+batch; they are discarded at ordinary API boundaries, and captured
+array bytes are compared before vertex reuse. Independent x86 tests
+change guest array data, invalidate page permissions with DosSetMem,
+and exhaust the call budget while verifying the original results.
+
+The Metal command, color and depth readback staging arrays are reused
+between complete frames. Depth conversion is deferred until a later
+CPU depth test actually needs the retained GPU result. The software
+rasterizer and WebAssembly path remain the reference.
+
+On Apple M3 Max, twenty original 640×420 wireframe rotations measured
+18.1 fps with native batching disabled and 54.0 fps with it enabled.
+The final images were byte-identical and each frame made 46,853 guest
+API calls. The separate native Tk/AppKit A/B, including idle drawing,
+measured roughly 68 ms versus 31 ms per changed orbit frame. Actual
+display-presented frame intervals and physical keyboard repeat cadence
+are distinct from either measurement. Optional GL input diagnostics
+record local event timing and completed-frame counters without typed
+text. This is not a claim of 60 or 120 fps on the desktop.

@@ -120,7 +120,7 @@ func TestOpenGLLogoWindow(t *testing.T) {
     save := func(label string, picture *image.RGBA) {
         t.Helper()
 
-        path := "../../gllogo-phase6-" + runtime.GOOS + "-" + label + ".png"
+        path := "../../gllogo-phase7-" + runtime.GOOS + "-" + label + ".png"
         f, err := os.Create(path)
 
         if err != nil {

@@ -54,7 +54,41 @@ func (g *glContext) startHardwareFrame() {
         return
     }
 
-    g.gpu = &glGPUFrame{clear: g.gpuClearColor, depth: g.gpuClearDepth}
+    frame := g.gpuReuse
+
+    if frame == nil {
+        frame = &glGPUFrame{}
+    }
+
+    g.gpuReuse = nil
+    frame.clear, frame.depth = g.gpuClearColor, g.gpuClearDepth
+    g.gpu = frame
+}
+
+// recycleHardware retains numeric command backing across full redraws.
+// No GPU work or guest pointed-to data remains associated with it.
+func (g *glContext) recycleHardware(frame *glGPUFrame) {
+    if frame != nil {
+        frame.vertices = frame.vertices[:0]
+        frame.batches = frame.batches[:0]
+        frame.samples = 0
+        g.gpuReuse = frame
+    }
+}
+
+// discardHardware drops commands replaced by a full clear or resize.
+func (g *glContext) discardHardware() {
+    frame := g.gpu
+    g.gpu = nil
+
+    g.recycleHardware(frame)
+}
+
+// releaseHardwareStorage frees the bounded staging arrays when the context
+// is moved to another drawable or its window is destroyed.
+func (g *glContext) releaseHardwareStorage() {
+    g.gpu, g.gpuReuse, g.gpuPacked, g.gpuDepthRead = nil, nil, nil, nil
+    g.gpuDepthPending = false
 }
 
 // recordHardware defers compatible clipped primitive rasterization. Unsupported
@@ -144,34 +178,51 @@ func (g *glContext) finishHardware() {
     frame := g.gpu
     g.gpu = nil
 
-    if frame == nil || len(frame.vertices) == 0 {
+    if frame == nil {
+        return
+    }
+
+    defer g.recycleHardware(frame)
+
+    if len(frame.vertices) == 0 {
         return
     }
 
     size := g.buffer.Rect.Size()
-    packed := make([]glGPUVertex, len(frame.vertices))
+
+    if cap(g.gpuPacked) < len(frame.vertices) {
+        g.gpuPacked = make([]glGPUVertex, len(frame.vertices))
+    } else {
+        g.gpuPacked = g.gpuPacked[:len(frame.vertices)]
+    }
+
+    packed := g.gpuPacked
+    scaleX, scaleY := 2 / float64(size.X), 2 / float64(size.Y)
 
     for i, v := range frame.vertices {
         w := 1 / v.invW
 
         packed[i].position = [4]float32{
-            float32((2 * v.x / float64(size.X) - 1) * w),
-            float32((1 - 2 * v.y / float64(size.Y)) * w),
+            float32((v.x * scaleX - 1) * w),
+            float32((1 - v.y * scaleY) * w),
             float32(v.z * w),
             float32(w),
         }
 
-        for j, channel := range v.color {
-            packed[i].color[j] = float32(glClamp(channel))
-        }
+        //The original command capture already validated finite unit colors.
+        packed[i].color = [4]float32{float32(v.color[0]), float32(v.color[1]), float32(v.color[2]), float32(v.color[3])}
     }
 
-    depth := make([]float32, len(g.depth))
+    if cap(g.gpuDepthRead) < len(g.depth) {
+        g.gpuDepthRead = make([]float32, len(g.depth))
+    } else {
+        g.gpuDepthRead = g.gpuDepthRead[:len(g.depth)]
+    }
+
+    depth := g.gpuDepthRead
 
     if glMetalDraw(size.X, size.Y, frame.clear, frame.depth, packed, frame.batches, g.buffer.Pix, depth) {
-        for i, d := range depth {
-            g.depth[i] = glQuantizeDepth(float64(d))
-        }
+        g.gpuDepthPending = true
 
         g.gpuFrames++
 
@@ -181,6 +232,21 @@ func (g *glContext) finishHardware() {
     g.gpuFallbacks++
 
     g.replayHardware(frame)
+}
+
+// materializeHardwareDepth converts the retained native depth only when
+// a software depth test needs it. A subsequent full depth clear discards
+// it, avoiding a per-pixel conversion during complete GPU redraws.
+func (g *glContext) materializeHardwareDepth() {
+    if !g.gpuDepthPending {
+        return
+    }
+
+    for i, value := range g.gpuDepthRead {
+        g.depth[i] = glQuantizeDepth(float64(value))
+    }
+
+    g.gpuDepthPending = false
 }
 
 // replayHardware executes the already reserved and clipped primitives using
@@ -228,11 +294,12 @@ func (g *glContext) replayHardware(frame *glGPUFrame) {
 type OpenGLRasterStats struct {
     MetalSubmissions int
     SoftwareReplays  int
+    NativeBatches    int
 }
 
 // OpenGLRasterStats reports host-only diagnostics, not new guest GL exports.
 func (m *Machine) OpenGLRasterStats() OpenGLRasterStats {
-    var stats OpenGLRasterStats
+    stats := OpenGLRasterStats{NativeBatches: m.glFast.batches}
 
     for _, g := range m.opengl.contexts {
         stats.MetalSubmissions += g.gpuFrames

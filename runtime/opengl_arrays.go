@@ -202,34 +202,106 @@ func glArrayScalar(data []byte, kind int, normalized bool) float64 {
     return value
 }
 
-// glArrayVector reads one array element only after a 64-bit range calculation
-// and a complete bounded guest-memory validation.
-func (m *Machine) glArrayVector(g *glContext, a glClientArray, index int, normalized bool) (glVector, bool) {
+// glArrayRange validates a client's scalar layout using a 64-bit range.
+func (m *Machine) glArrayRange(g *glContext, a glClientArray, index int) (int, int, bool) {
     width := glScalarBytes(a.kind)
     address := int64(a.address) + int64(index) * int64(a.stride)
     size := a.components * width
 
     if index < 0 || a.address == nullPointer || a.stride <= 0 || size <= 0 ||
-        address <= 0 || address >= virtualAddressLimit ||
-        !m.guestBuffer(int(address), size, readAccess) {
+        address <= 0 || address >= virtualAddressLimit || int64(size) > virtualAddressLimit - address {
         g.setError(glInvalidValue)
 
-        return glVector{}, false
+        return 0, 0, false
     }
 
-    data := m.read(int(address), size)
+    return int(address), size, true
+}
+
+// glArrayDecoded returns a four-component vector from exact copied guest
+// bytes. Both normal dispatch and the native capture use the same decoder.
+func glArrayDecoded(a glClientArray, data []byte, normalized bool) glVector {
+    width := glScalarBytes(a.kind)
     v := glVector{0, 0, 0, 1}
 
     for i := range a.components {
         v[i] = glArrayScalar(data[i * width:], a.kind, normalized)
     }
 
-    return v, true
+    return v
+}
+
+// glArrayVector reads one array element after complete bounded guest-memory
+// validation. An optional native snapshot was read at the guest interrupt,
+// before further guest instructions could alter it.
+func (m *Machine) glArrayVector(g *glContext, a glClientArray, index int, normalized bool, snapshot *glFastCall, ordinal int) (glVector, bool) {
+    address, size, ok := m.glArrayRange(g, a, index)
+
+    if !ok {
+        return glVector{}, false
+    }
+
+    var data []byte
+
+    if snapshot == nil {
+        if !m.guestBuffer(address, size, readAccess) {
+            g.setError(glInvalidValue)
+
+            return glVector{}, false
+        }
+
+        data = m.read(address, size)
+    } else {
+        //The hook copied the entire mapped range at the API boundary.
+        //OS/2 protection flags cannot change between captured void GL calls.
+        if snapshot.readMask & (1 << ordinal) == 0 || size > len(snapshot.arrays[ordinal]) ||
+            !m.glFastReadAllowed(address, size, ordinal) {
+            g.setError(glInvalidValue)
+
+            return glVector{}, false
+        }
+
+        data = snapshot.arrays[ordinal][:size]
+    }
+
+    return glArrayDecoded(a, data, normalized), true
+}
+
+// glFastReadAllowed checks all OS/2 flag spans without a second Unicorn
+// read: the native capture already proved actual CPU backing.
+func (m *Machine) glFastReadAllowed(address, size, ordinal int) bool {
+    end := address + size
+
+    for address < end {
+        span := m.glFast.spans[ordinal]
+
+        if address < span.start || address >= span.end {
+            //Read the complete allocation/protection span once per array per
+            //batch rather than resurveying every allocation for each index.
+            span = m.memorySpan(address, virtualAddressLimit - address)
+            m.glFast.spans[ordinal] = span
+        }
+
+        if span.end <= address || span.flags != pagFree &&
+            span.flags & (pagGuard | pagCommit | readAccess) != pagCommit | readAccess {
+            return false
+        }
+
+        address = min(end, span.end)
+    }
+
+    return true
 }
 
 // glSubmitArray validates all enabled array elements before changing
 // current attributes or emitting a vertex at the selected index.
 func (m *Machine) glSubmitArray(g *glContext, index int) bool {
+    return m.glSubmitArrayValues(g, index, nil)
+}
+
+// glSubmitArrayValues applies either live guest reads or the call-time
+// snapshots using exactly the same array validation and attribute order.
+func (m *Machine) glSubmitArrayValues(g *glContext, index int, snapshot *glFastCall) bool {
     if index < 0 {
         g.setError(glInvalidValue)
 
@@ -240,25 +312,25 @@ func (m *Machine) glSubmitArray(g *glContext, index int) bool {
     var ok bool
 
     if g.arrays.vertex.enabled {
-        if vertex, ok = m.glArrayVector(g, g.arrays.vertex, index, false); !ok {
+        if vertex, ok = m.glArrayVector(g, g.arrays.vertex, index, false, snapshot, 0); !ok {
             return false
         }
     }
 
     if g.arrays.normal.enabled {
-        if normal, ok = m.glArrayVector(g, g.arrays.normal, index, true); !ok {
+        if normal, ok = m.glArrayVector(g, g.arrays.normal, index, true, snapshot, 1); !ok {
             return false
         }
     }
 
     if g.arrays.color.enabled {
-        if ink, ok = m.glArrayVector(g, g.arrays.color, index, true); !ok {
+        if ink, ok = m.glArrayVector(g, g.arrays.color, index, true, snapshot, 2); !ok {
             return false
         }
     }
 
     if g.arrays.texture.enabled {
-        if tex, ok = m.glArrayVector(g, g.arrays.texture, index, false); !ok {
+        if tex, ok = m.glArrayVector(g, g.arrays.texture, index, false, snapshot, 3); !ok {
             return false
         }
     }
@@ -278,7 +350,7 @@ func (m *Machine) glSubmitArray(g *glContext, index int) bool {
     }
 
     if g.arrays.vertex.enabled {
-        m.glVertex(vertex)
+        m.glVertexContext(g, vertex)
     }
 
     return true
@@ -287,15 +359,27 @@ func (m *Machine) glSubmitArray(g *glContext, index int) bool {
 // glArrayElement updates current attributes and issues a vertex inside the
 // active primitive from one index into each enabled client array.
 func (m *Machine) glArrayElement(p params) int {
+    return m.glArrayElementFast(p, nil)
+}
+
+// glArrayElementFast processes a normal or captured array element using the
+// same current context, primitive rules and call-time data.
+func (m *Machine) glArrayElementFast(p params, snapshot *glFastCall) int {
     if g := m.glCurrent(); g != nil {
-        if !g.primitiveOpen() && g.arrays.vertex.enabled {
-            g.setError(glInvalidOperation)
-        } else {
-            m.glSubmitArray(g, int(int32(p[0])))
-        }
+        m.glArrayElementContext(g, p, snapshot)
     }
 
     return unusedParam
+}
+
+// glArrayElementContext consumes one index in the already selected
+// context, including any immutable array bytes captured at the trap.
+func (m *Machine) glArrayElementContext(g *glContext, p params, snapshot *glFastCall) {
+    if !g.primitiveOpen() && g.arrays.vertex.enabled {
+        g.setError(glInvalidOperation)
+    } else if !m.fastArrayVertex(g, int(int32(p[0])), snapshot) {
+        m.glSubmitArrayValues(g, int(int32(p[0])), snapshot)
+    }
 }
 
 // glDrawArrays submits an ordinary consecutive array draw.

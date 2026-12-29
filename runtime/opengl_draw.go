@@ -160,7 +160,7 @@ func (m *Machine) glClear(p params) int {
 
         if complete {
             //both buffers are replaced, so unpresented commands are discarded
-            g.gpu = nil
+            g.discardHardware()
         } else {
             g.finishHardware()
         }
@@ -181,6 +181,8 @@ func (m *Machine) glClear(p params) int {
         }
 
         if p[0] & glDepthBufferBit != 0 && g.depthWrite {
+            g.gpuDepthPending = false
+
             for i := range g.depth {
                 g.depth[i] = g.clearDepth
             }
@@ -301,26 +303,32 @@ func (m *Machine) glViewport(p params) int {
 // glBegin opens an immediate-mode primitive and clears previous vertices.
 func (m *Machine) glBegin(p params) int {
     if g := m.glCurrent(); g != nil {
-        if g.primitiveOpen() {
-            g.setError(glInvalidOperation)
-        } else if p[0] < glPoints || p[0] > glPolygon {
-            g.setError(glInvalidEnum)
-        } else {
-            if g.compiling() {
-                g.lists.inside = true
-
-                if g.record(func(m *Machine) { m.glBegin(p) }) {
-                    return unusedParam
-                }
-            }
-
-            g.mode = p[0]
-            g.inside = true
-            g.vertices = g.vertices[:0]
-        }
+        m.glBeginContext(g, p)
     }
 
     return unusedParam
+}
+
+// glBeginContext uses the context already selected by an uninterrupted
+// native batch or the ordinary GL entry point.
+func (m *Machine) glBeginContext(g *glContext, p params) {
+    if g.primitiveOpen() {
+        g.setError(glInvalidOperation)
+    } else if p[0] < glPoints || p[0] > glPolygon {
+        g.setError(glInvalidEnum)
+    } else {
+        if g.compiling() {
+            g.lists.inside = true
+
+            if g.record(func(m *Machine) { m.glBegin(p) }) {
+                return
+            }
+        }
+
+        g.mode = p[0]
+        g.inside = true
+        g.vertices = g.vertices[:0]
+    }
 }
 
 // glColor records normalized color even when called within a primitive.
@@ -362,22 +370,28 @@ func (m *Machine) glColor3ub(p params) int {
 // current color for raster interpolation. Cap buffered primitives explicitly.
 func (m *Machine) glVertex(v glVector) int {
     if g := m.glCurrent(); g != nil {
-        if !g.primitiveOpen() {
-            g.setError(glInvalidOperation)
-        } else if g.compiling() && g.record(func(m *Machine) { m.glVertex(v) }) {
-            return unusedParam
-        } else if len(g.vertices) >= glMaxVertices {
-            g.setError(glOutOfMemory)
-        } else {
-            model := g.model[len(g.model) - 1]
-            projection := g.projection[len(g.projection) - 1]
-            eye := model.vector(v)
-            front, back := g.lighting.vertexColor(eye, model, g.currentColor)
-            g.vertices = append(g.vertices, glVertex{p: projection.vector(eye), color: front, backColor: back, tex: g.texture.coord})
-        }
+        m.glVertexContext(g, v)
     }
 
     return unusedParam
+}
+
+// glVertexContext reuses the context selected by a validated array call;
+// no guest code or context binding changes between decode and submission.
+func (m *Machine) glVertexContext(g *glContext, v glVector) {
+    if !g.primitiveOpen() {
+        g.setError(glInvalidOperation)
+    } else if g.compiling() && g.record(func(m *Machine) { m.glVertex(v) }) {
+        return
+    } else if len(g.vertices) >= glMaxVertices {
+        g.setError(glOutOfMemory)
+    } else {
+        model := g.model[len(g.model) - 1]
+        projection := g.projection[len(g.projection) - 1]
+        eye := model.vector(v)
+        front, back := g.lighting.vertexColor(eye, model, g.currentColor)
+        g.vertices = append(g.vertices, glVertex{p: projection.vector(eye), color: front, backColor: back, tex: g.texture.coord})
+    }
 }
 
 // glVertex2f decodes the two coordinates of a flat GLfloat vertex.
@@ -413,29 +427,34 @@ func (m *Machine) glVertex3i(p params) int {
 // glEnd rasterizes assembled primitives and closes immediate mode.
 func (m *Machine) glEnd(_ params) int {
     if g := m.glCurrent(); g != nil {
-        if !g.primitiveOpen() {
-            g.setError(glInvalidOperation)
-
-            return unusedParam
-        }
-
-        if g.compiling() {
-            g.lists.inside = false
-
-            if g.record(func(m *Machine) { m.glEnd(params{}) }) {
-                return unusedParam
-            }
-        }
-
-        g.inside = false
-        g.rasterWork = glMaxRasterSamples
-
-        g.drawPrimitives()
-
-        g.vertices = g.vertices[:0]
+        m.glEndContext(g)
     }
 
     return unusedParam
+}
+
+// glEndContext closes an already selected immediate-mode primitive.
+func (m *Machine) glEndContext(g *glContext) {
+    if !g.primitiveOpen() {
+        g.setError(glInvalidOperation)
+
+        return
+    }
+
+    if g.compiling() {
+        g.lists.inside = false
+
+        if g.record(func(m *Machine) { m.glEnd(params{}) }) {
+            return
+        }
+    }
+
+    g.inside = false
+    g.rasterWork = glMaxRasterSamples
+
+    g.drawPrimitives()
+
+    g.vertices = g.vertices[:0]
 }
 
 // drawPrimitives assembles the fixed-function primitive types from vertex order.
@@ -659,6 +678,10 @@ func (g *glContext) fragment(x, y int, z float64, ink, tex glVector) {
     }
 
     if g.depthEnabled {
+        if g.gpuDepthPending {
+            g.materializeHardwareDepth()
+        }
+
         i := y * g.buffer.Rect.Dx() + x
         z = glQuantizeDepth(z)
 
@@ -702,6 +725,16 @@ func (g *glContext) rasterPoint(p glScreenVertex) {
     g.fragment(int(math.Floor(p.x)), int(math.Floor(p.y)), p.z, p.color, p.tex)
 }
 
+// glInsideClip recognizes finite positive-w vertices inside all six clip
+// planes without computing individual distances. Boundary and crossing
+// primitives still use the reference clipper.
+func glInsideClip(v glVertex) bool {
+    w := v.p[3]
+
+    return w > 0 && !math.IsInf(w, 0) &&
+        math.Abs(v.p[0]) <= w && math.Abs(v.p[1]) <= w && math.Abs(v.p[2]) <= w
+}
+
 // drawLine clips each endpoint against the homogeneous volume, then steps
 // through logical pixels with interpolated color and depth.
 func (g *glContext) drawLine(a, b glVertex) {
@@ -709,21 +742,23 @@ func (g *glContext) drawLine(a, b glVertex) {
         a.color = b.color
     }
 
-    if !glFinite(a) || !glFinite(b) {
-        return
-    }
-
-    for plane := range glClipPlanes {
-        d1, d2 := glPlaneDistance(a, plane), glPlaneDistance(b, plane)
-
-        if d1 < 0 && d2 < 0 {
+    if !glInsideClip(a) || !glInsideClip(b) {
+        if !glFinite(a) || !glFinite(b) {
             return
         }
 
-        if d1 < 0 {
-            a = glInterpolate(a, b, d1 / (d1 - d2))
-        } else if d2 < 0 {
-            b = glInterpolate(a, b, d1 / (d1 - d2))
+        for plane := range glClipPlanes {
+            d1, d2 := glPlaneDistance(a, plane), glPlaneDistance(b, plane)
+
+            if d1 < 0 && d2 < 0 {
+                return
+            }
+
+            if d1 < 0 {
+                a = glInterpolate(a, b, d1 / (d1 - d2))
+            } else if d2 < 0 {
+                b = glInterpolate(a, b, d1 / (d1 - d2))
+            }
         }
     }
 

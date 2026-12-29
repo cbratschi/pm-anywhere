@@ -13,6 +13,7 @@ import (
     "os"
     "runtime"
     "testing"
+    "time"
 )
 
 // glTestWords holds the original OGFViewer visual request using the IBM header
@@ -417,7 +418,7 @@ func TestOpenGLOGFViewer(t *testing.T) {
         t.Helper()
 
         //Files are private evidence, never a bundled fixture or public asset.
-        path := "../../ogf-phase6-" + runtime.GOOS + "-" + label + ".png"
+        path := "../../ogf-phase7-" + runtime.GOOS + "-" + label + ".png"
         f, err := os.Create(path)
 
         if err != nil {
@@ -446,6 +447,42 @@ func TestOpenGLOGFViewer(t *testing.T) {
 
     t.Logf("after focus click focus=%x client=%x", m.focus, m.clientHWND)
 
+    // Disable detailed auditing only for the measured normal application repaint.
+    m.audit = nil
+
+    for i := range m.imports {
+        m.imports[i].counter = nil
+    }
+
+    const orbitFrames = 20 // Enough consecutive original frames for a stable throughput sample.
+
+    started := time.Now()
+    calls := m.Calls
+
+    for range orbitFrames {
+        prior := m.opengl.front[context.window]
+
+        if err := m.Key(0, vkRight, 0); err != nil {
+            t.Fatal("original viewer orbit", err)
+        }
+
+        next := m.opengl.front[context.window]
+
+        if next == nil || bytes.Equal(prior.Pix, next.Pix) {
+            t.Fatal("orbit did not publish a distinct original frame")
+        }
+    }
+
+    elapsed := time.Since(started)
+
+    save("orbit", m.opengl.front[context.window])
+    t.Logf("original %d orbit frames in %v (%.1f fps), %d API calls/frame", orbitFrames, elapsed, float64(orbitFrames) / elapsed.Seconds(), (m.Calls - calls) / orbitFrames)
+    t.Logf("hardware raster: %d successful submissions, %d fallbacks; %d native GL batches in %d attempts", context.gpuFrames, context.gpuFallbacks, m.glFast.batches, m.glFast.attempts)
+
+    if os.Getenv("PMANYWHERE_GL_FAST") == "1" && m.glFast.batches == 0 {
+        t.Fatal("requested native GL fast path did not execute")
+    }
+
     if err = m.Key(' ', vkSpace, 0); err != nil {
         t.Fatalf("original draw-mode key: %v", err)
     }
@@ -469,7 +506,6 @@ func TestOpenGLOGFViewer(t *testing.T) {
     }
 
     save("resize", resized)
-    t.Logf("hardware raster: %d successful submissions, %d fallbacks", context.gpuFrames, context.gpuFallbacks)
 }
 
 // TestOpenGLClientFrame confirms that the accelerated native upload path
@@ -547,10 +583,8 @@ func TestOpenGLMetalRaster(t *testing.T) {
         t.Fatalf("GPU depth and color readback: %v, want %v", got, want)
     }
 
-    const nearDepth = 0.25 // NDC -0.5 maps to normalized window depth 0.25.
-
-    if got := g.depth[center.Y * front.Rect.Dx() + center.X]; math.Abs(got - nearDepth) > 1e-6 {
-        t.Fatalf("Metal depth readback = %v, expected %v", got, nearDepth)
+    if !g.gpuDepthPending {
+        t.Fatal("GPU depth should be retained until a CPU depth test needs it")
     }
 
     // A software draw after a swap must honor the depth written by Metal.
@@ -560,6 +594,12 @@ func TestOpenGLMetalRaster(t *testing.T) {
 
     if got := m.opengl.front[m.clientHWND].RGBAAt(center.X, center.Y); got != want {
         t.Fatalf("software continuation did not preserve GPU depth: %v", got)
+    }
+
+    const nearDepth = 0.25 // NDC -0.5 maps to normalized window depth 0.25.
+
+    if got := g.depth[center.Y * front.Rect.Dx() + center.X]; g.gpuDepthPending || math.Abs(got - nearDepth) > 1e-6 {
+        t.Fatalf("Metal depth readback = %v, expected %v", got, nearDepth)
     }
 
     // Separate full-surface clears and the standard GL source-alpha blend
@@ -648,6 +688,8 @@ func BenchmarkOpenGLRaster(b *testing.B) {
 
             for range b.N {
                 fillGLColor(g.buffer, g.clearColor)
+
+                g.gpuDepthPending = false
 
                 for i := range g.depth {
                     g.depth[i] = g.clearDepth

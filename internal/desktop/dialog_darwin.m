@@ -152,7 +152,7 @@ uintptr_t pmMonitorGLKeys(uintptr_t drawable, uintptr_t interp) {
     id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
         handler:^NSEvent *(NSEvent *event) {
         if (NSApp.keyWindow == window && (!event.window || event.window == window)) {
-            fprintf(stderr, "GL AppKit local key received\n");
+            fprintf(stderr, "GL AppKit local key received at %.6f\n", event.timestamp);
             fflush(stderr);
         }
         return event;

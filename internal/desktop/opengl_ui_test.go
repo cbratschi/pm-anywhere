@@ -107,9 +107,15 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
             }
 
             started := time.Now()
+            prior := s.window.glFrame
             _, closing, err := s.step(event, noSession, noSessionSlots)
+            rendered := s.window.glFrame != nil && s.window.glFrame != prior
 
-            fmt.Printf("%s %s %s calls=%d wake=%d\n", member, event[0], time.Since(started), m.Calls, m.WakeDelay())
+            if rendered {
+                call("update", "idletasks")
+            }
+
+            fmt.Printf("%s %s %s calls=%d wake=%d rendered=%t\n", member, event[0], time.Since(started), m.Calls, m.WakeDelay(), rendered)
 
             if err != nil || closing {
                 return fmt.Errorf("%s event %v: closed=%t error=%v", member, event, closing, err)
@@ -238,7 +244,11 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
 
     stats := m.OpenGLRasterStats()
 
-    fmt.Printf("%s Metal submissions=%d software replays=%d\n", member, stats.MetalSubmissions, stats.SoftwareReplays)
+    fmt.Printf("%s Metal submissions=%d software replays=%d native batches=%d\n", member, stats.MetalSubmissions, stats.SoftwareReplays, stats.NativeBatches)
+
+    if !logo && os.Getenv("PMANYWHERE_GL_FAST") == "1" && stats.NativeBatches == 0 {
+        return fmt.Errorf("%s did not use the requested fast native route", member)
+    }
 
     if os.Getenv("PMANYWHERE_GL_GPU") == "metal" && (stats.MetalSubmissions == 0 || stats.SoftwareReplays != 0) {
         return fmt.Errorf("%s did not complete the requested Metal rendering", member)

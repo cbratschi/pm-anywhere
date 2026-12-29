@@ -222,7 +222,11 @@ type glContext struct {
     gpuClearColor                     color.NRGBA
     gpuClearDepth                     float64
     gpu                               *glGPUFrame // Deferred compatible hardware raster commands.
-    gpuFrames, gpuFallbacks           int         // Host diagnostic counts of successful submissions and replays.
+    gpuReuse                          *glGPUFrame // Reusable bounded command backing.
+    gpuPacked                         []glGPUVertex
+    gpuDepthRead                      []float32
+    gpuDepthPending                   bool // Preserve GPU depth until a subsequent CPU depth test.
+    gpuFrames, gpuFallbacks           int  // Host diagnostic counts of successful submissions and replays.
 }
 
 // glVisualRequest validates the exact IBM attribute grammar. Return false for
@@ -426,8 +430,10 @@ func (g *glContext) resize(size image.Point) {
         return
     }
 
-    g.gpu = nil
+    g.discardHardware()
+
     g.gpuClearMask = 0
+    g.gpuDepthPending = false
     g.buffer = image.NewNRGBA(image.Rectangle{Max: size})
     g.depth = make([]float64, size.X * size.Y)
     g.accum = nil
@@ -481,7 +487,8 @@ func (m *Machine) pglMakeCurrent(p params) int {
     }
 
     if g.window != p[2] {
-        g.gpu = nil
+        g.releaseHardwareStorage()
+
         g.gpuClearMask = 0
         g.buffer, g.depth, g.accum = nil, nil, nil
     }
@@ -586,7 +593,9 @@ func (m *Machine) releaseGLWindow(hwnd int) {
         }
 
         g.window = nullHandle
-        g.gpu = nil
+
+        g.releaseHardwareStorage()
+
         g.gpuClearMask = 0
         g.buffer, g.depth, g.accum = nil, nil, nil
 
