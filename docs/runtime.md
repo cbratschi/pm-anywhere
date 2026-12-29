@@ -723,13 +723,27 @@ resolve at replay. Explicit name, command, texture-memory, depth, and replay
 time limits bound the private software implementation. An optional RGBA
 accumulation visual has independent signed normalized storage. Polygon line
 and point modes use clipped boundaries instead of exposing triangulation
-diagonals. Separate original IBM GLUT/LIBTK tests identify actual remaining
-toolkit and worker compatibility gaps.
+diagonals.
+
+Phase four runs the original GL Logo executable with the unmodified IBM GLUT
+guest DLL and its three original source-data files. The documented historical
+IBM OpenGL implementation was not thread-aware. The shared renderer accepts
+GL operations from a legacy unbound worker when the main thread owns the only
+current context; explicit worker unbind and ambiguous context bindings prevent
+this fallback. Explicit context queries remain thread-bound. The original
+8 MiB GLUT worker stack is supported while retaining the previous 16 MiB
+process-wide stack reservation bound. A published worker frame yields at its
+import boundary and is scheduled by the normal guest wake path; the original
+busy poll is bounded at an outer critical-section exit only after that worker
+has published a real frame. This preserves independent thread handling and
+does not extend the startup or per-turn execution budgets. The original logo
+renders and responds to mouse rotation and browser window resize; OGFViewer
+remains the independent PGL presentation control.
 
 This is still a subset, not full OpenGL 1.x compatibility. Mipmap level
 selection/minification, texture filtering details, additional display-list
 and renderer state, and complete original toolkit operation remain
 outstanding. The original OGFViewer's filled and wireframe modes were visually
 checked; general textured-model correctness and other platforms remain to
-be tested. See the private phase-one through phase-three research reports
+be tested. See the private phase-one through phase-four research reports
 for pinned inputs and reproducible results.

@@ -131,6 +131,7 @@ type Machine struct {
     matchedFonts    fontCatalog // Process-local identities returned in FONTMETRICS.lMatch.
     storage         threadStorage
     nls             unicodeState
+    workerStacks    map[int]int        // Reserved stack bytes per guest worker.
     threadSlots     int                // Bit set for each currently mapped worker stack.
     nestedWorkers   int                // Workers waiting on synchronous sends to the PM owner.
     workerDepth     int                // Callback depth of the interrupted owner when a worker starts.
@@ -1137,6 +1138,12 @@ func (m *Machine) execute() bool {
         }
 
         m.set(ax, result)
+
+        if m.opengl.workerPause {
+            m.preempted = true
+
+            return false
+        }
     }
 }
 

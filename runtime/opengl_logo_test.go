@@ -5,14 +5,19 @@ import (
     "bytes"
     "crypto/sha256"
     "fmt"
+    "image"
+    "image/color"
+    "image/png"
     "io"
     "os"
+    "runtime"
     "strings"
     "testing"
+    "time"
 )
 
-// TestOpenGLLogoWindow verifies the original IBM GLUT visual selection and
-// main-window startup. This is not an assertion that its render thread works.
+// TestOpenGLLogoWindow verifies IBM GLUT visual selection, a nonblank
+// original renderer frame, and mouse-driven later frames through the normal host wake path.
 func TestOpenGLLogoWindow(t *testing.T) {
     const (
         archive = "../../gllogo-ibm-glut.zip"
@@ -92,5 +97,192 @@ func TestOpenGLLogoWindow(t *testing.T) {
         }
     }
 
-    t.Logf("original GLUT main window reached idle; render worker not asserted: %q", m.Title())
+    first := m.opengl.front[g.window]
+
+    if first == nil {
+        t.Fatal("original GLUT render worker did not publish its first frame")
+    }
+
+    pixels := map[color.RGBA]int{}
+
+    for y := range first.Rect.Dy() {
+        for x := range first.Rect.Dx() {
+            pixels[first.RGBAAt(x, y)]++
+        }
+    }
+
+    if len(pixels) < 3 {
+        t.Fatalf("original GLUT first frame is blank: %v", pixels)
+    }
+
+    t.Logf("original GLUT first frame: %v, %d colors, %d calls, wake %d, workers %d blocked %d error %x", first.Rect.Size(), len(pixels), m.Calls, m.WakeDelay(), len(m.workers), len(m.blocked), g.error)
+
+    save := func(label string, picture *image.RGBA) {
+        t.Helper()
+
+        path := "../../gllogo-phase4-" + runtime.GOOS + "-" + label + ".png"
+        f, err := os.Create(path)
+
+        if err != nil {
+            t.Fatal(err)
+        }
+
+        if err = png.Encode(f, picture); err != nil {
+            f.Close()
+            t.Fatal(err)
+        }
+
+        if err = f.Close(); err != nil {
+            t.Fatal(err)
+        }
+    }
+
+    save("first", first)
+
+    const maxTurns = 10
+
+    center := first.Rect.Size().Div(2)
+
+    if err = m.Click(center.X, center.Y); err != nil {
+        t.Fatal("logo focus click", err)
+    }
+
+    if err = m.BeginDrag(center.X, center.Y, 0); err != nil {
+        t.Fatal("logo drag start", err)
+    }
+
+    const (
+        dragWidth     = 100
+        dragHeight    = 40
+        releaseWidth  = 130
+        releaseHeight = 60
+    )
+
+    if err = m.DragTo(center.X + dragWidth, center.Y + dragHeight, false); err != nil {
+        t.Fatal("logo drag move", err)
+    }
+
+    if err = m.DragTo(center.X + releaseWidth, center.Y + releaseHeight, true); err != nil {
+        t.Fatal("logo drag release", err)
+    }
+
+    next := first
+
+    for i := range maxTurns {
+        delay := m.WakeDelay()
+
+        if delay <= 0 {
+            t.Fatal("GL render worker has no host wake")
+        }
+
+        time.Sleep(time.Duration(delay) * time.Millisecond)
+
+        if _, err = m.WakeWorker(); err != nil {
+            t.Fatal("GL render worker did not resume", err)
+        }
+
+        next = m.opengl.front[g.window]
+
+        t.Logf("turn %d, calls %d, delay %d, updated %t", i, m.Calls, m.WakeDelay(), next != first)
+
+        if next != nil && !bytes.Equal(next.Pix, first.Pix) {
+            break
+        }
+    }
+
+    if next == nil || bytes.Equal(next.Pix, first.Pix) {
+        t.Fatal("original mouse interaction did not change visible pixels")
+    }
+
+    save("next", next)
+}
+
+// TestOpenGLLegacyWorkerBinding checks the unambiguous single-owner fallback
+// used by the original IBM toolkit. Explicit unbind and multiple contexts
+// must prevent an unrelated worker from mutating another context.
+func TestOpenGLLegacyWorkerBinding(t *testing.T) {
+    const (
+        toolkitThread = 2
+        otherThread   = 3
+    )
+
+    m := newAPIMachine(t)
+
+    glTestContext(t, m)
+
+    owner := m.glCurrent()
+
+    m.workerID = toolkitThread
+
+    if m.glCurrent() != owner {
+        t.Fatal("single owner PGL binding unavailable to legacy worker")
+    }
+
+    glTestCall(t, m, "glColor3f", glTestFloat(1), 0, 0)
+
+    if owner.currentColor != (glVector{1, 0, 0, 1}) {
+        t.Fatal("legacy worker did not update the selected context")
+    }
+
+    glTestCall(t, m, "pglMakeCurrent", pmAnchor, nullHandle, nullHandle)
+
+    if m.glCurrent() != nil {
+        t.Fatal("explicit worker unbind did not suppress fallback")
+    }
+
+    visual := m.opengl.visuals[glVisualKey{double: true}]
+    second := glTestCall(t, m, "pglCreateContext", pmAnchor, visual, nullHandle, pmTrue)
+
+    if second == nullHandle || glTestCall(t, m, "pglMakeCurrent", pmAnchor, second, m.clientHWND) != pmTrue {
+        t.Fatal("could not establish an explicit second context")
+    }
+
+    m.workerID = otherThread
+
+    if m.glCurrent() != nil {
+        t.Fatal("ambiguous contexts incorrectly selected by an unbound worker")
+    }
+}
+
+// TestOpenGLWorkerCriticalYield checks that the idle yield is limited to an
+// actual frame-producing worker and occurs only at the last matching exit.
+func TestOpenGLWorkerCriticalYield(t *testing.T) {
+    const toolkitThread = 2
+
+    m := newAPIMachine(t)
+
+    glTestContext(t, m)
+
+    m.workerID = toolkitThread
+
+    m.dosEnterCritSec(params{})
+    m.dosEnterCritSec(params{})
+
+    m.opengl.workerPresented = map[int]int{toolkitThread: 0}
+    m.Calls = glIdlePollCalls
+
+    m.dosExitCritSec(params{})
+
+    if m.opengl.workerPause {
+        t.Fatal("nested critical section yielded prematurely")
+    }
+
+    m.dosExitCritSec(params{})
+
+    if !m.opengl.workerPause {
+        t.Fatal("completed GL worker poll did not offer an owner turn")
+    }
+
+    m.opengl.workerPause = false
+
+    delete(m.opengl.workerPresented, toolkitThread)
+    m.dosEnterCritSec(params{})
+
+    m.Calls += glIdlePollCalls
+
+    m.dosExitCritSec(params{})
+
+    if m.opengl.workerPause {
+        t.Fatal("worker that never rendered inherited GL scheduling")
+    }
 }

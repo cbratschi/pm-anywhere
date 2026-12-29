@@ -198,14 +198,19 @@ func (m *Machine) resumeSleepers(now time.Time, elapsed time.Duration) bool {
 // workerExit unwinds only the current thread for DosExit(EXIT_THREAD).
 type workerExit struct{}
 
+// glWorkerFrameInterval yields a completed GL animation frame to the host
+// before the render worker can draw another, at most 60 frames per second.
+const glWorkerFrameInterval = time.Second / 60
+
 // workerBase leaves room for the heap and the virtual terminal. Each slot
 // holds a bounded stack, thread state and an unmapped gap.
 const (
-    workerBase           = 0x7000000                   // First worker slot in the guest address space.
-    maxWorkerStack       = 1 << 20                     // Maximum requested stack size in bytes.
-    workerSlotBytes      = maxWorkerStack + (64 << 10) // Reserve 64 KiB for state and separation.
-    createSuspended      = 1                           // CREATE_SUSPENDED for DosCreateThread.
-    createStackCommitted = 2                           // STACK_COMMITTED is implicit in our memory mappings.
+    workerBase           = 0x7000000                    // First worker slot in the guest address space.
+    maxWorkerStack       = 8 << 20                      // IBM GLUT requests an 8 MiB event worker.
+    maxTotalWorkerStacks = maxWorkerThreads * (1 << 20) // Preserve the prior 16 MiB aggregate stack limit.
+    workerSlotBytes      = maxWorkerStack + (64 << 10)  // Reserve 64 KiB for state and separation.
+    createSuspended      = 1                            // CREATE_SUSPENDED for DosCreateThread.
+    createStackCommitted = 2                            // STACK_COMMITTED is implicit in our memory mappings.
 )
 
 // enqueueWorker returns to the creator before allowing a new thread to run.
@@ -217,8 +222,15 @@ func (m *Machine) enqueueWorker(p params) int {
         count++
     }
 
+    stack := (max(minWorkerStack, p[4]) + page - 1) & -page
+    reserved := 0
+
+    for _, size := range m.workerStacks {
+        reserved += size
+    }
+
     if p[3] &^ (createSuspended | createStackCommitted) != 0 ||
-        p[4] > maxWorkerStack ||
+        p[4] < 0 || p[4] > maxWorkerStack || stack > maxTotalWorkerStacks - reserved ||
         count >= maxWorkerThreads {
         m.DeniedThreads++
 
@@ -231,9 +243,15 @@ func (m *Machine) enqueueWorker(p params) int {
         id:        m.nextTID + pmThreadID,
         entry:     p[1],
         arg:       p[2],
-        stack:     (max(minWorkerStack, p[4]) + page - 1) & -page,
+        stack:     stack,
         suspended: p[3] & createSuspended != 0,
     }
+
+    if m.workerStacks == nil {
+        m.workerStacks = make(map[int]int)
+    }
+
+    m.workerStacks[w.id] = stack
 
     m.words(p[0], w.id)
 
@@ -386,11 +404,15 @@ func (m *Machine) waitThread(addr, option int) int {
 // releaseWorker cancels pending reads and frees a thread's saved registers
 // and stack mapping.
 func (m *Machine) releaseWorker(w worker) {
+    delete(m.workerStacks, w.id)
     m.abandonMutexes(w.id)
 
     delete(m.storage.saved, w.id)
     delete(m.pmErrors.pending, w.id)
     delete(m.opengl.current, w.id)
+    delete(m.opengl.workerPresented, w.id)
+    delete(m.opengl.workerCritical, w.id)
+    delete(m.opengl.workerUnbound, w.id)
 
     if m.media != nil {
         delete(m.media.ready, w.id)
@@ -578,7 +600,14 @@ func (m *Machine) runWorker() {
 
         uc(ctxSave(m.handle, w.ctx))
 
-        m.workers = append(m.workers, w)
+        if m.opengl.workerPause {
+            m.opengl.workerPause = false
+            w.wake = time.Now().Add(glWorkerFrameInterval)
+            m.blocked = append(m.blocked, w)
+        } else {
+            m.workers = append(m.workers, w)
+        }
+
         yielded = true
 
         return

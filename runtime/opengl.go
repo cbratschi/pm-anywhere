@@ -172,6 +172,10 @@ type glState struct {
     contexts             map[int]*glContext
     current              map[int]int         // Indexed by guest thread ID, not host goroutine.
     front                map[int]*image.RGBA // Last immutable GL image retained by each HWND.
+    workerPause          bool                // The active GL worker will yield after the current import.
+    workerPresented      map[int]int         // Last yield call number for a worker that has published a frame.
+    workerCritical       map[int]int         // Nested critical-section depth for GL workers.
+    workerUnbound        map[int]bool        // An explicit worker unbind suppresses legacy context fallback.
     startupBudgetGranted bool                // One bounded first-context model-loading allowance.
 }
 
@@ -441,6 +445,14 @@ func (m *Machine) pglMakeCurrent(p params) int {
     if p[1] == nullHandle && p[2] == nullHandle {
         delete(m.opengl.current, m.workerID)
 
+        if m.workerID != mainThreadID {
+            if m.opengl.workerUnbound == nil {
+                m.opengl.workerUnbound = make(map[int]bool)
+            }
+
+            m.opengl.workerUnbound[m.workerID] = true
+        }
+
         return pmTrue
     }
 
@@ -470,6 +482,8 @@ func (m *Machine) pglMakeCurrent(p params) int {
     g.resize(size)
 
     m.opengl.current[m.workerID] = p[1]
+
+    delete(m.opengl.workerUnbound, m.workerID)
 
     m.glStartupBudget()
 
@@ -523,13 +537,26 @@ func (m *Machine) pglIsIndirect(p params) int {
 // glCurrent checks the calling thread and drawable, refreshing buffers when
 // the underlying PM client changes size. Invalid or destroyed HWNDs unbind.
 func (m *Machine) glCurrent() *glContext {
-    g := m.opengl.contexts[m.opengl.current[m.workerID]]
+    handle := m.opengl.current[m.workerID]
+
+    //IBM OpenGL 1.1 was not thread-aware: an original GLUT render worker
+    //can issue GL commands after its owner binds the only process context.
+    //Restrict this legacy behavior to a single unambiguous owner binding.
+    if handle == nullHandle && m.workerID != mainThreadID && len(m.opengl.current) == 1 && !m.opengl.workerUnbound[m.workerID] {
+        handle = m.opengl.current[mainThreadID]
+    }
+
+    g := m.opengl.contexts[handle]
 
     if g != nil {
         _, size, ok := m.glWindow(g.window)
 
         if !ok {
-            delete(m.opengl.current, m.workerID)
+            for thread, id := range m.opengl.current {
+                if id == handle {
+                    delete(m.opengl.current, thread)
+                }
+            }
 
             return nil
         }
@@ -620,6 +647,18 @@ func (m *Machine) presentGL(g *glContext) {
     }
 
     m.opengl.front[g.window] = next
+
+    if m.workerID != mainThreadID && m.atThreadRoot() && m.toolUntil.IsZero() {
+        if m.opengl.workerPresented == nil {
+            m.opengl.workerPresented = make(map[int]int)
+        }
+
+        m.opengl.workerPresented[m.workerID] = m.Calls
+
+        if m.opengl.workerCritical[m.workerID] == 0 {
+            m.opengl.workerPause = true
+        }
+    }
 }
 
 // pglSwapBuffers presents the calling context's current drawable. Buffer

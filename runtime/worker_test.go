@@ -434,3 +434,37 @@ func TestScopeRefresh(t *testing.T) {
         t.Fatal("timer survived exit")
     }
 }
+
+// TestLargeWorkerStackReservation accepts the original IBM GLUT stack size
+// without increasing the previous process-wide reserved stack byte limit.
+func TestLargeWorkerStackReservation(t *testing.T) {
+    const (
+        toolkitStack   = 8 << 20
+        oversizedStack = toolkitStack + page
+        regularStack   = 1 << 20
+    )
+
+    m := newAPIMachine(t)
+
+    request := func(size int) int {
+        return m.dosCreateThread(params{rasterPage, rasterPage, 0, createSuspended, size})
+    }
+
+    if request(oversizedStack) != rcMaxThreads || request(toolkitStack) != rcOK {
+        t.Fatal("large stack bound or supported reservation failed")
+    }
+
+    first := m.word(rasterPage)
+
+    if request(toolkitStack) != rcOK || request(regularStack) != rcMaxThreads {
+        t.Fatal("aggregate stack reservation bound not enforced")
+    }
+
+    if m.killWorker(first) != rcOK || request(regularStack) != rcOK {
+        t.Fatal("worker release did not return reserved capacity")
+    }
+
+    if workerBase + maxWorkerThreads * workerSlotBytes > virtualAddressLimit {
+        t.Fatal("expanded worker slots cross the guest address space limit")
+    }
+}

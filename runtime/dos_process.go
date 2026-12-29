@@ -264,6 +264,8 @@ func (m *Machine) dosWaitChild(p params) int {
 // dosEnterCritSec keeps an exclusive region on the process CPU until the
 // last matching exit. Serial sessions already execute one thread at a time.
 func (m *Machine) dosEnterCritSec(_ params) int {
+    m.glEnterWorkerCritical()
+
     if m.parallel != nil {
         m.parallel.critical++
     }
@@ -276,6 +278,8 @@ func (m *Machine) dosExitCritSec(_ params) int {
     if m.parallel != nil && m.parallel.critical > 0 {
         m.parallel.critical--
     }
+
+    m.glExitWorkerCritical()
 
     return rcOK
 }

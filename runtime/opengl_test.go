@@ -417,7 +417,7 @@ func TestOpenGLOGFViewer(t *testing.T) {
         t.Helper()
 
         //Files are private evidence, never a bundled fixture or public asset.
-        path := "../../ogf-phase3-" + runtime.GOOS + "-" + label + ".png"
+        path := "../../ogf-phase4-" + runtime.GOOS + "-" + label + ".png"
         f, err := os.Create(path)
 
         if err != nil {
