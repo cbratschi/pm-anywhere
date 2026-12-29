@@ -2,7 +2,9 @@
 
 Use the same LX executables on both systems. Start with the OS/2 screen at its usual resolution and PM Anywhere at 100% with the matching theme. Record the font, code page, screen size, scale and OS version. Take a second set of PM Anywhere screenshots at 150% to isolate rounding and clipping. Do not resize or crop the reference captures before comparing them.
 
-## Build the two programs
+Use the [OS/2 comparison log](os2-checks-1.3.md) for detailed focus, input, font, toolbar and application cases. Retain the first difference even when later clicks appear to correct it.
+
+## Build the twenty programs
 
 From a source checkout with the native tools already built, run the following commands. Use a fresh output directory so the reference executables remain unchanged.
 
@@ -10,14 +12,68 @@ From a source checkout with the native tools already built, run the following co
 mkdir -p release/controls-test
 ./release/vpc -o release/controls-test/CONTROLS.EXE web/demos/pascal/CONTROLS.PAS
 ./release/vpc -o release/controls-test/PMCHECK.EXE examples/pascal/PMCHECK.PAS
+./release/vpc -o release/controls-test/PMTRACE.EXE examples/pascal/PMTRACE.PAS
+./release/vpc -o release/controls-test/PMENTRY.EXE examples/pascal/PMENTRY.PAS
+./release/vpc -o release/controls-test/PMPANE.EXE examples/pascal/PMPANE.PAS
+./release/vpc -o release/controls-test/PMPS.EXE examples/pascal/PMPS.PAS
+./release/vpc -o release/controls-test/PMORDER.EXE examples/pascal/PMORDER.PAS
+./release/vpc -o release/controls-test/PMKEYS.EXE examples/pascal/PMKEYS.PAS
+./release/vpc -o release/controls-test/PMSTACK.EXE examples/pascal/PMSTACK.PAS
+./release/vpc -o release/controls-test/PMCLIP.EXE examples/pascal/PMCLIP.PAS
+./release/vpc -o release/controls-test/PMLIST.EXE examples/pascal/PMLIST.PAS
+./release/vpc -o release/controls-test/PMBOOK.EXE examples/pascal/PMBOOK.PAS
+./release/vpc -o release/controls-test/PMSTRIP.EXE examples/pascal/PMSTRIP.PAS
+./release/vpc -o release/controls-test/PMPAGE.EXE examples/pascal/PMPAGE.PAS
+./release/vpc -o release/controls-test/PMBAND.EXE examples/pascal/PMBAND.PAS
+./release/vpc -o release/controls-test/PMDESK.EXE examples/pascal/PMDESK.PAS
+./release/vpc -o release/controls-test/PMBOUND.EXE examples/pascal/PMBOUND.PAS
+./release/vpc -o release/controls-test/PMDLG.EXE examples/pascal/PMDLG.PAS
+./release/vpc -o release/controls-test/PMLIMIT.EXE examples/pascal/PMLIMIT.PAS
+./release/vpc -o release/controls-test/PMSBMP.EXE examples/pascal/PMSBMP.PAS
 ./release/pm release/controls-test/CONTROLS.EXE
 ./release/pm release/controls-test/PMCHECK.EXE
+./release/pm release/controls-test/PMTRACE.EXE
+./release/pm release/controls-test/PMENTRY.EXE
+./release/pm release/controls-test/PMPANE.EXE
+./release/pm release/controls-test/PMPS.EXE
+./release/pm release/controls-test/PMORDER.EXE
+./release/pm release/controls-test/PMKEYS.EXE
+./release/pm release/controls-test/PMSTACK.EXE
+./release/pm release/controls-test/PMCLIP.EXE
+./release/pm release/controls-test/PMLIST.EXE
+./release/pm release/controls-test/PMBOOK.EXE
+./release/pm release/controls-test/PMSTRIP.EXE
+./release/pm release/controls-test/PMPAGE.EXE
+./release/pm release/controls-test/PMBAND.EXE
+./release/pm release/controls-test/PMDESK.EXE
+./release/pm release/controls-test/PMBOUND.EXE
+./release/pm release/controls-test/PMDLG.EXE
+./release/pm release/controls-test/PMLIMIT.EXE
+./release/pm release/controls-test/PMSBMP.EXE
 ```
 
-The browser desktop can import each EXE. On eComStation or OS/2, copy the two EXEs into an empty folder and start them directly. Close the first window before launching the second one. These programs do not need the compiler at run time.
+The browser desktop can import each EXE. On eComStation or OS/2, copy the twenty EXEs into an empty folder and run them one at a time. These programs do not need the compiler at run time.
 
 - [PM Controls 1.0](../web/demos/pascal/CONTROLS.PAS) opens a gallery, implements a guest menu and calls the standard dialog APIs.
 - [PM Control Checks 1.0](../examples/pascal/PMCHECK.PAS) uses PMApp subclasses for the numeric fields, scrolling list, vertical scroll bar and slider. The guest reports the result of each operation at the bottom of the window.
+- [PM Input Trace 1.0](../examples/pascal/PMTRACE.PAS) records focus transfers, control notifications, button API results, mouse capture and queue filtering. Compare the message order and coordinates in UI14, UI20, UI21 and FB09 of the [comparison log](os2-checks-1.3.md). The display holds fourteen lines. Save the numbered rows before they wrap.
+- [PM Entry Probe 1.0](../examples/pascal/PMENTRY.PAS) tests three entry field styles and an editable combo. Compare the first visible character, returned offset and notifications before and after a focus transfer in UI23.
+- [PM Pane Probe 1.0](../examples/pascal/PMPANE.PAS) pairs a clipped board with a board that omits child and sibling exclusions. UI26 and UI27 compare their initial paint, the owner of each click and the result of immediate drawing through WinGetPS.
+- [PM PS Probe 1.0](../examples/pascal/PMPS.PAS) records colors, fonts, save levels and positions for UI28. UI29 compares eight WinGetClipPS requests and reports each sibling handle before and after reversing the outer windows.
+- [PM Order Probe 1.0](../examples/pascal/PMORDER.PAS) compares child enumeration before and after moving siblings, the saved WC_STATIC procedure and the default window procedure, and radio button focus and grouping after a change in Z-order. Record UI30, UI31 and UI35.
+- [PM Keys Probe 1.0](../examples/pascal/PMKEYS.PAS) displays each QMSG before and after WinTranslateAccel. Compare explicit and current tables, disabled items and duplicate IDs in the action and system menus in UI38. None of the translated commands are dispatched.
+- [PM Stack Probe 1.0](../examples/pascal/PMSTACK.PAS) compares overlapping controls, parent clipping and panel repaints in UI42 and UI45. Hold the mouse down and compare the bevel with WM_COMMAND at release. The radio button records WM_CONTROL separately.
+- [PM Clip Probe 1.0](../examples/pascal/PMCLIP.PAS) tests overlapping stock entries, list and multiline editor scrollbars, and buttons in UI44. In UI51 select text backwards, click Read and type again without clicking in the field. Compare the focus, selection offsets and next key with the readout.
+- [PM List Probe 1.0](../examples/pascal/PMLIST.PAS) compares a text list, a permanent combo and an owner-drawn list in UI52 through UI56. Read the top and selected indices, row tags, flags, measure and draw counters after each step.
+- [PM Notebook Probe 1.0](../examples/pascal/PMBOOK.PAS) checks immediate, deferred and shared dialogs, a veto, tab and status text and short query buffers. Click **Now**, move the focus cursor with Right and press Enter to compare dialog creation with the first mouse turn. Use UI57 through UI60 and UI66 through UI68 in the comparison log.
+- [PM Strip Probe 1.0](../examples/pascal/PMSTRIP.PAS) places stock fields in the client and a separate frame control. Read the four values, move a nested field between parents and toggle both frame controls. Use UI74 through UI76 to compare input, clipping and the first repaint.
+- [PM Page Probe 1.0](../examples/pascal/PMPAGE.PAS) compares automatic and manual notebook page sizing in the same frame. Use the printed coordinates and hit counters for UI70 and UI77 through UI79.
+- [PM Frame Controls 1.0](../examples/pascal/PMBAND.PAS) uses the same nine stock controls twice, in a frame band and in its client. Compare the two reports, border geometry, selection, capture and keyboard traversal in UI80 through UI86. Cover cycles from open to partly covered, fully covered and back. After 2s changes the cover during a stationary press.
+- [PM Desktop Layers 1.0](../examples/pascal/PMDESK.PAS) places three registered windows on the desktop, including a transparent hit target. Record both words of each button message while holding Shift. Compare the raised window, owner and keyboard focus before and after changing the stacking order in UI95 through UI97.
+- [PM Entry Bounds 1.0](../examples/pascal/PMBOUND.PAS) compares eleven entry fields with explicit and automatic sizes, margins, narrow and wide text and empty content. Compare the old and new SWP records after both a redundant and a real move.
+- [PM Dialog Template 1.0](../examples/pascal/PMDLG.PAS) creates a hidden dialog from a packed DLGTEMPLATE. It records the initial focus, parent, owner and eight entry sizes. Reuse and Edit hidden record both waits on the same dialog, including the text and focus after dismissal. Early ends the dialog in WM_INITDLG. Owner checks which windows survive when a separate owner closes.
+- [PM Entry Limits 1.0](../examples/pascal/PMLIMIT.PAS) compares three text limits. The owner logs the selection, text and notification order. It can refuse a change, increase the limit and retry, or increase it without retrying.
+- [PM System Bitmaps 1.0](../examples/pascal/PMSBMP.PAS) requests each bitmap twice. It compares headers and pixel indices, draws five color variants and enlarges the cells of the checkbox and radio button sheet.
 
 ## What to compare
 

@@ -61,7 +61,7 @@ The [architecture overview](architecture.svg) follows an executable into a priva
 
 The first `Machine.Run` call gives a Presentation Manager application ten seconds to reach its first wait. The LX header identifies a windowed application with the `WINDOWAPI` flag. A standard frame can create a directory tree and draw its contents during that call. Startup still has a limit of 12,000 dispatch iterations. A guest that builds its own frame with `WinCreateWindow` uses the [manual frame limits](#pmview-pro) described below.
 
-Later input starts with a three-second allowance. An event that opens a new page of controls can take as long as the initial frame. For example, File Browser creates child windows when you enter `about:settings(general)` in the address field. The first `WinCreateWindow` or `WinCreateStdWindow` in the event adds seven seconds. Nested callbacks and all subsequent controls share that deadline and the original call budget. The reserve expires with the event. Text programs, child tools and benchmark sessions receive no window reserve.
+Later input starts with a three-second allowance. An event that opens a new page of controls can take as long as the initial frame. For example, File Browser creates child windows when you enter `about:settings(general)` in the address field. The first `WinCreateWindow` or `WinCreateStdWindow` in the event adds seven seconds. Nested callbacks and all subsequent controls share that deadline and the original call budget. The reserve expires with the event. Text programs, child tools and sessions with `LaunchProfile.TimedJobs` receive no window reserve. Authorizing a helper leaves the parent’s ordinary input limits in place.
 
 | File | Responsibility |
 | --- | --- |
@@ -78,7 +78,7 @@ Later input starts with a three-second allowance. An event that opens a new page
 | [runtime/doscalls.go](../runtime/doscalls.go) | Resolve virtual module handles and dynamic procedure requests |
 | [runtime/dos_files.go](../runtime/dos_files.go), [dos_io.go](../runtime/dos_io.go), and [dos_memory.go](../runtime/dos_memory.go) | Translate DOS file, stream, and memory calls into operations on the current session |
 | [runtime/drive.go](../runtime/drive.go) | Resolve virtual names, enforce limits and maintain per-handle seek offsets |
-| [runtime/pm.go](../runtime/pm.go) and [pm_messages_api.go](../runtime/pm_messages_api.go) | Keep presentation state and deliver guest messages |
+| [runtime/pm.go](../runtime/pm.go), [pm_queue.go](../runtime/pm_queue.go) and [pm_messages_api.go](../runtime/pm_messages_api.go) | Keep presentation state, filter queued messages and deliver them to the guest |
 | [runtime/pm_window_data.go](../runtime/pm_window_data.go) and [pm_update.go](../runtime/pm_update.go) | Store window data and track which parts of each window need painting |
 | [runtime/bitmap.go](../runtime/bitmap.go) | Decode bitmap information headers, palettes and pixel buffers |
 | [runtime/segmented.go](../runtime/segmented.go) | Decode 35 far Pascal calls for VIO, KBD, MOU and MON in an LX process |
@@ -87,7 +87,24 @@ Later input starts with a three-second allowance. An event that opens a new page
 | [internal/chrome](../internal/chrome/) | Rasterize the same controls for the desktop and the browser at device resolution |
 | [internal/desktop](../internal/desktop) | Present the frame and convert host input to guest events |
 
-An imported call reaches a two-byte INT3 and RET stub. The runtime resolves the address, reads the OS/2 argument block in one transfer and puts the result in EAX. A synchronous window callback saves and restores the interrupted processor state. Each nesting depth reuses its own saved context. An empty WinGetMsg rewinds to the stub so the next event can resume the blocked call.
+An imported call reaches a two-byte INT3 and RET stub. The runtime resolves the address, reads the OS/2 argument block in one transfer and puts the result in EAX. A synchronous window callback saves and restores the interrupted processor state. Each nesting depth reuses its own saved context. A blocking queue call can retry the same stub when input arrives. A nested window procedure keeps its guest stack while the host waits for input.
+
+`WinGetMsg` and `WinPeekMsg` select the first queued message addressed to
+the requested HWND or a descendant. A null HWND accepts any destination,
+including a post to the queue itself. The ULONG message bounds are inclusive.
+Two zeroes allow every ID, and reversed bounds exclude an interval. Skipped
+messages keep their original order. Mouse capture determines the target of
+a pending physical release at retrieval time. It leaves an application's
+explicitly posted release addressed to its original window.
+
+A successful peek records the selected post's desktop coordinates and
+millisecond timestamp in `QMSG.ptl` and `QMSG.time`, even with `PM_NOREMOVE`.
+`WinQueryMsgPos` and `WinQueryMsgTime` retain this sample across an empty
+poll. `WinGetMsg` removes the match and returns false for `WM_QUIT`.
+`WinPeekMsg` reports a matching quit like any other message. `WinWaitMsg`
+waits for a matching post since the last inspection without consuming it.
+Posts in the same millisecond have distinct positions in the queue. See the
+IBM Toolkit `PM2.INF` topics 1078, 1682 and 3548 and `PM3.INF` topic 4772.
 
 The Windows renderer retains the source Direct2D texture while resizing. Direct2D and the GDI fallback share a top-down Windows bitmap. The renderer reuses this storage for equal source dimensions. This also avoids missing scan lines when GDI rejects a buffer that spans multiple allocations. If Windows cannot allocate the bitmap, Tk can still display the image. Set `PMANYWHERE_RENDER_TRACE=1` for backend diagnostics. Other desktop hosts use Tk photos. The browser reuses a Canvas backing buffer and changes the scale with a CSS transform. The browser decides whether to use hardware composition. Geometry changes are coalesced before crossing into guest code. The guest chooses the drawing rectangle. The host converts the bottom-left PM origin to top-left coordinates.
 
@@ -114,11 +131,18 @@ OS/2 programs often gave the PM thread a small job. It read messages, updated th
 1. **Find work.** `DosCreateThread` queues a thread. At a message wait, event wait or explicit join, the [scheduler](../runtime/worker.go) can run its peers. A short code path stays on the process CPU. After 2,048 instructions without an import, a worker can run alongside a peer. Applications with manually assembled PM frames use a longer probe of 65,536 instructions to avoid breaking up short paint and layout operations.
 2. **Run the workers.** The [native pool](../runtime/processor_pool_native.go) and [browser pool](../runtime/processor_pool_js.go) use isolated Unicorn engines. The process CPU waits while the engines execute. Each starts with its thread's registers and takes [private copies](../runtime/worker_pages.go) of guest pages. Import stubs and guest code keep their permissions. A worker can reload `FS` and still address its own thread information block. On the web, [worker messages](../web/processors.js) carry page snapshots and CPU state. The browser can process UI events while the owner waits. A missing page can require another round trip.
 3. **Check shared memory.** Before committing a worker’s writes, the scheduler compares its snapshots of writable pages against the process image, including pages the worker only read. Read-only mappings stay fixed throughout the group. If an earlier worker changed one of those pages, the later worker retries from its saved registers on the process CPU. Separate fields on the same page can cause a retry. A repeated conflict at the same instruction keeps that worker on the process CPU there. Unavailable mappings and oversized working sets also fall back to the original engine.
-4. **Return to PM.** Imports, callbacks and OS/2 handle tables remain under one owner. The process CPU dispatches each import once. A long turn rotates behind other waiting threads. Retries share the existing instruction, API and wall-clock limits. The desktop checks for input at an empty `WinGetMsg` queue between compute groups. Each newly runnable thread gets its first turn before the host can switch documents. A wake advances at least one worker even if the PM owner has already used the eight-millisecond input slice. A single guest call can still take longer.
+4. **Return to PM.** Imports, callbacks and OS/2 handle tables remain under one owner. The process CPU dispatches each import once. A long turn rotates behind other waiting threads. Retries share the existing instruction, API and wall-clock limits. The desktop checks for input between compute groups when no message matches `WinGetMsg`. Each newly runnable thread gets its first turn before the host can switch documents. A wake advances at least one worker even if the PM owner has already used the eight-millisecond input slice. A single guest call can still take longer.
 
 `DosQuerySysInfo(QSV_NUMPROCESSORS)` reports the configured count. `DosPerfSysCall` can return one `CPUUTIL` record per processor. These are virtual counters. Read `m.ParallelStats()` between host calls to inspect accepted turns, replays and the overlap in host wall time. A host scheduler can pause a worker during that interval, so use operating system CPU accounting to check physical parallelism.
 
 **Limits.** Memory changes become visible between turns. Programs that spin on a live shared word, rely on exact instruction interleaving or require kernel SMP services can behave differently. A single hot thread cannot occupy several engines. Child tools inherit the parent's processor count. Device I/O, unsupported page accesses, failed worker startup and unsafe turns fall back to the process CPU. A synchronous browser call that cannot yield stays on its owner. A blocking window procedure can still stall input.
+
+The [mutex implementation](../runtime/mutex.go) records the owning process,
+thread and recursive request count for `DosQueryMutexSem`. The last release
+passes ownership to the first waiting worker whose deadline has not expired.
+If the owner exits, waiters receive `ERROR_SEM_OWNER_DIED` and the query can
+still identify the former owner. On the main thread a blocking request can
+run a ready peer. Named mutexes are local to one emulated process.
 
 ## From executable to browser controls
 
@@ -132,13 +156,13 @@ Each fatal runtime diagnostic preserves the guest name, raw failure and last OS/
 
 A: and B: are empty removable devices. Their drive types identify a 3½-inch and a 5¼-inch diskette drive respectively. Opening a disk without media returns `ERROR_NOT_READY`. C: supplies the virtual HPFS volume. D: through Z: are available for snapshots.
 
-Create the machine with `C:\` as its argument. To stage a host-selected folder, call `entries, err := program.Snapshot(folder)`, check the error and then call `m.Drive.Mount("D", entries)`. Use `m.EnterAddress("D:\\")` after startup. Only the native host opens the selected root. The web adapter sends relative paths and file bytes from the directory picker. `Mount` checks every entry before changing the drive mask. Mounted drives reject file creation, replacement and write access. A host cannot mount on C or replace another mount.
+The system menu presents **Drives…** and **Import…** whenever a session has a virtual drive. The native host takes a snapshot of a folder chosen by the user. The web adapter sends relative paths and file bytes from the directory picker. `m.Mount` validates the snapshot before changing the mask. It cannot mount over an existing volume, open the new drive, simulate a keystroke or refresh the guest tree. Mounted drives reject file creation, replacement and write access. To stage a folder before startup use `program.Snapshot` and `m.Drive.Mount`. Pass the initial path on the guest command line. After startup navigate with the guest’s own controls. `m.EnterAddress` is an explicit automation operation.
 
-`DosCreateThread` queues a worker. The scheduler can run it when a thread waits for a message, an event or another thread to exit. The runtime saves the main thread, maps a bounded stack and switches FS to the worker's thread information block. It restores the main thread on worker exit. The worker shares the guest heap, files, window handles and execution budget. A blocking WinGetMsg saves the worker's CPU context. A post to the corresponding presentation queue makes it runnable again. A one-millisecond `DosSleep` can yield to a peer up to eight times per turn. This lets image loaders finish short handshakes before the first menu command. Longer waits save the thread and its deadline. `Machine.WakeDelay()` tells Tk and the browser when to resume. Each host keeps one outstanding wake. When a timer and a resize coincide, the worker can invalidate the same queued paint. A sampled trace can make several device and drawing calls per column. A session with a pending sleep scales its call allowance with the client width, up to 262,144 calls within the same three-second deadline. Event timers are polled during execution. Deadlines and finite call budgets still apply.
+`DosCreateThread` queues a worker. The scheduler can run it when a thread waits for a message, an event or another thread to exit. The runtime saves the main thread, maps a bounded stack and switches FS to the worker's thread information block. It restores the main thread on worker exit. The worker shares the guest heap, files, window handles and execution budget. A blocking `WinGetMsg` or `WinWaitMsg` saves the worker's CPU context. A matching post to the corresponding presentation queue makes it runnable again. A one-millisecond `DosSleep` can yield to a peer up to eight times per turn. This lets image loaders finish short handshakes before the first menu command. Longer waits save the thread and its deadline. `Machine.WakeDelay()` tells Tk and the browser when to resume. Each host keeps one outstanding wake. When a timer and a resize coincide, the worker can invalidate the same queued paint. A sampled trace can make several device and drawing calls per column. A session with a pending sleep scales its call allowance with the client width, up to 262,144 calls within the same three-second deadline. Event timers are polled during execution. Deadlines and finite call budgets still apply.
 
 `WM_UPDATEFRAME` schedules a frame layout pass. The original frame procedure handles `WM_QUERYFRAMECTLCOUNT` and `WM_FORMATFRAME`, updates the client rectangle and appends window positions for the toolbar, status bar and tree. [frame.go](../runtime/frame.go) applies the returned SWP records. `WM_WINDOWPOSCHANGED` lets PMApp compute the group separators. [gpi.go](../runtime/gpi.go) records clipped rectangles, solid lines and dotted connectors for both hosts.
 
-For an active session call `m.Mount(letter, entries)`. File Browser builds its tree on construction. When the tree is open, the adapter uses the guest's View command twice to recreate it with the current OS/2 drive mask. Expanding or selecting a node sends `WM_BUTTON1CLICK` to the tree window. No host code enumerates files to populate the tree. The EXE executes its own `DosFindFirst` and `DosFindNext` requests.
+For an active session call `m.Mount(letter, entries)`. File Browser builds its tree on construction. Mounting a drive changes the virtual filesystem only. To rebuild an open tree, use **View → Show tree** in the guest directory's context menu to close and reopen it. Expanding or selecting a node sends `WM_BUTTON1CLICK` to the tree window. No host code enumerates files to populate the tree. The EXE executes its own `DosFindFirst` and `DosFindNext` requests.
 
 `m.Browser()` returns the current PM text, status fields and icon placements. The guest creates a memory presentation space and combines the mask and color planes of its RT_POINTER resources. The runtime tracks the color pass and final GpiWCBitBlt copy. The two renderers reuse the decoded source crop for repeated rows. `m.Click` converts client coordinates to PM coordinates, `m.Scroll` delivers scrollbar messages and `m.EnterAddress` sends Enter to the guest entry field. The host receives a new paint after the guest runs.
 
@@ -180,13 +204,23 @@ The [font collection](../internal/pmfont/collection.go) can also resolve explici
 
 The native launcher loads the selected files or private cache once. The loopback launcher advertises the selection on the demo manifest response and supplies it to the Wasm module before guest startup. This request requires a custom header, uses a same-origin browser fetch and carries `Cache-Control: no-store`. Any local process able to reach the loopback port could also request the data. Use `-workplace` to disable the endpoint. A static build needs no private files or extra request. See [screen fonts](guide.md#screen-fonts) for installation.
 
+[PM timers](../runtime/window_timer.go) retain their HWND, identifier and deadline. The queue selects eligible timers under the current message filter. Both hosts use the next deadline to wake an idle guest. The application controls when to change an image, show a tip or clear a status line after the pointer leaves.
+
 File Browser uses a memory bitmap for tree icons. On hover it sends several translated `GpiWCBitBlt` calls per tick. The [pointer renderer](../runtime/browser.go) clips the copies to the bitmap and retains each completed frame independently. Both hosts display the resulting guest pixels.
 
 File Browser creates a custom combo containing a `WC_ENTRYFIELD`. Its window procedure draws the border and the `SBMP_COMBODOWN` system glyph. The Address label issues a separate `GpiLine`, which uses the full measured string including its trailing space. The renderer adds no underline on hover. Standard underscoring through `DT_UNDERSCORE`, `CHS_UNDERSCORE` and `FATTR_SEL_UNDERSCORE` follows the font baseline.
 
-[popup.go](../runtime/popup.go) exposes the focused guest desktop child as `BrowserView.Popup`. The original EXE owns the list and its order. `ToggleHistory` sends a button sequence to the combo. `PopupClick` accepts coordinates relative to the popup's top-left corner. `PopupKey` forwards virtual keys and returns focus to the entry on dismissal. When File Browser hides a popup and later reuses the same window handle, the focus transition schedules a fresh paint before the pointer moves.
+[popup.go](../runtime/popup.go) exposes the focused guest desktop child as `BrowserView.Popup`. The original EXE owns the list and its order. Toolbar presses, moves, releases and keys go to the actual guest control. A combo can open on press while a caption in the same strip can wait for release or cancel when the pointer leaves. The host does not issue a command based on the caption. `PopupClick` accepts coordinates relative to the popup's top-left corner. `PopupKey` forwards virtual keys and returns focus to the entry on dismissal. When File Browser hides a popup and later reuses the same window handle, the focus transition schedules a fresh paint before the pointer moves.
 
 For a right-click in Bookmarks, both hosts pass the menu handle and the position within the scrolled menu to `PopupContextAt`. The runtime converts that point to PM coordinates, delivers the secondary button events, and processes any resulting focus changes before sending `WM_CONTEXTMENU`. File Browser builds the context menu and handles its commands. Escape returns to the parent menu. Standard PM popup menu handling remains incomplete.
+
+The [pointer path](../runtime/pointer.go) maps a frame point to the visible descendant or the current capture window. The first drag message carries the original press point. The queued desktop coordinates and time are retained separately from each local message parameter. Releasing capture can post a new motion to a different child. It does not erase an inverted border. Two matching `DB_DESTINVERT` draws restore the original pixels, even if the owner released capture between them. The [client painter](../runtime/client_paint.go) composes the affected text, icons and GPI marks at device density before inversion.
+
+A host pointer query that needs a guest `WM_HITTEST` runs through the [bounded guest loop](../runtime/machine.go). Transparent siblings share one execution limit. A query during a modal wait leaves the interrupted callback suspended. A capture or focus change from inside the guest reuses its active turn. The [hit test checks](../runtime/input_query_test.go) cover idle input, nested waits and fault propagation.
+
+`WM_DESTROY` runs while the window can still inspect its children and release its presentation spaces. The [lifetime checks](../runtime/window_destroy_test.go) also exercise a child removed explicitly during its parent's callback and a detached owned window.
+
+A `BS_USERBUTTON` owner decides what to draw in response to `BN_PAINT`. The [toolbar painter](../runtime/toolbar_surface.go) preserves the guest's fills, bitmap destinations and text runs, including an intentionally blank face. Standard buttons use the same control drawing code inside a dialog and in a toolbar. See the [OS/2 comparison log](os2-checks-1.3.md) for the message and pixel checks that still need a reference machine.
 
 ### Guest clipboard and menu tracking
 
@@ -208,24 +242,47 @@ release handler reasserts the editor before dispatching the command.
 
 ## Dialogs, keyboard input and hardware
 
-`Machine.Key` encodes the host character using the queue's code page (CP850 by default or CP437 after WinSetCp), looks up the frame's accelerator table and dispatches a command or WM_CHAR. A client that explicitly assigns its frame as owner can send File commands to the frame while the editor receives typing. `Machine.Canvas` combines the client's own GPI output, caret and status bar. Hosts can provide `ChooseSave` for FDS_SAVEAS_DIALOG and use `Drive.CopyFile` for an explicit copy out of virtual C:.
+`Machine.Key` encodes host characters in the queue's code page (CP850 by default or CP437 after `WinSetCp`). The shared [accelerator lookup](../runtime/accelerator.go) checks the dialog client, the frame and the guest-installed queue table in order. Shortcuts can generate `WM_COMMAND`, `WM_SYSCOMMAND` or `WM_HELP`. A disabled matching menu item consumes the key as `WM_NULL`.
 
-Some programs build dialogs at run time. File Browser's Bookmark editor calls `WinCreateStdWindow` with `FCF_DLGBORDER` and creates each control separately. The runtime subtracts frame and title dimensions before the guest lays out the client. It retains each label by handle because static labels can share a control ID. `WinProcessDlg` suspends the owner while the client handles commands. `WinDismissDlg` returns the result to the guest, which destroys its own frame.
+`WinTranslateAccel` translates a matching `WM_CHAR` in the caller's `QMSG`. It uses the supplied table, or the window's current table when the handle is null, falling back to the queue table if the window has none. The time, desktop pointer coordinates and reserved field stay intact. An unmatched message is unchanged. The caller decides whether to dispatch the result.
+
+A client that explicitly assigns its frame as owner can send File commands to the frame while the editor receives typing. `Machine.Canvas` combines the client's own GPI output, caret and status bar. Hosts can provide `ChooseSave` for FDS_SAVEAS_DIALOG and use `Drive.CopyFile` for an explicit copy out of virtual C:.
+
+Some programs build dialogs at run time. File Browser's Bookmark editor calls `WinCreateStdWindow` with `FCF_DLGBORDER` and creates each control separately. The runtime subtracts frame and title dimensions before the guest lays out the client. The border determines the host frame size. It supplies no control template. The same live child hierarchy drives painting and input in a fixed or resizable client, including standard controls inside custom panels. PM retains each label by handle because static labels can share an ID. `WinProcessDlg` suspends the owner while the client handles commands. `WinDismissDlg` returns the result to the guest, which destroys its own frame.
 
 The top-level modeless dialog loader reads DLGTEMPLATE records, creates the child handles, then delivers WM_INITDLG. A subclass that sets its range with `SBM_SETSCROLLBAR` can keep using the standard scroll bar. Controls that paint their own level meters retain their PM button events and artwork. Standard controls use the same logical rectangles and text in both hosts. Dialog geometry uses a fixed two pixels per dialog unit. [Tab traversal](../runtime/dialog_focus.go) follows visible, enabled PM tab stops and the current notebook page in either direction. A focused push button has a dotted outline. Help retains Tab and Shift+Tab for its own links and Enter follows the selected topic. Nested notebooks remain incomplete.
 
 The themed hosts use the shared [file](../runtime/file_dialog.go),
 [font](../runtime/font_dialog.go) and [message](../runtime/message_box.go)
 dialogs. The file dialog sees only the virtual drive and explicitly imported
-files. The font picker loads the chosen physical face for the preview and
-returns a reusable PM font match. On macOS the picker also indexes supported
-system fonts locally. No system font files enter the web package.
+files. In the file list, a single selection updates the file name. Return,
+keypad Enter and a double-click confirm it through the same virtual path
+checks as the dialog's default button. The font picker loads the chosen
+physical face for the preview and returns a reusable PM font match. On
+macOS the picker also indexes supported system fonts locally. No system
+font files enter the web package.
+
+With `FDS_MULTIPLESEL`, [WinFileDlg](../runtime/file_dialog_list.go) returns
+the first selected path in `szFullFile` and a null-terminated array of paths
+in display order. The paths refer to the virtual drive. A typed name returns
+only the inline path. Cancel leaves the original path intact. The guest calls
+`WinFreeFileDlgList` with the array address to release the entire selection.
+Passing a single string, an unrelated allocation or a previously freed list
+fails without changing guest memory.
 
 ### Paint clipping
 
 [Window updates](../runtime/pm_update.go) track damage in the window’s local coordinates. Overlapping invalidations share a queued `WM_PAINT`. Removing the message leaves its region available to `WinQueryUpdateRect` and `WinQueryUpdateRegion`. Validation can remove part of the damage. A new invalidation during a paint belongs to the next paint.
 
-`WinBeginPaint` captures the current damage. [Paint clipping](../runtime/clip_window.go) intersects that area with the drawing clip so a disjoint region keeps the pixels between its parts intact. An application that supplies an explicit presentation space keeps its own clip. When the runtime borrows a window’s space, `WinEndPaint` restores the suspended clip, including after nested paints. This lets the original SysBench results tree redraw at its full width after resizing or closing a dialog.
+A [window presentation space](../runtime/pm_paint.go) has a separate HPS and HWND. Concurrent calls to `WinGetPS` create independent micro presentation spaces. Each starts with the default indexed palette and resolves its initial font through the window's presentation parameters. Released handles can be reused. A change to direct RGB in one space cannot turn a later fill using color index 15 into a nearly black rectangle.
+
+`WinBeginPaint` takes the pending damage. With a null HPS, it borrows a fresh space until `WinEndPaint`. With a supplied HPS, the [paint association](../runtime/clip_window.go) temporarily targets the window, preserving the caller's drawing state, device, selected memory bitmap and saved levels. The application clip, update region and system exclusions remain separate. A fully covered drawing region is empty. An unrestricted drawing region has no mask.
+
+[Window clipping](../runtime/window_clip_flags.go) uses the registered class and window styles or the explicit flags supplied to `WinGetClipPS`. A live PS follows a resize. Moving a sibling [invalidates newly exposed areas](../runtime/window_exposure.go). The compositor clips retained client surfaces to their ancestor windows. A circle fully inside the union of exposed rectangles remains a circle when scaled. The [OS/2 comparison log](os2-checks-1.3.md) tracks immediate drawing over overlapping windows, parent limits, and the exact order of callbacks on real PM.
+
+Ordinary windows and embedded frames share a [sibling order](../runtime/window_services.go). `WinBeginEnumWindows` snapshots the immediate children from front to back. `WinGetNextWindow` signals the end with a null handle and starts the next pass at the top of that snapshot. Pointer input and context menus honor transparent hit results. A subclass can call its saved `WC_STATIC` procedure for the original behavior of a group box or frame. An explicit call to `WinDefWindowProc` still follows the default window rules.
+
+[Dialog traversal](../runtime/dialog_order.go) follows `QW_TOP` and `QW_NEXT` in the same front-to-back order. Templates and stock dialogs place each child behind its predecessor. A `WS_GROUP` marker begins a group of adjacent siblings. Moving a button across the next marker changes which [radio buttons](../runtime/radio.go) it can deselect. `WinEnumDlgItem` resolves a descendant to the immediate child of the dialog. A stale child selects the first child. An invalid dialog reports `PMERR_INVALID_HWND`. The [PM Controls sample](../web/demos/pascal/CONTROLS.PAS) uses PMApp's `SetZOrderBottom` to restore declaration order after creating the controls.
 
 ### Window activation and taskbar buttons
 
@@ -242,6 +299,42 @@ A document frame gets one taskbar button. An owned dialog uses a tool window, wi
 Fixed PM dialog templates control their own client dimensions. On Windows a modal dialog has its own [Tk interpreter and owned top-level window](../internal/desktop/dialog_windows.go). On macOS a separate [Aqua interpreter and child window](../internal/desktop/dialog_darwin.go) preserve the owner and its editors while the child is active. The disabled owner remains visible at the same position. Dismissing the dialog releases the child and reactivates the immediate owner. Fixed frames retain their resize policy. The portable adapter preserves owner bounds and client images. A modeless window can have an independent frame on the web desktop.
 
 [Control outlines](../runtime/control_layer.go) share the paint order of ordinary GPI fills. The runtime samples curves and slanted edges at the host DPI. Text runs and hit testing retain PM units. The bitmap loader also decodes OS/2 BCA_RLE24 resources, including the Editor+ About logo.
+
+Tk and the browser use one [row painter](../runtime/choice_rows.go) for
+ordinary `WC_LISTBOX` text and the open list of a `WC_COMBOBOX`. The adapter
+reports the visible rows and any clipped portion of the top row. PM draws
+the text, field and selection colors and dotted focus rectangle at device
+resolution. Pointing to another drop-down row previews the choice until
+the user accepts it or presses Esc. This painter skips owner-drawn lists.
+
+A [simple combo box](../runtime/combo.go) with `CBS_SIMPLE` keeps its full-width
+editor above a permanent list. The list begins one dialog unit to the
+right of the editor and reserves a scrollbar even when it is empty.
+`CBID_EDIT` and `CBID_LIST` keep the same handles across a resize. Both
+children share the parent's text, selection and tab stop. A single click
+selects a row, updates the text and sends `CBN_LBSELECT` with the parent
+handle. Return, keypad Enter and a double-click on a selected item send
+`CBN_ENTER`. The list ignores `CBM_SHOWLIST` and reports its visibility
+through `CBM_ISLISTSHOWING`. The Toolkit describes these rules in
+*Combination Box Control Styles*, *WM_CONTROL (in Combination Boxes)*
+and *CBM_SHOWLIST*.
+
+The [selection logic](../runtime/list_selection.go) keeps the cursor, the
+range anchor and the selected rows separate. Space toggles the cursor row
+in a multiple-selection list. `LS_EXTENDEDSEL` enables Shift ranges and
+Ctrl toggles. `LM_QUERYSELECTION` can enumerate selected rows or return
+the cursor even when that row is unselected. A standalone list sends
+`LN_SELECT` for a change and `LN_ENTER` for activation. Both notifications
+go to its owner through `WM_CONTROL`.
+
+[`LM_SEARCHSTRING`](../runtime/list_search.go) searches the list or combo
+without changing its selection. The low word specifies a case-sensitive
+exact, prefix or substring match. The signed high word gives the previous
+item, or `LIT_FIRST` to start at the first item. A search wraps once.
+The Toolkit's *LM_SEARCHSTRING* reference requires `LSS_CASESENSITIVE`.
+Requests that omit it retain default processing. The result of such requests
+and how typed prefixes complete in an editable combo still need comparison
+with OS/2.
 
 A frame with `FCF_VERTSCROLL` reserves the system scrollbar width outside
 the client. The [scrollbar implementation](../runtime/scrollbar.go) interprets
@@ -284,6 +377,18 @@ Native players use Audio Queue Services on macOS, waveOut on Windows and the opt
 The [MCI command string interface](../runtime/mci_strings.go) dispatches `MDM.2` commands on one process-local file alias. It handles open, cue, asynchronous play, stop and close, quoted names, completion and cancellation notifications. The [WAVE reader](../runtime/wave.go) accepts whole frames of uncompressed 8-bit unsigned or 16-bit signed mono or stereo PCM. Standard MIDI files use the same sequencer as other MIDI clients. Unsupported codecs, flags and blocking play requests return errors. Paths resolve only on a virtual drive.
 
 A player can run entirely through a PM object window. The native and browser adapters keep the message loop active, deliver queued audio and let the original program receive `MM_MCINOTIFY` and exit. The browser offers a user gesture when Web Audio is suspended. Closing an audio session releases its output. QPlay is an example of this windowless model.
+
+[mciGetErrorString](../runtime/mci_error.go) handles `MDM.3` for the
+virtual devices. The low word of the result selects the message and the
+high word identifies an open device, or zero for a common message.
+PM Anywhere provides English and German descriptions of its supported
+[MCI results](https://www.edm2.com/index.php/MMProgRef_-_Return_Codes).
+Other driver messages and the full OS/2 language catalogs are unavailable.
+An unknown code returns `MCIERR_OUTOFRANGE`. A closed device or invalid
+buffer also returns an error and leaves guest memory unchanged. The
+[OS/2 interface](https://www.edm2.com/index.php/MciGetErrorString) uses
+a 16-bit buffer length. Allow 128 bytes for the entire CP850 string.
+A shorter buffer can end before the terminating NUL.
 
 ## DOOM for OS/2 and ZIP working directories
 
@@ -331,7 +436,9 @@ The first growing write clears any unused read allowance. Seeking, overwriting a
 
 The [toolbar](../runtime/userbutton.go) follows the guest's reparented WC_BUTTON windows. BN_PAINT asks the original owner to paint each face. GpiBitBlt supports three-point copies and mask composition into those buttons. Native and WebAssembly hosts reuse the painted surfaces. This does not implement arbitrary raster operations between all presentation spaces.
 
-Each [modal loop](../runtime/modal.go) retains its immediate owner, drawing and placement. On Windows the document keeps its original window handle throughout File Save and the nested format options. Live previews update the owner's image without rebuilding the frame. A covered Direct2D target can fall back to the bitmap path. The browser keeps an inactive view at each depth. Dialog input still runs the LX window procedures.
+Each [modal loop](../runtime/modal.go) retains its immediate owner, drawing and placement. Both resource dialogs and program-built dialogs give runnable PM threads a turn while waiting for messages. A thread that belongs to a dialog can then process its controls while they still exist. On Windows the document keeps its original window handle throughout File Save and the nested format options. Live previews update the owner's image without rebuilding the frame. A covered Direct2D target can fall back to the bitmap path. The browser keeps an inactive view at each depth. Dialog input still runs the LX window procedures.
+
+When an entry loses focus, its owner can repaint the entire dialog before the browser delivers the press to the next entry. The web host retains live editors, lists and their overlays when the control handle, position in the field list, content and layout are unchanged. It inserts changed fields in the order supplied by PM. This keeps the click, selection and keyboard focus on the same element throughout the transfer. Frame and dialog changes start with fresh controls.
 
 The [selection overlay](../runtime/picture_overlay.go) applies the guest's invert operation to the displayed image. It can erase and redraw a shrinking rectangle without changing the saved pixels. Mouse capture stays with the originating PM child. The [modeless selection tool](../runtime/tool_window.go) retains its controls while the user drags the rectangle. A change to an accelerator or a checkmark updates the existing menu. The [native themed popup](../internal/desktop/menus.tcl) tracks pointer movement, delayed submenus, keyboard navigation and the checkmark column without a blocking host menu loop. File Browser's custom bookmark windows use their own PM paint and timer messages.
 
@@ -343,11 +450,67 @@ The [graphics state](../runtime/graphics_space.go) separates draw controls and p
 
 The OS/2 C runtime uses absolute TIB and global information selectors, CP850 conversion and the Unicode character predicates. The sandbox provides a partial system environment. It supports up to 16 worker stacks, a 48 MiB heap with a 32 MiB limit per allocation, and bounded execution for manually assembled frames. A worker waiting indefinitely for an event keeps its own stack and registers. Posting the semaphore makes it runnable at the next idle point. Synchronous window messages use the receiving main thread's stack and information block. Full thread preemption and persistent OS/2 system profiles remain outside this implementation.
 
+## Unicode strings and conversion
+
+[LIBUNI](../runtime/uconv_transfer.go) copies fixed-length UCS-2 fields
+with `UniStrncpy`. It pads a short source with NULs and preserves every
+requested unit when the source fills the field. [UCONV](../runtime/uconv.go)
+keeps byte order, substitution and PC display settings on each open
+converter. The [OS/2 Toolkit declarations](https://github.com/bitwiseworks/os2tk45/blob/c0ec7250eded133e9152416a7ae8906c319f7dd6/h/uconv.h)
+define the four-argument `UniStrToUcs` and `UniStrFromUcs` calls. Their
+capacities include the terminator and count UniChars and bytes respectively.
+`UniMapCpToUcsCp` also counts UniChars. The streaming calls preserve the
+unconverted input when a buffer fills or a strict mapping fails.
+
+The supported tables are IBM-437, IBM-850 and IBM-1252. A process can open
+128 converters. Each call handles up to 1,048,576 elements. UTF-8, DBCS,
+stateful conversions and CDRA control mapping remain unsupported.
+
+## Bitmap transfers and clipping
+
+[GpiSetBitmapBits](../runtime/bitmap_upload.go) replaces complete scan lines
+in the selected memory bitmap, starting at the bottom. The presentation
+space transform and clip region do not affect this transfer. `GpiDrawBits`
+uses four points. The destination in world coordinates includes the upper
+right pel. The source in bitmap coordinates excludes it. Clipping, scaling
+and raster operations follow the bitmap blitter. A retained segment keeps
+a private copy of the source and charges it against the segment size limit.
+
+Uploads accept uncompressed 1, 4, 8, 16, 24 and 32-bit pixels with a 12, 16,
+40 or 64-byte header. Compressed uploads, `BBO_PAL_COLORS` and recording
+bitmap payloads in a MET file remain unsupported.
+
+[GpiSetBitmapDimension and GpiQueryBitmapDimension](../runtime/bitmap_device.go)
+store and read the physical size in tenths of a millimeter. Both dimensions
+start at zero. Setting them leaves the raster unchanged. `GpiQueryNearestColor`
+uses the device palette or pixel format independently of the logical color
+table. [GpiQueryPel](../runtime/graphics_pel.go) returns a direct RGB value,
+an exact logical table index or `CLR_NOINDEX` when no entry matches.
+`GpiSetPel` applies the line color and foreground mix without moving the pen.
+
+[GpiSetGraphicsField and GpiQueryGraphicsField](../runtime/graphics_field.go)
+use an inclusive page rectangle. Changing the viewport remaps the field to
+the device while preserving the original page coordinates. The default
+unbounded field uses the full signed 32-bit range. The exact default returned
+by an eComStation display driver still needs a comparison on the original OS.
+
+[GpiIntersectClipRectangle](../runtime/clip_rectangle.go) transforms an
+inclusive world rectangle into device coordinates and intersects it with
+the selected region. A first intersection creates a region. Deselecting it
+returns its handle for the application to reuse or destroy. `GpiQueryClipBox`
+measures the visible bands after applying the page field, paint damage and
+device limits. These temporary restrictions leave the selected region intact.
+Rotated and sheared rectangles use a bounded scan of up to 8,192 rows.
+
 ## Retained drawing and metafiles
 
-The [segment chain](../runtime/segments.go) stores a flat ordered picture in each presentation space. Drawing modes control immediate output and retention. Each order captures its tag, model and drawing attributes. Replay applies the current view and routes output to the associated device. Correlation tests visible and detectable geometry for a hit and returns segment and tag pairs. The shared path covers text, straight lines and axis-aligned boxes. Arbitrary segment calls and general path retention remain outside this subset.
+The [segment chain](../runtime/segments.go) stores an ordered picture in each presentation space. Drawing modes control immediate output and retention. Each order captures its tag, model and drawing attributes. Replay applies the current view and routes output to the associated device. Correlation tests visible and detectable geometry for a hit and returns segment and tag pairs. `GpiQuerySegmentNames` lists retained segment IDs in a requested range. [GpiResetPS](../runtime/graphics_space.go) resets attributes, segments or all logical resources while preserving the selected device and bitmap. Arbitrary segment calls and general path retention remain outside this subset.
 
-An OD_METAFILE or OD_METAFILE_NOQUERY device records this output separately from the display. [DevCloseDC](../runtime/device.go) returns a guest metafile handle. [GpiSaveMetaFile](../runtime/metafile.go) writes it to the virtual drive. The [writer](../runtime/metafile_output.go) uses the [OS/2 interchange format, Appendix F](https://www.bitsavers.org/pdf/ibm/pc/os2/OS2_3.x/G25H-7191-00_OS2_WARP_V3_Presentation_Manager_Programming_Reference_Volume_2_Oct94.pdf#page=966) and [PMORD.H graphics orders](https://github.com/bitwiseworks/os2tk45/blob/c0ec7250eded133e9152416a7ae8906c319f7dd6/h/pmord.h) for unrotated boxes, cosmetic lines and CP850 strings. Its RGB table and coordinates are independent of the host display. Up to eight open recorders share a 16 MiB order budget. Rendering external metafiles with GpiPlayMetaFile and host printer queues remain unsupported.
+An OD_METAFILE or OD_METAFILE_NOQUERY device records output separately from the display. [DevCloseDC](../runtime/device.go) returns a guest metafile handle. [GpiSaveMetaFile](../runtime/metafile.go) creates a new virtual file and consumes the handle only after the save succeeds. Copies share their bytes until edited. Guests can query a file's length, read a byte range and overwrite or extend the data. The [writer](../runtime/metafile_output.go) uses the [OS/2 interchange format, Appendix F](https://www.bitsavers.org/pdf/ibm/pc/os2/OS2_3.x/G25H-7191-00_OS2_WARP_V3_Presentation_Manager_Programming_Reference_Volume_2_Oct94.pdf#page=966) and [PMORD.H graphics orders](https://github.com/bitwiseworks/os2tk45/blob/c0ec7250eded133e9152416a7ae8906c319f7dd6/h/pmord.h) for unrotated boxes, cosmetic lines and CP850 strings. Its RGB table and coordinates are independent of the host display. Up to eight open recorders share a 16 MiB order budget.
+
+[GpiPlayMetaFile](../runtime/metafile_play.go) validates a single Intel32 graphics object before drawing or retaining it. The [reader](../runtime/metafile_input.go) decodes indexed and RGB colors, logical fonts and page units. Supported [orders](../runtime/metafile_orders.go) include polylines, rectangular boxes, full ellipses, single-contour fills and continued CP850 text. The runtime limits graphics data to about 2 MiB and charges segment headers, primitives and contour vertices against a 16,384-entry budget. Unsupported orders, image objects and multiple pages fail without drawing a partial picture. Host printer queues are unavailable.
+
+[Playback tests](../runtime/metafile_play_test.go) cover generated metafiles and malformed input. Set `PMANYWHERE_TEST_MET` to the Toolkit's [GRAPHIC.MET sample](https://github.com/bitwiseworks/os2tk45/blob/c0ec7250eded133e9152416a7ae8906c319f7dd6/samples/pm/graphics/graphic.met) to check reset, suppression, font and color loading, and six retained segments. Set `PMANYWHERE_TEST_PMTREE` to the original PMTREE.EXE beside its library and DLL to exercise [Save to Metafile and playback](../runtime/hobbes_test.go).
 
 ## Help Manager
 
@@ -357,13 +520,25 @@ The [IPF reader](../internal/ipf/book.go) reads compiled HSP version 2 HLP and I
 
 The [Help Manager window](../runtime/help_window.go) is modal. A suspended editor regains its selection and pending edit when the original field still has the same guest value. PMView supplies PMVIEW.HLP and uses the common Help Manager. PMTree uses it with PMTREE.HLP. The guest owns topic selection and the text of the book.
 
-The [standalone viewer](../runtime/help_viewer.go) opens a snapshot of a single book without an LX executable, CPU or suspended owner. Run `release/pm path/to/book.hlp` or `release/pm -inspect path/to/book.inf` from a built tree. On the browser desktop choose **Start → Open help file…** or drop files on the desktop. Several selected books open in separate sessions. **Ctrl+F** focuses the search field. Enter or **Search** finds a phrase across headings and article text. The reader reports incomplete scans and skips panels excluded by the author. Search is available in the independent reader.
+The [standalone viewer](../runtime/help_viewer.go) opens a snapshot of a single book without an LX executable, CPU or suspended owner. Run `release/pm path/to/book.hlp` or `release/pm -inspect path/to/book.inf` from a built tree. On the browser desktop choose **Start → Open help file…** or drop files on the desktop. Several selected books open in separate sessions.
 
-Both windows share the same layout, illustrations, scrolling and history. **Previous** or Backspace restores the topic, dependent panel and scroll offset. Tab and Enter follow links. **Index** uses the compiled keywords when available and falls back to sorted visible headings. English and German affect the reader controls. Printed output, external books, executable actions and arbitrary multi-window IPF layouts are unsupported. The reader never follows a host path or URL from a book.
+Both readers use the standard PM push buttons and the [PMHELP.H control IDs](https://github.com/bitwiseworks/os2tk45/blob/c0ec7250eded133e9152416a7ae8906c319f7dd6/h/pmhelp.h). The [Warp 4 Help window](https://guidebookgallery.org/pics/gui/system/features/help/os2warp4.png) shows **Previous**, **Search...**, **Print...** and **Index**. The compiled HSP header identifies online documents, which also have **Contents**, **Back** and **Forward**. Back and Forward follow visible headings in table-of-contents order. **Previous** or **Esc** restores the prior topic, dependent panel and scroll position. On the first application help page, Previous closes Help. **F3** and the title-bar close button exit directly. Tab and Enter follow links. Page Up and Page Down scroll the article.
+
+The [reader menus](../runtime/help_actions.go) implement a subset of the [Toolkit IPF Reference](https://github.com/bitwiseworks/os2tk45/blob/c0ec7250eded133e9152416a7ae8906c319f7dd6/book/ipfref.inf) actions. **Ctrl+C** opens Contents, **Ctrl+I** opens the keyword index and **Ctrl+H** lists the last 50 viewed articles in order. Index falls back to sorted visible headings when a compiled index is unavailable. English and German change the reader's controls.
+
+Choose **Services → Search...** or press **Ctrl+S** to open the [Search dialog](../runtime/help_search.go). Type a word or phrase, select a scope and choose **Search**. **This section** highlights matching text in the current article. **All sections** scans body text, skips sections excluded by the author and reports incomplete scans. **Index** searches compiled keywords. A blank index query displays all entries. The search accepts `*` and `?` wildcards. Marked sections and searches across libraries are unavailable.
+
+Printing is disabled. The reader does not implement custom control areas, independently movable article windows, external books or executable actions. It never follows a host path or URL from a book.
 
 ## WebAssembly CPU
 
-[packweb](../cmd/packweb/cpu.go) splits the pinned Unicorn.js 2.1.4 bundle into `cpu.js` and `cpu.wasm`. Long basic blocks in a Virtual Pascal initializer caused a translation trap in the WebAssembly interpreter. The packager changes the block cap from 512 to 16 x86 instructions in the compiled equivalent of [tb_gen_code](https://github.com/unicorn-engine/unicorn/blob/2.1.4/qemu/accel/tcg/translate-all.c). The packager also sets the built-in execution counter to count translated blocks. The runtime charges all 16 instructions per block, including short ones. The packager verifies both upstream hashes and both instruction patterns before making same-length changes. When upgrading the engine, verify the block limit and counter together with the stop and resume test in `scripts/test-web.cjs`. The nine diagnostic file names in this build are made relative to the engine source tree. The module keeps its original offsets. Original executable bytes stay unchanged.
+[packweb](../cmd/packweb/cpu.go) splits the pinned Unicorn.js 2.1.4 bundle into `cpu.js` and `cpu.wasm`. It verifies the upstream bundle, decoded module and packaged engine by SHA-256. It also checks each Wasm instruction pattern and makes the nine diagnostic source paths relative. The original guest programs stay unchanged.
+
+Long basic blocks in a Virtual Pascal initializer caused a translation trap in the Wasm interpreter. The packager caps a translated block at 16 x86 instructions in the compiled equivalent of [tb_gen_code](https://github.com/unicorn-engine/unicorn/blob/2.1.4/qemu/accel/tcg/translate-all.c). The scheduler rounds each allowance down to whole units of 16 instructions. A worker and its owner share that accounting unit.
+
+The [block counter](../cmd/packweb/instructions.go) charges the number of decoded x86 instructions before running a block. For instance, one unit covers eight turns of a two-instruction loop. Charging the maximum for every short block used to stop some calculations before their instruction allowance ran out. A block that would cross the limit stays pending at its original address. This can leave up to 15 unused instructions at the end of a turn. The execution deadline and API call limits still apply.
+
+The private Unicorn block hook receives the translator's instruction count. Counts outside 1 through 16 cost a full unit. The translator checks this before emitting the hook because Unicorn skips a hook whose size is zero. The [loader](../cmd/packweb/transfers.js) selects this counter for ordinary CPU calls and restores the previous mode when a call returns or throws. Older cached modules and the DIVE integer interpreter keep counting each block as one full unit. When updating the engine, verify both modes with the stop and resume tests in [test-web.cjs](../scripts/test-web.cjs).
 
 For active DIVE clients, the [integer execution path](../web/x86.js) handles bounded runs of flat 32-bit code on the main guest thread. It checks segment state, copies data pages into private memory and decodes only read-only executable pages. [Frequently used paths](../web/x86-wasm.js) can run as short Wasm functions under the same block budget. Mapping changes and runtime writes invalidate cached code.
 
@@ -476,6 +651,12 @@ Guests can [allocate or associate image buffers](../runtime/dive_buffer.go), loa
 
 [VP integration](../internal/vp/vp.go) creates an isolated compiler session or enables the [VIO terminal](../runtime/terminal.go). A VIO adapter reads the actual character and attribute bytes and converts keyboard events to OS/2 scan codes. The optional IDE can launch a single explicitly configured guest tool. The compiler runs synchronously while the IDE waits. The browser keeps VPC on a worker. The native adapter uses `RunBatchWithEvents` to service Tk between CPU slices on the same thread. It preserves the batch deadline and blocks input to the suspended editor. Files share the virtual drive, standard handles can point to a bounded in-memory pipe, and the compiler can give a result segment to its suspended parent. There is no host process, system pipe or network access from these calls. These are limited compatibility implementations. The compiler integration and known limits are described in [Virtual Pascal](pascal.md).
 
+[DosQueryModFromEIP](../runtime/module_address.go) locates an address in a
+loaded guest EXE or DLL and returns the module handle, short name, zero-based
+object number and byte offset within the object. When the LX resident name
+is absent, the runtime uses the virtual file name without its extension.
+It checks every output buffer before writing any results.
+
 ## Independent PM sessions
 
 [SessionStarts](../runtime/session.go) reserves a bounded set of session IDs during delivery of a user command. Each accepted 60-byte `STARTDATA` request consumes one ID. The caller must request an independent foreground session for the original executable with the default or PM session type. It may pass one existing ordinary file on virtual C: with an absolute path. Environment overrides and additional arguments are rejected. Unused reservations expire when the command returns. A timer, guest startup or headless command has no reservation. The VP IDE has its own limited path for a compiled program.
@@ -490,13 +671,17 @@ File Browser's New Window command creates another standard frame within the exis
 
 [DosPerfSysCall](../runtime/cpu_usage.go) returns one `CPUUTIL` record per configured virtual processor. Child tools sample their parent's counters. Each record contains four cumulative 64-bit counters in microseconds for elapsed, idle, busy and interrupt time. Interrupt time stays zero. The process CPU counts guest execution and runtime calls as busy. Additional processors account for worker intervals. Re-enabling the counters preserves the running totals. These counters describe guest activity and cannot measure physical host utilization.
 
-Each new machine starts with synthetic `CONFIG.SYS`, `STARTUP.CMD` and `AUTOEXEC.BAT` files on virtual C:. Changes last for that session. The host never executes these scripts. SysBench reads the configuration and chooses a scratch file twice the reported 64 MiB of RAM. Sessions with the benchmark tools reserve an additional 128 MiB of virtual disk capacity for guest writes. The normal 16 MiB import limit still applies. Physical hardware discovery through OEMHLP$ and RESMGR$ is incomplete.
+Each new machine starts with synthetic `CONFIG.SYS`, `STARTUP.CMD` and `AUTOEXEC.BAT` files on virtual C:. Changes last for that session. The host never executes these scripts. [Configuration drivers](../runtime/config_device.go) report only virtual resources. `TESTCFG$` reports an ISA bus and a bounded, blank adapter ROM. `OEMHLP$` reports the virtual display buffer, an unknown chip and an empty PCI bus. `RESMGR$` enumerates an empty list of registered resource nodes. Unsupported queries return an OS/2 error.
+
+The host can set [Machine.Profile](../runtime/launch_profile.go) before the first `Run` or `RunBatch`. Its zero value uses ordinary limits. The three options are independent. `TimedJobs` selects bounded worker scheduling and job deadlines. `ExtendedScratch` reserves another 128 MiB of volatile capacity for guest writes and permits a single file up to that size. The normal 16 MiB import limit stays in effect. `VirtualMedia` attaches simulated read-only disks. The SysBench launchers use `pm.BenchmarkProfile()` to request all three. SysBench sizes its scratch file at twice the reported 64 MiB of guest RAM.
+
+`Machine.Tools` separately authorizes helper images by absolute virtual path. Adding a helper leaves scheduling, deadlines, media and storage limits unchanged. A profile alone grants no executable access.
 
 [The archive loader](../program/sysbench.go) selects the seven CPU benchmarks, `DISKIT.EXE` and `SBCPUSE.RUN` from the supplied SysBench ZIP. The last file is an LX executable. SysBench starts it synchronously before and after each disk and CD CPU-load test. The helper reads the counters and exchanges samples through files on the private drive. Copying another executable onto that drive does not authorize its execution.
 
-[Child execution](../runtime/child.go) supports up to four outstanding tools. `EXEC_SYNC` waits for the requested child and stores its result in the caller's buffer. A result from `EXEC_ASYNCRESULT` remains available for `DosWaitChild`. Each process has a private CPU, threads, handles and process ID. A child cannot launch further tools. While the parent calls `DosWaitChild`, the scheduler advances runnable children in turn. The parent can collect their exit codes separately, in any order. Closing the session also closes uncollected children. Timed jobs share one deadline and a finite API budget. Native sessions allow 45 minutes per job and five minutes per helper. WebAssembly sessions with explicitly supplied benchmark tools allow two hours per job and ten minutes per helper. The extra wall time accommodates slower guest CPU loops. It does not change the guest clock, test durations or scoring formulas. A helper cannot outlive the job deadline.
+[Child execution](../runtime/child.go) supports up to four outstanding tools. `EXEC_SYNC` waits for the requested child and stores its result in the caller's buffer. A result from `EXEC_ASYNCRESULT` remains available for `DosWaitChild`. Each process has a private CPU, threads, handles and process ID. A child cannot launch further tools. While the parent calls `DosWaitChild`, the scheduler advances runnable children in turn. The parent can collect their exit codes separately, in any order. Closing the session also closes uncollected children. Ordinary helpers stay within the launching action’s time and dispatch limits. Timed jobs use one overall deadline and finite dispatch budgets. Native sessions allow 45 minutes per job and five minutes per helper. Timed WebAssembly sessions allow two hours per job and ten minutes per helper. The extra wall time accommodates slower guest CPU loops. It does not change the guest clock, test durations or scoring formulas. A helper cannot outlive the job deadline.
 
-[Virtual media](../runtime/media.go) supplies zero-filled, read-only sectors to benchmark sessions. Two 1 GiB disks each have 1,024 cylinders, 16 heads and 128 sectors of 512 bytes per track. The 625 MiB optical device is available when D: is free. A mounted D: takes precedence. File I/O uses the separate in-memory file system.
+[Virtual media](../runtime/media.go) supplies zero-filled, read-only sectors when `LaunchProfile.VirtualMedia` is enabled. Two 1 GiB disks each have 1,024 cylinders, 16 heads and 128 sectors of 512 bytes per track. The 625 MiB optical device is available when D: is free. A mounted D: takes precedence. File I/O uses the separate in-memory file system.
 
 | Device | Transfer limit | Additional seek time |
 | --- | --- | --- |

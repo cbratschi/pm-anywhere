@@ -32,6 +32,8 @@ The [release checks](../scripts/release_checks.py) verify the public demo manife
 
 ## Presentation Manager
 
+Use the [OS/2 comparison log for 1.3](os2-checks-1.3.md) to record native, browser and real-system results separately. It includes the remaining reference captures and the FBThumb drive-root comparison.
+
 The [native resize test](../internal/desktop/frame_test.go) drives the right
 and lower edges at seven logical pixels from the frame and its corner at
 fourteen pixels on both axes, with 150% scaling. The web test exercises
