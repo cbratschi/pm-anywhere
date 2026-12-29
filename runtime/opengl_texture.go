@@ -85,8 +85,17 @@ func newGLTextureState() glTextureState {
 
 // glTexCoord2f updates the current two-dimensional texture coordinate.
 func (m *Machine) glTexCoord2f(p params) int {
+    return m.glSetTexCoord(glVector{glFloat(p[0]), glFloat(p[1]), 0, 1})
+}
+
+// glSetTexCoord stores the decoded current coordinate, including list replay.
+func (m *Machine) glSetTexCoord(v glVector) int {
     if g := m.glCurrent(); g != nil {
-        g.texture.coord = glVector{glFloat(p[0]), glFloat(p[1]), 0, 1}
+        if g.compiling() && g.record(func(m *Machine) { m.glSetTexCoord(v) }) {
+            return unusedParam
+        }
+
+        g.texture.coord = v
     }
 
     return unusedParam
@@ -96,7 +105,7 @@ func (m *Machine) glTexCoord2f(p params) int {
 func (m *Machine) glTexCoord2fv(p params) int {
     if g := m.glCurrent(); g != nil {
         if v, ok := m.glReadFloats(g, p[0], 2); ok {
-            g.texture.coord = glVector{v[0], v[1], 0, 1}
+            m.glSetTexCoord(glVector{v[0], v[1], 0, 1})
         }
     }
 
@@ -190,6 +199,10 @@ func (m *Machine) glGenTextures(p params) int {
 
 // glBindTexture binds a name to the only implemented target, GL_TEXTURE_2D.
 func (m *Machine) glBindTexture(p params) int {
+    if m.glRecordScalar(p, (*Machine).glBindTexture) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         if p[0] != glTexture2D {
             g.setError(glInvalidEnum)
@@ -245,6 +258,10 @@ func (m *Machine) glDeleteTextures(p params) int {
 
 // glTexParameteri validates filters and wraps on the bound texture.
 func (m *Machine) glTexParameteri(p params) int {
+    if m.glRecordScalar(p, (*Machine).glTexParameteri) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         if p[0] != glTexture2D {
             g.setError(glInvalidEnum)
@@ -291,6 +308,10 @@ func (m *Machine) glTexParameteri(p params) int {
 
 // glTexEnvi implements the modulate, decal and replace texture environments.
 func (m *Machine) glTexEnvi(p params) int {
+    if m.glRecordScalar(p, (*Machine).glTexEnvi) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         if p[0] != glTextureEnv || p[1] != glTextureEnvMode ||
             p[2] != glModulate && p[2] != glDecal && p[2] != glReplace {
@@ -362,7 +383,17 @@ func (m *Machine) glTexImage2D(p params) int {
         return unusedParam
     }
 
-    if width * height > glMaxTexturePixels - g.texture.glTexturePixels(level) {
+    if g.compiling() {
+        l := &g.lists
+
+        if width * height > glMaxTexturePixels - l.totalTexels - l.pendingTexels {
+            g.setError(glOutOfMemory)
+
+            l.failed = true
+
+            return unusedParam
+        }
+    } else if width * height > glMaxTexturePixels - g.texture.glTexturePixels(level) {
         g.setError(glOutOfMemory)
 
         return unusedParam
@@ -418,9 +449,35 @@ func (m *Machine) glTexImage2D(p params) int {
         fillGLColor(pixels, color.NRGBA{A: 255})
     }
 
-    g.texture.objects[g.texture.bound].levels[level] = glTexLevel{pixels: pixels, format: p[2], alpha: alpha}
+    captured := glTexLevel{pixels: pixels, format: p[2], alpha: alpha}
+
+    if g.compiling() {
+        g.lists.pendingTexels += width * height
+
+        if g.record(func(m *Machine) {
+            if current := m.glOutside(); current != nil {
+                current.installTextureLevel(level, captured)
+            }
+        }) {
+            return unusedParam
+        }
+    }
+
+    g.installTextureLevel(level, captured)
 
     return unusedParam
+}
+
+// installTextureLevel applies immutable decoded pixels to the currently bound
+// object, checking the resident-texture budget at replay as well as upload.
+func (g *glContext) installTextureLevel(level int, data glTexLevel) {
+    if data.pixels.Rect.Dx() * data.pixels.Rect.Dy() > glMaxTexturePixels - g.texture.glTexturePixels(level) {
+        g.setError(glOutOfMemory)
+
+        return
+    }
+
+    g.texture.objects[g.texture.bound].levels[level] = data
 }
 
 // glGetTexParameteriv queries the implemented texture parameters.

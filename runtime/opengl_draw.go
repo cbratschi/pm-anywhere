@@ -64,7 +64,7 @@ func (g *glContext) setError(code int) {
 // glOutside accepts commands that may not occur inside glBegin/glEnd.
 func (m *Machine) glOutside() *glContext {
     if g := m.glCurrent(); g != nil {
-        if g.inside {
+        if g.primitiveOpen() {
             g.setError(glInvalidOperation)
         } else {
             return g
@@ -116,6 +116,10 @@ func glRGBA(v glVector) color.NRGBA {
 
 // glClearColor stores the normalized color used by buffer clearing.
 func (m *Machine) glClearColor(p params) int {
+    if m.glRecordScalar(p, (*Machine).glClearColor) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         g.clearColor = glRGBA(glVector{glFloat(p[0]), glFloat(p[1]), glFloat(p[2]), glFloat(p[3])})
     }
@@ -125,6 +129,10 @@ func (m *Machine) glClearColor(p params) int {
 
 // glClearDepth stores the next normalized depth-clear value.
 func (m *Machine) glClearDepth(p params) int {
+    if m.glRecordScalar(p, (*Machine).glClearDepth) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         g.clearDepth = glQuantizeDepth(glDouble(p, 0))
     }
@@ -132,9 +140,13 @@ func (m *Machine) glClearDepth(p params) int {
     return unusedParam
 }
 
-// glClear clears whole buffers independently of viewport. No stencil or
-// accumulation buffer is advertised by the initial PGL visual.
+// glClear clears whole buffers independently of viewport. Stencil is absent;
+// an optional accumulation buffer is cleared only for its chosen visual.
 func (m *Machine) glClear(p params) int {
+    if m.glRecordScalar(p, (*Machine).glClear) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         if p[0] &^ (glColorBufferBit | glDepthBufferBit | glStencilBufferBit | glAccumBufferBit) != 0 {
             g.setError(glInvalidValue)
@@ -144,6 +156,14 @@ func (m *Machine) glClear(p params) int {
 
         if p[0] & glColorBufferBit != 0 {
             fillGLColor(g.buffer, g.clearColor)
+        }
+
+        if p[0] & glAccumBufferBit != 0 && g.accumEnabled {
+            g.ensureAccum()
+
+            for i := range g.accum {
+                g.accum[i] = g.clearAccum
+            }
         }
 
         if p[0] & glDepthBufferBit != 0 && g.depthWrite {
@@ -187,16 +207,28 @@ func (m *Machine) glCapability(p params, enable bool) int {
 
 // glEnable activates a supported rendering capability.
 func (m *Machine) glEnable(p params) int {
+    if m.glRecordScalar(p, (*Machine).glEnable) {
+        return unusedParam
+    }
+
     return m.glCapability(p, true)
 }
 
 // glDisable deactivates a supported rendering capability.
 func (m *Machine) glDisable(p params) int {
+    if m.glRecordScalar(p, (*Machine).glDisable) {
+        return unusedParam
+    }
+
     return m.glCapability(p, false)
 }
 
 // glDepthMask configures writes to the depth buffer.
 func (m *Machine) glDepthMask(p params) int {
+    if m.glRecordScalar(p, (*Machine).glDepthMask) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         g.depthWrite = byte(p[0]) != 0
     }
@@ -206,6 +238,10 @@ func (m *Machine) glDepthMask(p params) int {
 
 // glDepthFunc selects the comparison operator for enabled depth testing.
 func (m *Machine) glDepthFunc(p params) int {
+    if m.glRecordScalar(p, (*Machine).glDepthFunc) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         if p[0] >= glNever && p[0] <= glAlways {
             g.depthFunc = p[0]
@@ -219,6 +255,10 @@ func (m *Machine) glDepthFunc(p params) int {
 
 // glViewport accepts signed lower-left coordinates and nonnegative extents.
 func (m *Machine) glViewport(p params) int {
+    if m.glRecordScalar(p, (*Machine).glViewport) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         x, y := int(int32(p[0])), int(int32(p[1]))
         width, height := int(int32(p[2])), int(int32(p[3]))
@@ -240,11 +280,19 @@ func (m *Machine) glViewport(p params) int {
 // glBegin opens an immediate-mode primitive and clears previous vertices.
 func (m *Machine) glBegin(p params) int {
     if g := m.glCurrent(); g != nil {
-        if g.inside {
+        if g.primitiveOpen() {
             g.setError(glInvalidOperation)
         } else if p[0] < glPoints || p[0] > glPolygon {
             g.setError(glInvalidEnum)
         } else {
+            if g.compiling() {
+                g.lists.inside = true
+
+                if g.record(func(m *Machine) { m.glBegin(p) }) {
+                    return unusedParam
+                }
+            }
+
             g.mode = p[0]
             g.inside = true
             g.vertices = g.vertices[:0]
@@ -257,6 +305,10 @@ func (m *Machine) glBegin(p params) int {
 // glColor records normalized color even when called within a primitive.
 func (m *Machine) glColor(v glVector) int {
     if g := m.glCurrent(); g != nil {
+        if g.compiling() && g.record(func(m *Machine) { m.glColor(v) }) {
+            return unusedParam
+        }
+
         for i, value := range v {
             g.currentColor[i] = glClamp(value)
         }
@@ -289,8 +341,10 @@ func (m *Machine) glColor3ub(p params) int {
 // current color for raster interpolation. Cap buffered primitives explicitly.
 func (m *Machine) glVertex(v glVector) int {
     if g := m.glCurrent(); g != nil {
-        if !g.inside {
+        if !g.primitiveOpen() {
             g.setError(glInvalidOperation)
+        } else if g.compiling() && g.record(func(m *Machine) { m.glVertex(v) }) {
+            return unusedParam
         } else if len(g.vertices) >= glMaxVertices {
             g.setError(glOutOfMemory)
         } else {
@@ -338,10 +392,18 @@ func (m *Machine) glVertex3i(p params) int {
 // glEnd rasterizes assembled primitives and closes immediate mode.
 func (m *Machine) glEnd(_ params) int {
     if g := m.glCurrent(); g != nil {
-        if !g.inside {
+        if !g.primitiveOpen() {
             g.setError(glInvalidOperation)
 
             return unusedParam
+        }
+
+        if g.compiling() {
+            g.lists.inside = false
+
+            if g.record(func(m *Machine) { m.glEnd(params{}) }) {
+                return unusedParam
+            }
         }
 
         g.inside = false
@@ -395,6 +457,10 @@ func (g *glContext) drawPrimitives() {
             }
 
         case glTriangleFan, glPolygon:
+            if g.mode == glPolygon && len(v) >= 3 && g.drawNonFillPolygon(v, v[0]) {
+                return
+            }
+
             for i := 2; i < len(v); i++ {
                 a, b, c := v[0], v[i - 1], v[i]
 
@@ -410,6 +476,10 @@ func (g *glContext) drawPrimitives() {
             for i := 3; i < len(v); i += 4 {
                 a, b, c, d := v[i - 3], v[i - 2], v[i - 1], v[i]
 
+                if g.drawNonFillPolygon([]glVertex{a, b, c, d}, d) {
+                    continue
+                }
+
                 if g.shadeModel == glFlat {
                     c.color = d.color
                     c.backColor = d.backColor
@@ -422,6 +492,10 @@ func (g *glContext) drawPrimitives() {
         case glQuadStrip:
             for i := 3; i < len(v); i += 2 {
                 a, b, c, d := v[i - 3], v[i - 2], v[i], v[i - 1]
+
+                if g.drawNonFillPolygon([]glVertex{a, b, c, d}, c) {
+                    continue
+                }
 
                 if g.shadeModel == glFlat {
                     d.color = c.color
@@ -683,6 +757,10 @@ func (g *glContext) drawTriangle(a, b, c glVertex) {
         return
     }
 
+    if g.drawNonFillPolygon([]glVertex{a, b, c}, c) {
+        return
+    }
+
     if g.shadeModel == glFlat {
         a.color, b.color = c.color, c.color
         a.backColor, b.backColor = c.backColor, c.backColor
@@ -790,7 +868,7 @@ const (
     rgbAlphaOffset     = 3
     glOpaqueByte       = 255
     glStencilBufferBit = 0x0400    // No stencil planes in the configured visual.
-    glAccumBufferBit   = 0x0200    // No accumulation planes in the configured visual.
+    glAccumBufferBit   = 0x0200    // Optional accumulation planes.
     glMaxRasterSamples = 8_000_000 // Bound CPU work in one glEnd call.
 )
 
@@ -837,6 +915,10 @@ func (g *glContext) reserveRaster(samples int) bool {
 
 // glCullFace selects which face orientations are discarded when enabled.
 func (m *Machine) glCullFace(p params) int {
+    if m.glRecordScalar(p, (*Machine).glCullFace) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         switch p[0] {
             case glFront, glBack, glFrontAndBack:
@@ -852,6 +934,10 @@ func (m *Machine) glCullFace(p params) int {
 
 // glFrontFace selects the winding of front-facing polygons.
 func (m *Machine) glFrontFace(p params) int {
+    if m.glRecordScalar(p, (*Machine).glFrontFace) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         if p[0] == glCW || p[0] == glCCW {
             g.frontFace = p[0]
@@ -865,6 +951,10 @@ func (m *Machine) glFrontFace(p params) int {
 
 // glShadeModel selects smooth interpolation or flat provoking-vertex color.
 func (m *Machine) glShadeModel(p params) int {
+    if m.glRecordScalar(p, (*Machine).glShadeModel) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         if p[0] == glFlat || p[0] == glSmooth {
             g.shadeModel = p[0]
@@ -878,6 +968,10 @@ func (m *Machine) glShadeModel(p params) int {
 
 // glAlphaFunc defines the fragment alpha comparison and clamped reference.
 func (m *Machine) glAlphaFunc(p params) int {
+    if m.glRecordScalar(p, (*Machine).glAlphaFunc) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         if p[0] >= glNever && p[0] <= glAlways {
             g.alphaFunc, g.alphaRef = p[0], glClamp(glFloat(p[1]))
@@ -1023,6 +1117,10 @@ const (
 // glHint accepts the supported advisory hint and rejects unknown modes/targets.
 // It deliberately does not claim antialiasing or fog support.
 func (m *Machine) glHint(p params) int {
+    if m.glRecordScalar(p, (*Machine).glHint) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         if p[0] != glPerspectiveCorrectionHint || p[1] < glDontCare || p[1] > glNicest {
             g.setError(glInvalidEnum)

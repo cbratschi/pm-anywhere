@@ -70,6 +70,10 @@ func (g *glContext) glStack() (*[]glMatrix, int) {
 // glMatrixMode selects the modelview or projection stack. Texture transforms
 // are outside this first subset and generate GL_INVALID_ENUM.
 func (m *Machine) glMatrixMode(p params) int {
+    if m.glRecordScalar(p, (*Machine).glMatrixMode) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         switch p[0] {
             case glModelview, glProjection:
@@ -84,7 +88,11 @@ func (m *Machine) glMatrixMode(p params) int {
 }
 
 // glLoadIdentity replaces only the currently selected top matrix.
-func (m *Machine) glLoadIdentity(_ params) int {
+func (m *Machine) glLoadIdentity(p params) int {
+    if m.glRecordScalar(p, (*Machine).glLoadIdentity) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         stack, _ := g.glStack()
         (*stack)[len(*stack) - 1] = glIdentity()
@@ -94,7 +102,11 @@ func (m *Machine) glLoadIdentity(_ params) int {
 }
 
 // glPushMatrix duplicates the top transform while respecting GL stack limits.
-func (m *Machine) glPushMatrix(_ params) int {
+func (m *Machine) glPushMatrix(p params) int {
+    if m.glRecordScalar(p, (*Machine).glPushMatrix) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         stack, limit := g.glStack()
 
@@ -109,7 +121,11 @@ func (m *Machine) glPushMatrix(_ params) int {
 }
 
 // glPopMatrix discards a transform without removing the base matrix.
-func (m *Machine) glPopMatrix(_ params) int {
+func (m *Machine) glPopMatrix(p params) int {
+    if m.glRecordScalar(p, (*Machine).glPopMatrix) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         stack, _ := g.glStack()
 
@@ -168,6 +184,14 @@ func (m *Machine) glReadMatrix(address int, wide, replace bool) int {
         }
     }
 
+    if g.compiling() && g.record(func(m *Machine) {
+        if current := m.glOutside(); current != nil {
+            current.glUpdateMatrix(matrix, replace)
+        }
+    }) {
+        return unusedParam
+    }
+
     g.glUpdateMatrix(matrix, replace)
 
     return unusedParam
@@ -220,21 +244,37 @@ func (m *Machine) glApplyMatrix(matrix glMatrix) int {
 
 // glTranslatef decodes the three GLfloat components.
 func (m *Machine) glTranslatef(p params) int {
+    if m.glRecordScalar(p, (*Machine).glTranslatef) {
+        return unusedParam
+    }
+
     return m.glApplyMatrix(glTranslateMatrix(glFloat(p[0]), glFloat(p[1]), glFloat(p[2])))
 }
 
 // glTranslated decodes three GLdouble components.
 func (m *Machine) glTranslated(p params) int {
+    if m.glRecordScalar(p, (*Machine).glTranslated) {
+        return unusedParam
+    }
+
     return m.glApplyMatrix(glTranslateMatrix(glDouble(p, 0), glDouble(p, 2), glDouble(p, 4)))
 }
 
 // glScalef decodes three GLfloat scale factors.
 func (m *Machine) glScalef(p params) int {
+    if m.glRecordScalar(p, (*Machine).glScalef) {
+        return unusedParam
+    }
+
     return m.glApplyMatrix(glScaleMatrix(glFloat(p[0]), glFloat(p[1]), glFloat(p[2])))
 }
 
 // glScaled decodes three GLdouble scale factors.
 func (m *Machine) glScaled(p params) int {
+    if m.glRecordScalar(p, (*Machine).glScaled) {
+        return unusedParam
+    }
+
     return m.glApplyMatrix(glScaleMatrix(glDouble(p, 0), glDouble(p, 2), glDouble(p, 4)))
 }
 
@@ -262,11 +302,19 @@ func glRotateMatrix(angle, x, y, z float64) glMatrix {
 
 // glRotatef decodes an angle and axis from four guest floats.
 func (m *Machine) glRotatef(p params) int {
+    if m.glRecordScalar(p, (*Machine).glRotatef) {
+        return unusedParam
+    }
+
     return m.glApplyMatrix(glRotateMatrix(glFloat(p[0]), glFloat(p[1]), glFloat(p[2]), glFloat(p[3])))
 }
 
 // glRotated decodes an angle and axis from four guest doubles.
 func (m *Machine) glRotated(p params) int {
+    if m.glRecordScalar(p, (*Machine).glRotated) {
+        return unusedParam
+    }
+
     return m.glApplyMatrix(glRotateMatrix(glDouble(p, 0), glDouble(p, 2), glDouble(p, 4), glDouble(p, 6)))
 }
 
@@ -318,18 +366,30 @@ func (m *Machine) glProjectionResult(matrix glMatrix, valid bool) int {
 
 // glOrtho decodes six double bounds from the guest stack.
 func (m *Machine) glOrtho(p params) int {
+    if m.glRecordScalar(p, (*Machine).glOrtho) {
+        return unusedParam
+    }
+
     return m.glProjectionResult(glOrthographic(glDouble(p, 0), glDouble(p, 2),
         glDouble(p, 4), glDouble(p, 6), glDouble(p, 8), glDouble(p, 10)))
 }
 
 // glFrustum decodes the six double bounds of a perspective volume.
 func (m *Machine) glFrustum(p params) int {
+    if m.glRecordScalar(p, (*Machine).glFrustum) {
+        return unusedParam
+    }
+
     return m.glProjectionResult(glPerspectiveMatrix(glDouble(p, 0), glDouble(p, 2),
         glDouble(p, 4), glDouble(p, 6), glDouble(p, 8), glDouble(p, 10)))
 }
 
 // gluOrtho2D applies the GLU two-dimensional orthographic projection.
 func (m *Machine) gluOrtho2D(p params) int {
+    if m.glRecordScalar(p, (*Machine).gluOrtho2D) {
+        return unusedParam
+    }
+
     return m.glProjectionResult(glOrthographic(glDouble(p, 0), glDouble(p, 2),
         glDouble(p, 4), glDouble(p, 6), -1, 1))
 }
@@ -337,6 +397,10 @@ func (m *Machine) gluOrtho2D(p params) int {
 // gluPerspective constructs a symmetric frustum from vertical field of view
 // in degrees and the aspect ratio using the guest double calling convention.
 func (m *Machine) gluPerspective(p params) int {
+    if m.glRecordScalar(p, (*Machine).gluPerspective) {
+        return unusedParam
+    }
+
     const degreesPerTurn = 360
 
     angle, aspect, near, far := glDouble(p, 0), glDouble(p, 2), glDouble(p, 4), glDouble(p, 6)
@@ -412,7 +476,17 @@ func (m *Machine) gluLookAt(p params) int {
         0, 0, 0, 1,
     }
 
-    g.glUpdateMatrix(matrix.multiply(glTranslateMatrix(-eye[0], -eye[1], -eye[2])), false)
+    matrix = matrix.multiply(glTranslateMatrix(-eye[0], -eye[1], -eye[2]))
+
+    if g.compiling() && g.record(func(m *Machine) {
+        if current := m.glOutside(); current != nil {
+            current.glUpdateMatrix(matrix, false)
+        }
+    }) {
+        return unusedParam
+    }
+
+    g.glUpdateMatrix(matrix, false)
 
     return unusedParam
 }

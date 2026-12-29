@@ -108,6 +108,10 @@ func (b glBlendState) apply(source glVector, destination color.NRGBA) glVector {
 
 // glBlendFunc validates the source/destination factor sets for GL 1.1.
 func (m *Machine) glBlendFunc(p params) int {
+    if m.glRecordScalar(p, (*Machine).glBlendFunc) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         source, dest := p[0], p[1]
         validSource := source == glZero || source == glOne || source >= glSrcAlpha && source <= glSrcAlphaSaturate
@@ -198,7 +202,7 @@ func (m *Machine) glGetString(p params) int {
             value = "PM Anywhere software fixed-function prototype"
 
         case glVersionString:
-            value = "0.2 experimental OpenGL subset"
+            value = "0.3 experimental OpenGL subset"
 
         case glExtensionsString:
             value = ""

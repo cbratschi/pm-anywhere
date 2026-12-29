@@ -714,10 +714,22 @@ to the original mode switch, zoom/orbit, and window resize on native Apple
 silicon and local Chrome using the same Go/Wasm runtime. Its clock import
 TCPIP32.102 does not enable sockets or any guest network access.
 
-The private prototype has 91 verified IBM Gold OpenGL name/ordinal bindings
-and one clock call. This is still a subset, not full OpenGL 1.x compatibility.
-Mipmap level selection/minification, display lists, GLUT/LIBTK and additional
-renderer state remain outstanding. The model's filled and wireframe modes
-were visually checked; general textured-model correctness and other platforms
-remain to be tested. See the private phase-one and phase-two research reports
+Phase three adds six display-list exports, accumulation-buffer operations,
+and polygon rasterization mode: 100 verified IBM Gold OpenGL name/ordinal
+bindings and one clock call. List definitions capture decoded client-array,
+matrix, material, light, and texture-image values rather than guest pointers.
+Compile-only lists leave rendering state untouched; nested call-list names
+resolve at replay. Explicit name, command, texture-memory, depth, and replay
+time limits bound the private software implementation. An optional RGBA
+accumulation visual has independent signed normalized storage. Polygon line
+and point modes use clipped boundaries instead of exposing triangulation
+diagonals. Separate original IBM GLUT/LIBTK tests identify actual remaining
+toolkit and worker compatibility gaps.
+
+This is still a subset, not full OpenGL 1.x compatibility. Mipmap level
+selection/minification, texture filtering details, additional display-list
+and renderer state, and complete original toolkit operation remain
+outstanding. The original OGFViewer's filled and wireframe modes were visually
+checked; general textured-model correctness and other platforms remain to
+be tested. See the private phase-one through phase-three research reports
 for pinned inputs and reproducible results.

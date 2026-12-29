@@ -289,6 +289,14 @@ func (g *glContext) glMaterialValue(face, name int, v glVector) {
         return
     }
 
+    if g.compiling() && g.record(func(m *Machine) {
+        if current := m.glCurrent(); current != nil {
+            current.glMaterialValue(face, name, v)
+        }
+    }) {
+        return
+    }
+
     g.lighting.assignMaterial(face, name, v)
 }
 
@@ -370,6 +378,10 @@ func (m *Machine) glGetMaterialfv(p params) int {
 // glColorMaterial chooses the material target controlled by subsequent color
 // calls, then immediately tracks the current color if already enabled.
 func (m *Machine) glColorMaterial(p params) int {
+    if m.glRecordScalar(p, (*Machine).glColorMaterial) {
+        return unusedParam
+    }
+
     if g := m.glOutside(); g != nil {
         if !glMaterialFace(p[0]) || glMaterialSize(p[1]) != glVectorComponents {
             g.setError(glInvalidEnum)
@@ -385,8 +397,17 @@ func (m *Machine) glColorMaterial(p params) int {
 
 // glNormal3f captures a current model-space normal.
 func (m *Machine) glNormal3f(p params) int {
+    return m.glSetNormal(glVector{glFloat(p[0]), glFloat(p[1]), glFloat(p[2]), 0})
+}
+
+// glSetNormal stores the decoded normal, including compiled array values.
+func (m *Machine) glSetNormal(v glVector) int {
     if g := m.glCurrent(); g != nil {
-        g.lighting.normal = glVector{glFloat(p[0]), glFloat(p[1]), glFloat(p[2]), 0}
+        if g.compiling() && g.record(func(m *Machine) { m.glSetNormal(v) }) {
+            return unusedParam
+        }
+
+        g.lighting.normal = v
     }
 
     return unusedParam
@@ -396,7 +417,7 @@ func (m *Machine) glNormal3f(p params) int {
 func (m *Machine) glNormal3fv(p params) int {
     if g := m.glCurrent(); g != nil {
         if n, ok := m.glReadFloats(g, p[0], glNormalComponents); ok {
-            g.lighting.normal = n
+            m.glSetNormal(n)
         }
     }
 
@@ -432,6 +453,14 @@ func glNormalTransform(matrix glMatrix, v glVector) glVector {
 // glLightValue stores the light position and direction at the time the
 // command executes, using the current modelview irrespective of matrix mode.
 func (g *glContext) glLightValue(index, name int, v glVector) {
+    if g.compiling() && g.record(func(m *Machine) {
+        if current := m.glOutside(); current != nil {
+            current.glLightValue(index, name, v)
+        }
+    }) {
+        return
+    }
+
     light := &g.lighting.lights[index]
     model := g.model[len(g.model) - 1]
 
@@ -601,7 +630,7 @@ func (m *Machine) glLightModelf(p params) int {
         if glLightModelSize(p[0]) != 1 {
             g.setError(glInvalidEnum)
         } else {
-            g.lighting.glLightModelValue(p[0], glVector{glFloat(p[1])})
+            m.glSetLightModel(p[0], glVector{glFloat(p[1])})
         }
     }
 
@@ -612,11 +641,22 @@ func (m *Machine) glLightModelf(p params) int {
 func (m *Machine) glLightModelfv(p params) int {
     if g := m.glOutside(); g != nil {
         if v, ok := m.glReadFloats(g, p[1], glLightModelSize(p[0])); ok {
-            g.lighting.glLightModelValue(p[0], v)
+            m.glSetLightModel(p[0], v)
         }
     }
 
     return unusedParam
+}
+
+// glSetLightModel retains a decoded light-model parameter for list replay.
+func (m *Machine) glSetLightModel(name int, v glVector) {
+    if g := m.glOutside(); g != nil {
+        if g.compiling() && g.record(func(m *Machine) { m.glSetLightModel(name, v) }) {
+            return
+        }
+
+        g.lighting.glLightModelValue(name, v)
+    }
 }
 
 // glSpatial converts homogeneous eye-space position into spatial coordinates.

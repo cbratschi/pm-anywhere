@@ -27,6 +27,7 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(66, "glShadeModel", (*Machine).glShadeModel)
     gl.add(71, "glColor3ubv", (*Machine).glColor3ubv)
     gl.add(89, "glGetString", (*Machine).glGetString)
+    gl.add(91, "glClearAccum", (*Machine).glClearAccum)
     gl.add(92, "glGetLightfv", (*Machine).glGetLightfv)
     gl.add(96, "glClearColor", (*Machine).glClearColor)
     gl.add(101, "glPopMatrix", (*Machine).glPopMatrix)
@@ -43,9 +44,11 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(142, "glLoadMatrixd", (*Machine).glLoadMatrixd)
     gl.add(143, "glLoadMatrixf", (*Machine).glLoadMatrixf)
     gl.add(144, "pglIsIndirect", (*Machine).pglIsIndirect)
+    gl.add(149, "glDeleteLists", (*Machine).glDeleteLists)
     gl.add(161, "glGenTextures", (*Machine).glGenTextures)
     gl.add(162, "glMultMatrixd", (*Machine).glMultMatrixd)
     gl.add(164, "glMultMatrixf", (*Machine).glMultMatrixf)
+    gl.add(163, "glPolygonMode", (*Machine).glPolygonMode)
     gl.add(167, "glBindTexture", (*Machine).glBindTexture)
     gl.add(173, "glPixelStorei", (*Machine).glPixelStorei)
     gl.add(187, "glDrawElements", (*Machine).glDrawElements)
@@ -71,6 +74,7 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(266, "glTexCoordPointer", (*Machine).glTexCoordPointer)
     gl.add(275, "glBegin", (*Machine).glBegin)
     gl.add(276, "glClear", (*Machine).glClear)
+    gl.add(277, "glAccum", (*Machine).glAccum)
     gl.add(281, "glFlush", (*Machine).glFlush)
     gl.add(282, "glEnable", (*Machine).glEnable)
     gl.add(289, "glOrtho", (*Machine).glOrtho)
@@ -79,8 +83,11 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(293, "glFinish", (*Machine).glFinish)
     gl.add(299, "glDisable", (*Machine).glDisable)
     gl.add(301, "glLightf", (*Machine).glLightf)
+    gl.add(303, "glIsList", (*Machine).glIsList)
     gl.add(313, "glColor3f", (*Machine).glColor3f)
     gl.add(314, "glColor4f", (*Machine).glColor4f)
+    gl.add(316, "glEndList", (*Machine).glEndList)
+    gl.add(326, "glNewList", (*Machine).glNewList)
     gl.add(332, "glLightfv", (*Machine).glLightfv)
     gl.add(335, "glRotated", (*Machine).glRotated)
     gl.add(337, "glRotatef", (*Machine).glRotatef)
@@ -98,6 +105,8 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(363, "glVertex4f", (*Machine).glVertex4f)
     gl.add(367, "gluOrtho2D", (*Machine).gluOrtho2D)
     gl.add(369, "glVertex3i", (*Machine).glVertex3i)
+    gl.add(375, "glCallList", (*Machine).glCallList)
+    gl.add(384, "glGenLists", (*Machine).glGenLists)
     gl.add(390, "glDisableClientState", (*Machine).glDisableClientState)
     gl.add(392, "glGetError", (*Machine).glGetError)
     gl.add(398, "pglGetCurrentWindow", (*Machine).pglGetCurrentWindow)
@@ -131,28 +140,35 @@ const (
 )
 
 // The first supported visual is a 32-bit RGBA software drawable with 24-bit
-// depth. There is no index, stereo, stencil, auxiliary or accumulation buffer.
+// depth. There is no index, stereo, stencil, or auxiliary buffer. Accumulation is optional.
 // Config structures are stable process-local guest allocations.
 const (
-    glColorBits      = 8
-    glBufferBits     = 32
-    glDepthBits      = 24
-    glRedMask        = 0xff0000
-    glGreenMask      = 0x00ff00
-    glBlueMask       = 0x0000ff
-    glVisualWords    = 22 // VISUALCONFIG holds twenty-two 32-bit fields.
-    glVisualSingleID = 1
-    glVisualDoubleID = 2
-    glAttributeWords = 64      // Bound an unterminated attribute list.
-    glMaxContexts    = 4       // Bound independent color/depth buffer allocations.
-    glMaxVertices    = 65536   // Bound guest immediate-mode storage per primitive.
-    glFrameCalls     = 200_000 // Bound an initialized GL client's immediate-mode redraw.
-    glMaxViewport    = 32768   // Limit software coordinate range.
+    glColorBits         = 8
+    glBufferBits        = 32
+    glDepthBits         = 24
+    glRedMask           = 0xff0000
+    glGreenMask         = 0x00ff00
+    glBlueMask          = 0x0000ff
+    glVisualWords       = 22 // VISUALCONFIG holds twenty-two 32-bit fields.
+    glVisualSingleID    = 1
+    glVisualDoubleID    = 2
+    glVisualAccumOffset = 2
+    glAccumBits         = 16      // Minimum signed precision per RGBA channel, backed by float32.
+    glAttributeWords    = 64      // Bound an unterminated attribute list.
+    glMaxContexts       = 4       // Bound independent color/depth buffer allocations.
+    glMaxVertices       = 65536   // Bound guest immediate-mode storage per primitive.
+    glFrameCalls        = 200_000 // Bound an initialized GL client's immediate-mode redraw.
+    glMaxViewport       = 32768   // Limit software coordinate range.
 )
+
+// glVisualKey distinguishes the two buffering modes and optional accumulation.
+type glVisualKey struct {
+    double, accum bool
+}
 
 // glState owns visuals, handles, and current bindings for one guest process.
 type glState struct {
-    visuals              map[bool]int
+    visuals              map[glVisualKey]int
     contexts             map[int]*glContext
     current              map[int]int         // Indexed by guest thread ID, not host goroutine.
     front                map[int]*image.RGBA // Last immutable GL image retained by each HWND.
@@ -162,56 +178,61 @@ type glState struct {
 // glContext stores a first fixed-function rendering subset. State is private
 // to the context and initialized before any guest instruction can use it.
 type glContext struct {
-    double            bool
-    window            int
-    error             int
-    inside            bool
-    mode              int
-    vertices          []glVertex
-    currentColor      glVector
-    lighting          glLightingState
-    texture           glTextureState
-    blend             glBlendState
-    strings           map[int]int
-    arrays            glClientArrays
-    clearColor        color.NRGBA
-    clearDepth        float64
-    depthEnabled      bool
-    cullEnabled       bool
-    frontFace         int
-    cullFace          int
-    shadeModel        int
-    alphaEnabled      bool
-    alphaFunc         int
-    alphaRef          float64
-    rasterWork        int
-    depthWrite        bool
-    depthFunc         int
-    matrixMode        int
-    model, projection []glMatrix
-    viewport          image.Rectangle // In bottom-left GL coordinates.
-    viewportSet       bool
-    buffer            *image.NRGBA
-    depth             []float64
+    double                            bool
+    accumEnabled                      bool
+    accum                             []glAccumPixel
+    clearAccum                        glAccumPixel
+    window                            int
+    error                             int
+    inside                            bool
+    mode                              int
+    vertices                          []glVertex
+    currentColor                      glVector
+    lighting                          glLightingState
+    texture                           glTextureState
+    blend                             glBlendState
+    strings                           map[int]int
+    arrays                            glClientArrays
+    lists                             glDisplayLists
+    clearColor                        color.NRGBA
+    clearDepth                        float64
+    depthEnabled                      bool
+    cullEnabled                       bool
+    frontFace                         int
+    cullFace                          int
+    shadeModel                        int
+    frontPolygonMode, backPolygonMode int
+    alphaEnabled                      bool
+    alphaFunc                         int
+    alphaRef                          float64
+    rasterWork                        int
+    depthWrite                        bool
+    depthFunc                         int
+    matrixMode                        int
+    model, projection                 []glMatrix
+    viewport                          image.Rectangle // In bottom-left GL coordinates.
+    viewportSet                       bool
+    buffer                            *image.NRGBA
+    depth                             []float64
 }
 
 // glVisualRequest validates the exact IBM attribute grammar. Return false for
 // unsupported requests rather than advertising capabilities without backing.
-func (m *Machine) glVisualRequest(address int) (double bool, ok bool) {
+func (m *Machine) glVisualRequest(address int) (visual glVisualKey, ok bool) {
     rgba, single := false, false
 
     for i := 0; i < glAttributeWords; i++ {
         ptr := address + i * dwordBytes
 
         if !m.guestBuffer(ptr, dwordBytes, readAccess) {
-            return false, false
+            return glVisualKey{}, false
         }
 
         attr := m.word(ptr)
 
         switch attr {
             case pglNone:
-                return double, rgba && !(single && double)
+                return visual, rgba && !(single && visual.double)
 
             case pglUseGL:
                 continue
@@ -220,17 +241,17 @@ func (m *Machine) glVisualRequest(address int) (double bool, ok bool) {
                 rgba = true
 
             case pglDoubleBuffer:
-                double = true
+                visual.double = true
 
             case pglSingleBuffer:
                 single = true
 
             case pglStereo:
-                return false, false
+                return glVisualKey{}, false
 
             default:
                 if i + 1 >= glAttributeWords || !m.guestBuffer(ptr + dwordBytes, dwordBytes, readAccess) {
-                    return false, false
+                    return glVisualKey{}, false
                 }
 
                 i++
@@ -248,21 +269,24 @@ func (m *Machine) glVisualRequest(address int) (double bool, ok bool) {
                     case pglDepthSize:
                         maximum = glDepthBits
 
-                    case pglLevel, pglAuxBuffers, pglStencilSize,
-                        pglAccumRedSize, pglAccumGreenSize, pglAccumBlueSize, pglAccumAlphaSize:
+                    case pglAccumRedSize, pglAccumGreenSize, pglAccumBlueSize, pglAccumAlphaSize:
+                        maximum = glAccumBits
+                        visual.accum = visual.accum || value > 0
+
+                    case pglLevel, pglAuxBuffers, pglStencilSize:
                         //not supported by this initial visual
 
                     default:
-                        return false, false
+                        return glVisualKey{}, false
                 }
 
                 if value < 0 || value > maximum {
-                    return false, false
+                    return glVisualKey{}, false
                 }
         }
     }
 
-    return false, false
+    return glVisualKey{}, false
 }
 
 // pglChooseConfig returns a guest PVISUALCONFIG for a supported request.
@@ -271,13 +295,13 @@ func (m *Machine) pglChooseConfig(p params) int {
         return nullPointer
     }
 
-    double, ok := m.glVisualRequest(p[1])
+    visual, ok := m.glVisualRequest(p[1])
 
     if !ok {
         return nullPointer
     }
 
-    if existing := m.opengl.visuals[double]; existing != nullPointer {
+    if existing := m.opengl.visuals[visual]; existing != nullPointer {
         return existing
     }
 
@@ -289,20 +313,27 @@ func (m *Machine) pglChooseConfig(p params) int {
 
     id, buffering := glVisualSingleID, pmFalse
 
-    if double {
+    if visual.double {
         id, buffering = glVisualDoubleID, pmTrue
+    }
+
+    accumBits := 0
+
+    if visual.accum {
+        id += glVisualAccumOffset
+        accumBits = glAccumBits
     }
 
     //fields follow IBM VISUALCONFIG, including reserved and next pointers
     m.words(pointer, id, pmTrue, glColorBits, glColorBits, glColorBits, glColorBits,
-        glRedMask, glGreenMask, glBlueMask, 0, 0, 0, 0, buffering, pmFalse,
+        glRedMask, glGreenMask, glBlueMask, accumBits, accumBits, accumBits, accumBits, buffering, pmFalse,
         glBufferBits, glDepthBits, 0, 0, 0, nullPointer, nullPointer)
 
     if m.opengl.visuals == nil {
-        m.opengl.visuals = make(map[bool]int)
+        m.opengl.visuals = make(map[glVisualKey]int)
     }
 
-    m.opengl.visuals[double] = pointer
+    m.opengl.visuals[visual] = pointer
 
     return pointer
 }
@@ -315,9 +346,19 @@ func (m *Machine) pglCreateContext(p params) int {
         return nullHandle
     }
 
-    double := p[1] == m.opengl.visuals[true]
+    var visual glVisualKey
 
-    if !double && p[1] != m.opengl.visuals[false] {
+    found := false
+
+    for candidate, pointer := range m.opengl.visuals {
+        if p[1] == pointer {
+            visual, found = candidate, true
+
+            break
+        }
+    }
+
+    if !found {
         return nullHandle
     }
 
@@ -327,22 +368,25 @@ func (m *Machine) pglCreateContext(p params) int {
 
     id := m.next()
     m.opengl.contexts[id] = &glContext{
-        double:       double,
-        currentColor: glVector{1, 1, 1, 1},
-        lighting:     newGLLighting(),
-        texture:      newGLTextureState(),
-        blend:        glBlendState{source: glOne, destination: glZero},
-        clearColor:   color.NRGBA{},
-        clearDepth:   1,
-        depthWrite:   true,
-        depthFunc:    glLess,
-        cullFace:     glBack,
-        frontFace:    glCCW,
-        shadeModel:   glSmooth,
-        alphaFunc:    glAlways,
-        matrixMode:   glModelview,
-        model:        []glMatrix{glIdentity()},
-        projection:   []glMatrix{glIdentity()},
+        double:           visual.double,
+        accumEnabled:     visual.accum,
+        currentColor:     glVector{1, 1, 1, 1},
+        lighting:         newGLLighting(),
+        texture:          newGLTextureState(),
+        blend:            glBlendState{source: glOne, destination: glZero},
+        clearColor:       color.NRGBA{},
+        clearDepth:       1,
+        depthWrite:       true,
+        depthFunc:        glLess,
+        cullFace:         glBack,
+        frontFace:        glCCW,
+        shadeModel:       glSmooth,
+        frontPolygonMode: glFill,
+        backPolygonMode:  glFill,
+        alphaFunc:        glAlways,
+        matrixMode:       glModelview,
+        model:            []glMatrix{glIdentity()},
+        projection:       []glMatrix{glIdentity()},
     }
 
     return id
@@ -375,6 +419,7 @@ func (g *glContext) resize(size image.Point) {
 
     g.buffer = image.NewNRGBA(image.Rectangle{Max: size})
     g.depth = make([]float64, size.X * size.Y)
+    g.accum = nil
 
     for i := range g.depth {
         g.depth[i] = 1
@@ -417,7 +462,7 @@ func (m *Machine) pglMakeCurrent(p params) int {
     }
 
     if g.window != p[2] {
-        g.buffer, g.depth = nil, nil
+        g.buffer, g.depth, g.accum = nil, nil, nil
     }
 
     g.window = p[2]
@@ -505,7 +550,7 @@ func (m *Machine) releaseGLWindow(hwnd int) {
         }
 
         g.window = nullHandle
-        g.buffer, g.depth = nil, nil
+        g.buffer, g.depth, g.accum = nil, nil, nil
 
         for thread, h := range m.opengl.current {
             if h == id {

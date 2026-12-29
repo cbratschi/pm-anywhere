@@ -25,7 +25,7 @@ type glClientArray struct {
 }
 
 // glClientArrays is private context state for vertex, normal, color and
-// texture coordinates. Display-list capture is not yet implemented.
+// texture coordinates. List compilation captures decoded values.
 type glClientArrays struct {
     vertex, normal, color, texture glClientArray
 }
@@ -265,7 +265,8 @@ func (m *Machine) glSubmitArray(g *glContext, index int) bool {
 
     if g.arrays.normal.enabled {
         normal[3] = 0
-        g.lighting.normal = normal
+
+        m.glSetNormal(normal)
     }
 
     if g.arrays.color.enabled {
@@ -273,7 +274,7 @@ func (m *Machine) glSubmitArray(g *glContext, index int) bool {
     }
 
     if g.arrays.texture.enabled {
-        g.texture.coord = tex
+        m.glSetTexCoord(tex)
     }
 
     if g.arrays.vertex.enabled {
@@ -287,7 +288,7 @@ func (m *Machine) glSubmitArray(g *glContext, index int) bool {
 // active primitive from one index into each enabled client array.
 func (m *Machine) glArrayElement(p params) int {
     if g := m.glCurrent(); g != nil {
-        if !g.inside && g.arrays.vertex.enabled {
+        if !g.primitiveOpen() && g.arrays.vertex.enabled {
             g.setError(glInvalidOperation)
         } else {
             m.glSubmitArray(g, int(int32(p[0])))
@@ -315,7 +316,7 @@ func (m *Machine) glDrawArrays(p params) int {
 
     m.glBegin(params{p[0]})
 
-    if !g.inside {
+    if !g.primitiveOpen() {
         return unusedParam
     }
 
@@ -367,7 +368,7 @@ func (m *Machine) glDrawElements(p params) int {
 
     m.glBegin(params{p[0]})
 
-    if !g.inside {
+    if !g.primitiveOpen() {
         return unusedParam
     }
 
