@@ -724,3 +724,28 @@ func (m *Machine) glStartupBudget() {
         m.deadline = extended
     }
 }
+
+// OpenGLClientFrame returns the retained immutable guest raster only when
+// it covers the entire plain client. Controls, other marks and overlays
+// must go through the normal PM composition path. Separate text and icon
+// layers are still painted on top by the host.
+func (m *Machine) OpenGLClientFrame(view *ClientView) *image.RGBA {
+    if view == nil || view.Dialog || view.controls || len(view.paths) != 0 ||
+        len(view.Marks) != 1 || view.scroll != nil || len(view.Fields) != 0 ||
+        len(view.Buttons) != 0 || len(view.scrollChildren) != 0 || len(view.Outline) != 0 ||
+        view.Caret != nil ||
+        view.Picture != nil || view.StatusHeight != 0 || view.Tip != nil || view.Popup != nil {
+        return nil
+    }
+
+    front := m.opengl.front[m.clientHWND]
+    mark := view.Marks[0]
+
+    if front == nil || mark.pixels != front || mark.X != 0 || mark.Y != 0 ||
+        !mark.clip.Empty() || mark.W != view.Width || mark.H != view.Height ||
+        front.Bounds() != image.Rect(0, 0, view.Width, view.Height) {
+        return nil
+    }
+
+    return front
+}

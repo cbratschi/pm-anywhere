@@ -15,6 +15,31 @@ import (
 
 // TestMain keeps the optional benchmark and frame checks on Tk's startup thread.
 func TestMain(m *testing.M) {
+    if os.Getenv("PMANYWHERE_GL_UI_TEST") == "1" {
+        runtime.LockOSThread()
+
+        if err := initializeFrameTest(); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+            os.Exit(1)
+        }
+
+        if err := checkDialogApplication(func() error {
+            return checkNativeGL("gllogo-ibm-glut.zip", "gllogo.exe", "", []string{"ENV.SRC", "FONT.SRC", "STRING.SRC"}, true)
+        }); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+            os.Exit(1)
+        }
+
+        if err := checkDialogApplication(func() error {
+            return checkNativeGL("ogf-native-helpers.zip", "ogf_os2.exe", "C:\\2101.3DS", []string{"2101.3DS"}, false)
+        }); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+            os.Exit(1)
+        }
+
+        os.Exit(0)
+    }
+
     if key := os.Getenv("PMANYWHERE_BENCH_APP"); key != "" {
         runtime.LockOSThread()
 

@@ -270,13 +270,20 @@ proc releaseClient {action fallback x y screenX screenY state} {
     if {[browserDrag $screenX $screenY 1]} {return}
     if {!$keep} {
         if {[activateEditor $x $y]} {return}
-        focus $fallback
+        if {[info exists ::plainGLClient] && $::plainGLClient} {
+            focus -force .paper.view
+        } else {
+            focus $fallback
+        }
     }
     post $action [expr {int($x/$::scale)}] [expr {int($y/$::scale)}] [pointerFlags $state]
 }
 
 # Coordinates relative to the client stay valid across child boundaries.
 proc browserPress {x y state {dialog 0} {immediate 0}} {
+    if {[info exists ::plainGLClient] && $::plainGLClient && !$dialog} {
+        focus -force .paper.view
+    }
     finishClientPress
     set ::dragOrigin [list [expr {int(($x-[winfo rootx .paper.view])/$::scale)}] \
         [expr {int(($y-[winfo rooty .paper.view])/$::scale)}] \

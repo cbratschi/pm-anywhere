@@ -747,3 +747,16 @@ outstanding. The original OGFViewer's filled and wireframe modes were visually
 checked; general textured-model correctness and other platforms remain to
 be tested. See the private phase-one through phase-four research reports
 for pinned inputs and reproducible results.
+
+Phase five avoids repeated Retina resampling of a complete, opaque GL
+raster on the native desktop. The immutable guest image is transferred
+only when the frame or point extent changes; normal PM text and icon
+layers are painted above it. Clipped or composite clients retain the
+existing painter. Pending adjacent pointer samples may be consolidated
+for plain GL clients, without dropping the press, release or key events.
+The GL canvas explicitly acquires keyboard focus on a client click.
+The optional native Tk regression sends the original viewer twelve
+Right Arrow events through the Aqua event queue and verifies twelve
+different frames, in addition to twelve original GL Logo drag frames.
+The native image transfer is faster, but this remains a CPU software
+OpenGL renderer. Hardware rasterization is a separate implementation.

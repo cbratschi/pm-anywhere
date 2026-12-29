@@ -417,7 +417,7 @@ func TestOpenGLOGFViewer(t *testing.T) {
         t.Helper()
 
         //Files are private evidence, never a bundled fixture or public asset.
-        path := "../../ogf-phase4-" + runtime.GOOS + "-" + label + ".png"
+        path := "../../ogf-phase5-" + runtime.GOOS + "-" + label + ".png"
         f, err := os.Create(path)
 
         if err != nil {
@@ -432,6 +432,10 @@ func TestOpenGLOGFViewer(t *testing.T) {
         if err = f.Close(); err != nil {
             t.Fatal(err)
         }
+    }
+
+    if m.OpenGLClientFrame(m.Canvas()) != front {
+        t.Fatal("original viewer did not expose its unchanged opaque base raster")
     }
 
     save("model", front)
@@ -465,4 +469,44 @@ func TestOpenGLOGFViewer(t *testing.T) {
     }
 
     save("resize", resized)
+}
+
+// TestOpenGLClientFrame confirms that the accelerated native upload path
+// exposes only the unmodified full-window framebuffer. Text remains a
+// separate overlaid PM layer, while clipped or composite content falls back.
+func TestOpenGLClientFrame(t *testing.T) {
+    m := newAPIMachine(t)
+
+    glTestContext(t, m)
+    glTestCall(t, m, "glClear", glColorBufferBit | glDepthBufferBit)
+    glTestTriangle(t, m, 0)
+    glTestCall(t, m, "pglSwapBuffers", pmAnchor, m.clientHWND)
+
+    front := m.opengl.front[m.clientHWND]
+    view := m.Canvas()
+
+    if front == nil || m.OpenGLClientFrame(view) != front {
+        t.Fatal("plain full-window GL raster was not retained")
+    }
+
+    copy := *view
+    copy.Runs = []TextRun{{}}
+
+    if m.OpenGLClientFrame(&copy) != front {
+        t.Fatal("separate text overlay incorrectly blocks direct upload")
+    }
+
+    copy.Marks = append([]Mark(nil), view.Marks...)
+    copy.Marks[0].clip = image.Rect(0, 0, 1, 1)
+
+    if m.OpenGLClientFrame(&copy) != nil {
+        t.Fatal("clipped frame bypassed PM composition")
+    }
+
+    copy = *view
+    copy.Marks = append(append([]Mark(nil), view.Marks...), Mark{W: 1, H: 1})
+
+    if m.OpenGLClientFrame(&copy) != nil {
+        t.Fatal("additional PM drawing bypassed composition")
+    }
 }

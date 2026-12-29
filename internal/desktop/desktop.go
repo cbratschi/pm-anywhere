@@ -75,28 +75,30 @@ type window struct {
     strips        []stripKey
     cursor        clientCursor // Current PM artwork for this interpreter.
     popups        []popupImage // Retained guest pixels at each visible menu depth.
+    glFrame       *image.RGBA  // Last immutable plain GL raster uploaded to Tk.
+    glSize        image.Point  // Point extent of the retained GL canvas image.
     surface       surface
     owners        []ownerFrame // Suspended parents in bottom-to-top order.
     dialogID      int          // Current guest dialog client, even for shared frames.
     menuIDs       []int
-    menuLabels    map[int]menuLabel // Installed captions, separate from the menu's check and enable bits.
-    menuImages    menuImages        // Per-interpreter action-bar and popup text.
-    menuRevision  uint64            // Last guest caption revision installed in the native menu.
-    menuHandle    int               // FID_MENU installed for the current document mode.
-    fixed         bool              // The current client uses the dimensions of a dialog template.
-    dialogSize    image.Point       // Last requested fixed client size in logical PM pixels.
-    pendingSize   bool              // Remeasure the live client when the guest finishes a busy slice.
-    videoInput    bool              // Deliver scan codes and both key transitions while video is active.
+    menuLabels    map[int]menuLabel   // Installed captions, separate from the menu's check and enable bits.
+    menuImages    menuImages          // Per-interpreter action-bar and popup text.
+    menuRevision  uint64              // Last guest caption revision installed in the native menu.
+    menuHandle    int                 // FID_MENU installed for the current document mode.
+    fixed         bool                // The current client uses the dimensions of a dialog template.
+    dialogSize    image.Point         // Last requested fixed client size in logical PM pixels.
+    pendingSize   bool                // Remeasure the live client when the guest finishes a busy slice.
+    videoInput    bool                // Deliver scan codes and both key transitions while video is active.
     placement     pm.DesktopPlacement // Relative location of a frameless PM desktop child.
-    screen        bool              // The guest has removed the frame controls for full-screen display.
-    frameID       int               // Guest frame currently represented by the native window.
-    iconID        int               // Active PM icon resource, including changes on an existing frame.
-    buttons       []pm.Button       // Guest controls installed in the current toolbar.
-    toolRasters   rasterCache       // Named button images retained across client repaints.
-    toolDPI       int               // Toolbar backing resolution on the current display.
-    toolHeight    int              // Height of the upper frame control in PM pels.
-    combined      bool             // The client shares its view with other frame children.
-    dpi           int               // Device pixels per logical inch on the current monitor.
+    screen        bool                // The guest has removed the frame controls for full-screen display.
+    frameID       int                 // Guest frame currently represented by the native window.
+    iconID        int                 // Active PM icon resource, including changes on an existing frame.
+    buttons       []pm.Button         // Guest controls installed in the current toolbar.
+    toolRasters   rasterCache         // Named button images retained across client repaints.
+    toolDPI       int                 // Toolbar backing resolution on the current display.
+    toolHeight    int                 // Height of the upper frame control in PM pels.
+    combined      bool                // The client shares its view with other frame children.
+    dpi           int                 // Device pixels per logical inch on the current monitor.
 }
 
 // dockIconActive indicates that AppKit owns the process icon instead of Tk.
@@ -556,6 +558,9 @@ func (w *window) closeSurfaces() {
     w.cursor.close()
     w.surface.layer.close()
     w.rasters.close()
+
+    w.glFrame = nil
+
     w.toolRasters.close()
     w.listRasters.close()
     w.editorRasters.close()
@@ -627,6 +632,7 @@ func (w *window) bindGuest() {
 
 // controls selects system captions and rebuilds the guest's menu and toolbar.
 func (w *window) controls() {
+    w.glFrame = nil
     w.frameID = w.guest.FrameHandle()
     w.dialogID = w.guest.DialogHandle()
     w.menuRevision = w.guest.MenuRevision
@@ -718,7 +724,6 @@ func (w *window) controls() {
 
     w.toolbar()
     call("toolbarBackground", strconv.FormatBool(w.toolHeight > 0))
-
 
     if content != nil {
         w.dialogSize = image.Pt(content.Width, content.Height)

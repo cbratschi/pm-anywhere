@@ -58,3 +58,37 @@ void pmReleaseDialog(uintptr_t child, uintptr_t token) {
         [NSEvent removeMonitor:(id)token];
     }
 }
+
+// Exercise the same AppKit key dispatch as a physical Right Arrow, limited
+// to this process's visible key window. Never post a system-global event.
+int pmTestRightArrow(uintptr_t drawable) {
+    enum {
+        missingWindow = -1,
+        cannotBecomeKey = -2,
+        notKeyWindow = -3,
+        inactiveApplication = -4,
+        queuedEvent = 1,
+        rightArrowKeyCode = 124 // macOS virtual key code for Right Arrow.
+    };
+    NSWindow *window = pmWindowForDrawable(drawable);
+    if (!window) {
+        return missingWindow;
+    }
+    if (![window canBecomeKeyWindow]) {
+        return cannotBecomeKey;
+    }
+    if (![window isKeyWindow]) {
+        return notKeyWindow;
+    }
+    if (![NSApp isActive]) {
+        return inactiveApplication;
+    }
+    unichar right = NSRightArrowFunctionKey;
+    NSString *characters = [NSString stringWithCharacters:&right length:1];
+    NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown
+        location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+        windowNumber:window.windowNumber context:nil characters:characters
+        charactersIgnoringModifiers:characters isARepeat:NO keyCode:rightArrowKeyCode];
+    [NSApp postEvent:event atStart:NO];
+    return queuedEvent;
+}

@@ -120,7 +120,7 @@ func TestOpenGLLogoWindow(t *testing.T) {
     save := func(label string, picture *image.RGBA) {
         t.Helper()
 
-        path := "../../gllogo-phase4-" + runtime.GOOS + "-" + label + ".png"
+        path := "../../gllogo-phase5-" + runtime.GOOS + "-" + label + ".png"
         f, err := os.Create(path)
 
         if err != nil {
@@ -135,6 +135,10 @@ func TestOpenGLLogoWindow(t *testing.T) {
         if err = f.Close(); err != nil {
             t.Fatal(err)
         }
+    }
+
+    if m.OpenGLClientFrame(m.Canvas()) != first {
+        t.Fatal("original logo did not expose its unchanged opaque base raster")
     }
 
     save("first", first)

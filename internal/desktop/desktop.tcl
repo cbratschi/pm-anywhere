@@ -90,6 +90,18 @@ proc iconClose {{icon .caption.icon}} {
 }
 
 proc post {args} {
+    # A plain GL client presents absolute pointer samples, not drawing strokes.
+    # Keep only the most recent adjacent drag motion while the host renders.
+    # Never coalesce a press, release, key or an intervening guest event.
+    if {[info exists ::plainGLClient] && $::plainGLClient &&
+        [lindex $args 0] eq "drag" && [lindex $args 3] eq "0"} {
+        set prior [lindex $::pending end]
+        if {[lindex $prior 0] eq "drag" && [lindex $prior 3] eq "0"} {
+            lset ::pending end $args
+            set ::wake 1
+            return
+        }
+    }
     lappend ::pending $args
     set ::wake 1
 }
@@ -142,6 +154,7 @@ proc sendSize {} {
 
 proc buildWindow {} {
     global face blue
+    set ::plainGLClient 0
     pmMenu::close
     hideTool
     unset -nocomplain ::popupHandle ::popupCount ::level ::menuBounds
@@ -1263,6 +1276,12 @@ proc clientTools {dialog width height status scrollWidth} {
         enableResizeZone .fileStatus
         .fileStatus configure -height [px $status]
         pack .fileStatus -side bottom -fill x
+    }
+    bind .paper.view <KeyPress> {
+        if {[info exists ::plainGLClient] && $::plainGLClient} {
+            clientKey %K %A %s
+            break
+        }
     }
     bind .paper.view <ButtonPress-1> [list browserPress %X %Y %s $dialog]
     bind .paper.view <Double-Button-1> "[bind .paper.view <ButtonPress-1>]\nset ::doublePress 1"

@@ -6,10 +6,12 @@ package desktop
 #include <stdint.h>
 uintptr_t pmOwnDialog(uintptr_t parent, uintptr_t child);
 void pmReleaseDialog(uintptr_t child, uintptr_t token);
+int pmTestRightArrow(uintptr_t drawable);
 */
 import "C"
 
 import (
+    "fmt"
     "strconv"
 
     pm "pmanywhere/runtime"
@@ -219,4 +221,16 @@ func (w *window) restyleWindows(theme string) {
 
         host.monitor = C.pmOwnDialog(host.drawable, host.child)
     }
+}
+
+// nativeGLTestArrow sends an AppKit Right Arrow only to the current test
+// window. It reports a missing or non-key window before dispatch.
+func nativeGLTestArrow() error {
+    const queuedEvent = 1 // AppKit accepted the window-local test event.
+
+    if result := int(C.pmTestRightArrow(macDrawable())); result != queuedEvent {
+        return fmt.Errorf("Aqua test window cannot receive physical key events (%d)", result)
+    }
+
+    return nil
 }

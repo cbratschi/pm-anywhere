@@ -1,0 +1,200 @@
+package desktop
+
+import (
+    "crypto/sha256"
+    "fmt"
+    "image"
+    "os"
+    "strings"
+    "time"
+
+    "pmanywhere/program"
+    pm "pmanywhere/runtime"
+)
+
+// checkNativeGL checks the real Tk event queue and original guest render
+// path, including repeated input and timer wakes instead of a single frame.
+func checkNativeGL(archive, member, args string, assets []string, logo bool) error {
+    const (
+        root       = "../../.."
+        frameCount = 12
+        waitLimit  = 5 * time.Second
+        tick       = 5 * time.Millisecond
+        dx         = 12 // Logical mouse displacement per test frame.
+        dy         = 5
+    )
+
+    raw, err := os.ReadFile(root + "/" + archive)
+
+    if err != nil {
+        return err
+    }
+
+    name, data, err := program.Decode(archive, raw, member)
+
+    if err != nil {
+        return err
+    }
+
+    libraries, err := program.ArchiveLibraries(raw, member)
+
+    if err != nil {
+        return err
+    }
+
+    m, err := pm.NewWithLibraries(name, data, args, libraries)
+
+    if err != nil {
+        return err
+    }
+
+    defer m.Close()
+
+    for _, asset := range assets {
+        contents, err := os.ReadFile(root + "/" + asset)
+
+        if err != nil {
+            return err
+        }
+
+        if _, err := m.Drive.Put(asset, contents); err != nil {
+            return err
+        }
+    }
+
+    if err := m.Run(); err != nil {
+        return err
+    }
+
+    m.AsyncWorkers = true
+    s := &nativeSession{}
+
+    if err := s.openDocument(m, Options{Theme: "warp4", Language: "en"}, false, ""); err != nil {
+        return err
+    }
+
+    defer s.closeDocument()
+
+    snapshot := func() [32]byte {
+        client := m.Canvas()
+
+        if client == nil {
+            return [32]byte{}
+        }
+
+        picture := image.NewRGBA(image.Rect(0, 0, client.Width, client.Height))
+
+        client.PaintAtDPI(picture, logicalDPI)
+
+        return sha256.Sum256(picture.Pix)
+    }
+
+    drain := func() error {
+        call("update")
+
+        for {
+            event := strings.Fields(call("nextEvent", "0"))
+
+            if len(event) == 0 {
+                return nil
+            }
+
+            started := time.Now()
+            _, closing, err := s.step(event, noSession, noSessionSlots)
+
+            fmt.Printf("%s %s %s calls=%d wake=%d\n", member, event[0], time.Since(started), m.Calls, m.WakeDelay())
+
+            if err != nil || closing {
+                return fmt.Errorf("%s event %v: closed=%t error=%v", member, event, closing, err)
+            }
+        }
+    }
+
+    if err := drain(); err != nil {
+        return err
+    }
+
+    client := m.Canvas()
+
+    if client == nil || call(".paper.view", "find", "withtag", "controls") == "" ||
+        s.window.glFrame == nil || call("set", "::plainGLClient") != "1" {
+        return fmt.Errorf("%s native canvas lacks its original rendering", member)
+    }
+
+    x, y := pixels(client.Width / 2, s.window.dpi), pixels(client.Height / 2, s.window.dpi)
+    start := time.Now()
+    prior := snapshot()
+
+    if prior == ([32]byte{}) {
+        return fmt.Errorf("%s missing original canvas", member)
+    }
+
+    if logo {
+        call("event", "generate", ".paper.view", "<ButtonPress-1>", "-x", num(x), "-y", num(y))
+    } else {
+        call("event", "generate", ".paper.view", "<ButtonPress-1>", "-x", num(x), "-y", num(y))
+        call("event", "generate", ".paper.view", "<ButtonRelease-1>", "-x", num(x), "-y", num(y))
+    }
+
+    if err := drain(); err != nil {
+        return err
+    }
+
+    for i := range frameCount {
+        if logo {
+            call("event", "generate", ".paper.view", "<B1-Motion>", "-x", num(x + dx * (i + 1)), "-y", num(y + dy * (i + 1)))
+        } else {
+            if err := nativeGLTestArrow(); err != nil {
+                return err
+            }
+        }
+
+        deadline := time.Now().Add(waitLimit)
+
+        var next [32]byte
+
+        for time.Now().Before(deadline) {
+            if err := drain(); err != nil {
+                return err
+            }
+
+            next = snapshot()
+
+            if next != prior {
+                break
+            }
+
+            time.Sleep(tick)
+        }
+
+        if next == prior {
+            return fmt.Errorf("%s no changed pixels for input %d (focus %s)", member, i, call("focus"))
+        }
+
+        prior = next
+
+        fmt.Printf("%s changed frame %d at %s\n", member, i + 1, time.Since(start))
+    }
+
+    if logo {
+        // Inject a burst before dispatch: only adjacent motion is coalesced.
+        // A button release remains separately queued and is delivered last.
+        call("set", "::pending", "")
+        call("post", "drag", "20", "20", "0")
+        call("post", "drag", "30", "30", "0")
+        call("post", "drag", "40", "40", "1")
+
+        if got := call("llength", call("set", "::pending")); got != "2" {
+            return fmt.Errorf("GL drag queue did not preserve final motion and release: %s", got)
+        }
+
+        call("set", "::pending", "")
+        call("event", "generate", ".paper.view", "<ButtonRelease-1>", "-x", num(x + dx * frameCount), "-y", num(y + dy * frameCount))
+
+        if err := drain(); err != nil {
+            return err
+        }
+    }
+
+    return nil
+}

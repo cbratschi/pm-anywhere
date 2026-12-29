@@ -189,6 +189,7 @@ func (w *window) scrollChoices(event []string) error {
         Height:     number(values[height]),
         ListHandle: number(values[listHandle]),
     }
+
     if event[2] == "key" {
         row, first := view.Navigate(number(values[highlight]), number(event[3]))
 
@@ -217,6 +218,7 @@ func (w *window) scrollChoices(event []string) error {
         Highlight: number(values[highlight]),
         Focused:   values[focused] == "1",
     }
+
     if err := w.guest.PrepareChoice(viewport.Handle); err != nil {
         return err
     }
@@ -297,6 +299,38 @@ func bindControlTargets(client, strip *pm.ClientView) {
     call("set", "::noFocusButtons", strings.Join(noFocus, " "))
 }
 
+// paintGLClient bypasses redundant Retina resampling and uploads for a
+// plain opaque guest GL framebuffer. Native AppKit scales the original
+// guest pels to the canvas extent; other clients retain normal composition.
+func (w *window) paintGLClient(client *pm.ClientView) bool {
+    const name = "glClientFrame"
+
+    frame := w.guest.OpenGLClientFrame(client)
+
+    if frame == nil {
+        w.glFrame = nil
+
+        call("set", "::plainGLClient", "0")
+
+        return false
+    }
+
+    call("set", "::plainGLClient", "1")
+
+    size := image.Pt(pixels(client.Width, w.dpi), pixels(client.Height, w.dpi))
+
+    if w.glFrame != frame || w.glSize != size {
+        w.drawRaster(".paper.view", name, frame, 0, 0, client.Width, client.Height, "controls")
+
+        w.glFrame, w.glSize = frame, size
+    } else {
+        w.rasters.keep(name)
+        call("browserIcon", ".paper.view", "0", "0", name, "controls")
+    }
+
+    return true
+}
+
 // paintControlImages shares the PM renderer across both frame controls and
 // the client. The prefix keeps independent native image names for each.
 func (w *window) paintControlImages(canvas, prefix string, content *pm.ClientView, dpi int) {
@@ -366,6 +400,9 @@ func (w *window) renderClient() {
     bindControlTargets(client, strip)
 
     if client == nil && strip == nil {
+        w.glFrame = nil
+
+        call("set", "::plainGLClient", "0")
         w.releaseStrips(0)
         w.renderFields(nil, nil)
 
@@ -450,6 +487,9 @@ func (w *window) renderClient() {
     }
 
     if client == nil {
+        w.glFrame = nil
+
+        call("set", "::plainGLClient", "0")
         w.renderFields(nil, strip)
         w.releaseStrips(count)
 
@@ -468,7 +508,10 @@ func (w *window) renderClient() {
     call(areas...)
 
     call(".paper.view", "delete", "guest")
-    w.paintControlImages(".paper.view", "", client, dpi)
+
+    if !w.paintGLClient(client) {
+        w.paintControlImages(".paper.view", "", client, dpi)
+    }
 
     if picture := client.Picture; picture != nil {
         art := resample(picture.Image, pixels(picture.W, w.dpi), pixels(picture.H, w.dpi))
@@ -578,7 +621,6 @@ func (w *window) renderClient() {
 
     w.releaseStrips(count)
 }
-
 
 // renderFields synchronizes both parents before retiring any field. A guest
 // can reparent an entry while preserving its PM window handle.
