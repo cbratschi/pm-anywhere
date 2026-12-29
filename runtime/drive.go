@@ -15,7 +15,8 @@ const (
     maxRelativePathBytes = 230
     maxDriveFiles        = drivequota.Files
     maxDriveDirectories  = drivequota.Directories
-    fixedCapacity        = 2 * maxFile // Base virtual capacity before optional scratch space.
+    systemDriveMask      = 1 << ('C' - 'A') // C: is always a writable virtual drive.
+    fixedCapacity        = 2 * maxFile      // Base virtual capacity before optional scratch space.
 )
 
 // Drive is a writable, in-memory C: and optional read-only snapshots. Paths never
@@ -27,15 +28,16 @@ type Drive struct {
 
     placements map[placementKey]windowPlacement // Window profile entries for this virtual drive only.
 
-    scratch  int                     // Extra volatile bytes reserved by LaunchProfile.ExtendedScratch.
-    ea       map[string][]byte       // Packed FEA2 lists owned by the virtual C: drive.
-    metadata map[string]fileMetadata // OS/2 timestamps and DOS attributes by canonical name.
-    files    map[string][]byte
-    dirs     map[string]bool
-    current  byte
-    mask     int
-    cwd      map[byte]string
-    handles  map[int]*file
+    scratch      int                     // Extra volatile bytes reserved by LaunchProfile.ExtendedScratch.
+    ea           map[string][]byte       // Packed FEA2 lists owned by the virtual C: drive.
+    metadata     map[string]fileMetadata // OS/2 timestamps and DOS attributes by canonical name.
+    files        map[string][]byte
+    dirs         map[string]bool
+    current      byte
+    mask         int
+    writableMask int // Host-selected writable virtual volumes; C: is always writable.
+    cwd          map[byte]string
+    handles      map[int]*file
 }
 
 // file tracks the access mode and seek position of a single open handle.
@@ -143,13 +145,14 @@ func (m *Machine) setFileLocks(p params) int {
 // NewDrive creates an empty, volatile C: drive with no host mounts.
 func NewDrive() *Drive {
     return &Drive{
-        files:    make(map[string][]byte),
-        dirs:     map[string]bool{"C:\\": true},
-        metadata: map[string]fileMetadata{"C:\\": newFileMetadata(fileDirectory)},
-        current:  'C',
-        mask:     4,
-        cwd:      make(map[byte]string),
-        handles:  make(map[int]*file),
+        files:        make(map[string][]byte),
+        dirs:         map[string]bool{"C:\\": true},
+        metadata:     map[string]fileMetadata{"C:\\": newFileMetadata(fileDirectory)},
+        current:      'C',
+        mask:         systemDriveMask,
+        writableMask: systemDriveMask,
+        cwd:          make(map[byte]string),
+        handles:      make(map[int]*file),
     }
 }
 
@@ -227,7 +230,7 @@ func (d *Drive) fits(name string, n int) bool {
     n = allocatedBytes(n)
 
     for k, b := range d.files {
-        if k != name && k[0] == name[0] {
+        if k != name && d.writablePath(k) {
             n += allocatedBytes(len(b))
         }
     }
@@ -348,7 +351,7 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
 
     k := d.resolve(name)
 
-    readOnly := k != "" && (k[0] != 'C' || d.metadata[k].attributes & fileReadOnly != 0)
+    readOnly := k != "" && (!d.writablePath(k) || d.metadata[k].attributes & fileReadOnly != 0)
 
     if k == "" || d.dirs[k] ||
         readOnly && (mode & fileAccessBits != openAccessReadOnly || flags & openActionReplaceIfExists != 0) {
@@ -371,7 +374,7 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
             return rcOpenFailed, 0, 0
         }
 
-        if k[0] != 'C' {
+        if !d.writablePath(k) {
             return rcAccessDenied, 0, 0
         }
 
@@ -436,7 +439,7 @@ func (d *Drive) changeFile(name, dest string, move bool) int {
 
     key := d.resolve(name)
 
-    if key == "" || key[0] != 'C' || d.dirs[key] ||
+    if !d.writablePath(key) || d.dirs[key] ||
         !move && d.metadata[key].attributes & fileReadOnly != 0 {
         return rcAccessDenied
     }
@@ -456,7 +459,7 @@ func (d *Drive) changeFile(name, dest string, move bool) int {
     if move {
         target := d.resolve(dest)
 
-        if target == "" || target[0] != 'C' || d.dirs[target] {
+        if !d.writablePath(target) || target[0] != key[0] || d.dirs[target] {
             return rcAccessDenied
         }
 

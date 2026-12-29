@@ -29,6 +29,12 @@ func (d *Drive) Letters() string {
 // A trailing slash denotes a directory. Files imply all parent directories.
 // Reject the whole mount on errors, including collisions after case folding.
 func (d *Drive) Mount(letter string, entries map[string][]byte) error {
+    return d.MountMode(letter, entries, false)
+}
+
+// MountMode installs a virtual snapshot whose write permission is explicitly
+// selected by the host. No guest operation can obtain or open a host path.
+func (d *Drive) MountMode(letter string, entries map[string][]byte, writable bool) error {
     letter = strings.ToUpper(strings.TrimSuffix(letter, ":"))
 
     if len(letter) != 1 || letter[0] < 'D' || letter[0] > 'Z' {
@@ -41,11 +47,38 @@ func (d *Drive) Mount(letter string, entries map[string][]byte) error {
         return fmt.Errorf("drive %s: is already mounted", letter)
     }
 
-    if err := d.installTree(root, entries, fileReadOnly | fileArchived); err != nil {
+    attributes := fileReadOnly | fileArchived
+
+    if writable {
+        attributes = fileArchived
+        allocated := 0
+
+        for name, data := range d.files {
+            if d.writablePath(name) {
+                allocated += allocatedBytes(len(data))
+            }
+        }
+
+        for name, data := range entries {
+            if !strings.HasSuffix(name, "/") {
+                allocated += allocatedBytes(len(data))
+            }
+        }
+
+        if allocated > fixedCapacity {
+            return fmt.Errorf("writable virtual volumes exceed the session capacity")
+        }
+    }
+
+    if err := d.installTree(root, entries, attributes); err != nil {
         return err
     }
 
     d.mask |= 1 << (letter[0] - 'A')
+
+    if writable {
+        d.writableMask |= 1 << (letter[0] - 'A')
+    }
 
     return nil
 }
@@ -234,4 +267,30 @@ func (d *Drive) resolve(name string) string {
 // its next query. Invalid entries leave the virtual drive unchanged.
 func (m *Machine) Mount(letter string, entries map[string][]byte) error {
     return m.Drive.Mount(letter, entries)
+}
+
+// writablePath reports whether a resolved path belongs to a host-authorized writable virtual volume.
+func (d *Drive) writablePath(key string) bool {
+    return len(key) >= 3 && key[0] >= 'C' && key[0] <= 'Z' && d.writableMask & (1 << (key[0] - 'A')) != 0
+}
+
+// Writable reports the guest volume mode without exposing its host mapping.
+func (d *Drive) Writable(letter string) bool {
+    return len(letter) == 1 && d.writablePath(letter + ":\\")
+}
+
+// SavePath validates an explicitly selected writable guest filename. The
+// host UI cannot use an arbitrary host path as an OS/2 Save As destination.
+func (d *Drive) SavePath(name string) string {
+    if !strings.ContainsAny(name, "\\/:") {
+        name = "C:\\" + name
+    }
+
+    key := d.resolve(name)
+
+    if !d.writablePath(key) || d.dirs[key] || !d.dirs[parentDir(key)] || strings.ContainsAny(key, "*?") {
+        return ""
+    }
+
+    return key
 }

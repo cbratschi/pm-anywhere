@@ -115,7 +115,7 @@ func (d *Drive) SetModified(name string, modified time.Time) {
     key := d.resolve(name)
     stamp := fileStamp(modified)
 
-    if _, ok := d.files[key]; !ok || key == "" || key[0] != 'C' || stamp == unchangedStamp {
+    if _, ok := d.files[key]; !ok || !d.writablePath(key) || stamp == unchangedStamp {
         return
     }
 
@@ -127,7 +127,7 @@ func (d *Drive) SetModified(name string, modified time.Time) {
 // touchFile records successful guest data transfers. A write also marks
 // the file for archiving. Read-only snapshot metadata stays immutable.
 func (d *Drive) touchFile(key string, write bool) {
-    if key == "" || key[0] != 'C' {
+    if !d.writablePath(key) {
         return
     }
 

@@ -19,9 +19,15 @@ func Snapshot(folder string) (map[string][]byte, error) {
 
     defer root.Close()
 
+    return SnapshotRoot(root)
+}
+
+// SnapshotRoot copies a selected directory through its already open root.
+// The caller owns the root, allowing native writeback to check the same directory.
+func SnapshotRoot(root *os.Root) (map[string][]byte, error) {
     entries := make(map[string][]byte)
     total, count := 0, 0
-    err = fs.WalkDir(root.FS(), ".", func(rel string, item fs.DirEntry, err error) error {
+    err := fs.WalkDir(root.FS(), ".", func(rel string, item fs.DirEntry, err error) error {
         if err != nil {
             return err
         }

@@ -81,7 +81,7 @@ func (m *Machine) objectExists(name string) bool {
 // setObjectData validates setup changes before replacing the previous values.
 // Unsupported commands, in particular program execution, never reach the host.
 func (m *Machine) setObjectData(obj *workplaceObject, setup string) int {
-    if obj.path[0] != 'C' || setup == "" {
+    if !m.Drive.writablePath(obj.path) || setup == "" {
         return 0
     }
 
@@ -136,7 +136,7 @@ func (m *Machine) transferObject(handle, folder int, move bool) int {
     source, destination := m.workplace[handle], m.workplace[folder]
 
     if destination == nil || !m.Drive.dirs[destination.path] ||
-        destination.path[0] != 'C' || m.Drive.dirs[source.path] {
+        !m.Drive.writablePath(destination.path) || m.Drive.dirs[source.path] {
         return 0
     }
 
@@ -261,7 +261,7 @@ func (m *Machine) winDestroyObject(p params) int {
         return pmFalse
     }
 
-    if obj.path[0] != 'C' || strings.EqualFold(obj.properties["NODELETE"], "YES") {
+    if !m.Drive.writablePath(obj.path) || strings.EqualFold(obj.properties["NODELETE"], "YES") {
         return pmFalse
     }
 

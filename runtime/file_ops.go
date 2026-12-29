@@ -28,7 +28,7 @@ func (m *Machine) createDirectory(name string, attributes int) int {
         return rcInvalidName
     }
 
-    if _, file := d.files[key]; file || key[0] != 'C' || d.dirs[key] {
+    if _, file := d.files[key]; file || !d.writablePath(key) || d.dirs[key] {
         return rcAccessDenied
     }
 
@@ -68,11 +68,11 @@ func (d *Drive) removeDirectory(name string) int {
         return rcPathNotFound
     }
 
-    if len(key) <= 3 || key[0] != 'C' {
+    if len(key) <= 3 || !d.writablePath(key) {
         return rcAccessDenied
     }
 
-    if key == canonical('C', d.cwd['C']) {
+    if key == canonical(key[0], d.cwd[key[0]]) {
         return rcCurrentDirectory
     }
 
@@ -116,7 +116,7 @@ func (d *Drive) copyVirtualFile(from, to string, flags int) int {
         return rcFileNotFound
     }
 
-    if from == to || to == "" || to[0] != 'C' || d.dirs[to] {
+    if from == to || to == "" || !d.writablePath(to) || d.dirs[to] {
         return rcAccessDenied
     }
 
@@ -183,7 +183,7 @@ func (d *Drive) copyPath(source, target string, flags int) int {
         return rcInvalidName
     }
 
-    if to[0] != 'C' || from == to {
+    if !d.writablePath(to) || from == to {
         return rcAccessDenied
     }
 

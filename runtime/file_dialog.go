@@ -164,7 +164,7 @@ func (p *filePicker) populate(initial string) {
         name = ""
     }
 
-    if folder == "" || p.save && folder[0] != 'C' {
+    if folder == "" || p.save && !p.Drive.writablePath(folder) {
         folder = "C:\\"
     }
 
@@ -344,7 +344,7 @@ func (p *filePicker) path(name string) string {
 
     file := p.Drive.resolve(strings.TrimSuffix(folder, "\\") + "\\" + name)
 
-    if file == "" || !p.Drive.dirs[parentDir(file)] || p.save && file[0] != 'C' ||
+    if file == "" || !p.Drive.dirs[parentDir(file)] || p.save && !p.Drive.writablePath(file) ||
         strings.HasPrefix(file[volume:], "\\DEV\\") || strings.HasPrefix(file[volume:], "\\PIPE\\") ||
         reservedFileDevice(fileLeaf(file)) {
         return ""
@@ -407,7 +407,7 @@ func (p *filePicker) message(msg event) {
 
                     root := selected + "\\"
 
-                    if p.Drive.dirs[root] && (!p.save || root[0] == 'C') {
+                    if p.Drive.dirs[root] && (!p.save || p.Drive.writablePath(root)) {
                         p.visit(root)
                     }
 

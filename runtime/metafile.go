@@ -199,7 +199,7 @@ func (m *Machine) gpiSaveMetaFile(p params) int {
     key := m.Drive.resolve(m.text(p[1]))
     _, exists := m.Drive.files[key]
 
-    if exists || key == "" || key[0] != 'C' || m.Drive.dirs[key] || !m.Drive.dirs[parentDir(key)] {
+    if exists || !m.Drive.writablePath(key) || m.Drive.dirs[key] || !m.Drive.dirs[parentDir(key)] {
         return m.pmFailure(pmerrDosOpenFailure)
     }
 

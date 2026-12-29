@@ -151,7 +151,7 @@ func (m *Machine) setFileInfo(key string, p params) int {
         return rcFileNotFound
     }
 
-    if key[0] != 'C' {
+    if !m.Drive.writablePath(key) {
         return rcAccessDenied
     }
 
