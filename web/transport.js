@@ -244,8 +244,10 @@ async function storeArchive(name, url, bytes, headers = {}) {
     }
 }
 
-// Bump the cache version when PMApp or the required set of VP units changes.
+// This namespace locates a candidate. The running Go worker checks its PMApp
+// recipe before reuse, including older kits at the same URL.
 const compilerCache = 'pm-anywhere-pmapp-279-v1';
+const compilerCacheHeader = 'X-PM-Cached-Compiler';
 
 /**
  * Calculates a checksum for a generated compiler kit kept on this device.
@@ -278,7 +280,7 @@ async function readCompiler(path) {
                     bytes.length <= preparedKitBytes &&
                     (await kitDigest(bytes)) === saved.headers.get('X-PM-Checksum')
                 ) {
-                    return new Response(bytes);
+                    return new Response(bytes, { headers: { [compilerCacheHeader]: 'candidate' } });
                 }
             }
         } catch {

@@ -2,33 +2,19 @@
 
 // Pointer Events assigns button zero to the primary click in a PM session.
 const primaryButton = 0;
-
-// Original IDs shared by the File Browser toolbar, shortcuts and mouse buttons.
-const fileCommands = Object.freeze({
-    back: 102,
-    forward: 103,
-    home: 104,
-    reload: 105,
-    accept: 140,
-    cancel: 141,
-});
+const doubleClickCount = 2; // MouseEvent.detail counts consecutive clicks.
 
 // Match the virtual drive limits before reading a dropped directory into memory.
 const guestFileBytes = 16 * 1024 * 1024;
 const mountFileLimit = 128;
 const mountByteLimit = 32 * 1024 * 1024;
-const addressLimit = 230;
 
-// Durations in milliseconds for the history menu and bookmark edge scrolling.
-const historyDelayMS = 500;
+// Interval between bookmark edge scrolling steps in milliseconds.
 const bookmarkIntervalMS = 80;
 
 // Match the native popup's edge zone and wheel increment in logical pixels.
 const bookmarkEdge = 12;
 const bookmarkStep = 8;
-
-// OS/2 SYSCLR_MENUHILITE identifies the selected menu text in a GPI run.
-const menuHighlight = -45;
 
 // Ignore slight pointer movement within a click, in logical client pixels.
 const mouseDragThreshold = 3;
@@ -47,7 +33,9 @@ async function fileDemo() {
             ),
         );
 
-        await load('fbrowser.zip', zip, 'FBROWSER.EXE', 'NOTES.TXT', notes, 'HELLO.XML', xml);
+        const options = { member: 'FBROWSER.EXE', example: 'files', arguments: 'C:\\' };
+
+        await load('fbrowser.zip', zip, options, 'NOTES.TXT', notes, 'HELLO.XML', xml);
     } catch (error) {
         message('File Browser', String(error));
     } finally {
@@ -55,53 +43,69 @@ async function fileDemo() {
     }
 }
 
+// Each frame keeps its own field widgets across unrelated WM_PAINTs.
+const paintedStrips = new WeakMap();
+
 /**
- * Looks up a localized tooltip by command ID.
+ * Uses the client's control, text and editor layers for an upper frame strip.
+ * The separate push buttons retain pointer capture during redraws.
+ * @param {HTMLElement} bar Host for the complete upper strip.
+ * @param {object|undefined} view Current stock controls and guest drawing.
  */
-function toolName(id) {
-    return (
-        {
-            [fileCommands.back]: local('Back', 'Zurück'),
-            [fileCommands.forward]: local('Forward', 'Vorwärts'),
-            [fileCommands.home]: local('Home', 'Startseite'),
-            [fileCommands.reload]: local('Reload', 'Neu laden'),
-            [fileCommands.accept]: local('OK', 'OK'),
-            [fileCommands.cancel]: local('Cancel', 'Abbrechen'),
-        }[id] || String(id)
-    );
+function renderStrip(bar, view) {
+    let pane = bar.querySelector('.pmFrameStrip');
+
+    bar.classList.toggle('paintedTools', !!view);
+
+    if (!view) {
+        pane?.remove();
+
+        return;
+    }
+
+    if (!pane) {
+        pane = document.createElement('div');
+        pane.className = 'pmFrameStrip';
+
+        bar.prepend(pane);
+    }
+
+    const keep = retainedFields(paintedStrips.get(pane), view.fields);
+    const active = document.activeElement;
+
+    if (pane.contains(active) && (!keep || !keep.has(active.dataset.handle))) {
+        active.onblur = null;
+    }
+
+    const drawing = document.createDocumentFragment();
+    const layer = controlLayer(pane, view);
+
+    layer.classList.add('toolBackground');
+    drawing.append(layer);
+    iconLayer(drawing, view.icons);
+    textLayer(drawing, view.runs, () => activatePaintedControl, pane);
+    paintInversions(drawing, view);
+    appendScrollbars(drawing, view);
+    replaceClientDrawing(pane, drawing, keep, view.fields);
+    paintedStrips.set(pane, view.fields);
 }
 
-// The editable field sends Enter through File Browser's own WM_CHAR handler.
-// Import is a host action. The executable can only access the resulting copy.
 /**
- * Renders toolbar buttons from the file manager's control data.
+ * Routes a keyboard activation through the same PM hit test as a pointer.
+ * Mouse and touch have already delivered their own press and release.
+ * @param {MouseEvent} event Activation of a guest-painted control.
  */
-function fileTools(bar) {
-    const address = document.createElement('input');
+function activatePaintedControl(event) {
+    if (event.detail) {
+        return;
+    }
 
-    address.id = 'address';
-    address.maxLength = addressLimit;
-    address.spellcheck = false;
-    address.autocomplete = 'off';
-    address.onkeydown = (e) => {
-        if (e.key === 'Enter') {
-            send('address', address.value);
-        }
+    const box = event.currentTarget.getBoundingClientRect();
+    const pane = el('filePane').getBoundingClientRect();
+    const x = Math.floor(box.left + box.width / 2 - pane.left);
+    const y = Math.floor(box.top + box.height / 2 - pane.top);
 
-        if (e.key === 'Escape') {
-            address.value = guest.browser.address;
-        }
-    };
-
-    const arrow = button('', () => send('history'));
-
-    arrow.id = 'comboArrow';
-
-    arrow.setAttribute('aria-haspopup', 'listbox');
-    arrow.setAttribute('aria-label', local('Window history', 'Fensterverlauf'));
-    address.setAttribute('role', 'combobox');
-    address.setAttribute('aria-controls', 'pmPopup');
-    bar.append(address, arrow);
+    send('click', x, y, pointerFlags(event));
 }
 
 // Replay the same clipped GPI fills and strokes as the desktop canvas.
@@ -201,19 +205,42 @@ function glyphCanvas(art, text) {
 }
 
 /**
- * Places guest text runs at physical pixel boundaries.
+ * Rounds an absolute glyph origin before converting it back to local CSS pels.
+ * The parent may start on half a device pixel at fractional zoom.
+ * @param {number} value Logical guest coordinate.
+ * @param {number} scale Physical pixels per CSS pixel.
+ * @param {number} [origin] Containing pane's screen coordinate.
+ * @returns {number} Snapped coordinate in the containing pane.
  */
-function textLayer(parent, runs, action) {
+function textOrigin(value, scale, origin = 0) {
+    return Math.round((origin + value) * scale) / scale - origin;
+}
+
+/**
+ * Places guest text runs at physical pixel boundaries.
+ * @param {HTMLElement|DocumentFragment} parent Destination for PM text.
+ * @param {Array} runs Guest glyph strips and captions.
+ * @param {Function} [action] Optional pointer handler factory.
+ * @param {HTMLElement} [pane] Connected client containing the field editors.
+ */
+function textLayer(parent, runs, action, pane) {
     const scale = Math.max(1, Math.min(devicePixelRatio, 4));
-    const snap = (n) => Math.round(n * scale) / scale;
+
+    let bounds;
 
     for (const [x, y, ink, text, rgb, art] of runs) {
+        const owner = art?.editorOwner;
         const click = action?.(x, y, ink);
         const run = click ? button('', click) : document.createElement('span');
 
         run.className = 'pmText';
 
         run.setAttribute('aria-label', text);
+
+        if (owner) {
+            run.dataset.editorOwner = String(owner);
+            bounds ??= pane?.getBoundingClientRect();
+        }
 
         if (art) {
             run.append(glyphCanvas(art, text));
@@ -222,11 +249,30 @@ function textLayer(parent, runs, action) {
         }
 
         Object.assign(run.style, {
-            left: snap(x) + 'px',
-            top: snap(y) + 'px',
+            left: textOrigin(x, scale, owner ? bounds?.left : undefined) + 'px',
+            top: textOrigin(y, scale, owner ? bounds?.top : undefined) + 'px',
             color: '#' + rgb.toString(16).padStart(6, '0'),
         });
         parent.append(run);
+    }
+}
+
+/**
+ * Keeps the original glyphs on their existing compositing layer if only
+ * the caret moved. Otherwise hide them, including fractional edge pixels.
+ * @param {HTMLElement|DocumentFragment} parent Active pane or its pending replacement layers.
+ * @param {HTMLElement} surface Active PM editor and caret.
+ * @param {boolean} shareText Whether the committed layout matches the draft.
+ */
+function showEditorDraft(parent, surface, shareText) {
+    const handle = surface.dataset.editorHandle;
+    const runs = parent.querySelectorAll(`[data-editor-owner="${handle}"]`);
+    const caretOnly = shareText && runs.length > 0;
+
+    surface.classList.toggle('pmCaretOnly', caretOnly);
+
+    for (const run of runs) {
+        run.style.visibility = caretOnly ? '' : 'hidden';
     }
 }
 
@@ -242,9 +288,9 @@ function pointerFlags(event) {
 }
 
 /**
- * Adds guest icons and optional hit targets to a view.
+ * Paints icons while leaving hit testing to the PM window under the pointer.
  */
-function iconLayer(parent, icons, clickable) {
+function iconLayer(parent, icons) {
     for (const [x, y, w, h, art] of icons) {
         const icon = document.createElement('canvas');
 
@@ -255,94 +301,16 @@ function iconLayer(parent, icons, clickable) {
             top: y + 'px',
             width: w + 'px',
             height: h + 'px',
+            pointerEvents: 'none',
         });
-
-        if (clickable?.(x, y)) {
-            icon.onclick = (event) =>
-                send('click', x + Math.floor(w / 2), y + Math.floor(h / 2), pointerFlags(event));
-        } else {
-            icon.style.pointerEvents = 'none';
-        }
-
         parent.append(icon);
     }
-}
-
-// A short press uses the primary action. The arrow corner, a long press,
-// or a secondary click invokes PMApp's own button context handler.
-/**
- * Distinguishes a navigation click from a request for the history menu.
- */
-function historyButton(b, tool) {
-    let timer, opened;
-
-    const cancel = () => clearTimeout(timer);
-    const open = () => {
-        cancel();
-
-        if (opened || b.disabled || !b.isConnected) {
-            return;
-        }
-
-        opened = true;
-
-        send('buttonMenu', tool.handle);
-    };
-
-    b.onpointerdown = (e) => {
-        opened = false;
-
-        if (e.button !== primaryButton) {
-            return;
-        }
-
-        if (e.offsetX >= tool.width - 9 && e.offsetY >= tool.height - 9) {
-            open();
-        } else {
-            timer = setTimeout(open, historyDelayMS);
-        }
-    };
-    b.onpointerup = b.onpointercancel = b.onpointerleave = cancel;
-    b.oncontextmenu = (e) => {
-        e.preventDefault();
-        open();
-    };
-    b.onclick = (e) => {
-        if (!opened || !e.detail) {
-            command(tool.id);
-        }
-    };
 }
 
 // Keep the window stable across pointer events. Only the latest position in
 // each animation frame crosses into Wasm. A stale timer can never activate
 // a different menu after a click, application switch or guest restart.
-let hoverFrame, dwellTimer, dwellKey;
-let edgeTimer, pointerTask, pointerKey;
-
-// Match a guest timer to its original session and window across repaints.
-/**
- * Advances guest hover handling while the pointer is stationary.
- */
-function pointerTimer(view) {
-    const key = view?.hoverSerial ? [session, view.hoverWindow, view.hoverSerial].join('/') : '';
-
-    if (key === pointerKey) {
-        return;
-    }
-
-    clearTimeout(pointerTask);
-
-    pointerKey = key;
-
-    if (key) {
-        pointerTask = setTimeout(() => {
-            if (pointerKey === key && guest?.browser?.hoverSerial === view.hoverSerial) {
-                send('pointerTimeout', view.hoverWindow, view.hoverSerial);
-            }
-        }, view.hoverDelay);
-    }
-}
+let hoverFrame, edgeTimer;
 
 /**
  * Tracks movement over an open guest popup.
@@ -386,7 +354,7 @@ function movePopup(e) {
             cancelAnimationFrame(hoverFrame);
 
             hoverFrame = requestAnimationFrame(() => {
-                if (layer.isConnected && guest?.browser?.popup) {
+                if (layer.isConnected && (guest?.canvas ?? guest?.browser)?.popup) {
                     send('popupMove', handle, x, Math.floor(y + layer.scrollTop));
                 }
             });
@@ -424,7 +392,7 @@ function pressPopup(event) {
     cancelAnimationFrame(hoverFrame);
     clearTimeout(edgeTimer);
 
-    if (layer.isConnected && guest?.browser?.popup) {
+    if (layer.isConnected && (guest?.canvas ?? guest?.browser)?.popup) {
         send(action, handle, x, y);
     }
 }
@@ -438,8 +406,12 @@ function pressPopup(event) {
  * @param {Map<number, number>} offsets Scroll positions in logical pixels by guest HWND.
  */
 function paintPopup(layer, view, offsets) {
-    const top = client.offsetTop + client.clientTop + view.y;
-    const left = client.offsetLeft + client.clientLeft + view.x;
+    const top = guest?.placement
+        ? `calc(var(--desktop-top) + ${view.y}px)`
+        : client.offsetTop + client.clientTop + view.y + 'px';
+    const left = guest?.placement
+        ? `calc(var(--desktop-left) + ${view.x}px)`
+        : client.offsetLeft + client.clientLeft + view.x + 'px';
     // New handles start at the top. A reused DOM layer can now own a different HWND.
     const topOfMenu = 0;
 
@@ -450,8 +422,8 @@ function paintPopup(layer, view, offsets) {
     layer.dataset.handle = String(view.handle);
 
     Object.assign(layer.style, {
-        left: `clamp(0px, ${left}px, 100% - ${view.width}px)`,
-        top: `clamp(0px, ${top}px, 100% - ${view.height}px)`,
+        left: `clamp(0px, ${left}, 100% - ${view.width}px)`,
+        top: `clamp(0px, ${top}, 100% - ${view.height}px)`,
         width: view.width + 'px',
         height: `min(${view.height}px, 100%)`,
     });
@@ -474,25 +446,13 @@ function paintPopup(layer, view, offsets) {
 /**
  * Keeps parent menus mapped while a submenu has focus. A guest menu may
  * move between the keyboard layer and a parent layer without losing its row.
+ * A guest-painted layer exposes its actual caption and text. GPI colors
+ * carry no control role, item model or selection state.
  * @param {object|null} view Focused guest popup with its ancestors, or null on dismissal.
+ * @param {object} [owner] Active client snapshot, omitted on teardown.
  */
-function renderPopup(view) {
+function renderPopup(view, owner) {
     const previous = el('pmPopup');
-    const key = view?.serial ? [session, view.handle, view.serial].join('/') : '';
-
-    if (key !== dwellKey) {
-        clearTimeout(dwellTimer);
-
-        dwellKey = key;
-
-        if (key) {
-            dwellTimer = setTimeout(() => {
-                if (dwellKey === key && guest?.browser?.popup?.handle === view.handle) {
-                    send('popupTimeout', view.handle, view.serial);
-                }
-            }, view.delay);
-        }
-    }
 
     if (!view && !previous) {
         return;
@@ -505,11 +465,13 @@ function renderPopup(view) {
             layer.remove();
         }
 
-        if (previous.contains(document.activeElement)) {
-            el('address')?.focus({ preventScroll: true });
-        }
+        const restore = owner && previous.contains(document.activeElement);
 
         previous.remove();
+
+        if (restore) {
+            focusClientControl(owner);
+        }
 
         return;
     }
@@ -534,17 +496,31 @@ function renderPopup(view) {
         popup.id = 'pmPopup';
         popup.tabIndex = -1;
 
-        popup.setAttribute('role', 'listbox');
         frame.append(popup);
         popup.focus({ preventScroll: true });
     }
+
+    // PM owners can be raised without moving keyboard focus. Keep the
+    // focused node mounted while reordering only the affected siblings.
+    let front = popup;
 
     for (const [depth, parent] of parents.entries()) {
         const layer = ancestors[depth] || document.createElement('div');
 
         if (!ancestors[depth]) {
             layer.className = 'pmAncestor';
+        }
 
+        if (parent.order > view.order) {
+            if (front.nextElementSibling !== layer) {
+                front.after(layer);
+            }
+
+            front = layer;
+        } else if (
+            !ancestors[depth] ||
+            popup.compareDocumentPosition(layer) & Node.DOCUMENT_POSITION_FOLLOWING
+        ) {
             popup.before(layer);
         }
 
@@ -553,11 +529,6 @@ function renderPopup(view) {
 
     popup.setAttribute('aria-label', view.text);
     paintPopup(popup, view, offsets);
-
-    for (const [i, node] of popup.querySelectorAll('.pmText').entries()) {
-        node.setAttribute('role', 'option');
-        node.setAttribute('aria-selected', String(view.runs[i][2] === menuHighlight));
-    }
 }
 
 /**
@@ -569,7 +540,7 @@ function editorTarget(field) {
     if (
         !guest ||
         !(field instanceof HTMLElement) ||
-        !field.matches('#filePane .pmField[data-handle]')
+        !field.matches('#filePane .pmField[data-handle], #toolbar .pmField[data-handle]')
     ) {
         return null;
     }
@@ -601,11 +572,13 @@ function suspendEditor() {
     return {
         ...target,
         original: field.defaultValue,
+        selection: field.dataset.selection,
         value: field.value,
         start: field.selectionStart,
         end: field.selectionEnd,
         direction: field.selectionDirection,
         scroll: field.scrollLeft,
+        listTop: field.multiple ? field.scrollTop : undefined,
     };
 }
 
@@ -621,7 +594,7 @@ function restoreEditor(saved, active) {
         return;
     }
 
-    const controls = el('filePane').querySelectorAll('.pmField');
+    const controls = document.querySelectorAll('#filePane .pmField, #toolbar .pmField');
     const field = Array.from(controls).find(
         (node) => node.localName === saved.tag && node.dataset.handle === saved.handle,
     );
@@ -632,7 +605,8 @@ function restoreEditor(saved, active) {
 
     const entry =
         (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) &&
-        field.defaultValue === saved.original;
+        field.defaultValue === saved.original &&
+        field.dataset.selection === saved.selection;
 
     if (entry && !field.readOnly && saved.value !== field.value) {
         field.value = saved.value;
@@ -647,46 +621,152 @@ function restoreEditor(saved, active) {
 
         field.scrollLeft = saved.scroll;
     }
+
+    if (field.multiple && saved.listTop !== undefined) {
+        field.scrollTop = saved.listTop;
+    }
+
+    if (field.dataset.viewTop !== undefined && field.value === field.defaultValue) {
+        field.scrollTop = Number(field.dataset.viewTop);
+        field.scrollLeft = Number(field.dataset.viewLeft);
+    }
 }
 
 // Keep the native selection model and keyboard navigation. Expanding the
 // list inside the client avoids a separate platform menu over PM chrome.
 const comboArrowWidth = 17; // Width of the PM arrow and its outer edge in logical pixels.
-const comboRowHeight = 16; // Logical line height including the selection margin.
 const maxComboRows = 10; // Keep long lists within a small client and scroll remaining rows.
 const comboListHandle = 0; // NULLHANDLE identifies an expanded combo.
 const listBorder = 2; // One logical pixel at each edge of the list.
 const minListRows = 2; // HTML selects enter list mode only above one visible row.
 
+
 /**
- * Adds the shared PM scrollbar alongside a list box or an expanded combo.
- * The select retains focus, highlighting and keyboard navigation.
+ * Uses the same PM row painter and scrollbar as the native host.
+ * The select retains keyboard, pointer and accessibility behavior.
  * @param {HTMLSelectElement} list The visible list in the guest client.
- * @param {number} [listHandle] WC_LISTBOX handle, or NULLHANDLE for a combo.
- * @returns {Function|undefined} Cleanup function for a scrollable list.
+ * @param {object} field The list box or combo and its PM font metrics.
+ * @returns {Function|undefined} Cleanup function for the temporary layers.
  */
-function choiceScroll(list, listHandle = comboListHandle) {
+function choiceScroll(list, field) {
     const singleRow = 1; // Minimum viewport for the disabled bar of an empty WC_LISTBOX.
+    const listHandle = field.list ? field.handle : comboListHandle;
     const total = list.options.length;
     const height = list.clientHeight;
     const overflow = list.scrollHeight > height;
 
-    if (!height || (!listHandle && !overflow)) {
+    if (!height || !field.rowHeight) {
         return;
     }
 
     const edge = list.clientTop;
-    const rowHeight = overflow && total ? list.scrollHeight / total : height;
+    const barInset = field.list ? 0 : edge; // A permanent bar spans the full PM control.
+    const barHeight = field.list ? field.bar.height : height;
+    const rowHeight = field.rowHeight;
     const visible = overflow
         ? Math.max(singleRow, Math.floor(height / rowHeight))
         : Math.max(singleRow, total);
     const bar = document.createElement('canvas');
+    const rows = document.createElement('canvas');
 
     let timer;
+    let origin = field.listTop;
+    let applied;
 
     bar.className = listHandle ? 'pmListBar' : 'pmChoiceBar';
+    rows.className = listHandle ? 'pmChoiceRows' : 'pmChoiceRows pmPopupRows';
 
-    list.parentElement.append(bar);
+    rows.dataset.editorHandle = list.dataset.handle;
+    bar.dataset.editorHandle = list.dataset.handle;
+
+    list.parentElement.append(rows, bar);
+
+    /** Paint text, selected rows and LIT_CURSOR without drawing native option glyphs. */
+    function paintRows() {
+        if (!list.isConnected || !list.size) {
+            return;
+        }
+
+        const top = field.list ? origin * rowHeight : Math.max(0, Math.round(list.scrollTop));
+        const width = field.list ? list.clientWidth : list.clientWidth - bar.offsetWidth;
+        const pixels = pmAction('choiceRows', {
+            handle: field.handle,
+            first: Math.floor(top / rowHeight),
+            offset: top % rowHeight,
+            width,
+            height,
+            highlight: list.selectedIndex,
+            focused: document.activeElement === list,
+        });
+
+        if (typeof pixels === 'string') {
+            return failed(pixels);
+        }
+
+        rows.hidden = !pixels;
+
+        if (pixels) {
+            Object.assign(rows.style, {
+                top: list.offsetTop + edge + 'px',
+                left: list.offsetLeft + list.clientLeft + 'px',
+                width: width + 'px',
+                height: height + 'px',
+            });
+
+            if (field.list) {
+                clipField(rows, field);
+            }
+
+            paint(rows, pixels);
+        }
+    }
+
+    /** A combo previews a row until Enter, a click, or cancellation. */
+    function previewRow(event) {
+        if (
+            !listHandle &&
+            event.target instanceof HTMLOptionElement &&
+            event.target.index !== list.selectedIndex
+        ) {
+            list.selectedIndex = event.target.index;
+
+            paintRows();
+        }
+    }
+
+    /**
+     * Preview the same PM row as a permanent list. The native select still
+     * handles text search, and Escape can discard all unconfirmed motion.
+     * @param {KeyboardEvent} event Key for the expanded drop-down.
+     */
+    function navigate(event) {
+        if (listHandle || event.isComposing || event.defaultPrevented ||
+            !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) {
+            return;
+        }
+
+        event.preventDefault();
+
+        const result = pmAction('choiceKey', {
+            first: Math.round(list.scrollTop / rowHeight),
+            visible,
+            total,
+            cursor: list.selectedIndex,
+            key: pmVirtualKeys[event.key],
+        });
+
+        if (result.row >= 0) {
+            list.selectedIndex = result.row;
+            list.scrollTop = result.first * rowHeight;
+
+            paintRows();
+        }
+    }
+
+    /** A deliberate viewport change takes precedence over the selection cursor. */
+    function scrollList() {
+        applied = undefined;
+    }
 
     /** Repeats a held arrow or shaft only while the same list is open. */
     function repeat() {
@@ -715,15 +795,16 @@ function choiceScroll(list, listHandle = comboListHandle) {
             first,
             visible,
             total,
-            height,
+            barHeight,
             action,
             Math.floor(event?.offsetX ?? 0),
             Math.floor(event?.offsetY ?? 0),
             listHandle,
         );
 
-        if (!state?.image) {
+        if (!state?.image || (field.list && field.width <= state.width)) {
             bar.remove();
+            paintRows();
 
             return;
         }
@@ -731,21 +812,37 @@ function choiceScroll(list, listHandle = comboListHandle) {
         if (action === 'open') {
             list.classList.add('pmScrollList');
 
-            list.style.paddingRight = state.width + 'px';
+            const right = list.offsetLeft + list.offsetWidth - barInset;
+
+            if (!field.list) {
+                list.style.paddingRight = state.width + 'px';
+            }
 
             Object.assign(bar.style, {
-                top: list.offsetTop + edge + 'px',
-                left: list.offsetLeft + list.offsetWidth - edge - state.width + 'px',
+                top: (field.list ? field.bar.y : list.offsetTop + barInset) + 'px',
+                left: (field.list ? field.bar.x : right - state.width) + 'px',
                 width: state.width + 'px',
-                height: height + 'px',
+                height: barHeight + 'px',
             });
+
+            if (field.list) {
+                clipField(bar, field);
+            }
         }
 
         paint(bar, state.image);
 
-        if (state.first !== first) {
+        if (field.list) {
+            origin = state.first;
+            // choiceBar updates the PM top row without returning a new window snapshot.
+            field.listTop = origin;
+            list.scrollTop = origin * rowHeight;
+            applied = list.scrollTop;
+        } else if (state.first !== first) {
             list.scrollTop = state.first * rowHeight;
         }
+
+        paintRows();
 
         if (!state.delay) {
             clearTimeout(timer);
@@ -762,6 +859,7 @@ function choiceScroll(list, listHandle = comboListHandle) {
         event.stopPropagation();
 
         if (event.button === primaryButton) {
+            scrollList();
             bar.setPointerCapture(event.pointerId);
             update('press', event);
         }
@@ -786,6 +884,7 @@ function choiceScroll(list, listHandle = comboListHandle) {
     bar.onwheel = (event) => {
         event.preventDefault();
         event.stopPropagation();
+        scrollList();
 
         const unit =
             event.deltaMode === WheelEvent.DOM_DELTA_LINE
@@ -797,20 +896,53 @@ function choiceScroll(list, listHandle = comboListHandle) {
         list.scrollTop += event.deltaY * unit;
     };
     bar.oncontextmenu = (event) => event.preventDefault();
-    list.onscroll = () => update('paint');
 
+    /** The first selected item and LIT_CURSOR can be many pages apart. */
+    list.onscroll = () => {
+        //A newly attached select may reveal its selection after PM set the top row.
+        if (field.list && applied !== undefined) {
+            if (list.scrollTop !== applied) {
+                list.scrollTop = applied;
+            }
+
+            return;
+        }
+
+        update('scroll');
+    };
+
+    if (field.list) {
+        // An owner can replace row artwork without changing the list text.
+        refreshEditor.set(list, paintRows);
+    }
+
+    list.addEventListener('pointerdown', scrollList);
+    list.addEventListener('wheel', scrollList);
+    list.addEventListener('keydown', navigate);
+    list.addEventListener('input', paintRows);
+    list.addEventListener('focus', paintRows);
+    list.addEventListener('blur', paintRows);
+    list.addEventListener('mousemove', previewRow);
     update('open');
 
     /** Release the temporary surface and any pending repetition. */
     return function removeBar() {
         clearTimeout(timer);
 
+        list.removeEventListener('pointerdown', scrollList);
+        list.removeEventListener('wheel', scrollList);
+        list.removeEventListener('keydown', navigate);
+        list.removeEventListener('input', paintRows);
+        list.removeEventListener('focus', paintRows);
+        list.removeEventListener('blur', paintRows);
+        list.removeEventListener('mousemove', previewRow);
         list.classList.remove('pmScrollList');
 
         list.onscroll = null;
         list.style.paddingRight = '';
 
         bar.remove();
+        rows.remove();
     };
 }
 
@@ -831,14 +963,20 @@ function bindCombo(node, field) {
         }
 
         const bottom = field.y + field.height;
-        const below = node.parentElement.clientHeight - bottom;
+        const parent = node.parentElement;
+        const strip = parent.closest('#toolbar');
+        const below = (strip ? frame.getBoundingClientRect().bottom - parent.getBoundingClientRect().top :
+            parent.clientHeight) - bottom;
         const room = Math.max(below, field.y);
         const rows = Math.min(maxComboRows, node.options.length);
-        const height = Math.min(rows * comboRowHeight + listBorder, room);
+        const height = Math.min(rows * field.rowHeight + listBorder, room);
 
         node.size = Math.max(minListRows, rows);
         node.style.top = (height <= below ? bottom : field.y - height) + 'px';
         node.style.height = height + 'px';
+
+        //an open drop-down has its own popup window
+        node.style.clipPath = '';
 
         node.classList.add('pmChoices');
         node.setAttribute('aria-expanded', 'true');
@@ -847,11 +985,11 @@ function bindCombo(node, field) {
         if (node.selectedIndex >= 0) {
             node.scrollTop = Math.max(
                 0,
-                (node.selectedIndex + 1) * comboRowHeight - height + listBorder,
+                (node.selectedIndex + 1) * field.rowHeight - height + listBorder,
             );
         }
 
-        removeBar = choiceScroll(node);
+        removeBar = choiceScroll(node, field);
     }
 
     /**
@@ -871,6 +1009,8 @@ function bindCombo(node, field) {
 
         node.style.top = field.y + 'px';
         node.style.height = field.height + 'px';
+
+        clipField(node, field);
 
         node.classList.remove('pmChoices');
         node.setAttribute('aria-expanded', 'false');
@@ -901,6 +1041,10 @@ function bindCombo(node, field) {
 
     /** Use the list's own cursor keys and cancel unconfirmed navigation on Escape. */
     node.onkeydown = (event) => {
+        if (!node.size && event.key === 'Escape') {
+            return;
+        }
+
         event.stopPropagation();
 
         if (
@@ -913,7 +1057,7 @@ function bindCombo(node, field) {
 
             if (node.size) {
                 close(event.key !== 'Escape');
-            } else if (event.key !== 'Escape') {
+            } else {
                 open();
             }
         } else if (!node.size && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
@@ -921,6 +1065,385 @@ function bindCombo(node, field) {
             open();
         }
     };
+}
+
+/**
+ * Sends the live selection before PM inspects an entry or multiline editor.
+ * @param {HTMLTextAreaElement|HTMLInputElement} input Host editor with LF line breaks.
+ * @param {object} field Snapshot from the last visible PM page.
+ */
+function commitEditor(input, field) {
+    const backward = input.selectionDirection === 'backward';
+    const anchor = backward ? input.selectionEnd : input.selectionStart;
+    const cursor = backward ? input.selectionStart : input.selectionEnd;
+
+    if (
+        input.value === field.text &&
+        anchor === field.anchor &&
+        cursor === field.cursor &&
+        (guest?.canvas ?? guest?.browser)?.focus === field.handle
+    ) {
+        return;
+    }
+
+    send('field', field.handle, input.value, anchor, cursor);
+}
+
+/**
+ * Preserve a pending edit when the PM scrollbar keeps keyboard focus.
+ * @returns {object|null} The active editor to refocus after the repaint.
+ */
+function commitScrollingEditor() {
+    const input = document.activeElement;
+
+    if (!(input instanceof HTMLTextAreaElement) || input.dataset.viewTop === undefined) {
+        return null;
+    }
+
+    const field = guest?.canvas?.fields?.find(
+        (item) => item.handle === Number(input.dataset.handle),
+    );
+
+    if (field?.viewport && !field.readOnly) {
+        const editor = editorTarget(input);
+
+        commitEditor(input, field);
+
+        return editor;
+    }
+
+    return null;
+}
+
+/**
+ * Forwards a live widget's focus to PM after the current browser event.
+ * An editor can be restored or removed while its previous owner is repainting.
+ * @param {HTMLElement} node The control that just received focus.
+ * @param {number} handle The original guest window.
+ */
+function queueFieldFocus(node, handle) {
+    const frameID = guest?.frameID;
+    const dialogID = guest?.dialogID;
+
+    /** Let the old editor commit before entering another guest procedure. */
+    function deliver() {
+        if (
+            running &&
+            node.isConnected &&
+            document.activeElement === node &&
+            guest?.frameID === frameID &&
+            guest?.dialogID === dialogID &&
+            (guest?.canvas ?? guest?.browser)?.focus !== handle
+        ) {
+            send('focusField', handle);
+        }
+    }
+
+    queueMicrotask(deliver);
+}
+
+// Keep the scrolling state of a connected list across unrelated paints.
+const refreshEditor = new WeakMap();
+
+/**
+ * Leaves input, selection, composition and clipboard ownership on the
+ * accessible browser widget. The PM interior uses the backing resolution
+ * of the guest and the surrounding control retains its original frame.
+ * @param {HTMLInputElement|HTMLTextAreaElement} input Native editing widget.
+ * @param {object} field PM field with the guest's last committed value.
+ */
+function attachEditorSurface(input, field) {
+    const primaryMask = 1; // MouseEvent.buttons bit while dragging with the primary button.
+    const tripleClickCount = 3; // Select a whole visual row after a word.
+    const surface = document.createElement('div');
+    const canvas = document.createElement('canvas');
+    const caret = document.createElement('span');
+    const movement = {
+        ArrowUp: 'up',
+        ArrowDown: 'down',
+        PageUp: 'pageUp',
+        PageDown: 'pageDown',
+        Home: 'home',
+        End: 'end',
+    };
+
+    let composing = false;
+    let previous;
+
+    surface.className = 'pmEditorSurface';
+    canvas.className = 'pmGlyphs';
+    caret.className = 'pmCursor flash';
+
+    surface.setAttribute('aria-hidden', 'true');
+    surface.append(canvas, caret);
+
+    /** Removes only the noninteractive surface, leaving native preedit visible. */
+    function detach() {
+        stopDrag();
+
+        if (surface.isConnected && input.isConnected) {
+            pmAction('editor', { action: 'close' });
+
+            showEditorDraft(input.parentNode, surface, true);
+        }
+
+        input.classList.remove('pmInput');
+        surface.remove();
+
+        previous = undefined;
+    }
+
+    /**
+     * Draws an updated run or moves the caret on the existing glyph layer.
+     * @param {string} action PM navigation, pointer or draft operation.
+     * @param {MouseEvent|KeyboardEvent} [event] Originating PM input.
+     * @returns {boolean} True while the shared painter owns this field.
+     */
+    function update(action, event) {
+        const focused = document.activeElement === input;
+
+        if (composing || !input.isConnected || !focused) {
+            return false;
+        }
+
+        const backward = input.selectionDirection === 'backward';
+        const anchor = focused ? (backward ? input.selectionEnd : input.selectionStart) : 0;
+        const cursor = focused ? (backward ? input.selectionStart : input.selectionEnd) : 0;
+
+        if (
+            action === 'type' &&
+            previous?.text === input.value &&
+            previous.anchor === anchor &&
+            previous.cursor === cursor
+        ) {
+            return true;
+        }
+
+        const rect = input.getBoundingClientRect();
+        const pointer = event instanceof MouseEvent;
+        const size = field.viewport ?? field;
+        const inputWidth = size.width - (field.choices ? comboArrowWidth : 0);
+        const state = pmAction('editor', {
+            action,
+            handle: field.handle,
+            //the PM geometry rounds from the same pane origin as the inactive glyphs
+            left: Math.round(rect.left),
+            top: Math.round(rect.top),
+            width: field.width,
+            height: field.height,
+            viewport: field.viewport,
+            limit: field.limit,
+            multiline: Boolean(field.multiline),
+            text: input.value,
+            committed: input.value === field.text,
+            anchor,
+            cursor,
+            extend: Boolean(event?.shiftKey),
+            x: pointer ? ((event.clientX - rect.left) * inputWidth) / rect.width : 0,
+            y: pointer ? ((event.clientY - rect.top) * size.height) / rect.height : 0,
+        });
+
+        if (!state?.scale || (!surface.isConnected && !state.image)) {
+            detach();
+
+            return false;
+        }
+
+        const sharingChanged = previous?.shareText !== state.shareText;
+
+        previous = {
+            text: input.value,
+            anchor: state.anchor,
+            cursor: state.cursor,
+            shareText: state.shareText,
+        };
+
+        if (focused && (state.anchor !== anchor || state.cursor !== cursor)) {
+            input.setSelectionRange(
+                Math.min(state.anchor, state.cursor),
+                Math.max(state.anchor, state.cursor),
+                state.cursor < state.anchor ? 'backward' : 'forward',
+            );
+        }
+
+        const { scale } = state;
+
+        if (state.image) {
+            paint(canvas, state.image);
+
+            canvas.style.width = canvas.width / scale + 'px';
+            canvas.style.height = canvas.height / scale + 'px';
+
+            surface.style.setProperty(
+                '--pm-editor-paper',
+                '#' + state.paper.toString(16).padStart(6, '0'),
+            );
+            Object.assign(surface.style, {
+                left: textOrigin(field.x, scale, rect.left - field.x) + state.x / scale + 'px',
+                top: textOrigin(field.y, scale, rect.top - field.y) + state.y / scale + 'px',
+                width: state.width / scale + 'px',
+                height: state.height / scale + 'px',
+            });
+
+            clipField(surface, field);
+
+            if (!surface.isConnected) {
+                input.after(surface);
+                input.classList.add('pmInput');
+
+                surface.dataset.editorHandle = String(field.handle);
+            }
+        }
+
+        if (sharingChanged) {
+            showEditorDraft(input.parentNode, surface, state.shareText);
+        }
+
+        const [x, y, width, height] = state.caret;
+
+        caret.hidden = !focused || !width || !height;
+
+        Object.assign(caret.style, {
+            left: x / scale + 'px',
+            top: y / scale + 'px',
+            width: width / scale + 'px',
+            height: height / scale + 'px',
+            backgroundColor: '#' + state.ink.toString(16).padStart(6, '0'),
+        });
+
+        return true;
+    }
+
+    /** Stops capture on release, loss of focus or dismissal of the dialog. */
+    function stopDrag() {
+        window.removeEventListener('mousemove', drag, true);
+        window.removeEventListener('mouseup', stopDrag, true);
+    }
+
+    /**
+     * Extends a selection across lines with the original PM anchor.
+     * @param {MouseEvent} event Captured pointer movement.
+     */
+    function drag(event) {
+        if (!(event.buttons & primaryMask) || !update('drag', event)) {
+            stopDrag();
+
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    /** Places the insertion point or selects an entire PM word or line. */
+    input.addEventListener('mousedown', (event) => {
+        if (event.button !== primaryButton || composing) {
+            return;
+        }
+
+        input.focus({ preventScroll: true });
+
+        const action =
+            event.detail >= tripleClickCount
+                ? 'line'
+                : event.detail === doubleClickCount
+                  ? 'word'
+                  : 'pointer';
+
+        if (!update(action, event)) {
+            return;
+        }
+
+        event.preventDefault();
+
+        if (action === 'pointer') {
+            window.addEventListener('mousemove', drag, true);
+            window.addEventListener('mouseup', stopDrag, true);
+        }
+    });
+
+    /**
+     * Keep horizontal motion on the PM line. A single-line entry gives
+     * activation keys to PM. Combo boxes keep their own list navigation.
+     */
+    input.addEventListener('keydown', (event) => {
+        if (event.defaultPrevented || composing || event.isComposing || event.metaKey) {
+            return;
+        }
+
+        const action = movement[event.key];
+        const vertical = action && action !== 'home' && action !== 'end';
+
+        if (
+            !field.multiline &&
+            !field.inPlace &&
+            ((!field.choices && vertical) || event.key === 'Enter' || event.key === 'Escape')
+        ) {
+            const key = event.code === 'NumpadEnter' ? pmKeypadEnter : pmVirtualKeys[event.key];
+
+            event.preventDefault();
+            event.stopPropagation();
+            send('entryKey', field.handle, input.value, key, pointerFlags(event));
+
+            return;
+        }
+
+        if (
+            !action ||
+            (!field.multiline && vertical) ||
+            event.altKey ||
+            event.ctrlKey ||
+            !update(action, event)
+        ) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+    });
+
+    input.addEventListener('compositionstart', () => {
+        composing = true;
+
+        detach();
+    });
+
+    input.addEventListener('compositionend', () => {
+        composing = false;
+
+        update('focus');
+    });
+
+    /** Keep a focused but unchanged field visible to the guest's owner. */
+    input.addEventListener('focus', () => {
+        update('focus');
+        queueFieldFocus(input, field.handle);
+    });
+    input.addEventListener('blur', detach);
+    input.addEventListener('input', () => update('type'));
+    input.addEventListener('selectionchange', () => update('type'));
+    input.addEventListener('select', () => update('type'));
+    input.addEventListener('keyup', () => update('type'));
+
+}
+
+/**
+ * Applies the same logical bounds and partial clipping to every editor.
+ * @param {HTMLInputElement|HTMLTextAreaElement} input Live PM field.
+ * @param {object} field PM field data, including an optional MLE viewport.
+ */
+function positionEditor(input, field) {
+    const size = field.viewport ?? field;
+    const width = Math.max(1, size.width - (field.choices ? comboArrowWidth : 0));
+
+    Object.assign(input.style, {
+        left: field.x + 'px',
+        top: field.y + 'px',
+        width: width + 'px',
+        height: size.height + 'px',
+    });
+
+    clipField(input, field);
 }
 
 // The guest supplies geometry, values, limits and list entries. The host
@@ -931,32 +1454,46 @@ function bindCombo(node, field) {
  *
  * @param {HTMLElement} parent The guest client surface.
  * @param {object} field The current PM field snapshot.
+ * @param {HTMLElement|null} before Next retained PM field or null at the end.
+ * @returns {HTMLInputElement|HTMLTextAreaElement} The live editor.
  */
-function addFieldEditor(parent, field) {
+function addFieldEditor(parent, field, before) {
     const input = document.createElement(field.multiline ? 'textarea' : 'input');
-    const width = Math.max(1, field.width - (field.choices ? comboArrowWidth : 0));
+    const size = field.viewport ?? field;
+    const multiline = field.multiline && !field.inPlace;
 
     input.className = 'pmField';
     input.dataset.handle = field.handle;
+    input.dataset.selectSerial = field.selectSerial ?? '';
     input.defaultValue = field.text;
     input.maxLength = field.limit;
     input.readOnly = Boolean(field.readOnly);
     input.autocomplete = 'off';
     input.spellcheck = false;
 
-    Object.assign(input.style, {
-        left: field.x + 'px',
-        top: field.y + 'px',
-        width: width + 'px',
-        height: field.height + 'px',
-    });
+    /** Restores the PM selection direction in host characters with one LF per line break. */
+    function selectGuestText() {
+        input.setSelectionRange(
+            Math.min(field.anchor, field.cursor),
+            Math.max(field.anchor, field.cursor),
+            field.cursor < field.anchor ? 'backward' : 'forward',
+        );
+    }
+
+    positionEditor(input, field);
 
     /**
-     * Ends field editing without triggering the dialog's default button.
-     * Escape restores the guest text before focus leaves the input.
+     * Handles combo expansion and multiline editing. A single-line entry
+     * forwards Return, keypad Enter and Escape through its PM subclass.
      * @param {KeyboardEvent} event Key pressed in the active entry field.
      */
     input.onkeydown = (event) => {
+        if (event.isComposing) {
+            event.stopPropagation();
+
+            return;
+        }
+
         if (field.choices && (event.key === 'F4' || (event.altKey && event.key === 'ArrowDown'))) {
             event.preventDefault();
             event.stopPropagation();
@@ -980,7 +1517,11 @@ function addFieldEditor(parent, field) {
             return;
         }
 
-        if (field.multiline && event.key === 'Enter' && !event.ctrlKey) {
+        if (!multiline) {
+            return;
+        }
+
+        if (event.key === 'Enter' && !event.ctrlKey) {
             event.stopPropagation();
 
             return;
@@ -988,6 +1529,8 @@ function addFieldEditor(parent, field) {
 
         if (event.key === 'Escape') {
             input.value = field.text;
+
+            selectGuestText();
         }
 
         if (event.key === 'Enter' || event.key === 'Escape') {
@@ -1004,25 +1547,182 @@ function addFieldEditor(parent, field) {
      * @param {FocusEvent} event Focus transfer to another control.
      */
     input.onblur = function commitField(event) {
-        if (!input.isConnected || input.readOnly || input.value === field.text) {
+        if (!input.isConnected || input.readOnly) {
             return;
         }
 
         const next = editorTarget(event.relatedTarget);
 
-        send('field', field.handle, input.value, -1);
+        if (multiline || input.value !== input.defaultValue) {
+            commitEditor(input, field);
+        }
 
         if (next && !event.relatedTarget.isConnected) {
             restoreEditor(next, true);
         }
     };
 
-    parent.append(input);
+    parent.insertBefore(input, before);
+
+    attachEditorSurface(input, field);
+
+    if (!field.inPlace) {
+        selectGuestText();
+    }
+
+    if (multiline) {
+        input.dataset.selection = field.anchor + ',' + field.cursor;
+        input.wrap = field.wrap ? 'soft' : 'off';
+        input.style.whiteSpace = field.wrap ? 'pre-wrap' : 'pre';
+
+        if (field.viewport) {
+            input.style.overflow = 'hidden';
+            input.style.lineHeight = size.rowHeight + 'px';
+            input.dataset.viewTop = size.top;
+            input.dataset.viewLeft = size.left;
+            input.scrollTop = size.top;
+            input.scrollLeft = size.left;
+        }
+    }
 
     if (field.inPlace) {
         input.focus({ preventScroll: true });
         input.setSelectionRange(input.value.length, input.value.length);
     }
+
+    return input;
+}
+
+/**
+ * Routes visible list rows by PM cell geometry, including a last page with
+ * fewer rows than fit in the host widget. The native select retains its
+ * accessibility state and text search. PM handles selection and navigation.
+ * @param {HTMLSelectElement} node Permanent list box or CBS_SIMPLE child.
+ * @param {object} field Rows and cursor position from the visible PM client.
+ */
+function bindList(node, field) {
+    const noVirtualKey = 0;
+    const noModifiers = 0; // Direct selection without KC_* flags.
+    const noRow = -1; // Keyboard actions use the PM list cursor.
+
+    if (field.selectedRows) {
+        node.multiple = true;
+        node.selectedIndex = noRow;
+
+        for (const row of field.selectedRows) {
+            node.options[row].selected = true;
+        }
+
+        if (field.cursorRow >= 0) {
+            node.options[field.cursorRow].dataset.cursor = 'true';
+        }
+    } else {
+        node.selectedIndex = field.selected;
+    }
+
+    /**
+     * A guest callback can replace the widget or move focus to another control.
+     * @param {number} row The hit row or noRow for a keyboard gesture.
+     * @param {number} key PM virtual key or noVirtualKey for a single press.
+     * @param {number} flags PM modifier mask.
+     */
+    function selectRow(row, key, flags) {
+        const saved = editorTarget(node);
+
+        send('listRow', field.handle, row, key, flags);
+
+        if ((guest?.canvas ?? guest?.browser)?.focus === field.handle) {
+            restoreEditor(saved, true);
+        }
+    }
+
+    /** Resolve the primary press before the browser starts its own selection. */
+    node.onmousedown = (event) => {
+        if (event.button !== primaryButton || node.disabled) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+
+        const box = node.getBoundingClientRect();
+        const y = (event.clientY - box.top) * field.rows.height / box.height;
+        const row = field.listTop + Math.floor(y / field.rowHeight);
+
+        if (y < 0 || y >= field.rows.height || row >= node.options.length) {
+            return;
+        }
+
+        // Moving focus first lets the previous entry commit its draft.
+        node.focus({ preventScroll: true });
+
+        if (node.isConnected) {
+            const key = event.detail === doubleClickCount ? pmKeypadEnter : noVirtualKey;
+
+            selectRow(row, key, pointerFlags(event));
+        }
+    };
+
+    /** Leave dialog traversal and shortcuts to the enclosing PM window. */
+    node.onkeydown = (event) => {
+        if (event.isComposing ||
+            ![' ', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Enter'].includes(event.key)) {
+            return;
+        }
+
+        const key = event.code === 'NumpadEnter' ? pmKeypadEnter : pmVirtualKeys[event.key];
+
+        event.preventDefault();
+        event.stopPropagation();
+        selectRow(noRow, key, pointerFlags(event));
+    };
+
+    /** A keyboard text match or assistive action can choose a row directly. */
+    node.onchange = () => {
+        if (node.selectedIndex >= 0) {
+            selectRow(node.selectedIndex, noVirtualKey, noModifiers);
+        }
+    };
+}
+
+/**
+ * Returns a shared CSS path for painting and pointer targeting in PM pels.
+ * Omitted bounds show the entire control. Empty bounds keep its capture
+ * target alive while opposite insets meet at the center of the face.
+ * @param {number[][]} [clips] Disjoint left, top, right and bottom edges.
+ * @param {number} [x] Offset of the element within the clipping space.
+ * @param {number} [y] Vertical offset in the same space.
+ * @returns {string} CSS clip path, or an empty string to remove it.
+ */
+function controlClip(clips, x = 0, y = 0) {
+    if (!clips) {
+        return '';
+    }
+
+    if (!clips.length) {
+        return 'inset(50%)';
+    }
+
+    const regions = clips.map(
+        ([left, top, right, bottom]) =>
+            `M${left - x} ${top - y}H${right - x}V${bottom - y}H${left - x}Z`,
+    );
+
+    return `path('${regions.join(' ')}')`;
+}
+
+/**
+ * Applies the exposed PM rectangles to both drawing and pointer targeting.
+ * Entries, glyph overlays and list bars have different origins within one
+ * field. The original width still determines wrapping and caret movement.
+ * @param {HTMLElement} node Positioned element in the client coordinate space.
+ * @param {object} field PM control with optional visible client rectangles.
+ */
+function clipField(node, field) {
+    const x = parseFloat(node.style.left);
+    const y = parseFloat(node.style.top);
+
+    node.style.clipPath = controlClip(field.clips, x, y);
 }
 
 /**
@@ -1030,11 +1730,25 @@ function addFieldEditor(parent, field) {
  *
  * @param {HTMLElement} parent The guest client surface.
  * @param {object[]} fields The visible controls on the current page.
+ * @param {Map<string, HTMLElement>} [anchors] First connected widget of each unchanged field.
  */
-function fieldLayer(parent, fields) {
+function fieldLayer(parent, fields, anchors = new Map()) {
+    const retained = anchors.values();
+    let before = retained.next().value ?? null;
+
     for (const f of fields || []) {
+        if (anchors.has(String(f.handle))) {
+            if (f.list) {
+                refreshEditor.get(anchors.get(String(f.handle)))?.();
+            }
+
+            before = retained.next().value ?? null;
+
+            continue;
+        }
+
         if (!f.choices) {
-            addFieldEditor(parent, f);
+            addFieldEditor(parent, f, before);
 
             continue;
         }
@@ -1044,45 +1758,53 @@ function fieldLayer(parent, fields) {
         node.className = 'pmField';
         node.dataset.handle = f.handle;
 
+        node.addEventListener('focus', () => queueFieldFocus(node, f.handle));
+
+        const area = f.list ? f.rows : f;
+
         Object.assign(node.style, {
-            left: f.x + 'px',
-            top: f.y + 'px',
-            width: f.width + 'px',
-            height: f.height + 'px',
+            left: area.x + 'px',
+            top: area.y + 'px',
+            width: area.width + 'px',
+            height: area.height + 'px',
         });
 
+        clipField(node, f);
+        node.style.setProperty('--pm-list-row', f.rowHeight + 'px');
+
         if (f.list) {
-            const available = f.height - listBorder;
+            node.classList.add('pmListInterior');
 
-            node.style.setProperty('--pm-list-row', f.rowHeight + 'px');
-
-            node.size = Math.max(minListRows, Math.floor(available / f.rowHeight));
+            node.size = Math.max(minListRows, Math.floor(area.height / f.rowHeight));
+            node.disabled = f.disabled;
         }
 
         for (const choice of f.choices) {
             node.add(new Option(choice, choice));
         }
 
-        node.selectedIndex = f.selected;
+        if (f.list) {
+            bindList(node, f);
+        } else {
+            node.selectedIndex = f.selected;
 
-        /** Defer list navigation in a combo until the selected row is confirmed. */
-        node.onchange = () => {
-            if (f.list || !node.size) {
-                send('field', f.handle, node.value, node.selectedIndex);
-            }
-        };
+            /** A combo confirms its selection after the temporary list closes. */
+            node.onchange = () => {
+                if (!node.size) {
+                    send('field', f.handle, node.value, node.selectedIndex);
+                }
+            };
 
-        if (!f.list) {
             bindCombo(node, f);
         }
 
-        parent.append(node);
+        parent.insertBefore(node, before);
 
         if (f.list) {
             /** Waits for the file pane to attach the list before measuring its rows. */
             function attachListBar() {
                 if (node.isConnected) {
-                    choiceScroll(node, f.handle);
+                    choiceScroll(node, f);
                 }
             }
 
@@ -1090,7 +1812,7 @@ function fieldLayer(parent, fields) {
         }
 
         if (f.editable) {
-            addFieldEditor(parent, f);
+            addFieldEditor(parent, f, before);
         }
     }
 }
@@ -1110,103 +1832,19 @@ function fileContext(e) {
     send('context', Math.floor(e.clientX - box.left), Math.floor(e.clientY - box.top));
 }
 
-// Cancel browser navigation on all three mouse phases and dispatch once.
-/**
- * Maps mouse side buttons to navigation commands.
- */
-function sideButton(e) {
-    if (e.button !== 3 && e.button !== 4) {
-        return 0;
-    }
-
-    e.preventDefault();
-
-    return e.type === 'mouseup' ? (e.button === 3 ? fileCommands.back : fileCommands.forward) : 0;
-}
-
-/**
- * Suppresses duplicate navigation events for a single button press.
- */
-function mouseNavigation(e) {
-    if (!guest?.browser || frame.hidden || document.querySelector('dialog[open]')) {
-        return;
-    }
-
-    const id = sideButton(e);
-
-    if (!id) {
-        return;
-    }
-
-    dismiss();
-
-    if (guest.browser.popup) {
-        send('dismissPopup');
-    }
-
-    command(id);
-}
-
-// Only the child WC_ENTRYFIELD edits text. Its parent paints its own
-// caption, underline, border and dropdown button in the toolbar's PS.
 /**
  * Reconciles the tree, document pane and status line with the guest view.
+ * @param {Set<string>|false} [keepFields] Editors retained during a repaint.
  */
-function renderFileBrowser() {
+function renderFileBrowser(keepFields = false) {
     const pane = el('filePane'),
         status = el('fileStatus');
     const view = guest.browser;
 
-    pointerTimer(view);
-
-    pane.style.cursor = view?.cursor || '';
-    el('toolbar').style.cursor = view?.cursor || '';
-
-    pane.hidden = status.hidden = !view;
+    updateImageCursor();
 
     if (!view) {
         return renderPopup(null);
-    }
-
-    const { entry, field } = view;
-    const address = el('address'),
-        arrow = el('comboArrow');
-
-    Object.assign(address.style, {
-        left: entry.x + 'px',
-        bottom: entry.y + 'px',
-        width: entry.width + 'px',
-        height: entry.height + 'px',
-    });
-    address.setAttribute('aria-label', view.caption.text.trim());
-    address.setAttribute('aria-expanded', String(!!view.popup));
-
-    if (address.dataset.path !== view.address) {
-        address.value = address.dataset.path = view.address;
-    }
-
-    const start = entry.x + entry.width;
-
-    Object.assign(arrow.style, {
-        left: start + 'px',
-        bottom: field.y + 'px',
-        width: field.x + field.width - start + 'px',
-        height: field.height + 'px',
-    });
-
-    const toolbar = el('toolbar');
-
-    for (const layer of toolbar.querySelectorAll('.gpi,.pmText')) {
-        layer.remove();
-    }
-
-    toolbar.prepend(marksLayer(toolbar, view.toolMarks));
-    textLayer(toolbar, view.toolText, () => () => send('bookmarks'));
-
-    for (const caption of toolbar.querySelectorAll('.pmText')) {
-        caption.oncontextmenu = fileContext;
-
-        caption.setAttribute('aria-haspopup', 'menu');
     }
 
     status.replaceChildren(marksLayer(status, view.statusMarks));
@@ -1214,61 +1852,18 @@ function renderFileBrowser() {
 
     const display = document.createDocumentFragment();
 
-    display.append(marksLayer(pane, view.marks));
+    display.append(controlLayer(pane, view));
 
-    const isLink = (x, y) => x >= view.split + view.tree || (x < view.tree && y >= view.treeTop);
+    iconLayer(display, view.icons);
+    textLayer(display, view.runs, undefined, pane);
 
-    iconLayer(display, view.icons, isLink);
-    textLayer(display, view.runs, (x, y, ink) => {
-        if (isLink(x, y) && (x < view.tree || ink === 1 || ink === 9)) {
-            return (event) => send('click', x + 2, y + 8, pointerFlags(event));
-        }
-    });
-    fieldLayer(display, view.fields);
+    paintInversions(display, view);
+    appendScrollbars(display, view);
 
-    //keep the same compositing boundary at fractional scale, including between drags
-    const selection = document.createElement('div');
+    replaceClientDrawing(pane, display, keepFields, view.fields);
 
-    Object.assign(selection.style, {
-        position: 'absolute',
-        inset: '0',
-        pointerEvents: 'none',
-        mixBlendMode: 'difference',
-    });
-
-    if (view.outline.length) {
-        //white difference inverts every underlying pixel, including glyphs and icons
-        selection.append(marksLayer(pane, view.outline));
-    }
-
-    display.append(selection);
-
-    if (view.scrollMarks?.length) {
-        display.append(marksLayer(pane, view.scrollMarks));
-    }
-
-    pane.replaceChildren(display);
-
-    if (view.tip) {
-        const tip = document.createElement('div');
-        const { x, y, width, height, marks, runs } = view.tip;
-
-        Object.assign(tip.style, {
-            position: 'absolute',
-            left: x + 'px',
-            top: y + 'px',
-            width: width + 'px',
-            height: height + 'px',
-            pointerEvents: 'none',
-            overflow: 'hidden',
-            zIndex: 3,
-        });
-        pane.append(tip);
-        tip.append(marksLayer(tip, marks));
-        textLayer(tip, runs);
-    }
-
-    renderPopup(view.popup);
+    renderTip(pane, view.tip);
+    renderPopup(view.popup, view);
 }
 
 // Only the browser file chooser can provide a folder. Paths presented to
@@ -1277,18 +1872,11 @@ function renderFileBrowser() {
  * Offers available virtual drive letters for a folder snapshot.
  */
 function drivePicker() {
-    const { letters } = guest.browser;
+    const { letters } = guest;
     const dialog = el('drives');
     const free = [...'DEFGHIJKLMNOPQRSTUVWXYZ'].filter((l) => !letters.includes(l));
 
-    el('roots').replaceChildren(
-        ...[...letters].map((l) =>
-            button(l + ':\\', () => {
-                dialog.close();
-                send('address', l + ':\\');
-            }),
-        ),
-    );
+    el('roots').textContent = [...letters].map((letter) => letter + ':\\').join('  ');
     el('letter').replaceChildren(...free.map((l) => new Option(l + ':', l)));
 
     el('mountControls').hidden = !free.length;
@@ -1338,7 +1926,7 @@ async function folderEntries(files, translate) {
 
 // The Node integration test runs the same conversion before loading the drives.
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { folderEntries, sideButton };
+    module.exports = { folderEntries };
 }
 
 /**
@@ -1358,7 +1946,7 @@ async function mountFolder(files) {
     try {
         const rows = await folderEntries(files, local);
 
-        if (!guest?.browser || instance !== session) {
+        if (!guest?.letters || instance !== session) {
             return;
         }
 
@@ -1368,7 +1956,7 @@ async function mountFolder(files) {
             return message('PM Anywhere', result);
         }
 
-        send('address', result.path);
+        send('snapshot');
     } catch (error) {
         if (instance === session) {
             message('PM Anywhere', String(error));
@@ -1409,6 +1997,7 @@ function bindFrameScroll(pane) {
         send('repeatScroll');
 
         if (held) {
+            restoreEditor(held.editor, true);
             schedule();
         }
     }
@@ -1424,10 +2013,10 @@ function bindFrameScroll(pane) {
 
         suppressClick = false;
 
-        const view = guest?.canvas;
+        const view = guest?.canvas ?? guest?.browser;
 
         if (
-            (!guest?.browser?.scroll?.width && !view?.scrollWidth && !view?.scrollControls) ||
+            (!view?.scrollWidth && !view?.scrollControls) ||
             guest.busy ||
             menu
         ) {
@@ -1438,7 +2027,6 @@ function bindFrameScroll(pane) {
         const x = Math.floor(event.clientX - bounds.left);
         const y = Math.floor(event.clientY - bounds.top);
         const child =
-            guest.browser?.scroll ??
             view.scrollControls?.find(
                 (box) =>
                     x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height,
@@ -1461,12 +2049,13 @@ function bindFrameScroll(pane) {
         event.preventDefault();
         pane.setPointerCapture(event.pointerId);
 
-        held = { id: event.pointerId, session, x, y };
+        held = { id: event.pointerId, session, x, y, editor: commitScrollingEditor() };
         suppressClick = true;
 
         send('beginDrag', x, y, pointerFlags(event));
 
         if (held) {
+            restoreEditor(held.editor, true);
             schedule();
         }
     }
@@ -1502,6 +2091,10 @@ function bindFrameScroll(pane) {
 
         if (active.session === session) {
             send('drag', active.x, active.y, done);
+
+            if (event.type !== 'blur') {
+                restoreEditor(active.editor, true);
+            }
 
             if (held) {
                 schedule();
@@ -1549,10 +2142,6 @@ function bindFileBrowser() {
         e.target.value = '';
     };
 
-    for (const type of ['mousedown', 'mouseup', 'auxclick']) {
-        frame.addEventListener(type, mouseNavigation, true);
-    }
-
     const pane = el('filePane');
     const bar = el('toolbar');
 
@@ -1568,27 +2157,31 @@ function bindFileBrowser() {
      */
     function tracksClientMotion() {
         // A move under an expanded list can repaint its owner and detach the list.
-        if (pane.querySelector('select.pmChoices')) {
+        if (pane.querySelector('select.pmChoices') || bar.querySelector('select.pmChoices')) {
             return false;
         }
 
-        return guest?.browser
-            ? !guest.browser.popup && !guest.browser.fields.length
-            : guest?.canvas?.imageCursor !== undefined;
+        return (
+            !(guest?.canvas ?? guest?.browser)?.popup &&
+            (!!guest?.browser || guest?.canvas?.imageCursor !== undefined)
+        );
     }
 
     /**
-     * Coalesces hover requests before crossing into WebAssembly.
+     * Coalesces changes within a surface and retains actual departure coordinates.
+     * @param {number} x Logical position from the left.
+     * @param {number} y Logical position from the top.
+     * @param {string} phase Physical move or leave.
      */
-    function queueMove(x, y) {
-        const key = [session, x, y].join('/');
+    function queueMove(x, y, phase = 'move') {
+        const key = [session, x, y, phase].join('/');
 
         if (key === lastPoint) {
             return;
         }
 
         lastPoint = key;
-        point = [x, y];
+        point = [x, y, phase];
 
         if (moveFrame) {
             return;
@@ -1620,6 +2213,12 @@ function bindFileBrowser() {
     function position(event) {
         const bounds = pane.getBoundingClientRect();
 
+        if (event.currentTarget === bar) {
+            const strip = bar.getBoundingClientRect();
+
+            return [Math.round(event.clientX - strip.left), Math.round(event.clientY - strip.bottom)];
+        }
+
         //fractional host coordinates can land just short of a logical pixel
         return [Math.round(event.clientX - bounds.left), Math.round(event.clientY - bounds.top)];
     }
@@ -1638,10 +2237,11 @@ function bindFileBrowser() {
 
     /**
      * Clears the guest's hover state without interrupting a captured drag.
+     * @param {PointerEvent} event Position at departure from the surface.
      */
-    function leaveClient() {
+    function leaveClient(event) {
         if (tracksClientMotion() && !press?.moving) {
-            queueMove(-1, -1);
+            queueMove(...position(event), 'leave');
         }
     }
 
@@ -1650,6 +2250,7 @@ function bindFileBrowser() {
      */
     function acceptsDrag(event) {
         return (
+            (event.currentTarget === bar && guest?.strip) ||
             guest?.browser ||
             (event.currentTarget === pane &&
                 guest?.canvas &&
@@ -1659,7 +2260,8 @@ function bindFileBrowser() {
     }
 
     /**
-     * Records the initial press until movement distinguishes it from a click.
+     * Delivers presses immediately to frame controls. PM decides whether
+     * a caption captures the pointer or its parent opens a popup on press.
      */
     function begin(event) {
         clickPoint = undefined;
@@ -1668,9 +2270,10 @@ function bindFileBrowser() {
         if (
             !acceptsDrag(event) ||
             event.button !== primaryButton ||
-            event.pointerType === 'touch' ||
-            event.target.closest('input,select,textarea') ||
-            guest.browser?.popup
+            overClientButton(event) ||
+            (event.pointerType === 'touch' && event.currentTarget === pane) ||
+            event.target.closest('input,select,textarea,.pmToolbarButton') ||
+            (guest.canvas ?? guest.browser)?.popup
         ) {
             return;
         }
@@ -1682,8 +2285,10 @@ function bindFileBrowser() {
         moveFrame = 0;
         lastPoint = '';
 
-        if (event.target === pane) {
-            pane.setPointerCapture(event.pointerId);
+        const immediate = event.currentTarget === bar;
+
+        if (immediate || event.target === pane) {
+            event.currentTarget.setPointerCapture(event.pointerId);
         }
 
         press = {
@@ -1691,11 +2296,22 @@ function bindFileBrowser() {
             x,
             y,
             flags: pointerFlags(event),
-            moving: false,
+            moving: immediate,
             host: event.currentTarget,
             session,
             end: [x, y],
         };
+
+        if (immediate) {
+            const button = controlButton(guest.strip, x, y + guest.toolbarHeight);
+
+            if (button) {
+                prepareControlPress(event, button);
+            }
+
+            event.preventDefault();
+            send('beginDrag', x, y, press.flags);
+        }
     }
 
     /**
@@ -1732,6 +2348,17 @@ function bindFileBrowser() {
      * @param {PointerEvent} event Motion or release over the PM control.
      */
     function drag(event) {
+        //painted buttons and dialogs start their own capture in pressClientButton
+        if (
+            !press &&
+            event.type === 'pointerup' &&
+            event.button === primaryButton &&
+            event.target === pane &&
+            pane.hasPointerCapture(event.pointerId)
+        ) {
+            clickPoint = clientPoint(event);
+        }
+
         if (!press || event.pointerId !== press.id) {
             return;
         }
@@ -1794,13 +2421,13 @@ function bindFileBrowser() {
     window.addEventListener('blur', cancelDrag);
 
     bar.addEventListener('pointermove', (event) => {
-        if (guest?.browser && !event.buttons) {
+        if (guest?.strip && !event.buttons) {
             queueMove(...position(event));
         }
     });
-    bar.addEventListener('pointerleave', () => {
-        if (guest?.browser && !press?.moving) {
-            queueMove(-1, -1);
+    bar.addEventListener('pointerleave', (event) => {
+        if (guest?.strip && !press?.moving) {
+            queueMove(...position(event), 'leave');
         }
     });
     pane.addEventListener('pointermove', hoverClient);
@@ -1817,16 +2444,20 @@ function bindFileBrowser() {
             return;
         }
 
-        const [x, y] = e.detail && clickPoint ? clickPoint : [e.offsetX, e.offsetY];
+        const [x, y] = e.detail && clickPoint ? clickPoint : clientPoint(e);
 
         clickPoint = undefined;
 
-        const doubleClickCount = 2; // MouseEvent.detail counts consecutive clicks.
         const action = guest?.canvas && e.detail === doubleClickCount ? 'doubleClick' : 'click';
 
         send(action, x, y, pointerFlags(e));
     }
 
+    bar.oncontextmenu = (event) => {
+        if (guest?.strip && !event.defaultPrevented) {
+            fileContext(event);
+        }
+    };
     pane.oncontextmenu = fileContext;
     el('fileStatus').oncontextmenu = fileContext;
     pane.onclick = clickPane;
@@ -1846,8 +2477,8 @@ function bindFileBrowser() {
         if (choice && !choice.contains(event.target) && !event.target.closest('.pmChoiceBar')) {
             choice.blur();
         } else if (
-            guest?.browser?.popup &&
-            !event.target.closest('#pmPopup,.pmAncestor,#comboArrow,#toolbar .pmText')
+            (guest?.canvas ?? guest?.browser)?.popup &&
+            !event.target.closest('#pmPopup,.pmAncestor')
         ) {
             send('dismissPopup');
         } else {
@@ -1880,60 +2511,6 @@ function bindFileBrowser() {
     document.addEventListener('pointerup', consumeDismissal, true);
     document.addEventListener('click', consumeDismissal, true);
 
-    /**
-     * Routes navigation keys to guest popups and editable address controls.
-     */
-    document.addEventListener('keydown', (e) => {
-        if (
-            e.defaultPrevented ||
-            menu ||
-            !guest?.browser ||
-            frame.hidden ||
-            document.querySelector('dialog[open]')
-        ) {
-            return;
-        }
-
-        if (guest.browser.popup) {
-            const vk = popupKeys[e.key];
-
-            if (vk) {
-                e.preventDefault();
-                send('popupKey', vk);
-            } else if (e.key === 'Tab') {
-                send('dismissPopup');
-            }
-
-            return;
-        }
-
-        if (e.target === el('address') && (e.key === 'F4' || (e.altKey && e.key === 'ArrowDown'))) {
-            e.preventDefault();
-            send('history');
-
-            return;
-        }
-
-        if (e.key === 'PageDown' || e.key === 'PageUp') {
-            e.preventDefault();
-            send('scroll', e.key === 'PageDown', true);
-
-            return;
-        }
-
-        const id =
-            e.key === 'F5'
-                ? fileCommands.reload
-                : e.altKey
-                  ? { ArrowLeft: fileCommands.back, ArrowRight: fileCommands.forward }[e.key]
-                  : 0;
-
-        if (id) {
-            e.preventDefault();
-            command(id);
-        }
-    });
-
     // Coalesce high-resolution trackpad events before crossing the Wasm boundary.
     let wheelFrame = 0;
 
@@ -1956,8 +2533,9 @@ function bindFileBrowser() {
          * Combines wheel events into a single guest scroll per animation frame.
          */
         (e) => {
-            const bar = guest?.browser?.scroll ?? guest?.canvas?.scrollControls?.[0];
-            const horizontal = bar?.width > bar?.height && Math.abs(e.deltaX) > Math.abs(e.deltaY);
+            const bars = (guest?.canvas ?? guest?.browser)?.scrollControls;
+            const horizontal = bars?.some((bar) => bar.width > bar.height) &&
+                Math.abs(e.deltaX) > Math.abs(e.deltaY);
             const delta = horizontal ? e.deltaX : e.deltaY;
 
             if (!canScroll() || !delta || e.ctrlKey || e.target.closest('select[size]')) {
@@ -1974,7 +2552,10 @@ function bindFileBrowser() {
                 wheelFrame = 0;
 
                 if (canScroll()) {
+                    const editor = commitScrollingEditor();
+
                     send('scroll', delta > 0, false, horizontal);
+                    restoreEditor(editor, true);
                 }
             });
         },

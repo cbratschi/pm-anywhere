@@ -322,8 +322,8 @@ async function checkTouch(page, frame, name, locale) {
                 await files(frame);
             }
 
-            await frame.locator('#address').tap();
-            await frame.waitForFunction(() => document.activeElement.id === 'address');
+            await frame.locator('#toolbar input.pmField').tap();
+            await frame.waitForFunction(() => document.activeElement.matches('#toolbar input.pmField'));
 
             break;
 

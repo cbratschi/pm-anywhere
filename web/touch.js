@@ -59,7 +59,7 @@ function bindTouchClient(keyboard) {
             !event.isPrimary ||
             !guest ||
             menu ||
-            guest.browser?.popup ||
+            (guest.canvas ?? guest.browser)?.popup ||
             event.target.closest(touchField) ||
             (!guest.browser &&
                 (event.currentTarget !== pane || !guest.canvas || guest.canvas.dialog))

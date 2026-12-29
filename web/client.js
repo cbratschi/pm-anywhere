@@ -1,9 +1,5 @@
 'use strict';
 
-// PMApp menu IDs from PMAPP.PAS, used by WinFileDlg integration.
-const pmFileOpen = 24330;
-const pmFileSaveAs = 24334;
-
 // PM keyboard modifiers and VK_* values carried by WM_CHAR.
 const pmShift = 8;
 const pmCtrl = 16;
@@ -28,24 +24,43 @@ const pmVirtualKeys = Object.freeze({
     Delete: 27,
 });
 
-// File Browser popups use VK_ENTER from the keypad. Text clients use VK_NEWLINE.
+// Return sends VK_NEWLINE. Only the numeric keypad sends VK_ENTER.
 const pmKeypadEnter = 30;
-const popupKeys = Object.freeze({
-    Escape: pmVirtualKeys.Escape,
-    ' ': pmVirtualKeys[' '],
-    ArrowLeft: pmVirtualKeys.ArrowLeft,
-    ArrowUp: pmVirtualKeys.ArrowUp,
-    ArrowRight: pmVirtualKeys.ArrowRight,
-    ArrowDown: pmVirtualKeys.ArrowDown,
-    Enter: pmKeypadEnter,
-});
 
 /**
  * Applies the pointer returned by the guest without replacing the bitmap
  * or any controls under the mouse. An empty shape restores the CSS cursor.
  */
 function updateImageCursor() {
-    el('filePane').style.cursor = guest.hidePointer ? '' : guest.canvas.imageCursor || '';
+    const shape = guest?.browser?.cursor ?? guest?.canvas?.imageCursor ?? '';
+    const cursor = guest?.hidePointer ? '' : shape;
+
+    el('filePane').style.cursor = cursor;
+    el('toolbar').style.cursor = guest?.browser ? cursor : '';
+}
+
+/**
+ * Places PM's inverted device pixels over the client, below child scrollbars.
+ * @param {DocumentFragment} parent The new client layers in painting order.
+ * @param {object} view Coordinates and bounded images from the shared painter.
+ */
+function paintInversions(parent, view) {
+    const scale = Math.max(1, Math.min(devicePixelRatio, 4));
+
+    for (const layer of view.inversions ?? []) {
+        const image = document.createElement('canvas');
+
+        image.className = 'gpi tracking';
+
+        paint(image, layer);
+        Object.assign(image.style, {
+            left: layer.left / scale + 'px',
+            top: layer.top / scale + 'px',
+            width: layer.width / scale + 'px',
+            height: layer.height / scale + 'px',
+        });
+        parent.append(image);
+    }
 }
 
 /**
@@ -55,10 +70,25 @@ function updateImageCursor() {
  * @returns {HTMLCanvasElement} Backing canvas for the supplied view.
  */
 function controlLayer(pane, v) {
-    if (v.controls) {
+    if (v.controls || v.controlBands) {
         const layer = document.createElement('canvas');
 
-        paint(layer, v.controls);
+        if (v.controls) {
+            paint(layer, v.controls);
+        } else {
+            const last = v.controlBands.at(-1);
+
+            layer.width = last.width;
+            layer.height = last.top + last.height;
+
+            const ctx = layer.getContext('2d');
+
+            for (const band of v.controlBands) {
+                const strip = new ImageData(band.data, band.width, band.height);
+
+                ctx.putImageData(strip, 0, band.top);
+            }
+        }
 
         layer.className = 'gpi controls';
         layer.style.width = v.width + 'px';
@@ -82,6 +112,28 @@ function controlLayer(pane, v) {
 }
 
 /**
+ * Places shared WC_SCROLLBAR rasters above the client's text and icons.
+ * @param {ParentNode} parent Active drawing fragment or suspended pane.
+ * @param {object} view PM client with child positions in logical pixels.
+ */
+function appendScrollbars(parent, view) {
+    for (const bar of view.scrollImages || []) {
+        const layer = document.createElement('canvas');
+
+        paint(layer, bar.image);
+
+        layer.className = 'gpi controls pmScroll';
+        Object.assign(layer.style, {
+            left: bar.x + 'px',
+            top: bar.y + 'px',
+            width: bar.width + 'px',
+            height: bar.height + 'px',
+        });
+        parent.append(layer);
+    }
+}
+
+/**
  * Updates a suspended client without replacing its disabled fields, their
  * unsaved text or the guest's current bitmap preview.
  * @param {HTMLElement} pane Inactive client in the owner's shadow tree.
@@ -96,19 +148,22 @@ function restyleClient(pane, view) {
 
     layer.replaceWith(controlLayer(pane, view));
 
-    for (const label of pane.querySelectorAll('.pmText')) {
+    for (const label of pane.querySelectorAll('.pmText, .pmScroll')) {
         label.remove();
     }
 
-    textLayer(pane, view.runs);
+    textLayer(pane, view.runs, undefined, pane);
+    appendScrollbars(pane, view);
 
     for (const field of view.fields || []) {
+        const area = field.list ? field.rows : field;
+
         for (const node of pane.querySelectorAll(`[data-handle="${field.handle}"]`)) {
             Object.assign(node.style, {
-                left: field.x + 'px',
-                top: field.y + 'px',
-                width: field.width + 'px',
-                height: field.height + 'px',
+                left: area.x + 'px',
+                top: area.y + 'px',
+                width: area.width + 'px',
+                height: area.height + 'px',
             });
         }
     }
@@ -144,46 +199,144 @@ function fitDialog(root, view, center, depth = 0) {
 }
 
 /**
- * Compares guest controls in tab order. Go maps can deliver their properties
- * in a different order on each snapshot. Only choices contain an array.
- * @param {object[]} previous Fields displayed before a passive repaint.
- * @param {object[]} next New controls, including geometry and guest values.
- * @returns {boolean} Whether the same editors can stay attached.
+ * Compares guest controls, independent of the property order in each snapshot.
+ * @param {object} old Field displayed before the repaint.
+ * @param {object} field Next field in the same position.
+ * @returns {boolean} Whether the same widget and event handlers can stay attached.
  */
-function sameDialogFields(previous, next) {
-    if (!previous || !next || previous.length !== next.length) {
+function sameDialogField(old, field) {
+    if (!old || typeof old !== 'object' || Array.isArray(old) !== Array.isArray(field)) {
         return false;
     }
 
-    for (const [index, field] of next.entries()) {
-        const old = previous[index];
-        const keys = Object.keys(field);
+    const keys = Object.keys(field);
 
-        if (keys.length !== Object.keys(old).length) {
-            return false;
+    if (keys.length !== Object.keys(old).length) {
+        return false;
+    }
+
+    for (const key of keys) {
+        const value = field[key];
+
+        if (value === old[key]) {
+            continue;
         }
 
-        for (const key of keys) {
-            if (key === 'choices') {
-                if (JSON.stringify(field.choices) !== JSON.stringify(old.choices)) {
-                    return false;
-                }
-            } else if (field[key] !== old[key]) {
-                return false;
-            }
+        // Every snapshot materializes new objects for list bounds and clip rectangles.
+        if (!value || typeof value !== 'object' || !sameDialogField(old[key], value)) {
+            return false;
         }
     }
 
     return true;
 }
 
-// Paint the same guest text strips and control rectangles as the Tk host.
-// The PM procedure owns editing, hit testing and the mixer level meters.
+/**
+ * Keeps live fields in PM order. Saving one field during blur can synchronously
+ * repaint its siblings while the browser is still focusing one of them.
+ * @param {object[]} previous Fields in the last snapshot.
+ * @param {object[]} next Fields in the incoming snapshot.
+ * @returns {Set<string>|false} Unchanged control handles or false for a full redraw.
+ */
+function retainedFields(previous, next) {
+    if (!previous?.length || !next?.length) {
+        return false;
+    }
+
+    const handles = new Set();
+
+    for (const [index, field] of next.entries()) {
+        if (sameDialogField(previous[index], field)) {
+            // The connected selection handlers track changes to the live PM list origin.
+            next[index] = previous[index];
+
+            handles.add(String(field.handle));
+        }
+    }
+
+    return handles.size ? handles : false;
+}
+
+/**
+ * Replaces the PM drawing behind live widgets without detaching their input,
+ * selection or popup. Each editable combo may own both a list and an entry.
+ * @param {HTMLElement} pane Current PM client.
+ * @param {DocumentFragment} drawing Next PM drawing layers.
+ * @param {Set<string>|false} keepFields Unchanged controls in this client.
+ * @param {object[]} fields Visible guest fields in PM order.
+ */
+function replaceClientDrawing(pane, drawing, keepFields, fields) {
+    if (!keepFields) {
+        pane.replaceChildren(drawing);
+        fieldLayer(pane, fields);
+
+        return;
+    }
+
+    const anchors = new Map();
+
+    for (const child of Array.from(pane.children)) {
+        const widget = child.classList.contains('pmField');
+        const handle = widget ? child.dataset.handle : child.dataset.editorHandle;
+
+        if (!keepFields.has(handle)) {
+            child.remove();
+        } else if (widget && !anchors.has(handle)) {
+            anchors.set(handle, child);
+        }
+    }
+
+    const editor = pane.querySelector('.pmEditorSurface');
+
+    if (editor) {
+        showEditorDraft(drawing, editor, editor.classList.contains('pmCaretOnly'));
+    }
+
+    pane.prepend(drawing);
+    fieldLayer(pane, fields, anchors);
+}
+
+/**
+ * Draws a nonactivating PM desktop child above either client surface.
+ * Pointer hit testing belongs to the guest's class procedure.
+ * @param {HTMLElement} pane Client viewport.
+ * @param {object} layer Guest geometry and GPI drawing.
+ */
+function renderTip(pane, layer) {
+    if (!layer) {
+        return;
+    }
+
+    for (const sibling of layer.behind || []) {
+        renderTip(pane, sibling);
+    }
+
+    const overlayLevel = 3; // Same stacking level as guest popups above the controls.
+    const tip = document.createElement('div');
+    const { x, y, width, height, marks, runs, icons } = layer;
+
+    Object.assign(tip.style, {
+        position: 'absolute',
+        left: x + 'px',
+        top: y + 'px',
+        width: width + 'px',
+        height: height + 'px',
+        pointerEvents: 'none',
+        overflow: 'hidden',
+        zIndex: overlayLevel,
+    });
+
+    pane.append(tip);
+    tip.append(marksLayer(tip, marks));
+    iconLayer(tip, icons || []);
+    textLayer(tip, runs);
+}
+
 /**
  * Rebuilds the guest client area from PM drawing operations.
  * @param {boolean} first Whether the frame or its decorations changed.
  * @param {boolean} [restoring] Keep the saved origin after a dialog or style change.
- * @param {boolean} [keepFields] Leave unchanged editors and their dropdowns connected.
+ * @param {Set<string>|false} [keepFields] Live editors and their dropdowns.
  */
 function renderClient(first, restoring = false, keepFields = false) {
     const v = guest.canvas,
@@ -194,31 +347,26 @@ function renderClient(first, restoring = false, keepFields = false) {
     pane.classList.toggle('pmTextClient', !!v && !v.dialog);
     pane.classList.toggle('pmEditable', !!v?.textInput);
 
-    status.style.height = v ? v.statusHeight + 'px' : '';
 
-    if (!v?.dialog) {
+    const surface = v ?? guest.browser;
+
+    pane.hidden = !surface;
+    status.hidden = !surface?.statusHeight;
+    status.style.height = surface ? surface.statusHeight + 'px' : '';
+
+    if (!surface?.dialog) {
         fittedDialog = undefined;
+    } else if (first || fittedDialog?.width !== surface.width || fittedDialog?.height !== surface.height) {
+        fitDialog(frame, surface, first && !restoring);
+
+        fittedDialog = { width: surface.width, height: surface.height };
     }
 
     if (!v) {
-        return renderFileBrowser();
+        return renderFileBrowser(keepFields);
     }
 
     updateImageCursor();
-    renderPopup(null);
-
-    // A bitmap child still receives pointer input through its PM client.
-    pane.hidden = false;
-    status.hidden = !v.statusHeight;
-
-    if (
-        v.dialog &&
-        (first || fittedDialog?.width !== v.width || fittedDialog?.height !== v.height)
-    ) {
-        fitDialog(frame, v, first && !restoring);
-
-        fittedDialog = { width: v.width, height: v.height };
-    }
 
     const drawing = document.createDocumentFragment();
 
@@ -237,28 +385,15 @@ function renderClient(first, restoring = false, keepFields = false) {
         drawing.append(image);
     }
 
-    textLayer(drawing, v.runs);
+    iconLayer(drawing, v.icons || []);
+    textLayer(drawing, v.runs, undefined, pane);
+    paintInversions(drawing, v);
+    appendScrollbars(drawing, v);
 
-    if (keepFields) {
-        for (const child of pane.querySelectorAll(
-            ':scope > :not(.pmField, .pmChoiceBar, .pmListBar)',
-        )) {
-            child.remove();
-        }
+    replaceClientDrawing(pane, drawing, keepFields, v.fields);
 
-        pane.prepend(drawing);
-    } else {
-        pane.replaceChildren(drawing);
-        fieldLayer(pane, v.fields);
-    }
-
-    if (v.outline?.length) {
-        const tracking = marksLayer(pane, v.outline);
-
-        tracking.style.mixBlendMode = 'difference';
-
-        pane.append(tracking);
-    }
+    renderTip(pane, v.tip);
+    renderPopup(v.popup, v);
 
     if (v.caret) {
         const [x, y, w, h] = v.caret;
@@ -328,6 +463,83 @@ function renderTool(tool) {
 
     view.style.width = tool.width + 'px';
     view.style.height = 'auto';
+
+    updateToolCursor(tool);
+
+    if (panel.pmLeft !== tool.left || panel.pmTop !== tool.top) {
+        const [left, top] = toolOffset(panel);
+
+        panel.pmLeft = tool.left;
+        panel.pmTop = tool.top;
+
+        //PM positions the painted client. Account for the actual host trim.
+        placeTool(
+            panel,
+            panel.offsetLeft + tool.left - left,
+            panel.offsetTop + tool.top - top,
+            true,
+        );
+    }
+}
+
+/**
+ * Applies a PM pointer without replacing the canvas or taking keyboard focus.
+ * @param {object} tool Current modeless frame.
+ */
+function updateToolCursor(tool) {
+    const panel = frame.querySelector('.pmTool');
+
+    if (panel?.handle === tool.handle) {
+        panel.querySelector('.toolView').style.cursor = guest.hidePointer ? 'none' : tool.cursor;
+    }
+}
+
+/**
+ * Measures the two client origins independently of title and border widths.
+ * @param {HTMLElement} panel Modeless PM frame.
+ * @returns {number[]} Upper-left tool origin in document client pels.
+ */
+function toolOffset(panel) {
+    const surface = panel.querySelector('.toolView').getBoundingClientRect();
+    const base = client.getBoundingClientRect();
+
+    return [
+        Math.round(surface.left - base.left - client.clientLeft),
+        Math.round(surface.top - base.top - client.clientTop),
+    ];
+}
+
+/**
+ * Commits a caption move to PM so subsequent messages have desktop coordinates.
+ * @param {HTMLElement} panel Modeless PM frame.
+ */
+function commitToolMove(panel) {
+    if (!panel.isConnected || panel.handle !== guest?.tool?.handle) {
+        return;
+    }
+
+    const [left, top] = toolOffset(panel);
+
+    panel.pmLeft = left;
+    panel.pmTop = top;
+
+    send('toolPlace', panel.handle, left, top);
+}
+
+/**
+ * Maps a live pointer event into unscaled top-left tool coordinates.
+ * @param {HTMLCanvasElement} view Modeless client canvas.
+ * @param {PointerEvent} event Pointer sample in the session viewport.
+ * @param {object} tool Current logical client extent.
+ * @returns {number[]} Signed client coordinates.
+ */
+function toolPoint(view, event, tool) {
+    const bounds = view.getBoundingClientRect();
+
+    return [
+        Math.floor(((event.clientX - bounds.left) * tool.width) / bounds.width),
+        Math.floor(((event.clientY - bounds.top) * tool.height) / bounds.height),
+    ];
 }
 
 /**
@@ -406,6 +618,59 @@ function createTool(handle) {
     view.onpointerdown = pressTool;
     title.onpointerdown = (event) => beginToolMove(panel, event);
 
+    let pending;
+    let entering = false;
+
+    /**
+     * Preserves delivery order with an outgoing document hover sample.
+     * @param {PointerEvent} event Unpressed movement across the palette.
+     */
+    function hoverTool(event) {
+        if (
+            event.pointerType === 'touch' ||
+            event.buttons ||
+            menu ||
+            guest?.tool?.handle !== handle
+        ) {
+            return;
+        }
+
+        entering ||= event.type === 'pointerenter';
+
+        cancelAnimationFrame(pending);
+
+        /** Coalesces motion without losing the first cursor update after entry. */
+        pending = requestAnimationFrame(() => {
+            if (
+                panel.isConnected &&
+                !menu &&
+                guest?.tool?.handle === handle &&
+                !view.hasPointerCapture(event.pointerId)
+            ) {
+                send(
+                    'toolPointer',
+                    handle,
+                    ...toolPoint(view, event, guest.tool),
+                    entering ? 'enter' : 'move',
+                );
+
+                entering = false;
+            }
+        });
+    }
+
+    view.onpointerenter = hoverTool;
+    view.onpointermove = hoverTool;
+    view.onpointerleave = (event) => {
+        cancelAnimationFrame(pending);
+
+        entering = false;
+
+        if (event.pointerType !== 'touch' && !event.buttons && guest?.tool?.handle === handle) {
+            send('toolPointer', handle, ...toolPoint(view, event, guest.tool), 'leave');
+        }
+    };
+
     return panel;
 }
 
@@ -418,25 +683,16 @@ function pressTool(event) {
         return;
     }
 
-    const { handle, width, height } = guest.tool;
+    const tool = guest.tool;
+    const { handle } = tool;
     const { currentTarget: view, pointerId } = event;
     const capture = new AbortController();
     const options = { signal: capture.signal };
 
-    /** Maps the live client rectangle back to the unscaled tool surface. */
-    function point(pointer) {
-        const bounds = view.getBoundingClientRect();
-
-        return [
-            Math.floor(((pointer.clientX - bounds.left) * width) / bounds.width),
-            Math.floor(((pointer.clientY - bounds.top) * height) / bounds.height),
-        ];
-    }
-
     /** Keeps only the original button or spin half depressed. */
     function track(pointer) {
         if (pointer.pointerId === pointerId) {
-            send('trackButton', ...point(pointer));
+            send('trackButton', ...toolPoint(view, pointer, tool));
         }
     }
 
@@ -449,7 +705,7 @@ function pressTool(event) {
         capture.abort();
 
         if (pointer.type === 'pointerup') {
-            send('toolClick', handle, ...point(pointer));
+            send('toolClick', handle, ...toolPoint(view, pointer, tool));
         } else {
             const outside = -1;
 
@@ -461,7 +717,7 @@ function pressTool(event) {
     view.addEventListener('pointermove', track, options);
     view.addEventListener('pointerup', release, options);
     view.addEventListener('lostpointercapture', release, options);
-    send('toolPress', handle, ...point(event));
+    send('toolPress', handle, ...toolPoint(view, event, tool));
 }
 
 /**
@@ -469,13 +725,14 @@ function pressTool(event) {
  * @param {HTMLElement} panel Modeless PM window.
  * @param {number} x Left edge in client pixels.
  * @param {number} y Top edge in client pixels.
+ * @param {boolean} [fit] Fit the entire tool when first presented.
  */
-function placeTool(panel, x, y) {
-    const caption = panel.querySelector('.toolBar');
+function placeTool(panel, x, y, fit = false) {
+    const height = fit ? panel.offsetHeight : panel.querySelector('.toolBar').offsetHeight;
 
     panel.style.right = 'auto';
     panel.style.left = Math.max(0, Math.min(frame.clientWidth - panel.offsetWidth, x)) + 'px';
-    panel.style.top = Math.max(0, Math.min(frame.clientHeight - caption.offsetHeight, y)) + 'px';
+    panel.style.top = Math.max(0, Math.min(frame.clientHeight - height, y)) + 'px';
 }
 
 /**
@@ -505,6 +762,7 @@ function startToolPlacement(panel) {
         event.preventDefault();
         event.stopImmediatePropagation();
         move.abort();
+        commitToolMove(panel);
     }
 
     /** Follows the pointer relative to the position at menu dismissal. */
@@ -530,6 +788,7 @@ function startToolPlacement(panel) {
 
             case ' ':
                 move.abort();
+                commitToolMove(panel);
 
                 break;
 
@@ -571,6 +830,8 @@ function beginToolMove(panel, event) {
     const title = event.currentTarget;
     const dx = event.clientX - panel.offsetLeft;
     const dy = event.clientY - panel.offsetTop;
+    const left = panel.offsetLeft;
+    const top = panel.offsetTop;
 
     title.setPointerCapture(event.pointerId);
 
@@ -586,36 +847,102 @@ function beginToolMove(panel, event) {
     };
     title.onlostpointercapture = () => {
         title.onpointermove = null;
+
+        if (left !== panel.offsetLeft || top !== panel.offsetTop) {
+            commitToolMove(panel);
+        }
     };
 }
 
 /**
- * Mirrors a captured button press while leaving WM_COMMAND to the click handler.
+ * Maps a physical pointer sample to the same logical PM pel as other client
+ * gestures. Keep a stationary sample consistent across press and release.
+ * @param {MouseEvent} event Sample relative to the client pane.
+ * @returns {number[]} Horizontal and vertical client coordinates.
  */
-function pressDialogButton(event) {
-    const pane = el('filePane');
+function clientPoint(event) {
+    return [Math.round(event.offsetX), Math.round(event.offsetY)];
+}
 
-    if (!guest?.canvas?.dialog || event.target !== pane || event.button !== primaryButton) {
+/**
+ * Locates the PM press target before the underlying client can begin a drag.
+ * @param {PointerEvent} event Primary press in logical client coordinates.
+ * @returns {object|undefined} Exposed part of the button under the pointer.
+ */
+function overClientButton(event) {
+    if (event.target !== el('filePane')) {
+        return undefined;
+    }
+
+    return controlButton(guest?.canvas ?? guest?.browser, ...clientPoint(event));
+}
+
+/**
+ * Finds the exposed button at a point in a frame or client surface.
+ * @param {object} view Current PM surface.
+ * @param {number} x Horizontal position in logical pels.
+ * @param {number} y Vertical position from the top in logical pels.
+ * @returns {object|undefined} Live press target, if any.
+ */
+function controlButton(view, x, y) {
+    return view?.buttons?.find(
+        (box) => x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height,
+    );
+}
+
+/**
+ * Commits an editor before a button press reaches PM. BS_NOPOINTERFOCUS
+ * keeps the editor's selection and keyboard focus while the owner reads it.
+ * @param {PointerEvent} event Press on the original button or painted face.
+ * @param {object} [button] PM control under the pointer.
+ */
+function prepareControlPress(event, button) {
+    const editor = document.activeElement;
+
+    if (button?.noPointerFocus) {
+        event.preventDefault();
+
+        const view = editor?.closest('#toolbar') ? guest.strip : guest.canvas ?? guest.browser;
+        const field = view?.fields?.find((item) => item.handle === Number(editor?.dataset.handle));
+
+        if (field && editor.matches('input, textarea')) {
+            commitEditor(editor, field);
+        }
+    } else if (editor?.matches('input.pmField, textarea.pmField')) {
+        //the normal press can repaint the dialog before the browser blurs the editor
+        editor.blur();
+    }
+}
+
+/**
+ * Mirrors a captured dialog or form press while leaving WM_COMMAND to the click handler.
+ * @param {PointerEvent} event Initial press over a painted control.
+ */
+function pressClientButton(event) {
+    const pane = el('filePane');
+    const button = overClientButton(event);
+
+    if (
+        event.target !== pane ||
+        event.button !== primaryButton ||
+        (!guest?.canvas?.dialog && !button)
+    ) {
         return;
     }
 
-    const { pointerId, offsetX, offsetY } = event;
-    const editor = document.activeElement;
+    const { pointerId } = event;
+    const [x, y] = clientPoint(event);
 
-    //the button press repaints the dialog and can remove the editor before blur
-    if (editor?.matches('#filePane input.pmField, #filePane textarea.pmField')) {
-        editor.blur();
-    }
-
+    prepareControlPress(event, button);
     pane.setPointerCapture(pointerId);
-    send('press', offsetX, offsetY, pointerFlags(event));
+    send('press', x, y, pointerFlags(event));
 
     /**
      * Restores the normal bevel when the pointer leaves the original button.
      */
     function move(e) {
         if (e.pointerId === pointerId) {
-            send('trackButton', e.offsetX, e.offsetY);
+            send('trackButton', ...clientPoint(e));
         }
     }
 
@@ -631,7 +958,7 @@ function pressDialogButton(event) {
         pane.removeEventListener('pointerup', release);
         pane.removeEventListener('lostpointercapture', release);
 
-        if (guest?.canvas?.dialog && e.type !== 'pointerup') {
+        if ((guest?.canvas || guest?.browser) && e.type !== 'pointerup') {
             send('press', -1, -1);
         }
     }
@@ -641,7 +968,7 @@ function pressDialogButton(event) {
     pane.addEventListener('lostpointercapture', release);
 }
 
-document.addEventListener('pointerdown', pressDialogButton);
+document.addEventListener('pointerdown', pressClientButton);
 
 // PointerEvent.buttons bits in OS/2 order, primary, secondary, then middle.
 const videoButtons = [1, 2, 4];
@@ -735,6 +1062,16 @@ document.addEventListener('pointerdown', pressVideo);
 document.addEventListener('contextmenu', videoContextMenu);
 
 /**
+ * Checks the active PM client's keyboard traversal policy.
+ * @returns {boolean} Whether Tab belongs to this guest.
+ */
+function hasTabStops() {
+    const client = guest?.canvas ?? guest?.browser;
+
+    return client?.dialog || client?.tabStops || guest?.strip?.tabStops;
+}
+
+/**
  * Commits an editor before following the PM dialog's tab order. Capturing
  * Tab keeps browser focus inside the dialog, including custom combo lists.
  * @param {KeyboardEvent} event Key from the active session.
@@ -748,7 +1085,8 @@ function dialogTab(event) {
         event.altKey ||
         event.metaKey ||
         !running ||
-        !guest?.canvas?.dialog ||
+        !hasTabStops() ||
+        (guest.canvas ?? guest.browser)?.popup ||
         guest.busy ||
         menu ||
         frame.hidden ||
@@ -757,7 +1095,6 @@ function dialogTab(event) {
         return;
     }
 
-    const pane = el('filePane');
     const editor = editorTarget(event.target);
     const dialog = guest.dialogID;
     const noEditor = 0;
@@ -769,23 +1106,38 @@ function dialogTab(event) {
         event.target.blur();
     }
 
-    if (!guest?.canvas?.dialog || guest.dialogID !== dialog) {
+    if (!hasTabStops() || guest.dialogID !== dialog) {
         return;
     }
 
     send('dialogTab', editor ? Number(editor.handle) : noEditor, event.shiftKey);
 
-    if (!guest?.canvas?.dialog || guest.dialogID !== dialog) {
+    if (!hasTabStops() || guest.dialogID !== dialog) {
         return;
     }
 
-    const selector = '.pmField[data-handle="' + guest.canvas.focus + '"]';
-    const field = pane.querySelector('input' + selector) || pane.querySelector(selector);
+    focusClientControl(guest.canvas ?? guest.browser ?? guest.strip, true);
+}
+
+/**
+ * Places host focus on the guest's current editor or painted client.
+ * Closing a popup leaves an existing draft and selection undisturbed.
+ * @param {object} view Active guest client, including its focused HWND.
+ * @param {boolean} [select] Select all text on dialog Tab traversal.
+ */
+function focusClientControl(view, select = false) {
+    const pane = el('filePane');
+    const selector = '.pmField[data-handle="' + view.focus + '"]';
+    const field =
+        el('toolbar').querySelector('input' + selector) ||
+        el('toolbar').querySelector(selector) ||
+        pane.querySelector('input' + selector) ||
+        pane.querySelector(selector);
 
     if (field) {
         field.focus({ preventScroll: true });
 
-        if (field instanceof HTMLInputElement) {
+        if (select && field instanceof HTMLInputElement) {
             field.select();
         }
     } else {
@@ -809,24 +1161,44 @@ document.addEventListener('keydown', dialogTab, true);
  */
 function clientKey(e) {
     const release = e.type === 'keyup';
+    const focusedLayer = (guest?.canvas ?? guest?.browser)?.popup;
+    const clientFocus = focusedLayer || (guest?.browser && e.target === el('filePane'));
+    const frameKey =
+        !focusedLayer &&
+        e.target instanceof HTMLInputElement &&
+        e.target.closest('#toolbar') &&
+        (e.altKey || /^F([1-9]|1[0-2])$/.test(e.key));
+    const cancelDialog =
+        guest?.modal &&
+        e.key === 'Escape' &&
+        e.target instanceof HTMLSelectElement &&
+        e.target.matches('#filePane select.pmField:not(.pmChoices)');
 
     if (
         e.defaultPrevented ||
         !running ||
         (release && !guest?.videoInput) ||
-        (!guest?.canvas && !guest?.fullScreen && !guest?.videoInput) ||
+        (!frameKey &&
+            !clientFocus &&
+            !guest?.canvas &&
+            !guest?.browser?.tabStops &&
+            !guest?.fullScreen &&
+            !guest?.videoInput) ||
         frame.hidden ||
         menu ||
         e.isComposing ||
         e.metaKey ||
         document.querySelector('dialog[open]') ||
         (e.target.closest('input,select,textarea') &&
+            !cancelDialog &&
+            !frameKey &&
             !(e.key === 'F1' && e.target.closest('#filePane .pmField')))
     ) {
         return;
     }
 
     const vk =
+        (e.code === 'NumpadEnter' && pmKeypadEnter) ||
         pmVirtualKeys[e.key] ||
         (guest.videoInput && pmVideoModifiers[e.key]) ||
         (/^F([1-9]|1[0-2])$/.test(e.key) ? firstFunctionKey + Number(e.key.slice(1)) - 1 : 0);
@@ -837,10 +1209,6 @@ function clientKey(e) {
     }
 
     e.preventDefault();
-
-    if (e.key === 'F4' && !e.altKey && guest.canvas && !guest.canvas.dialog) {
-        return command(pmFileOpen);
-    }
 
     send(release ? 'keyUp' : 'key', ch, vk, pointerFlags(e));
 

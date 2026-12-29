@@ -40,10 +40,10 @@ body > .menu[hidden] {display:none}
 #frame input,#frame textarea {user-select:text}
 /* Keep the guest size independent of physical border rounding at fractional scales. */
 #frame {
-    width: min(650px, 100%);
-    height: min(507px, 100%);
-    min-width: min(295px, 100%);
-    min-height: min(160px, 100%);
+    width: min(var(--pm-frame-width), 100%);
+    height: min(var(--pm-frame-height), 100%);
+    min-width: min(max(var(--pm-min-width), var(--toolbar-width, 0px)), 100%);
+    min-height: min(var(--pm-min-height), 100%);
     max-height: 100%;
     max-width: 100%;
     position: absolute;
@@ -93,27 +93,33 @@ nav button[aria-expanded=true],.popup button:enabled:is(:hover,:focus-visible) {
 nav button[aria-expanded=true] {border-color:#777 white white #777}
 /* OS/2 menu mnemonics leave two clear rows under the baseline. */
 nav u,.popup u {text-underline-offset:2px;text-decoration-thickness:1px}
+/* The PM glyph mask includes its one-device-pixel mnemonic. Keep both
+   columns in the accessible DOM without measuring a second host font. */
+.pmMenuInk {display:inline-flex;vertical-align:top;font-size:0;line-height:0;pointer-events:none}
+.pmMenuInk .pmGlyphs {display:block;image-rendering:auto}
+#frame nav button.pmMenuRow {display:flex;align-items:center;height:21px;padding:0 8px}
+#frame.warp4 nav button.pmMenuRow {height:19px;padding-top:1px}
+#frame nav button:enabled:is(:hover,:focus-visible,[aria-expanded=true]) .pmMenuInk,
+.popup button:enabled:is(:hover,:focus-visible,[aria-expanded=true]) .pmMenuInk {filter:invert(1)}
+/* Match the disabled menu foreground (#777) on the original black alpha mask. */
+.pmMenuRow:disabled .pmMenuInk {filter:invert(46.667%)}
 #toolbar {position:relative;flex:none;box-shadow:inset 1px 1px white,inset -1px -1px #777}
 #toolbar.paintedTools {box-shadow:none;overflow:hidden}
 #toolbar:empty,nav:empty {display:none}
-#toolbar button {position:absolute;display:grid;place-items:center;background:#ccc;padding:0;border:0;box-shadow:inset 1px 1px #fff,inset -1px -1px #444,inset 2px 2px #eee,inset -2px -2px #888}
-#toolbar button canvas {pointer-events:none;image-rendering:pixelated}
-#toolbar button:disabled canvas {opacity:.45;filter:grayscale(1)}
-#toolbar button:enabled:active:hover {box-shadow:inset 1px 1px #444,inset -1px -1px white,inset 2px 2px #888,inset -2px -2px #eee}
-#toolbar button:enabled:active:hover canvas {transform:translate(1px,1px)}
+#toolbar button {position:absolute;display:grid;place-items:center;background:transparent;padding:0;border:0;box-shadow:none}
+#toolbar button canvas {pointer-events:none;image-rendering:auto}
+#toolbar .pmToolbarButton {display:block}
+#toolbar .pmToolbarButton canvas {display:block;width:100%;height:100%}
 nav button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
-#toolbar button:enabled:hover:not(:active) {background:#ddd}
 #client {
     position: relative;
     flex: 1;
     overflow: hidden;
     background: white;
-    margin: 1px;
-    box-shadow: -1px -1px var(--pm-frame-shade), 1px 1px white;
 }
 #bitmap {position:absolute;transform-origin:0 0;will-change:transform}
 #filePane.pmClient:not([hidden]) + #bitmap {pointer-events:none}
-.pmTool {position:absolute;top:40px;right:var(--pm-inset);max-width:100%;z-index:2;border-width:var(--pm-palette-inset);background:var(--pm-face);color:black}
+.pmTool {position:absolute;width:max-content;max-width:100%;z-index:2;border-width:var(--pm-palette-inset);background:var(--pm-face);color:black}
 .pmTool .toolBar {display:flex;align-items:center;touch-action:none}
 .pmTool .toolView {touch-action:none}
 .pmTool .toolName {flex:1;padding:1px 4px;cursor:move}
@@ -140,6 +146,8 @@ nav button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
 #notice {position:absolute;top:50%;left:50%;transform:translate(-50%,-38%);max-width:95%;width:263px;background:#ccc;white-space:pre-line;padding:12px;border:2px outset #eee;line-height:1.4}
 .popup {z-index:3;position:fixed;background:#ccc;color:black;max-width:100vw;min-width:112px;max-height:85dvh;overflow-x:hidden;overflow-y:auto;display:grid;padding:2px;border:1px solid;border-color:#fff #555 #555 #fff;box-shadow:1px 1px black,inset 1px 1px #eee,inset -1px -1px #888;font:bold 13px/17px Arial,sans-serif}
 .popup button {display:grid;grid-template-columns:17px minmax(max-content,1fr) max-content 18px;align-items:center;border:0;padding:1px 3px;text-align:left;white-space:pre;background:transparent}
+/* One cascade cell per guest row, including commands without an arrow. */
+.popup button.pmMenuRow {min-height:18px;padding-block:0}
 .popup button[aria-expanded=true] {color:white;background:#210890}
 .popup button::before {content:''}
 .popup button[aria-checked=true]::before {content:'';width:9px;height:4px;margin-left:2px;border-left:2px solid;border-bottom:2px solid;transform:translateY(-1px) rotate(-45deg)}
@@ -149,39 +157,42 @@ nav button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
 #restore {position:absolute;bottom:10px;left:10px}
 @media(max-width:650px){header{flex-wrap:wrap;gap:4px;padding:6px}header strong{width:100%}header button,select{font-size:12px;padding:4px}footer{font-size:11px}#frame{resize:none}}
 
-/* File Browser's toolbar surrounds a live PM entry field and bitmap buttons. */
-#toolbar button.userButton {box-shadow:none;font:12px Arial}
-#toolbar button.userButton:enabled:hover {background:#ccc;box-shadow:inset 1px 1px white,inset -1px -1px #777}
-#toolbar button.userButton:enabled:active:hover {box-shadow:inset 1px 1px #777,inset -1px -1px white}
-#toolbar.fileTools {overflow:hidden}
+/* The guest positions every entry relative to its own frame strip. */
+#toolbar {overflow:hidden}
+#toolbar:has(.pmChoices) {overflow:visible;z-index:5}
+.pmFrameStrip {position:absolute;inset:0}
 .gpi {position:absolute;left:0;top:0;pointer-events:none}
-#address {position:absolute;padding:0 1px;border:0;border-radius:0;outline:none;font:12px Arial,sans-serif;background:white;color:black}
-#toolbar #comboArrow {background:transparent;box-shadow:none}
 #frame #toolbar button.pmText {box-shadow:none;background:transparent}
-#toolbar #comboArrow:hover {box-shadow:inset 1px 1px #fff,inset -1px -1px #777}
-#toolbar #comboArrow:active {box-shadow:inset 1px 1px #777,inset -1px -1px #fff}
-#filePane .pmField {position:absolute;background:white;color:black;opacity:0;padding:0 2px;font:12px Arial;border:1px inset #ccc;border-radius:0}
-#filePane input.pmField:focus,#filePane textarea.pmField:focus {opacity:1;outline:none}
-#filePane textarea.pmField {resize:none;line-height:14px;white-space:pre-wrap;overflow:auto}
-#filePane select.pmField:not([size]):focus-visible {opacity:1;appearance:none;background:transparent;color:transparent;box-shadow:none;border:1px dotted black}
-#filePane select.pmField.pmChoices {z-index:5;padding:0;border:1px solid #000;box-shadow:none}
-#filePane select.pmChoices option {line-height:16px;height:16px;padding:0 3px}
-#filePane select.pmChoices option:checked {background:linear-gradient(var(--pm-accent),var(--pm-accent));color:white}
-#filePane select.pmField[size] {opacity:1;cursor:default;overflow-y:auto;appearance:none}
-#filePane select.pmScrollList[size] {scrollbar-width:none}
-#filePane select.pmScrollList::-webkit-scrollbar {display:none}
-#filePane .pmChoiceBar,#filePane .pmListBar {position:absolute;cursor:default;touch-action:none}
-#filePane .pmChoiceBar {z-index:6}
-#filePane .pmField {border:1px solid;border-color:#777 white white #777;outline:none;box-shadow:inset 1px 1px #444}
-#filePane .pmField option {font:inherit;min-height:14px;padding:0 2px}
-#filePane select.pmField[size]:not(.pmChoices) option {line-height:var(--pm-list-row);height:var(--pm-list-row);min-height:var(--pm-list-row)}
-#filePane .pmField option:checked {background:var(--pm-accent);color:white}
+:is(#filePane,#toolbar) .pmField {position:absolute;background:white;color:black;opacity:0;padding:0 2px;font:12px Arial;border:1px inset #ccc;border-radius:0}
+:is(#filePane,#toolbar) input.pmField:focus,:is(#filePane,#toolbar) textarea.pmField:focus {opacity:1;outline:none}
+:is(#filePane,#toolbar) .pmField.pmInput:focus {opacity:0}
+.pmEditorSurface {position:absolute;overflow:hidden;pointer-events:none;user-select:none}
+.pmEditorSurface:not(.pmCaretOnly) {background:var(--pm-editor-paper)}
+.pmEditorSurface canvas {display:block}
+.pmEditorSurface.pmCaretOnly canvas {visibility:hidden}
+.pmEditorSurface .pmCursor {mix-blend-mode:normal}
+:is(#filePane,#toolbar) textarea.pmField {resize:none;line-height:14px;white-space:pre-wrap;overflow:auto}
+:is(#filePane,#toolbar) select.pmField:not([size]):focus-visible {opacity:1;appearance:none;background:transparent;color:transparent;box-shadow:none;border:1px dotted black}
+:is(#filePane,#toolbar) select.pmField.pmChoices {z-index:5;padding:0;border:1px solid #000;box-shadow:none}
+:is(#filePane,#toolbar) select.pmChoices option {padding:0 3px}
+:is(#filePane,#toolbar) select.pmChoices option:checked {background:linear-gradient(var(--pm-accent),var(--pm-accent));color:white}
+:is(#filePane,#toolbar) select.pmField[size] {opacity:1;cursor:default;overflow-y:auto;appearance:none}
+:is(#filePane,#toolbar) select.pmScrollList[size] {scrollbar-width:none}
+:is(#filePane,#toolbar) select.pmScrollList::-webkit-scrollbar {display:none}
+:is(#filePane,#toolbar) .pmChoiceBar,:is(#filePane,#toolbar) .pmListBar {position:absolute;cursor:default;touch-action:none}
+:is(#filePane,#toolbar) .pmChoiceRows {position:absolute;pointer-events:none;user-select:none}
+:is(#filePane,#toolbar) .pmChoiceBar,:is(#filePane,#toolbar) .pmPopupRows {z-index:6}
+:is(#filePane,#toolbar) .pmField {border:1px solid;border-color:#777 white white #777;outline:none;box-shadow:inset 1px 1px #444}
+:is(#filePane,#toolbar) select.pmField.pmListInterior {border:0;box-shadow:none;padding:0}
+:is(#filePane,#toolbar) .pmField option {font:inherit;min-height:14px;padding:0 2px}
+:is(#filePane,#toolbar) select.pmField[size] option {line-height:var(--pm-list-row);height:var(--pm-list-row);min-height:var(--pm-list-row)}
+:is(#filePane,#toolbar) .pmField option:checked {background:var(--pm-accent);color:white}
 #frame.ecs,.popup.ecs,.ecs #filePane:not(.pmTextClient),.ecs #toolbar button,.ecs #caption {background:var(--pm-face)}
 #frame nav button[aria-expanded=true],.popup button:enabled:is(:hover,:focus-visible),.popup button[aria-expanded=true] {background:var(--pm-accent);color:white}
 .popup button.defaultItem {outline:1px solid currentColor;outline-offset:-2px}
 .pmAncestor>*,#pmPopup>* {pointer-events:none}
 .pmAncestor,#pmPopup {position:absolute;z-index:5;overflow:hidden;background:#ccc;outline:none}
-#roots {display:flex;flex-wrap:wrap;gap:5px;max-width:330px;margin:8px 0}
+#roots {white-space:pre-wrap;max-width:330px;margin:8px 0}
 #mountControls {margin-bottom:12px}
 /* Leave form fields to the browser and keep pinch zoom available over PM surfaces. */
 #filePane.pmTextClient, #filePane:not(.pmClient), #toolbar, #fileStatus {
@@ -190,15 +201,16 @@ nav button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
 }
 
 #filePane {position:absolute;inset:0;overflow:hidden;background:#ccc}
-#filePane canvas:not(.pmGlyphs) {cursor:pointer;image-rendering:pixelated}
+#filePane canvas:not(.pmGlyphs) {image-rendering:pixelated}
 #fileStatus {position:relative;flex:none;overflow:hidden;background:#ccc;height:20px}
 #frame .pmText {position:absolute;display:block;margin:0;padding:0;border:0;background:none;white-space:pre;font:12px Arial,sans-serif}
 #frame span.pmText,#frame .pmGlyphs {pointer-events:none}
 #frame .pmGlyphs {display:block;image-rendering:auto}
 #frame #filePane canvas.controls {image-rendering:auto;pointer-events:none}
+#frame #filePane :is(canvas.pmChoiceRows,canvas.pmChoiceBar,canvas.pmListBar) {image-rendering:auto}
 #frame.warp4 #title {display:flex;height:100%;align-items:center}
 #frame #title .pmGlyphs {flex:none}
-#frame button.pmText {cursor:pointer}
+#frame button.pmText {cursor:inherit}
 #filePane.pmTextClient {background:white;cursor:default}
 #filePane.pmEditable {cursor:text}
 #filePane.pmClient .gpi {cursor:inherit}
@@ -213,8 +225,29 @@ nav button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
 /* Embedded output uses the same PM window, with the host controls in its parent. */
 body.preview {background-color:#096d72;background-image:radial-gradient(#98dad62e 1px,transparent 1px);background-size:16px 16px}
 .preview header,.preview footer {display:none}
-.preview #frame:not(.full) {width:min(650px,94%);height:min(507px,92%);outline:1px solid #808080}
+.preview #frame:not(.full) {width:min(var(--pm-frame-width),94%);height:min(var(--pm-frame-height),92%);outline:1px solid #808080}
 body.desktop { background:#ccc }
+body.desktop:has(#frame.desktopClient) {background:transparent}
+#frame.desktopClient {
+    inset:0!important;
+    width:100%!important;
+    height:100%!important;
+    min-width:0;
+    min-height:0;
+    padding:0;
+    background:transparent;
+    resize:none;
+}
+#frame.desktopClient::before,
+#frame.desktopClient :is(#caption,#menus,#toolbar,#fileStatus),
+#frame.desktopHidden #client {display:none}
+#frame.desktopClient #client {
+    position:absolute;
+    left:var(--desktop-left);
+    top:var(--desktop-top);
+    width:var(--desktop-width);
+    height:var(--desktop-height);
+}
 .desktop header,.desktop footer { display:none }
 .desktop #frame { inset:0!important;width:100%!important;height:100%!important;resize:none }
 .desktop #empty { color:#333;font:bold 14px Arial }

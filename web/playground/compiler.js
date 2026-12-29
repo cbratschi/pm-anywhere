@@ -73,6 +73,34 @@ self.onmessage = ({ data }) => {
 };
 
 /**
+ * Accepts a warm compiler only when its recipe matches the running Go module.
+ * User-selected kits stay explicit. A stale cache takes the normal startup
+ * path, where Go checks the complete VP distribution before extracting it.
+ * @param {Uint8Array} pack Incoming installer or kit.
+ * @param {boolean} cached Automatic candidate from the online installation.
+ * @returns {Promise<Uint8Array>} Inputs for the original preparation or IDE path.
+ */
+async function compilerInput(pack, cached) {
+    if (!cached || pmAction('current-vp', pack) === true) {
+        return pack;
+    }
+
+    const response = await fetch('../pascal/vp21b279.zip', { mode: 'same-origin' });
+
+    if (!response.ok) {
+        throw Error('VP distribution could not be loaded');
+    }
+
+    const original = new Uint8Array(await response.arrayBuffer());
+
+    if (original.byteLength <= workerKitBytes) {
+        throw Error('Expected the complete VP distribution');
+    }
+
+    return original;
+}
+
+/**
  * Handles one toolkit, compilation or IDE request on the isolated worker.
  * @param {object} data Input from the current editor or terminal.
  * @returns {Promise<void>} Resolves after posting the reply or a diagnostic.
@@ -96,7 +124,7 @@ async function handleCommand(data) {
         }
 
         if (data.pack) {
-            installation = data.pack;
+            installation = await compilerInput(data.pack, data.cachedCompiler);
         }
 
         if (!installation && (!data.op || data.op === 'ide' || data.op === 'prepare')) {

@@ -40,9 +40,10 @@ class VPWindow {
 
     /**
      * Starts VP with the selected toolkit and example source.
-     * @param {Uint8Array} pack Original distribution or a cached compiler kit.
+     * @param {Uint8Array} pack Original distribution or a private compiler kit.
+     * @param {boolean} cachedCompiler Require the active PMApp recipe for automatic reuse.
      */
-    async start(pack) {
+    async start(pack, cachedCompiler = false) {
         const source = new TextDecoder().decode(await asset('demos/pascal/COAST.PAS'));
 
         guest = { title: 'Virtual Pascal' };
@@ -62,7 +63,9 @@ class VPWindow {
 
         const runtime = await frameElement.compiledModule('vendor/pm.wasm');
 
-        this.worker.postMessage({ op: 'ide', pack, source, runtime, cpuModule }, [pack.buffer]);
+        this.worker.postMessage({ op: 'ide', pack, cachedCompiler, source, runtime, cpuModule }, [
+            pack.buffer,
+        ]);
     }
 
     /**

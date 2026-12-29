@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
+const { resultHeight } = require('./sysbench.cjs');
 
 const localMirrors = new Map([
     ['https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe', 'pmview'],
@@ -212,7 +213,7 @@ function observeDesktop() {
  * @param {object} options Program, first action, resize path and optional workloads.
  * @returns {Promise<object[]>} Measurements ending at a browser frame opportunity.
  */
-async function exerciseWindow({ app, steps, extended, second }) {
+async function exerciseWindow({ app, steps, extended, second, resultHeight }) {
     const samples = [bench.end('open')];
     const nextImage = 202;
     const negative = 1087;
@@ -457,15 +458,24 @@ async function exerciseWindow({ app, steps, extended, second }) {
 
         await measure('expand', () => command(expandAll));
 
+        const rowHeight = 16; // SysBench scrolls by one complete result row.
+
         for (let index = 0; index < steps; index++) {
-            const before = guest.canvas.runs[0];
+            //the top row can disappear through the PS clip
+            const before = guest.canvas.runs.find((row) => row[1] >= rowHeight);
 
             await measure('scroll', () => send('scroll', true, false));
 
-            const after = guest.canvas.runs[0];
-            const rowHeight = 16;
+            const moved =
+                before &&
+                guest.canvas.runs.some(
+                    (row) =>
+                        row[0] === before[0] &&
+                        row[3] === before[3] &&
+                        before[1] - row[1] === rowHeight,
+                );
 
-            if (!before || !after || before[3] !== after[3] || before[1] - after[1] !== rowHeight) {
+            if (!moved) {
                 throw Error('Results did not scroll by one line');
             }
         }
@@ -488,7 +498,15 @@ async function exerciseWindow({ app, steps, extended, second }) {
                 await until(() => true);
             }
 
+            const { width, height } = guest.canvas;
+
+            send('resize', width, resultHeight);
+            await until(() => guest.canvas.height === resultHeight);
+
             samples.at(-1).rows = guest.canvas.runs.map((row) => row[3]);
+
+            send('resize', width, height);
+            await until(() => guest.canvas.height === height);
         }
     }
 
@@ -893,6 +911,7 @@ async function runWeb(browser, options) {
                 steps: options.steps,
                 extended: options.extended,
                 second,
+                resultHeight,
             });
 
             for (const sample of samples) {

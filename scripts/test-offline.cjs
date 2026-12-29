@@ -10,7 +10,7 @@ const { pathToFileURL } = require('node:url');
 const { chromium, firefox, webkit } = require('playwright');
 
 const { checkPlayback, pmWorkers } = require('./check-host.cjs');
-const { scores } = require('./sysbench.cjs');
+const { scores, resultHeight } = require('./sysbench.cjs');
 
 const channel = process.env.PM_BROWSER || 'msedge';
 const desktop = process.argv.includes('--desktop');
@@ -42,6 +42,18 @@ const testFailureExitCode = 1;
  */
 function clientText() {
     return guest.canvas.runs.map((row) => row[3]);
+}
+
+/**
+ * Returns the displayed calculator value above the keypad in client coordinates.
+ * PM may paint the last button in the dialog template before the display.
+ * @returns {string[]} All labels on the topmost visible text row.
+ */
+function calculatorDisplay() {
+    const rows = guest.canvas.runs;
+    const top = Math.min(...rows.map((row) => row[1]));
+
+    return rows.filter((row) => row[1] === top).map((row) => row[3]);
 }
 
 /**
@@ -196,12 +208,11 @@ async function checkFrameEdges(frame) {
 }
 
 /**
- * Checks flat document grips, a single raised dialog border and the
- * independently shaded caption shared by the host and guest.
+ * Checks the two Warp 4 frame rules on fixed dialogs and resize grips
+ * without changing the client inset or the separately shaded caption.
  * @param {import('playwright').Locator} dialog Host dialog or guest PM frame.
- * @param {boolean} fixed Whether a fixed border should be visible.
  */
-async function checkPMFrame(dialog, fixed = true) {
+async function checkPMFrame(dialog) {
     /** Reads the actual edges, including the guest frame's noninteractive border. */
     function edges(node) {
         const guestFrame = node.id === 'frame';
@@ -209,8 +220,13 @@ async function checkPMFrame(dialog, fixed = true) {
         const caption = getComputedStyle(
             node.querySelector(guestFrame ? '#title' : '.pmCaption b'),
         );
+        const client = guestFrame && node.querySelector('#client');
 
         return {
+            clientEdges: client && [
+                client.offsetLeft,
+                node.clientWidth - client.offsetLeft - client.offsetWidth,
+            ],
             border: parseFloat(frame.borderTopWidth),
             inset: parseFloat(frame.getPropertyValue('--pm-inset')),
             frame: [frame.borderTopColor, frame.borderBottomColor],
@@ -219,21 +235,23 @@ async function checkPMFrame(dialog, fixed = true) {
         };
     }
 
-    const { frame, caption, border, inset, relief } = await dialog.evaluate(edges);
+    const { frame, caption, border, inset, relief, clientEdges } = await dialog.evaluate(edges);
     const seamlessInset = 4; // Warp document grips and dialog borders in logical PM pixels.
-    const flatBorder = 0; // A flat grip covers the entire raised edge.
+    const frameRule = 1; // One logical pel per line inside the frame inset.
+    const dark = 'rgb(128, 128, 128)';
+    const light = 'rgb(255, 255, 255)';
+    const outer = 'rgb(0, 0, 0)';
+
+    if (clientEdges) {
+        assert.deepEqual(clientEdges, [seamlessInset, seamlessInset]);
+    }
 
     assert.equal(inset, seamlessInset);
-    assert.equal(relief, 'none');
+    assert.equal(border, frameRule);
+    assert.deepEqual(frame, [dark, outer]);
+    assert.ok(relief.includes(light) && relief.includes(dark));
     assert.notEqual(caption[0], caption[1]);
     assert.notDeepEqual(caption, frame);
-
-    if (fixed) {
-        assert.equal(border, inset);
-        assert.notEqual(frame[0], frame[1]);
-    } else {
-        assert.equal(border, flatBorder);
-    }
 }
 
 /**
@@ -305,6 +323,65 @@ async function checkProgramDialog(frame) {
 }
 
 /**
+ * Uses the visible WinFileDlg row after the preceding dialog was closed.
+ * The first click may repaint the list but must leave its focus intact.
+ * @param {import('playwright').Frame} frame Bitmap Viewer window.
+ * @param {string} file Image already present in the private virtual drive.
+ * @param {'Return'|'double-click'} action Final selection gesture.
+ */
+async function checkFileListActivation(frame, file, action) {
+    await choose(frame, 'File', /^Open/);
+    await frame.waitForFunction(() => guest.modal && !guest.busy);
+
+    const list = frame.locator('#filePane select.pmField[size]').filter({
+        has: frame.getByRole('option', { name: file, exact: true }),
+    });
+    // A host list may resolve an empty point to its nearest option. Only
+    // populated PM rows can select or activate a file.
+    const blank = await list.evaluate((node) => {
+        const field = guest.canvas.fields.find((item) => String(item.handle) === node.dataset.handle);
+        const height = node.options.length * field.rowHeight;
+
+        if (height >= field.rows.height) {
+            return null;
+        }
+
+        return {
+            x: field.rows.width / 2,
+            y: (height + field.rows.height) / 2,
+            selection: node.selectedIndex,
+        };
+    });
+
+    assert.ok(blank, 'Expected some space below the last file');
+    await list.click({ position: { x: blank.x, y: blank.y } });
+    assert.equal(await list.evaluate((node) => node.selectedIndex), blank.selection);
+
+    /** The native select and its PM overlay share the same row centers. */
+    const position = await list.evaluate((node, name) => {
+        const option = Array.from(node.options).find((row) => row.label === name);
+        const row = option.getBoundingClientRect();
+
+        return {
+            x: Math.floor(row.width / 2),
+            y: Math.floor(row.y - node.getBoundingClientRect().y + row.height / 2),
+        };
+    }, file);
+
+    if (action === 'Return') {
+        await list.click({ position });
+        await frame.waitForFunction(() => guest.modal && !guest.busy);
+        assert.equal(await list.evaluate((node) => node === document.activeElement), true);
+        await frame.page().keyboard.press('Enter');
+    } else {
+        await list.dblclick({ position });
+    }
+
+    await frame.waitForFunction((name) => !guest.modal && guest.title.includes(name), file);
+    await frame.page().locator('.ownerView').waitFor({ state: 'detached' });
+}
+
+/**
  * Navigates both ways through the image collection, then opens a separate image.
  */
 async function bitmapViewer(page, frame) {
@@ -347,6 +424,8 @@ async function bitmapViewer(page, frame) {
     await frame.waitForFunction(() => guest.title.includes('JULIA.BMP'));
     await page.locator('.ownerView').waitFor({ state: 'detached' });
 
+    await checkFileListActivation(frame, 'SPIRAL.BMP', 'Return');
+    await checkFileListActivation(frame, 'JULIA.BMP', 'double-click');
     await checkFrameEdges(frame);
     await checkConstrainedFrame(frame);
     await frame.locator('#system').dblclick();
@@ -449,6 +528,7 @@ async function checkSelectionDrag(frame, box, x, y) {
 
     await page.mouse.move(startX, startY);
 
+    const initial = await frame.evaluate(() => guest.browser.status);
     const before = await page.screenshot({ clip: icons });
     const clear = await page.screenshot({ clip: edge });
 
@@ -483,7 +563,25 @@ async function checkSelectionDrag(frame, box, x, y) {
     await frame.waitForFunction(() => guest.browser.outline.length === 0);
 
     assert.ok(clear.equals(await page.screenshot({ clip: edge })), 'selection edge remained');
-    assert.ok(before.equals(await page.screenshot({ clip: icons })), 'release changed icons');
+
+    //the guest keeps the last selected file until a click in empty space
+    const selected = await frame.evaluate(() => guest.browser.status);
+
+    assert.ok(
+        selected.some((line) => /^1 file\/.* selected$/.test(line)),
+        'lost file selection',
+    );
+    assert.ok(
+        !before.equals(await page.screenshot({ clip: icons })),
+        'selection did not change icons',
+    );
+
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.up();
+
+    assert.deepEqual(await frame.evaluate(() => guest.browser.status), initial);
+    assert.ok(before.equals(await page.screenshot({ clip: icons })), 'deselection changed icons');
 }
 
 /**
@@ -492,7 +590,7 @@ async function checkSelectionDrag(frame, box, x, y) {
  * @param {string} page Guest settings page name.
  */
 async function openBrowserSettings(frame, page) {
-    const address = frame.locator('#address');
+    const address = frame.locator('#toolbar input.pmField');
     const path = 'about:settings(' + page + ')';
 
     await address.fill(path);
@@ -526,6 +624,108 @@ function browserColorAt([x, y, rules = 0]) {
 }
 
 /**
+ * Compares the actual glyph pixels through focus and selection changes.
+ * Only the caret may change when focusing an unchanged PM entry.
+ * @param {import('playwright').Locator} field A populated single-line PM editor.
+ */
+async function checkEntryFocus(field) {
+    const still = { caret: 'hide', style: '.pmEditorSurface .pmCursor {display:none!important}' };
+    const idle = await field.screenshot(still);
+
+    await field.focus();
+
+    assert.ok(
+        await field.evaluate((node) => {
+            const view = guest.canvas ?? guest.browser;
+
+            return document.activeElement === node && view.focus === Number(node.dataset.handle);
+        }),
+        'the unchanged entry did not receive guest focus',
+    );
+
+    await field.press('Home');
+    assert.ok(idle.equals(await field.screenshot(still)), 'focus changed the entry text');
+    assert.ok(
+        await field.evaluate((node) => {
+            const caret = node.nextElementSibling?.querySelector('.pmCursor');
+
+            return !caret?.hidden && !!caret?.offsetWidth && !!caret?.offsetHeight;
+        }),
+        'the PM insertion caret is missing',
+    );
+
+    const start = 0; // First insertion point in a browser entry.
+
+    const end = (await field.inputValue()).length;
+
+    /** Return both selection endpoints even for a collapsed caret. */
+    function selection() {
+        return field.evaluate((node) => [node.selectionStart, node.selectionEnd]);
+    }
+
+    await field.press('Shift+End');
+
+    assert.deepEqual(await selection(), [start, end]);
+    assert.ok(!idle.equals(await field.screenshot(still)), 'selection did not change the field');
+
+    await field.press('Home');
+
+    assert.deepEqual(await selection(), [start, start]);
+    assert.ok(idle.equals(await field.screenshot(still)), 'selection changed unselected glyphs');
+}
+
+/**
+ * Delivers navigation to the original Home entry procedure. The owner
+ * keeps Down on Home and transfers Up to its painted Apply button.
+ * @param {import('playwright').Frame} frame Active File Browser session.
+ * @param {import('playwright').Locator} home General settings entry.
+ */
+async function checkEntryNavigation(frame, home) {
+    const original = await home.inputValue();
+    const handle = Number(await home.getAttribute('data-handle'));
+    const pane = frame.locator('#filePane');
+    const beginning = 0; // First insertion position in the browser field.
+
+    for (const text of [original, 'Élan']) {
+        await home.focus();
+        await frame.waitForFunction((id) => guest.browser.focus === id, handle);
+        await home.press('Home');
+        await home.press('ArrowDown');
+
+        assert.equal(await frame.evaluate(() => guest.browser.focus), handle);
+        assert.equal(await home.evaluate((node) => node.selectionStart), beginning);
+
+        if (text !== original) {
+            await home.fill(text);
+        }
+
+        await home.press('ArrowUp');
+        await frame.waitForFunction(() => !guest.busy);
+
+        const state = await frame.evaluate(
+            (id) => ({
+                focus: guest.browser.focus,
+                text: guest.browser.fields.find((field) => field.handle === id).text,
+            }),
+            handle,
+        );
+
+        assert.ok(state.focus && state.focus !== handle, 'the Home owner did not move focus');
+        assert.equal(state.text, text);
+        assert.equal(await home.inputValue(), text);
+        assert.ok(await pane.evaluate((node) => document.activeElement === node));
+    }
+
+    await home.fill(original);
+    await home.press('Home');
+    await home.press('PageUp');
+
+    assert.equal(await home.inputValue(), original);
+    assert.equal(await home.evaluate((node) => node.selectionStart), beginning);
+    assert.ok(await home.evaluate((node) => document.activeElement === node));
+}
+
+/**
  * Checks the original settings controls and the selection border that
  * File Browser paints after a mouse click in the PM value set.
  * @param {import('playwright').Frame} frame Active File Browser session.
@@ -537,7 +737,46 @@ async function checkBrowserSettings(frame) {
 
     await openBrowserSettings(frame, 'general');
 
-    assert.equal(await fields.first().inputValue(), 'about:help');
+    const home = fields.first();
+    const firstGlyph = { x: 6, y: 8 }; // Inside the first PM cell beyond the field bevel.
+    const word = 'Élan';
+
+    assert.equal(await home.inputValue(), 'about:help');
+    const address = frame.locator('#toolbar input.pmField');
+    const idleAddress = frame.locator('#toolbar [data-editor-owner] canvas.pmGlyphs');
+
+    // The guest calls EM_SETSEL on the full address after navigation.
+    // The selected layer replaces the idle glyphs until Home gets focus.
+    await frame.locator('#toolbar .pmEditorSurface:not(.pmCaretOnly) canvas.pmGlyphs').waitFor();
+    assert.ok(await idleAddress.isHidden());
+    assert.ok(
+        await address.evaluate(
+            (field) =>
+                document.activeElement === field &&
+                field.selectionStart === 0 &&
+                field.selectionEnd === field.value.length,
+        ),
+    );
+    await checkEntryFocus(home);
+    await idleAddress.waitFor();
+    await checkPopupFocus(frame, home);
+    await checkEntryNavigation(frame, home);
+    await home.fill(word + ' in Zürich');
+    await home.dblclick({ position: firstGlyph });
+    await pane.locator('.pmEditorSurface canvas.pmGlyphs').waitFor();
+    assert.equal(
+        await home.evaluate((input) => input.value.slice(input.selectionStart, input.selectionEnd)),
+        word,
+    );
+    //the original owner keeps a changed Home value on Escape
+    await home.press('Escape');
+    await frame.waitForFunction(
+        (value) => !guest.busy && guest.browser.fields[0].text === value,
+        word + ' in Zürich',
+    );
+    assert.equal(await home.inputValue(), word + ' in Zürich');
+    await home.fill('about:help');
+    await home.press('PageUp');
 
     await openBrowserSettings(frame, 'replacelist');
 
@@ -590,7 +829,7 @@ async function checkBrowserSettings(frame) {
 function toolbarFits(width) {
     const bar = document.getElementById('toolbar');
     const bounds = frameElement.getBoundingClientRect();
-    const buttons = Array.from(bar.querySelectorAll('button'));
+    const buttons = Array.from(bar.querySelectorAll('.pmToolbarButton'));
 
     return (
         Math.abs(bounds.width - width) < 1 &&
@@ -612,9 +851,14 @@ async function checkNarrowToolbar(frame, interact) {
     const host = await frame.frameElement();
     const original = await host.boundingBox();
     const narrow = { width: 320, height: 690 };
+    const logicalMinimum = await frame.evaluate(() => guest.toolbarMinimum);
 
     await page.setViewportSize(narrow);
     await frame.waitForFunction(toolbarFits, narrow.width);
+
+    // The iframe can receive a resize before the outer workspace chooses its scale.
+    assert.ok(await frame.evaluate((minimum) => innerWidth >= minimum, logicalMinimum));
+
     await interact(frame);
     await frame.waitForFunction(toolbarFits, narrow.width);
 
@@ -629,9 +873,98 @@ async function checkNarrowToolbar(frame, interact) {
  * @param {import('playwright').Frame} frame File Browser viewing NOTES.TXT.
  */
 async function goBack(frame) {
-    await frame.locator('#toolbar [aria-label="Back"]').click();
+    const backID = 102; // File Browser's Back WC_BUTTON.
+    const handle = await frame.evaluate(
+        (id) => guest.buttons.find((b) => b.id === id)?.handle,
+        backID,
+    );
+
+    assert.ok(handle);
+
+    await frame.locator('#control' + handle).click();
     await frame.waitForFunction(() => guest.browser.runs.some((row) => row[3] === 'HELLO.XML'));
-    assert.equal(await frame.locator('#address').inputValue(), 'C:\\');
+    assert.equal(await frame.locator('#toolbar input.pmField').inputValue(), 'C:\\');
+}
+
+/**
+ * Closes the owner's painted window and checks the editor the PM queue
+ * restored. The toolbar entry and a settings entry have different HWNDs.
+ * @param {import('playwright').Frame} frame Active File Browser session.
+ * @param {import('playwright').Locator} field Visible text entry.
+ */
+async function checkPopupFocus(frame, field) {
+    const caption = frame.locator('#toolbar .pmText[aria-label^="Address"]').first();
+    const popup = frame.locator('#pmPopup');
+    const handle = await field.evaluate((input) =>
+        Number(input.dataset.handle),
+    );
+
+    await field.focus();
+    await frame.waitForFunction((id) => guest.browser.focus === id, handle);
+
+    //a key in a single-line editor must not scroll the underlying PM page
+    const pageKeys = ['PageDown', 'PageUp'];
+    const position = await field.boundingBox();
+
+    for (const key of pageKeys) {
+        const before = await frame.evaluate(() => guest.calls);
+
+        await field.press(key);
+        await frame.waitForFunction(() => !guest.busy);
+
+        assert.ok((await frame.evaluate(() => guest.calls)) > before, key + ' missed the entry');
+        assert.deepEqual(await field.boundingBox(), position, key + ' moved the parent page');
+        assert.ok(await field.evaluate((input) => document.activeElement === input));
+    }
+
+    const original = await field.inputValue();
+    const limit = await frame.evaluate((id) => {
+        const view = guest.browser;
+
+        return id === view.entryHandle
+            ? view.entryLimit
+            : view.fields.find((item) => item.handle === id).limit;
+    }, handle);
+    const full = 'ü'.repeat(limit); // One CP850 byte per umlaut.
+
+    await field.fill(full);
+    await field.press('x');
+
+    assert.equal(await field.inputValue(), full);
+
+    await field.fill(original);
+    await caption.click();
+    await popup.waitFor();
+    await frame.locator('#fileStatus').click();
+    await popup.waitFor({ state: 'detached' });
+
+    assert.equal(await frame.evaluate(() => guest.browser.focus), handle);
+    assert.ok(await field.evaluate((input) => document.activeElement === input));
+
+    // A genuine WM_CHAR reaches the guest. Tab stays in its popup and
+    // Escape detaches the window without assigning another editor.
+    const noFocus = 0;
+
+    await caption.click();
+    await popup.waitFor();
+    await popup.press('Tab');
+
+    assert.ok(await popup.evaluate((node) => document.activeElement === node));
+
+    await popup.press('Escape');
+    await popup.waitFor({ state: 'detached' });
+
+    assert.equal(await frame.evaluate(() => guest.browser.focus), noFocus);
+    assert.ok(await frame.locator('#filePane').evaluate((pane) => document.activeElement === pane));
+
+    for (const key of ['x', ...pageKeys]) {
+        const before = await frame.evaluate(() => guest.calls);
+
+        await frame.page().keyboard.press(key);
+
+        assert.ok((await frame.evaluate(() => guest.calls)) > before);
+        assert.equal(await frame.evaluate(() => guest.browser.focus), noFocus);
+    }
 }
 
 /**
@@ -640,7 +973,7 @@ async function goBack(frame) {
  * @param {import('playwright').Frame} frame Active File Browser session.
  */
 async function checkBookmarkContext(frame) {
-    const address = frame.locator('#toolbar .pmText[aria-haspopup="menu"]').first();
+    const address = frame.locator('#toolbar .pmText[aria-label^="Address"]').first();
     const popup = frame.locator('#pmPopup');
     const link = popup.locator('.pmText[aria-label="My Homepage"]');
     const edit = popup.locator('.pmText[aria-label="Edit..."]');
@@ -704,7 +1037,10 @@ async function checkBookmarkKeys(frame) {
         await keyboard.press('ArrowLeft');
         await settings.waitFor();
 
-        assert.equal(await settings.getAttribute('aria-selected'), 'true');
+        // The owner draws the selection. Reopening the same submenu verifies
+        // the guest's keyboard state without relying on a text color.
+        assert.equal(await settings.getAttribute('aria-selected'), null);
+        assert.equal(await popup.getAttribute('role'), null);
 
         await keyboard.press(key);
         await general.waitFor();
@@ -725,7 +1061,7 @@ async function checkBookmarkScroll(frame, height) {
     const viewport = page.viewportSize();
     const host = await frame.frameElement();
     const original = await host.boundingBox();
-    const address = frame.locator('#toolbar .pmText[aria-haspopup="menu"]').first();
+    const address = frame.locator('#toolbar .pmText[aria-label^="Address"]').first();
     const popup = frame.locator('#pmPopup');
     const parent = frame.locator('.pmAncestor');
     const link = popup.locator('.pmText[aria-label="My Homepage"]');
@@ -849,7 +1185,12 @@ async function checkFolderHover(frame) {
 
         const [x, y, width, height] = folder;
         const canvas = [...document.querySelectorAll('#filePane canvas')].find(
-            (item) => item.offsetLeft === x && item.offsetTop === y && item.onclick,
+            (item) =>
+                item.offsetLeft === x &&
+                item.offsetTop === y &&
+                item.offsetWidth === width &&
+                item.offsetHeight === height &&
+                getComputedStyle(item).pointerEvents === 'none',
         );
 
         if (!canvas) {
@@ -870,8 +1211,41 @@ async function checkFolderHover(frame) {
     assert.ok(original, 'Missing tree folder canvas');
     await frame.locator('#filePane').hover({ position: original.position });
     await frame.waitForFunction(folderImage, { pixels: original.pixels, moving: true });
-    await frame.locator('#address').hover();
+    await frame.locator('#toolbar input.pmField').hover();
     await frame.waitForFunction(folderImage, { pixels: original.pixels, moving: false });
+}
+
+/**
+ * Checks that the toolbar uses the original CP resource at its PM hotspot.
+ * @param {import('playwright').Frame} frame Active File Browser session.
+ */
+async function checkBrowserPointer(frame) {
+    const caption = frame.locator('#toolbar .pmText[aria-label^="Address"]').first();
+    const hotspot = ' 12 9, default'; // CP 100 in FBROWSER.EXE, measured from the top left.
+    const extent = 32; // Original pointer side in PM pels.
+
+    await caption.hover();
+    await frame.waitForFunction((suffix) => {
+        const caption = document.querySelector('#toolbar .pmText');
+        const shape = getComputedStyle(caption).cursor;
+
+        return shape.startsWith('url("data:image/png;base64,') && shape.endsWith(suffix);
+    }, hotspot);
+
+    const size = await caption.evaluate(async (node) => {
+        const image = new Image();
+
+        image.src = getComputedStyle(node).cursor.split('"')[1];
+        await image.decode();
+
+        return [image.width, image.height];
+    });
+
+    assert.deepEqual(size, [extent, extent]);
+    await frame.locator('#toolbar input.pmField').hover();
+    await frame.waitForFunction(
+        () => !document.querySelector('#toolbar').style.cursor.includes('url('),
+    );
 }
 
 /**
@@ -950,16 +1324,18 @@ async function checkFileDownloads(page, frame) {
  * @param {import('playwright').Frame} frame Active File Browser session.
  */
 async function fileBrowser(page, frame) {
-    const address = frame.locator('#address');
+    const address = frame.locator('#toolbar input.pmField');
 
-    await checkPMFrame(frame.locator('#frame'), false);
+    await checkPMFrame(frame.locator('#frame'));
     await checkDesktopPickers(page, frame);
     await checkFileDownloads(page, frame);
+    await checkBrowserPointer(frame);
     await checkFolderHover(frame);
     await fileSelection(page, frame);
+    await checkPopupFocus(frame, address);
     await checkBookmarkContext(frame);
     await address.fill('C:\\NOTES.TXT');
-    await address.press('Enter');
+    await address.press('NumpadEnter');
     await frame.waitForFunction(() =>
         guest.browser.runs.some((row) => row[3].includes('PM Anywhere')),
     );
@@ -1044,9 +1420,18 @@ async function checkEditorSearch(frame) {
 
     await choose(frame, 'Search', /^Replace/);
     assert.equal(await fields.first().inputValue(), 'virtual');
+    const destination = await fields.last().elementHandle();
+
     await fields.first().fill('HELLO');
     await fields.last().click();
+
+    assert.ok(await destination.evaluate((node) => node === document.activeElement));
+
     await keyboard.type('WORLD');
+
+    assert.equal(await fields.last().inputValue(), 'WORLD');
+
+    await destination.dispose();
     await clickLabel(frame, 'Ok');
     await frame.waitForFunction(editorReady);
 
@@ -1105,7 +1490,7 @@ async function checkEditorFocus(page, frame, calc) {
         await choose(frame, 'Tools', /^Calc/);
         await calc.waitForFunction(guestInFront, 'Calc');
         assert.equal(await tasks.count(), count);
-        assert.equal((await calc.evaluate(clientText))[0], '10');
+        assert.deepEqual(await calc.evaluate(calculatorDisplay), ['10']);
 
         await choose(frame, menu, entry);
         await frame.waitForFunction(guestInFront, title);
@@ -1146,12 +1531,19 @@ async function checkCalculator(page, frame) {
         await clickLabel(calc, key);
     }
 
-    assert.equal((await calc.evaluate(clientText))[0], '10');
+    assert.deepEqual(await calc.evaluate(calculatorDisplay), ['10']);
     await checkEditorFocus(page, frame, calc);
     await Promise.all([
         page.waitForEvent('framedetached', (current) => current === calc),
         calc.locator('#closeApp').click(),
     ]);
+    await frame.waitForFunction(guestInFront, title);
+    await checkEditorCaret(frame, true);
+
+    //the notebook starts its own workers even when closed at the first opportunity
+    await choose(frame, 'Options', /^Preferences/);
+    await frame.waitForFunction(guestInFront, 'Editor Options');
+    await page.keyboard.press('Escape');
     await frame.waitForFunction(guestInFront, title);
     await checkEditorCaret(frame, true);
 }
@@ -1161,9 +1553,17 @@ async function checkCalculator(page, frame) {
  * @param {import('playwright').Frame} frame Editor+ with a narrow toolbar.
  */
 async function openNarrowFind(frame) {
-    const owner = frame.page().locator('.ownerView');
+    const findButtonID = 0x7f06; // Editor+ creates the Find button with its own WC_BUTTON ID.
 
-    await frame.locator('#toolbar [aria-label="Find..."]').click();
+    const owner = frame.page().locator('.ownerView');
+    const handle = await frame.evaluate(
+        (id) => guest.buttons.find((b) => b.id === id)?.handle,
+        findButtonID,
+    );
+
+    assert.ok(handle);
+
+    await frame.locator('#control' + handle).click();
     await owner.waitFor();
 
     const outer = await owner.boundingBox();
@@ -1530,7 +1930,14 @@ async function completeSysbench(page, frame) {
 
     assert.match(state.title, / - Ready$/);
     await choose(frame, 'File', 'Expand All');
-    await frame.waitForFunction(() => !guest.busy && guest.canvas?.runs.length > 110);
+    await frame.waitForFunction(
+        () => !guest.busy && guest.canvas?.runs.some((row) => row[3].includes('Dhrystone')),
+    );
+    await frame.evaluate((height) => send('resize', guest.canvas.width, height), resultHeight);
+    await frame.waitForFunction(
+        (height) => !guest.busy && guest.canvas?.height === height,
+        resultHeight,
+    );
 
     const rows = await frame.evaluate(clientText);
 
@@ -1971,6 +2378,8 @@ async function checkFileDialogDraft(frame) {
     await frame.waitForFunction(() => guest.modal && !guest.busy && !guest.background);
     await checkFileDialogHover(frame);
 
+    await frame.locator('#filePane .pmEditorSurface canvas.pmGlyphs').waitFor();
+    assert.equal(await field.evaluate((input) => getComputedStyle(input).opacity), '0');
     assert.equal(await field.inputValue(), draft);
     assert.ok(await field.evaluate((input) => input === document.activeElement));
     assert.equal(
@@ -1980,8 +2389,39 @@ async function checkFileDialogDraft(frame) {
         draft,
     );
 
+    //Escape belongs to the window procedure and can close this dialog
+    await field.fill(original);
+}
+
+/**
+ * Applies masks as described in PMView's File Open help. Each physical Enter
+ * key filters the list. Escape dismisses the dialog through its PM owner.
+ * @param {import('playwright').Frame} frame Active PMView file dialog.
+ */
+async function checkFileNameKeys(frame) {
+    const field = frame.locator('#filePane input.pmField');
+
+    //return to the editable combo through PM tab traversal
+    await field.press('Shift+Tab');
+    await frame.page().keyboard.press('Tab');
+    assert.ok(await field.evaluate((input) => input === document.activeElement));
+
+    for (const [key, mask, visible] of [
+        ['Enter', 'JUL*.BMP', false],
+        ['NumpadEnter', '*.BMP', true],
+    ]) {
+        await field.fill(mask);
+        await field.press(key);
+        await frame.waitForFunction(() => guest.modal && !guest.busy && !guest.background);
+
+        const labels = await frame.evaluate(clientText);
+
+        assert.ok(labels.includes('JULIA.BMP'));
+        assert.equal(labels.includes('SPIRAL.BMP'), visible, mask);
+        assert.ok(await field.evaluate((input) => input === document.activeElement));
+    }
+
     await field.press('Escape');
-    assert.equal(await field.inputValue(), original);
 }
 
 /**
@@ -1993,6 +2433,35 @@ function pmViewTypeList(frame) {
     return frame.locator('#filePane select.pmField').filter({
         has: frame.locator('option').filter({ hasText: /^TIF -/ }),
     });
+}
+
+/**
+ * Checks the PM row painter and scrollbar at the actual browser density.
+ * A blank canvas or a native select with no PM image must fail the check.
+ * @param {import('playwright').Locator} surface One list canvas.
+ */
+async function checkChoiceSurface(surface) {
+    await surface.waitFor();
+
+    const result = await surface.evaluate((canvas) => {
+        const { width, height } = canvas;
+        const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+        const pixels = new Uint32Array(data.buffer);
+
+        return {
+            width,
+            height,
+            expectedWidth: Math.round(canvas.offsetWidth * devicePixelRatio),
+            expectedHeight: Math.round(canvas.offsetHeight * devicePixelRatio),
+            interpolation: getComputedStyle(canvas).imageRendering,
+            hasInk: pixels.some((pixel) => pixel !== pixels[0]),
+        };
+    });
+
+    assert.equal(result.width, result.expectedWidth);
+    assert.equal(result.height, result.expectedHeight);
+    assert.equal(result.interpolation, 'auto');
+    assert.ok(result.hasInk, 'Empty PM list image');
 }
 
 /**
@@ -2032,6 +2501,8 @@ async function checkPMViewTypeList(frame, types) {
 
     await types.click();
     await bar.waitFor();
+    await checkChoiceSurface(bar);
+    await checkChoiceSurface(pane.locator('canvas.pmPopupRows'));
 
     const bounds = await bar.boundingBox();
     const x = bounds.width / 2;
@@ -2203,7 +2674,7 @@ async function checkPMViewHelp(frame) {
     assert.equal(await frame.evaluate(() => guest.canvas.runs[0][3]), 'View');
     assert.equal(await owners.count(), 2);
 
-    await clickLabel(frame, 'Close');
+    await clickLabel(frame, 'Previous');
     await frame.waitForFunction(() => guest.modalDepth === 1 && !guest.busy);
     await owners.nth(1).waitFor({ state: 'detached' });
 
@@ -2280,6 +2751,8 @@ async function checkPMViewDialogs(frame) {
 
             if (title === 'Image Information') {
                 await frame.locator('#closeApp').click();
+            } else if (title === 'File Open' && pass !== 0) {
+                await checkFileNameKeys(frame);
             } else {
                 await clickLabel(frame, 'Cancel');
             }
@@ -2328,7 +2801,7 @@ async function checkFieldHelp(frame, target) {
 
     assert.equal(await frame.evaluate(() => guest.canvas.runs[0][3]), 'Copy/Move File');
 
-    await clickLabel(frame, 'Close');
+    await frame.locator('#closeApp').click();
     await frame.waitForFunction(() => guest.modalDepth === 1 && !guest.busy && !resizeFrame);
 
     assert.equal(await target.inputValue(), 'C:\\BACKUP');
@@ -2359,7 +2832,25 @@ async function checkPMViewCopy(frame) {
     await frame.waitForFunction(() => guest.modal && !guest.busy);
 
     const source = frame.locator('#filePane input.pmField[readonly]');
-    const target = frame.locator('#filePane select.pmField + input.pmField');
+    const target = frame.locator('#filePane input.pmField:not([readonly])').first();
+    const list = frame.locator('#filePane select.pmField[size]');
+    const bar = frame.locator('#filePane canvas.pmListBar');
+    const rows = frame.locator('#filePane canvas.pmChoiceRows');
+
+    await checkChoiceSurface(bar);
+    await rows.waitFor();
+
+    const entry = await target.boundingBox();
+    const history = await list.boundingBox();
+    const strip = await bar.boundingBox();
+    const listInset = 2; // One horizontal dialog unit on the virtual PM display.
+
+    assert.equal(history.y, entry.y + entry.height);
+    assert.equal(history.x, entry.x + listInset);
+    assert.equal(history.x + history.width, strip.x);
+    assert.equal(strip.x + strip.width, entry.x + entry.width);
+    assert.equal(strip.y, history.y);
+    assert.equal(strip.height, history.height);
 
     await source.press('End');
     await source.press('x');
@@ -2482,7 +2973,6 @@ async function checkPMViewConversion(frame) {
 
     await name.fill('COPY.PNG');
     await name.press('Enter');
-    await clickLabel(frame, 'Convert');
 
     //give the runtime time to report its own absolute output deadline
     await frame.waitForFunction(() => !guest.modal && !guest.busy, null, {
@@ -2511,8 +3001,9 @@ async function previewBitmap(frame) {
  * Checks all eight guest-selected cursors, the center and the outside.
  * The original image surface must survive pointer-only events.
  * @param {import('playwright').Frame} frame Guest with a completed selection.
+ * @param {string} outside Original PMView pointer including its hotspot.
  */
-async function checkImagePointers(frame) {
+async function checkImagePointers(frame, outside) {
     const surface = await frame.locator('#bitmap').elementHandle();
     const bounds = await frame.locator('#filePane').boundingBox();
     const before = await frame.evaluate(bitmap);
@@ -2527,7 +3018,7 @@ async function checkImagePointers(frame) {
         [90, 231, 'nesw-resize'],
         [90, 158, 'ew-resize'],
         [180, 140, 'move'],
-        [345, 252, ''],
+        [345, 252, outside], // PMView restores its own crosshair outside the selection.
     ]) {
         await frame.page().mouse.move(bounds.x + x, bounds.y + y);
         await frame.waitForFunction(
@@ -2575,8 +3066,11 @@ async function interruptSelection(frame, original) {
     await frame.waitForFunction(() => guest.tool && !guest.busy && !guest.modal);
 
     const marked = await frame.evaluate(bitmap);
+    const tool = await frame.locator('.pmTool .toolView').boundingBox();
+    const position = await frame.evaluate(() => [guest.tool.left, guest.tool.top]);
 
     assert.ok(marked !== original);
+    assert.deepEqual([tool.x - bounds.x, tool.y - bounds.y], position);
     await frame.evaluate(() => window.dispatchEvent(new Event('blur')));
     await mouse.move(bounds.x + 295, bounds.y + 190);
     await mouse.up();
@@ -2591,6 +3085,60 @@ async function interruptSelection(frame, original) {
 }
 
 /**
+ * Checks the two PM client origins, then moves the tool by its caption.
+ * An unpressed spin control must not extend the selection or steal focus.
+ * @param {import('playwright').Frame} frame PMView document.
+ * @param {import('playwright').Locator} panel Original Selection Info window.
+ */
+async function checkToolWindow(frame, panel) {
+    const mouse = frame.page().mouse;
+    const spinX = 88; // First spin control's midpoint in PM client pels.
+    const spinY = 74;
+    const shiftX = 26; // Move away from the bottom edge without clamping.
+    const shiftY = -22;
+    const view = panel.locator('.toolView');
+    const surface = await view.boundingBox();
+    const caption = await panel.locator('.toolName').boundingBox();
+    const owner = await frame.locator('#filePane').boundingBox();
+    const workspace = await frame.locator('#frame').boundingBox();
+    const outer = await panel.boundingBox();
+    const requested = await frame.evaluate(() => [guest.tool.left, guest.tool.top]);
+    const position = [surface.x - owner.x, surface.y - owner.y];
+    const selected = await frame.evaluate(bitmap);
+    const focus = await frame.evaluateHandle(() => document.activeElement);
+    // A guest desktop position below the viewport must keep the entire tool reachable.
+    const bottomTrim = outer.y + outer.height - surface.y - surface.height;
+    const lastTop = workspace.y + workspace.height - bottomTrim - surface.height - owner.y;
+
+    assert.deepEqual(position, [requested[0], Math.min(requested[1], lastTop)]);
+
+    await mouse.move(surface.x + spinX, surface.y + spinY);
+    await frame.waitForFunction(
+        () => !guest.busy && document.querySelector('.toolView').style.cursor === 'default',
+    );
+
+    assert.ok(await focus.evaluate((node) => node === document.activeElement));
+    assert.equal(await frame.evaluate(bitmap), selected);
+
+    const x = caption.x + caption.width / 2;
+    const y = caption.y + caption.height / 2;
+
+    await mouse.move(x, y);
+    await mouse.down();
+    await mouse.move(x + shiftX, y + shiftY);
+    await mouse.up();
+    await frame.waitForFunction(
+        ([left, top]) => !guest.busy && guest.tool?.left === left && guest.tool.top === top,
+        [position[0] + shiftX, position[1] + shiftY],
+    );
+
+    const moved = await view.boundingBox();
+
+    assert.deepEqual(moved, { ...surface, x: surface.x + shiftX, y: surface.y + shiftY });
+    assert.equal(await frame.evaluate(bitmap), selected);
+}
+
+/**
  * Drags over the real bitmap and checks the modeless tool, Crop and Undo.
  * @param {import('playwright').Frame} frame PMView application session.
  * @param {string} original Initial lossless bitmap data.
@@ -2599,6 +3147,16 @@ async function checkPMViewSelection(frame, original) {
     const pane = frame.locator('#filePane');
     const bounds = await pane.boundingBox();
     const mouse = frame.page().mouse;
+
+    await mouse.move(bounds.x + 345, bounds.y + 252);
+    await frame.waitForFunction(
+        () => !guest.busy && document.querySelector('#filePane').style.cursor.startsWith('url('),
+    );
+
+    const outside = await pane.evaluate((node) => node.style.cursor);
+
+    // The trial's 32-pel crosshair has its hotspot at (15, 16).
+    assert.match(outside, /^url\(.*data:image\/png;base64,.*\) 15 16, default$/);
 
     await frame.locator('#system').click();
     await frame.locator('.popup').first().waitFor();
@@ -2649,6 +3207,9 @@ async function checkPMViewSelection(frame, original) {
 
     const panel = frame.locator('.pmTool');
     const system = panel.locator('.toolSystem');
+
+    await checkToolWindow(frame, panel);
+
     const originalTool = await panel.boundingBox();
     const keyboard = frame.page().keyboard;
 
@@ -2665,7 +3226,7 @@ async function checkPMViewSelection(frame, original) {
     await system.click();
     await frame.locator('.popup button').filter({ hasText: 'Close' }).click();
     await frame.waitForFunction(() => !guest.tool && !guest.busy);
-    await checkImagePointers(frame);
+    await checkImagePointers(frame, outside);
     await choose(frame, 'Edit', /^Crop/);
     await frame.waitForFunction(() => !guest.busy && !guest.title.includes('640x420'));
 
@@ -3654,17 +4215,50 @@ async function checkListArrow(frame, overflow) {
     const arrowInset = 5; // CSS pixels from the bottom, inside the down arrow.
     const top = 0; // The samples initially show their first item.
 
-    await bar.waitFor();
+    await checkChoiceSurface(bar);
+    await checkChoiceSurface(panel.locator('canvas.pmChoiceRows'));
 
     const box = await bar.boundingBox();
-    const layout = await list.evaluate((node) => ({
-        height: node.clientHeight,
-        row: node.options[0].offsetHeight,
-        extent: node.scrollHeight,
-        offset: node.scrollTop,
-        selected: node.selectedIndex,
-    }));
+    const layout = await list.evaluate((node) => {
+        const field = guest.canvas.fields.find(
+            (item) => String(item.handle) === node.dataset.handle,
+        );
+        const rows = node.parentElement.querySelector('canvas.pmChoiceRows');
+        const scroll = node.parentElement.querySelector('canvas.pmListBar');
 
+        return {
+            left: node.offsetLeft,
+            width: node.offsetWidth,
+            top: node.offsetTop,
+            outerHeight: node.offsetHeight,
+            expectedRows: field.rows,
+            expectedBar: field.bar,
+            inside: node.offsetLeft + node.clientLeft,
+            insideWidth: node.clientWidth,
+            rowLeft: rows.offsetLeft,
+            rowWidth: rows.offsetWidth,
+            barLeft: scroll.offsetLeft,
+            barWidth: scroll.offsetWidth,
+            barTop: scroll.offsetTop,
+            barHeight: scroll.offsetHeight,
+            height: node.clientHeight,
+            row: node.options[0].offsetHeight,
+            extent: node.scrollHeight,
+            offset: node.scrollTop,
+            selected: node.selectedIndex,
+        };
+    });
+
+    assert.equal(layout.left, layout.expectedRows.x);
+    assert.equal(layout.top, layout.expectedRows.y);
+    assert.equal(layout.width, layout.expectedRows.width);
+    assert.equal(layout.outerHeight, layout.expectedRows.height);
+    assert.equal(layout.rowLeft, layout.inside);
+    assert.equal(layout.rowWidth, layout.insideWidth);
+    assert.equal(layout.barLeft, layout.expectedBar.x);
+    assert.equal(layout.barTop, layout.expectedBar.y);
+    assert.equal(layout.barWidth, layout.expectedBar.width);
+    assert.equal(layout.barHeight, layout.expectedBar.height);
     assert.ok(layout.row > 0);
     assert.equal(layout.height % layout.row, 0, 'Only complete text rows should fit');
     assert.equal(layout.extent > layout.height, overflow);
@@ -3718,6 +4312,8 @@ async function pmCheck(page) {
 
     await panel.locator('select.pmField[size]').press('End');
     await feedback('List box: Item 24');
+    assert.ok(await panel.locator('select.pmField[size]').evaluate((node) => node === document.activeElement));
+
     await clickLabel(frame, 'Check values');
     await feedback(initial);
 
@@ -3776,10 +4372,17 @@ async function checkPascalControls(frame) {
     assert.ok((await frame.evaluate(clientText)).includes('Container selection: Document'));
 
     const styles = panel.locator('select.pmField').first();
+    const popup = panel.locator('canvas.pmPopupRows');
 
     await styles.press('F4');
+    await checkChoiceSurface(popup);
+
+    const initialRows = await popup.evaluate((canvas) => canvas.toDataURL());
+
     await styles.press('ArrowDown');
+    assert.notEqual(await popup.evaluate((canvas) => canvas.toDataURL()), initialRows);
     await styles.press('Enter');
+    await popup.waitFor({ state: 'detached' });
     assert.ok((await frame.evaluate(clientText)).includes('Notebook style: Classic, left tabs'));
 
     await clickLabel(frame, 'Two');
@@ -4198,7 +4801,7 @@ async function exercise(browser, check, locale) {
 function launchBrowser() {
     switch (channel) {
         case 'firefox':
-            return firefox.launch();
+            return firefox.launch({ executablePath: process.env.PM_FIREFOX_EXECUTABLE });
 
         case 'webkit':
             return webkit.launch();

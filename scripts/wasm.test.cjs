@@ -124,12 +124,66 @@ async function typedImports() {
     assert.equal(bridge.run(handle, address, until, timeout, instructionCount, true), readFault);
     assert.deepEqual(videoTurns, [[handle, Number(address), instructionCount]]);
 
+    const countedTurns = [];
+
+    /** Records the untouched quota and distinguishes counted calls from video turns. */
+    host.pmCPU.pmRunInstructions = (...args) => {
+        countedTurns.push(args);
+
+        return writeFault;
+    };
+
+    assert.equal(bridge.run(handle, address, until, timeout, instructionCount), writeFault);
+    assert.equal(bridge.run(handle, address, until, timeout, instructionCount, true), readFault);
+    assert.deepEqual(countedTurns, [[handle, address, until, timeout, instructionCount]]);
+
     const replacementWord = 0xabcdef01;
 
     host.pmCPU = { pmReadRegister: () => replacementWord };
 
     assert.equal(bridge.readRegister(handle, register), replacementWord);
     assert.equal(bridge.run(handle, address, until, timeout, instructionCount, true), success);
+}
+
+/** Verifies the counted engine restores block accounting even when a turn throws. */
+function instructionUnits() {
+    const blockMode = 0;
+    const instructionMode = 1;
+    const units = 3; // An ordinary turn of three 16-instruction units.
+    const instructions = 48;
+    const handle = 7; // Synthetic Unicorn handle.
+    const start = 0x10000n;
+    const end = 0n;
+    const timeout = 0n;
+    const mode = { value: blockMode };
+    const wasmExports = { pmInstructions: mode };
+    const calls = [];
+    const Module = {
+        /** Simulates a trap after recording the selected counter and its units. */
+        _uc_emu_start(engine, pc, stop, micros, allowance) {
+            calls.push([mode.value, engine, pc, stop, micros, allowance]);
+
+            throw Error('CPU trap');
+        },
+    };
+
+    script('../cmd/packweb/transfers.js', { Module, wasmExports });
+
+    /** Tests the same call against a current module and an older cached one. */
+    function run() {
+        Module.pmRunInstructions(handle, start, end, timeout, units);
+    }
+
+    assert.throws(run, /CPU trap/);
+    assert.equal(mode.value, blockMode);
+
+    delete wasmExports.pmInstructions;
+
+    assert.throws(run, /CPU trap/);
+    assert.deepEqual(calls, [
+        [instructionMode, handle, start, end, timeout, instructions],
+        [blockMode, handle, start, end, timeout, units],
+    ]);
 }
 
 /** Shares verification across launches and retries failed or incomplete responses. */
@@ -311,7 +365,94 @@ async function sharedLaunch() {
     assert.equal(dialog.open, false);
 }
 
+/**
+ * Checks a candidate against the running worker even when its saved digest
+ * is correct. Explicit installations must never trigger a fallback download.
+ */
+async function compilerRecipe() {
+    const origin = 'https://pm.example/';
+    const distribution = 'pascal/vp21b279.zip';
+    const cacheHeader = 'X-PM-Cached-Compiler';
+    const kit = new TextEncoder().encode('previous units');
+    const complete = 13285685; // Byte count of the verified vp21b279.zip.
+    const original = new Uint8Array(complete);
+    const requests = [];
+    const checks = [];
+
+    let record;
+    let matches = true;
+
+    /** Emulates the same origin used by the desktop and its worker. */
+    async function request(path, options) {
+        requests.push([new URL(path, origin).href, options.mode]);
+
+        return new Response(original);
+    }
+
+    const host = script('transport.js', {
+        window: {},
+        Worker: class {},
+        location: { href: origin },
+        crypto: webcrypto,
+        btoa,
+        URL,
+        Response,
+        fetch: request,
+    });
+    const worker = script('playground/compiler.js', {
+        self: { pmBinaries: {} },
+        fetch: request,
+        /** Models Go's comparison with the active embedded recipe. */
+        pmAction(action, bytes) {
+            checks.push(matches);
+            assert.equal(action, 'current-vp');
+            assert.deepEqual(bytes, kit);
+
+            return matches;
+        },
+    });
+
+    /** Uses an in-memory record with the same binary input and metadata. */
+    host.storeArchive = async (name, url, bytes, headers) => {
+        record = { name, url, bytes, headers };
+    };
+    host.storedArchive = async (name, url) => {
+        assert.equal(name, record.name);
+        assert.equal(url, record.url);
+
+        return new Response(record.bytes, { headers: record.headers });
+    };
+
+    await host.saveCompiler(distribution, kit);
+
+    const saved = await host.readCompiler(distribution);
+    const cached = saved.headers.has(cacheHeader);
+    const bytes = new Uint8Array(await saved.arrayBuffer());
+
+    assert.equal(cached, true);
+    assert.equal(await worker.compilerInput(bytes, cached), bytes);
+    assert.deepEqual(requests, []);
+
+    matches = false;
+
+    assert.equal(await worker.compilerInput(bytes, false), bytes);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(await worker.compilerInput(bytes, cached), original);
+    assert.deepEqual(requests, [[origin + distribution, 'same-origin']]);
+    assert.deepEqual(checks, [true, false]);
+
+    record.headers['X-PM-Checksum'] = 'bad checksum';
+
+    const fallback = await host.readCompiler(distribution);
+
+    assert.equal(fallback.headers.has(cacheHeader), false);
+    assert.deepEqual(new Uint8Array(await fallback.arrayBuffer()), original);
+}
+
+test('Only automatic VP kits with the active recipe are reused', compilerRecipe);
+
 test('Wasm transfers follow live memory and engine changes', typedImports);
+test('A CPU trap restores legacy block counting', instructionUnits);
 test('A shared link waits for consent and reuses verified offline bytes', sharedLaunch);
 test('A desktop reuses successful extractions and retries failures', trialCache);
 
@@ -407,21 +548,21 @@ function suspendedMenu() {
 
     host.command(calculator);
     host.command(preferences);
-    host.dispatchMenuCommand();
+    host.dispatchInput();
 
     assert.deepEqual(calls, []);
 
     guest.busy = false;
 
-    host.dispatchMenuCommand();
-    host.dispatchMenuCommand();
+    host.dispatchInput();
+    host.dispatchInput();
 
     assert.deepEqual(calls, [['desktopCommand', calculator]]);
 
     guest.busy = false;
 
-    host.dispatchMenuCommand();
-    host.dispatchMenuCommand();
+    host.dispatchInput();
+    host.dispatchInput();
 
     assert.deepEqual(calls, [
         ['desktopCommand', calculator],
@@ -429,12 +570,12 @@ function suspendedMenu() {
     ]);
 
     host.command(calculator);
-    host.discardMenuCommands();
+    host.discardInput();
 
     guest.busy = false;
     host.desktop = false;
 
-    host.dispatchMenuCommand();
+    host.dispatchInput();
     host.command(preferences);
 
     assert.deepEqual(calls, [
@@ -445,3 +586,283 @@ function suspendedMenu() {
 }
 
 test('Guest menu commands survive a busy turn but never a window change', suspendedMenu);
+
+/** Checks local toolbar coordinates, field offsets and the captured empty region. */
+function controlClipPaths() {
+    const host = script('file-browser.js', {});
+    const left = 10; // Offset of one entry within its parent.
+    const top = 4;
+    const parts = [
+        [0, 0, 12, 24],
+        [22, 0, 40, 24],
+    ];
+    const displaced = parts.map(([l, t, r, b]) => [l + left, t + top, r + left, b + top]);
+    const path = `path('M0 0H12V24H0Z M22 0H40V24H22Z')`;
+
+    assert.equal(host.controlClip(parts), path);
+    assert.equal(host.controlClip(displaced, left, top), path);
+    assert.equal(host.controlClip([]), 'inset(50%)');
+    assert.equal(host.controlClip(), '');
+}
+
+test('Clipping preserves separate button regions through capture and release', controlClipPaths);
+
+/** Exercises PM capture during a suspended press on a live toolbar HWND. */
+function pendingToolbar() {
+    const handle = 0x218; // Synthetic PM button HWND.
+    const guest = { busy: true };
+    const calls = [];
+    const host = script('menus.js', {
+        desktop: true,
+        guest,
+        running: true,
+
+        /** Records all arguments, including the last captured point. */
+        send(...args) {
+            calls.push(args);
+        },
+    });
+
+    host.toolbarCommand(handle, 'down', 5, 7);
+    host.toolbarCommand(handle, 'move', 2, 7);
+    host.toolbarCommand(handle, 'move', -3, 7);
+    host.toolbarCommand(handle, 'up', -3, 7);
+    host.toolbarCommand(handle, 'key');
+
+    assert.deepEqual(calls, []);
+
+    guest.busy = false;
+
+    for (const phase of ['down', 'move', 'up', 'key']) {
+        host.dispatchInput();
+
+        assert.equal(calls.at(-1)[2] ?? 'key', phase);
+    }
+
+    assert.deepEqual(calls, [
+        ['desktopToolbarPointer', handle, 'down', 5, 7],
+        ['desktopToolbarPointer', handle, 'move', -3, 7],
+        ['desktopToolbarPointer', handle, 'up', -3, 7],
+        ['desktopToolbarKey', handle],
+    ]);
+
+    host.desktop = false;
+
+    host.toolbarCommand(handle, 'key');
+
+    assert.deepEqual(calls.at(-1), ['toolbarKey', handle]);
+}
+
+test('Toolbar capture and keyboard activation survive a busy guest', pendingToolbar);
+
+/** Checks coalescing and ordered release across two suspended PM callbacks. */
+function pendingGestures() {
+    const moves = 8192; // More physical samples than a typical PM input queue can hold.
+    const palette = 0x330; // Synthetic desktop tool HWND.
+    const other = 0x341;
+    const command = 0x700;
+    const noModifiers = 0;
+    const pageDown = 18; // VK_PAGEDOWN while a single-line entry has focus.
+    const escape = ['key', 0, 15, noModifiers]; // VK_ESC without a character.
+    const cancel = ['press', -1, -1]; // Lost capture outside a PM control.
+    const guest = { busy: true };
+    const calls = [];
+    const jobs = [];
+    const host = script('menus.js', {
+        desktop: false,
+        guest,
+        running: true,
+
+        /** Keeps callback delivery deterministic, including window changes. */
+        queueMicrotask(job) {
+            jobs.push(job);
+        },
+
+        /** A press can suspend the guest again before the first move. */
+        send(...args) {
+            calls.push(args);
+
+            if (args[0] === 'beginDrag') {
+                guest.busy = true;
+            }
+
+            host.resumeInput();
+        },
+    });
+
+    /** Models a resumed WASM turn, including cursor-only replies. */
+    function resume() {
+        guest.busy = false;
+
+        host.resumeInput();
+
+        while (jobs.length) {
+            jobs.shift()();
+        }
+    }
+
+    const press = ['beginDrag', 14, 19, noModifiers];
+    const release = ['drag', 84, 42, true];
+    const editor = [
+        ['focusField', palette],
+        ['entryKey', palette, 'Élan', pageDown, noModifiers],
+        ['field', palette, 'A', 1],
+        ['editDone', palette, 'A', true],
+        ['listRow', other, 2, 0, noModifiers],
+    ];
+
+    host.deferInput(press);
+
+    for (let step = 1; step <= moves; step++) {
+        host.deferInput(['drag', step, 42, false]);
+    }
+
+    host.deferInput(release);
+
+    for (const event of editor) {
+        host.deferInput(event);
+    }
+
+    host.deferInput(escape);
+    host.command(command);
+    host.deferInput(['toolPointer', palette, 1, 3, 'enter']);
+    host.deferInput(['toolPointer', palette, 3, 5, 'move']);
+    host.deferInput(['toolPointer', palette, 5, 8, 'move']);
+    host.deferInput(['toolPointer', other, 6, 8, 'move']);
+    host.deferInput(['toolPress', other, 6, 8]);
+    host.deferInput(cancel);
+
+    assert.deepEqual(calls, []);
+
+    resume();
+
+    assert.deepEqual(calls, [press]);
+
+    resume();
+
+    assert.deepEqual(calls, [
+        press,
+        ['drag', moves, 42, false],
+        release,
+        ...editor,
+        escape,
+        ['command', command],
+        ['toolPointer', palette, 1, 3, 'enter'],
+        ['toolPointer', palette, 5, 8, 'move'],
+        ['toolPointer', other, 6, 8, 'move'],
+        ['toolPress', other, 6, 8],
+        cancel,
+    ]);
+
+    guest.busy = true;
+
+    host.deferInput(press);
+    host.deferInput(release);
+    host.discardInput();
+    resume();
+
+    assert.deepEqual(calls.at(-1), cancel);
+    assert.equal(host.deferInput(press), false);
+
+    for (const blocked of ['starting', 'fileRequest', 'videoInput']) {
+        guest.busy = true;
+        guest[blocked] = true;
+
+        assert.equal(host.deferInput(release), false);
+
+        delete guest[blocked];
+    }
+}
+
+test('Pointer motion cannot displace a pending press, release or key', pendingGestures);
+
+/** Exercises a keyboard cascade across a busy PM owner, Escape and a popup change. */
+function pendingCascade() {
+    const branch = 0x651; // Synthetic submenu ID and context HWND.
+    const context = 0x740;
+    const guest = { busy: true, context: { handle: context } };
+    const root = { context };
+    const calls = [];
+    const jobs = [];
+    const entries = [{ checked: true }];
+    const parent = {
+        isConnected: true,
+        getBoundingClientRect: () => ({ right: 70, top: 15 }),
+        setAttribute: (name, value) => calls.push([name, value]),
+    };
+    const child = {
+        submenuID: branch,
+        parentButton: parent,
+        querySelector: () => ({ focus: () => calls.push(['focus']) }),
+        remove: () => calls.push(['remove']),
+    };
+    const host = script('menus.js', {
+        guest,
+        running: true,
+        menu: root,
+        queueMicrotask: (job) => jobs.push(job),
+
+        /** Supplies the live state only after WM_INITMENU. */
+        pmAction(...args) {
+            calls.push(args);
+
+            return entries;
+        },
+    });
+
+    host.menuLayer = (layer, items) => calls.push(['render', layer === child, items]);
+
+    /** Starts with an unchecked fallback snapshot, as in a PM menu resource. */
+    function open() {
+        root.layers = [root, child];
+        guest.busy = true;
+
+        host.requestMenuLayer(child, [{ checked: false }]);
+        host.focusMenu();
+
+        assert.deepEqual(calls, []);
+    }
+
+    /** Delivers the next callback and any matching WM_MENUEND in order. */
+    function resume() {
+        guest.busy = false;
+
+        host.resumeInput();
+
+        while (jobs.length) {
+            jobs.shift()();
+        }
+    }
+
+    open();
+    host.closeSubmenu(root);
+    resume();
+
+    assert.deepEqual(calls, [['aria-expanded', 'false'], ['remove']]);
+
+    calls.length = 0;
+
+    open();
+    resume();
+
+    assert.deepEqual(calls, [['submenu', branch, true], ['render', true, entries], ['focus']]);
+
+    guest.busy = true;
+
+    host.closeSubmenu(root);
+    resume();
+
+    assert.deepEqual(calls.at(-1), ['submenu', branch, false]);
+
+    calls.length = 0;
+
+    open();
+
+    guest.context.handle = context + 1;
+
+    resume();
+
+    assert.deepEqual(calls, [['aria-expanded', 'false'], ['remove']]);
+}
+
+test('A busy submenu waits for its owner and cancels stale openings', pendingCascade);

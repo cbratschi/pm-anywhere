@@ -19,6 +19,7 @@ const samples = new Map(),
 let active = 'COAST',
     compiler,
     kit,
+    cachedCompiler,
     built,
     installed,
     busy,
@@ -233,8 +234,9 @@ function receiveCompilerMessage({ data }) {
         return;
     }
 
-    if (data.kit && kit?.length > preparedKitBytes) {
+    if (data.kit && (cachedCompiler || kit?.length > preparedKitBytes)) {
         kit = data.kit;
+        cachedCompiler = false;
 
         void saveCompiler(distribution, kit);
     }
@@ -307,7 +309,7 @@ function startTools() {
         if (built && active === 'COAST' && source.value === samples.get(active)) {
             createCompiler();
             watchCompiler();
-            compiler.postMessage({ op: 'prepare', pack: kit });
+            compiler.postMessage({ op: 'prepare', pack: kit, cachedCompiler });
 
             $('run').disabled = false;
             $('original').disabled = false;
@@ -371,6 +373,7 @@ function compile() {
         createCompiler();
 
         job.pack = kit;
+        job.cachedCompiler = cachedCompiler;
     }
 
     compiler.postMessage(job);
@@ -461,9 +464,12 @@ function showAfterglow() {
 
 /**
  * Installs a local VP toolkit for the current playground.
+ * @param {ArrayBuffer} pack Original distribution or prepared compiler kit.
+ * @param {boolean} cached Require the active PMApp recipe for automatic reuse.
  */
-function install(pack) {
+function install(pack, cached = false) {
     kit = new Uint8Array(pack);
+    cachedCompiler = cached;
     installed = true;
     $('manual').hidden = true;
 
@@ -604,6 +610,7 @@ function startIDE(pack) {
         op: 'ide',
         source: source.value,
         pack: pack instanceof Uint8Array ? pack : undefined,
+        cachedCompiler,
     });
 }
 
@@ -809,7 +816,10 @@ async function start() {
         : await readCompiler(distribution);
 
     if (response.ok) {
-        install(await response.arrayBuffer());
+        install(
+            await response.arrayBuffer(),
+            !localKit && response.headers.has(compilerCacheHeader),
+        );
     } else {
         $('manual').hidden = false;
         $('loading').textContent = '';

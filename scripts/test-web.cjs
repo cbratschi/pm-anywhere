@@ -5,9 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { File } = require('node:buffer');
 const { setTimeout: sleep } = require('node:timers/promises');
-const { folderEntries, sideButton } = require('../web/file-browser.js');
+const { folderEntries } = require('../web/file-browser.js');
 const { instantiatePM } = require('../web/wasm.js');
 const { checkIntegerCPU } = require('./check-x86.cjs');
+const { resultHeight } = require('./sysbench.cjs');
 const path = require('node:path');
 const root = path.join(__dirname, '..');
 /**
@@ -98,12 +99,29 @@ function checkPMView() {
     assert.ok(Math.abs(805 - width - 2 * x) <= 1);
     assert.ok(Math.abs(601 - height - 2 * y) <= 1);
 
-    const negative = run('command', 1087);
+    const negativeCommand = 1087; // PMView 3.23, Color > Negative.
+    const bytesPerPixel = 4; // Canvas stores one byte for each RGBA channel.
+    const maxChannel = 255;
+    const alpha = bytesPerPixel - 1;
 
-    for (const row of [0, 32, 210, 419]) {
-        const pixel = 4 * (row * width + 101);
+    // A resized destination can reuse the image already painted by the host.
+    const source = large.pixels ?? view.pixels;
 
-        assert.equal(large.pixels.data[pixel] + negative.pixels.data[pixel], 255);
+    assert.deepEqual([source.width, source.height], [width, height]);
+
+    const before = source.data.slice();
+    const negative = run('command', negativeCommand);
+
+    assert.deepEqual(negative.rect, large.rect);
+    assert.deepEqual([negative.pixels.width, negative.pixels.height], [width, height]);
+    assert.equal(before.length, width * height * bytesPerPixel);
+    assert.equal(negative.pixels.data.length, before.length);
+
+    for (let offset = 0; offset < before.length; offset++) {
+        const value = before[offset];
+        const expected = offset % bytesPerPixel === alpha ? value : maxChannel - value;
+
+        assert.equal(negative.pixels.data[offset], expected);
     }
 
     const full = run('command', 1118);
@@ -128,9 +146,10 @@ function gallery() {
         'load',
         'bitmap.zip',
         asset('bitmap.zip'),
-        '',
-        'GALLERY.BMP',
+        { example: 'bitmap', arguments: 'C:\\GALLERY.BMP' },
+        'SPIRAL.BMP',
         asset('spiral.bmp'),
+        'JULIA.BMP',
         asset('julia.bmp'),
     );
 
@@ -146,20 +165,27 @@ function gallery() {
     );
     assert.equal(view.icon.width, 32);
 
-    const next = run('command', 202);
+    // Bitmap Viewer 1.20 has distinct IDs for the menu and its buttons.
+    const nextTool = 0x20ca;
+    const previousTool = 0x20cb;
+    const nextMenu = 202;
+    const previousMenu = 203;
+    const next = run('command', nextMenu);
 
     assert.notEqual(next.pixels.data[0], view.pixels.data[0]);
-    assert.deepEqual(run('command', 203).pixels.data, view.pixels.data);
+    assert.deepEqual(run('command', previousMenu).pixels.data, view.pixels.data);
 
     const single = run('command', 24330, 'C:\\JULIA.BMP');
 
     assert.match(single.title, /JULIA.BMP/);
-    assert.ok(single.buttons.filter((b) => b.id === 202 || b.id === 203).every((b) => b.disabled));
+    assert.equal(single.buttons.find((b) => b.id === nextTool)?.disabled, true);
+    assert.equal(single.buttons.find((b) => b.id === previousTool)?.disabled, true);
 
     const again = run('command', 24330, 'C:\\GALLERY.BMP');
+    const active = again.buttons.find((b) => b.id === nextTool);
 
-    assert.equal(again.buttons.find((b) => b.id === 202).disabled, false);
-    assert.notEqual(run('command', 202).pixels.data[0], again.pixels.data[0]);
+    assert.equal(active?.disabled, false);
+    assert.notEqual(run('toolbarKey', active.handle).pixels.data[0], again.pixels.data[0]);
     assert.equal(run('quit').code, 0);
     run('release');
 }
@@ -349,6 +375,60 @@ function checkBlockBudget(cpu) {
 }
 
 /**
+ * Counts short x86 loops under one instruction allowance, then resumes the
+ * same cached block in ordinary block mode. Each loop has a finite trip
+ * count so that a missing hook returns an unexpected INT3 instead of hanging.
+ * @param {object} cpu Generated x86 engine and its paired loader.
+ */
+function checkInstructionBudget(cpu) {
+    const start = 0x10000;
+    const pageBytes = 4096;
+    const untilTrap = 0n;
+    const noTimeout = 0n;
+    const unit = 1; // 16 guest instructions in the typed CPU bridge.
+    const turns = 64; // Enough to leave the branch taken across both calls.
+    const invalid = 0; // Unicorn would disable its counter.
+    const overflow = 0x10000000; // Multiplying by 16 wraps the Wasm32 counter.
+    const loops = [
+        // INC EAX, LOOP back, INT3. Eight two-instruction iterations fit.
+        { bytes: [0x40, 0xe2, 0xfd, 0xcc], completed: 8 },
+        // INC EAX, NOP, LOOP back, INT3. Stop before the sixth iteration.
+        { bytes: [0x40, 0x90, 0xe2, 0xfc, 0xcc], completed: 5 },
+    ];
+
+    for (const { bytes, completed } of loops) {
+        const engine = new cpu.Unicorn(cpu.ARCH_X86, cpu.MODE_32);
+        const handle = cpu.getValue(engine.handle_ptr, '*');
+        const entry = BigInt(start);
+
+        try {
+            engine.mem_map(start, pageBytes, cpu.PROT_READ | cpu.PROT_EXEC);
+            engine.mem_write(start, Uint8Array.from(bytes));
+            cpu.pmWriteRegister(handle, cpu.X86_REG_ECX, turns);
+
+            for (const units of [invalid, overflow]) {
+                assert.throws(
+                    () => cpu.pmRunInstructions(handle, entry, untilTrap, noTimeout, units),
+                    /Invalid CPU instruction allowance/,
+                );
+            }
+
+            assert.equal(
+                cpu.pmRunInstructions(handle, entry, untilTrap, noTimeout, unit),
+                cpu.ERR_OK,
+            );
+            assert.equal(cpu.pmReadRegister(handle, cpu.X86_REG_EAX), completed);
+            assert.equal(cpu.pmReadRegister(handle, cpu.X86_REG_EIP), start);
+            assert.equal(cpu._uc_emu_start(handle, entry, untilTrap, noTimeout, unit), cpu.ERR_OK);
+            assert.equal(cpu.pmReadRegister(handle, cpu.X86_REG_EAX), completed + 1);
+            assert.equal(cpu.pmReadRegister(handle, cpu.X86_REG_EIP), start);
+        } finally {
+            engine.close();
+        }
+    }
+}
+
+/**
  * Runs one SysBench command through its last cooperative turn. Notices
  * from a helper count as failures even if the parent returns to Ready.
  * @param {number} command Menu command from the original application.
@@ -391,7 +471,9 @@ async function checkSysbenchScores() {
     assert.ok(await runBenchmark(5190));
     assert.ok(await runBenchmark(5308));
 
-    const rows = run('command', 5108).canvas.runs.map((row) => row[3]);
+    const expandAll = 5108;
+    const tree = run('command', expandAll).canvas;
+    const rows = run('resize', tree.width, resultHeight).canvas.runs.map((row) => row[3]);
     const dhrystone = rows.find((row) => row.includes('Dhrystone'));
     const disks = rows.filter((row) => /^Disk .*Megabytes\/second/.test(row));
     const total = rows.find((row) => row.includes('Simultaneous I/O-marks'));
@@ -420,6 +502,7 @@ async function test() {
 
     checkMemoryTransfers(pmCPU);
     checkBlockBudget(pmCPU);
+    checkInstructionBudget(pmCPU);
     checkIntegerCPU(pmCPU);
 
     const go = new Go();
@@ -446,13 +529,17 @@ async function test() {
     }
 
     if (fs.existsSync(path.join(root, 'apps/sysb095d.zip'))) {
-        let config = run('load', 'sysb095d.zip', read('apps/sysb095d.zip'), 'SYSBENCH.EXE');
+        const selection = { member: 'SYSBENCH.EXE', example: 'sysbench' };
+
+        let config = run('load', 'sysb095d.zip', read('apps/sysb095d.zip'), selection);
 
         while (config.busy) {
             config = run('resume');
         }
 
         assert.ok(config.modal && config.canvas.fields.length);
+        assert.match(config.output, /config\.sys\.\.\.OK/i);
+        assert.doesNotMatch(config.output, /DosOpen|DosDevIOCtl/);
 
         let main = run('command', 5279);
 
@@ -462,17 +549,21 @@ async function test() {
 
         assert.match(main.title, /SysBench.*Ready/);
 
-        await checkSysbenchScores();
+        if (!process.env.PMANYWHERE_SKIP_SYSBENCH_SCORES) {
+            await checkSysbenchScores();
+            console.log('SysBench Dhrystone, simultaneous disk I/O and CD CPU usage passed.');
+        }
 
         assert.equal(run('quit').code, 0);
         run('release');
-        console.log('SysBench Dhrystone, simultaneous disk I/O and CD CPU usage passed.');
+        console.log('SysBench startup and virtual device detection passed.');
     }
 
     if (fs.existsSync(path.join(root, 'apps/mixom200.zip'))) {
         const settings = run('load', 'mixom200.zip', read('apps/mixom200.zip'), 'MIXOMAT.EXE');
 
         assert.ok(settings.modal);
+        assert.equal(settings.letters, 'C');
         assert.equal(settings.canvas.controls.width, settings.canvas.width);
         assert.equal(settings.canvas.fields[0].text, '220H');
 
@@ -591,7 +682,7 @@ async function fileBrowser() {
         'load',
         'fbrowser.zip',
         asset('fbrowser.zip'),
-        'FBROWSER.EXE',
+        { member: 'FBROWSER.EXE', example: 'files', arguments: 'C:\\' },
         'NOTES.TXT',
         asset('notes.txt'),
         'HELLO.XML',
@@ -611,7 +702,7 @@ async function fileBrowser() {
     const navigationCount = 4;
     const labels = ['Unregistered', 'A:', 'B:', 'C:'];
 
-    assert.equal(open.browser.letters, 'C');
+    assert.equal(open.letters, 'C');
     assert.equal(open.buttons.length, navigationCount + labels.length);
     assert.deepEqual(
         open.buttons.slice(navigationCount).map((b) => b.label),
@@ -644,7 +735,8 @@ async function fileBrowser() {
     assert.ok(open.browser.icons.every((icon) => icon[4].width === 20 && icon[4].height === 20));
 
     for (const b of open.buttons.slice(0, navigationCount)) {
-        assert.equal(b.icon.width, 20);
+        assert.equal(b.icon.width, b.width);
+        assert.equal(b.icon.height, b.height);
     }
 
     const root = run('resize', 740, 408);
@@ -658,7 +750,9 @@ async function fileBrowser() {
 
     assert.equal(tick.hoverDelay, 100);
 
-    const rotated = run('pointerTimeout', tick.hoverWindow, tick.hoverSerial).browser;
+    await sleep(tick.hoverDelay);
+
+    const rotated = run('workerWake').browser;
 
     assert.notEqual(rotated.hoverSerial, tick.hoverSerial);
     run('move', -1, -1);
@@ -698,31 +792,73 @@ async function fileBrowser() {
     assert.equal(run('activateFrame', second.frameID), true);
     assert.equal(run('quit').frameID, context.frameID);
 
+    // The guest may replace the entire strip when the viewer changes.
+    const nav = { back: 102, forward: 103, home: 104, reload: 105, cancel: 141 };
+
+    /** Clicks the live button, including the same tracking path as the UI. */
+    function activate(id) {
+        const button = run('snapshot').buttons.find((b) => b.id === id);
+
+        assert.ok(button && !button.disabled, 'expected enabled toolbar button ' + id);
+
+        const x = Math.floor(button.width / 2);
+        const y = Math.floor(button.height / 2);
+
+        run('toolbarPointer', button.handle, 'enter', x, y);
+        run('toolbarPointer', button.handle, 'down', x, y);
+
+        const result = run('toolbarPointer', button.handle, 'up', x, y);
+
+        run('toolbarPointer', button.handle, 'leave', x, y);
+
+        return result.browser;
+    }
+
     const notes = run('click', row[0] + 3, row[1] + 6);
 
     assert.match(notes.browser.address, /NOTES\.TXT/);
     assert.ok(notes.browser.runs.some((r) => r[3].includes('PM Anywhere')));
-    assert.equal(run('command', 102).browser.address, 'C:\\');
-    assert.equal(run('command', 103).browser.address, notes.browser.address);
-    assert.equal(run('command', 102).browser.address, 'C:\\');
+    assert.equal(activate(nav.back).address, 'C:\\');
+    assert.equal(activate(nav.forward).address, notes.browser.address);
+    assert.equal(activate(nav.back).address, 'C:\\');
 
-    const popup = run('history').browser.popup;
+    const noModifiers = 0; // No KC_* modifiers during a primary press.
+    const escape = 15; // OS/2 VK_ESC.
+
+    /** Click both controls through the physical pointer path used by the hosts. */
+    function clickFrame(box, opensOnPress) {
+        const x = Math.floor(box.x + box.width / 2);
+        const y = -Math.ceil(box.y + box.height / 2);
+        const down = run('beginDrag', x, y, noModifiers);
+
+        assert.equal(Boolean(down.browser.popup), opensOnPress);
+
+        return run('drag', x, y, true).browser;
+    }
+
+    const { field, entry } = open.browser;
+    const buttonLeft = entry.x + entry.width;
+    const arrow = { ...field, x: buttonLeft, width: field.x + field.width - buttonLeft };
+    const popup = clickFrame(arrow, true).popup;
 
     assert.deepEqual(
         popup.runs.map((r) => r[3]),
         ['C:\\', notes.browser.address],
     );
     assert.equal(popup.width, open.browser.field.width);
-    assert.equal(run('popupKey', 15).browser.popup, null);
-    run('history');
+    assert.equal(run('dismissPopup').browser.popup, null);
+    clickFrame(arrow, true);
     assert.equal(run('popupKey', 24).browser.popup.runs[1][2], -45);
     assert.equal(run('popupKey', 30).browser.address, notes.browser.address);
 
-    const previous = run('history').browser.popup.runs[1];
+    const previous = clickFrame(arrow, true).popup.runs[1];
 
     assert.equal(run('popupClick', previous[0] + 1, previous[1] + 6).browser.address, 'C:\\');
+    clickFrame(arrow, true);
+    assert.equal(run('popupKey', escape).browser.popup, null);
+
     run('import', 'TEST.TXT', Buffer.from('Reloaded in Wasm.'));
-    assert.ok(run('command', 105).browser.runs.some((r) => r[3] === 'TEST.TXT'));
+    assert.ok(activate(nav.reload).runs.some((r) => r[3] === 'TEST.TXT'));
     assert.ok(
         run('address', 'C:\\TEST.TXT').browser.runs.some((r) => r[3] === 'Reloaded in Wasm.'),
     );
@@ -730,7 +866,7 @@ async function fileBrowser() {
     const xml = run('address', 'C:\\HELLO.XML');
 
     assert.ok(xml.browser.runs.some((r) => r[3] === 'hello'));
-    assert.equal(run('command', 104).browser.address, 'about:help');
+    assert.equal(activate(nav.home).address, 'about:help');
     run(
         'import',
         'LONG.TXT',
@@ -752,13 +888,24 @@ async function fileBrowser() {
 
     assert.equal(rows[0][0], 'Manuals/Readme.txt');
 
+    const beforeMount = run('snapshot').browser;
     const mounted = run('mount', 'D', rows);
+    const snapshot = run('snapshot');
+    const afterMount = snapshot.browser;
 
     assert.equal(mounted.path, 'D:\\');
 
-    const drive = run('address', mounted.path).browser;
+    assert.equal(afterMount.address, beforeMount.address);
+    assert.equal(snapshot.letters, 'CD');
+    assert.deepEqual(
+        afterMount.runs.map((row) => row[3]),
+        beforeMount.runs.map((row) => row[3]),
+    );
 
-    assert.equal(drive.letters, 'CD');
+    const navigation = run('address', mounted.path);
+    const drive = navigation.browser;
+
+    assert.equal(navigation.letters, 'CD');
     assert.ok(drive.runs.some((r) => r[3] === 'MANUALS'));
 
     const folder = drive.icons.find((r) => r[0] >= drive.split + drive.tree);
@@ -780,15 +927,30 @@ async function fileBrowser() {
     assert.ok(doc.runs.some((r) => r[3] === 'Mounted inside Wasm.'));
     assert.equal(typeof pmAction('mount', 'E', [['../escape', Buffer.alloc(1)]]), 'string');
 
-    const back = run('address', 'C:\\');
+    // The guest only enumerates drives when the user reopens the tree.
+    const showTree = 189; // File Browser 1.01, View > Show tree.
 
-    assert.equal(back.browser.letters, 'CD');
+    let back = run('address', 'C:\\');
+
+    for (const visible of [false, true]) {
+        const pane = back.browser;
+        const x = Math.floor((pane.width + pane.tree) / 2);
+        const y = Math.floor(pane.height / 2);
+
+        assert.ok(run('context', x, y).context);
+
+        back = run('command', showTree);
+
+        assert.equal(back.browser.tree > 0, visible);
+    }
+
+    assert.equal(back.letters, 'CD');
     assert.deepEqual(
         back.buttons.slice(navigationCount).map((b) => b.label),
         [...labels, 'D:'],
     );
 
-    const rootD = run('command', 153).browser;
+    const rootD = activate(back.buttons.find((b) => b.label === 'D:').id);
 
     assert.equal(rootD.address, 'D:\\');
 
@@ -811,26 +973,6 @@ async function fileBrowser() {
     assert.ok(item);
     assert.equal(run('click', item[0] + 2, item[1] + 6).browser.address, 'D:\\MANUALS');
 
-    for (const [button, id] of [
-        [3, 102],
-        [4, 103],
-    ]) {
-        let cancelled = 0;
-
-        const commands = ['mousedown', 'mouseup', 'auxclick'].map((type) =>
-            sideButton({
-                button,
-                type,
-                preventDefault() {
-                    cancelled++;
-                },
-            }),
-        );
-
-        assert.equal(cancelled, 3);
-        assert.deepEqual(commands, [0, id, 0]);
-    }
-
     const treeMenu = run('context', 24, branch[1] + 6).context;
 
     assert.ok(treeMenu.items.some((i) => i.label.includes('Rescan')));
@@ -842,11 +984,17 @@ async function fileBrowser() {
     run('dismissContext');
 
     const opened = run('address', 'C:\\NOTES.TXT');
-    const previousButton = opened.buttons.find((b) => b.id === 102);
-    const historyPopup = run('buttonMenu', previousButton.handle).browser.popup;
+    const previousButton = opened.buttons.find((b) => b.id === nav.back);
+    const historyPopup = run(
+        'toolbarPointer',
+        previousButton.handle,
+        'context',
+        Math.floor(previousButton.width / 2),
+        Math.floor(previousButton.height / 2),
+    ).browser.popup;
 
     assert.match(historyPopup.text, /History Back/);
-    run('popupKey', 15);
+    assert.equal(run('popupKey', escape).browser.popup, null);
 
     const textMenu = run('context', 390, 195).context;
     const goBack = textMenu.items.find((b) => b.label.includes('Back'));
@@ -854,14 +1002,16 @@ async function fileBrowser() {
     assert.ok(goBack);
     assert.equal(run('command', goBack.id).browser.address, 'D:\\MANUALS');
 
-    const bookmarks = run('bookmarks').browser.popup;
+    const bookmarks = clickFrame(open.browser.caption, false).popup;
     const settings = bookmarks.runs.find((r) => r[3] === 'Settings');
     const hover = run('popupMove', bookmarks.handle, settings[0] + 3, settings[1] + 6).browser
         .popup;
 
     assert.ok(hover.serial && hover.delay);
 
-    const submenu = run('popupTimeout', hover.handle, hover.serial).browser.popup;
+    await sleep(hover.delay);
+
+    const submenu = run('workerWake').browser.popup;
 
     assert.equal(submenu.parents.length, 1);
 
@@ -872,7 +1022,10 @@ async function fileBrowser() {
 
     const reopened = run('popupMove', bookmarks.handle, settings[0] + 3, settings[1] + 6).browser
         .popup;
-    const again = run('popupTimeout', reopened.handle, reopened.serial).browser.popup;
+
+    await sleep(reopened.delay);
+
+    const again = run('workerWake').browser.popup;
     const general = again.runs.find((r) => r[3] === 'General');
     const form = run('popupClick', general[0] + 3, general[1] + 6).browser;
 
@@ -890,7 +1043,7 @@ async function fileBrowser() {
     assert.ok(changed.some((f) => f.text === '17'));
     assert.ok(changed.some((f) => f.choices?.includes('Bottom')));
 
-    const cancelled = run('command', 141).browser;
+    const cancelled = activate(nav.cancel);
 
     assert.ok(cancelled.fields.some((f) => f.text === '10'));
 

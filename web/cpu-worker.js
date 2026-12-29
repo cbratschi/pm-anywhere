@@ -99,7 +99,7 @@ class PMWorkerCPU {
     /**
      * Maps exactly the snapshot supplied by the owner, then discards it.
      * Even a page fault retries from the beginning of the same CPU turn.
-     * @param {object} job Saved x86 state, block allowance and page list.
+     * @param {object} job Saved x86 state, CPU allowance and page list.
      * @returns {object} Uncommitted result or a request for serial replay.
      */
     run(job) {
@@ -135,7 +135,7 @@ class PMWorkerCPU {
     execute(job) {
         const codeSelector = 8; // First non-null entry in PM Anywhere's GDT.
         const untilTrap = 0n;
-        const noTimeout = 0n; // Block count bounds execution.
+        const noTimeout = 0n; // The owner supplies a bounded CPU allowance.
         const breakpointBytes = 1; // INT3.
         const { cpu, engine, handle, context } = this;
 
@@ -151,7 +151,8 @@ class PMWorkerCPU {
 
         const entry = cpu.pmReadRegister(handle, cpu.X86_REG_EIP);
         const start = performance.timeOrigin + performance.now();
-        const status = cpu._uc_emu_start(handle, BigInt(entry), untilTrap, noTimeout, job.count);
+        const emulate = cpu.pmRunInstructions ?? cpu._uc_emu_start;
+        const status = emulate(handle, BigInt(entry), untilTrap, noTimeout, job.count);
         const end = performance.timeOrigin + performance.now();
 
         if (this.device) {

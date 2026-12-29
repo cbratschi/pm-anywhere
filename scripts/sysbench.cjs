@@ -6,6 +6,10 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
+// SysBench 0.9.5d reports 156 rows of 16 PM pels with the default devices.
+// Include the blank rows between sections when requesting the complete tree.
+const resultHeight = 156 * 16;
+
 const sections = [
     ['Graphics', 'PM Graphics', 8],
     ['CPU integer', 'CPU integer', 4],
@@ -139,7 +143,7 @@ function main(args) {
     console.log('Compared 105 measurements and 10 totals in', output);
 }
 
-module.exports = { scores, compare };
+module.exports = { scores, compare, resultHeight };
 
 if (require.main === module) {
     main(process.argv.slice(2));

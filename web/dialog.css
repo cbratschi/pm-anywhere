@@ -69,8 +69,7 @@ button.setting::after {
     --pm-recessed-edge: var(--pm-shade) white white var(--pm-shade);
 }
 
-/* Seamless resize grips cover the outer relief. Only fixed frames and
-   windows without grips expose the single raised border underneath. */
+/* Themes with raised frames show their relief under the resize grips. */
 #frame:is(.fixedDialog, .full, .workerDisplay)::before,
 .pmDialog,
 .pmTool {
@@ -99,6 +98,18 @@ button.setting::after {
     background: var(--pm-face);
     color: black;
     font: 13px/1.35 Arial, sans-serif;
+}
+
+/* Warp 4 uses two thin rules inside the same four-pel frame on fixed
+   dialogs and resizable documents. Keep the entire grip interactive. */
+#frame.warp4::before,
+body:is(.warp4, :has(#frame.warp4)) .pmDialog {
+    border: 1px solid;
+    border-color: #808080 black black #808080;
+    box-shadow: inset 1px 1px white, inset -1px -1px #808080;
+}
+body:is(.warp4, :has(#frame.warp4)) .pmDialog {
+    padding: calc(var(--pm-inset) - 1px);
 }
 
 body:is(.candybarz, :has(#frame.candybarz)) .pmCaption b {
@@ -218,19 +229,19 @@ body:is(.warp3, :has(#frame.warp3)) .pmCaption button {
     gap: 8px;
 }
 
-/* Like WC_BUTTON, keep the outer black rule and reverse both inner edges
-   on press. The dotted keyboard focus is independent of the default rule. */
+/* WC_BUTTON reserves the black rim for the default action. Reversing
+   the inner bevel on press leaves the keyboard focus independent. */
 .pmBody button {
     appearance: none;
     min-width: 76px;
     max-width: 100%;
     padding: 4px 12px;
-    border: 1px solid black;
+    border: 1px solid;
+    border-color: #808080 white white #808080;
     border-radius: 0;
     background: var(--pm-face);
     color: black;
-    box-shadow: inset 1px 1px white, inset -1px -1px var(--pm-shade),
-        inset 2px 2px white, inset -2px -2px #808080;
+    box-shadow: inset 2px 2px white, inset -2px -2px #808080;
     font: inherit;
     line-height: 15px;
     white-space: normal;
@@ -238,8 +249,7 @@ body:is(.warp3, :has(#frame.warp3)) .pmCaption button {
 }
 .pmBody button:active {
     padding: 5px 11px 3px 13px;
-    box-shadow: inset 1px 1px var(--pm-shade), inset -1px -1px white,
-        inset 2px 2px #808080, inset -2px -2px white;
+    box-shadow: inset 2px 2px #808080, inset -2px -2px white;
 }
 .pmBody button:focus-visible {
     outline: 1px dotted;
@@ -247,7 +257,7 @@ body:is(.warp3, :has(#frame.warp3)) .pmCaption button {
 }
 .pmBody button[autofocus],
 .pmBody button:is([value='open'], [value='save'], [value='export']) {
-    border-width: 2px;
+    border: 2px solid black;
     margin: -1px;
 }
 

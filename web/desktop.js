@@ -277,6 +277,17 @@ function dispose(task) {
  * @param {HTMLElement} node Live session or frozen owner.
  */
 function fitWorkspace(node) {
+    if (node.classList.contains('desktopClient')) {
+        const natural = 1;
+        const width = Math.max(natural, Number(node.dataset.clientWidth));
+        const height = Math.max(natural, Number(node.dataset.clientHeight));
+        const scale = Math.min(natural, workspace.clientWidth / width, workspace.clientHeight / height);
+
+        node.style.setProperty('--surface-scale', String(scale || natural));
+
+        return;
+    }
+
     const fixed = node.classList.contains('fixedDialog');
     const toolbar = parseFloat(node.style.getPropertyValue('--toolbar-width'));
     const compact = !fixed && toolbar > workspace.clientWidth;
@@ -326,7 +337,7 @@ function placeWindow(node, left, top) {
 
     fitWorkspace(node);
 
-    if (node.classList.contains('full')) {
+    if (node.matches('.full, .desktopClient')) {
         return;
     }
 
@@ -617,7 +628,7 @@ function taskButton(name, key) {
  * @param {string|null} key Catalog program or null for a selected file.
  * @param {object} [options] Guest files, existing launch progress or a frame owner.
  */
-function launch(key, { file, inputs, owner, handle, kit, start, family, progress } = {}) {
+function launch(key, { file, inputs, options, owner, handle, kit, start, family, progress } = {}) {
     closeMenus();
 
     byId('notice').hidden = true;
@@ -647,6 +658,7 @@ function launch(key, { file, inputs, owner, handle, kit, start, family, progress
         key,
         file,
         inputs,
+        options,
         engine,
         //only guest-created windows share style, never two independent launches
         family: owner?.family || family || { style: stylePicker.value },
@@ -707,8 +719,9 @@ function launch(key, { file, inputs, owner, handle, kit, start, family, progress
  * its drive. A standalone IPF book opens in a separate reader, even while
  * another program has focus.
  * @param {FileList|File[]} files Files explicitly selected or dropped by the user.
+ * @param {object} [options] Archive member, private launcher arguments and virtual directory.
  */
-function openFiles(files) {
+function openFiles(files, options) {
     const selected = Array.from(files);
     const libraries = selected.filter((file) => /\.dll$/i.test(file.name));
     const programs = selected.filter((file) => /\.(exe|zip)$/i.test(file.name));
@@ -736,7 +749,7 @@ function openFiles(files) {
         } else if (/\.(exe|zip)$/i.test(file.name)) {
             const inputs = programs.length === 1 ? [...libraries, ...documents] : libraries;
 
-            launch(null, { file, inputs });
+            launch(null, { file, inputs, options });
         } else if (programs.length === 1) {
             continue;
         } else if (/\.(hlp|inf)$/i.test(file.name)) {
@@ -859,6 +872,7 @@ async function startSession(task, acceptsTrialFiles) {
         key: task.key,
         file: task.file,
         inputs: task.inputs,
+        options: task.options,
         font: fontFile,
         kit: files ? null : task.kit,
         trial: files,
@@ -873,6 +887,7 @@ async function startSession(task, acceptsTrialFiles) {
     task.start = null;
     task.file = null;
     task.inputs = null;
+    task.options = null;
 }
 
 /**
@@ -1051,6 +1066,13 @@ function onSessionMessage(event) {
             node.classList.toggle('fixedDialog', data.fixed);
             node.classList.toggle('guestScreen', data.screen);
             node.classList.toggle('verticalBar', data.verticalBar);
+            node.classList.toggle('desktopClient', !!data.placement);
+
+            if (data.placement) {
+                node.dataset.clientWidth = String(data.placement.width);
+                node.dataset.clientHeight = String(data.placement.height);
+                node.classList.remove('compact');
+            }
 
             if (!data.fixed && !data.screen) {
                 placeWindow(node);
@@ -1229,9 +1251,11 @@ async function init() {
     //a private offline launcher can supply local File objects before startup
     if (location.protocol === 'file:' && offlineKit?.startFiles?.length) {
         const files = offlineKit.startFiles;
+        const options = offlineKit.startOptions;
 
         delete offlineKit.startFiles;
-        openFiles(files);
+        delete offlineKit.startOptions;
+        openFiles(files, options);
 
         return;
     }

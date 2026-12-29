@@ -80,7 +80,7 @@ class PMProcessorPool {
      * Transfers a disposable x86 context and page copies to a free worker.
      * @param {number} index Stable worker slot for this turn.
      * @param {number} context Saved process CPU context.
-     * @param {number} count Maximum translated blocks.
+     * @param {number} count Maximum whole units of 16 guest instructions.
      * @param {object[]} pages Validated input snapshots.
      * @returns {boolean} Whether the worker accepted the job.
      */

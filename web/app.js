@@ -3,11 +3,6 @@
 // Bound the number of companion files supplied to a single program launch.
 const guestInputLimit = 32;
 
-// Reserve both PM frame edges and the trailing toolbar margin. Match the
-// native adapter's upper bound for applications that lay out very wide bars.
-const toolbarInsets = 14;
-const toolbarLimit = 900;
-
 const sessionMode = window.frameElement?.pmMode || location.hash;
 const ideFrame = sessionMode === '#vp' && parent !== window;
 const desktop = (sessionMode === '#desktop' && parent !== window) || ideFrame;
@@ -109,6 +104,9 @@ const label = (text) => {
 // Each suspended PM frame owns its zoom state and any uncommitted editor text.
 const suspendedFrames = new Map();
 
+// A PM entry key can yield inside its owner before the next complete frame.
+let pendingEntry = null;
+
 let hasDemo = false,
     cpuModule,
     session = 0;
@@ -118,6 +116,7 @@ let guest,
     graphical = false,
     workerTimer,
     drag,
+    titleTarget,
     running = false;
 let menuSignature = '',
     resizeFrame = 0,
@@ -173,14 +172,14 @@ function status() {
 function endSession() {
     playback.stop();
     suspendedFrames.clear();
-    discardMenuCommands();
+    discardInput();
     notifyDesktop('close');
-    pointerTimer(null);
     renderPopup(null);
     dismiss(false);
     clearTimeout(workerTimer);
 
     pendingStyle = false;
+    pendingEntry = null;
     running = false;
     guest = null;
 
@@ -242,16 +241,11 @@ function toolbar(first) {
 
     if (first) {
         bar.replaceChildren();
-        bar.classList.toggle('fileTools', !!guest.browser);
-
-        if (guest.browser) {
-            fileTools(bar);
-        }
     }
 
     const live = new Set(guest.buttons.map((b) => 'control' + b.handle));
 
-    for (const b of bar.querySelectorAll('button:not(#comboArrow)')) {
+    for (const b of bar.querySelectorAll('.pmToolbarButton')) {
         if (!live.has(b.id)) {
             b.remove();
         }
@@ -259,9 +253,7 @@ function toolbar(first) {
 
     bar.style.height = guest.toolbarHeight + 'px';
 
-    const extent = Math.max(...guest.buttons.map((b) => b.x + b.width), 0);
-    const minimum =
-        extent && guest.toolbarHeight ? Math.min(extent + toolbarInsets, toolbarLimit) : 0;
+    const minimum = guest.toolbarMinimum;
 
     if (minimum !== toolbarWidth) {
         toolbarWidth = minimum;
@@ -269,9 +261,9 @@ function toolbar(first) {
         if (desktop) {
             notifyDesktop('toolbar', { width: minimum });
         } else if (minimum) {
-            frame.style.minWidth = 'min(' + minimum + 'px, 100%)';
+            frame.style.setProperty('--toolbar-width', minimum + 'px');
         } else {
-            frame.style.removeProperty('min-width');
+            frame.style.removeProperty('--toolbar-width');
         }
     }
 
@@ -279,22 +271,11 @@ function toolbar(first) {
         let b = el('control' + tool.handle);
 
         if (!b) {
-            b = button('', () => command(tool.id));
+            b = document.createElement('button');
             b.id = 'control' + tool.handle;
+            b.className = 'pmToolbarButton';
 
-            if (
-                guest.browser &&
-                (tool.id === fileCommands.back || tool.id === fileCommands.forward)
-            ) {
-                historyButton(b, tool);
-            }
-
-            b.classList.toggle('userButton', tool.ownerDraw);
-
-            if (!tool.icon) {
-                b.textContent = tool.label || String(tool.id);
-            }
-
+            bindToolbarButton(b, tool.handle);
             bar.append(b);
         }
 
@@ -311,13 +292,8 @@ function toolbar(first) {
             bottom: tool.y + 'px',
             width: tool.width + 'px',
             height: tool.height + 'px',
+            clipPath: controlClip(tool.clips),
         });
-
-        if (tool.glyphs) {
-            b.replaceChildren(glyphCanvas(tool.glyphs, tool.label));
-        } else if (tool.label && b.textContent !== tool.label) {
-            b.textContent = tool.label;
-        }
 
         const text = guest.menus
             .flatMap((m) => m.children)
@@ -325,22 +301,18 @@ function toolbar(first) {
 
         b.setAttribute(
             'aria-label',
-            guest.browser ? tool.label || toolName(tool.id) : text ? label(text) : String(tool.id),
+            tool.label || (text ? label(text) : local('Button ', 'Schaltfläche ') + tool.id),
         );
 
+        // Keep a fully covered control attached for its captured release.
+        const skipFocus = -1;
+        const normalFocus = 0;
+
+        b.tabIndex = tool.clips?.length === 0 ? skipFocus : normalFocus;
         b.disabled = tool.disabled;
     }
 
-    // Populate the bar first so its :empty rule cannot hide it during measurement.
-    bar.querySelector('.toolBackground')?.remove();
-    bar.classList.toggle('paintedTools', !!guest.toolbarMarks?.length);
-
-    if (guest.toolbarMarks?.length) {
-        const background = marksLayer(bar, guest.toolbarMarks, guest.toolbarHeight);
-
-        background.classList.add('toolBackground');
-        bar.prepend(background);
-    }
+    renderStrip(bar, guest.strip);
 }
 
 /**
@@ -379,11 +351,69 @@ function positionBitmap() {
     bitmap.style.transform = `translate(${x}px,${y}px) scale(${scaleX},${scaleY})`;
 }
 
+// The guest owns the size of an unframed top-level window. Keep its
+// client in desktop coordinates and let owned popups extend beyond it.
+let desktopSizeKey = '';
+
+/**
+ * Anchors one side in the unused logical space, measured in whole PM pels.
+ * @param {number} fraction Position between the near and far desktop edges.
+ * @param {number} size Guest extent on this axis.
+ * @returns {string} CSS position that follows workspace resizes.
+ */
+function desktopOffset(fraction, size) {
+    return `round(nearest, (100% - ${size}px) * ${fraction}, 1px)`;
+}
+
+/**
+ * Leaves other tasks clickable through the transparent parts of a desktop
+ * session. An open popup needs the whole workspace for outside clicks.
+ * @param {object} [placement] Top-left anchor and guest client extent.
+ * @returns {boolean} Whether the host must recompute its available area.
+ */
+function placeDesktopClient(placement) {
+    const size = placement ? placement.width + 'x' + placement.height : '';
+    const changed = desktopSizeKey !== size;
+
+    desktopSizeKey = size;
+
+    if (placement) {
+        const { width, height, left, top, visible } = placement;
+        const x = desktopOffset(left, width);
+        const y = desktopOffset(top, height);
+
+        frame.style.setProperty('--desktop-left', x);
+        frame.style.setProperty('--desktop-top', y);
+        frame.style.setProperty('--desktop-width', width + 'px');
+        frame.style.setProperty('--desktop-height', height + 'px');
+
+        if (desktop) {
+            const tracking = guest.context || (guest.canvas ?? guest.browser)?.popup;
+            const right = `calc(100% - ${x} - ${width}px)`;
+            const bottom = `calc(100% - ${y} - ${height}px)`;
+
+            frameElement.style.clipPath = tracking ? '' : `inset(${y} ${right} ${bottom} ${x})`;
+        }
+
+        frame.classList.toggle('desktopHidden', !visible);
+    } else if (changed) {
+        frame.classList.remove('desktopHidden');
+
+        if (desktop) {
+            frameElement.style.removeProperty('clip-path');
+        }
+    }
+
+    frame.classList.toggle('desktopClient', !!placement);
+
+    return changed;
+}
+
 /**
  * Applies the latest guest snapshot to the active frame.
  * @param {boolean} first Whether to rebuild frame-dependent controls.
  * @param {boolean} [restoring] Whether the desktop is restoring saved owner bounds.
- * @param {boolean} [keepFields] Whether a passive repaint left the dialog fields unchanged.
+ * @param {Set<string>|false} [keepFields] Unchanged controls during a repaint.
  */
 function render(first, restoring = false, keepFields = false) {
     drawTitle();
@@ -418,7 +448,9 @@ function render(first, restoring = false, keepFields = false) {
         drawCaption();
     }
 
-    const fixed = !!guest.canvas?.dialog;
+    const placement = guest.placement;
+    const moved = placeDesktopClient(placement);
+    const fixed = !!(guest.canvas ?? guest.browser)?.dialog;
     const screen = !!guest.fullScreen;
     const bar = guest.browser?.scroll;
     const verticalBar = !!guest.canvas?.scrollWidth || (bar?.width > 0 && bar.height > bar.width);
@@ -426,9 +458,10 @@ function render(first, restoring = false, keepFields = false) {
     if (
         frame.classList.contains('fixedDialog') !== fixed ||
         frame.classList.contains('guestScreen') !== screen ||
-        frame.classList.contains('verticalBar') !== verticalBar
+        frame.classList.contains('verticalBar') !== verticalBar ||
+        moved
     ) {
-        notifyDesktop('bounds', { fixed, screen, verticalBar });
+        notifyDesktop('bounds', { fixed, screen, verticalBar, placement });
     }
 
     frame.classList.toggle('fixedDialog', fixed);
@@ -492,7 +525,7 @@ function connectEngine(engine) {
          * Selects the requested guest frame before forwarding an engine call.
          */
         engine.invoke = (id, args) => {
-            if (id && !['chrome', 'caption'].includes(args[0])) {
+            if (id && !['chrome', 'caption', 'menuCaptions'].includes(args[0])) {
                 const state = invoke('activateFrame', id);
 
                 if (state === 'blocked') {
@@ -575,6 +608,11 @@ function freezeOwner() {
     sheet.href = new URL(sheet.getAttribute('href'), document.baseURI).href;
     host.className = frameElement.parentElement.className + ' ownerView';
 
+    if (guest.placement) {
+        host.dataset.clientWidth = String(guest.placement.width);
+        host.dataset.clientHeight = String(guest.placement.height);
+    }
+
     host.classList.toggle('fixedDialog', frame.classList.contains('fixedDialog'));
 
     host.style.cssText = frameElement.parentElement.style.cssText;
@@ -600,7 +638,13 @@ function freezeOwner() {
     const selects = frame.querySelectorAll('select');
 
     for (const [i, select] of copy.querySelectorAll('select').entries()) {
-        select.selectedIndex = selects[i].selectedIndex;
+        if (select.multiple) {
+            for (const option of select.options) {
+                option.selected = selects[i].options[option.index].selected;
+            }
+        } else {
+            select.selectedIndex = selects[i].selectedIndex;
+        }
     }
 
     surface.append(copy);
@@ -835,6 +879,10 @@ function send(...args) {
     }
 
     if (guest?.busy && !['resume', 'quit', 'load'].includes(args[0])) {
+        if (deferInput(args)) {
+            return;
+        }
+
         //retain releases and lost capture without reentering the suspended CPU
         const release =
             args[0] === 'click' ||
@@ -917,12 +965,25 @@ function send(...args) {
         scheduleSize();
     }
 
+    const entry =
+        args[0] === 'entryKey' || args[0] === 'field'
+            ? { source: document.activeElement, handle: args[1], text: args[2] }
+            : args[0] === 'resume'
+              ? pendingEntry
+              : null;
+
     if (result.paused) {
         //a synchronous callback still owns the guest frame
         guest.busy = true;
 
+        if (entry) {
+            pendingEntry = entry;
+        }
+
         return;
     }
+
+    pendingEntry = null;
 
     if (result.unchanged) {
         if (result.background) {
@@ -937,13 +998,28 @@ function send(...args) {
             }
         }
 
-        if (result.imageCursor !== undefined && guest?.canvas) {
-            guest.canvas.imageCursor = result.imageCursor;
+        if (result.toolCursor !== undefined && guest?.tool?.handle === result.toolHandle) {
+            guest.tool.cursor = result.toolCursor;
+            guest.hidePointer = result.hidePointer;
+
+            frame.classList.toggle('hidePointer', guest.hidePointer);
+            updateToolCursor(guest.tool);
+        }
+
+        if (result.imageCursor !== undefined && (guest?.canvas || guest?.browser)) {
+            if (guest.browser) {
+                guest.browser.cursor = result.imageCursor;
+            } else {
+                guest.canvas.imageCursor = result.imageCursor;
+            }
+
             guest.hidePointer = result.hidePointer;
 
             frame.classList.toggle('hidePointer', guest.hidePointer);
             updateImageCursor();
         }
+
+        resumeInput();
 
         return;
     }
@@ -981,6 +1057,7 @@ function send(...args) {
 
         currentSize = '';
         drag = null;
+        titleTarget = null;
 
         if (depth > previousDepth) {
             const editor = suspendEditor();
@@ -1009,18 +1086,51 @@ function send(...args) {
     }
 
     //a hover or thumbnail repaint must not blur a draft or close an expanded list
+    const hover =
+        ['desktopToolbarPointer', 'toolbarPointer'].includes(args[0]) &&
+        ['enter', 'leave'].includes(args[2]);
+    const passive =
+        hover ||
+        ['focusField', 'move', 'toolPointer', 'toolPlace', 'workerWake', 'resume'].includes(
+            args[0],
+        );
+    const active = document.activeElement;
+    const entrySource =
+        !transition &&
+        active === entry?.source &&
+        (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) &&
+        active.dataset.handle === String(entry.handle);
+    const target = editorTarget(active);
+    const priorFocus = (guest?.canvas ?? guest?.browser ?? guest?.strip)?.focus;
+    const focused = (result.canvas ?? result.browser ?? result.strip)?.focus;
     const keepFields =
         !transition &&
-        !!result.canvas?.dialog &&
-        ['move', 'workerWake', 'resume'].includes(args[0]) &&
-        !!editorTarget(document.activeElement) &&
-        sameDialogFields(guest?.canvas?.fields, result.canvas.fields);
+        (args[0] === 'field' ||
+            entrySource ||
+            (target && (passive || focused === Number(target.handle)))) &&
+        retainedFields(
+            (guest?.canvas ?? guest?.browser)?.fields,
+            (result.canvas ?? result.browser)?.fields,
+        );
+
+    if (
+        entrySource &&
+        !active.closest('#toolbar') &&
+        (!keepFields || !keepFields.has(String(entry.handle)))
+    ) {
+        //a replaced node must not send the committed draft a second time
+        active.onblur = null;
+    }
 
     guest = result;
     running = result.code < 0;
 
     if (transition || guest.fileRequest || !running) {
-        discardMenuCommands();
+        if (menu?.layers.at(-1)?.pending) {
+            dismiss(false);
+        }
+
+        discardInput();
     }
 
     clearTimeout(workerTimer);
@@ -1036,10 +1146,13 @@ function send(...args) {
     }
 
     try {
-        if (args[0] === 'popupMove' && guest.browser?.popup) {
-            renderPopup(guest.browser.popup);
+        const client = guest.canvas ?? guest.browser;
+
+        if (args[0] === 'popupMove' && client?.popup) {
+            renderPopup(client.popup, client);
         } else if (args[0] === 'move' && guest.browser && !transition) {
-            renderFileBrowser();
+            toolbar(false);
+            renderFileBrowser(keepFields);
         } else {
             render(
                 opened ||
@@ -1048,6 +1161,54 @@ function send(...args) {
                 desktop && (depth < previousDepth || (args[0] === 'theme' && !transition)),
                 keepFields,
             );
+
+            //the owner can leave the selection in place, move it to
+            //another entry or transfer focus to a painted control
+            if (entrySource && running && client && !client.popup) {
+                focusClientControl(client);
+
+                const next = document.activeElement;
+
+                if (
+                    client.focus === entry.handle &&
+                    next !== active &&
+                    (next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement) &&
+                    next.value === entry.text &&
+                    next.dataset.selectSerial === active.dataset.selectSerial
+                ) {
+                    //preserve further typing during a suspended edit only
+                    //when the guest accepted the submitted text unchanged
+                    next.value = active.value;
+
+                    next.setSelectionRange(
+                        active.selectionStart,
+                        active.selectionEnd,
+                        active.selectionDirection,
+                    );
+                }
+            }
+
+            // A PM focus change can come from WM_INITDLG or any guest callback.
+            // Keep a live input during passive updates and after IME composition.
+            const replaced = target && !active.isConnected && Number(target.handle) === focused;
+
+            if (
+                (transition || priorFocus !== focused || replaced) &&
+                depth >= previousDepth &&
+                running &&
+                !client?.popup &&
+                !menu &&
+                !document.querySelector('dialog[open]') &&
+                !document.body.classList.contains('inactive')
+            ) {
+                const view = [client, guest.strip].find((surface) =>
+                    surface?.fields?.some((field) => field.handle === surface.focus),
+                );
+
+                if (view) {
+                    focusClientControl(view);
+                }
+            }
 
             if (depth < previousDepth) {
                 const editor = suspendedFrames.get(depth)?.editor;
@@ -1070,10 +1231,7 @@ function send(...args) {
             applyWindowStyle();
         }
 
-        if (pendingMenuCommands.length && !guest?.busy) {
-            //finish rendering this reply before a queued command can switch frames
-            queueMicrotask(dispatchMenuCommand);
-        }
+        resumeInput();
     } catch (err) {
         return failed(err);
     }
@@ -1092,7 +1250,7 @@ function load(name, data, member = '', ...input) {
  * @param {'load'|'loadSession'} action Runtime load operation.
  * @param {string} name Selected image or archive.
  * @param {Uint8Array} data Authorized executable or archive bytes.
- * @param {string} member Optional archive entry or independent session document.
+ * @param {string|object} member Archive entry, launcher settings or independent session document.
  * @param {Array<string|Uint8Array>} input Guest names and contents, each
  * followed by OS/2 file status for independent sessions.
  * @returns {unknown} Result of the initial guest command.
@@ -1100,7 +1258,7 @@ function load(name, data, member = '', ...input) {
 function loadImage(action, name, data, member, input) {
     playback.stop();
     suspendedFrames.clear();
-    discardMenuCommands();
+    discardInput();
     dismiss();
 
     el('restore').hidden = true;
@@ -1109,10 +1267,13 @@ function loadImage(action, name, data, member, input) {
     currentSize = '';
     pendingResize = false;
     graphical = false;
+    pendingEntry = null;
 
     session++;
 
-    programName = action === 'loadSession' ? name : member || name;
+    const entry = typeof member === 'string' ? member : member.member;
+
+    programName = action === 'loadSession' ? name : entry || name;
 
     const pending = send(action, name, data, member, ...input);
 
@@ -1174,7 +1335,9 @@ async function demo() {
             ),
         );
 
-        await load('bitmap.zip', program, '', 'GALLERY.BMP', spiral, julia);
+        const options = { example: 'bitmap', arguments: 'C:\\GALLERY.BMP' };
+
+        await load('bitmap.zip', program, options, 'SPIRAL.BMP', spiral, 'JULIA.BMP', julia);
     } catch (err) {
         message('Bitmap Viewer', String(err));
     } finally {
@@ -1238,7 +1401,7 @@ function applyClientSize() {
 
     // A fixed PM dialog owns its size. Echoing an owner restore as a
     // resize would destroy the editor immediately after it regained focus.
-    if (guest?.canvas?.dialog && !scaleChanged) {
+    if (((guest?.canvas ?? guest?.browser)?.dialog || guest?.placement) && !scaleChanged) {
         return;
     }
 
@@ -1340,8 +1503,9 @@ function chooseMember(name, members) {
  * @param {File} file Program, archive or document.
  * @param {boolean} [asInput=false] Supply a document to the running guest.
  * @param {File[]} [inputs=[]] DLLs and documents selected alongside the program.
+ * @param {object} [options] Archive member, arguments and import directory from a local launcher.
  */
-async function openFile(file, asInput = false, inputs = []) {
+async function openFile(file, asInput = false, inputs = [], options) {
     if (!file || el('launch').disabled) {
         return;
     }
@@ -1364,28 +1528,11 @@ async function openFile(file, asInput = false, inputs = []) {
             return;
         }
 
-        if (running && guest.browser && (asInput || !/\.(zip|exe|hlp|inf)$/i.test(file.name))) {
-            const result = pmAction('import', file.name, data);
-
-            if (typeof result === 'string') {
-                return message('PM Anywhere', result);
-            }
-
-            if (guest.browser.address.toUpperCase() === 'C:\\') {
-                send('command', fileCommands.reload);
-            } else {
-                send('address', 'C:\\');
-            }
-
-            return;
-        }
-
         if (
             asInput ||
             /\.bmp$/i.test(file.name) ||
             (running &&
-                guest.canvas &&
-                !guest.canvas.dialog &&
+                (guest.browser || (guest.canvas && !guest.canvas.dialog)) &&
                 !/\.(zip|exe|hlp|inf)$/i.test(file.name))
         ) {
             if (!running) {
@@ -1398,11 +1545,8 @@ async function openFile(file, asInput = false, inputs = []) {
                 return message('PM Anywhere', result);
             }
 
-            if (result.selected) {
-                send('snapshot');
-            } else if (!guest.modal) {
-                send('command', pmFileOpen, result.path);
-            }
+            // A copy updates the virtual drive. Only the guest can open a file dialog.
+            send('snapshot');
 
             return;
         }
@@ -1424,7 +1568,9 @@ async function openFile(file, asInput = false, inputs = []) {
                 );
             }
 
-            if (members.length > 1) {
+            if (options?.member && members.includes(options.member)) {
+                member = options.member;
+            } else if (members.length > 1) {
                 member = await chooseMember(file.name, members);
 
                 if (!member) {
@@ -1447,7 +1593,11 @@ async function openFile(file, asInput = false, inputs = []) {
             companions.push(input.name, new Uint8Array(await input.arrayBuffer()));
         }
 
-        load(file.name, data, member, ...companions);
+        const selection = options
+            ? { member, directory: options.directory, arguments: options.arguments }
+            : member;
+
+        load(file.name, data, selection, ...companions);
     } catch (error) {
         message('PM Anywhere', String(error));
     }
@@ -1489,6 +1639,7 @@ function zoom() {
     }
 
     drag = null;
+    titleTarget = null;
 
     frame.classList.toggle('full');
     notifyDesktop('maximize', { full: frame.classList.contains('full') });
@@ -1498,7 +1649,8 @@ function zoom() {
 /**
  * Finds the pointer in the desktop's coordinate system before measuring
  * the grab offset. The iframe moves with the pointer and a large dialog
- * may also be scaled. Snap both endpoints on the same physical grid.
+ * may also be scaled. Keep the fractional coordinates until the desktop
+ * places the window on the device grid.
  * @param {PointerEvent} event Captured title bar event.
  * @returns {{x: number, y: number}} Pointer position in CSS pixels.
  */
@@ -1508,12 +1660,41 @@ function titlePointer(event) {
     }
 
     const bounds = frameElement.getBoundingClientRect();
-    const x = bounds.left + (event.clientX * bounds.width) / innerWidth;
-    const y = bounds.top + (event.clientY * bounds.height) / innerHeight;
 
     return {
-        x: Math.round(x * devicePixelRatio) / devicePixelRatio,
-        y: Math.round(y * devicePixelRatio) / devicePixelRatio,
+        x: bounds.left + (event.clientX * bounds.width) / innerWidth,
+        y: bounds.top + (event.clientY * bounds.height) / innerHeight,
+    };
+}
+
+/**
+ * Resumes an unrounded drag only if the next press picks up the same
+ * point. Each axis that hit a workspace edge starts from its visible
+ * position. Rounding both drag legs independently can lose a device pixel.
+ * @param {number} x Horizontal pointer position in CSS pixels.
+ * @param {number} y Vertical pointer position in CSS pixels.
+ * @returns {{left: number, top: number}} Origin for the next grab offset.
+ */
+function titleOrigin(x, y) {
+    if (!desktop) {
+        return { left: frame.offsetLeft, top: frame.offsetTop };
+    }
+
+    const position = frameElement.parentElement.style;
+    const left = parseFloat(position.left);
+    const top = parseFloat(position.top);
+    const last = titleTarget;
+    const pixel = (value) => Math.round(value * devicePixelRatio);
+
+    titleTarget = null;
+
+    if (!last || pixel(Math.abs(x - last.x)) || pixel(Math.abs(y - last.y))) {
+        return { left, top };
+    }
+
+    return {
+        left: pixel(last.left) === pixel(left) ? last.left : left,
+        top: pixel(last.top) === pixel(top) ? last.top : top,
     };
 }
 
@@ -1533,13 +1714,9 @@ function startTitleDrag(event) {
     }
 
     const { x, y } = titlePointer(event);
-    const position = desktop && frameElement.parentElement.style;
+    const { left, top } = titleOrigin(x, y);
 
-    drag = {
-        id: event.pointerId,
-        x: x - (desktop ? parseFloat(position.left) : frame.offsetLeft),
-        y: y - (desktop ? parseFloat(position.top) : frame.offsetTop),
-    };
+    drag = { id: event.pointerId, x: x - left, y: y - top };
 
     event.currentTarget.setPointerCapture(event.pointerId);
 }
@@ -1559,6 +1736,10 @@ function moveTitle(event) {
     const top = y - drag.y;
 
     if (desktop) {
+        if (event.type === 'pointerup') {
+            titleTarget = { x, y, left, top };
+        }
+
         notifyDesktop('move', {
             first: !drag.sent,
             last: event.type === 'pointerup',
@@ -1710,11 +1891,7 @@ function finishSave() {
     if (guest?.fileRequest === 'save') {
         const path = el('saveName').returnValue === 'save' ? 'C:\\' + el('newName').value : '';
 
-        return send('fileReply', path);
-    }
-
-    if (el('saveName').returnValue === 'save' && running) {
-        send('command', pmFileSaveAs, 'C:\\' + el('newName').value);
+        send('fileReply', path);
     }
 }
 
@@ -2102,7 +2279,7 @@ async function startProgram(data) {
     if (ideFrame && data.key === 'vpIDE') {
         vpWindow = new VPWindow();
 
-        return vpWindow.start(data.kit);
+        return vpWindow.start(data.kit, data.options?.cachedCompiler);
     }
 
     if (frameElement.handle) {
@@ -2129,7 +2306,7 @@ async function startProgram(data) {
     }
 
     if (data.file) {
-        return openFile(data.file, false, data.inputs);
+        return openFile(data.file, false, data.inputs, data.options);
     }
 
     switch (data.key) {
@@ -2199,7 +2376,7 @@ async function startProgram(data) {
             return load(
                 'sysb095d.zip',
                 data.kit || (await asset('demos/launcher/sysb095d.zip')),
-                'SYSBENCH.EXE',
+                { member: 'SYSBENCH.EXE', example: 'sysbench' },
             );
 
         case 'mixomat':
