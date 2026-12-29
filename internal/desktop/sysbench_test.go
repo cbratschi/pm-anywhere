@@ -7,6 +7,7 @@ import (
     "image/draw"
     "os"
     "runtime"
+    "slices"
     "strings"
 
     "pmanywhere/program"
@@ -46,6 +47,8 @@ func checkSysbenchWindow() (err error) {
 
     defer m.Close()
 
+    m.Profile = pm.BenchmarkProfile()
+
     if m.Tools, err = program.SysbenchFiles(m.Drive, archive); err != nil {
         return err
     }
@@ -73,7 +76,7 @@ func checkSysbenchWindow() (err error) {
         dpi:   96,
     }
 
-    defer w.surface.layer.close()
+    defer w.closeSurfaces()
     defer w.closeOwners(0)
     defer call("wm", "withdraw", ".")
 
@@ -115,8 +118,34 @@ func checkSysbenchWindow() (err error) {
     return nil
 }
 
+// resultLineHeight is the guest's vertical increment per SysBench tree row.
+const resultLineHeight = 16 // Logical PM pels.
+
+// resultLineMoved follows a second visible row through a line scroll. A
+// clipped first row disappears and a new label can occupy its old position.
+func resultLineMoved(before, after []pm.TextRun, delta int) bool {
+    if len(before) == 0 {
+        return false
+    }
+
+    second := slices.IndexFunc(before, func(run pm.TextRun) bool {
+        return run.Y > before[0].Y
+    })
+
+    if second < 0 {
+        return false
+    }
+
+    anchor := before[second]
+
+    return slices.ContainsFunc(after, func(run pm.TextRun) bool {
+        return run.Window == anchor.Window && run.Text == anchor.Text &&
+            run.X == anchor.X && run.Y == anchor.Y + delta
+    })
+}
+
 // checkResultArrows tests that the corner grip leaves the bottom arrow
-// clickable. It restores the initial row, then scrolls down for dialog tests.
+// clickable. Restore the initial row before scrolling down for dialog tests.
 func (w *window) checkResultArrows() error {
     const arrowCenter = 10 // Logical pixels from the end of the bar.
 
@@ -128,7 +157,7 @@ func (w *window) checkResultArrows() error {
 
     x := view.Width - view.ScrollWidth / 2
     down := view.Height - arrowCenter
-    top := view.Runs[0].Y
+    before := view.Runs
 
     for _, y := range []int{down, arrowCenter, down} {
         if err := w.clickClient(x, y); err != nil {
@@ -136,12 +165,17 @@ func (w *window) checkResultArrows() error {
         }
 
         rows := w.guest.Canvas().Runs
+        delta := -resultLineHeight
 
-        if len(rows) == 0 ||
-            y == down && rows[0].Y >= top ||
-            y == arrowCenter && rows[0].Y != top {
+        if y == arrowCenter {
+            delta = resultLineHeight
+        }
+
+        if !resultLineMoved(before, rows, delta) {
             return fmt.Errorf("scrollbar did not respond at (%d, %d)", x, y)
         }
+
+        before = rows
     }
 
     return nil

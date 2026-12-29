@@ -155,30 +155,27 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
         return nil, event[0] == "close", nil
     }
 
-    if event[0] == "workerWake" && m.Modal() && !m.BackgroundReady() {
-        //a sound refill must not rebuild the modal editor or consume dialog input
-        if _, err := m.WakeWorker(); err != nil {
-            return nil, false, err
-        }
-
-        s.audio.play(m.TakeAudio())
-
-        if delay := m.WakeDelay(); delay > 0 {
-            call("wakeAfter", num(delay))
-        }
-
-        return nil, false, nil
-    }
-
-    if event[0] == "choiceBar" {
+    if event[0] == "choiceBar" || event[0] == "editor" {
         return nil, false, w.dispatch(event)
     }
 
-    if event[0] == "move" {
-        prior := m.ResizeCursor()
-        hidden := m.PointerHidden()
+    if event[0] == "move" || event[0] == "toolPointer" {
+        const phase = 3 // An optional leave follows the two client coordinates.
 
-        changed, err := m.MovePointer(number(event[1]), number(event[2]))
+        prior := m.PointerHandle()
+        hidden := m.PointerHidden()
+        tool := event[0] == "toolPointer"
+
+        var changed bool
+        var err error
+
+        if tool {
+            changed, err = m.MoveToolPointer(number(event[1]), number(event[2]), number(event[3]), event[4] == "leave")
+        } else if len(event) > phase && event[phase] == "leave" {
+            changed, err = m.LeavePointer(number(event[1]), number(event[2]))
+        } else {
+            changed, err = m.MovePointer(number(event[1]), number(event[2]))
+        }
 
         switch {
             case err != nil:
@@ -187,13 +184,15 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
             case m.Stopped():
                 return nil, true, nil
 
-            case changed && m.InBrowser():
+            case changed && !tool && m.InBrowser() && !m.Busy():
                 w.renderClient()
+                w.updateClientPointer()
+                call("wakeAfter", num(m.WakeDelay()))
 
             case changed:
                 w.refresh()
 
-            case prior != m.ResizeCursor() || hidden != m.PointerHidden():
+            case prior != m.PointerHandle() || hidden != m.PointerHidden() || tool && event[4] == "enter":
                 w.updateClientPointer()
         }
 
@@ -203,10 +202,51 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
     var requests []*pm.SessionStart
     var err error
 
-    if event[0] == "command" {
-        requests, err = m.SessionStarts(number(event[1]), id, slots)
-    } else {
-        err = w.dispatch(event)
+    switch event[0] {
+        case "workerWake":
+            var changed bool
+
+            changed, err = m.WakeWorker()
+
+            if err == nil && !changed {
+                //a sound refill must not rebuild the modal editor or consume dialog input
+                s.audio.play(m.TakeAudio())
+                call("wakeAfter", num(m.WakeDelay()))
+
+                return nil, false, nil
+            }
+
+        case "toolbarPointer":
+            phase := event[2]
+
+            if phase == "down" {
+                if err := w.commitMultiline(); err != nil {
+                    return nil, false, err
+                }
+            }
+
+            requests, err = m.ToolbarPointerStarts(
+                number(event[1]),
+                phase,
+                number(event[3]),
+                number(event[4]),
+                id,
+                slots,
+            )
+
+        case "command", "toolbarButton", "toolbarKey":
+            if err := w.commitMultiline(); err != nil {
+                return nil, false, err
+            }
+
+            if event[0] == "command" {
+                requests, err = m.SessionStarts(number(event[1]), id, slots)
+            } else {
+                requests, err = m.ToolbarStarts(number(event[1]), event[0] == "toolbarButton", id, slots)
+            }
+
+        default:
+            err = w.dispatch(event)
     }
 
     if err != nil {

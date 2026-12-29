@@ -16,7 +16,6 @@ type documentWindow struct {
     view       *pm.Presentation // Standard frame to paint while a sibling owns the guest.
     interp     uintptr
     temporary  bool // The initial interpreter is reused by Run and VP2.
-    disconnect func()
 }
 
 // openDocument builds the active frame in the selected interpreter. A sibling
@@ -53,10 +52,6 @@ func (s *nativeSession) openDocument(m *pm.Machine, opts Options, temporary bool
         }
 
         showApplication()
-    }
-
-    if m.InBrowser() {
-        s.disconnect = installMouseNavigation()
     }
 
     return nil
@@ -97,12 +92,8 @@ func (d documentWindow) closeDocument() {
 
     selectInterpreter(d.interp)
 
-    if d.disconnect != nil {
-        d.disconnect()
-    }
-
     d.window.closeOwners(noOwners)
-    d.window.surface.layer.close()
+    d.window.closeSurfaces()
     call("wm", "withdraw", ".")
 
     if d.temporary {

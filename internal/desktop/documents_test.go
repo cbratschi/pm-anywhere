@@ -77,12 +77,14 @@ func checkDocumentPair(closeFirst bool) error {
         return fmt.Errorf("a second mapped document was not created")
     }
 
-    call(".tools.address", "delete", firstPosition, "end")
-    call(".tools.address", "insert", firstPosition, notes)
     call("set", "::pending", "")
-    call("post", "address")
+    call("focus", "-force", testToolbarEntry())
+    call("update")
+    call(testToolbarEntry(), "delete", firstPosition, "end")
+    call(testToolbarEntry(), "insert", firstPosition, notes)
+    call("event", "generate", testToolbarEntry(), "<KeyPress-Return>")
 
-    if err := group.checkDocumentEvent("address"); err != nil {
+    if err := group.checkDocumentEvent("entryKey"); err != nil {
         return err
     }
 
@@ -94,7 +96,7 @@ func checkDocumentPair(closeFirst bool) error {
     selectInterpreter(original.interp)
 
     if call("winfo", "ismapped", ".") != "1" || call("mappedFrameBounds") != geometry ||
-        call(".tools.address", "get") != root {
+        call(testToolbarEntry(), "get") != root {
         return fmt.Errorf("second window replaced or moved the original")
     }
 
@@ -136,7 +138,7 @@ func checkDocumentPair(closeFirst bool) error {
 
     if activeInterpreter() != survivor.interp || session.window != survivor.window ||
         len(session.others) != 0 || m.HasPreviousFrame() || m.Stopped() ||
-        m.Browser().Address != want || call(".tools.address", "get") != want ||
+        m.Browser().Address != want || call(testToolbarEntry(), "get") != want ||
         call("winfo", "ismapped", ".") != "1" || call("info", "exists", "::frameListStart") != "0" {
         return fmt.Errorf("closing one frame lost the document at %s", want)
     }
@@ -159,6 +161,15 @@ func (g *sessionGroup) checkSharedOptions(s *nativeSession, first, second docume
         {"theme", "OS/2 Warp 3"},
         {"language", "Deutsch"},
         {"scale", percent + " %"},
+    }
+
+    documents := []documentWindow{first, second}
+    addresses := make([]string, len(documents))
+
+    for i, document := range documents {
+        selectInterpreter(document.interp)
+
+        addresses[i] = call(testToolbarEntry(), "get")
     }
 
     for _, step := range steps {
@@ -189,7 +200,7 @@ func (g *sessionGroup) checkSharedOptions(s *nativeSession, first, second docume
         }
     }
 
-    for _, document := range []documentWindow{first, second} {
+    for i, document := range documents {
         selectInterpreter(document.interp)
 
         if call("set", "::theme") != "warp3" || call("set", "::language") != "de" ||
@@ -197,7 +208,7 @@ func (g *sessionGroup) checkSharedOptions(s *nativeSession, first, second docume
             return fmt.Errorf("document %d has stale host settings", document.window.frameID)
         }
 
-        if call(".tools.address", "get") != document.view.Frames()[0].Title {
+        if call(testToolbarEntry(), "get") != addresses[i] {
             return fmt.Errorf("changing host settings replaced a document address")
         }
     }

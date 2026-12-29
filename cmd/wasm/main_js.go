@@ -117,6 +117,11 @@ func action(_ js.Value, args []js.Value) (result any) {
         }
     }()
 
+    //measuring a guest menu never changes the active frame or its mixer
+    if args[0].String() == "menuCaptions" {
+        return menuCaptions(args[1], args[2].Bool())
+    }
+
     readMixer()
 
     defer writeMixer()
@@ -197,6 +202,11 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
             return view
+
+        case "current-vp":
+            usable, ide := vp.CacheStatus(bytesFrom(args[1]), false)
+
+            return usable && ide
 
         case "prepare-vp":
             if args[1].Length() != vp.DistributionSize {
@@ -300,12 +310,55 @@ func action(_ js.Value, args []js.Value) (result any) {
             old := guest
             guest, lastBitmap, lastPreview = nil, nil, nil
             preparedKit = nil
+            editorLayout = pm.EditorLayout{}
 
             if old != nil {
                 old.Close()
             }
 
             return nil
+
+        case "editor":
+            return editLayer(args[1])
+
+        case "choiceKey":
+            request := args[1]
+            view := pm.ChoiceViewport{
+                First:   request.Get("first").Int(),
+                Visible: request.Get("visible").Int(),
+                Total:   request.Get("total").Int(),
+            }
+            row, first := view.Navigate(request.Get("cursor").Int(), request.Get("key").Int())
+
+            return map[string]any{"row": row, "first": first}
+
+        case "choiceRows":
+            if guest == nil || guest.Presentation == nil {
+                return nil
+            }
+
+            request := args[1]
+            rows := pm.ChoiceRows{
+                Handle:    request.Get("handle").Int(),
+                Width:     request.Get("width").Int(),
+                Height:    request.Get("height").Int(),
+                First:     request.Get("first").Int(),
+                Offset:    request.Get("offset").Int(),
+                Highlight: request.Get("highlight").Int(),
+                Focused:   request.Get("focused").Bool(),
+            }
+
+            if err := guest.PrepareChoice(rows.Handle); err != nil {
+                return err.Error()
+            }
+
+            layer := guest.ChoiceImage(rows, displayDPI(), &painter)
+
+            if layer == nil {
+                return nil
+            }
+
+            return uploadPixels(layer, true)
 
         case "choiceBar":
             if guest == nil {
@@ -360,7 +413,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                 text = args[2].String()
             }
 
-            return batch.strip(pm.TextRun{Text: text, Font: pmfont.Caption, Color: -2})
+            return batch.strip(pm.CaptionRun(text))
 
         case "chrome":
             theme, size := args[1].String(), max(12, min(120, args[2].Int()))
@@ -409,9 +462,19 @@ func action(_ js.Value, args []js.Value) (result any) {
 
         case "load", "loadSession":
             independent := args[0].String() == "loadSession"
-            member := args[3].String()
+            selection := args[3]
+            member := selection.String()
             start := pm.SessionStart{}
             stride := loadPair
+
+            var line, directory, example string
+
+            if !independent && selection.Type() == js.TypeObject {
+                member = launchOption(selection, "member")
+                line = launchOption(selection, "arguments")
+                directory = launchOption(selection, "directory")
+                example = launchOption(selection, "example")
+            }
 
             if independent {
                 start.Document, member = member, ""
@@ -451,12 +514,6 @@ func action(_ js.Value, args []js.Value) (result any) {
                 guest.Close()
             }
 
-            line := ""
-
-            if name == "FBROWSER.EXE" {
-                line = "C:\\"
-            }
-
             inputs, e := program.ArchiveInputs(archive, member)
 
             if e != nil {
@@ -473,7 +530,13 @@ func action(_ js.Value, args []js.Value) (result any) {
                 } else if independent && file == start.Document {
                     line = start.Arguments()
                 } else if !independent && line == "" {
-                    line = inputs.DocumentArgument(file)
+                    first, err := program.ImportPath(directory, file)
+
+                    if err != nil {
+                        return err.Error()
+                    }
+
+                    line = inputs.DocumentArgument(first)
                 }
             }
 
@@ -495,7 +558,8 @@ func action(_ js.Value, args []js.Value) (result any) {
                 }
             }
 
-            if name == "SYSBENCH.EXE" {
+            if example == "sysbench" {
+                guest.Profile = pm.BenchmarkProfile()
                 guest.Tools, err = program.SysbenchFiles(guest.Drive, archive)
 
                 if err != nil {
@@ -503,7 +567,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                 }
             }
 
-            if !independent && len(args) == galleryArgs && args[loadInputStart].String() == "GALLERY.BMP" {
+            if example == "bitmap" && len(args) == galleryArgs {
                 first, second := bytesFrom(args[galleryFirst]), bytesFrom(args[gallerySecond])
                 gallery, e := program.BitmapArray(first, second)
 
@@ -511,24 +575,18 @@ func action(_ js.Value, args []js.Value) (result any) {
                     return e.Error()
                 }
 
-                for path, content := range map[string][]byte{
-                    "SPIRAL.BMP":  first,
-                    "JULIA.BMP":   second,
-                    "GALLERY.BMP": gallery,
-                } {
-                    if _, err = guest.Drive.Put(path, content); err != nil {
-                        return err.Error()
-                    }
+                if _, err = guest.Drive.Put("GALLERY.BMP", gallery); err != nil {
+                    return err.Error()
                 }
-            } else if len(args) > loadInputStart {
-                // The File Browser sample passes its optional input files here.
-                // Opening an archive from the picker selects only its executable.
-                if name == "FBROWSER.EXE" && !independent {
-                    if err := program.FileBrowserExamples(guest.Drive, archive); err != nil {
-                        return err
-                    }
-                }
+            }
 
+            if example == "files" {
+                if err := program.FileBrowserExamples(guest.Drive, archive); err != nil {
+                    return err.Error()
+                }
+            }
+
+            if len(args) > loadInputStart {
                 for i := loadInputStart; i + 1 < len(args); i += stride {
                     path := args[i].String()
 
@@ -540,6 +598,12 @@ func action(_ js.Value, args []js.Value) (result any) {
 
                     if independent {
                         status = bytesFrom(args[i + sessionStatusOffset])
+                    }
+
+                    path, err = program.ImportPath(directory, path)
+
+                    if err != nil {
+                        return err.Error()
                     }
 
                     content := bytesFrom(args[i + 1])
@@ -591,8 +655,40 @@ func action(_ js.Value, args []js.Value) (result any) {
 
             return nil
 
-        case "desktopCommand":
-            starts, err := guest.SessionStarts(args[1].Int(), nextSessionID, pm.MaxSessions - 1)
+        case "toolbarPointer":
+            err = guest.ToolbarPointer(args[1].Int(), args[2].String(), args[3].Int(), args[4].Int())
+
+        case "toolbarButton", "toolbarKey":
+            if args[0].String() == "toolbarButton" {
+                err = guest.ToolbarButton(args[1].Int())
+            } else {
+                err = guest.ToolbarKey(args[1].Int())
+            }
+
+        case "desktopCommand", "desktopToolbarButton", "desktopToolbarKey", "desktopToolbarPointer":
+            var starts []*pm.SessionStart
+
+            const slots = pm.MaxSessions - 1 // The calling process occupies a session.
+
+            switch args[0].String() {
+                case "desktopCommand":
+                    starts, err = guest.SessionStarts(args[1].Int(), nextSessionID, slots)
+
+                case "desktopToolbarPointer":
+                    starts, err = guest.ToolbarPointerStarts(
+                        args[1].Int(),
+                        args[2].String(),
+                        args[3].Int(),
+                        args[4].Int(),
+                        nextSessionID,
+                        slots,
+                    )
+
+                default:
+                    pointer := args[0].String() == "desktopToolbarButton"
+
+                    starts, err = guest.ToolbarStarts(args[1].Int(), pointer, nextSessionID, slots)
+            }
 
             if err != nil {
                 return err.Error()
@@ -643,9 +739,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                     result["audio"] = audio
                 }
 
-                if guest.Modal() {
-                    result["workerDelay"] = guest.WakeDelay()
-                }
+                result["workerDelay"] = guest.WakeDelay()
 
                 return result
             }
@@ -684,11 +778,72 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "editDone":
             err = guest.FinishEdit(args[1].Int(), args[2].String(), args[3].Bool())
 
-        case "field":
-            err = guest.SetField(args[1].Int(), args[2].String(), args[3].Int())
+        case "listRow":
+            const modifiers = 4 // PM KC_* flags follow the handle, row and virtual key.
+
+            err = guest.SelectListRow(args[1].Int(), args[2].Int(), args[3].Int(), args[modifiers].Int())
+
+        case "entryKey":
+            const modifiers = 4 // KC_* flags follow the HWND, entry text and PM virtual key.
+
+            var ran bool
+
+            ran, err = guest.EntryKey(args[1].Int(), args[2].String(), args[3].Int(), args[modifiers].Int())
 
             if err != nil && !guest.Stopped() {
                 return map[string]any{"warning": err.Error()}
+            }
+
+            if err == nil && !ran {
+                return map[string]any{"unchanged": true}
+            }
+
+        case "focusField":
+            var changed bool
+
+            changed, err = guest.FocusField(args[1].Int())
+
+            if err == nil && !changed {
+                return map[string]any{"unchanged": true}
+            }
+
+        case "field":
+            const cursorArgument = 4 // Live editors send a cursor after their selection anchor.
+
+            if len(args) > cursorArgument {
+                err = guest.SetEditor(args[1].Int(), args[2].String(), args[3].Int(), args[cursorArgument].Int())
+            } else {
+                err = guest.SetField(args[1].Int(), args[2].String(), args[3].Int())
+            }
+
+            if err != nil && !guest.Stopped() {
+                return map[string]any{"warning": err.Error()}
+            }
+
+        case "toolPlace":
+            err = guest.MoveTool(args[1].Int(), args[2].Int(), args[3].Int())
+
+        case "toolPointer":
+            const phase = 4 // Follows the HWND and the two client coordinates.
+
+            handle := args[1].Int()
+            prior, hidden := guest.PointerHandle(), guest.PointerHidden()
+
+            var changed bool
+
+            changed, err = guest.MoveToolPointer(handle, args[2].Int(), args[3].Int(), args[phase].String() == "leave")
+
+            if err == nil && !changed {
+                if prior != guest.PointerHandle() || hidden != guest.PointerHidden() || args[phase].String() == "enter" {
+                    return map[string]any{
+                        "unchanged":   true,
+                        "toolHandle":  handle,
+                        "toolCursor":  cursorValue(),
+                        "hidePointer": guest.PointerHidden(),
+                    }
+                }
+
+                return map[string]any{"unchanged": true}
             }
 
         case "toolPress":
@@ -722,18 +877,25 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
         case "move":
+            const phase = 3 // An optional leave follows the two client coordinates.
+
             var changed bool
 
-            prior := guest.ResizeCursor()
+            prior := guest.PointerHandle()
             hidden := guest.PointerHidden()
-            changed, err = guest.MovePointer(args[1].Int(), args[2].Int())
+
+            if len(args) > phase && args[phase].String() == "leave" {
+                changed, err = guest.LeavePointer(args[1].Int(), args[2].Int())
+            } else {
+                changed, err = guest.MovePointer(args[1].Int(), args[2].Int())
+            }
 
             if err == nil && !changed {
-                if guest.TracksClientPointer() &&
-                    (prior != guest.ResizeCursor() || hidden != guest.PointerHidden()) {
+                if (guest.InBrowser() || guest.TracksClientPointer()) &&
+                    (prior != guest.PointerHandle() || hidden != guest.PointerHidden()) {
                     return map[string]any{
                         "unchanged":   true,
-                        "imageCursor": guest.ResizeCursor(),
+                        "imageCursor": cursorValue(),
                         "hidePointer": guest.PointerHidden(),
                     }
                 }
@@ -746,12 +908,6 @@ func action(_ js.Value, args []js.Value) (result any) {
 
         case "dismissContext":
             err = guest.DismissContext()
-
-        case "bookmarks":
-            err = guest.Bookmarks()
-
-        case "buttonMenu":
-            err = guest.ButtonMenu(args[1].Int())
 
         case "popupMove":
             err = guest.PopupMove(args[1].Int(), args[2].Int(), args[3].Int())
@@ -770,9 +926,6 @@ func action(_ js.Value, args []js.Value) (result any) {
 
         case "popupTimeout":
             err = guest.PopupTimeout(args[1].Int(), args[2].Int())
-
-        case "history":
-            err = guest.ToggleHistory()
 
         case "popupClick":
             err = guest.PopupClick(args[1].Int(), args[2].Int())

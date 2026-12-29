@@ -308,15 +308,19 @@ func main() {
         path := filepath.Join(program.DataRoot(exe), "apps", "vp21-local.zip")
         pack, err := program.ReadFile(path)
 
-        if *pascal && err == nil {
-            serve = playground(serve, host, pack)
-        }
+        if err == nil {
+            usable, hasIDE := vp.CacheStatus(pack, true)
 
-        if err == nil && vp.IncludesIDE(pack) {
-            serve = ideHandler{
-                next: serve,
-                host: host,
-                pack: pack,
+            if *pascal && usable {
+                serve = playground(serve, host, pack)
+            }
+
+            if hasIDE {
+                serve = ideHandler{
+                    next: serve,
+                    host: host,
+                    pack: pack,
+                }
             }
         }
     }

@@ -25,12 +25,17 @@ func pixels(value, dpi int) int {
     return int(math.Round(float64(value) * float64(dpi) / logicalDPI))
 }
 
+// maxDPI matches the upper bound of the shared control rasterizer.
+const maxDPI = 4 * logicalDPI
+
 // updateScale changes only the host presentation. Guest dimensions and input
 // stay in logical pixels so resources keep their original relative positions.
 func (w *window) updateScale() bool {
-    const maxDPI = 4 * logicalDPI // Guest rasterizers support up to 400 percent.
-
     dpi := min(maxDPI, max(logicalDPI, monitorDPI()))
+
+    if placement, ok := w.guest.Placement(); ok && placement.Visible {
+        dpi = number(call("desktopDensity", num(dpi), num(logicalDPI), num(placement.Width), num(placement.Height)))
+    }
 
     if dpi == w.dpi {
         return false

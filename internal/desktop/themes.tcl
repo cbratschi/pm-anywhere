@@ -88,7 +88,7 @@ proc paintTitle {} {
         if {$::theme eq "warp3"} {set ink #777777}
     }
     $c configure -background $color
-    if {$::theme eq "warp4" && !$::outlineTitle && "warpCaption" in [image names]} {
+    if {$::theme eq "warp4" && $::titleText ne "" && "warpCaption" in [image names]} {
         $c create image [px 7] [expr {$h/2}] -anchor w -image warpCaption
         return
     }

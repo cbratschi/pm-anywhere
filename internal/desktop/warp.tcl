@@ -61,7 +61,7 @@ proc restoreMappedFrame {} {
     if {[info exists ::minimizedBounds]} {
         lassign $::minimizedBounds bounds maximized
         unset ::minimizedBounds
-    } elseif {!$::native && [wm state .] eq "zoomed"} {
+    } elseif {!$::native && $::desktopBounds eq "" && [wm state .] eq "zoomed"} {
         # The host restored a managed window after a hidden theme change.
         nativeZoom 0
         update idletasks
@@ -69,13 +69,15 @@ proc restoreMappedFrame {} {
         set maximized 1
     }
 
-    if {(!$::native || $::screen) && [setFrameBorderless 1]} {
+    if {(!$::native || $::screen || $::desktopBounds ne "") && [setFrameBorderless 1]} {
         post restored
     }
 
     if {![info exists bounds]} {return}
 
-    if {$::screen} {
+    if {$::desktopBounds ne ""} {
+        placeDesktopWindow
+    } elseif {$::screen} {
         fillMonitor
     } elseif {$::fixed} {
         wm geometry . ""
@@ -107,8 +109,12 @@ proc setMonitorArea {x y width height sx sy sw sh} {
     set ::workBounds [list $x $y $width $height]
     set ::monitorBounds [list $sx $sy $sw $sh]
 
-    if {($::zoomed || $::screen) && [winfo ismapped .] && $previous ne [monitorArea $::screen]} {
-        fillMonitor
+    if {[winfo ismapped .] && $previous ne [monitorArea $::screen]} {
+        if {$::desktopBounds ne ""} {
+            placeDesktopWindow
+        } elseif {$::zoomed || $::screen} {
+            fillMonitor
+        }
     }
 }
 
@@ -317,13 +323,60 @@ proc makeEdges {} {
     }
 }
 
+# Warp 4 reserves four pels around the client. The two outside rules are
+# visible on fixed dialogs and on the resize grips of document windows.
+# Give each rule its grip's bindings so even the outermost pel is draggable.
+proc frameRules {parent sides visible} {
+    set prefix [string trimright $parent .]
+    set stroke [px 1]
+    set sidesList [split $sides ""]
+    foreach side $sidesList {
+        set near [expr {$side in {n w}}]
+        set colors [expr {$near ? {#808080 white} : {black #808080}}]
+        set inset 0
+        foreach color $colors layer {outer inner} {
+            set rule $prefix.rule$side$layer
+            if {!$visible} {
+                if {[winfo exists $rule]} {place forget $rule}
+                continue
+            }
+            if {![winfo exists $rule]} {
+                frame $rule -background $color -borderwidth 0 -highlightthickness 0
+                if {$parent ne "."} {bindtags $rule [bindtags $parent]}
+            }
+
+            set offset [expr {$near ? $inset : -$inset}]
+            set anchor [expr {$near ? "nw" : "se"}]
+            if {$side in {n s}} {
+                set start [expr {"w" in $sidesList ? $inset : 0}]
+                set end [expr {"e" in $sidesList ? $inset : 0}]
+                place $rule -bordermode outside -anchor $anchor -rely [expr {!$near}] \
+                    -relx [expr {!$near}] -x [expr {$near ? $start : -$end}] -y $offset \
+                    -relwidth 1 -width [expr {-$start-$end}] -height $stroke
+            } else {
+                set start [expr {"n" in $sidesList ? $inset : 0}]
+                set end [expr {"s" in $sidesList ? $inset : 0}]
+                place $rule -bordermode outside -anchor $anchor -relx [expr {!$near}] \
+                    -rely [expr {!$near}] -x $offset -y [expr {$near ? $start : -$end}] \
+                    -relheight 1 -height [expr {-$start-$end}] -width $stroke
+            }
+            raise $rule
+            incr inset $stroke
+        }
+    }
+}
+
 proc layoutEdges {} {
     releaseResizeCursor
     unset -nocomplain ::resizeDrag
     set border [px $::pmFrameInset]
+    set visible [expr {!$::native && !$::screen && $::desktopBounds eq ""}]
+    set resize [expr {$visible && !$::fixed && !$::zoomed && ![info exists ::workerGeometry]}]
+    set warp [expr {$::theme eq "warp4"}]
+    frameRules . nwse [expr {$warp && $visible && !$resize}]
     foreach edge {n s e w ne se nw sw} {
         set w .edge$edge
-        if {$::native || $::fixed || $::zoomed || $::screen || [info exists ::workerGeometry]} {
+        if {!$resize} {
             place forget $w
             continue
         }
@@ -335,12 +388,12 @@ proc layoutEdges {} {
         if {$edge in {n s}} {place configure $w -relwidth 1 -width [expr {-2*$border}] -x $border}
         if {$edge in {w e}} {place configure $w -relheight 1 -height [expr {-2*$border}] -y $border}
 
-        # The extended southeast hit area already covers the corner. Keep
-        # its opaque widget inside the border so the scrollbar stays visible.
-        if {[string length $edge] == 2 && $edge ne "se"} {
+        # The extended hit area handles corners without covering the client.
+        if {!$warp && [string length $edge] == 2 && $edge ne "se"} {
             place configure $w -width [px 6] -height [px 6]
         }
 
+        frameRules $w $edge $warp
         raise $w
     }
 }
@@ -361,7 +414,7 @@ proc dragFrame {x y} {
         return
     }
 
-    # File Browser reserves a minimum width for its original toolbar.
+    # Toolbar buttons contribute to the shared minimum frame width.
     lassign [wm minsize .] minW minH
     if {[string first w $edge]>=0} {
         set dx [expr {min($dx,$w-$minW)}]

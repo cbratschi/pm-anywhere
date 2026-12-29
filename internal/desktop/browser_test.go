@@ -2,6 +2,8 @@ package desktop
 
 import (
     "fmt"
+    "image"
+    "image/color"
     "os"
     "path/filepath"
     "runtime"
@@ -12,8 +14,41 @@ import (
     pm "pmanywhere/runtime"
 )
 
-// checkSideButtons exercises both Windows mouse message formats when available.
-var checkSideButtons func(*window) error
+// testToolbarEntry locates the sole WC_ENTRYFIELD in the File Browser
+// frame. Other programs can have zero, one or several such controls.
+func testToolbarEntry() string {
+    return call("lsearch", "-inline", "-glob", call("set", "::formFields"), ".tools.f*")
+}
+
+// checkPreviewDisk checks the surface sent to Tk and the actual arc in
+// the device pixels used by both hosts. The icon is a separate GPI copy.
+func (w *window) checkPreviewDisk(view *pm.BrowserView) error {
+    const (
+        fullChannel = 255 // Opaque blue in the default PM palette.
+        radius      = 20  // File Browser creates a 41-pel GpiFullArc.
+        inset       = 25  // Horizontal center from the client, after its frame sibling.
+    )
+
+    name := call(".paper.view", "itemcget", "controls", "-image")
+
+    if name != "controlLayer" ||
+        call("image", "width", name) != num(pixels(view.Width, w.dpi)) ||
+        call("image", "height", name) != num(pixels(view.Height, w.dpi)) {
+        return fmt.Errorf("missing preview surface at %d dpi", w.dpi)
+    }
+
+    dpi := rasterDPI(w.dpi)
+    layer := view.ControlLayer(dpi)
+    x, y := view.TreeWidth + inset, inset - 1
+    blue := color.RGBA{B: fullChannel, A: fullChannel}
+
+    if layer == nil || layer.RGBAAt(pixels(x, dpi), pixels(y, dpi)) != blue ||
+        layer.RGBAAt(pixels(x - radius, dpi), pixels(y - radius, dpi)) == blue {
+        return fmt.Errorf("incorrect preview disk at %d dpi", dpi)
+    }
+
+    return nil
+}
 
 // checkBrowserWindow runs on the Tk startup thread after the frame test.
 // Reuse its withdrawn root, exercising the real guest and both frame modes.
@@ -82,7 +117,7 @@ func checkBrowserWindow() (err error) {
 
     w := window{Options: Options{Language: "en", Theme: "warp4"}, guest: m}
 
-    defer w.surface.layer.close()
+    defer w.closeSurfaces()
     defer w.closeOwners(0)
     defer call("wm", "withdraw", ".")
 
@@ -110,8 +145,12 @@ func checkBrowserWindow() (err error) {
                 return err
             }
 
-            if call(".paper.view", "find", "withtag", "disk") == "" {
-                return fmt.Errorf("missing circular preview background at %d dpi", dpi)
+            if err := w.checkPreviewDisk(v); err != nil {
+                return err
+            }
+
+            if err := w.checkBrowserPointer(); err != nil {
+                return err
             }
 
             if err := w.checkFolderMotion(); err != nil {
@@ -125,31 +164,8 @@ func checkBrowserWindow() (err error) {
             w.refresh()
             // Changing directories rebuilds the drive buttons and toolbar.
             call("update", "idletasks")
-            // Exercise the Tk arrow binding at the device position of the
-            // guest-painted SBMP_COMBODOWN glyph.
-            call("set", "::pending", "")
 
-            sendPointer(
-                ".tools.gpi",
-                "<ButtonRelease-1>",
-                v.Field.X + v.Field.W - 8,
-                m.ToolbarHeight() / 2,
-                dpi,
-            )
-
-            if call("set", "::pending") != "history" {
-                return fmt.Errorf(
-                    "toolbar pointer at %d dpi, %s, pending %q area %q mapped %s geom %s",
-                    dpi,
-                    theme,
-                    call("set", "::pending"),
-                    call("set", "::dropRegion"),
-                    call("winfo", "ismapped", ".tools.gpi"),
-                    call("winfo", "geometry", ".tools.gpi"),
-                )
-            }
-
-            if err = w.dispatch([]string{call("nextEvent")}); err != nil {
+            if err := w.openToolbarPopup(true); err != nil {
                 return err
             }
 
@@ -169,15 +185,9 @@ func checkBrowserWindow() (err error) {
                 w.refresh()
             }
 
-            if call(".tools.address", "get") != "C:\\" || call("winfo", "manager", ".pmPopup") != "" {
+            if call(testToolbarEntry(), "get") != "C:\\" || call("winfo", "manager", ".pmPopup") != "" {
                 return fmt.Errorf("history navigation at %d dpi, %s", dpi, theme)
             }
-        }
-    }
-
-    if checkSideButtons != nil {
-        if err := checkSideButtons(&w); err != nil {
-            return err
         }
     }
 
@@ -198,30 +208,9 @@ func checkBrowserWindow() (err error) {
 // verifies that the LX guest actually moves through its own address history.
 func (w *window) checkNavigation(page string) error {
     const (
-        back       = 102 // File Browser's Back and Forward command IDs.
-        forward    = 103
-        root       = "C:\\"
-        clickArrow = `
-set button ""
-foreach b [winfo children .tools] {
-    if {[string match .tools.b* $b] && [$b cget -command] eq [list post command $::testDirection]} {
-        set button $b
-        break
-    }
-}
-if {$button eq "" || [$button instate disabled]} {error "navigation button unavailable"}
-if {"disabled" ni [$button cget -image]} {error "missing disabled icon"}
-event generate $button <Enter> -x 7 -y 8
-set style [$button cget -style]
-if {![$button instate active] || [ttk::style lookup $style -relief [$button state]] ne "raised"} {
-    error "no hover on navigation button"
-}
-set ::pending {}
-event generate $button <ButtonPress-1> -x 7 -y 8
-event generate $button <ButtonRelease-1> -x 7 -y 8
-event generate $button <Leave>
-nextEvent 0
-`
+        back    = 102 // File Browser's Back and Forward command IDs.
+        forward = 103
+        root    = "C:\\"
     )
 
     for _, address := range []string{root, page} {
@@ -237,28 +226,104 @@ nextEvent 0
         command int
         want    string
     }{{back, root}, {forward, page}} {
-        call("set", "::testDirection", num(step.command))
+        var handle string
 
-        event, err := evalScript(clickArrow)
+        for _, button := range w.guest.Buttons {
+            if button.Command == step.command {
+                handle = num(button.Handle)
 
-        if err != nil {
+                break
+            }
+        }
+
+        if handle == "" {
+            return fmt.Errorf("missing navigation button %d", step.command)
+        }
+
+        address := testToolbarEntry()
+
+        if address == "" || call("editorText", address) != w.guest.Browser().Address {
+            return fmt.Errorf("navigation did not restore the guest's address in %q", address)
+        }
+
+        if err := w.clickNavigation(handle); err != nil {
             return err
         }
 
-        if event != "command " + num(step.command) {
-            return fmt.Errorf("navigation delivered %q", event)
+        if got := w.guest.Browser().Address; got != step.want {
+            return fmt.Errorf("navigation reached %q, expected %q", got, step.want)
+        }
+    }
+
+    return nil
+}
+
+// clickNavigation exercises the actual Tk bindings. Each repaint must
+// preserve the pressed widget and show the pixels the PM owner supplied.
+func (w *window) clickNavigation(handle string) error {
+    const (
+        // A point inside the navigation icon at either tested scale.
+        x = "7"
+        y = "8"
+    )
+
+    path := ".tools.b" + handle
+    name := "img" + handle
+
+    if call("winfo", "exists", path) != "1" || call(path, "instate", "disabled") != "0" {
+        return fmt.Errorf("navigation button %s unavailable", handle)
+    }
+
+    if call(path, "cget", "-command") != "post toolbarKey " + handle {
+        return fmt.Errorf("keyboard activation lost button %s", handle)
+    }
+
+    pixelsAtButton := func() string {
+        if call(path, "cget", "-image") != name || number(call("image", "width", name)) != number(call("winfo", "width", path)) {
+            return ""
         }
 
-        if err := w.dispatch(strings.Fields(event)); err != nil {
+        for _, button := range w.buttons {
+            if num(button.Handle) == handle {
+                return string(w.guest.ToolbarSurface(button, w.toolDPI).Pix)
+            }
+        }
+
+        return ""
+    }
+    previous := pixelsAtButton()
+
+    if previous == "" {
+        return fmt.Errorf("missing or clipped toolbar image %s", name)
+    }
+
+    for _, event := range []struct {
+        input, phase string
+    }{{"<Enter>", "enter"}, {"<ButtonPress-1>", "down"}, {"<ButtonRelease-1>", "up"}, {"<Leave>", "leave"}} {
+        call("set", "::pending", "")
+        call("event", "generate", path, event.input, "-x", x, "-y", y)
+
+        input := call("nextEvent", "0")
+        want := "toolbarPointer " + handle + " " + event.phase + " "
+
+        if !strings.HasPrefix(input, want) {
+            return fmt.Errorf("expected %q, got %q", want, input)
+        }
+
+        if err := w.dispatch(strings.Fields(input)); err != nil {
             return err
         }
 
         w.refresh()
         call("update")
 
-        if got := w.guest.Browser().Address; got != step.want {
-            return fmt.Errorf("navigation reached %q, expected %q", got, step.want)
+        actual := pixelsAtButton()
+
+        if (actual == "" || actual == previous) && (event.phase == "enter" || event.phase == "down") {
+            return fmt.Errorf("owner did not redraw button %s on %s", handle, event.phase)
         }
+
+        previous = actual
     }
 
     return nil
@@ -286,8 +351,10 @@ func (w *window) checkMacBrowser() error {
 if {[.menubar entrycget "PM Anywhere" -menu] ne $::hostMenu || $::hostMenu eq ".system"} {
     error "Mac host operations missing from the menu bar"
 }
-.tools.address insert end "draft"
-focus -force .tools.address
+set entry [lsearch -inline -glob $::formFields .tools.f*]
+set original [$entry get]
+$entry insert end "draft"
+focus -force $entry
 update
 set iconGeometry [winfo geometry .caption.icon]
 event generate .caption.icon <Enter>
@@ -318,7 +385,7 @@ foreach interaction {escape outside deactivate} {
     event generate .caption.icon <Motion> -x 1 -y 1
     if {$::pmMenu::selected(0) >= 0} {error "stale menu highlight outside the menu"}
     if {$interaction eq "escape"} {
-        event generate .tools.address <KeyPress-Escape>
+        event generate $entry <KeyPress-Escape>
     } elseif {$interaction eq "deactivate"} {
         event generate . <Deactivate>
     } else {
@@ -328,11 +395,11 @@ foreach interaction {escape outside deactivate} {
     update
     if {$::pmMenu::count || [grab current .] ne "" || [winfo ismapped .pmMenu0] ||
         $::pmMenu::pointerTimer ne "" || [.caption.icon cget -relief] ne "flat" ||
-        [winfo geometry .caption.icon] ne $iconGeometry || [.tools.address get] ne "${::browserAddress}draft"} {
+        [winfo geometry .caption.icon] ne $iconGeometry || [$entry get] ne "${original}draft"} {
         error "system menu kept mouse capture or changed the draft after $interaction"
     }
 }
-setBrowserAddress $::browserAddress
+pmEditor::setText $entry $original
 proc invokeSystemRow {command} {
     iconPress
     update
@@ -405,13 +472,20 @@ proc invokeSystemRow {command} {
             return fmt.Errorf("scale %s produced %d dpi", target.label, w.dpi)
         }
 
+        status := w.guest.Browser().StatusText
+        cells := strings.Fields(call(".fileStatus", "find", "withtag", "glyphs"))
+
+        if len(status) == 0 || len(cells) != len(status) {
+            return fmt.Errorf("painted %d glyph strips for %d status runs", len(cells), len(status))
+        }
+
+        for _, run := range status {
+            if err := w.checkTextImage(".fileStatus", run); err != nil {
+                return err
+            }
+        }
+
         const alignment = `
-if {$::pmOutlines} {
-    set cells [.fileStatus find withtag outline]
-    if {[llength $cells] != 1 || ![string match "*Bratschi" [.fileStatus itemcget [lindex $cells 0] -text]]} {
-        error "fragmented status text"
-    }
-}
 canvas .strokeCheck
 paintMarks .strokeCheck 1 2 1 7 black 0 0 {} 2 3 1 7 black 0 0 {} 1 3 5 1 black 1 0 {} 1 4 5 1 black 1 0 {}
 foreach mark [.strokeCheck find all] {
@@ -444,13 +518,19 @@ foreach widget {.tools .fileStatus} {
 
     w.refresh()
 
-    bar := w.guest.Browser().Scroll
+    bars := w.guest.Browser().ScrollControls
+
+    if len(bars) == 0 {
+        return fmt.Errorf("missing PM scrollbar after resize")
+    }
+
+    bar := bars[0]
 
     if bar.W <= 0 || bar.X + bar.W != width || bar.H != height {
         return fmt.Errorf("misaligned PM scrollbar %+v in %dx%d", bar, width, height)
     }
 
-    if err := w.guest.ToggleHistory(); err != nil {
+    if err := w.openToolbarPopup(true); err != nil {
         return err
     }
 
@@ -506,7 +586,7 @@ foreach widget {.tools .fileStatus} {
         }
 
         const outside = `
-foreach target {.paper.view .tools.address .fileStatus} {
+foreach target [list .paper.view [lsearch -inline -glob $::formFields .tools.f*] .fileStatus] {
     set field $::choiceField
     set initial [$field current]
     event generate .pmChoices.rows <KeyPress-Down>
@@ -620,66 +700,115 @@ func (w *window) checkBrowserWheel() error {
     return nil
 }
 
-// checkBrowserText verifies the two host representations of PM text.
-// Aqua preserves toolbar advances but shapes each file link as one text item.
+// checkTextImage checks that the entire guest run reached one Tk image
+// with its original PM origin and a device-resolution glyph backing.
+func (w *window) checkTextImage(canvas string, run pm.TextRun) error {
+    const prefix = "pmText"
+
+    dpi := rasterDPI(w.dpi)
+
+    for _, id := range strings.Fields(call(canvas, "find", "withtag", "glyphs")) {
+        name := call(canvas, "itemcget", id, "-image")
+        index := number(strings.TrimPrefix(name, prefix))
+
+        if !strings.HasPrefix(name, prefix) || index < 0 || index >= len(w.strips) {
+            return fmt.Errorf("untracked glyph strip %q", name)
+        }
+
+        key := w.strips[index]
+
+        if key.run.Text != run.Text || key.run.Font != run.Font || key.run.Ink != run.RGB() {
+            continue
+        }
+
+        origin := call(canvas, "coords", id)
+        _, expected := placeStrip(key.run, run.Left(), run.Y, w.dpi)
+
+        if origin != fmt.Sprintf("%d.0 %d.0", expected.X, expected.Y) {
+            continue
+        }
+
+        if key.run.DPI != dpi || key.run.Size.X != run.Width() ||
+            call("image", "width", name) != num(key.points.X) ||
+            call("image", "height", name) != num(key.points.Y) {
+            return fmt.Errorf("wrong PM strip geometry for %q at %d dpi", run.Text, dpi)
+        }
+
+        if dpi > w.dpi && call("image", "type", name) != "nsimage" {
+            return fmt.Errorf("lost Retina backing for %q", run.Text)
+        }
+
+        return nil
+    }
+
+    return fmt.Errorf("missing whole text %q at (%d,%d) on %s", run.Text, run.Left(), run.Y, canvas)
+}
+
+// checkBrowserText checks the address caption and a long directory label
+// on the same painter as the title and the status text.
 func (w *window) checkBrowserText(label pm.TextRun) error {
-    title := w.guest.Title()
-    metrics := label.Font.Metrics()
-    family := w.outlineFamily(stripKey{font: label.Font, text: label.Text, width: label.Width()})
-
-    if family != "" {
-        const pane = ".paper.view"
-
-        found := false
-
-        for _, id := range strings.Fields(call(pane, "find", "withtag", "link")) {
-            if call(pane, "type", id) == "text" && call(pane, "itemcget", id, "-text") == "FBROWSER.EXE" {
-                found = true
-
-                break
-            }
-        }
-
-        if !found {
-            return fmt.Errorf("fragmented File Browser link at %d dpi", w.dpi)
-        }
+    if err := w.checkTextImage(".tools.background", label); err != nil {
+        return err
     }
 
     if w.Theme == "warp4" {
-        caption := pmfont.Caption.Metrics()
-        titleFamily := w.outlineFamily(stripKey{font: pmfont.Caption, text: title, width: caption.Width(title)})
+        title := w.guest.Title()
 
-        if titleFamily != "" {
-            if call("set", "::outlineTitle") != "1" ||
-                call(".caption.title", "itemcget", "all", "-text") != title ||
-                call("font", "actual", "warpTitle", "-family") != titleFamily ||
-                call("font", "actual", "warpTitle", "-weight") != "bold" {
-                return fmt.Errorf("Warp 4 caption did not use bold Retina text")
-            }
-        } else if call("image", "width", "warpCaption") != num(pixels(caption.Width(title), w.dpi)) {
+        if w.caption.run.Text != title || w.caption.run.DPI != rasterDPI(w.dpi) ||
+            call(".caption.title", "itemcget", "all", "-image") != "warpCaption" ||
+            call("image", "width", "warpCaption") != num(w.caption.points.X) {
             return fmt.Errorf("wrong Warp 4 title at %d dpi", w.dpi)
         }
     }
 
-    if family != "" {
-        var text strings.Builder
-
-        for _, id := range strings.Fields(call(".tools.gpi", "find", "withtag", "outline")) {
-            x := pixels(label.Left() + metrics.Width(text.String()), w.dpi)
-            coords := strings.Fields(call(".tools.gpi", "coords", id))
-
-            if len(coords) == 0 || coords[0] != num(x) + ".0" {
-                return fmt.Errorf("toolbar text at %v, wanted x=%d", coords, x)
-            }
-
-            text.WriteString(call(".tools.gpi", "itemcget", id, "-text"))
+    for _, run := range w.guest.Browser().Runs {
+        if run.Text == "FBROWSER.EXE" {
+            return w.checkTextImage(".paper.view", run)
         }
+    }
 
-        if text.String() != label.Text {
-            return fmt.Errorf("toolbar label %q, wanted %q", text.String(), label.Text)
-        }
-    } else if call("image", "width", "pmText0") != num(pixels(metrics.Width(label.Text), w.dpi)) {
-        return fmt.Errorf("wrong caption width at %d dpi", w.dpi)
+    return fmt.Errorf("no File Browser executable in directory listing")
+}
+
+// checkBrowserPointer delivers the original toolbar caption's motion
+// events. The same CP resource and hotspot apply at both UI scales.
+func (w *window) checkBrowserPointer() error {
+    const (
+        toolbar     = ".tools.background"
+        inside      = 10 // Inside the link at the left of the original address bar.
+        aboveClient = 11
+        side        = 32 // CP 100, measured in original pointer pels.
+        hotX        = 12
+        hotY        = 9
+    )
+
+    session := nativeSession{documentWindow: documentWindow{window: w}}
+    y := w.guest.ToolbarHeight() - aboveClient
+
+    call("set", "::pending", "")
+    sendPointer(toolbar, "<Motion>", inside, y, w.dpi)
+
+    if err := session.waitForBrowserInput("move"); err != nil {
+        return err
+    }
+
+    if w.cursor.pixels == nil || w.cursor.pixels.Bounds().Size() != image.Pt(side, side) ||
+        w.cursor.hotspot != image.Pt(hotX, hotY) {
+        return fmt.Errorf("missing guest pointer or incorrect hotspot %v at %d dpi", w.cursor.hotspot, w.dpi)
+    }
+
+    if call("tk", "windowingsystem") == "aqua" && w.cursor.native == nil {
+        return fmt.Errorf("missing AppKit cursor at %d dpi", w.dpi)
+    }
+
+    sendPointer(toolbar, "<Leave>", inside, y, w.dpi)
+
+    if err := session.waitForBrowserInput("move"); err != nil {
+        return err
+    }
+
+    if w.cursor.pixels != nil || w.cursor.native != nil {
+        return fmt.Errorf("guest pointer remained active after leaving the toolbar")
     }
 
     return nil
@@ -749,7 +878,7 @@ func (w *window) checkFolderMotion() error {
             return fmt.Errorf("folder did not request a timer at %v, %d dpi", move, w.dpi)
         }
 
-        if err := session.waitForBrowserInput("pointerTimeout"); err != nil {
+        if err := session.waitForBrowserInput("workerWake"); err != nil {
             return err
         }
 
@@ -788,7 +917,7 @@ func (s *nativeSession) waitForBrowserInput(want string) error {
         event := strings.Fields(call("nextEvent"))
 
         if event[0] == "browserTestTimeout" {
-            return fmt.Errorf("missing %s over tree folder", want)
+            return fmt.Errorf("missing %s on PM client", want)
         }
 
         if event[0] == want {
@@ -868,7 +997,7 @@ func (w *window) checkBookmarkContext(root *pm.PopupView) error {
             return fmt.Errorf("the bookmark context menu did not paint above its owner")
         }
 
-        if err := w.gesture(".pmPopup", "<KeyPress-Escape>", x, y, "popupKey"); err != nil {
+        if err := w.gesture(".pmPopup", "<KeyPress-Escape>", x, y, "key"); err != nil {
             return err
         }
 
@@ -913,7 +1042,9 @@ func (w *window) checkBookmarkCascade(root *pm.PopupView) error {
             continue
         }
 
-        if err := w.guest.PopupTimeout(p.Handle, p.Serial); err != nil {
+        session := nativeSession{documentWindow: documentWindow{window: w}}
+
+        if err := session.waitForBrowserInput("workerWake"); err != nil {
             return err
         }
 
@@ -965,7 +1096,7 @@ func (w *window) checkBookmarkKey(key string, want int) error {
     //keyboard events go to the focused window and ignore pointer coordinates
     const unusedPosition = 0
 
-    if err := w.gesture(".pmPopup", key, unusedPosition, unusedPosition, "popupKey"); err != nil {
+    if err := w.gesture(".pmPopup", key, unusedPosition, unusedPosition, "key"); err != nil {
         return err
     }
 
@@ -1133,9 +1264,249 @@ update idletasks
     return fmt.Errorf("missing text document for the conditional menu")
 }
 
+// openToolbarPopup sends the actual Tk down and up events at a point on
+// the original File Browser toolbar. Its entry arrow reacts on press.
+// Its caption captures the mouse and waits until release.
+func (w *window) openToolbarPopup(arrow bool) error {
+    view := w.guest.Browser()
+    box := view.Caption
+
+    if arrow {
+        box = view.Field
+        right := box.X + box.W
+        box.X = view.Entry.X + view.Entry.W
+        box.W = right - box.X
+    }
+
+    x := box.X + box.W / 2
+    y := w.guest.ToolbarHeight() - box.Y - box.H / 2
+
+    if err := w.gesture(".tools.background", "<ButtonRelease-1>", x, y, "beginDrag"); err != nil {
+        return err
+    }
+
+    if popup := w.guest.Browser().Popup; (popup != nil) != arrow {
+        return fmt.Errorf("toolbar press at (%d, %d), arrow %t, popup %t", x, y, arrow, popup != nil)
+    }
+
+    release := strings.Fields(call("nextEvent", "0"))
+
+    if len(release) == 0 || release[0] != "drag" {
+        return fmt.Errorf("missing physical toolbar release at (%d, %d), got %v", x, y, release)
+    }
+
+    if err := w.dispatch(release); err != nil {
+        return err
+    }
+
+    if w.guest.Browser().Popup == nil {
+        return fmt.Errorf("missing toolbar popup at (%d, %d)", x, y)
+    }
+
+    return nil
+}
+
+// checkPopupFocus verifies that dismissing a guest popup returns both PM
+// and Tk focus to the same editor, including one outside the toolbar.
+func (w *window) checkPopupFocus(handle int) error {
+    field := w.editors[handle]
+
+    if field == nil {
+        return fmt.Errorf("missing editor for HWND %d", handle)
+    }
+
+    call("focus", "-force", field.path)
+    call("update")
+
+    if err := w.dispatchClientInput(); err != nil {
+        return err
+    }
+
+    if w.guest.Browser().Focus != handle {
+        return fmt.Errorf("missing editor focus for HWND %d", handle)
+    }
+
+    const (
+        missing = "-1" // Tcl lsearch found no matching event.
+        unused  = 0    // Keyboard input ignores the pointer location.
+    )
+
+    for _, key := range []string{"<KeyPress-Next>", "<KeyPress-Prior>"} {
+        before := w.guest.Calls
+
+        if err := w.gesture(field.path, key, unused, unused, "entryKey"); err != nil {
+            return err
+        }
+
+        w.refresh()
+        call("update")
+
+        if w.guest.Calls <= before || w.guest.Browser().Focus != handle || call("focus") != field.path {
+            return fmt.Errorf("%s missed entry HWND %d", key, handle)
+        }
+
+        if call("lsearch", "-index", "0", "-exact", call("set", "::pending"), "scroll") != missing {
+            return fmt.Errorf("%s in HWND %d moved the parent page", key, handle)
+        }
+    }
+
+    //one umlaut occupies a single CP850 byte despite its UTF-8 length
+    original := call(field.path, "get")
+    full := strings.Repeat("ü", field.field.Limit)
+
+    call(field.path, "delete", "0", "end")
+    call(field.path, "insert", "end", full)
+    call(field.path, "icursor", "end")
+    call("event", "generate", field.path, "<KeyPress-x>")
+    call("update")
+
+    if call(field.path, "get") != full {
+        return fmt.Errorf("HWND %d did not enforce its %d-byte entry limit", handle, field.field.Limit)
+    }
+
+    call("pmEditor::setText", field.path, original)
+    call("update")
+
+    if err := w.dispatchClientInput(); err != nil {
+        return err
+    }
+
+    if err := w.openToolbarPopup(false); err != nil {
+        return err
+    }
+
+    w.refresh()
+    call("update")
+
+    if call("focus") != ".pmPopup" {
+        return fmt.Errorf("popup did not receive the keyboard")
+    }
+
+    const (
+        inside  = 2 // Logical pels inside the status strip.
+        noFocus = 0 // NULLHANDLE after the popup detaches.
+    )
+
+    if err := w.gesture(".fileStatus", "<ButtonPress-1>", inside, inside, "dismissPopup"); err != nil {
+        return err
+    }
+
+    sendPointer(".fileStatus", "<ButtonRelease-1>", inside, inside, w.dpi)
+    w.refresh()
+    call("update")
+
+    if w.guest.Browser().Focus != handle || call("focus") != field.path {
+        return fmt.Errorf("popup returned focus to HWND %d and %q, expected %d and %q",
+            w.guest.Browser().Focus, call("focus"), handle, field.path)
+    }
+
+    if err := w.openToolbarPopup(false); err != nil {
+        return err
+    }
+
+    w.refresh()
+    call("update")
+
+    if err := w.gesture(".pmPopup", "<KeyPress-Tab>", unused, unused, "key"); err != nil {
+        return err
+    }
+
+    w.refresh()
+    call("update")
+
+    if w.guest.Browser().Popup == nil || call("focus") != ".pmPopup" {
+        return fmt.Errorf("Tab escaped the focused popup")
+    }
+
+    if err := w.gesture(".pmPopup", "<KeyPress-Escape>", unused, unused, "key"); err != nil {
+        return err
+    }
+
+    w.refresh()
+    call("update")
+
+    if w.guest.Browser().Popup != nil || w.guest.Browser().Focus != noFocus || call("focus") != "." {
+        return fmt.Errorf("Escape left focus on HWND %d and %q", w.guest.Browser().Focus, call("focus"))
+    }
+
+    //a page key must still follow WM_CHAR when the guest releases focus
+    for _, key := range []string{"<KeyPress-x>", "<KeyPress-Next>", "<KeyPress-Prior>"} {
+        before := w.guest.Calls
+
+        if err := w.gesture(".", key, unused, unused, "key"); err != nil {
+            return err
+        }
+
+        if w.guest.Calls <= before || w.guest.Browser().Focus != noFocus {
+            return fmt.Errorf("%s did not reach the unfocused queue", key)
+        }
+    }
+
+    return nil
+}
+
+// checkEntryNavigation follows WinSetFocus in the Home entry's original
+// owner. Down retains the editor and Up selects its painted Apply button.
+func (w *window) checkEntryNavigation(home pm.FieldView) error {
+    const (
+        unused    = 0 // Keyboard input ignores the pointer location.
+        noFocus   = 0 // NULLHANDLE if PM dropped keyboard focus.
+        draft     = "Élan"
+        beginning = "0" // First insertion position in the Tk entry.
+    )
+
+    path := ".paper.view.f" + num(home.Handle)
+    press := func(key string) error {
+        if err := w.gesture(path, key, unused, unused, "entryKey"); err != nil {
+            return err
+        }
+
+        w.refresh()
+        call("update")
+
+        return w.dispatchClientInput()
+    }
+
+    for _, text := range []string{home.Text, draft, home.Text} {
+        call("focus", "-force", path)
+        call("update")
+
+        if err := w.dispatchClientInput(); err != nil {
+            return err
+        }
+
+        call("pmEditor::setText", path, text)
+
+        if text == home.Text {
+            call(path, "icursor", beginning)
+
+            if err := press("<KeyPress-Down>"); err != nil {
+                return err
+            }
+
+            if call("focus") != path || w.guest.Browser().Focus != home.Handle || call(path, "index", "insert") != beginning {
+                return fmt.Errorf("Down moved the Home insertion point or focus")
+            }
+        }
+
+        if err := press("<KeyPress-Up>"); err != nil {
+            return err
+        }
+
+        view := w.guest.Browser()
+
+        if view.Focus == home.Handle || view.Focus == noFocus || call("focus") != "." ||
+            view.Fields[0].Text != text || call(path, "get") != text {
+            return fmt.Errorf("Home after Up has focus %d and %q, text %q", view.Focus, call("focus"), view.Fields[0].Text)
+        }
+    }
+
+    return nil
+}
+
 // checkBrowserMouse checks that popup and toolbar changes preserve the frame.
 func (w *window) checkBrowserMouse() error {
-    addr := call("winfo", "id", ".tools.address")
+    addr := call("winfo", "id", testToolbarEntry())
 
     if err := w.checkTreeContext(); err != nil {
         return err
@@ -1145,7 +1516,7 @@ func (w *window) checkBrowserMouse() error {
         return err
     }
 
-    if err := w.gesture(".tools.gpi", "<ButtonRelease-1>", 14, 12, "bookmarks"); err != nil {
+    if err := w.openToolbarPopup(false); err != nil {
         return err
     }
 
@@ -1187,6 +1558,26 @@ func (w *window) checkBrowserMouse() error {
         return fmt.Errorf("settings fields missing")
     }
 
+    if err := w.checkEntryNavigation(fields[0]); err != nil {
+        return err
+    }
+
+    if err := w.checkPopupFocus(fields[0].Handle); err != nil {
+        return err
+    }
+
+    if err := w.checkPopupFocus(w.guest.Browser().EntryHandle); err != nil {
+        return err
+    }
+
+    if err := w.checkEditorSurface(fields[0]); err != nil {
+        return err
+    }
+
+    if err := w.checkEditorSurface(pm.FieldView{Handle: w.guest.Browser().EntryHandle}); err != nil {
+        return err
+    }
+
     if err := w.guest.EnterAddress("about:settings(replacelist)"); err != nil {
         return err
     }
@@ -1201,7 +1592,7 @@ func (w *window) checkBrowserMouse() error {
         return fmt.Errorf("replace list is empty")
     }
 
-    if addr != call("winfo", "id", ".tools.address") {
+    if addr != call("winfo", "id", testToolbarEntry()) {
         return fmt.Errorf("address widget replaced during toolbar update")
     }
 
@@ -1266,7 +1657,7 @@ func (w *window) checkBookmarkEdit() error {
 
     w.refresh()
 
-    if err := w.guest.Bookmarks(); err != nil {
+    if err := w.openToolbarPopup(false); err != nil {
         return err
     }
 

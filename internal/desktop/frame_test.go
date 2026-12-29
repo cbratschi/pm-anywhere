@@ -10,6 +10,7 @@ import (
     "testing"
 
     "pmanywhere/internal/pmfont"
+    pm "pmanywhere/runtime"
 )
 
 // TestMain keeps the optional benchmark and frame checks on Tk's startup thread.
@@ -62,6 +63,10 @@ func TestMain(m *testing.M) {
             }
 
             if frameErr == nil {
+                frameErr = checkFBCenterWindow()
+            }
+
+            if frameErr == nil {
                 frameErr = checkControlsWindow(
                     os.Getenv("PMANYWHERE_TEST_CONTROLS"),
                     (*window).checkControlGallery,
@@ -73,6 +78,46 @@ func TestMain(m *testing.M) {
                     os.Getenv("PMANYWHERE_TEST_PMCHECK"),
                     (*window).checkControlRanges,
                 )
+            }
+
+            if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMCLIP"), (*window).checkClipWindow)
+            }
+
+            if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMLIST"), (*window).checkListWindow)
+            }
+
+            if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMBOOK"), (*window).checkBookWindow)
+            }
+
+            if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMSTRIP"), (*window).checkStripWindow)
+            }
+
+            if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMDESK"), (*window).checkDeskWindow)
+            }
+
+            if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMENTRY"), (*window).checkEntryWindow)
+            }
+
+            if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMBOUND"), (*window).checkBoundsWindow)
+            }
+
+            if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMDLG"), (*window).checkTemplateWindow)
+            }
+
+            if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMPAGE"), (*window).checkPageWindow)
+            }
+
+            if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMBAND"), (*window).checkBandWindow)
             }
 
             if frameErr == nil {
@@ -89,6 +134,14 @@ func TestMain(m *testing.M) {
 
             if frameErr == nil {
                 frameErr = checkClientWindow("edp101b2.zip", "EDITOR.EXE")
+            }
+
+            if frameErr == nil {
+                frameErr = checkClientWindow("mdiedit.zip", "mdiedit.exe")
+            }
+
+            if frameErr == nil {
+                frameErr = checkThumbnailWindow()
             }
 
             if frameErr == nil {
@@ -205,7 +258,14 @@ func initializeFrameTest() error {
         }
     }
 
-    return initialize()
+    if err := initialize(); err != nil {
+        return err
+    }
+
+    //the frame fixture creates controls before the first document refresh
+    call("set", "::choiceBarWidth", num(pm.ChoiceBarWidth))
+
+    return nil
 }
 
 // checkLiteralArguments protects the boundary shared by both Tk adapters.
@@ -324,6 +384,11 @@ set original [wm geometry .]
 # The flat resize grips cover the full document edge. A single recessed
 # title uses the same active and inactive colors as the web package.
 set inset [px $::pmFrameInset]
+set left [expr {[winfo rootx .paper.view]-[winfo rootx .]}]
+set right [expr {[winfo width .]-[winfo width .paper.view]-$left}]
+if {$left != $inset || $right != $inset} {
+    error "client has a second border: $left $right, expected $inset each"
+}
 if {[winfo width .edgew] != $inset || [winfo height .edgen] != $inset ||
     [.edgew cget -relief] ne "flat" || [.edgew cget -background] ne $::face ||
     [.caption.title cget -relief] ne "sunken" ||
@@ -516,6 +581,74 @@ update
 if {[winfo width .paper.view] != [px 201] || [winfo height .paper.view] != [px 109]} {
     error "a programmatic dialog resize was ignored"
 }
+
+# Simulate one PM window handle passing from an MLE to a combo and an entry.
+# Repainting a live field must keep its draft. Reuse must clear the old state.
+set fieldID 17
+set field .paper.view.f$fieldID
+set ::formFields {}
+set ::fieldRects {}
+set fieldBox [list $fieldID 3 3 104 24]
+set multilineArgs [list text -1 false false 0 true true false true false 0 0 false 0 0 48]
+browserField .paper.view {*}$fieldBox {*}$multilineArgs
+$field insert end " draft"
+browserField .paper.view {*}$fieldBox {*}$multilineArgs
+if {[editorText $field] ne "text draft"} {error "redraw lost live draft"}
+set ::pendingText($field) "pending"
+browserField .paper.view {*}$fieldBox first 0 true false 0 true false false false false first second
+if {[winfo class $field] ne "TCombobox" || [$field get] ne "first" ||
+    [info exists ::multilineState($field)] || [info exists ::multilineView($field)] ||
+    [info exists ::pendingText($field)]} {
+    error "a combo inherited stale multiline state"
+}
+browserField .paper.view {*}$fieldBox value -1 false false 0 true true false false false
+if {[winfo class $field] ne "Entry" || [$field get] ne "value"} {
+    error "an entry inherited a combo"
+}
+
+# Multiple rows and a distinct cursor must survive a redraw. The shared PM
+# control receives a row and KC_CTRL without Tk replacing the other choices.
+set listBox [list $fieldID 3 3 166 86]
+# The list has a two-pel rim and a fourteen-pel vertical scrollbar.
+set rowLayout [list 16 0 false 5 5 148 82 154 4 14 84]
+set listArgs [list First {multiple 1 0 2} false true $rowLayout true false false false false First Second Third Fourth]
+browserField .paper.view {*}$listBox {*}$listArgs
+update
+browserField .paper.view {*}$listBox {*}$listArgs
+if {[$field curselection] ne {0 2} || [$field index active] != 1} {
+    error "redraw lost the multiple-selection rows or cursor"
+}
+
+set ::pending {}
+set tkControl 4
+set kcCtrl 16
+set row 1
+set noVirtualKey 0
+set rowHeight 16
+set center [px [expr {$rowHeight/2}]]
+set y [expr {[px [expr {$row*$rowHeight}]]+$center}]
+paintChoiceRows $::choiceByList($field) true
+update idletasks
+event generate $field.pmRows <ButtonPress-1> -x $center -y $y -state $tkControl
+event generate $field.pmRows <ButtonRelease-1> -x $center -y $y
+if {[lsearch -exact $::pending [list listRow $fieldID $row $noVirtualKey $kcCtrl]] < 0 ||
+    [$field curselection] ne {0 2}} {
+    error "Tk consumed or duplicated a PM row gesture: $::pending"
+}
+event generate $field <KeyPress-Return>
+focus .
+update
+if {[lsearch -exact $::pending [list field $fieldID -1]] >= 0} {
+    error "list box committed text after Return or focus loss"
+}
+
+browserField .paper.view {*}$listBox First 0 false true $rowLayout true false false false false First Second Third Fourth
+if {[$field cget -selectmode] eq "multiple" || [$field curselection] ne {0}} {
+    error "a reused single-selection list inherited multiple-selection state"
+}
+set ::formFields {}
+set ::fieldRects {}
+finishFields
 
 wm withdraw .
 `

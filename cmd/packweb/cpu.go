@@ -59,6 +59,19 @@ func splitCPU(bundle []byte) (loader, module []byte, err error) {
         return nil, nil, err
     }
 
+    module, err = instructionCounter(module)
+
+    if err != nil {
+        return nil, nil, err
+    }
+
+    //verify all instruction edits, Wasm section lengths and diagnostic paths
+    const expectedCPU = "9e2085141c52db1f04a47db0c36bb5371f4dace0cd36b613393b6c30c2c70ab2"
+
+    if fmt.Sprintf("%x", sha256.Sum256(module)) != expectedCPU {
+        return nil, nil, fmt.Errorf("unexpected packaged x86 WebAssembly module")
+    }
+
     loader = append(loader, prefix...)
     loader = append(loader, transfers...)
     loader = append(loader, "function findWasmBinary(){return wasmBinary}function getBinarySync"...)
@@ -89,7 +102,8 @@ func limitBlocks(module []byte) error {
 
 // countBlocks selects UC_HOOK_BLOCK instead of UC_HOOK_CODE for Unicorn's
 // built-in counter in uc_emu_start. The callback still stops the engine
-// before the first block over budget. The caller charges the full block cap.
+// before the first block over budget. The private counter can charge each
+// translated block by its instruction count or as a single whole block.
 func countBlocks(module []byte) error {
     //the pinned module passes hook type 4, callback 1448 and the full address range
     const hook = "\x41\x04\x41\xa8\x0b\x41\x00\x42\x01\x42\x00\x41\x00\x10\x84\x03"

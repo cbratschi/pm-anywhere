@@ -83,6 +83,10 @@ func TestLocalVPC(t *testing.T) {
         t.Fatalf("prepare compiler and IDE: %v", err)
     }
 
+    if usable, ide := CacheStatus(pack, false); !usable || !ide {
+        t.Fatal("compiler preparation did not retain the bundled VP recipe")
+    }
+
     units.check(t)
 
     bad, err := Compile(pack, "program Broken;\nbegin BadName end.")

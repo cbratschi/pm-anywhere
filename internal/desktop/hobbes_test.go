@@ -122,11 +122,37 @@ update
 
     for _, run := range w.guest.Canvas().Runs {
         if strings.HasSuffix(run.Text, " Tree Window") {
-            return nil
+            return w.checkTreeLabels()
         }
     }
 
     return fmt.Errorf("no client after double-clicking the PMTree frame")
+}
+
+// checkTreeLabels checks both a node and a line of window details using
+// the complete PM string and the same device pixels as ordinary labels.
+func (w *window) checkTreeLabels() error {
+    var node, details bool
+
+    for _, run := range w.guest.Canvas().Runs {
+        isNode := strings.HasSuffix(run.Text, " Tree Window")
+        isDetails := strings.HasPrefix(run.Text, "HWND: ")
+
+        if isNode || isDetails {
+            if err := w.checkTextImage(".paper.view", run); err != nil {
+                return err
+            }
+
+            node = node || isNode
+            details = details || isDetails
+        }
+    }
+
+    if !node || !details {
+        return fmt.Errorf("missing PMTree label, node %t, details %t", node, details)
+    }
+
+    return nil
 }
 
 // checkHelpViewer opens the original PMTree book without loading the EXE.
@@ -179,6 +205,10 @@ func (w *window) checkHelpNavigation() error {
         return err
     }
 
+    if err := w.clickGuestLabel("Search..."); err != nil {
+        return err
+    }
+
     fields := w.guest.Canvas().Fields
 
     if len(fields) != searchFields {
@@ -200,5 +230,9 @@ func (w *window) checkHelpNavigation() error {
         return err
     }
 
-    return w.requireControlText("Search results (3)")
+    if w.guest.Modal() {
+        return fmt.Errorf("Return did not activate the Search dialog's default button")
+    }
+
+    return w.requireControlText("Search results (3) - Desktop")
 }

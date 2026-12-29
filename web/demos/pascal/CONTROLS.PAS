@@ -431,6 +431,14 @@ var
     Row, Col: SmallWord;
     ImportAt: IPT;
     Sample: PChar;
+
+    { PMApp creates each child at HWND_TOP. Restore declaration order so the
+      WS_GROUP marker on Radio A precedes Radio B and ends at Push button. }
+    procedure OrderChild(Child: PWindowsObject);
+    begin
+        Child^.SetZOrderBottom;
+    end;
+
 begin
     MakeButtons;
     MakeFields;
@@ -446,6 +454,7 @@ begin
 
     { Create all child handles before selecting an item or sending notifications. }
     inherited SetupWindow;
+    ForEach(@OrderChild);
 
     ThreeState^.Gray;
     RadioA^.Check;

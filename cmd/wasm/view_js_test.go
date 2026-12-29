@@ -159,3 +159,47 @@ func TestMenuSnapshot(t *testing.T) {
         t.Fatal("the number of top-level menus did not follow the guest")
     }
 }
+
+// TestControlClips verifies that an empty clip remains an explicit array
+// in JavaScript. An absent property would expose a covered capture target.
+func TestControlClips(t *testing.T) {
+    const (
+        width     = 37 // Logical PM pels of one button with a central obstruction.
+        height    = 25
+        leftEnd   = 9
+        rightAt   = 21
+        edgeCount = 4 // Left, top, right and bottom in host order.
+    )
+
+    empty := js.ValueOf(controlClips([]image.Rectangle{}))
+    array := js.Global().Get("Array")
+
+    if !array.Call("isArray", empty).Bool() || empty.Length() != 0 {
+        t.Fatal("covered toolbar button lost its explicit empty clip")
+    }
+
+    source := []image.Rectangle{
+        image.Rect(0, 0, leftEnd, height),
+        image.Rect(rightAt, 0, width, height),
+    }
+    clips := js.ValueOf(controlClips(source))
+
+    if clips.Length() != len(source) {
+        t.Fatal("disjoint parts were combined")
+    }
+
+    for i, part := range source {
+        item := clips.Index(i)
+        edges := [edgeCount]int{part.Min.X, part.Min.Y, part.Max.X, part.Max.Y}
+
+        if item.Length() != edgeCount {
+            t.Fatal("invalid number of edges", item.Length())
+        }
+
+        for j, edge := range edges {
+            if item.Index(j).Int() != edge {
+                t.Fatal("changed clipping edge", i, j, edge)
+            }
+        }
+    }
+}

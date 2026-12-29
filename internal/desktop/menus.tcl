@@ -10,6 +10,7 @@ namespace eval pmMenu {
     variable pointerTimer ""
     variable lastPointer {}
     variable separate {}
+    variable glyphs
 
     # The OS/2 PMView action bar ends with a shadow followed by a highlight.
     variable actionFace #cecece
@@ -111,7 +112,15 @@ proc pmMenu::underlineHeading {button} {
 
 # Keep the underline legible on both faces of an action-bar heading.
 proc pmMenu::headingState {button active} {
+    variable glyphs
+
     if {![winfo exists $button]} {return}
+    if {[info exists glyphs($button)]} {
+        set state [expr {$active ? "selected" : "normal"}]
+        # Aqua text-only labels can retain the normal background when active.
+        set paper [expr {$active ? $::blue : [.bar cget -background]}]
+        $button configure -image $glyphs($button)-$state -background $paper
+    }
     if {$active} {
         $button configure -state active -relief sunken
     } else {
@@ -460,6 +469,7 @@ proc pmMenu::surface {depth x y width height} {
 # gutter, separate from the caption, mnemonic and accelerator. Preserve the
 # anchor, highlight, grab and scroll offset when a live menu changes size.
 proc pmMenu::layout {depth opening} {
+    variable glyphs
     variable source
     variable anchor
     variable bounds
@@ -477,6 +487,10 @@ proc pmMenu::layout {depth opening} {
     lassign $anchor($depth) x y
     set gutter [px 20]
     set rowHeight [expr {[font metrics warpFont -linespace] + [px 4]}]
+    if {[llength [array names glyphs "$menu,*"]]} {
+        # The PM popup rows are one conditional cascade cell high.
+        set rowHeight [image height pm-cascade-1]
+    }
     set bounds($depth) {}
     set label 0
     set shortcut 0
@@ -488,8 +502,17 @@ proc pmMenu::layout {depth opening} {
             continue
         }
         incr height $rowHeight
-        set text [font measure warpFont [$menu entrycget $i -label]]
-        set key [font measure warpFont [$menu entrycget $i -accelerator]]
+        if {[info exists glyphs($menu,$i)] && $glyphs($menu,$i) ne ""} {
+            set art $glyphs($menu,$i)
+            set text [image width $art-normal]
+            set key 0
+            if {[$menu entrycget $i -accelerator] ne ""} {
+                set key [image width $art-key-normal]
+            }
+        } else {
+            set text [font measure warpFont [$menu entrycget $i -label]]
+            set key [font measure warpFont [$menu entrycget $i -accelerator]]
+        }
         set label [expr {max($label, $text)}]
         set shortcut [expr {max($shortcut, $key)}]
     }
@@ -519,6 +542,7 @@ proc pmMenu::layout {depth opening} {
 }
 
 proc pmMenu::drawRow {depth i} {
+    variable glyphs
     variable mnemonicGap
     variable mnemonicStroke
     variable selected
@@ -551,18 +575,28 @@ proc pmMenu::drawRow {depth i} {
     if {$active} {
         $c create rectangle 0 $top $right $bottom -outline {} -fill $::blue -tags $tag
     }
-    set text [$m entrycget $i -label]
-    $c create text $gutter $y -text $text -font warpFont -anchor w -fill $ink -tags $tag
-    set key [$m entrycget $i -underline]
-    if {$key >= 0} {
-        set x [expr {$gutter+[font measure warpFont [string range $text 0 $key-1]]}]
-        set end [expr {$x+[font measure warpFont [string index $text $key]]}]
-        set baseline [expr {$y-[font metrics warpFont -linespace]/2+[font metrics warpFont -ascent]}]
-        set line [expr {$baseline+[px $mnemonicGap]}]
-        $c create line $x $line $end $line -width $mnemonicStroke -fill $ink -tags $tag
+    if {[info exists glyphs($m,$i)] && $glyphs($m,$i) ne ""} {
+        set art $glyphs($m,$i)
+        set state [expr {$active ? "selected" : "normal"}]
+        if {[$m entrycget $i -state] eq "disabled"} {set state disabled}
+        $c create image $gutter $y -image $art-$state -anchor w -tags $tag
+        if {[$m entrycget $i -accelerator] ne ""} {
+            $c create image [expr {$right-$gutter}] $y -image $art-key-$state -anchor e -tags $tag
+        }
+    } else {
+        set text [$m entrycget $i -label]
+        $c create text $gutter $y -text $text -font warpFont -anchor w -fill $ink -tags $tag
+        set key [$m entrycget $i -underline]
+        if {$key >= 0} {
+            set x [expr {$gutter+[font measure warpFont [string range $text 0 $key-1]]}]
+            set end [expr {$x+[font measure warpFont [string index $text $key]]}]
+            set baseline [expr {$y-[font metrics warpFont -linespace]/2+[font metrics warpFont -ascent]}]
+            set line [expr {$baseline+[px $mnemonicGap]}]
+            $c create line $x $line $end $line -width $mnemonicStroke -fill $ink -tags $tag
+        }
+        set x [expr {$right-$gutter}]
+        $c create text $x $y -text [$m entrycget $i -accelerator] -font warpFont -anchor e -fill $ink -tags $tag
     }
-    set x [expr {$right-$gutter}]
-    $c create text $x $y -text [$m entrycget $i -accelerator] -font warpFont -anchor e -fill $ink -tags $tag
     if {$type eq "cascade"} {
         set child [$m entrycget $i -menu]
         set conditional [info exists ::menuDefault($child)]
@@ -711,7 +745,7 @@ proc pmMenu::pointer {action x y} {
 
     if {$target eq ".pmTool.bar.name"} {
         if {$action eq "move"} {moveTool $x $y}
-        if {$action eq "press"} {close}
+        if {$action eq "press"} {commitToolMove; close}
         return
     }
     set hit [hitAt $x $y]

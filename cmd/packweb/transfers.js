@@ -119,3 +119,44 @@ Module.pmWriteRegister = (handle, id, value) => {
 
     return Module._uc_reg_write(handle, id, pointer);
 };
+
+/**
+ * Runs one turn with the original instruction allowance, expressed by Go in
+ * units of 16 instructions. A cached module without the accounting export
+ * keeps its conservative limit of one translated block per unit.
+ * @param {number} handle Active Unicorn engine.
+ * @param {bigint} start Initial x86 instruction pointer.
+ * @param {bigint} end Stop address, or zero for the next trap.
+ * @param {bigint} timeout Unicorn timeout in microseconds.
+ * @param {number} units Whole 16-instruction units available to this call.
+ * @returns {number} Unicorn status with EIP at the next unexecuted block.
+ */
+Module.pmRunInstructions = (handle, start, end, timeout, units) => {
+    const instructionsPerUnit = 16; // Shared with limitBlocks and runtime.cpuSlice.
+    const maxCounter = 0xffffffff; // Wasm32 size_t. Leave room to charge one rejected block.
+    const countDecoded = 1; // Select the private block hook's instruction count.
+    const mode = wasmExports.pmInstructions;
+    const instructions = units * instructionsPerUnit;
+
+    if (
+        !Number.isSafeInteger(units) ||
+        units <= 0 ||
+        instructions > maxCounter - instructionsPerUnit
+    ) {
+        throw RangeError('Invalid CPU instruction allowance');
+    }
+
+    if (!mode) {
+        return Module._uc_emu_start(handle, start, end, timeout, units);
+    }
+
+    const previous = mode.value;
+
+    mode.value = countDecoded;
+
+    try {
+        return Module._uc_emu_start(handle, start, end, timeout, instructions);
+    } finally {
+        mode.value = previous;
+    }
+};

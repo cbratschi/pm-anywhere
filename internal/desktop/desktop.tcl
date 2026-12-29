@@ -5,11 +5,13 @@ set native 0
 set zoomed 0
 set fixed 0
 set screen 0
+set desktopBounds {}
 lassign $pmFrame(warp4) face blue inactiveBlue captionCell
 set titleText ""
 set resizeTimer ""
 set workerTimer ""
-set currentSize {640 420}
+lassign $pmDocument clientWidth clientHeight minimumWidth minimumHeight
+set currentSize [list $clientWidth $clientHeight]
 set scale 1.0
 set densityTimer ""
 set warpOutlines [expr {[tk windowingsystem] eq "aqua" && "PM WarpSans" in [font families] && "PM WarpSans Large" in [font families]}]
@@ -20,24 +22,19 @@ set pmPercent 150
 set pmFontEm 12
 set pmFamily [expr {$pmOutlines ? "Workplace Sans" : "Arial"}]
 if {$warpOutlines} {set pmFamily "PM WarpSans"}
-set outlineTitle 0
 
 proc px {value} {return [expr {round($value*$::scale)}]}
 
-# Minimum frame dimensions are in logical PM pixels. Reserve both edges
-# and the toolbar's trailing margin. Cap wide bars as in the web adapter.
-proc documentMinimum {{extent 0} {browser 0}} {
-    set toolbarInsets 14
-    set toolbarLimit 900
-    set width [expr {max(285,min($extent+$toolbarInsets,$toolbarLimit))}]
-    set height [expr {$browser ? 190 : 165}]
-    wm minsize . [px $width] [px $height]
+# Document dimensions and the toolbar reserve use logical PM pels.
+proc documentMinimum {{toolbar 0}} {
+    set width [expr {max($::minimumWidth,$toolbar)}]
+    wm minsize . [px $width] [px $::minimumHeight]
 }
 
 # Preserve the visible PM client dimensions on a user-requested scale change.
 proc beginScale {} {
     unset -nocomplain ::scaleClient
-    if {!$::fixed && !$::screen && ![frameMaximized] && [winfo ismapped .paper.view]} {
+    if {!$::fixed && !$::screen && $::desktopBounds eq "" && ![frameMaximized] && [winfo ismapped .paper.view]} {
         set ::scaleClient [list [expr {round([winfo width .paper.view]/$::scale)}] \
             [expr {round([winfo height .paper.view]/$::scale)}]]
     }
@@ -60,8 +57,8 @@ proc setDensity {dpi} {
     if {[winfo exists .paper.view]} {
         .tools configure -height [px 30]
 
-        if {!$::fixed && !$::screen} {
-            .paper.view configure -width [px 640] -height [px 420]
+        if {!$::fixed && !$::screen && $::desktopBounds eq ""} {
+            .paper.view configure -width [px $::clientWidth] -height [px $::clientHeight]
             documentMinimum
         }
     }
@@ -111,12 +108,13 @@ proc nextEvent {{wait 1}} {
 # One outstanding wake keeps a drawing thread responsive without polling.
 proc wakeAfter {delay} {
     after cancel $::workerTimer
-    set ::workerTimer [after $delay {post workerWake}]
+    set ::workerTimer ""
+    if {$delay > 0} {set ::workerTimer [after $delay {post workerWake}]}
 }
 
 # Coalesce successive configure events during an interactive resize.
 proc queueSize {w h} {
-    if {$::fixed} {return}
+    if {$::fixed || $::desktopBounds ne ""} {return}
     set w [expr {round($w/$::scale)}]
     set h [expr {round($h/$::scale)}]
     set ::queuedSize [list $w $h]
@@ -128,7 +126,7 @@ proc queueSize {w h} {
 # A configure event received during a CPU slice can be the last one.
 # Read the current surface again instead of replaying stale drag coordinates.
 proc measureClient {} {
-    if {$::fixed || ![winfo ismapped .paper.view]} {return}
+    if {$::fixed || $::desktopBounds ne "" || ![winfo ismapped .paper.view]} {return}
 
     set ::currentSize {}
     queueSize [winfo width .paper.view] [winfo height .paper.view]
@@ -146,7 +144,7 @@ proc buildWindow {} {
     global face blue
     pmMenu::close
     hideTool
-    unset -nocomplain ::popupSerial ::popupHandle ::popupCount ::level ::menuBounds
+    unset -nocomplain ::popupHandle ::popupCount ::level ::menuBounds
     wm withdraw .
     after cancel $::workerTimer
     set ::workerTimer ""
@@ -154,6 +152,7 @@ proc buildWindow {} {
     set ::resizeTimer ""
     set ::fixed 0
     set ::screen 0
+    set ::desktopBounds {}
     set ::zoomed 0
     wm resizable . 1 1
     wm geometry . ""
@@ -161,7 +160,7 @@ proc buildWindow {} {
     set ::ownerLevel 0
     set ::dialogID 0
     set ::fieldRects {}
-    unset -nocomplain ::pendingText ::suspendedField
+    unset -nocomplain ::pendingText ::suspendedField ::multilineState ::multilineView
 
     # The root outlives File Browser's popup on a reused Tk interpreter.
     bind . <ButtonPress-1> {}
@@ -169,7 +168,8 @@ proc buildWindow {} {
     set ::currentSize {}
     cancelClientMotion
     armScroll 0 0 0 0 0
-    unset -nocomplain ::imageMotion ::resizeOwner ::resizeDrag ::drag ::dragOrigin ::dragLast ::dialogPress
+    unset -nocomplain ::cursorHotspot
+    unset -nocomplain ::imageMotion ::resizeOwner ::resizeDrag ::drag ::dragOrigin ::dragLast ::controlPress ::clientButtons ::noFocusButtons
     if {[winfo exists .caption]} {
         foreach child [winfo children .] {
             if {$child ne ".terminal"} {destroy $child}
@@ -220,8 +220,9 @@ proc buildWindow {} {
     bind .bar <Configure> {pmMenu::layoutBar %w}
     frame .tools -background $face -height [px 30] -relief raised -borderwidth 1
     pack propagate .tools 0
-    frame .paper -borderwidth 1 -relief sunken -background $face
-    canvas .paper.view -width [px 640] -height [px 420] -background white -highlightthickness 0
+    # The frame supplies the entire inset. Child controls paint their own edges.
+    frame .paper -borderwidth 0 -background $face
+    canvas .paper.view -width [px $::clientWidth] -height [px $::clientHeight] -background white -highlightthickness 0
     pack .paper.view -fill both -expand 1
     label .paper.notice -background $face -font warpFont -justify left -anchor w -relief raised -borderwidth 2
     image create photo picture
@@ -347,6 +348,7 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel} {
     array unset ::item
     array unset ::itemState
     set ::pmMenu::separate {}
+    array unset ::pmMenu::glyphs
     menu .system -tearoff 0
     .system add command -label $restore -command restoreWindow
     .system add command -label $minimize -command minimize
@@ -390,7 +392,7 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel} {
     .toolSystem add command -label $close -underline 0 -accelerator Alt+F4 -command {post toolClose $::toolHandle}
 
     pack forget .caption .bar .tools .paper
-    set borderless [expr {!$native || $::screen}]
+    set borderless [expr {!$native || $::screen || $::desktopBounds ne ""}]
 
     if {[wm state .] ne "iconic"} {
         setFrameBorderless $borderless
@@ -400,11 +402,12 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel} {
         . configure -borderwidth 0 -relief flat
         .tools configure -background [ttk::style lookup TFrame -background] -borderwidth 0
     } else {
-        . configure -borderwidth [px $::pmFrameInset] -relief raised
+        # Warp 4 paints the two one-pel rules inside the same frame inset.
+        set trim [expr {$theme eq "warp4" ? "flat" : "raised"}]
+        . configure -borderwidth [px $::pmFrameInset] -relief $trim
         .tools configure -background $::face -borderwidth 1
         pack .caption .bar -fill x
         if {[tk windowingsystem] eq "aqua"} {
-            pmButtonStyles
             . configure -menu .menubar
         }
     }
@@ -451,30 +454,51 @@ proc finishControls {} {
 
     unset -nocomplain ::restoreDialog
 
-    if {$::screen} {
+    if {$::desktopBounds ne ""} {
+        pack forget .caption .bar .tools
+        if {[winfo exists .fileStatus]} {pack forget .fileStatus}
+        . configure -borderwidth 0
+        if {[tk windowingsystem] ne "aqua"} {. configure -menu {}}
+        placeDesktopWindow
+    } elseif {$::screen} {
         pack forget .caption .bar .tools
         if {[winfo exists .fileStatus]} {pack forget .fileStatus}
         . configure -menu {} -borderwidth 0
-        .paper configure -borderwidth 0
         fillMonitor
         # Complete the move before a taskbar style update can reset the origin.
         update idletasks
         bind . <KeyPress> {clientKey %K %A %s}
         bind . <Escape> {post key 0 15 0}
     } else {
-        # File Browser paints its own recessed client. Its toolbar, client
-        # and status strip all share the same PM origin and right edge.
-        .paper configure -borderwidth [expr {[winfo exists .tools.address] ? 0 : 1}]
-
         if {[info exists ::resumeBounds]} {
             restoreDocumentBounds
         }
     }
 }
 
-# Use the shape chosen by the guest control owner without repainting the
-# bitmap. A hidden pointer takes precedence until WinShowPointer restores it.
-proc clientPointer {hidden tracking shape} {
+# The portable canvas pointer follows raw Tk motion even between two PM
+# messages. It is never a separate widget or a target for mouse events.
+proc clientCursorMove {view x y} {
+    if {![info exists ::cursorHotspot]} {return}
+    lassign $::cursorHotspot hotX hotY
+    set left [expr {$x-$hotX}]
+    set top [expr {$y-$hotY}]
+    if {[$view find withtag pmPointer] eq ""} {
+        $view create image $left $top -anchor nw -image pmPointer -tags pmPointer
+    } else {
+        $view coords pmPointer $left $top
+        $view raise pmPointer
+    }
+}
+
+proc clientCursorLeave {view} {
+    if {[info exists ::cursorHotspot]} {$view delete pmPointer}
+}
+
+# Use PM's selected shape on the client and any toolbar drawing surface.
+# Ask Tk which window currently owns the mouse before setting a native
+# cursor, since the guest can also request a shape from a timer.
+proc clientPointer {tracking shape hotX hotY} {
     if {$tracking && ![info exists ::imageMotion]} {
         set ::imageMotion 1
         bindClientMotion
@@ -483,31 +507,48 @@ proc clientPointer {hidden tracking shape} {
         cancelClientMotion
         bind .paper.view <Motion> {}
         bind .paper.view <Leave> {}
-        .paper.view configure -cursor {}
     }
 
-    if {$hidden} {
-        set cursor none
-    } elseif {$tracking} {
-        if {[tk windowingsystem] eq "win32"} {
-            set names {move fleur nwse-resize size_nw_se nesw-resize size_ne_sw ew-resize size_we ns-resize size_ns}
-        } else {
-            set names {move fleur nwse-resize top_left_corner nesw-resize top_right_corner ew-resize sb_h_double_arrow ns-resize sb_v_double_arrow}
-        }
-
-        set cursor {}
-        if {[dict exists $names $shape]} {set cursor [dict get $names $shape]}
-    } elseif {[.paper.view cget -cursor] eq "none"} {
-        set cursor {}
+    set names {default arrow text xterm wait watch move fleur none none bitmap none native arrow}
+    if {[tk windowingsystem] eq "win32"} {
+        lappend names nwse-resize size_nw_se nesw-resize size_ne_sw ew-resize size_we ns-resize size_ns not-allowed no
     } else {
-        return
+        lappend names nwse-resize top_left_corner nesw-resize top_right_corner ew-resize sb_h_double_arrow ns-resize sb_v_double_arrow
+        lappend names not-allowed [expr {[tk windowingsystem] eq "aqua" ? "notallowed" : "X_cursor"}]
     }
 
-    if {[info exists ::resizeOwner] && [lindex $::resizeOwner 0] eq ".paper.view"} {
-        lset ::resizeOwner 1 $cursor
-    } elseif {[.paper.view cget -cursor] ne $cursor} {
-        .paper.view configure -cursor $cursor
+    set cursor {}
+    if {[dict exists $names $shape]} {set cursor [dict get $names $shape]}
+    set under {}
+    if {$shape in {bitmap native}} {
+        lassign [winfo pointerxy .] x y
+        set under [winfo containing $x $y]
     }
+
+    set active 0
+    foreach view {.paper.view .tools.background .pmTool.view} {
+        if {![winfo exists $view]} {continue}
+        if {[info exists ::resizeOwner] && [lindex $::resizeOwner 0] eq $view} {
+            lset ::resizeOwner 1 $cursor
+            clientCursorLeave $view
+            continue
+        }
+        if {[$view cget -cursor] ne $cursor} {$view configure -cursor $cursor}
+        if {$under eq $view} {set active 1}
+        if {$shape eq "bitmap" && $under eq $view} {
+            set ::cursorHotspot [list $hotX $hotY]
+            clientCursorMove $view [expr {$x-[winfo rootx $view]}] [expr {$y-[winfo rooty $view]}]
+        } else {
+            clientCursorLeave $view
+        }
+    }
+    if {$shape ne "bitmap"} {
+        unset -nocomplain ::cursorHotspot
+    } else {
+        set ::cursorHotspot [list $hotX $hotY]
+    }
+
+    return $active
 }
 
 # A limitation message is host UI. Never pass guest text to Tcl as source.
@@ -520,13 +561,14 @@ proc setNotice {message} {
 
 # Save explicit user bounds before a dialog or a guest full-screen request.
 # Dialog templates specify client pixels, independent of the owner's size.
-proc frameMode {fixed screen dialogID} {
-    if {$fixed && [info exists ::popupHandle]} {hidePopup}
+proc frameMode {fixed screen dialogID {placement {}}} {
+    if {($fixed || $::desktopBounds ne $placement) && [info exists ::popupHandle]} {hidePopup}
     set ::newDialog [expr {$fixed && $::dialogID != $dialogID}]
     set ::dialogID $dialogID
     unset -nocomplain ::scrollBox
-    set wasLocked [expr {$::fixed || $::screen}]
-    set locked [expr {$fixed || $screen}]
+    set wasLocked [expr {$::fixed || $::screen || $::desktopBounds ne ""}]
+    set locked [expr {$fixed || $screen || $placement ne ""}]
+    set ::desktopBounds $placement
     set ::fixed $fixed
     set ::screen $screen
 
@@ -552,7 +594,7 @@ proc frameMode {fixed screen dialogID} {
             .paper.view configure -width $w -height $h
         } else {
             documentMinimum
-            .paper.view configure -width [px 640] -height [px 420]
+            .paper.view configure -width [px $::clientWidth] -height [px $::clientHeight]
             wm geometry . ""
         }
     }
@@ -621,13 +663,54 @@ proc centerFrame {} {
     }
 }
 
+# Keep the guest rectangle within the host work area. This never sends
+# a new WM_SIZE to the owner of a desktop child.
+proc desktopDensity {dpi base width height} {
+    lassign [monitorArea] x y availableWidth availableHeight
+    return [expr {max(1,min($dpi,$availableWidth*$base/$width,$availableHeight*$base/$height))}]
+}
+
+# Map the free space on each axis from PM to host coordinates. A guest
+# aligned to a desktop edge stays there, including when the Dock moves.
+proc placeDesktopWindow {} {
+    lassign $::desktopBounds width height left top visible
+    if {!$visible} {
+        if {[winfo ismapped .]} {
+            wm withdraw .
+            set ::desktopHidden 1
+        }
+        return
+    }
+    lassign [monitorArea] x y availableWidth availableHeight
+    set w [px $width]
+    set h [px $height]
+    set x [expr {$x+round(($availableWidth-$w)*$left)}]
+    set y [expr {$y+round(($availableHeight-$h)*$top)}]
+    .paper.view configure -width $w -height $h
+    wm geometry . ${w}x${h}+$x+$y
+    if {[info exists ::desktopHidden]} {
+        unset ::desktopHidden
+        wm deiconify .
+    }
+    update idletasks
+}
+
 proc showWindow {} {
-    if {!$::screen} {centerFrame}
+    if {$::desktopBounds ne ""} {
+        if {![lindex $::desktopBounds end]} {
+            set ::desktopHidden 1
+            return
+        }
+        placeDesktopWindow
+    } elseif {!$::screen} {
+        centerFrame
+    }
     update idletasks
     wm deiconify .
     update idletasks
     raise .
     focus -force .
+    focusMappedField
 }
 
 proc setTitle {text} {
@@ -691,9 +774,37 @@ proc toolOffset {x y} {
 }
 
 proc moveTool {x y} {
-    set left [expr {max(0,min($x-$::toolDX,[winfo screenwidth .]-[winfo width .pmTool]))}]
-    set top [expr {max(0,min($y-$::toolDY,[winfo screenheight .]-[winfo height .pmTool.bar]))}]
+    lassign [monitorArea] x0 y0 width height
+    set left [expr {max($x0,min($x-$::toolDX,$x0+$width-[winfo width .pmTool]))}]
+    set top [expr {max($y0,min($y-$::toolDY,$y0+$height-[winfo height .pmTool.bar]))}]
     wm geometry .pmTool +$left+$top
+}
+
+# Commit only a completed move. PM refers to the two client origins, while
+# the host frame also has a border and caption outside the guest canvas.
+proc commitToolMove {} {
+    if {![info exists ::toolHandle] || ![winfo ismapped .pmTool]} {return}
+
+    update idletasks
+    set x [expr {round(([winfo rootx .pmTool.view]-[winfo rootx .paper.view])/$::scale)}]
+    set y [expr {round(([winfo rooty .pmTool.view]-[winfo rooty .paper.view])/$::scale)}]
+    if {[list $x $y] ne $::toolPosition} {
+        set ::toolPosition [list $x $y]
+        post toolPlace $::toolHandle $x $y
+    }
+}
+
+# A pressed control receives trackButton. Unpressed motion belongs to
+# the PM child under the pointer, including a subclassed control.
+proc toolPointer {phase x y} {
+    if {![info exists ::toolHandle] || [info exists ::toolPress] || $::pmMenu::target ne ""} {return}
+    if {$phase eq "leave"} {
+        clientCursorLeave .pmTool.view
+    } else {
+        cancelClientMotion
+        clientCursorMove .pmTool.view $x $y
+    }
+    post toolPointer $::toolHandle [expr {int(floor($x/$::scale))}] [expr {int(floor($y/$::scale))}] $phase
 }
 
 # Reuse menu tracking without a nested event loop or a global pointer grab.
@@ -714,7 +825,7 @@ proc moveToolKey {key} {
             pmMenu::close
             return
         }
-        Return - KP_Enter - space {pmMenu::close; return}
+        Return - KP_Enter - space {commitToolMove; pmMenu::close; return}
         Left {incr ::toolDX $step}
         Right {incr ::toolDX -$step}
         Up {incr ::toolDY $step}
@@ -729,12 +840,12 @@ proc hideTool {} {
     if {[info exists ::toolHandle]} {
         if {[string match .pmTool.* $::pmMenu::target]} {pmMenu::close}
         if {[winfo exists .pmTool]} {wm withdraw .pmTool}
-        unset -nocomplain ::toolPress
+        unset -nocomplain ::toolPress ::toolPosition
         unset ::toolHandle
     }
 }
 
-proc showTool {handle title data} {
+proc showTool {handle title data left top} {
     if {![winfo exists .pmTool]} {
         toplevel .pmTool -relief raised -borderwidth $::pmPaletteInset -takefocus 0
         wm withdraw .pmTool
@@ -761,10 +872,15 @@ proc showTool {handle title data} {
         pack .pmTool.bar.name -fill x -expand 1
         pack .pmTool.bar -fill x
         image create photo toolClient
-        label .pmTool.view -image toolClient -borderwidth 0 -highlightthickness 0
+        canvas .pmTool.view -borderwidth 0 -highlightthickness 0 -takefocus 0
+        .pmTool.view create image 0 0 -anchor nw -image toolClient
         pack .pmTool.view
         bind .pmTool.bar.name <ButtonPress-1> {toolOffset %X %Y}
         bind .pmTool.bar.name <B1-Motion> {moveTool %X %Y}
+        bind .pmTool.bar.name <ButtonRelease-1> {commitToolMove}
+        bind .pmTool.view <Enter> {toolPointer enter %x %y}
+        bind .pmTool.view <Motion> {toolPointer move %x %y}
+        bind .pmTool.view <Leave> {toolPointer leave %x %y}
         bind .pmTool.view <ButtonPress-1> {
             set ::toolPress $::toolHandle
             post toolPress $::toolHandle [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
@@ -782,6 +898,7 @@ proc showTool {handle title data} {
         }
     }
     toolClient configure -data $data -format png
+    .pmTool.view configure -width [image width toolClient] -height [image height toolClient]
     .pmTool configure -background $::face
     .pmTool.bar configure -background $::face
     .pmTool.bar.icon configure -background $::face -image pm-system-0
@@ -801,20 +918,25 @@ proc showTool {handle title data} {
     # Tk can replace the native document wrapper after a theme change.
     set owner [wm frame .]
 
-    if {[info exists ::toolHandle] && $::toolHandle == $handle && $::toolOwner eq $owner} {
-        return
-    }
+    set same [expr {[info exists ::toolHandle] && $::toolHandle == $handle && $::toolOwner eq $owner}]
+    if {$same && $::toolPosition eq [list $left $top]} {return}
 
     set ::toolOwner $owner
     set ::toolHandle $handle
-    set width [expr {[image width toolClient]+4}]
-    set x [expr {[winfo rootx .]+[winfo width .]+[px 4]}]
-    if {$x+$width > [winfo screenwidth .]} {
-        set x [expr {[winfo rootx .]-$width-[px 4]}]
-        if {$x < 0} {set x [expr {[winfo screenwidth .]-$width}]}
-    }
-    set y [expr {min([winfo rooty .],[winfo screenheight .]-[image height toolClient]-[px 30])}]
-    wm geometry .pmTool +[expr {max(0,$x)}]+[expr {max(0,$y)}]
+    set ::toolPosition [list $left $top]
+
+    # The PM rectangle names the painted surface. Account for the actual
+    # decoration size before constraining the tool to the visible display.
+    update idletasks
+    set width [winfo reqwidth .pmTool]
+    set height [winfo reqheight .pmTool]
+    set x [expr {[winfo rootx .paper.view]+[px $left]-($width-[image width toolClient])/2}]
+    set y [expr {[winfo rooty .paper.view]+[px $top]-[winfo reqheight .pmTool.bar]-$::pmPaletteInset}]
+    lassign [monitorArea] x0 y0 w h
+    set x [expr {max($x0,min($x,$x0+$w-$width))}]
+    set y [expr {max($y0,min($y,$y0+$h-$height))}]
+    wm geometry .pmTool +$x+$y
+    if {$same} {return}
     wm deiconify .pmTool
     update idletasks
 
@@ -823,9 +945,7 @@ proc showTool {handle title data} {
 
 proc positionPicture {x y} { .paper.view coords bitmap $x $y }
 
-proc topMenu {index caption right} {
-    set text [string map {~ {}} $caption]
-    set key [string first ~ $caption]
+proc topMenu {index text key right art} {
     if {$::native} {
         set m .menubar.m$index
         menu $m -tearoff 0
@@ -841,16 +961,20 @@ proc topMenu {index caption right} {
             -activebackground $::blue -activeforeground white
         menu $m -tearoff 0 -background $::face -font warpFont -activebackground $::blue -activeforeground white
         bindtags $b [list $b PmTrack . all]
-        pmMenu::underlineHeading $b
+        if {$art ne ""} {
+            set ::pmMenu::glyphs($b) $art
+            # Warp 4 leaves nine pels from the button edge to the first glyph.
+            set margin [px 8]
+            $b configure -image $art-normal -width [expr {[image width $art-normal]+2*$margin}]
+        } else {
+            pmMenu::underlineHeading $b
+        }
         if {$right} {lappend ::pmMenu::separate $b}
     }
     return $m
 }
 
-proc menuItem {m id label submenu} {
-    lassign [split [string map [list "\t" "\b"] $label] "\b"] label shortcut
-    set text [string map {~ {}} $label]
-    set key [string first ~ $label]
+proc menuItem {m id text key shortcut submenu art} {
     if {$submenu} {
         set sub $m.sub$id
         menu $sub -tearoff 0
@@ -878,7 +1002,9 @@ proc menuItem {m id label submenu} {
     }
 
     # A guest can disable a whole cascade even when its children are enabled.
-    set ::item($id) [list $m [$m index end] $text $key]
+    set index [$m index end]
+    set ::item($id) [list $m $index $text $key]
+    set ::pmMenu::glyphs($m,$index) $art
     unset -nocomplain ::itemState($id)
 
     if {$submenu} {return $sub}
@@ -934,15 +1060,12 @@ proc menuCommand {id} {
 }
 
 # Updating a shortcut must not unmap the frame or disturb keyboard focus.
-proc setItemLabel {id label} {
+proc setItemLabel {id text key shortcut art} {
     if {![info exists ::item($id)]} {return}
     lassign $::item($id) m index
     if {![winfo exists $m]} {return}
 
-    lassign [split [string map [list "\t" "\b"] $label] "\b"] label shortcut
-    set text [string map {~ {}} $label]
-    set key [string first ~ $label]
-
+    set ::pmMenu::glyphs($m,$index) $art
     $m entryconfigure $index -label $text -underline $key -accelerator $shortcut
     set ::item($id) [list $m $index $text $key]
 
@@ -950,9 +1073,9 @@ proc setItemLabel {id label} {
 }
 
 # Fixed dialogs and guest full-screen surfaces have their own geometry.
-proc toolbarSize {height extent browser} {
+proc toolbarSize {height minimum} {
     if {$height > 0} {.tools configure -height [px $height]}
-    if {!$::fixed && !$::screen} {documentMinimum $extent $browser}
+    if {!$::fixed && !$::screen && $::desktopBounds eq ""} {documentMinimum $minimum}
 }
 
 # A guest-painted strip already includes the bevels around its button groups.
@@ -967,84 +1090,112 @@ proc toolbarBackground {painted} {
         canvas .tools.background -highlightthickness 0 -borderwidth 0 -background $::face
         place .tools.background -x 0 -y 0 -relwidth 1 -relheight 1
         lower .tools.background
+        bindStripMotion
     }
     .tools.background delete all
 }
 
-# Aqua draws a white bezel even on a flat classic button. Use Tk's generic
-# border and label elements, keeping the standard keyboard and mouse bindings.
-proc pmButtonStyles {} {
-    if {"PM.border" ni [ttk::style element names]} {
-        ttk::style element create PM.fill from default fill
-        ttk::style element create PM.border from default border
-        ttk::style element create PM.label from default label
-    }
-    foreach {kind relief width} {Push raised 2 Flat flat 1 Painted flat 0} {
-        set style PM$kind.TButton
-        ttk::style layout $style {PM.fill -sticky nswe -children {
-            PM.border -sticky nswe -children {PM.label -sticky nswe}
-        }}
-        ttk::style configure $style -font browserFont -anchor center -background $::face \
-            -foreground black -padding 0 -relief $relief -borderwidth [px $width]
-        if {$kind ne "Painted"} {
-            ttk::style map $style -relief [list disabled $relief pressed sunken active raised] \
-                -background [list disabled $::face pressed #bbbbbb active #dddddd] \
-                -foreground {disabled #777777}
-        }
-    }
-}
-
-proc toolbarButton {handle command x y width height data muted text flat painted} {
-    set b .tools.b$handle
-    set img img$handle
-    if {[lsearch -exact [image names] $img] < 0} {
-        image create photo $img
-    }
-    if {$data ne ""} {$img configure -data $data -format png} else {set img ""}
-    if {!$::native && [tk windowingsystem] eq "aqua"} {
-        if {$muted ne ""} {
-            set gray disabled$handle
-            if {$gray ni [image names]} {image create photo $gray}
-            $gray configure -data $muted -format png
-            set img [list $img disabled $gray]
-        }
-        set kind [expr {$painted ? "Painted" : ($flat ? "Flat" : "Push")}]
-        ttk::button $b -style PM$kind.TButton -image $img -text $text -command [list post command $command]
-    } elseif {$painted} {
-        button $b -image $img -command [list post command $command] -padx 0 -pady 0 \
-            -borderwidth 0 -highlightthickness 0 -relief flat
-    } elseif {$::native} {
-        ttk::button $b -image $img -text $text -command [list post command $command] -padding 1
+# The PM painter supplies the complete face. Use clipped views of the same
+# image for occluded buttons. Only the original widget participates in Tab.
+proc createToolbarFace {b handle ownerDraw} {
+    if {$::native && !$ownerDraw} {
+        ttk::button $b -command [list post toolbarKey $handle] -padding 1
     } else {
-        button $b -image $img -text $text -font warpFont -padx 0 -pady 0 -command [list post command $command] -background $::face \
-            -activebackground #dddddd -borderwidth 2 -highlightthickness 0 -relief raised
+        if {"PM.label" ni [ttk::style element names]} {
+            ttk::style element create PM.label from default label
+        }
+        ttk::style layout PMPainted.TButton {PM.label -sticky nswe}
+        ttk::style configure PMPainted.TButton -anchor center -padding 0 -borderwidth 0
+        ttk::button $b -style PMPainted.TButton -command [list post toolbarKey $handle]
     }
-    if {$flat && !$::native && !$painted && [winfo class $b] eq "Button"} {
-        $b configure -relief flat -overrelief raised -borderwidth 1 -font warpFont -background $::face -activebackground $::face
+    foreach {event phase} {Enter enter Leave leave ButtonPress-1 down B1-Motion move ButtonRelease-1 up Button-3 context} {
+        bind $b <$event> [list toolbarPointer $handle $phase %X %Y]
     }
-    if {$flat && !$painted && $command in {102 103}} {
-        bind $b <Button-3> [list post buttonMenu $handle]
-        bind $b <ButtonPress-1> [list pressNavigation $b $handle %x %y]
-        bind $b <ButtonRelease-1> {if {[info exists ::holdTimer]} {after cancel $::holdTimer}}
-        bind $b <Leave> {if {[info exists ::holdTimer]} {after cancel $::holdTimer}}
-    }
-    # Round each edge so adjacent buttons also touch at fractional DPI.
-    place $b -bordermode outside -x [px $x] -y [px $y] \
-        -width [expr {[px [expr {$x+$width}]]-[px $x]}] \
-        -height [expr {[px [expr {$y+$height}]]-[px $y]}]
+    bind $b <KeyPress-space> [list toolbarKey $b $handle]
+    bind $b <KeyPress-Return> [list toolbarKey $b $handle]
 }
 
-proc pressNavigation {b handle x y} {
-    if {[$b cget -state] eq "disabled"} {return}
-    if {$x >= [winfo width $b]-[px 9] && $y >= [winfo height $b]-[px 9]} {
-        post buttonMenu $handle
+# Round shared edges, including both ends of each clip, at the display DPI.
+# A hidden or clipped button can still own the implicit Tk pointer grab.
+# Keep those widgets mapped outside the parent until the original release.
+proc toolbarButton {handle x y width height img text ownerDraw preserve clipped args} {
+    set b .tools.b$handle
+    if {![winfo exists $b]} {
+        createToolbarFace $b $handle $ownerDraw
+        set ::toolbarParts($handle) {}
+        bind $b <Destroy> [list releaseButtonImage $handle]
+    }
+    set left [px $x]
+    set top [px $y]
+    set w [expr {[px [expr {$x+$width}]]-$left}]
+    set h [expr {[px [expr {$y+$height}]]-$top}]
+    set ::toolbarBox($handle) [list $left $top $w $h $preserve]
+    $b configure -image $img -text $text -takefocus [expr {!$clipped || [llength $args] != 0}]
+    place $b -bordermode outside -x [expr {$clipped ? -$w : $left}] -y $top -width $w -height $h
+
+    set used 0
+    foreach {x0 y0 x1 y1} $args {
+        set panel [lindex $::toolbarParts($handle) $used]
+        if {$panel eq ""} {
+            set panel .tools.part${handle}_$used
+            frame $panel -borderwidth 0 -highlightthickness 0
+            createToolbarFace $panel.face $handle $ownerDraw
+            $panel.face configure -takefocus 0
+            lappend ::toolbarParts($handle) $panel
+        }
+        set l [px [expr {$x+$x0}]]
+        set t [px [expr {$y+$y0}]]
+        set r [px [expr {$x+$x1}]]
+        set bottom [px [expr {$y+$y1}]]
+        place $panel -bordermode outside -x $l -y $t -width [expr {$r-$l}] -height [expr {$bottom-$t}]
+        $panel.face configure -image $img -text $text
+        place $panel.face -x [expr {$left-$l}] -y [expr {$top-$t}] -width $w -height $h
+        incr used
+    }
+    foreach panel [lrange $::toolbarParts($handle) $used end] {
+        place $panel -x [expr {-[winfo width $panel]}]
+    }
+}
+
+# A toolbar HWND is unique inside the current guest interpreter.
+proc releaseButtonImage {handle} {
+    foreach panel $::toolbarParts($handle) {destroy $panel}
+    unset ::toolbarParts($handle) ::toolbarBox($handle)
+    set name img$handle
+    if {$name in [image names]} {image delete $name}
+}
+
+# Map every visible part and captured release to the original full button.
+# Negative button coordinates let PM cancel an outside release.
+proc toolbarPointer {handle phase screenX screenY} {
+    set b .tools.b$handle
+    lassign $::toolbarBox($handle) left top w h preserve
+    set x [expr {$screenX-[winfo rootx .tools]-$left}]
+    set y [expr {$screenY-[winfo rooty .tools]-$top}]
+    if {[$b cget -state] ne "disabled" || $phase in {up leave}} {
+        if {$phase eq "down"} {prepareButtonPress $preserve}
+        post toolbarPointer $handle $phase [expr {int(floor($x/$::scale))}] [expr {int(floor($y/$::scale))}]
+    }
+    if {$phase in {down move up}} {
+        if {[$b cget -state] ne "disabled"} {
+            set inside [expr {$x >= 0 && $y >= 0 && $x < $w && $y < $h}]
+            set state [expr {$phase ne "up" && $inside ? "pressed" : "!pressed"}]
+            $b state $state
+            foreach panel $::toolbarParts($handle) {$panel.face state $state}
+        }
         return -code break
     }
-    set ::holdTimer [after 500 [list post buttonMenu $handle]]
+}
+
+proc toolbarKey {b handle} {
+    if {[$b cget -state] ne "disabled"} {post toolbarKey $handle}
+    return -code break
 }
 
 proc enableButton {handle enabled} {
-    .tools.b$handle configure -state [expr {$enabled ? "normal" : "disabled"}]
+    set state [expr {$enabled ? "normal" : "disabled"}]
+    .tools.b$handle configure -state $state
+    foreach panel $::toolbarParts($handle) {$panel.face configure -state $state}
 }
 
 proc chooseFile {title import open cancel args} {
@@ -1113,50 +1264,16 @@ proc clientTools {dialog width height status scrollWidth} {
         .fileStatus configure -height [px $status]
         pack .fileStatus -side bottom -fill x
     }
-    if {$dialog} {
-        bind .paper.view <ButtonPress-1> {
-            if {[info exists ::fieldRects] && [dict size $::fieldRects]} {
-                focus .
-                update idletasks
-            }
-
-            if {[overScroll [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]]} {
-                browserPress %X %Y %s
-                break
-            }
-            set ::dialogPress click
-            post press [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}] [pointerFlags %s]
-        }
-        bind .paper.view <Double-Button-1> "[bind .paper.view <ButtonPress-1>]\nset ::dialogPress doubleClick"
-        bind .paper.view <B1-Motion> {
-            if {[info exists ::dragOrigin]} {
-                browserDrag %X %Y 0
-            } else {
-                post trackButton [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}]
-            }
-        }
-    } else {
-        bind .paper.view <ButtonPress-1> {browserPress %X %Y %s}
-        bind .paper.view <Double-Button-1> {browserPress %X %Y %s; set ::doublePress 1}
-        bind .paper.view <B1-Motion> {browserDrag %X %Y 0}
-    }
+    bind .paper.view <ButtonPress-1> [list browserPress %X %Y %s $dialog]
+    bind .paper.view <Double-Button-1> "[bind .paper.view <ButtonPress-1>]\nset ::doublePress 1"
+    bind .paper.view <B1-Motion> {browserDrag %X %Y 0}
     bind .paper.view <ButtonRelease-1> {
         set action click
-        if {[info exists ::dialogPress]} {
-            set action $::dialogPress
-            unset ::dialogPress
-        } else {
-            if {[info exists ::doublePress]} {
-                unset ::doublePress
-                set action doubleClick
-            }
-            if {[browserDrag %X %Y 1]} {break}
+        if {[info exists ::doublePress]} {
+            unset ::doublePress
+            set action doubleClick
         }
-
-        if {[activateEditor %x %y]} {break}
-
-        focus .
-        post $action [expr {int(%x/$::scale)}] [expr {int(%y/$::scale)}] [pointerFlags %s]
+        releaseClient $action . %x %y %X %Y %s
     }
 }
 

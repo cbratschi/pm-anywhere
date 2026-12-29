@@ -56,7 +56,7 @@ func PrepareWithProgress(
     if files, err := extract(archive, ide, nil); err != nil {
         return nil, err
     } else {
-        return buildUnits(files, override, ide, unitBuilt)
+        return buildUnits(files, override, ide, unitBuilt, override != nil)
     }
 }
 
@@ -110,7 +110,7 @@ func extractPart(part string, data []byte, files map[string][]byte, ide bool) er
     list := installationFiles[part]
 
     if part == "ovpbase.rar" && ide {
-        list += " VP2.EXE VPDBGDLL.DLL"
+        list += " " + ideFiles
     }
 
     wanted := make(map[string]bool)
@@ -139,7 +139,7 @@ func addFramework(files map[string][]byte, source fs.FS) error {
     _, err := fs.Stat(source, prefix + "src/PMAPP.PAS")
     flat := err != nil
 
-    for _, name := range strings.Fields("PMAPP.PAS PMAOBJ.PAS FORMAT.PAS WARP4.PAS PMAPP.RES") {
+    for _, name := range strings.Fields(frameworkFiles) {
         path := prefix + "src/" + name
 
         if name == "PMAPP.RES" {
@@ -177,12 +177,13 @@ func buildUnits(
     source fs.FS,
     ide bool,
     unitBuilt func(string, int),
+    private bool,
 ) ([]byte, error) {
     if err := compileUnits(files, source, unitBuilt, nil); err != nil {
         return nil, err
     }
 
-    return packUnits(files, ide, zip.Deflate)
+    return packUnits(files, ide, zip.Deflate, private)
 }
 
 // compileUnits runs the original VPC Make pass on private inputs. It adds
@@ -203,9 +204,7 @@ func compileUnits(
 
     delete(files, "VP.STR")
 
-    const entry = "program Build;\r\n{$PMTYPE PM}\r\nuses PMApp;\r\nbegin end.\r\n"
-
-    m, err := compile(files, []byte(entry), "/M MAIN.PAS")
+    m, err := compile(files, []byte(unitProgram), unitOptions)
 
     if err != nil {
         return err
@@ -306,7 +305,7 @@ func (b firstBuild) install(drive *pm.Drive) error {
 
     if b.events.KitReady != nil {
         //avoid delaying the first interactive build for compression
-        if kit, err := packUnits(b.files, true, zip.Store); err != nil {
+        if kit, err := packUnits(b.files, true, zip.Store, false); err != nil {
             return err
         } else {
             b.events.KitReady(kit)
@@ -347,10 +346,20 @@ func (b *firstBuild) installUnits(drive *pm.Drive) error {
 
 // packUnits writes only the fixed toolchain allowlist to an in-memory ZIP.
 // It validates the output before it can be reused by a later session.
-func packUnits(files map[string][]byte, ide bool, method uint16) ([]byte, error) {
+func packUnits(files map[string][]byte, ide bool, method uint16, private bool) ([]byte, error) {
     var buf bytes.Buffer
 
     zipOut := zip.NewWriter(&buf)
+    comment := privateKit
+
+    if !private {
+        comment = kitRecipe(files)
+    }
+
+    if err := zipOut.SetComment(comment); err != nil {
+        return nil, err
+    }
+
     names := make([]string, 0, len(components))
 
     for name := range components {
@@ -358,7 +367,7 @@ func packUnits(files map[string][]byte, ide bool, method uint16) ([]byte, error)
     }
 
     if ide {
-        names = append(names, "VP2.EXE", "VPDBGDLL.DLL")
+        names = append(names, strings.Fields(ideFiles)...)
     }
 
     sort.Strings(names)

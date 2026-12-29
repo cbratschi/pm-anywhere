@@ -12,15 +12,15 @@ const
  wm_MouseLeave = $41f;
  //Notebook
  bkn_PageSelectedPending = 134;
- bkm_QueryPageInfo = 0;
- bkm_SetPageInfo   = 0;
+ bkm_QueryPageInfo = $0368;
+ bkm_SetPageInfo   = $0367;
  //ListBox
- lm_InsertMultItems = 0;
- lm_SetItemWidth    = 0;
+ lm_InsertMultItems = $016f;
+ lm_SetItemWidth    = $0660;
  //Container
- cm_InsertRecordArray = 0;
- cm_MoveTree          = 0;
- cm_SetTextVisibility = 0;
+ cm_InsertRecordArray = $0351;
+ cm_MoveTree          = $0352;
+ cm_SetTextVisibility = $0353;
  //WinDrawBorder
  db_Raised       = $0400;
  db_Depressed    = $0800;

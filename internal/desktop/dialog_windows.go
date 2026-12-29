@@ -133,6 +133,12 @@ func (w *window) openDialogWindow(view *pm.Presentation) dialogHost {
     }
 
     call("wm", "attributes", ".", "-toolwindow", "1")
+
+    //the owner's fit to the work area does not constrain the new dialog
+    if original.placement.Visible {
+        w.updateScale()
+    }
+
     call("setDensity", num(w.dpi))
     call("buildWindow")
     call("set", "::ownerLevel", "1")
@@ -189,6 +195,7 @@ func (d *ownedDialog) present() {
     enableParent.Call(d.hwnd, 0)
     focusContent(d.child)
     call("focus", ".")
+    call("focusMappedField")
 }
 
 // withParent runs a host operation in the preserved Tk interpreter.
@@ -223,7 +230,7 @@ func (d *ownedDialog) restore(w *window) {
         setActiveWindow.Call(d.hwnd)
     }
 
-    w.surface.layer.close()
+    w.closeSurfaces()
     call("wm", "withdraw", ".")
     call("destroy", ".")
     syscall.SyscallN(tk.deleteInterp, child)

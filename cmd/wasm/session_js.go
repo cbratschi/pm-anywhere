@@ -19,10 +19,20 @@ const (
     loadPair            = 2
     sessionStatusOffset = loadPair
     sessionStride       = loadPair + 1
-    galleryFirst        = loadInputStart + 1 // Gallery name followed by two bitmap inputs.
-    gallerySecond       = galleryFirst + 1
+    galleryFirst        = loadInputStart + 1 // Contents of the first image in the gallery example.
+    gallerySecond       = galleryFirst + loadPair
     galleryArgs         = gallerySecond + 1
 )
+
+// launchOption reads a string from an explicit host launch request.
+// A missing property leaves the normal file-picker behavior unchanged.
+func launchOption(options js.Value, name string) string {
+    if value := options.Get(name); value.Type() == js.TypeString {
+        return value.String()
+    }
+
+    return ""
+}
 
 // sessionBytes copies one application file out of the guest's Wasm heap.
 func sessionBytes(data []byte) js.Value {

@@ -1,12 +1,23 @@
 package chrome
 
-// Frame dimensions are in logical PM pixels. The resize grips cover the
-// document border. Fixed dialogs expose it and floating palettes use half of it.
+// Frame dimensions are in logical PM pixels. Warp 4 uses two outside
+// rules and two face-colored pels on fixed and resizable frames alike.
+// Floating palettes use half of the document inset.
 const (
     FrameInset   = 4
     PaletteInset = 2
     CaptionCell  = 18
     ECSCell      = 24 // eComStation uses a larger caption control.
+)
+
+// ClientWidth and ClientHeight are the startup drawing area in logical PM
+// pels. MinimumWidth and MinimumHeight retain the Seamless document defaults
+// when the guest has not requested fixed bounds. These are host policy.
+const (
+    ClientWidth   = 640
+    ClientHeight  = 420
+    MinimumWidth  = 285
+    MinimumHeight = 165
 )
 
 // FrameStyle describes the colors and control size used by a Seamless frame.

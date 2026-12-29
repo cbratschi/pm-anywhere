@@ -31,9 +31,9 @@ NSWindow *pmWindowForDrawable(uintptr_t drawable);
 }
 @end
 
-// Copy only the guest-size RGBA frame. Core Animation can scale it to
-// the client and Retina backing resolution without a second software image.
-static CGImageRef copiedVideoFrame(unsigned char *pixels, int width, int height, int stride) {
+// Make an owned copy of one premultiplied Go RGBA image. AppKit and
+// Core Animation can retain the CGImage after the call returns.
+CGImageRef pmCopyRGBA(unsigned char *pixels, int width, int height, int stride) {
     const size_t channelBits = 8;
     const size_t rgbaChannels = 4;
     const size_t pixelBits = rgbaChannels * channelBits;
@@ -67,7 +67,7 @@ uintptr_t pmPresentVideo(uintptr_t drawable, uintptr_t handle, unsigned char *pi
         if (!content || (view && view.superview != content) || (!view && !pixels)) {
             return noView;
         }
-        CGImageRef image = pixels ? copiedVideoFrame(pixels, width, height, stride) : NULL;
+        CGImageRef image = pixels ? pmCopyRGBA(pixels, width, height, stride) : NULL;
         if (pixels && !image) {
             return noView;
         }

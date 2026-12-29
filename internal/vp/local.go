@@ -77,7 +77,7 @@ func extractedKit(path string, source fs.FS, ide bool) ([]byte, error) {
     }
 
     if ide {
-        names += " VP2.EXE VPDBGDLL.DLL"
+        names += " " + ideFiles
     }
 
     files := make(map[string][]byte)
@@ -92,5 +92,5 @@ func extractedKit(path string, source fs.FS, ide bool) ([]byte, error) {
         files[name] = data
     }
 
-    return buildUnits(files, source, ide, nil)
+    return buildUnits(files, source, ide, nil, true)
 }

@@ -145,6 +145,7 @@ func (p benchmarkProgram) load() (*pm.Machine, error) {
             err = program.PMViewFiles(m.Drive, data)
 
         case "SYSBENCH.EXE":
+            m.Profile = pm.BenchmarkProfile()
             m.Tools, err = program.SysbenchFiles(m.Drive, data)
     }
 
@@ -477,9 +478,10 @@ const benchResizeSteps = 20
 // results checks SysBench's expanded tree. The optional longer run executes
 // its original CPU, graphics and DIVE benchmarks on their own clocks.
 func (b *desktopBench) results() error {
-    const expandAll = 5108
-    const accept = "5279"
-    const rowHeight = 16 // One SysBench result line in PM pixels.
+    const (
+        expandAll = 5108   // SysBench command to expose all result categories.
+        accept    = "5279" // Confirm the startup notebook.
+    )
 
     m := b.window.guest
 
@@ -502,11 +504,7 @@ func (b *desktopBench) results() error {
             return err
         }
 
-        after := b.runs()
-
-        if len(before) == 0 || len(after) == 0 ||
-            before[0].Text != after[0].Text ||
-            before[0].Y - after[0].Y != rowHeight {
+        if !resultLineMoved(before, b.runs(), -resultLineHeight) {
             return fmt.Errorf("results did not scroll by one line")
         }
     }
@@ -537,6 +535,28 @@ func (b *desktopBench) results() error {
         }
     }
 
+    return b.collectResults(expandAll)
+}
+
+// collectResults reads the full visible result tree outside the timed
+// measurements. Restore the client size before the separate resize sweep.
+func (b *desktopBench) collectResults(expandAll int) error {
+    const (
+        resultWidth = 640 // Logical PM pels for the full result and unit strings.
+        resultLines = 156 // Expanded SysBench 0.9.5d tree, including blank rows.
+    )
+
+    m := b.window.guest
+    client := m.Canvas()
+
+    if client == nil {
+        return fmt.Errorf("missing SysBench results client")
+    }
+
+    if err := m.Resize(resultWidth, resultLines * resultLineHeight); err != nil {
+        return err
+    }
+
     expanded := slices.ContainsFunc(b.runs(), func(row pm.TextRun) bool {
         return strings.Contains(row.Text, "Dhrystone")
     })
@@ -553,7 +573,7 @@ func (b *desktopBench) results() error {
         last.Rows = append(last.Rows, run.Text)
     }
 
-    return nil
+    return m.Resize(client.Width, client.Height)
 }
 
 // resize drives the native frame, requiring a distinct configure event and

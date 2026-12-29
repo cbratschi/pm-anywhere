@@ -15,7 +15,7 @@ import (
 
 // checkMenuTracking verifies the Help position, heading changes, delayed
 // cascades and keyboard dismissal without disturbing PMView's client focus.
-func checkMenuTracking() error {
+func (w *window) checkMenuTracking() error {
     const check = `
 set initial [focus]
 set help [lindex [winfo children .bar] end]
@@ -31,27 +31,24 @@ if {[.bar cget -background] ne "#cecece" || [.bar itemcget $shadow -fill] ne "#8
     [lindex [.bar coords $shadow] 3] != [lindex [.bar coords $light] 1]} {
     error "missing Warp action bar shadow and highlight"
 }
-if {[tk windowingsystem] eq "aqua"} {
-    # Text-only Aqua labels have a one-point baseline adjustment.
-    set offset 1
-    set gap [px 2]
-    foreach heading [winfo children .bar] {
-        set text [$heading cget -text]
-        set font [$heading cget -font]
-        set top [expr {([winfo height $heading]-[font metrics $font -linespace])/2+$offset}]
-        set baseline [expr {$top+[font metrics $font -ascent]}]
-        if {![winfo ismapped $heading.mnemonic] ||
-            [winfo y $heading.mnemonic]-$baseline != $gap ||
-            [winfo width $heading.mnemonic] != [font measure $font [string index $text 0]] ||
-            [winfo height $heading.mnemonic] != 1} {
-            error "wrong underline for $text"
-        }
+# The glyph mask includes the mnemonic at the original PM advance.
+foreach heading [winfo children .bar] {
+    set image [$heading cget -image]
+    if {$image eq "" || ![image inuse $image] ||
+        [image height $image] > [winfo height $heading] ||
+        [image width $image] >= [winfo width $heading] ||
+        [$heading cget -underline] < 0} {
+        error "missing PM mnemonic image for [$heading cget -text]"
     }
 }
 event generate .bar.b0 <ButtonPress-1> -x 8 -y 8
 event generate .bar.b0 <ButtonRelease-1> -x 8 -y 8
 update
 if {$::pmMenu::heading ne ".bar.b0"} {error "File did not open"}
+if {[.bar.b0 cget -background] ne $::blue ||
+    [.bar.b0 cget -image] ne "$::pmMenu::glyphs(.bar.b0)-selected"} {
+    error "File did not switch to its highlighted glyphs"
+}
 event generate .bar.b1 <Enter> -x 8 -y 8
 update
 if {$::pmMenu::heading ne ".bar.b1"} {error "Edit did not open on hover"}
@@ -80,9 +77,22 @@ pmMenu::key Escape
 if {$::pmMenu::count || [grab current .] ne ""} {error "menu grab was not released"}
 `
 
-    _, err := evalScript(check)
+    if _, err := evalScript(check); err != nil {
+        return err
+    }
 
-    return err
+    if dpi := rasterDPI(w.dpi); dpi > w.dpi && dpi % w.dpi == 0 {
+        name := call(".bar.b0", "cget", "-image")
+        size := w.menuImages.rasters.backingSize(name)
+        scale := dpi / w.dpi
+
+        if size.X != number(call("image", "width", name)) * scale ||
+            size.Y != number(call("image", "height", name)) * scale {
+            return fmt.Errorf("missing menu backing at %d dpi: %q %v", dpi, name, size)
+        }
+    }
+
+    return nil
 }
 
 // checkPMViewWindow verifies nested dialogs, entry protection, file operations
@@ -153,7 +163,7 @@ func checkPMViewWindow() (err error) {
         dpi:   144,
     }
 
-    defer w.surface.layer.close()
+    defer w.closeSurfaces()
     defer w.closeOwners(0)
     defer call("wm", "withdraw", ".")
 
@@ -173,7 +183,7 @@ func checkPMViewWindow() (err error) {
     call("showWindow")
     call("update")
 
-    if len(w.toolMarks) == 0 || call("winfo", "ismapped", ".tools.background") != "1" ||
+    if len(m.ToolbarMarks()) == 0 || call("winfo", "ismapped", ".tools.background") != "1" ||
         call(".tools.background", "find", "withtag", "guest") == "" {
         return fmt.Errorf("missing guest-painted toolbar background")
     }
@@ -213,7 +223,7 @@ func checkPMViewWindow() (err error) {
         return err
     }
 
-    if err := checkMenuTracking(); err != nil {
+    if err := w.checkMenuTracking(); err != nil {
         return err
     }
 
@@ -230,6 +240,10 @@ func checkPMViewWindow() (err error) {
     }
 
     if err := w.checkPMViewHelp(owner); err != nil {
+        return err
+    }
+
+    if err := w.checkFileOpenEditor(); err != nil {
         return err
     }
 
@@ -396,7 +410,7 @@ func (w *window) checkPMViewHelp(owner string) error {
         return fmt.Errorf("F1 opened %q at depth %d", m.Title(), m.ModalDepth())
     }
 
-    if err := w.clickGuestLabel("Close"); err != nil {
+    if err := w.clickGuestLabel("Previous"); err != nil {
         return err
     }
 
@@ -435,7 +449,7 @@ func (w *window) checkFieldHelp(editor string) error {
         return fmt.Errorf("field F1 produced %q at %d", m.Title(), m.ModalDepth())
     }
 
-    if err := w.clickGuestLabel("Close"); err != nil {
+    if err := w.clickGuestLabel("Previous"); err != nil {
         return err
     }
 
@@ -448,6 +462,53 @@ func (w *window) checkFieldHelp(editor string) error {
         call(editor, "index", "sel.first") != "8" ||
         call(editor, "index", "sel.last") != "9" {
         return fmt.Errorf("F1 lost the target caret or its selection")
+    }
+
+    return nil
+}
+
+// checkCopyDestination checks a CBS_SIMPLE entry and its permanent list
+// before the user types a directory. The list's scrollbar stays visible
+// even when the destination history is empty on this virtual drive.
+func (w *window) checkCopyDestination() error {
+    var entry, list pm.FieldView
+
+    for _, field := range w.guest.Canvas().Fields {
+        if field.Editable {
+            entry = field
+        }
+
+        if field.List {
+            list = field
+        }
+    }
+
+    const listInset = 2 // One horizontal dialog unit on the virtual PM display.
+
+    if entry.W <= 0 || list.H <= 0 || entry.X + listInset != list.X ||
+        entry.X + entry.W != list.X + list.W ||
+        entry.Y + entry.H != list.Y || entry.Handle == list.Handle || entry.Choices != nil {
+        return fmt.Errorf("copy destination lacks a full-width entry and permanent list")
+    }
+
+    if err := w.checkListBounds(list); err != nil {
+        return err
+    }
+
+    edit := ".paper.view.f" + num(entry.Handle)
+
+    const rim = 2 // Each edge of the PM entry is two logical pels.
+
+    left := pixels(entry.X + rim, w.dpi)
+    right := pixels(entry.X + entry.W - rim, w.dpi)
+    x := number(call("winfo", "x", edit))
+    width := number(call("winfo", "width", edit))
+
+    if call("winfo", "class", edit) != "Entry" || x != left || x + width != right {
+        return fmt.Errorf(
+            "copy destination %s covers %d..%d, want %d..%d",
+            call("winfo", "class", edit), x, x + width, left, right,
+        )
     }
 
     return nil
@@ -468,6 +529,10 @@ func (w *window) checkPMViewCopy(owner string, source []byte) error {
 
     w.refresh()
     call("update")
+
+    if err := w.checkCopyDestination(); err != nil {
+        return err
+    }
 
     var locked, typed bool
 
@@ -818,7 +883,8 @@ apply {{} {
         set right 0
 
         foreach item [$rows find withtag row$i] {
-            if {[$rows type $item] ne "text" || [$rows itemcget $item -text] eq ""} {continue}
+            if {[$rows type $item] ne "image" ||
+                ![string match "pmMenuText*" [$rows itemcget $item -image]]} {continue}
 
             lassign [$rows bbox $item] left top end bottom
 
@@ -978,6 +1044,10 @@ func (w *window) checkImageDrag() error {
         return err
     }
 
+    if err := w.checkToolWindow(); err != nil {
+        return err
+    }
+
     const toolMenu = `
 set ::pending {}
 set icon .pmTool.bar.icon
@@ -1033,7 +1103,7 @@ if {[tk windowingsystem] eq "aqua"} {
 
         # Verify that a real action-bar mnemonic still opens after each dismissal.
         set first [lindex [winfo children .bar] 0]
-        if {![winfo ismapped $first.mnemonic] || ![pmMenu::shortcut f] ||
+        if {![image inuse [$first cget -image]] || ![pmMenu::shortcut f] ||
             $::pmMenu::heading ne $first} {
             error "missing File mnemonic after $action"
         }
@@ -1267,7 +1337,7 @@ func (w *window) checkImagePointers() error {
         {80, 200, ne},
         {80, 140, horizontal},
         {140, 150, move},
-        {330, 245, ""},
+        {330, 245, "arrow"}, // Tk's fallback under PMView's native bitmap cursor.
         {80, 80, nw},
         {-1, -1, ""},
     } {
@@ -1508,7 +1578,9 @@ func (w *window) checkSaveOptions(outer string) error {
 
 // clickGuestLabel clicks a PM-drawn caption using its current guest coordinates.
 func (w *window) clickGuestLabel(label string) error {
-    for _, run := range w.guest.Canvas().Runs {
+    client, _, _ := w.frameContent()
+
+    for _, run := range client.Runs {
         if run.Text == label {
             return w.clickClient(run.Left() + 3, run.Y + 4)
         }
@@ -1552,14 +1624,22 @@ func (w *window) dispatchClientInput() error {
             continue
         }
 
-        if event[0] != "field" && event[0] != "press" &&
+        if event[0] == "editor" {
+            w.editorEvent(event)
+
+            continue
+        }
+
+        if event[0] != "focusField" && event[0] != "entryKey" && event[0] != "field" &&
+            event[0] != "listRow" && event[0] != "press" &&
             event[0] != "click" && event[0] != "key" &&
             event[0] != "beginDrag" && event[0] != "drag" &&
             event[0] != "repeatScroll" && event[0] != "submenu" &&
             event[0] != "dialogTab" && event[0] != "toolPress" &&
             event[0] != "toolClick" && event[0] != "trackButton" &&
             event[0] != "doubleClick" && event[0] != "editDone" &&
-            event[0] != "command" && event[0] != "popupSubmenu" {
+            event[0] != "command" && event[0] != "popupSubmenu" &&
+            event[0] != "toolbarPointer" && event[0] != "toolbarKey" {
             continue
         }
 

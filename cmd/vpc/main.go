@@ -110,8 +110,12 @@ func run() error {
         if *pmapp == "" {
             private, err := program.ReadFile(cache)
 
-            if err == nil && (!*ide || vp.IncludesIDE(private)) {
-                *pack = cache
+            if err == nil {
+                usable, hasIDE := vp.CacheStatus(private, true)
+
+                if usable && (!*ide || hasIDE) {
+                    *pack = cache
+                }
             }
         }
     }

@@ -26,6 +26,11 @@ var script string
 //go:embed browser.tcl
 var browserScript string
 
+// editorScript keeps native text input and the shared PM glyph surface together.
+//
+//go:embed editor.tcl
+var editorScript string
+
 // menuScript tracks and paints guest menus in the selected PM theme.
 //
 //go:embed menus.tcl
@@ -58,31 +63,40 @@ type ownerFrame struct {
 // window connects one guest to a Tk event queue and a cached drawing surface.
 type window struct {
     Options
-    guest        *pm.Machine
-    audio        *audioOutput
-    painter      pmfont.Painter
-    vectorText   bool     // Aqua renders outlines at the display's backing scale.
-    warpOutlines bool     // Both private WarpSans display families are registered.
-    caption      stripKey // Repaint the Warp 4 title only after text or DPI changes.
-    strips       []stripKey
-    popups       []popupImage // Retained guest pixels at each visible menu depth.
-    surface      surface
-    owners       []ownerFrame // Suspended parents in bottom-to-top order.
-    dialogID     int          // Current guest dialog client, even for shared frames.
-    menuIDs      []int
-    menuLabels   map[int]string // Installed captions, separate from the menu's check and enable bits.
-    menuRevision uint64         // Last guest caption revision installed in the native menu.
-    menuHandle   int            // FID_MENU installed for the current document mode.
-    fixed        bool           // The current client uses the dimensions of a dialog template.
-    dialogSize   image.Point    // Last requested fixed client size in logical PM pixels.
-    pendingSize  bool           // Remeasure the live client when the guest finishes a busy slice.
-    videoInput   bool           // Deliver scan codes and both key transitions while video is active.
-    screen       bool           // The guest has removed the frame controls for full-screen display.
-    frameID      int            // Guest frame currently represented by the native window.
-    iconID       int            // Active PM icon resource, including changes on an existing frame.
-    buttons      []pm.Button    // Guest controls installed in the current toolbar.
-    toolMarks    []pm.Mark      // Last painted background of the guest toolbar.
-    dpi          int            // Device pixels per logical inch on the current monitor.
+    guest         *pm.Machine
+    audio         *audioOutput
+    painter       pmfont.Painter
+    rasters       rasterCache            // Per-window images at the physical backing resolution.
+    listRasters   rasterCache            // The row and scrollbar images for each open list.
+    editorRasters rasterCache            // Backing storage for visible PM editor strips.
+    editors       map[int]*editorSurface // Keyed by the original PM field handle.
+    entrySource   string                 // Widget awaiting the owner's focus decision after editor input.
+    caption       stripKey               // Repaint the Warp 4 title only after text or DPI changes.
+    strips        []stripKey
+    cursor        clientCursor // Current PM artwork for this interpreter.
+    popups        []popupImage // Retained guest pixels at each visible menu depth.
+    surface       surface
+    owners        []ownerFrame // Suspended parents in bottom-to-top order.
+    dialogID      int          // Current guest dialog client, even for shared frames.
+    menuIDs       []int
+    menuLabels    map[int]menuLabel // Installed captions, separate from the menu's check and enable bits.
+    menuImages    menuImages        // Per-interpreter action-bar and popup text.
+    menuRevision  uint64            // Last guest caption revision installed in the native menu.
+    menuHandle    int               // FID_MENU installed for the current document mode.
+    fixed         bool              // The current client uses the dimensions of a dialog template.
+    dialogSize    image.Point       // Last requested fixed client size in logical PM pixels.
+    pendingSize   bool              // Remeasure the live client when the guest finishes a busy slice.
+    videoInput    bool              // Deliver scan codes and both key transitions while video is active.
+    placement     pm.DesktopPlacement // Relative location of a frameless PM desktop child.
+    screen        bool              // The guest has removed the frame controls for full-screen display.
+    frameID       int               // Guest frame currently represented by the native window.
+    iconID        int               // Active PM icon resource, including changes on an existing frame.
+    buttons       []pm.Button       // Guest controls installed in the current toolbar.
+    toolRasters   rasterCache       // Named button images retained across client repaints.
+    toolDPI       int               // Toolbar backing resolution on the current display.
+    toolHeight    int              // Height of the upper frame control in PM pels.
+    combined      bool             // The client shares its view with other frame children.
+    dpi           int               // Device pixels per logical inch on the current monitor.
 }
 
 // dockIconActive indicates that AppKit owns the process icon instead of Tk.
@@ -123,7 +137,18 @@ func loadWindowScripts() error {
         return err
     }
 
-    source := strings.Join([]string{script, warp, themeScript, browserScript, menuScript}, "\n")
+    dimensions := []string{
+        num(chrome.ClientWidth),
+        num(chrome.ClientHeight),
+        num(chrome.MinimumWidth),
+        num(chrome.MinimumHeight),
+    }
+
+    if _, err := evalWords("set", "pmDocument", strings.Join(dimensions, " ")); err != nil {
+        return err
+    }
+
+    source := strings.Join([]string{script, warp, themeScript, browserScript, editorScript, menuScript}, "\n")
     _, err := evalScript(strings.ReplaceAll(source, "\r\n", "\n"))
 
     return err
@@ -197,15 +222,38 @@ func Run(m *pm.Machine, opts Options) (err error) {
     return group.run()
 }
 
+// commitMultiline transfers an active editor's text and selection to PM
+// before a menu reads its state, even when Tk retains keyboard focus.
+func (w *window) commitMultiline() error {
+    field := strings.Fields(call("activeMultiline"))
+
+    if len(field) == 0 {
+        return nil
+    }
+
+    text := call("editorText", call("fieldPath", field[0]))
+
+    return w.guest.SetMultiline(number(field[0]), text, number(field[1]), number(field[2]))
+}
+
 // dispatch forwards application events to PM and applies host preferences
 // without restarting the guest or discarding its drive. Submenu tracking
 // requests the guest's current command state before a cascade is used.
 func (w *window) dispatch(event []string) error {
     switch event[0] {
+        case "editor":
+            w.editorEvent(event)
+
         case "choiceBar":
-            w.scrollChoices(event)
+            return w.scrollChoices(event)
 
         case "submenu":
+            if event[2] == "1" {
+                if err := w.commitMultiline(); err != nil {
+                    return err
+                }
+            }
+
             _, err := w.guest.TrackSubmenu(number(event[1]), event[2] == "1")
 
             return err
@@ -252,11 +300,6 @@ func (w *window) dispatch(event []string) error {
         case "size":
             return w.guest.Resize(number(event[1]), number(event[2]))
 
-        case "workerWake":
-            if w.guest.WakeDelay() > 0 {
-                return w.guest.Run()
-            }
-
         case "resume":
             if w.guest.Busy() {
                 return w.guest.Run()
@@ -265,24 +308,13 @@ func (w *window) dispatch(event []string) error {
         case "scroll":
             const axisArgument = 3 // Optional axis after the direction and step size.
 
+            if err := w.commitMultiline(); err != nil {
+                return err
+            }
+
             horizontal := len(event) > axisArgument && event[axisArgument] == "horizontal"
 
             return w.guest.ScrollAxis(event[1] == "down", event[2] == "page", horizontal)
-
-        case "navigate":
-            if w.guest.Context != nil {
-                if err := w.guest.DismissContext(); err != nil {
-                    return err
-                }
-            }
-
-            if w.guest.Browser().Popup != nil {
-                if err := w.guest.DismissPopup(); err != nil {
-                    return err
-                }
-            }
-
-            return w.guest.Command(number(event[1]))
 
         case "context":
             return w.guest.ContextAt(number(event[1]), number(event[2]))
@@ -294,9 +326,51 @@ func (w *window) dispatch(event []string) error {
 
             return nil
 
+        case "listRow":
+            const modifiers = 4 // PM KC_* flags follow the handle, row and virtual key.
+
+            return w.guest.SelectListRow(number(event[1]), number(event[2]), number(event[3]), number(event[modifiers]))
+
+        case "entryKey":
+            const modifiers = 4 // KC_* flags follow the HWND, widget name and PM virtual key.
+
+            path := event[2]
+
+            if call("winfo", "exists", path) == "0" || call("focus") != path {
+                return nil
+            }
+
+            ran, err := w.guest.EntryKey(
+                number(event[1]),
+                call("editorText", path),
+                number(event[3]),
+                number(event[modifiers]),
+            )
+
+            if err != nil && !w.guest.Stopped() {
+                Alert(err.Error())
+
+                return nil
+            }
+
+            if ran && err == nil && w.frameID == w.guest.FrameHandle() && w.dialogID == w.guest.DialogHandle() {
+                w.entrySource = path
+            }
+
+            return err
+
+        case "focusField":
+            if call("winfo", "exists", event[2]) == "0" || call("focus") != event[2] {
+                return nil
+            }
+
+            _, err := w.guest.FocusField(number(event[1]))
+
+            return err
+
         case "field", "editDone":
             h := number(event[1])
-            path := ".paper.view.f" + event[1]
+            path := call("fieldPath", event[1])
 
             if call("winfo", "exists", path) == "0" {
                 return nil
@@ -312,28 +386,41 @@ func (w *window) dispatch(event []string) error {
                 return w.guest.SetField(h, "", index)
             }
 
+            const cursorArgument = 4 // Editors can post anchor and cursor after the field index.
+
+            if len(event) > cursorArgument {
+                err := w.guest.SetEditor(
+                    h,
+                    call("takeFieldText", path),
+                    number(event[3]),
+                    number(event[cursorArgument]),
+                )
+
+                if err == nil && call("focus") == path &&
+                    w.frameID == w.guest.FrameHandle() && w.dialogID == w.guest.DialogHandle() {
+                    w.entrySource = path
+                }
+
+                return err
+            }
+
             return w.guest.SetField(h, call("takeFieldText", path), index)
 
         case "repeatScroll":
             return w.guest.RepeatScroll()
 
         case "beginDrag":
+            if err := w.commitMultiline(); err != nil {
+                return err
+            }
+
             return w.guest.BeginDrag(number(event[1]), number(event[2]), number(event[3]))
 
         case "drag":
             return w.guest.DragTo(number(event[1]), number(event[2]), number(event[3]) != 0)
 
-        case "bookmarks":
-            return w.guest.Bookmarks()
-
-        case "buttonMenu":
-            return w.guest.ButtonMenu(number(event[1]))
-
         case "popupMove":
             return w.guest.PopupMove(number(event[1]), number(event[2]), number(event[3]))
-
-        case "pointerTimeout":
-            return w.guest.PointerTimeout(number(event[1]), number(event[2]))
 
         case "popupClickAt":
             return w.guest.PopupClickAt(number(event[1]), number(event[2]), number(event[3]))
@@ -343,12 +430,6 @@ func (w *window) dispatch(event []string) error {
 
         case "dismissPopup":
             return w.guest.DismissPopup()
-
-        case "popupTimeout":
-            return w.guest.PopupTimeout(number(event[1]), number(event[2]))
-
-        case "history":
-            return w.guest.ToggleHistory()
 
         case "popupClick":
             return w.guest.PopupClick(number(event[1]), number(event[2]))
@@ -407,14 +488,14 @@ func (w *window) dispatch(event []string) error {
 
             return w.guest.ClickWithModifiers(x, y, flags)
 
-        case "address":
-            return w.enterAddress(call(".tools.address", "get"))
-
         case "drives":
             return w.chooseDrive()
 
         case "import":
             return w.importDocument()
+
+        case "toolPlace":
+            return w.guest.MoveTool(number(event[1]), number(event[2]), number(event[3]))
 
         case "toolPress":
             _, err := w.guest.PressToolControl(number(event[1]), number(event[2]), number(event[3]))
@@ -427,7 +508,31 @@ func (w *window) dispatch(event []string) error {
         case "toolClose":
             return w.guest.CloseTool(number(event[1]))
 
+        case "toolbarPointer":
+            if event[2] == "down" {
+                if err := w.commitMultiline(); err != nil {
+                    return err
+                }
+            }
+
+            return w.guest.ToolbarPointer(number(event[1]), event[2], number(event[3]), number(event[4]))
+
+        case "toolbarButton", "toolbarKey":
+            if err := w.commitMultiline(); err != nil {
+                return err
+            }
+
+            if event[0] == "toolbarButton" {
+                return w.guest.ToolbarButton(number(event[1]))
+            }
+
+            return w.guest.ToolbarKey(number(event[1]))
+
         case "command":
+            if err := w.commitMultiline(); err != nil {
+                return err
+            }
+
             return w.guest.Command(number(event[1]))
 
         case "close":
@@ -443,6 +548,20 @@ func (w *window) dispatch(event []string) error {
     }
 
     return nil
+}
+
+// closeSurfaces releases all native pixel storage before a window or
+// suspended dialog loses its interpreter.
+func (w *window) closeSurfaces() {
+    w.cursor.close()
+    w.surface.layer.close()
+    w.rasters.close()
+    w.toolRasters.close()
+    w.listRasters.close()
+    w.editorRasters.close()
+    w.menuImages.rasters.close()
+
+    w.editors = nil
 }
 
 // updateIcon keeps the document icon in the task switcher while the
@@ -513,23 +632,47 @@ func (w *window) controls() {
     w.menuRevision = w.guest.MenuRevision
     w.menuHandle = w.guest.MenuHandle()
     w.menuIDs = w.menuIDs[:0]
-    w.menuLabels = make(map[int]string)
+    w.menuLabels = make(map[int]menuLabel)
     w.popups = nil
-    w.vectorText = call("set", "::pmOutlines") == "1"
-    w.warpOutlines = call("set", "::warpOutlines") == "1"
-    w.buttons = slices.Clone(w.guest.Buttons)
-    w.toolMarks = nil
+    w.combined = w.guest.InBrowser()
+    w.toolHeight = w.guest.ToolbarHeight()
 
     w.bindGuest()
 
-    content := w.guest.Canvas()
-    w.fixed = content != nil && content.Dialog
+    w.toolRasters.close()
+
+    w.buttons = nil
+    w.caption = stripKey{}
+
+    content, _, _ := w.frameContent()
+
+    w.fixed = w.guest.FixedDialog()
     w.screen = w.guest.FullScreen()
     w.videoInput = w.guest.VideoInput()
 
     call("videoInput", strconv.FormatBool(w.videoInput))
 
-    call("frameMode", strconv.FormatBool(w.fixed), strconv.FormatBool(w.screen), num(w.dialogID))
+    placement, placed := w.guest.Placement()
+    bounds := ""
+
+    if placed || w.placement != (pm.DesktopPlacement{}) {
+        w.updateScale()
+    }
+
+    w.placement = placement
+
+    if placed {
+        bounds = fmt.Sprintf(
+            "%d %d %g %g %t",
+            placement.Width,
+            placement.Height,
+            placement.Left,
+            placement.Top,
+            placement.Visible,
+        )
+    }
+
+    call("frameMode", strconv.FormatBool(w.fixed), strconv.FormatBool(w.screen), num(w.dialogID), bounds)
     call("set", "::choiceBarWidth", num(pm.ChoiceBarWidth))
     w.updateIcon()
 
@@ -549,6 +692,9 @@ func (w *window) controls() {
         w.label("Window"),
     )
 
+    w.menuImages.clearBranch("")
+
+    w.menuImages.dpi = rasterDPI(w.dpi)
     label := guestCaption
 
     if w.translatesMenu(w.guest.Menu) {
@@ -556,22 +702,23 @@ func (w *window) controls() {
     }
 
     for i, menu := range w.guest.Menu {
+        title := pm.DecodeMenuLabel(label(menu.Label))
+        art := w.menuImage(".bar:" + num(i), title, true)
         name := call(
             "topMenu",
             num(i),
-            label(menu.Label),
+            title.Text,
+            num(title.Key),
             strconv.FormatBool(menu.RightAligned()),
+            art,
         )
 
         w.fillMenu(name, menu.Children, label)
     }
 
     w.toolbar()
-    w.paintToolbarBackground()
+    call("toolbarBackground", strconv.FormatBool(w.toolHeight > 0))
 
-    if w.guest.StandardDialogs && !w.guest.InBrowser() {
-        call("hostImport", w.label("Import…"))
-    }
 
     if content != nil {
         w.dialogSize = image.Pt(content.Width, content.Height)
@@ -584,6 +731,14 @@ func (w *window) controls() {
             num(content.StatusHeight),
             num(content.ScrollWidth),
         )
+    }
+
+    if w.combined {
+        call("browserTools")
+    }
+
+    if w.guest.Drive != nil {
+        call("hostFiles", w.label("Drives…"), w.label("Import…"))
     }
 
     if w.guest.HasPreviousFrame() && !w.guest.Modal() {
@@ -599,116 +754,125 @@ func (w *window) controls() {
     }
 }
 
-// paintToolbarBackground uses the guest's own nested toolbar borders when
-// available. A resize can change the strip without recreating any buttons.
-func (w *window) paintToolbarBackground() {
-    if w.Theme == "native" {
-        return
-    }
+// toolbarArt installs the full PM surface under a persistent image name.
+// Native themes can request a host bezel for system buttons. Guest paint
+// always takes precedence, including the owner-provided disabled image.
+func (w *window) toolbarArt(button pm.Button, dpi int) string {
+    name := "img" + num(button.Handle)
 
-    marks := w.guest.ToolbarMarks()
-
-    if slices.Equal(marks, w.toolMarks) {
-        return
-    }
-
-    w.toolMarks = marks
-
-    call("toolbarBackground", strconv.FormatBool(len(marks) != 0))
-
-    if len(marks) != 0 {
-        paintMarks(".tools.background", marks)
-    }
-}
-
-// toolbar lays out the original PM buttons and reserves enough frame
-// width for the last one, including controls created after startup.
-func (w *window) toolbar() {
-    const labelRGB = 0x000000 // Black text on an owner-drawn toolbar button.
-
-    height := w.guest.ToolbarHeight()
-    view := w.guest.Browser()
-    extent := 0
-
-    for _, button := range w.guest.Buttons {
-        extent = max(extent, button.X + button.W)
-    }
-
-    call("toolbarSize", num(height), num(extent), strconv.FormatBool(view != nil))
-
-    for _, button := range w.guest.Buttons {
+    if w.Theme == "native" && !button.OwnerDraw {
         data := w.guest.Image.ButtonIcon(button.Resource)
 
-        if button.Face != nil {
-            data = button.Face
+        if data == nil {
+            return ""
         }
 
-        art := buttonImage(data, w.dpi)
-        muted := ""
+        call("image", "create", "photo", name, "-data", buttonImage(data, w.dpi), "-format", "png")
 
-        if data != nil && w.Theme != "native" && call("tk", "windowingsystem") == "aqua" {
-            muted = buttonImage(disabledIcon(data), w.dpi)
-        }
-
-        if button.Label != "" && button.OwnerDraw {
-            if w.vectorText && w.Theme != "native" &&
-                (w.warpOutlines || pmfont.Default.Metrics().Source == "Workplace Sans") {
-                art = ""
-            } else {
-                art = photo(w.painter.Draw(pmfont.Default, button.Label, labelRGB, w.dpi, button.W))
-            }
-        }
-
-        call(
-            "toolbarButton",
-            num(button.Handle),
-            num(button.Command),
-            num(button.X),
-            num(height - button.Y - button.H),
-            num(button.W),
-            num(button.H),
-            art,
-            muted,
-            button.Label,
-            strconv.FormatBool(button.OwnerDraw),
-            strconv.FormatBool(button.Face != nil),
-        )
+        return name
     }
 
-    if view != nil {
-        entry, field := view.Entry, view.Field
+    art := w.guest.ToolbarSurface(button, dpi)
 
-        call(
-            "browserTools",
-            w.label("Drives…"),
-            w.label("Import…"),
-            num(entry.X),
-            num(height - entry.Y - entry.H),
-            num(entry.W),
-            num(entry.H),
-            num(field.X + field.W),
-            num(view.Caption.X),
-            num(view.Caption.W),
-        )
+    if art == nil {
+        return ""
     }
+
+    top := w.guest.ToolbarHeight() - button.Y - button.H
+    size := image.Pt(
+        pixels(button.X + button.W, w.dpi) - pixels(button.X, w.dpi),
+        pixels(top + button.H, w.dpi) - pixels(top, w.dpi),
+    )
+
+    if !w.toolRasters.upload(name, art, size) {
+        data := photo(resample(art, size.X, size.Y))
+
+        call("image", "create", "photo", name, "-data", data, "-format", "png")
+    }
+
+    return name
+}
+
+// placeToolbarButton projects the original face and every exposed part.
+// Tk keeps a single keyboard and pointer target for the live HWND.
+func (w *window) placeToolbarButton(button pm.Button, dpi int) {
+    art := w.toolbarArt(button, dpi)
+    args := []string{
+        "toolbarButton",
+        num(button.Handle),
+        num(button.X),
+        num(w.guest.ToolbarHeight() - button.Y - button.H),
+        num(button.W),
+        num(button.H),
+        art,
+        button.Label,
+        strconv.FormatBool(button.OwnerDraw),
+        strconv.FormatBool(button.NoPointerFocus),
+        strconv.FormatBool(button.Clipped()),
+    }
+
+    if button.Clipped() {
+        for _, part := range button.VisibleParts() {
+            args = append(args, num(part.Min.X), num(part.Min.Y), num(part.Max.X), num(part.Max.Y))
+        }
+    }
+
+    call(args...)
+}
+
+// toolbar keeps each PM button alive while its geometry, clipping and
+// artwork change. Remove an old widget only when PM drops the HWND.
+func (w *window) toolbar() {
+    dpi := rasterDPI(w.dpi)
+    previous := make(map[int]pm.Button, len(w.buttons))
+
+    for _, button := range w.buttons {
+        previous[button.Handle] = button
+    }
+
+    call("toolbarSize", num(w.guest.ToolbarHeight()), num(w.guest.ToolbarMinimumWidth()))
+
+    for _, button := range w.guest.Buttons {
+        old, exists := previous[button.Handle]
+
+        delete(previous, button.Handle)
+
+        if !exists || button != old || dpi != w.toolDPI {
+            w.placeToolbarButton(button, dpi)
+        }
+    }
+
+    for handle := range previous {
+        call("destroy", ".tools.b" + num(handle))
+        w.toolRasters.discard("img" + num(handle))
+    }
+
+    w.toolDPI = dpi
+    w.buttons = slices.Clone(w.guest.Buttons)
 }
 
 // fillMenu installs command IDs under parent using the same label function
 // throughout the tree. It tracks entries for later enabled and checked updates.
 func (w *window) fillMenu(parent string, items []pm.Menu, label func(string) string) {
-    for _, item := range items {
+    for i, item := range items {
         if item.Label == "" {
             call(parent, "add", "separator")
 
             continue
         }
 
+        slot := parent + ":" + num(i)
+        title := pm.DecodeMenuLabel(label(item.Label))
+        art := w.menuImage(slot, title, false)
         name := call(
             "menuItem",
             parent,
             num(item.ID),
-            label(item.Label),
+            title.Text,
+            num(title.Key),
+            title.Shortcut,
             strconv.FormatBool(len(item.Children) > 0),
+            art,
         )
 
         if len(item.Children) > 0 {
@@ -720,7 +884,7 @@ func (w *window) fillMenu(parent string, items []pm.Menu, label func(string) str
         }
 
         w.menuIDs = append(w.menuIDs, item.ID)
-        w.menuLabels[item.ID] = item.Label
+        w.menuLabels[item.ID] = menuLabel{raw: item.Label, slot: slot}
     }
 }
 
@@ -735,10 +899,13 @@ func (w *window) updateMenuLabels(items []pm.Menu) {
 
         before, exists := w.menuLabels[item.ID]
 
-        if exists && before != item.Label {
-            call("setItemLabel", num(item.ID), guestCaption(item.Label))
+        if exists && before.raw != item.Label {
+            title := pm.DecodeMenuLabel(guestCaption(item.Label))
+            art := w.menuImage(before.slot, title, false)
 
-            w.menuLabels[item.ID] = item.Label
+            call("setItemLabel", num(item.ID), title.Text, num(title.Key), title.Shortcut, art)
+
+            w.menuLabels[item.ID] = menuLabel{raw: item.Label, slot: before.slot}
         }
     }
 }
@@ -954,17 +1121,18 @@ func (w *window) refresh() {
     }
 
     editor := w.showOwner()
+    previousDialog := w.dialogID
 
     //closing a modal window can destroy its interpreter and all its timers
     if m.Busy() {
         call("after", "1", "post resume")
-    } else if delay := m.WakeDelay(); delay > 0 {
-        call("wakeAfter", num(delay))
+    } else {
+        call("wakeAfter", num(m.WakeDelay()))
     }
 
     w.paintFrame()
 
-    if width, height := m.TakeClientSize(); width > 0 && height > 0 && !w.fixed && !w.screen {
+    if width, height := m.TakeClientSize(); width > 0 && height > 0 && !w.fixed && !w.screen && !m.DesktopClient() {
         call("sizeDocument", num(width), num(height))
     }
 
@@ -980,6 +1148,9 @@ func (w *window) refresh() {
 
     if editor != "" {
         call("restoreEditor", editor)
+    } else if w.dialogHost() == nil && previousDialog != w.dialogID && w.dialogID != noDialog {
+        //a dialog sharing the owner surface has no separate mapping event
+        call("focusMappedField")
     }
 
     w.showNotifications()
@@ -990,10 +1161,15 @@ func (w *window) refresh() {
 func (w *window) paintFrame() {
     m := w.guest
 
+    placement, _ := m.Placement()
+
     if w.frameID != m.FrameHandle() ||
+        w.placement != placement ||
         w.menuHandle != m.MenuHandle() ||
         w.dialogID != m.DialogHandle() ||
         w.fixed != m.FixedDialog() ||
+        w.toolHeight != m.ToolbarHeight() ||
+        w.combined != m.InBrowser() ||
         w.screen != m.FullScreen() ||
         w.videoInput != m.VideoInput() {
         w.controls()
@@ -1008,48 +1184,27 @@ func (w *window) paintFrame() {
     }
 
     // A PM thread can add or destroy controls long after the first paint.
-    if !slices.Equal(m.Buttons, w.buttons) {
-        if m.InBrowser() {
-            for _, b := range w.buttons {
-                call("destroy", ".tools.b" + num(b.Handle))
-            }
-
-            w.buttons = slices.Clone(m.Buttons)
-
-            w.toolbar()
-        } else {
-            w.controls()
-        }
+    if w.toolDPI != rasterDPI(w.dpi) || !slices.Equal(m.Buttons, w.buttons) {
+        w.toolbar()
     }
-
-    w.paintToolbarBackground()
 
     title := m.Title()
 
     if w.Theme == "warp4" {
-        const (
-            captionInk = 0xffffff // White Warp 4 title text.
-            titleLimit = 4096     // Clip excessively long titles in logical PM pixels.
-        )
+        budget := pm.TextPixelBudget
+        run, visible := pm.CaptionRun(title).Strip(rasterDPI(w.dpi), &budget)
 
-        key := stripKey{pmfont.Caption, title, captionInk, w.dpi, titleLimit}
+        if visible {
+            key, _ := placeStrip(run, 0, 0, w.dpi)
 
-        if w.caption != key {
-            if w.outlineFamily(key) != "" {
-                call("set", "::outlineTitle", "1")
-            } else {
-                call("set", "::outlineTitle", "0")
-                w.textStrip("warpCaption", key)
+            if w.caption != key {
+                w.textStrip(&w.toolRasters, "warpCaption", key, &w.caption)
+                call("paintTitle")
             }
-
-            w.caption = key
-
-            call("paintTitle")
         }
     }
 
     call("setTitle", title)
-    w.updateClientPointer()
 
     for _, id := range w.menuIDs {
         enabled, checked := m.MenuState(id)
@@ -1058,7 +1213,7 @@ func (w *window) paintFrame() {
     }
 
     for _, b := range m.Buttons {
-        call("enableButton", num(b.Handle), strconv.FormatBool(!m.Disabled[b.Handle]))
+        call("enableButton", num(b.Handle), strconv.FormatBool(!b.Disabled))
     }
 
     worker := !m.Modal() && m.FrameHandle() != m.HostFrame()
@@ -1067,6 +1222,7 @@ func (w *window) paintFrame() {
 
     w.surface.render(m.DisplayDrawing(), w.dpi, worker)
     w.renderClient()
+    w.updateClientPointer()
     w.renderTool()
 }
 
@@ -1075,12 +1231,29 @@ func (w *window) paintFrame() {
 func (w *window) updateClientPointer() {
     m := w.guest
 
-    call(
+    pixels, hotspot := m.PointerImage()
+    shape := m.SystemCursor()
+
+    if m.PointerHidden() {
+        pixels = nil
+        shape = "none"
+    }
+
+    if pixels != nil {
+        shape = w.cursor.prepare(pixels, hotspot)
+    } else {
+        w.cursor.close()
+    }
+
+    active := call(
         "clientPointer",
-        strconv.FormatBool(m.PointerHidden()),
-        strconv.FormatBool(m.TracksClientPointer()),
-        m.ResizeCursor(),
+        strconv.FormatBool(m.TracksClientPointer() || m.InBrowser()),
+        shape,
+        num(hotspot.X),
+        num(hotspot.Y),
     )
+
+    w.cursor.show(active == "1")
 }
 
 // showNotifications delivers pending menus, alarms and message boxes to
@@ -1118,6 +1291,9 @@ func (w *window) prepareContext(c *pm.ContextMenu) bool {
 func (w *window) fillContext(parent string, items []pm.Menu) {
     old := len(w.menuIDs)
 
+    w.menuImages.clearBranch(parent)
+    call("array", "unset", "::pmMenu::glyphs", parent + ",*")
+    call("array", "unset", "::pmMenu::glyphs", parent + ".*")
     w.fillMenu(parent, items, guestCaption)
 
     for _, id := range w.menuIDs[old:] {

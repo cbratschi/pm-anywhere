@@ -12,7 +12,7 @@ var translations = map[string]map[string]string{
         "Drives…":                         "Laufwerke…",
         "Mount folder…":                   "Ordner einbinden…",
         "Read-only copy for this session": "Schreibgeschützte Kopie für diese Sitzung",
-        "Open drive":                      "Laufwerk öffnen",
+        "Virtual drives":                  "Virtuelle Laufwerke",
         "~File":                           "~Datei",
         "~New":                            "~Neu",
         "~Open...":                        "Ö~ffnen...",

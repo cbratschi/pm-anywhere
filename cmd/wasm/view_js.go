@@ -14,11 +14,10 @@ import (
 var lastBitmap image.Image
 
 // baseDPI specifies the PM density. The rasterizer scales up to four pixels per
-// axis. Limit RGBA text transfer to 2 MiB at base density per paint batch.
+// axis so the browser and native clients use the same range.
 const (
-    baseDPI         = 96 // PM pels per logical inch.
-    maxDPI          = 4 * baseDPI
-    textPixelBudget = 512 * 1024 // Logical pixels before device scaling.
+    baseDPI = 96 // PM pels per logical inch.
+    maxDPI  = 4 * baseDPI
 )
 
 // displayDPI returns the logical PM density scaled for the browser's
@@ -34,8 +33,10 @@ func displayDPI() int {
 // lastPreview tracks the image frozen beneath the active modal dialog.
 var lastPreview *pm.Drawing
 
-// paintedButtons identifies the surfaces already installed in the browser.
+// paintedButtons and paintedButtonDPI identify the live toolbar surfaces.
+// A density change invalidates all device-sized images in the browser.
 var paintedButtons []pm.Button
+var paintedButtonDPI int
 
 // paintedIcon tracks WM_SETICON changes between browser updates.
 var paintedIcon int
@@ -200,9 +201,26 @@ func marks(src []pm.Mark) []any {
     return out
 }
 
-// box passes the guest-supplied toolbar geometry in PM coordinates.
+// box passes a single guest control rectangle in logical PM coordinates.
 func box(b pm.ControlBox) map[string]any {
     return map[string]any{"x": b.X, "y": b.Y, "width": b.W, "height": b.H, "text": b.Text}
+}
+
+// controlBoxes exports hit targets for controls painted into the client.
+func controlBoxes(controls []pm.ControlBox) []any {
+    areas := make([]any, len(controls))
+
+    for i, control := range controls {
+        area := box(control)
+
+        if control.NoPointerFocus {
+            area["noPointerFocus"] = true
+        }
+
+        areas[i] = area
+    }
+
+    return areas
 }
 
 // The browser keeps an accessible text alternative for each strip. Glyphs
@@ -217,27 +235,39 @@ type paintBatch struct {
 
 // strip rasterizes a guest run or returns nil when the transfer budget is exhausted.
 func (b *paintBatch) strip(r pm.TextRun) any {
-    metrics := r.Font.Metrics()
-    width, height := min(8192, r.Width()), metrics.Height()
+    strip, ok := r.Strip(b.dpi, &b.budget)
 
-    if width < 1 || width * height > b.budget {
+    if !ok {
         return nil
     }
 
-    b.budget -= width * height
-    data := pixels(painter.Draw(r.Font, r.Text, r.RGB(), b.dpi, width))
-    data["w"], data["h"] = width, height
+    data := pixels(strip.Draw(&painter))
+    data["w"], data["h"] = strip.Size.X, strip.Size.Y
 
     return data
 }
 
-// textRuns preserves the command coordinates and decoded string for hit
-// testing and accessibility. The last element contains the rendered glyphs.
-func (b *paintBatch) textRuns(src []pm.TextRun) []any {
+// textRuns preserves the command coordinates, decoded string and rendered
+// glyphs. Only editable controls add an owner for hiding an inactive run
+// while that field's live draft replaces it.
+func (b *paintBatch) textRuns(src []pm.TextRun, fields ...pm.FieldView) []any {
     out := make([]any, 0, len(src))
+    editors := make(map[int]bool)
+
+    for _, field := range fields {
+        if field.Choices == nil || field.Editable {
+            editors[field.Handle] = true
+        }
+    }
 
     for _, r := range src {
-        out = append(out, []any{r.Left(), r.Y, r.Color, r.Text, r.RGB(), b.strip(r)})
+        glyphs := b.strip(r)
+
+        if data, ok := glyphs.(map[string]any); ok && editors[r.Window] {
+            data["editorOwner"] = r.Window
+        }
+
+        out = append(out, []any{r.Left(), r.Y, r.Color, r.Text, r.RGB(), glyphs})
     }
 
     return out
@@ -267,13 +297,57 @@ func icons(src []pm.IconRun) []any {
     return out
 }
 
-// popup serializes a single guest-owned menu or history window.
+// popup serializes one desktop child, including its PM stacking rank.
 func (b *paintBatch) popup(p *pm.PopupView) map[string]any {
     data := box(p.ControlBox)
     data["marks"], data["runs"], data["icons"] = marks(p.Marks), b.textRuns(p.Runs), icons(p.Icons)
     data["handle"], data["serial"], data["delay"] = p.Handle, p.Serial, p.Delay
+    data["order"] = p.Order
 
     return data
+}
+
+// desktopLayers exports the focused child's owner chain and the independent
+// nonactivating layers for either kind of PM client. A dismissed popup
+// retains the explicit null value used by existing browser clients.
+func (b *paintBatch) desktopLayers(data map[string]any, c *pm.ClientView) {
+    data["popup"], data["tip"] = nil, nil
+
+    if p := c.Popup; p != nil {
+        layer := b.popup(p)
+        parents := make([]any, len(p.Parents))
+
+        for i, parent := range p.Parents {
+            parents[i] = b.popup(parent)
+        }
+
+        layer["parents"] = parents
+        data["popup"] = layer
+    }
+
+    if tip := c.Tip; tip != nil {
+        layer := b.popup(tip)
+        behind := make([]any, len(tip.Behind))
+
+        for i, sibling := range tip.Behind {
+            behind[i] = b.popup(sibling)
+        }
+
+        layer["behind"] = behind
+        data["tip"] = layer
+    }
+}
+
+// controlClips serializes top-left PM bounds for CSS clipping. An empty
+// array retains a captured control with no visible area.
+func controlClips(parts []image.Rectangle) []any {
+    clips := make([]any, len(parts))
+
+    for i, area := range parts {
+        clips[i] = []any{area.Min.X, area.Min.Y, area.Max.X, area.Max.Y}
+    }
+
+    return clips
 }
 
 // fields serializes visible control values, entry protection and list choices
@@ -288,6 +362,32 @@ func fields(src []pm.FieldView) []any {
         data["multiline"] = f.Multiline
         data["inPlace"] = f.InPlace
 
+        if len(f.Clips) != 0 {
+            data["clips"] = controlClips(f.Clips)
+        }
+
+        if !f.InPlace && (f.Choices == nil || f.Editable) {
+            data["anchor"], data["cursor"] = f.Anchor, f.Cursor
+        }
+
+        if f.SelectSerial != 0 {
+            data["selectSerial"] = f.SelectSerial
+        }
+
+        if f.Multiline && !f.InPlace {
+            data["wrap"] = f.Wrap
+
+            if page := f.Viewport; page != nil {
+                data["viewport"] = map[string]any{
+                    "width":     page.Width,
+                    "height":    page.Height,
+                    "rowHeight": page.RowHeight,
+                    "top":       page.TopRow * page.RowHeight,
+                    "left":      page.Left,
+                }
+            }
+        }
+
         if f.Choices != nil {
             choices := make([]any, len(f.Choices))
 
@@ -298,7 +398,26 @@ func fields(src []pm.FieldView) []any {
             data["choices"] = choices
             data["list"] = f.List
             data["rowHeight"] = f.RowHeight
+
+            if f.List {
+                data["listTop"] = f.ListTop
+                data["disabled"] = f.ListDisabled
+                data["rows"] = box(f.ListAreas.Rows)
+                data["bar"] = box(f.ListAreas.Bar)
+            }
+
             data["editable"] = f.Editable
+
+            if f.SelectedRows != nil {
+                selected := make([]any, len(f.SelectedRows))
+
+                for i, row := range f.SelectedRows {
+                    selected[i] = row
+                }
+
+                data["selectedRows"] = selected
+                data["cursorRow"] = f.CursorRow
+            }
         }
 
         fields = append(fields, data)
@@ -307,51 +426,96 @@ func fields(src []pm.FieldView) []any {
     return fields
 }
 
+// clientControls transfers the common PM image and its logical hit areas.
+// Both embedded children and dialogs keep vector outlines until this step.
+func (batch *paintBatch) clientControls(data map[string]any, c *pm.ClientView) {
+    data["width"] = c.Width
+    data["height"] = c.Height
+    data["buttons"] = controlBoxes(c.Buttons)
+    data["tabStops"] = c.TabStops
+    data["focus"] = c.Focus
+    data["icons"] = icons(c.Icons)
+
+    if len(c.ScrollControls) > 0 {
+        layers := make([]any, 0, len(c.ScrollControls))
+
+        for _, bar := range c.ScrollImages(batch.dpi) {
+            layer := box(bar.ControlBox)
+            layer["image"] = pixels(bar.Image)
+            layers = append(layers, layer)
+        }
+
+        data["scrollControls"] = controlBoxes(c.ScrollControls)
+        data["scrollImages"] = layers
+    }
+
+    var inversions []any
+
+    for layer := range c.InversionLayers(batch.dpi) {
+        data := pixels(layer)
+        data["left"], data["top"] = layer.Rect.Min.X, layer.Rect.Min.Y
+        inversions = append(inversions, data)
+    }
+
+    if len(inversions) > 0 {
+        data["inversions"] = inversions
+    }
+
+    var bands []any
+
+    for band := range c.ControlBands(batch.dpi) {
+        layer := pixels(band.Image)
+
+        if band.Height == c.Height {
+            data["controls"] = layer
+            data["marks"] = marks(c.Marks)
+
+            return
+        }
+
+        layer["top"] = band.Image.Bounds().Min.Y
+        bands = append(bands, layer)
+    }
+
+    if len(bands) > 0 {
+        data["controlBands"] = bands
+        data["marks"] = marks(c.Marks)
+
+        return
+    }
+
+    data["marks"] = marks(c.ControlMarks())
+
+    if bar := c.ScrollLayer(batch.dpi); bar != nil {
+        data["scrollBar"] = pixels(bar)
+        data["scrollLeft"] = bar.Bounds().Min.X
+    }
+}
+
 // client prepares the live or suspended control layer at the current
 // device scale. Text strips share the paint batch's transfer budget.
 func (batch *paintBatch) client(c *pm.ClientView) map[string]any {
     data := map[string]any{
-        "width":        c.Width,
-        "height":       c.Height,
         "dialog":       c.Dialog,
-        "focus":        c.Focus,
         "scrollable":   guest.ScrollableDialog(),
         "scrollWidth":  c.ScrollWidth,
         "scrollDelay":  c.ScrollDelay,
         "textInput":    c.TextInput,
         "fields":       fields(c.Fields),
-        "runs":         batch.textRuns(c.Runs),
+        "runs":         batch.textRuns(c.Runs, c.Fields...),
         "statusHeight": c.StatusHeight,
         "statusMarks":  marks(c.StatusMarks),
         "statusText":   batch.textRuns(c.StatusText),
         "outline":      marks(c.Outline),
     }
 
-    if len(c.ScrollControls) > 0 {
-        areas := make([]any, len(c.ScrollControls))
-
-        for i, control := range c.ScrollControls {
-            areas[i] = box(control)
-        }
-
-        data["scrollControls"] = areas
-    }
+    batch.desktopLayers(data, c)
 
     if guest.TracksClientPointer() {
-        data["imageCursor"] = guest.ResizeCursor()
+        data["imageCursor"] = cursorValue()
     }
 
-    if layer := c.ControlLayer(batch.dpi); layer != nil {
-        data["controls"] = pixels(layer)
-        data["marks"] = marks(c.Marks)
-    } else {
-        data["marks"] = marks(c.ControlMarks())
-
-        if bar := c.ScrollLayer(batch.dpi); bar != nil {
-            data["scrollBar"] = pixels(bar)
-            data["scrollLeft"] = bar.Bounds().Min.X
-        }
-    }
+    batch.clientControls(data, c)
 
     if picture := c.Picture; picture != nil {
         data["picture"] = map[string]any{
@@ -388,11 +552,11 @@ func ownerStyle(depth, dpi int) map[string]any {
         guest.Presentation = guest.ModalOwner()
     }
 
-    batch := paintBatch{dpi: min(maxDPI, max(baseDPI, dpi)), budget: textPixelBudget}
+    batch := paintBatch{dpi: min(maxDPI, max(baseDPI, dpi)), budget: pm.TextPixelBudget}
     title := guest.Title()
     style := map[string]any{
         "title":   title,
-        "caption": batch.strip(pm.TextRun{Text: title, Font: pmfont.Caption, Color: -2}),
+        "caption": batch.strip(pm.CaptionRun(title)),
     }
 
     if c := guest.Canvas(); c != nil {
@@ -429,7 +593,17 @@ func view(first bool) map[string]any {
         "calls":         guest.Calls,
     }
 
-    if width, height := guest.TakeClientSize(); width > 0 && height > 0 {
+    width, height := guest.TakeClientSize()
+
+    if placement, ok := guest.Placement(); ok {
+        result["placement"] = map[string]any{
+            "width":   placement.Width,
+            "height":  placement.Height,
+            "left":    placement.Left,
+            "top":     placement.Top,
+            "visible": placement.Visible,
+        }
+    } else if width > 0 && height > 0 {
         result["clientRequest"] = map[string]any{
             "width":  width,
             "height": height,
@@ -460,68 +634,69 @@ func view(first bool) map[string]any {
         }
     }
 
-    batch := paintBatch{dpi: displayDPI(), budget: textPixelBudget}
+    batch := paintBatch{dpi: displayDPI(), budget: pm.TextPixelBudget}
+
+    var strip *pm.ClientView
 
     if view := guest.Browser(); view != nil {
+        strip = view.Strip
+
         var cells []any
 
         for _, str := range view.Status {
             cells = append(cells, str)
         }
 
-        var popup any
-
-        if p := view.Popup; p != nil {
-            data := batch.popup(p)
-
-            var parents []any
-
-            for _, parent := range p.Parents {
-                parents = append(parents, batch.popup(parent))
-            }
-
-            data["parents"] = parents
-            popup = data
-        }
-
-        var tip any
-
-        if view.Tip != nil {
-            tip = batch.popup(view.Tip)
-        }
-
-        result["browser"] = map[string]any{
+        browser := map[string]any{
             "hoverWindow": view.HoverWindow,
             "hoverDelay":  view.HoverDelay,
             "hoverSerial": view.HoverSerial,
             "tree":        view.TreeWidth,
-            "cursor":      guest.ResizeCursor(),
+            "cursor":      cursorValue(),
             "treeTop":     view.TreeTop,
-            "scroll":      box(view.Scroll),
             "scrollDelay": view.ScrollDelay,
-            "scrollMarks": marks(view.ScrollMarks),
 
-            "marks":       marks(view.Marks),
-            "outline":     marks(view.Outline),
-            "toolMarks":   marks(view.ToolMarks),
-            "toolText":    batch.textRuns(view.ToolText),
-            "statusMarks": marks(view.StatusMarks),
-            "statusText":  batch.textRuns(view.StatusText),
+            "outline":      marks(view.Outline),
+            "dialog":       view.Dialog,
+            "statusHeight": view.StatusHeight,
+            "statusMarks":  marks(view.StatusMarks),
+            "statusText":   batch.textRuns(view.StatusText),
 
-            "caption": box(view.Caption),
-            "field":   box(view.Field),
-            "entry":   box(view.Entry),
+            "caption":     box(view.Caption),
+            "field":       box(view.Field),
+            "entry":       box(view.Entry),
+            "entryHandle": view.EntryHandle,
+            "entryLimit":  view.EntryLimit,
 
-            "runs":   batch.textRuns(view.Runs),
-            "icons":  icons(view.Icons),
-            "popup":  popup,
-            "tip":    tip,
+            "runs":   batch.textRuns(view.Runs, view.Fields...),
             "fields": fields(view.Fields),
 
-            "letters": guest.Drive.Letters(),
             "address": view.Address,
             "split":   view.Split,
             "status":  cells,
+        }
+
+        batch.desktopLayers(browser, &view.ClientView)
+        batch.clientControls(browser, &view.ClientView)
+
+        result["browser"] = browser
+    } else {
+        strip = guest.ToolbarContent()
+    }
+
+    if strip != nil {
+        layer := map[string]any{
+            "fields": fields(strip.Fields),
+            "runs":   batch.textRuns(strip.Runs, strip.Fields...),
+        }
+
+        batch.clientControls(layer, strip)
+
+        result["strip"] = layer
+
+        if browser, ok := result["browser"].(map[string]any); ok {
+            browser["toolMarks"] = layer["marks"]
+            browser["toolText"] = layer["runs"]
         }
     }
 
@@ -530,6 +705,9 @@ func view(first bool) map[string]any {
             result["tool"] = map[string]any{
                 "handle": tool.Handle,
                 "title":  tool.Title,
+                "left":   tool.Left,
+                "top":    tool.Top,
+                "cursor": cursorValue(),
                 "width":  tool.Client.Width,
                 "height": tool.Client.Height,
                 "image":  pixels(screen),
@@ -549,11 +727,12 @@ func view(first bool) map[string]any {
     result["notice"] = diagnostic.Notice(guest, "en")
     result["noticeDE"] = diagnostic.Notice(guest, "de")
     result["toolbarHeight"] = guest.ToolbarHeight()
-    result["toolbarMarks"] = marks(guest.ToolbarMarks())
+    result["toolbarMinimum"] = guest.ToolbarMinimumWidth()
 
     var controls, dialogs, files []any
 
-    if first || paintedFrame != guest.FrameHandle() {
+    if first || paintedFrame != guest.FrameHandle() || paintedButtonDPI != batch.dpi {
+        paintedButtonDPI = batch.dpi
         paintedFrame = guest.FrameHandle()
         paintedButtons = paintedButtons[:0]
     }
@@ -564,24 +743,24 @@ func view(first bool) map[string]any {
             "id":        button.Command,
             "label":     button.Label,
             "ownerDraw": button.OwnerDraw,
-            "disabled":  guest.Disabled[button.Handle],
+            "disabled":  button.Disabled,
             "x":         button.X,
             "y":         button.Y,
             "width":     button.W,
             "height":    button.H,
         }
 
-        if button.Label != "" && button.OwnerDraw {
-            data["glyphs"] = batch.strip(pm.TextRun{Font: pmfont.Default, Text: button.Label, Color: -1})
+        if button.NoPointerFocus {
+            data["noPointerFocus"] = true
         }
 
-        if i >= len(paintedButtons) ||
-            button.Handle != paintedButtons[i].Handle ||
-            button.Face != paintedButtons[i].Face {
-            if button.Face != nil {
-                data["icon"] = pixels(button.Face)
-            } else if im := guest.Image.ButtonIcon(button.Resource); im != nil {
-                data["icon"] = pixels(im)
+        if button.Clipped() {
+            data["clips"] = controlClips(button.VisibleParts())
+        }
+
+        if i >= len(paintedButtons) || button != paintedButtons[i] {
+            if surface := guest.ToolbarSurface(button, batch.dpi); surface != nil {
+                data["icon"] = pixels(surface)
             }
         }
 
@@ -606,6 +785,10 @@ func view(first bool) map[string]any {
     }
 
     result["files"] = files
+
+    if guest.Drive != nil {
+        result["letters"] = guest.Drive.Letters()
+    }
 
     if owner := guest.ModalOwner(); owner != nil && owner.Drawing != nil {
         d := owner.Drawing

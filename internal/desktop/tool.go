@@ -10,7 +10,7 @@ func (w *window) renderTool() {
                 prepareCaption(w.Theme, w.dpi)
             }
 
-            wrapper := call("showTool", num(tool.Handle), tool.Title, photo(screen))
+            wrapper := call("showTool", num(tool.Handle), tool.Title, photo(screen), num(tool.Left), num(tool.Top))
 
             if wrapper != "" {
                 attachTool(wrapper)

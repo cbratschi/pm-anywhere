@@ -94,6 +94,12 @@ func (w *window) openDialogWindow(view *pm.Presentation) dialogHost {
     }
 
     call("set", "::pmPercent", percent)
+
+    //the owner's fit to the work area does not constrain the new dialog
+    if saved.placement.Visible {
+        w.updateScale()
+    }
+
     call("setDensity", num(w.dpi))
     call("buildWindow")
     call("set", "::ownerLevel", "1")
@@ -143,7 +149,7 @@ func (d *macDialog) restore(w *window) {
     options, stack := w.Options, w.owners
 
     C.pmReleaseDialog(d.child, d.monitor)
-    w.surface.layer.close()
+    w.closeSurfaces()
     call("wm", "withdraw", ".")
     call("destroy", ".")
     selectInterpreter(d.interp)

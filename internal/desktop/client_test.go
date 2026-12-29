@@ -38,6 +38,10 @@ func checkClientWindow(archive, member string) (err error) {
 
     defer m.Close()
 
+    if member == "mdiedit.exe" {
+        return checkPMWindow(m, (*window).checkMDIEditor)
+    }
+
     if err = m.Run(); err != nil {
         return err
     }
@@ -48,7 +52,7 @@ func checkClientWindow(archive, member string) (err error) {
 
     w := window{Options: Options{Theme: "warp4", Language: "en"}, guest: m, dpi: 96}
 
-    defer w.surface.layer.close()
+    defer w.closeSurfaces()
     defer w.closeOwners(0)
     defer call("wm", "withdraw", ".")
 

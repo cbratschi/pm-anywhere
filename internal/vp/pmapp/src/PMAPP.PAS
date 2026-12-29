@@ -1761,8 +1761,8 @@ type
   Function SetPageData(ID,Data : LongInt) : Bool;
   Function GetPageID(ID : LongInt;Order,Style : SmallWord) : LongInt;
   Function GetPageIDAt(Pos : LongInt) : LongInt;
-  Function GetPageInfo(ID : LongInt;Info : PPageInfo) : Bool;
-  Function SetPageInfo(ID : LongInt;Info : PPageInfo) : Bool;
+  Function GetPageInfo(ID : LongInt;Info : PBookPageInfo) : Bool;
+  Function SetPageInfo(ID : LongInt;Info : PBookPageInfo) : Bool;
   Function GetPageStyle(ID : LongInt) : SmallWord;
   Function GetPageWindow(ID : LongInt) : HWnd;
   Function SetPageWindow(ID : LongInt;Window : HWnd) : Bool;
@@ -2917,26 +2917,36 @@ Function DMTLookup(Index : LongInt;VMT : Pointer;Default : LongInt) : Pointer; a
                 mov     edx,VMT
                 mov     eax,Index
                 mov     edx,[edx].TVMT.DMTPtr
+                test    edx,edx
+                jz      @@Default
                 mov     edi,[edx].TDMT.CacheEntry
                 cmp     eax,[edx].TDMT.CacheIndex
-                je      @@Done
+                jne     @@Search
+                test    edi,edi                 { WM_NULL also matches an empty cache. }
+                jnz     @@Done
+              @@Search:
                 cld
               @@1:
                 mov     ecx,[edx].TDMT.EntryCount
+                jecxz   @@Parent                { An empty scan leaves the flags unchanged. }
                 mov     ebx,ecx
                 lea     edi,[edx].TDMT.EntryTable
                 repne   scasd
                 je      @@Found
+              @@Parent:
                 mov     edx,[edx].TDMT.Parent
                 test    edx,edx
                 jne     @@1
+              @@Default:
                 mov     edi,VMT
                 add     edi,Default
                 mov     edi,[edi]
                 jmp     @@Done
               @@Found:
-                mov     edx,VMT
                 mov     edi,[edi+ebx*4-4]
+                test    edi,edi
+                jz      @@Parent
+                mov     edx,VMT
                 mov     edx,[edx].TVMT.DMTPtr
                 mov     [edx].TDMT.CacheIndex,eax
                 mov     [edx].TDMT.CacheEntry,edi
@@ -10991,6 +11001,8 @@ Function TListBox.InsertMulti(Strings : Pointer;Count : LongInt;Index : SmallInt
   begin
    lItemIndex := Index;
    ulItemCount := Count;
+   reserved := 0;
+   reserved2 := 0;
   end;
   InsertMulti := WinSendMsg(HWindow,lm_InsertMultItems,LongInt(@Info),LongInt(Strings));
 end;
@@ -14187,12 +14199,12 @@ Function TNotebook.GetPageIDAt(Pos : LongInt) : LongInt;
   end;
 end;
 
-Function TNotebook.GetPageInfo(ID : LongInt;Info : PPageInfo) : Bool;
+Function TNotebook.GetPageInfo(ID : LongInt;Info : PBookPageInfo) : Bool;
  begin
   GetPageInfo := WinSendMsg(HWindow,bkm_QueryPageInfo,ID,LongInt(Info)) = 1;
 end;
 
-Function TNotebook.SetPageInfo(ID : LongInt;Info : PPageInfo) : Bool;
+Function TNotebook.SetPageInfo(ID : LongInt;Info : PBookPageInfo) : Bool;
  begin
   SetPageInfo := WinSendMsg(HWindow,bkm_SetPageInfo,ID,LongInt(Info)) = 1;
 end;

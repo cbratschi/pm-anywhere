@@ -28,6 +28,7 @@ const launchFailure = 1
 type options struct {
     desktop.Options
     path, member, guestArgs, export string
+    importDir                       string // Optional relative guest directory for the selected documents.
     imports, mounts                 []string
     headless, inspect, apis, trace  bool
     fileBrowser, stdin              bool
@@ -52,6 +53,7 @@ func main() {
     flag.StringVar(&o.example, "example", "", "get and run a verified example (doom, pmview or sysbench)")
     flag.StringVar(&o.member, "member", "", "EXE member in a ZIP with multiple programs")
     flag.StringVar(&o.guestArgs, "args", "", "command line passed to the OS/2 program")
+    flag.StringVar(&o.importDir, "import-dir", "", "relative virtual directory for imported documents")
     flag.StringVar(
         &o.export,
         "export",
@@ -308,7 +310,7 @@ func (o *options) readArchive() ([]byte, error) {
 // headless runs report the title and topic count without starting a desktop.
 func startHelp(o options, data []byte) (int, error) {
     if o.member != "" || o.guestArgs != "" || o.apis || o.audit != nil || o.stdin ||
-        len(o.imports) != 0 || len(o.mounts) != 0 || o.export != "" {
+        len(o.imports) != 0 || len(o.mounts) != 0 || o.export != "" || o.importDir != "" {
         return launchFailure, fmt.Errorf("open one OS/2 help file without program arguments or attachments")
     }
 
@@ -498,7 +500,7 @@ func start(o options) (int, error) {
         return 0, nil
     }
 
-    if name == "FBROWSER.EXE" && o.guestArgs == "" {
+    if o.fileBrowser && o.guestArgs == "" {
         o.guestArgs = "C:\\"
 
         if len(o.mounts) > 0 {
@@ -507,8 +509,14 @@ func start(o options) (int, error) {
     }
 
     if o.guestArgs == "" && !o.stdin && len(o.imports) > 0 {
-        // Bitmap Viewer uses the last backslash when it builds the next file mask.
-        o.guestArgs = inputs.DocumentArgument(filepath.Base(o.imports[0]))
+        //supply the path that the guest can open, including an imported subdirectory
+        first, err := program.ImportPath(o.importDir, filepath.Base(o.imports[0]))
+
+        if err != nil {
+            return 1, err
+        }
+
+        o.guestArgs = inputs.DocumentArgument(first)
     }
 
     m, err := pm.NewWithDirectory(name, data, o.guestArgs, inputs.Libraries, inputs.Directory)
@@ -538,12 +546,13 @@ func start(o options) (int, error) {
     }
 
     for _, path := range o.imports {
-        if _, err := program.Import(m.Drive, path); err != nil {
+        if _, err := program.ImportInto(m.Drive, path, o.importDir); err != nil {
             return 1, err
         }
     }
 
-    if name == "SYSBENCH.EXE" {
+    if strings.EqualFold(o.example, "sysbench") {
+        m.Profile = pm.BenchmarkProfile()
         m.Tools, err = program.SysbenchFiles(m.Drive, archive)
 
         if err != nil {

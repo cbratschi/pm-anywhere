@@ -3,6 +3,7 @@ package desktop
 import (
     "fmt"
     "image"
+    "image/draw"
     "strconv"
     "strings"
 
@@ -11,129 +12,175 @@ import (
     pm "pmanywhere/runtime"
 )
 
-// stripKey identifies reusable Tk images across repeated paints. Position
-// and pointer state do not affect glyph coverage.
+// stripKey identifies PM glyphs and the transparent margins needed to
+// position them on the device grid inside an integer-sized Tk image.
 type stripKey struct {
-    font            pmfont.Face
-    text            string
-    ink, dpi, width int
+    run pm.TextStrip
+    rasterPlacement
 }
 
-// outlineFamily keeps clipping, transformed glyphs and custom fonts on the
-// portable painter. On Aqua an ordinary photo has just one pixel per point.
-func (w *window) outlineFamily(key stripKey) string {
-    f := key.font
-
-    if !w.vectorText || f.Italic || f.Vertical || f.Shear != 0 || f.Width() != f.Size() {
-        return ""
-    }
-
-    metrics := f.Metrics()
-
-    if metrics.Width(key.text) > key.width || strings.ContainsAny(key.text, "\r\n\t\x00") {
-        return ""
-    }
-
-    if family, _ := metrics.WarpVector(); family != "" && w.warpOutlines {
-        return family
-    }
-
-    switch metrics.Source {
-        case "Workplace Sans", "Go Mono":
-            return metrics.Source
-
-        case "Go Regular":
-            return "Go"
-
-        default:
-            return ""
-    }
+// rasterPlacement keeps the original device pixels inside integer Tk
+// coordinates. Leading and trailing padding can differ by a backing pixel.
+type rasterPlacement struct {
+    points  image.Point // Integer Tk dimensions measured in screen points.
+    offset  image.Point // Leading transparent pixels on the backing store.
+    backing image.Point // Device pixels including trailing transparent margins.
 }
 
-// outlineText passes PM character advances separately from the literal guest
-// string so Core Text rounding cannot accumulate along a line.
-func outlineText(canvas string, x, y int, tag, family string, key stripKey) {
-    metrics := key.font.Metrics()
-    weight := "normal"
+// placeStrip maps a logical run to a Tk origin. On a Retina display a
+// half-point origin stays on its exact backing pixel at fractional zoom.
+func placeStrip(run pm.TextStrip, x, y, dpi int) (stripKey, image.Point) {
+    source := image.Pt(pixels(run.Size.X, run.DPI), pixels(run.Size.Y, run.DPI))
+    points := image.Pt(pixels(run.Size.X, dpi), pixels(run.Size.Y, dpi))
+    anchor := image.Pt(pixels(x, dpi), pixels(y, dpi))
+    position := rasterPlacement{points: points, backing: source}
 
-    if metrics.Bold {
-        weight = "bold"
+    if run.DPI > dpi && run.DPI % dpi == 0 {
+        origin := image.Pt(pixels(x, run.DPI), pixels(y, run.DPI))
+        position, anchor = placeDevice(origin, source, run.DPI / dpi)
     }
 
-    var advances strings.Builder
+    return stripKey{run: run, rasterPlacement: position}, anchor
+}
 
-    for _, r := range key.text {
-        advances.WriteString(num(metrics.Width(string(r))))
-        advances.WriteByte(' ')
+// placeDevice snaps the canvas anchor down to a whole point. A cropped
+// strip and the matching area in the complete window keep the same origin.
+func placeDevice(origin, size image.Point, scale int) (rasterPlacement, image.Point) {
+    offset := origin.Mod(image.Rect(0, 0, scale, scale))
+    points := size.Add(offset).Add(image.Pt(scale - 1, scale - 1)).Div(scale)
+    position := rasterPlacement{offset: offset, points: points, backing: points.Mul(scale)}
+
+    return position, origin.Sub(offset).Div(scale)
+}
+
+// padded adds transparent margins without stretching the source to the
+// nearest Tk point. An aligned source needs no extra allocation.
+func (position rasterPlacement) padded(source *image.RGBA) *image.RGBA {
+    if position.backing == source.Rect.Size() {
+        return source
     }
 
-    call(
-        "browserText",
-        canvas,
-        num(x),
-        num(y + metrics.Ascent),
-        tag,
-        family,
-        num(key.font.HorizontalEm()),
-        weight,
-        fmt.Sprintf("#%06x", key.ink),
-        key.text,
-        advances.String(),
-    )
+    layer := image.NewRGBA(image.Rectangle{Max: position.backing})
+
+    draw.Draw(layer, layer.Rect, source, source.Rect.Min.Sub(position.offset), draw.Src)
+
+    return layer
 }
 
-// textStrip caches a PM raster under the Tk image name for the current frame.
-func (w *window) textStrip(name string, key stripKey) {
-    art := w.painter.Draw(key.font, key.text, key.ink, key.dpi, key.width)
-
-    call("image", "create", "photo", name, "-data", photo(art), "-format", "png")
+// raster paints the glyph strip on its device-aligned backing store.
+func (key stripKey) raster(painter *pmfont.Painter) *image.RGBA {
+    return key.padded(key.run.Draw(painter))
 }
 
-// paintOutline inverts the underlying fills in paint order. The last
-// intersecting fill determines the stroke color on each selected row.
-func paintOutline(view *pm.BrowserView) {
-    for _, edge := range view.Outline {
-        strip := image.Rect(edge.X, edge.Y, edge.X + edge.W, edge.Y + edge.H)
-        edge.RGB ^= 0xcccccc
-        parts := []pm.Mark{edge}
+// textStrip uploads a changed run to Tk. Reusing a name must also retain
+// its AppKit backing until the final canvas item is removed.
+func (w *window) textStrip(cache *rasterCache, name string, key stripKey, previous *stripKey) {
+    if *previous == key {
+        cache.keep(name)
 
-        for _, fill := range view.Marks {
-            overlap := strip.Intersect(image.Rect(fill.X, fill.Y, fill.X + fill.W, fill.Y + fill.H))
+        return
+    }
 
-            if overlap.Empty() {
-                continue
+    art := key.raster(&w.painter)
+
+    if !cache.upload(name, art, key.points) {
+        scaled := resample(art, key.points.X, key.points.Y)
+
+        call("image", "create", "photo", name, "-data", photo(scaled), "-format", "png")
+    }
+
+    *previous = key
+}
+
+// releaseStrips deletes unused glyph images and drops their text references.
+func (w *window) releaseStrips(used int) {
+    for i := used; i < len(w.strips); i++ {
+        call("image", "delete", "pmText" + num(i))
+    }
+
+    clear(w.strips[used:])
+
+    w.strips = w.strips[:used]
+}
+
+// paintInversions places the shared client pixels on top of the visible
+// drawing. Input regions and the guest's retained drawing stay unchanged.
+func (w *window) paintInversions(view *pm.ClientView, dpi int) {
+    index := 0
+
+    for layer := range view.InversionLayers(dpi) {
+        name := "trackingLayer" + num(index)
+        position, anchor := placeDevice(layer.Rect.Min, layer.Rect.Size(), max(1, dpi / w.dpi))
+
+        if dpi % w.dpi != 0 {
+            //at the raster limit, Tk can have a fractional backing ratio
+            point := func(p image.Point) image.Point {
+                half := image.Pt(dpi / 2, dpi / 2)
+
+                return p.Mul(w.dpi).Add(half).Div(dpi)
             }
-
-            parts = append(parts, pm.Mark{
-                X:   overlap.Min.X,
-                Y:   overlap.Min.Y,
-                W:   overlap.Dx(),
-                H:   overlap.Dy(),
-                RGB: fill.RGB ^ 0xffffff,
-            })
+            anchor = point(layer.Rect.Min)
+            position.points = point(layer.Rect.Max).Sub(anchor)
         }
 
-        paintMarks(".paper.view", parts)
+        if !w.rasters.upload(name, position.padded(layer), position.points) {
+            art := resample(layer, position.points.X, position.points.Y)
+
+            call("image", "create", "photo", name, "-data", photo(art), "-format", "png")
+        }
+
+        call(
+            ".paper.view", "create", "image", num(anchor.X), num(anchor.Y),
+            "-image", name, "-anchor", "nw", "-tags", "guest tracking",
+        )
+
+        index++
     }
 }
 
 // scrollChoices updates the live list without refreshing the guest
-// or committing a selection. A queued event can outlive its list.
-func (w *window) scrollChoices(event []string) {
-    values := strings.Fields(call("choiceViewport", event[1]))
+// or committing a selection. It returns any guest owner-draw error.
+func (w *window) scrollChoices(event []string) error {
+    name := "pmChoice" + event[1]
+    rowsName := "pmChoiceRows" + event[1]
 
-    if len(values) == 0 {
-        return
+    if event[2] == "close" {
+        w.listRasters.discard(name)
+        w.listRasters.discard(rowsName)
+
+        return nil
     }
 
-    //the Tcl choiceViewport procedure returns these fields in logical pels and rows
+    if event[2] == "confirm" {
+        call("confirmChoice", event[1])
+
+        return nil
+    }
+
+    values := strings.Fields(call("choiceViewport", event[1]))
+
+    //choiceViewport returns logical pels for PM and point sizes for the Tk canvases
     const (
         firstRow = iota
         visibleRows
         rowCount
         height
         listHandle
+        canvasWidth
+        canvasHeight
+        fieldHandle
+        rowWidth
+        rowHeight
+        rowCanvasWidth
+        rowCanvasHeight
+        highlight
+        focused
+        viewportFields
     )
+
+    if len(values) != viewportFields {
+        return nil
+    }
 
     view := pm.ChoiceViewport{
         First:      number(values[firstRow]),
@@ -142,25 +189,191 @@ func (w *window) scrollChoices(event []string) {
         Height:     number(values[height]),
         ListHandle: number(values[listHandle]),
     }
-    layer, first, delay := w.guest.ChoiceBar(view, w.dpi, event[2], number(event[3]), number(event[4]))
+    if event[2] == "key" {
+        row, first := view.Navigate(number(values[highlight]), number(event[3]))
+
+        if row >= 0 {
+            call("previewChoice", event[1], num(row), num(first))
+        }
+
+        return nil
+    }
+
+    dpi := rasterDPI(w.dpi)
+    layer, first, delay := w.guest.ChoiceBar(view, dpi, event[2], number(event[3]), number(event[4]))
 
     if layer != nil {
-        call("paintChoiceBar", event[1], photo(layer), num(first), num(delay))
+        size := image.Pt(number(values[canvasWidth]), number(values[canvasHeight]))
+
+        w.uploadChoice(name, layer, size)
+        call("paintChoiceBar", event[1], num(first), num(delay))
     }
+
+    viewport := pm.ChoiceRows{
+        Handle:    number(values[fieldHandle]),
+        First:     first,
+        Width:     number(values[rowWidth]),
+        Height:    number(values[rowHeight]),
+        Highlight: number(values[highlight]),
+        Focused:   values[focused] == "1",
+    }
+    if err := w.guest.PrepareChoice(viewport.Handle); err != nil {
+        return err
+    }
+
+    rows := w.guest.ChoiceImage(viewport, dpi, &w.painter)
+
+    if rows != nil {
+        size := image.Pt(number(values[rowCanvasWidth]), number(values[rowCanvasHeight]))
+
+        w.uploadChoice(rowsName, rows, size)
+    }
+
+    call("paintChoiceRows", event[1], strconv.FormatBool(rows != nil))
+
+    return nil
+}
+
+// uploadChoice retains the full device resolution on Aqua. Other Tk
+// implementations use a photo at the canvas's requested point size.
+func (w *window) uploadChoice(name string, layer *image.RGBA, size image.Point) {
+    if !w.listRasters.upload(name, layer, size) {
+        art := resample(layer, size.X, size.Y)
+
+        call("image", "create", "photo", name, "-data", photo(art), "-format", "png")
+    }
+}
+
+// drawRaster keeps device resolution separate from the logical hit target.
+// Tk photos use point-sized fallback pixels on hosts without a native bridge.
+func (w *window) drawRaster(canvas, name string, frame *image.RGBA, x, y, width, height int, tag string) {
+    size := image.Pt(
+        pixels(x + width, w.dpi) - pixels(x, w.dpi),
+        pixels(y + height, w.dpi) - pixels(y, w.dpi),
+    )
+
+    if size.X <= 0 || size.Y <= 0 {
+        return
+    }
+
+    if !w.rasters.upload(name, frame, size) {
+        art := resample(frame, size.X, size.Y)
+
+        call("image", "create", "photo", name, "-data", photo(art), "-format", "png")
+    }
+
+    call("browserIcon", canvas, num(x), num(y), name, tag)
+}
+
+// bindControlTargets forwards the logical press targets, including the
+// BS_NOPOINTERFOCUS policy, independently of the device raster.
+func bindControlTargets(client, strip *pm.ClientView) {
+    var buttons, noFocus []string
+
+    for _, view := range []*pm.ClientView{client, strip} {
+        if view == nil {
+            continue
+        }
+
+        //button input uses the upper-left corner of FID_CLIENT as its origin
+        offset := 0
+
+        if view == strip {
+            offset = -view.Height
+        }
+
+        for _, box := range view.Buttons {
+            area := []string{num(box.X), num(box.Y + offset), num(box.W), num(box.H)}
+
+            buttons = append(buttons, area...)
+
+            if box.NoPointerFocus {
+                noFocus = append(noFocus, area...)
+            }
+        }
+    }
+
+    call("set", "::clientButtons", strings.Join(buttons, " "))
+    call("set", "::noFocusButtons", strings.Join(noFocus, " "))
+}
+
+// paintControlImages shares the PM renderer across both frame controls and
+// the client. The prefix keeps independent native image names for each.
+func (w *window) paintControlImages(canvas, prefix string, content *pm.ClientView, dpi int) {
+    painted := false
+
+    for band := range content.ControlBands(dpi) {
+        name := prefix + "controlLayer"
+
+        if painted {
+            name += num(band.Top)
+        }
+
+        w.drawRaster(canvas, name, band.Image, 0, band.Top, content.Width, band.Height, "controls")
+
+        painted = true
+    }
+
+    if painted {
+        return
+    }
+
+    paintMarks(canvas, content.ControlMarks())
+
+    if bar := content.ScrollLayer(dpi); bar != nil {
+        left := content.Width - content.ScrollWidth
+
+        w.drawRaster(canvas, prefix + "frameBar", bar, left, 0, content.ScrollWidth, content.Height, "controls")
+    }
+}
+
+// paintChildScrollbars paints the shared control scrollbars above text
+// and icons in either surface. Positions are local to the owning window.
+func (w *window) paintChildScrollbars(canvas, prefix string, content *pm.ClientView, dpi int) {
+    for i, bar := range content.ScrollImages(dpi) {
+        name := prefix + "childBar" + num(i)
+
+        w.drawRaster(canvas, name, bar.Image, bar.X, bar.Y, bar.W, bar.H, "controls")
+    }
+}
+
+// frameContent returns the client and the independent upper strip for the
+// current frame. Either may be absent in a video or bitmap window.
+func (w *window) frameContent() (client, strip *pm.ClientView, popup *pm.PopupView) {
+    if frame := w.guest.Browser(); frame != nil {
+        return &frame.ClientView, frame.Strip, frame.Popup
+    }
+
+    client, strip = w.guest.Canvas(), w.guest.ToolbarContent()
+
+    if client != nil {
+        popup = client.Popup
+    }
+
+    return client, strip, popup
 }
 
 // renderClient replays the retained PM drawings. Cache only the current
 // frame's strips so traversing directories does not retain old documents.
 // Update text and protection on existing widgets without replacing their focus.
 func (w *window) renderClient() {
-    view, content := w.guest.Browser(), w.guest.Canvas()
+    defer w.rasters.finish()
 
-    if view == nil && content == nil {
+    client, strip, popup := w.frameContent()
+    source := w.entrySource
+    w.entrySource = ""
+
+    bindControlTargets(client, strip)
+
+    if client == nil && strip == nil {
+        w.releaseStrips(0)
+        w.renderFields(nil, nil)
+
         return
     }
 
-    if content != nil && content.Dialog {
-        size := image.Pt(content.Width, content.Height)
+    if client != nil && client.Dialog {
+        size := image.Pt(client.Width, client.Height)
 
         if w.dialogSize != size {
             w.dialogSize = size
@@ -169,6 +382,7 @@ func (w *window) renderClient() {
         }
     }
 
+    dpi := rasterDPI(w.dpi)
     photos := map[pm.IconRun]string{}
     icons := func(canvas string, src []pm.IconRun) {
         for _, icon := range src {
@@ -195,274 +409,285 @@ func (w *window) renderClient() {
                 photos[key] = name
             }
 
-            call("browserIcon", canvas, num(icon.X), num(icon.Y), name, "link")
+            call("browserIcon", canvas, num(icon.X), num(icon.Y), name, "icon")
         }
     }
 
-    count, budget := 0, 512 * 1024
+    count, budget := 0, pm.TextPixelBudget
     stringsAt := func(canvas string, src []pm.TextRun) {
         for _, r := range src {
-            width := min(8192, r.Width())
-            area := width * r.Font.Metrics().Height()
+            run, ok := r.Strip(dpi, &budget)
 
-            if area == 0 || area > budget {
+            if !ok {
                 continue
             }
 
-            budget -= area
-            key := stripKey{r.Font, r.Text, r.RGB(), w.dpi, width}
-            x := r.Left()
-            tag := "text"
-
-            if view != nil && canvas == ".paper.view" {
-                treeLink := r.X < view.TreeWidth && r.Y >= view.TreeTop
-                fileLink := r.X >= view.TreeWidth + view.Split && (r.Color == 1 || r.Color == 9)
-
-                if treeLink || fileLink {
-                    tag = "link"
-                }
-            }
-
-            if family := w.outlineFamily(key); family != "" {
-                outlineText(canvas, x, r.Y, tag, family, key)
-
-                continue
-            }
-
+            key, anchor := placeStrip(run, r.Left(), r.Y, w.dpi)
             name := "pmText" + num(count)
 
             if count == len(w.strips) {
                 w.strips = append(w.strips, stripKey{})
             }
 
-            if w.strips[count] != key {
-                w.textStrip(name, key)
-
-                w.strips[count] = key
-            }
-
-            call("browserIcon", canvas, num(x), num(r.Y), name, tag)
+            w.textStrip(&w.rasters, name, key, &w.strips[count])
+            call(
+                canvas, "create", "image", num(anchor.X), num(anchor.Y),
+                "-image", name, "-anchor", "nw", "-tags", "guest glyphs text",
+            )
 
             count++
         }
     }
 
-    var fields []pm.FieldView
+    if strip != nil {
+        const parent = ".tools.background" // Guest-owned frame drawing surface.
 
-    if content != nil {
-        fields = content.Fields
-
-        areas := []string{
-            "armScroll", num(content.ScrollDelay),
-            num(content.Width - content.ScrollWidth), "0", num(content.ScrollWidth), num(content.Height),
-        }
-
-        for _, box := range content.ScrollControls {
-            areas = append(areas, num(box.X), num(box.Y), num(box.W), num(box.H))
-        }
-
-        call(areas...)
-        call(".paper.view", "delete", "guest")
-
-        if layer := content.ControlLayer(w.dpi); layer != nil {
-            call(
-                "image",
-                "create",
-                "photo",
-                "controlLayer",
-                "-data",
-                photo(layer),
-                "-format",
-                "png",
-            )
-            call("browserIcon", ".paper.view", "0", "0", "controlLayer", "controls")
-        } else {
-            paintMarks(".paper.view", content.ControlMarks())
-
-            if bar := content.ScrollLayer(w.dpi); bar != nil {
-                left := content.Width - content.ScrollWidth
-
-                call(
-                    "image",
-                    "create",
-                    "photo",
-                    "frameBar",
-                    "-data",
-                    photo(bar),
-                    "-format",
-                    "png",
-                )
-                call("browserIcon", ".paper.view", num(left), "0", "frameBar", "controls")
-            }
-        }
-
-        if picture := content.Picture; picture != nil {
-            art := resample(picture.Image, pixels(picture.W, w.dpi), pixels(picture.H, w.dpi))
-
-            call(
-                "image",
-                "create",
-                "photo",
-                "clientPicture",
-                "-data",
-                photo(art),
-                "-format",
-                "png",
-            )
-            call("browserIcon", ".paper.view", num(picture.X), num(picture.Y), "clientPicture", "picture")
-        }
-
-        stringsAt(".paper.view", content.Runs)
-
-        for i, edge := range content.Outline {
-            if strip := content.TrackingStrip(edge, w.dpi); strip != nil {
-                name := "trackingStrip" + num(i)
-
-                call("image", "create", "photo", name, "-data", photo(strip), "-format", "png")
-                call("browserIcon", ".paper.view", num(edge.X), num(edge.Y), name, "tracking")
-            }
-        }
-
-        if c := content.Caret; c != nil {
-            call("paintCaret", num(c.X), num(c.Y), num(c.W), num(c.H), num(content.CaretStyle))
-        }
-
-        if content.StatusHeight > 0 {
-            call(".fileStatus", "delete", "all")
-            paintMarks(".fileStatus", content.StatusMarks)
-            stringsAt(".fileStatus", content.StatusText)
-        }
-    } else {
-        call("browserPaint", view.Address)
-        call(
-            "armScroll",
-            num(view.ScrollDelay),
-            num(view.Scroll.X),
-            num(view.Scroll.Y),
-            num(view.Scroll.W),
-            num(view.Scroll.H),
-        )
-        call("browserCursor", w.guest.ResizeCursor())
-        call("pointerTimer", num(view.HoverWindow), num(view.HoverSerial), num(view.HoverDelay))
-
-        fields = view.Fields
-
-        paintMarks(".paper.view", view.Marks)
-        paintMarks(".tools.gpi", view.ToolMarks)
-        paintMarks(".fileStatus", view.StatusMarks)
-        stringsAt(".tools.gpi", view.ToolText)
-        stringsAt(".fileStatus", view.StatusText)
-
-        if popup := view.Popup; popup != nil {
-            for depth, layer := range append(popup.Parents, popup) {
-                name := ".pmPopup"
-
-                if depth > 0 {
-                    name = ".pmParent" + num(depth)
-                }
-
-                call(
-                    "popupLevel",
-                    name,
-                    num(layer.X),
-                    num(layer.Y),
-                    num(layer.W),
-                    num(layer.H),
-                    num(layer.Handle),
-                )
-
-                if !w.paintPopup(depth, name, layer) {
-                    call(name, "delete", "all")
-                    paintMarks(name, layer.Marks)
-                    icons(name, layer.Icons)
-                    stringsAt(name, layer.Runs)
-                }
-            }
-
-            levels := len(popup.Parents) + 1
-            w.popups = w.popups[:levels]
-
-            call("placePopup", num(levels), num(popup.Handle), num(popup.Serial), num(popup.Delay))
-        } else {
-            w.popups = nil
-
-            call("hidePopup")
-        }
-
-        icons(".paper.view", view.Icons)
-        stringsAt(".paper.view", view.Runs)
-        paintOutline(view)
-        paintMarks(".paper.view", view.ScrollMarks)
-
-        if tip := view.Tip; tip != nil {
-            marks := make([]pm.Mark, len(tip.Marks))
-
-            for i, mark := range tip.Marks {
-                mark.X += tip.X
-                mark.Y += tip.Y
-                marks[i] = mark
-            }
-
-            for i := range tip.Runs {
-                tip.Runs[i].X += tip.X
-                tip.Runs[i].Y += tip.Y
-            }
-
-            paintMarks(".paper.view", marks)
-            stringsAt(".paper.view", tip.Runs)
-        }
+        call(parent, "delete", "guest")
+        w.paintControlImages(parent, "strip", strip, dpi)
+        icons(parent, strip.Icons)
+        stringsAt(parent, strip.Runs)
+        w.paintChildScrollbars(parent, "strip", strip, dpi)
     }
 
+    if client == nil {
+        w.renderFields(nil, strip)
+        w.releaseStrips(count)
+
+        return
+    }
+
+    areas := []string{
+        "armScroll", num(client.ScrollDelay),
+        num(client.Width - client.ScrollWidth), "0", num(client.ScrollWidth), num(client.Height),
+    }
+
+    for _, box := range client.ScrollControls {
+        areas = append(areas, num(box.X), num(box.Y), num(box.W), num(box.H))
+    }
+
+    call(areas...)
+
+    call(".paper.view", "delete", "guest")
+    w.paintControlImages(".paper.view", "", client, dpi)
+
+    if picture := client.Picture; picture != nil {
+        art := resample(picture.Image, pixels(picture.W, w.dpi), pixels(picture.H, w.dpi))
+
+        call(
+            "image",
+            "create",
+            "photo",
+            "clientPicture",
+            "-data",
+            photo(art),
+            "-format",
+            "png",
+        )
+        call("browserIcon", ".paper.view", num(picture.X), num(picture.Y), "clientPicture", "picture")
+    }
+
+    icons(".paper.view", client.Icons)
+    stringsAt(".paper.view", client.Runs)
+
+    w.paintInversions(client, dpi)
+
+    if c := client.Caret; c != nil {
+        call("paintCaret", num(c.X), num(c.Y), num(c.W), num(c.H), num(client.CaretStyle))
+    }
+
+    if client.StatusHeight > 0 {
+        call(".fileStatus", "delete", "all")
+        paintMarks(".fileStatus", client.StatusMarks)
+        stringsAt(".fileStatus", client.StatusText)
+    }
+
+    if layers := popup.Layers(); len(layers) != 0 {
+        for depth, layer := range layers {
+            name := ".pmPopup"
+
+            if depth > 0 {
+                name = ".pmParent" + num(depth)
+            }
+
+            name = call(
+                "popupLevel",
+                name,
+                num(layer.X),
+                num(layer.Y),
+                num(layer.W),
+                num(layer.H),
+                num(layer.Handle),
+            )
+
+            if !w.paintPopup(depth, name, layer) {
+                call(name, "delete", "all")
+                paintMarks(name, layer.Marks)
+                icons(name, layer.Icons)
+                stringsAt(name, layer.Runs)
+            }
+        }
+
+        levels := len(layers)
+        w.popups = w.popups[:levels]
+
+        call("placePopup", num(levels), num(popup.Handle))
+    }
+
+    w.paintChildScrollbars(".paper.view", "", client, dpi)
+    w.renderFields(client, strip)
+
+    if popup == nil && len(w.popups) != 0 {
+        w.popups = nil
+
+        call("hidePopup", num(client.Focus))
+    }
+
+    //WinSetFocus in an entry's owner can select another field or a
+    //painted button. Never override a popup or a newer widget focus
+    if source != "" && popup == nil && call("focus") == source {
+        call("focusClientControl", num(client.Focus))
+    }
+
+    if popup == nil && (client.Dialog || client.TabStops) {
+        call("finishTab", num(client.Focus))
+    }
+
+    for _, tip := range client.Tip.Layers() {
+        marks := make([]pm.Mark, len(tip.Marks))
+
+        for i, mark := range tip.Marks {
+            mark.X += tip.X
+            mark.Y += tip.Y
+            marks[i] = mark
+        }
+
+        for i := range tip.Runs {
+            tip.Runs[i].X += tip.X
+            tip.Runs[i].Y += tip.Y
+        }
+
+        for i := range tip.Icons {
+            tip.Icons[i].X += tip.X
+            tip.Icons[i].Y += tip.Y
+        }
+
+        paintMarks(".paper.view", marks)
+        icons(".paper.view", tip.Icons)
+        stringsAt(".paper.view", tip.Runs)
+    }
+
+    w.releaseStrips(count)
+}
+
+
+// renderFields synchronizes both parents before retiring any field. A guest
+// can reparent an entry while preserving its PM window handle.
+func (w *window) renderFields(client, strip *pm.ClientView) {
     call("set", "::formFields", "")
     call("set", "::fieldRects", "")
+    call("pmClip::begin")
 
-    for _, f := range fields {
+    if client != nil {
+        w.placeFields(".paper.view", client)
+    }
+
+    if strip != nil {
+        w.placeFields(".tools", strip)
+    }
+
+    focus := ""
+
+    if client != nil && client.Popup == nil {
+        focus = num(client.Focus)
+    } else if client == nil && strip != nil {
+        focus = num(strip.Focus)
+    }
+
+    changed := call("finishFields", focus) == "1"
+
+    w.syncEditors(client, strip)
+
+    if changed {
+        call("focusMappedField")
+    }
+}
+
+// placeFields uses the control's own parent coordinates for painting, input
+// and clipping. The same layout and selection protocol serves both parents.
+func (w *window) placeFields(parent string, client *pm.ClientView) {
+    for _, f := range client.Fields {
+        width, height := f.W, f.H
+
+        if page := f.Viewport; page != nil {
+            width, height = page.Width, page.Height
+        }
+
+        if w.Theme != "native" && len(f.Clips) != 0 {
+            args := []string{"pmClip::expose", parent + ".f" + num(f.Handle)}
+
+            for _, area := range f.Clips {
+                args = append(args,
+                    num(pixels(area.Min.X, w.dpi)),
+                    num(pixels(area.Min.Y, w.dpi)),
+                    num(pixels(area.Max.X, w.dpi)),
+                    num(pixels(area.Max.Y, w.dpi)),
+                )
+            }
+
+            call(args...)
+        }
+
+        selected := num(f.Selected)
+
+        if f.SelectedRows != nil {
+            rows := []string{"multiple", num(f.CursorRow)}
+
+            for _, index := range f.SelectedRows {
+                rows = append(rows, num(index))
+            }
+
+            selected = strings.Join(rows, " ")
+        }
+
+        cell := num(f.RowHeight)
+
+        if f.ListAreas != nil {
+            rows, bar := f.ListAreas.Rows, f.ListAreas.Bar
+            cell = strings.Join([]string{
+                cell, num(f.ListTop), strconv.FormatBool(f.ListDisabled),
+                num(rows.X), num(rows.Y), num(rows.W), num(rows.H),
+                num(bar.X), num(bar.Y), num(bar.W), num(bar.H),
+            }, " ")
+        }
+
+        combo := f.Choices != nil && !f.List
         args := []string{
-            "browserField", num(f.Handle),
-            num(f.X), num(f.Y), num(f.W), num(f.H),
-            f.Text, num(f.Selected), strconv.FormatBool(f.Choices != nil),
-            strconv.FormatBool(f.List), num(f.RowHeight),
-            strconv.FormatBool(content != nil && content.Dialog),
+            "browserField", parent, num(f.Handle),
+            num(f.X), num(f.Y), num(width), num(height),
+            f.Text, selected, strconv.FormatBool(combo),
+            strconv.FormatBool(f.List), cell,
+            strconv.FormatBool(client.Dialog || w.Theme != "native"),
             strconv.FormatBool(f.Editable),
             strconv.FormatBool(f.ReadOnly),
             strconv.FormatBool(f.Multiline),
             strconv.FormatBool(f.InPlace),
         }
 
+        if f.Multiline && !f.InPlace {
+            args = append(args, num(f.Anchor), num(f.Cursor), strconv.FormatBool(f.Wrap))
+
+            if page := f.Viewport; page != nil {
+                args = append(args, num(page.First), num(page.Left), num(page.TextWidth))
+            }
+        }
+
         call(append(args, f.Choices...)...)
     }
-
-    call("finishFields")
-
-    if content != nil && content.Dialog {
-        call("finishTab", num(content.Focus))
-    }
-
-    for i := count; i < len(w.strips); i++ {
-        call("image", "delete", "pmText" + num(i))
-    }
-
-    w.strips = w.strips[:count]
 }
 
-// enterAddress reports invalid local paths without ending a running session.
-func (w *window) enterAddress(path string) error {
-    err := w.guest.EnterAddress(path)
-
-    if err != nil && !w.guest.Stopped() {
-        Alert(err.Error())
-
-        return nil
-    }
-
-    return err
-}
-
-// importDocument copies the selected file to the virtual drive. File Browser
-// enumerates the root again and keeps its own history and selection. Other
-// programs can select the copy in an open file dialog without confirming it.
+// importDocument copies a host-selected file to the private drive. A live
+// file dialog may select it. The current document and history stay intact.
 func (w *window) importDocument() error {
-    view := w.guest.Browser()
     path := call("tk_getOpenFile", "-parent", ".")
 
     if path == "" {
@@ -477,70 +702,56 @@ func (w *window) importDocument() error {
         return nil
     }
 
-    if view == nil {
-        w.guest.SelectImportedFile(name)
+    w.guest.SelectImportedFile(name)
 
-        return nil
-    }
-
-    if strings.EqualFold(view.Address, "C:\\") {
-        return w.guest.Command(105)
-    }
-
-    return w.enterAddress("C:\\")
+    return nil
 }
 
-// chooseDrive exposes an existing virtual root or takes one snapshot of a
-// folder selected through the host. The guest never supplies the host path.
+// chooseDrive lists the mounted volumes and offers a new read-only snapshot.
+// The guest owns navigation and never receives the source folder's host path.
 func (w *window) chooseDrive() error {
-    choice := call(
+    letter := call(
         "drivePicker",
         w.guest.Drive.Letters(),
-        w.label("Open drive"),
+        w.label("Virtual drives"),
         w.label("Mount folder…"),
         w.label("Read-only copy for this session"),
         w.label("Cancel"),
     )
 
-    if choice == "" {
+    if letter == "" {
         return nil
     }
 
-    if letter, ok := strings.CutPrefix(choice, "mount "); ok {
-        folder := call(
-            "tk_chooseDirectory",
-            "-parent",
-            ".",
-            "-mustexist",
-            "1",
-            "-title",
-            w.label("Mount folder…"),
-        )
+    folder := call(
+        "tk_chooseDirectory",
+        "-parent",
+        ".",
+        "-mustexist",
+        "1",
+        "-title",
+        w.label("Mount folder…"),
+    )
 
-        if folder == "" {
-            return nil
-        }
-
-        entries, err := program.Snapshot(folder)
-
-        if err == nil {
-            err = w.guest.Mount(letter, entries)
-        }
-
-        if err != nil {
-            if w.guest.Stopped() {
-                return err
-            }
-
-            Alert(err.Error())
-
-            return nil
-        }
-
-        choice = letter
+    if folder == "" {
+        return nil
     }
 
-    return w.enterAddress(choice + ":\\")
+    entries, err := program.Snapshot(folder)
+
+    if err == nil {
+        err = w.guest.Mount(letter, entries)
+    }
+
+    if err != nil {
+        if w.guest.Stopped() {
+            return err
+        }
+
+        Alert(err.Error())
+    }
+
+    return nil
 }
 
 // paintMarks batches a window's retained GPI primitives into a single Tcl call.

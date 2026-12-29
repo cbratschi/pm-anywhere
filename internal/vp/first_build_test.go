@@ -157,6 +157,10 @@ func TestFirstMake(t *testing.T) {
         t.Fatal("Ctrl+F9 did not launch the current build")
     }
 
+    if usable, ide := CacheStatus(kits[0], false); !usable || !ide {
+        t.Fatal("first Make did not retain the bundled VP recipe")
+    }
+
     t.Logf("reusable kit is %d bytes", len(kits[0]))
 
     next, err := OpenIDE(kits[0], "program Other; begin end.")

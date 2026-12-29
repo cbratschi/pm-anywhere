@@ -2,6 +2,7 @@ package desktop
 
 import (
     "fmt"
+    "image"
     "math"
     "os"
     "path/filepath"
@@ -11,7 +12,7 @@ import (
 )
 
 // checkControlsWindow runs the supplied checks on a Pascal control sample in Tk.
-// Both optional executables stay outside the source tree and public packages.
+// The optional executables stay outside the source tree and public packages.
 func checkControlsWindow(path string, check func(*window) error) (err error) {
     if path == "" {
         return nil
@@ -56,7 +57,7 @@ func checkPMWindow(m *pm.Machine, check func(*window) error) error {
 
     w := window{Options: Options{Theme: "warp4", Language: "en"}, guest: m, dpi: enlargedDPI}
 
-    defer w.surface.layer.close()
+    defer w.closeSurfaces()
     defer w.closeOwners(noOwners)
     defer call("wm", "withdraw", ".")
 
@@ -72,6 +73,90 @@ func checkPMWindow(m *pm.Machine, check func(*window) error) error {
     }
 
     return check(&w)
+}
+
+// checkChoiceSurface verifies that the shared list image covers the Tk canvas
+// and keeps its device backing at the current monitor's pixel density.
+func (w *window) checkChoiceSurface(canvas string) error {
+    if call("winfo", "exists", canvas) != "1" || call("winfo", "ismapped", canvas) != "1" {
+        return fmt.Errorf("missing PM list surface %s", canvas)
+    }
+
+    name := call(canvas, "itemcget", "all", "-image")
+    points := image.Pt(number(call("winfo", "width", canvas)), number(call("winfo", "height", canvas)))
+    size := image.Pt(number(call("image", "width", name)), number(call("image", "height", name)))
+
+    if size != points || size.X <= 0 || size.Y <= 0 {
+        return fmt.Errorf("list image %q is %v points on a %v canvas", name, size, points)
+    }
+
+    if dpi := rasterDPI(w.dpi); dpi > w.dpi {
+        logical := func(points int) int {
+            return int(math.Round(float64(points * logicalDPI) / float64(w.dpi)))
+        }
+        expected := image.Pt(pixels(logical(size.X), dpi), pixels(logical(size.Y), dpi))
+        actual := w.listRasters.backingSize(name)
+
+        if call("image", "type", name) != "nsimage" || actual != expected {
+            return fmt.Errorf("Retina backing for %q is %v, expected %v at %d dpi", name, actual, expected, dpi)
+        }
+    }
+
+    return nil
+}
+
+// checkListBounds compares the row and scrollbar edges with the shared PM
+// layout at normal and scaled densities. The bevels stay outside each widget.
+func (w *window) checkListBounds(field pm.FieldView) error {
+    list := ".paper.view.f" + num(field.Handle)
+    rows := list + ".pmRows"
+    bar := list + "bar"
+
+    if field.ListAreas == nil {
+        return fmt.Errorf("missing row and bar layout for list %s", list)
+    }
+
+    for _, dpi := range []int{logicalDPI, w.dpi} {
+        w.dpi = dpi
+
+        call("setDensity", num(dpi))
+        w.controls()
+        w.refresh()
+        call("update")
+
+        if err := w.dispatchClientInput(); err != nil {
+            return err
+        }
+
+        if err := w.checkChoiceSurface(bar); err != nil {
+            return err
+        }
+
+        if err := w.checkChoiceSurface(rows); err != nil {
+            return err
+        }
+
+        for widget, box := range map[string]pm.ControlBox{
+            list: field.ListAreas.Rows,
+            rows: field.ListAreas.Rows,
+            bar:  field.ListAreas.Bar,
+        } {
+            const client = ".paper.view"
+
+            left := number(call("winfo", "rootx", widget)) - number(call("winfo", "rootx", client))
+            top := number(call("winfo", "rooty", widget)) - number(call("winfo", "rooty", client))
+            width := number(call("winfo", "width", widget))
+            height := number(call("winfo", "height", widget))
+            got := image.Rect(left, top, left + width, top + height)
+            want := image.Rect(pixels(box.X, dpi), pixels(box.Y, dpi), pixels(box.X + box.W, dpi), pixels(box.Y + box.H, dpi))
+
+            if got != want {
+                return fmt.Errorf("list widget %s at %d dpi covers %v, want %v", widget, dpi, got, want)
+            }
+        }
+    }
+
+    return nil
 }
 
 // checkListArrow clicks the permanent list's lower arrow at the current DPI.
@@ -91,11 +176,9 @@ func (w *window) checkListArrow(wantTop int) error {
         list := ".paper.view.f" + num(field.Handle)
         bar := list + "bar"
 
-        if call("winfo", "exists", bar) != "1" || call("winfo", "ismapped", bar) != "1" {
-            return fmt.Errorf("missing list bar for %s", list)
+        if err := w.checkListBounds(field); err != nil {
+            return err
         }
-
-        const borders = 2 // One logical pel each for the top and bottom edges.
 
         var first, last float64
 
@@ -108,7 +191,7 @@ func (w *window) checkListArrow(wantTop int) error {
         }
 
         rows := int(math.Round((last - first) * float64(len(field.Choices))))
-        expected := min(len(field.Choices), (field.H - borders) / field.RowHeight)
+        expected := min(len(field.Choices), field.ListAreas.Rows.H / field.RowHeight)
 
         if rows != expected {
             return fmt.Errorf("list %s has %d visible rows, want %d", list, rows, expected)
@@ -158,6 +241,28 @@ func (w *window) checkControlRanges() error {
         return err
     }
 
+    for _, field := range w.guest.Canvas().Fields {
+        if field.List {
+            surface := ".paper.view.f" + num(field.Handle) + ".pmRows"
+            center := pixels(field.RowHeight, w.dpi) / 2
+
+            for _, event := range []string{"<ButtonPress-1>", "<ButtonRelease-1>"} {
+                call("event", "generate", surface, event, "-x", num(center), "-y", num(center))
+            }
+
+            if err := w.dispatchClientInput(); err != nil {
+                return err
+            }
+
+            //the first visible row after one line down is PMCHECK's second item
+            if err := w.requireControlText("List box: Item 2"); err != nil {
+                return err
+            }
+
+            break
+        }
+    }
+
     if err := w.clickGuestLabel("Check values"); err != nil {
         return err
     }
@@ -187,17 +292,17 @@ func (w *window) checkControlGallery() error {
         return fmt.Errorf("missing entry field")
     }
 
-    if w.vectorText {
-        const label = `
-set found 0
-foreach id [.paper.view find withtag outline] {
-    if {[.paper.view itemcget $id -text] eq "Text and lists"} {set found 1}
-}
-if {!$found} {error "a fitting PM group label was split between letters"}
-`
+    const group = "Text and lists" // PM Controls group box caption.
 
-        if _, err := evalScript(label); err != nil {
-            return err
+    if err := w.requireControlText(group); err != nil {
+        return err
+    }
+
+    for _, run := range w.guest.Canvas().Runs {
+        if run.Text == group {
+            if err := w.checkTextImage(".paper.view", run); err != nil {
+                return err
+            }
         }
     }
 
@@ -206,6 +311,10 @@ if {!$found} {error "a fitting PM group label was split between letters"}
     }
 
     if err := w.checkMenuReturn(entry); err != nil {
+        return err
+    }
+
+    if err := w.checkEditorSurface(entry); err != nil {
         return err
     }
 
@@ -225,7 +334,11 @@ if {!$found} {error "a fitting PM group label was split between letters"}
         return err
     }
 
-    return w.checkStandardDialogs()
+    if err := w.checkStandardDialogs(); err != nil {
+        return err
+    }
+
+    return w.checkFileListActivation()
 }
 
 // checkControlMenus opens a guest-created menu with its PM mnemonic.
@@ -451,6 +564,14 @@ func (w *window) checkControlEdit(field pm.FieldView) error {
         call("update")
     }
 
+    if err := w.dispatchClientInput(); err != nil {
+        return err
+    }
+
+    if view := w.guest.Canvas(); view == nil || view.Focus != field.Handle {
+        return fmt.Errorf("the guest did not receive entry focus before typing")
+    }
+
     if call("focus") != path || call("winfo", "geometry", path) != before {
         return fmt.Errorf(
             "entry focus %s or size %s changed from %s",
@@ -469,7 +590,9 @@ func (w *window) checkControlEdit(field pm.FieldView) error {
         return fmt.Errorf("entry draft lost during paint: %q", text)
     }
 
-    call("event", "generate", path, "<KeyPress-Return>")
+    //the sample handles EN_CHANGE, ignores DID_CANCEL and binds a
+    //default button. Escape and Return must both reach its PM owner
+    call("event", "generate", path, "<KeyPress-Escape>")
     call("update")
 
     if err := w.dispatchClientInput(); err != nil {
@@ -480,7 +603,18 @@ func (w *window) checkControlEdit(field pm.FieldView) error {
         return fmt.Errorf("entry changed position after commit")
     }
 
-    return w.requireControlText("Entry field: x")
+    if err := w.requireControlText("Entry field: x"); err != nil {
+        return err
+    }
+
+    call("event", "generate", path, "<KeyPress-Return>")
+    call("update")
+
+    if err := w.dispatchClientInput(); err != nil {
+        return err
+    }
+
+    return w.requireControlText("Push button: default action")
 }
 
 // checkControlTabs crosses a painted button and two host editors with the
@@ -633,8 +767,8 @@ func (w *window) checkFontChooser() error {
     return fmt.Errorf("missing font sample")
 }
 
-// chooseControlItem opens a PM combo at its arrow, selects a row, and
-// confirms through the list's Return binding before checking the guest.
+// chooseControlItem opens a PM combo at its arrow, hovers the visible
+// PM row and confirms through the list's Return binding.
 func (w *window) chooseControlItem(choice string) error {
     const visibleRows = 10 // PM popup row limit in openChoices.
 
@@ -655,13 +789,29 @@ func (w *window) chooseControlItem(choice string) error {
             return fmt.Errorf("combo popup did not open for %s", choice)
         }
 
-        if len(field.Choices) > visibleRows && call("winfo", "ismapped", ".pmChoices.bar") != "1" {
-            return fmt.Errorf("missing long-list scrollbar for %s", choice)
+        if err := w.checkChoiceSurface(list + ".pmRows"); err != nil {
+            return err
+        }
+
+        if len(field.Choices) > visibleRows {
+            if err := w.checkChoiceSurface(".pmChoices.bar"); err != nil {
+                return err
+            }
         }
 
         call(list, "see", num(index))
-        call(list, "selection", "clear", "0", "end")
-        call(list, "selection", "set", num(index))
+        call("update")
+
+        first := number(call(list, "nearest", "0"))
+        x := pixels(field.RowHeight, w.dpi) / 2
+        y := pixels(field.RowHeight * (index - first), w.dpi) + x
+
+        call("event", "generate", list + ".pmRows", "<Motion>", "-x", num(x), "-y", num(y))
+
+        if call(list, "curselection") != num(index) {
+            return fmt.Errorf("hover missed popup row %d for %q", index, choice)
+        }
+
         call("event", "generate", list, "<KeyPress-Return>")
         call("update")
 
@@ -679,4 +829,115 @@ func (w *window) chooseControlItem(choice string) error {
     }
 
     return fmt.Errorf("missing combo item %s", choice)
+}
+
+// checkFileListActivation selects a virtual file with the first mouse press.
+// Return and a second press within the double-click interval must each
+// accept that selection through the normal Tk event queue and WinFileDlg.
+func (w *window) checkFileListActivation() error {
+    const (
+        open        = 201     // IdOpen in the CONTROLS.PAS File menu.
+        leaf        = "A.TXT" // Sorts near the top of the virtual drive.
+        keyboard    = "Return"
+        pointer     = "double-click"
+        blankPress  = 100  // Test event times in milliseconds. Isolate the earlier empty click.
+        firstPress  = 1000
+        secondPress = firstPress + 100
+    )
+
+    path, err := w.guest.Drive.Put(leaf, nil)
+
+    if err != nil {
+        return err
+    }
+
+    for _, action := range []string{keyboard, pointer} {
+        if err := w.guest.Command(open); err != nil {
+            return err
+        }
+
+        w.refresh()
+        call("update")
+
+        if err := w.dispatchClientInput(); err != nil {
+            return err
+        }
+
+        var field pm.FieldView
+
+        for _, candidate := range w.guest.Canvas().Fields {
+            if candidate.List && slices.Contains(candidate.Choices, leaf) {
+                field = candidate
+
+                break
+            }
+        }
+
+        if !field.List {
+            return fmt.Errorf("missing file row %s", leaf)
+        }
+
+        list := ".paper.view.f" + num(field.Handle)
+        occupied := len(field.Choices) * field.RowHeight
+
+        if field.ListAreas == nil || occupied >= field.ListAreas.Rows.H {
+            return fmt.Errorf("missing blank area below the last file")
+        }
+
+        emptyY := pixels((occupied + field.ListAreas.Rows.H) / 2, w.dpi)
+        selection := call(list, "curselection")
+
+        if err := w.pressFileRow(list, emptyY, blankPress); err != nil {
+            return err
+        }
+
+        if !w.guest.Modal() || call(list, "curselection") != selection {
+            return fmt.Errorf("empty area below the last file changed the selection")
+        }
+
+        row := slices.Index(field.Choices, leaf)
+        y := pixels(row * field.RowHeight + field.RowHeight / 2, w.dpi)
+
+        if err := w.pressFileRow(list, y, firstPress); err != nil {
+            return err
+        }
+
+        if !w.guest.Modal() || call(list, "curselection") != num(row) {
+            return fmt.Errorf("first press did not leave %s selected", leaf)
+        }
+
+        if action == keyboard {
+            call("event", "generate", list, "<KeyPress-Return>")
+            call("update")
+
+            if err := w.dispatchClientInput(); err != nil {
+                return err
+            }
+        } else if err := w.pressFileRow(list, y, secondPress); err != nil {
+            return err
+        }
+
+        if w.guest.Modal() {
+            return fmt.Errorf("%s did not activate %s", action, leaf)
+        }
+
+        if err := w.requireControlText("Selected path: " + path); err != nil {
+            return err
+        }
+    }
+
+    return nil
+}
+
+// pressFileRow clicks a visible list row on the PM surface at timeMS.
+func (w *window) pressFileRow(list string, y, timeMS int) error {
+    rows := list + ".pmRows"
+    x := number(call("winfo", "width", rows)) / 2
+
+    for _, event := range []string{"<ButtonPress-1>", "<ButtonRelease-1>"} {
+        call("event", "generate", rows, event, "-x", num(x), "-y", num(y), "-time", num(timeMS))
+        call("update")
+    }
+
+    return w.dispatchClientInput()
 }
