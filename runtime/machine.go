@@ -61,6 +61,7 @@ type Machine struct {
     clipboard       privateClipboard
     alarm           int           // Pending WinAlarm type plus one. Zero means no sound at this yield.
     services        guestServices // Machine-local PM, multimedia and scripting state.
+    apiBridge       apiBridgeState
     apiThunk        apiThunkState
     glFast          glFastState // Optional native scalar GL interrupt batches.
     opengl          glState     // Process-local IBM OpenGL contexts and current thread bindings.
@@ -1039,6 +1040,7 @@ func (m *Machine) execute() bool {
         }
 
         var rc int32
+        var apiFrame nativeAPIFrame
 
         batched := false
 
@@ -1062,17 +1064,27 @@ func (m *Machine) execute() bool {
         if !batched {
             if computing && size > quantum && m.yieldUI != nil {
                 rc = m.emulateWorker(pc, size, quantum)
+                pc = m.reg(ip)
+            } else if m.nativeBridgeEnabled() {
+                rc, apiFrame = nativeAPITurn(m, pc, timeout, size)
+                pc = int(apiFrame.pc)
+
+                m.apiBridge.turns++
+
+                if apiFrame.valid != 0 {
+                    m.apiBridge.frames++
+                }
             } else {
                 rc = m.emulate(uint64(pc), timeout, size)
+                pc = m.reg(ip)
             }
-
-            pc = m.reg(ip)
 
             if thunks {
                 //Complete a partially executed ring publication before exposing a CPU yield.
                 for steps := 0; rc == ucSuccess && insideAPIThunk(pc); steps++ {
                     check(steps < apiThunkBytes, "incomplete API thunk")
 
+                    apiFrame.valid = 0
                     rc = m.emulate(uint64(pc), timeout, 1)
                     pc = m.reg(ip)
                 }
@@ -1162,7 +1174,14 @@ func (m *Machine) execute() bool {
         }
 
         m.LastAPI = slot.name
-        p := m.arguments()
+
+        var p params
+
+        if apiFrame.valid != 0 {
+            p = apiFrame.decoded()
+        } else {
+            p = m.arguments()
+        }
 
         if m.Trace != nil {
             fmt.Fprintf(m.Trace, "%s%s %x\n", strings.Repeat("  ", m.depth), slot.name, p[:traceArgumentCount])

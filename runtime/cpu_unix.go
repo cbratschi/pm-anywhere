@@ -121,6 +121,65 @@ static int write_reg(uintptr_t h, int reg, const void *p) { return p_reg_write((
 static int start_engine(uintptr_t h, uint64_t start, uint64_t end, uint64_t timeout, size_t count) {
     return p_emu_start((engine *)h, start, end, timeout, count);
 }
+
+// Capture the stop PC at the same native halt/exception/budget boundary;
+// only a genuine flat import receives a
+// prefetched stack snapshot. Invalid reads leave the old error path intact.
+typedef struct {
+    uint32_t pc, valid;
+    uint32_t args[12]; // OS/2 maximum flat argument words.
+} pm_api_frame;
+
+static int read_api_frame(engine *cpu, int rc, uint32_t trap_base, unsigned slots,
+    uint32_t stack_top, int pc_reg, int sp_reg, int cs_reg,
+    uint32_t flat_selector, pm_api_frame *frame) {
+    frame->valid = 0;
+    if (p_reg_read(cpu, pc_reg, &frame->pc)) {
+        return -2;
+    }
+
+    enum { exception = 21, stub_bytes = 2, breakpoint_bytes = 1 };
+    if (rc != exception || frame->pc <= trap_base) {
+        return rc;
+    }
+
+    const uint32_t offset = frame->pc - breakpoint_bytes - trap_base;
+    if (offset % stub_bytes || offset / stub_bytes == 0 ||
+        offset / stub_bytes - 1 >= slots) {
+        return rc;
+    }
+
+    uint32_t sp = 0, selector = 0;
+    if (p_reg_read(cpu, cs_reg, &selector) || (selector & 0xffff) != flat_selector ||
+        p_reg_read(cpu, sp_reg, &sp)) {
+        return rc;
+    }
+
+    uint64_t start = (uint64_t)sp + sizeof(uint32_t);
+    size_t bytes = sizeof(frame->args);
+    if (start <= stack_top && bytes > stack_top - start) {
+        bytes = stack_top - start;
+    }
+
+    if (!bytes || !p_mem_read(cpu, start, frame->args, bytes)) {
+        // Mirror Go arguments(), decoding only complete words at a partial tail.
+        size_t full = bytes / sizeof(uint32_t);
+        for (size_t i = full; i < sizeof(frame->args) / sizeof(frame->args[0]); ++i) {
+            frame->args[i] = 0;
+        }
+        frame->valid = 1;
+    }
+    return rc;
+}
+
+static int start_engine_frame(uintptr_t handle, uint64_t start, uint64_t timeout,
+    size_t count, uint32_t trap_base, unsigned slots, uint32_t stack_top,
+    int pc_reg, int sp_reg, int cs_reg, uint32_t flat_selector, pm_api_frame *frame) {
+    engine *cpu = (engine *)handle;
+    int rc = p_emu_start(cpu, start, 0, timeout, count);
+    return read_api_frame(cpu, rc, trap_base, slots, stack_top, pc_reg, sp_reg, cs_reg, flat_selector, frame);
+}
+
 // The GL fast path only handles known void calls over the flat import ABI.
 // Capture the raw array elements at the actual guest interrupt, before guest
 // instructions can change their storage. All other interrupts stop normally.
@@ -338,6 +397,18 @@ func loadCPU(path string) {
             C.uint64_t(timeout),
             C.size_t(count),
         ))
+    }
+
+    nativeAPITurn = func(m *Machine, pc int, timeout uint64, count uintptr) (int32, nativeAPIFrame) {
+        var frame nativeAPIFrame
+
+        rc := C.start_engine_frame(C.uintptr_t(m.handle), C.uint64_t(pc), C.uint64_t(timeout), C.size_t(count),
+            C.uint32_t(traps), C.uint(len(m.imports)), C.uint32_t(m.Image.stack),
+            C.int(ip), C.int(sp), C.int(cs), C.uint32_t(flatCodeSelector), (*C.pm_api_frame)(unsafe.Pointer(&frame)))
+
+        check(rc >= 0, "native API bridge could not read EIP")
+
+        return int32(rc), frame
     }
 
     nativeGLBatch = func(m *Machine, pc int, count uintptr, whitelist []byte, arrays *[glFastArrays]glFastArray, calls []glFastCall) (int32, int, int, bool) {

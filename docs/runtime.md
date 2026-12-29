@@ -867,3 +867,14 @@ before the final flag-save optimization), Mesh Tool median execution fell
 from 392 ms to 280 ms with the generated ABI, with 267,386 of 270,439 calls
 consumed in the guest. The Unicode/mutex-only PMView median fell from 134 ms
 to 128 ms. These numbers are workload-specific, not universal API speedups.
+
+The ordinary flat API path on Apple silicon also combines Unicorn execution,
+stop-PC inspection and validated stack-frame capture in one native call.
+Go still dispatches the same handler, and partial or invalid stack reads,
+segmented calls, worker quanta and unsupported CPU backends retain the
+reference behavior. Set `PMANYWHERE_API_BRIDGE=reference` to compare with
+the original independent native calls. Five-run median unaudited startups
+for File Browser, PMView and Mesh Tool were 31.0→30.4 ms, 125.8→123.6 ms and
+381.5→358.1 ms respectively with generated thunks disabled. Logical API
+counts and titles matched in each pair. The fused path is a modest general
+improvement, not a replacement for the generated batch interface.

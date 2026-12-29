@@ -469,7 +469,9 @@ func (m *Machine) drainAPIThunks() {
 
     check(time.Now().Before(m.deadline), "execution budget exceeded")
 
-    m.display.uninterrupted = 0
+    if m.atMainRoot() {
+        m.display.uninterrupted = 0
+    }
 }
 
 // insideAPIThunk recognizes an interrupted generated code sequence.
