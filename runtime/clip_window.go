@@ -52,7 +52,7 @@ func (p *Presentation) paintDamage(hwnd int) []image.Rectangle {
 // limit. The boolean distinguishes an empty intersection from no active clip.
 func (p *Presentation) drawingClip(hwnd int) ([]image.Rectangle, bool) {
     id := p.values[pair{hwnd, psClipRegion}]
-    damage := p.paintDamage(hwnd)
+    damage := p.paintDamage(p.drawingWindow(hwnd))
 
     if id == nullHandle {
         return damage, damage != nil

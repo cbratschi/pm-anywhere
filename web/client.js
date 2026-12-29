@@ -240,7 +240,9 @@ function renderClient(first, restoring = false, keepFields = false) {
     textLayer(drawing, v.runs);
 
     if (keepFields) {
-        for (const child of pane.querySelectorAll(':scope > :not(.pmField, .pmChoiceBar)')) {
+        for (const child of pane.querySelectorAll(
+            ':scope > :not(.pmField, .pmChoiceBar, .pmListBar)',
+        )) {
             child.remove();
         }
 

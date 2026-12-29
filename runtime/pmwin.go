@@ -280,6 +280,11 @@ func (m *Machine) childWindow(p params) int {
     }
 
     m.parents[handle] = parent
+
+    if classID == wcListBox {
+        height = m.listBoxHeight(handle, p[3], height)
+    }
+
     m.children[pair{parent, id}] = handle
     m.sizes[handle] = pair{width, height}
     m.origins[handle] = pair{int(int32(left)), int(int32(p[5]))}

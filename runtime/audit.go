@@ -129,7 +129,7 @@ func (stats *Observations) observe(m *Machine, slot *boundImport, p params) int 
         case slot.flags & itemMessageCall != 0:
             stats.count(stats.Messages, fmt.Sprintf("%s %#x", slot.name, p[2]))
 
-        case slot.flags & (moduleLookup | procedureLookup) != 0:
+        case slot.flags & (moduleLookup | moduleHandleLookup | procedureLookup) != 0:
             request := m.lookupLabel(slot.flatExport, p)
             code := slot.call(m, p)
 
@@ -150,6 +150,10 @@ func (m *Machine) lookupLabel(spec *flatExport, p params) (label string) {
     defer func() {
         _ = recover()
     }()
+
+    if spec.flags & moduleHandleLookup != 0 {
+        return api + " " + strconv.QuoteToASCII(m.text(p[0]))
+    }
 
     if spec.flags & moduleLookup != 0 {
         return api + " " + strconv.QuoteToASCII(m.text(p[2]))

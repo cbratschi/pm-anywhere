@@ -3632,6 +3632,115 @@ async function checkPascalMenus(frame) {
 }
 
 /**
+ * Reports when the guest list has reached its last visible row.
+ * @returns {boolean} Whether the bottom of the list is visible.
+ */
+function listAtBottom() {
+    const node = document.querySelector('#filePane select.pmField[size]');
+
+    return node.scrollTop >= node.scrollHeight - node.clientHeight;
+}
+
+/**
+ * Checks a permanent PM list bar, including the disabled case. Moving the
+ * viewport with an arrow must leave the selected item alone.
+ * @param {import('playwright').Frame} frame Guest with a WC_LISTBOX.
+ * @param {boolean} overflow Whether more items exist below the visible rows.
+ */
+async function checkListArrow(frame, overflow) {
+    const panel = frame.locator('#filePane');
+    const bar = panel.locator('canvas.pmListBar');
+    const list = panel.locator('select.pmField[size]');
+    const arrowInset = 5; // CSS pixels from the bottom, inside the down arrow.
+    const top = 0; // The samples initially show their first item.
+
+    await bar.waitFor();
+
+    const box = await bar.boundingBox();
+    const layout = await list.evaluate((node) => ({
+        height: node.clientHeight,
+        row: node.options[0].offsetHeight,
+        extent: node.scrollHeight,
+        offset: node.scrollTop,
+        selected: node.selectedIndex,
+    }));
+
+    assert.ok(layout.row > 0);
+    assert.equal(layout.height % layout.row, 0, 'Only complete text rows should fit');
+    assert.equal(layout.extent > layout.height, overflow);
+    assert.equal(layout.offset, top);
+
+    await bar.click({ position: { x: box.width / 2, y: box.height - arrowInset } });
+
+    const first = await list.evaluate((node) => node.scrollTop);
+
+    assert.equal(first, overflow ? layout.row : top);
+    assert.equal(await list.evaluate((node) => node.selectedIndex), layout.selected);
+
+    if (overflow) {
+        await bar.hover();
+        await frame.page().mouse.wheel(0, layout.extent);
+        await frame.waitForFunction(listAtBottom);
+
+        assert.equal(await list.evaluate((node) => node.selectedIndex), layout.selected);
+    }
+}
+
+/**
+ * Imports a local PMCHECK.EXE and tests list navigation and SHORT boundaries.
+ * @param {import('playwright').Page} page Offline demo desktop.
+ */
+async function pmCheck(page) {
+    const [frame] = await Promise.all([
+        page.waitForEvent('frameattached'),
+        page.locator('#file').setInputFiles(process.env.PMANYWHERE_TEST_PMCHECK),
+    ]);
+
+    await frame.waitForFunction(
+        () =>
+            typeof guest !== 'undefined' && guest?.title === 'PM Control Checks 1.0' && !guest.busy,
+    );
+    await checkListArrow(frame, true);
+
+    const panel = frame.locator('#filePane');
+    const fields = panel.locator('input.pmField');
+    const signed = fields.nth(0);
+    const unsigned = fields.nth(1);
+    const initial = 'Signed: -32768    Unsigned: 65535';
+
+    /** Waits for a notification from the running Pascal application. */
+    async function feedback(label) {
+        await frame.waitForFunction(
+            (expected) => guest.canvas.runs.some((run) => run[3] === expected),
+            label,
+        );
+    }
+
+    await panel.locator('select.pmField[size]').press('End');
+    await feedback('List box: Item 24');
+    await clickLabel(frame, 'Check values');
+    await feedback(initial);
+
+    await signed.fill('32768');
+    await clickLabel(frame, 'Check values');
+    await feedback('Signed short: conversion failed');
+
+    await signed.fill('-123');
+    await clickLabel(frame, 'Check values');
+    await feedback('Signed: -123    Unsigned: 65535');
+
+    await unsigned.fill('65536');
+    await clickLabel(frame, 'Check values');
+    await feedback('Unsigned short: conversion failed');
+
+    await clickLabel(frame, 'Reset');
+
+    assert.equal(await signed.inputValue(), '-32768');
+    assert.equal(await unsigned.inputValue(), '65535');
+    assert.ok(await fields.nth(2).evaluate((node) => node.readOnly));
+}
+
+/**
  * Drives the same PM controls and notifications as the native Pascal sample.
  * @param {import('playwright').Frame} frame Live, newly compiled preview.
  */
@@ -3639,6 +3748,8 @@ async function checkPascalControls(frame) {
     const panel = frame.locator('#filePane');
     const entry = panel.locator('input.pmField').first();
     const initial = await entry.boundingBox();
+
+    await checkListArrow(frame, false);
 
     await entry.fill('Grüsse aus Basel');
     assert.deepEqual(await entry.boundingBox(), initial);
@@ -4000,7 +4111,7 @@ async function exercise(browser, check, locale) {
             );
         }
 
-        if (![playground, fileBrowser, bitmapViewer, pmWorkers].includes(check)) {
+        if (![playground, fileBrowser, bitmapViewer, pmWorkers, pmCheck].includes(check)) {
             const sessions = await page.locator('iframe').count();
             const action = touch ? 'tap' : 'click';
 
@@ -4128,8 +4239,14 @@ async function main() {
                 ? [fileBrowser, editor, sysbench, vpIDE, playground]
                 : [bitmapViewer, fileBrowser, editor, mixomat, sysbench, pmview, vpIDE, playground];
 
-        if (desktop && !online && !touch && process.env.PMANYWHERE_TEST_THREADS) {
-            checks.push(pmWorkers);
+        if (desktop && !online && !touch) {
+            if (process.env.PMANYWHERE_TEST_THREADS) {
+                checks.push(pmWorkers);
+            }
+
+            if (process.env.PMANYWHERE_TEST_PMCHECK) {
+                checks.push(pmCheck);
+            }
         }
 
         if (selected) {

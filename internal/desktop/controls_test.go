@@ -2,15 +2,17 @@ package desktop
 
 import (
     "fmt"
+    "math"
     "os"
+    "path/filepath"
     "slices"
 
     pm "pmanywhere/runtime"
 )
 
-// checkControlsWindow exercises a freshly compiled CONTROLS.PAS through Tk.
-// The optional executable stays outside the source tree and public packages.
-func checkControlsWindow(path string) (err error) {
+// checkControlsWindow runs the supplied checks on a Pascal control sample in Tk.
+// Both optional executables stay outside the source tree and public packages.
+func checkControlsWindow(path string, check func(*window) error) (err error) {
     if path == "" {
         return nil
     }
@@ -27,7 +29,7 @@ func checkControlsWindow(path string) (err error) {
         return err
     }
 
-    m, err := pm.New("CONTROLS.EXE", data, "")
+    m, err := pm.New(filepath.Base(path), data, "")
 
     if err != nil {
         return err
@@ -58,11 +60,116 @@ func checkControlsWindow(path string) (err error) {
     call("showWindow")
     call("focus", "-force", ".")
     call("update")
-    call("set", "::pending", "")
+
+    if err := w.dispatchClientInput(); err != nil {
+        return err
+    }
+
+    return check(&w)
+}
+
+// checkListArrow clicks the permanent list's lower arrow at the current DPI.
+// A press scrolls a long list by one row without selecting another item.
+func (w *window) checkListArrow(wantTop int) error {
+    const (
+        arrowInset = 4 // Logical pels from the bottom edge, inside the arrow.
+        firstRow   = 0 // Tk list boxes use zero-based indexes.
+        topPixel   = 0 // Tk nearest takes a y coordinate relative to the widget.
+    )
+
+    for _, field := range w.guest.Canvas().Fields {
+        if !field.List {
+            continue
+        }
+
+        list := ".paper.view.f" + num(field.Handle)
+        bar := list + "bar"
+
+        if call("winfo", "exists", bar) != "1" || call("winfo", "ismapped", bar) != "1" {
+            return fmt.Errorf("missing list bar for %s", list)
+        }
+
+        const borders = 2 // One logical pel each for the top and bottom edges.
+
+        var first, last float64
+
+        if _, err := fmt.Sscan(call(list, "yview"), &first, &last); err != nil {
+            return err
+        }
+
+        if field.RowHeight <= 0 {
+            return fmt.Errorf("list %s has no row height", list)
+        }
+
+        rows := int(math.Round((last - first) * float64(len(field.Choices))))
+        expected := min(len(field.Choices), (field.H - borders) / field.RowHeight)
+
+        if rows != expected {
+            return fmt.Errorf("list %s has %d visible rows, want %d", list, rows, expected)
+        }
+
+        selection := call(list, "curselection")
+        x := number(call("winfo", "width", bar)) / 2
+        y := number(call("winfo", "height", bar)) - pixels(arrowInset, w.dpi)
+
+        if call(list, "nearest", num(topPixel)) != num(firstRow) {
+            return fmt.Errorf("unexpected initial list position for %s", list)
+        }
+
+        for _, event := range []string{"<ButtonPress-1>", "<ButtonRelease-1>"} {
+            call("event", "generate", bar, event, "-x", num(x), "-y", num(y))
+        }
+
+        if err := w.dispatchClientInput(); err != nil {
+            return err
+        }
+
+        //an unrelated repaint must not scroll the selection back into view
+        w.refresh()
+        call("update")
+
+        top := call(list, "nearest", num(topPixel))
+        after := call(list, "curselection")
+
+        if top != num(wantTop) || after != selection {
+            return fmt.Errorf(
+                "list %s at row %s with selection %q, want %d and %q",
+                list, top, after, wantTop, selection,
+            )
+        }
+
+        return nil
+    }
+
+    return fmt.Errorf("missing WC_LISTBOX")
+}
+
+// checkControlRanges exercises a scrolling list and both SHORT conversions.
+func (w *window) checkControlRanges() error {
+    const nextRow = 1 // One SB_LINEDOWN from the initial top row.
+
+    if err := w.checkListArrow(nextRow); err != nil {
+        return err
+    }
+
+    if err := w.clickGuestLabel("Check values"); err != nil {
+        return err
+    }
+
+    return w.requireControlText("Signed: -32768    Unsigned: 65535")
+}
+
+// checkControlGallery tests the short list, menus, controls and standard dialogs.
+func (w *window) checkControlGallery() error {
+    const topRow = 0 // All gallery entries fit, so the bar is disabled.
+
+    if err := w.checkListArrow(topRow); err != nil {
+        return err
+    }
 
     var entry pm.FieldView
 
-    for _, field := range m.Canvas().Fields {
+    for _, field := range w.guest.Canvas().Fields {
         if field.Text == "Edit this text" {
             entry = field
 

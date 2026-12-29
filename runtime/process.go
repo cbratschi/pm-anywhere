@@ -10,7 +10,8 @@ type processState struct {
     sessionSlots int           // Remaining independent starts during the current command.
     documents    []string      // Validated virtual paths in DosStartSession order.
 
-    extPath        [3]string // BEGINLIBPATH, ENDLIBPATH and LIBPATHSTRICT.
+    loadedModules  map[int]bool // System modules pinned by DosLoadModule in this process.
+    extPath        [3]string    // BEGINLIBPATH, ENDLIBPATH and LIBPATHSTRICT.
     pages          map[int]memoryPages
     gettable       map[int]bool // OBJ_GETTABLE blocks available to this guest's children.
     pendingSignals int          // Bits indexed by the OS/2 signal numbers.

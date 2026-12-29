@@ -26,6 +26,8 @@ type windowState struct {
 // releaseWindowState drops shell references and local parameters when a
 // window is destroyed. Clipboard data can survive its original owner.
 func (m *Machine) releaseWindowState(hwnd int) {
+    m.closeWindowDC(hwnd)
+
     if m.clipboard.owner == hwnd {
         m.clipboard.owner = 0
     }

@@ -25,6 +25,8 @@ type Drive struct {
     // handle closes a nonempty file. It runs synchronously after DosClose.
     OutputClosed func(string)
 
+    placements map[placementKey]windowPlacement // Window profile entries for this virtual drive only.
+
     scratch  int                     // Extra volatile bytes reserved for sessions with virtual benchmark media.
     ea       map[string][]byte       // Packed FEA2 lists owned by the virtual C: drive.
     metadata map[string]fileMetadata // OS/2 timestamps and DOS attributes by canonical name.

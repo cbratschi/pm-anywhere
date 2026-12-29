@@ -204,6 +204,11 @@ func (m *Machine) loadDialog(p params) int {
 
         m.dialogParameters(handle, b, presParams)
 
+        if class == wcListBox {
+            h = m.listBoxHeight(handle, style, h)
+            m.sizes[handle] = pair{w, h}
+        }
+
         if class == wcSpinButton {
             m.spins[handle] = &spinControl{}
 

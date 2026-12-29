@@ -21,9 +21,47 @@ func (m *Machine) winAlarm(p params) int {
     return pmTrue
 }
 
-// winQueryCp returns the virtual session code page.
-func (m *Machine) winQueryCp(_ params) int {
+// winQueryCp returns the code page of the session's PM message queue.
+// A null handle denotes the calling thread's queue.
+func (m *Machine) winQueryCp(p params) int {
+    if p[0] != pmQueue && p[0] != nullHandle {
+        return m.pmFailure(pmerrInvalidHMQ)
+    }
+
     return guestCodePage
+}
+
+// winQueryCpList reports the same installed code page as DosQueryCp.
+// The capacity counts ULONG entries, not bytes. A size query writes nothing.
+func (m *Machine) winQueryCpList(p params) int {
+    const (
+        installedPages = 1 // The virtual session installs only CP850.
+        sizeOnly       = 0 // Query the number of installed pages without a buffer.
+    )
+
+    if p[1] != sizeOnly {
+        if p[2] == nullPointer {
+            return m.pmFailure(pmerrParameterRange)
+        }
+
+        m.words(p[2], guestCodePage)
+    }
+
+    return installedPages
+}
+
+// winSetCp selects the installed queue encoding. Conversion tables for
+// other encodings do not make them available as PM keyboard code pages.
+func (m *Machine) winSetCp(p params) int {
+    if m.winQueryCp(p) != guestCodePage {
+        return pmFalse
+    }
+
+    if p[1] != guestCodePage {
+        return m.pmFailure(pmerrResourceNotFound)
+    }
+
+    return pmTrue
 }
 
 // winQueryObjectWindow returns the PM object-window handle.

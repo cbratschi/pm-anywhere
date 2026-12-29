@@ -126,7 +126,9 @@ const (
 // The PM error path supplies the severity and stores it for the calling thread.
 const (
     pmerrInvalidHWND       = 0x1001 // PMERR_INVALID_HWND
+    pmerrInvalidHMQ        = 0x1002 // PMERR_INVALID_HMQ
     pmerrParameterRange    = 0x1003 // PMERR_PARAMETER_OUT_OF_RANGE
+    pmerrResourceNotFound  = 0x100a // PMERR_RESOURCE_NOT_FOUND
     pmerrInvalidStringParm = 0x100b // PMERR_INVALID_STRING_PARM
     pmerrHeapExhausted     = 0x1011 // PMERR_HEAP_OUT_OF_MEMORY
     pmerrInvHDC            = 0x207c // PMERR_INV_HDC

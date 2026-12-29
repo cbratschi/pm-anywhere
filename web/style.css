@@ -168,12 +168,13 @@ nav button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
 #filePane select.pmChoices option {line-height:16px;height:16px;padding:0 3px}
 #filePane select.pmChoices option:checked {background:linear-gradient(var(--pm-accent),var(--pm-accent));color:white}
 #filePane select.pmField[size] {opacity:1;cursor:default;overflow-y:auto;appearance:none}
-#filePane select.pmChoices[size] {scrollbar-width:none}
-#filePane select.pmChoices::-webkit-scrollbar {display:none}
-#filePane .pmChoiceBar {position:absolute;z-index:6;cursor:default;touch-action:none}
+#filePane select.pmScrollList[size] {scrollbar-width:none}
+#filePane select.pmScrollList::-webkit-scrollbar {display:none}
+#filePane .pmChoiceBar,#filePane .pmListBar {position:absolute;cursor:default;touch-action:none}
+#filePane .pmChoiceBar {z-index:6}
 #filePane .pmField {border:1px solid;border-color:#777 white white #777;outline:none;box-shadow:inset 1px 1px #444}
 #filePane .pmField option {font:inherit;min-height:14px;padding:0 2px}
-#filePane .pmField.compactRows option {font:11px/12px Arial;height:12px;min-height:12px}
+#filePane select.pmField[size]:not(.pmChoices) option {line-height:var(--pm-list-row);height:var(--pm-list-row);min-height:var(--pm-list-row)}
 #filePane .pmField option:checked {background:var(--pm-accent);color:white}
 #frame.ecs,.popup.ecs,.ecs #filePane:not(.pmTextClient),.ecs #toolbar button,.ecs #caption {background:var(--pm-face)}
 #frame nav button[aria-expanded=true],.popup button:enabled:is(:hover,:focus-visible),.popup button[aria-expanded=true] {background:var(--pm-accent);color:white}

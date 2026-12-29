@@ -24,6 +24,7 @@ const (
     messageCall
     itemMessageCall
     moduleLookup
+    moduleHandleLookup
     procedureLookup
 )
 

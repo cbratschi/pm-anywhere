@@ -171,7 +171,7 @@ func (m *Machine) configureSpace(h, at, flags int, create bool) int {
         format = longFormat
     }
 
-    deviceSize := m.sizes[h]
+    deviceSize := m.sizes[m.drawingWindow(h)]
 
     if deviceSize[0] <= 0 || deviceSize[1] <= 0 {
         deviceSize = pair{deviceCaps[capWidth], deviceCaps[capHeight]}

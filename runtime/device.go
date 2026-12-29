@@ -23,6 +23,64 @@ func (m *Machine) deviceBitmapFormats(count, out int) int {
     return 1
 }
 
+// winOpenWindowDC exposes the display context for a live window. Use the
+// same handle as GpiQueryDevice on the window's borrowed presentation space.
+// Only WinOpenWindowDC makes this context visible to WinQueryWindowDC.
+func (m *Machine) winOpenWindowDC(p params) int {
+    hwnd := p[0]
+    view := m.messageFrame(hwnd)
+
+    if !view.liveWindow(hwnd) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    view.windowDCs[hwnd] = true
+
+    return hwnd
+}
+
+// winQueryWindowDC looks up the window's context without opening one.
+func (m *Machine) winQueryWindowDC(p params) int {
+    hwnd := p[0]
+    view := m.messageFrame(hwnd)
+
+    if !view.liveWindow(hwnd) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    if !view.windowDCs[hwnd] {
+        return nullHandle
+    }
+
+    return hwnd
+}
+
+// drawingWindow routes a private presentation space to its associated
+// window. Colors, transforms and clip regions still belong to the space.
+func (p *Presentation) drawingWindow(h int) int {
+    if s := p.spaces[h]; s != nil && p.windowDCs[s.device] {
+        return s.device
+    }
+
+    return h
+}
+
+// closeWindowDC detaches private presentation spaces when PM destroys
+// the window. The application may reuse those spaces on a different DC.
+func (p *Presentation) closeWindowDC(hwnd int) {
+    if !p.windowDCs[hwnd] {
+        return
+    }
+
+    delete(p.windowDCs, hwnd)
+
+    for _, s := range p.spaces {
+        if s.device == hwnd {
+            s.device = nullHandle
+        }
+    }
+}
+
 // deviceContext reports whether a handle names an open guest DC, including
 // the implicit screen contexts returned by window presentation spaces.
 func (p *Presentation) deviceContext(h int) bool {
@@ -32,7 +90,7 @@ func (p *Presentation) deviceContext(h int) bool {
 
     _, window := p.sizes[h]
 
-    return window && h != 0
+    return (window || p.windowDCs[h]) && h != nullHandle && !p.destroying[h]
 }
 
 // deviceEscape implements support discovery and unscaled raster coordinates.

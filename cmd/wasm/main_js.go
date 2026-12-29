@@ -312,14 +312,27 @@ func action(_ js.Value, args []js.Value) (result any) {
                 return nil
             }
 
+            //arguments after the command name match choiceScroll in file-browser.js
+            const (
+                firstRowArg = 1 + iota
+                visibleRowsArg
+                rowCountArg
+                heightArg
+                actionArg
+                xArg
+                yArg
+                listHandleArg
+            )
+
             viewport := pm.ChoiceViewport{
-                First:   args[1].Int(),
-                Visible: args[2].Int(),
-                Total:   args[3].Int(),
-                Height:  args[4].Int(),
+                First:      args[firstRowArg].Int(),
+                Visible:    args[visibleRowsArg].Int(),
+                Total:      args[rowCountArg].Int(),
+                Height:     args[heightArg].Int(),
+                ListHandle: args[listHandleArg].Int(),
             }
-            action := args[5].String()
-            x, y := args[6].Int(), args[7].Int()
+            action := args[actionArg].String()
+            x, y := args[xArg].Int(), args[yArg].Int()
 
             layer, first, delay := guest.ChoiceBar(viewport, displayDPI(), action, x, y)
 

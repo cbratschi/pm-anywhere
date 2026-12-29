@@ -4,6 +4,9 @@ Start with the executable you plan to support. The controls, optional DLLs and m
 
 ## Inspect without running
 
+In a source checkout, see `docs/coverage-1.3.md` for the Toolkit comparison
+and a list of Hobbes programs with measured import gaps.
+
 The native `pm` tool lists static host imports without starting the guest or opening a window. In an extracted package use `./pm` on Unix or `.\pm.exe` on Windows. These examples use a Windows checkout.
 
 ```powershell

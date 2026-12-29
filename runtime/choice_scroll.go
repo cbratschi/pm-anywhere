@@ -5,14 +5,15 @@ import "image"
 // ChoiceBarWidth is the logical width of a vertical PM list scrollbar.
 const ChoiceBarWidth = verticalScrollWidth
 
-// ChoiceViewport describes the rows in a drop-down list. First is the
-// zero-based top row. Height is the available space in logical PM pels.
+// ChoiceViewport describes the rows in a PM list. First is the zero-based
+// top row. Height is the available space in logical PM pels. ListHandle
+// identifies a standalone WC_LISTBOX. A drop-down uses NULLHANDLE.
 type ChoiceViewport struct {
     First, Visible, Total int
-    Height                int
+    Height, ListHandle    int
 }
 
-// ChoiceBar paints and tracks a drop-down using the frame scrollbar's PM
+// ChoiceBar paints and tracks a list using the frame scrollbar's PM
 // metrics, arrows, grip and repeat intervals. Coordinates are relative to the
 // bar in logical pels. It returns the device raster, new first row and delay
 // in milliseconds for a held button. No row is selected by scrolling.
@@ -22,35 +23,48 @@ func (p *Presentation) ChoiceBar(
     action string,
     x, y int,
 ) (*image.RGBA, int, int) {
+    //IBM specifies a disabled bar even in an empty standalone list box
+    disabled := view.Total <= view.Visible
+    captured := p.choiceDrag != nil && p.choiceDrag.handle == view.ListHandle
+
+    if captured && (disabled || action == "open" || action == "press") {
+        p.choiceDrag = nil
+    }
+
     if dpi < logicalDPI || dpi > maxControlDPI || view.Height <= 0 ||
         view.Height > maxSurfaceAxis * logicalDPI / dpi ||
-        view.Visible < 1 || view.Total <= view.Visible || view.Total > wordMask {
-        p.choiceDrag = nil
+        view.Visible < 1 || view.Total < 0 || view.Total > wordMask ||
+        disabled && view.ListHandle == nullHandle {
+        if captured {
+            p.choiceDrag = nil
+        }
 
         return nil, view.First, noScrollRepeat
     }
 
+    last := max(0, view.Total - view.Visible)
     rows := scrollbar{
-        position: max(0, min(view.First, view.Total - view.Visible)),
-        last:     view.Total - view.Visible,
+        position: max(0, min(view.First, last)),
+        last:     last,
         visible:  view.Visible,
         total:    view.Total,
     }
     bar := rows.layout(0, ChoiceBarWidth, view.Height, svCyVScrollArrow, false)
 
     switch action {
-        case "open":
-            p.choiceDrag = nil
-
         case "press":
-            p.choiceDrag = nil
-
-            if code := bar.part(x, y); code != noScrollCommand {
-                p.choiceDrag = &scrollDrag{code: code, x: x, y: y, offset: y - bar.top}
+            if code := bar.part(x, y); !disabled && code != noScrollCommand {
+                p.choiceDrag = &scrollDrag{
+                    handle: view.ListHandle,
+                    code:   code,
+                    x:      x,
+                    y:      y,
+                    offset: y - bar.top,
+                }
             }
 
         case "drag", "release":
-            if drag := p.choiceDrag; drag != nil {
+            if drag := p.choiceDrag; drag != nil && drag.handle == view.ListHandle {
                 drag.x, drag.y = x, y
 
                 if drag.code == scrollTrack {
@@ -58,12 +72,12 @@ func (p *Presentation) ChoiceBar(
                 }
             }
 
-            if action == "release" {
+            if captured && action == "release" {
                 p.choiceDrag = nil
             }
     }
 
-    if drag := p.choiceDrag; drag != nil {
+    if drag := p.choiceDrag; drag != nil && drag.handle == view.ListHandle {
         if action == "repeat" {
             drag.repeated = true
         }

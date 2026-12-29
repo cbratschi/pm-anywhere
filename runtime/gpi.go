@@ -126,6 +126,7 @@ func (p *Presentation) mark(h, x1, y1, x2, y2, ink int, dotted bool) {
 // colorMark clips and retains a resolved RGB stroke. Compare the final color
 // before coalescing scan lines so adjacent bitmap runs keep distinct colors.
 func (p *Presentation) colorMark(h, x1, y1, x2, y2, rgb int, dotted bool) {
+    h = p.drawingWindow(h)
     size, ok := p.sizes[h]
 
     if !ok || size[0] > maxSurfaceAxis || size[1] > maxSurfaceAxis {

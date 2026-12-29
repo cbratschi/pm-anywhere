@@ -166,6 +166,7 @@ type Presentation struct {
     spaces        map[int]*graphicsSpace    // Extended GPI state, allocated on first use.
     palettes      map[int][]int             // Guest RGB entries with high-byte palette flags.
     devices       map[int]int               // Device context type per DevOpenDC handle.
+    windowDCs     map[int]bool              // Windows with an explicit WinOpenWindowDC call.
     values        map[pair]int              // System styles and private presentation state.
     children      map[pair]int              // Child HWND by parent and control ID.
     sizes         map[int]pair              // Window dimensions in pixels.
@@ -183,7 +184,7 @@ type Presentation struct {
     inks          map[int]int          // Current foreground color per presentation space.
     scrollbars    map[int]scrollbar    // WC_SCROLLBAR ranges, positions and thumb proportions.
     thumbDrag     *scrollDrag          // Captured arrow, page or thumb of the vertical frame control.
-    choiceDrag    *scrollDrag          // Temporary capture in the host combo list, independent of its owner.
+    choiceDrag    *scrollDrag          // Capture in one list box or an expanded combo list.
     restoreBars   int                  // Combined bar height before the frame detached its controls.
     fullScreen    bool                 // A borderless frame has requested the entire desktop.
     pointerLevel  int                  // Outstanding WinShowPointer hide calls, clamped at zero.
@@ -244,6 +245,7 @@ func newPresentation() *Presentation {
         spaces:       make(map[int]*graphicsSpace),
         palettes:     make(map[int][]int),
         devices:      make(map[int]int),
+        windowDCs:    make(map[int]bool),
         values:       map[pair]int{},
         children:     map[pair]int{},
         sizes:        map[int]pair{frame: initialSize, client: initialSize},
@@ -434,13 +436,14 @@ func (m *Machine) Resize(w, h int) error {
 }
 
 // Command delivers a menu, toolbar, or dialog button ID to the guest window
-// procedure. A default button notifies the same owner as a pointer click.
+// procedure. Default buttons notify their owners in both modal and modeless
+// dialog frames, just as they do on a pointer click.
 func (m *Machine) Command(id int) error {
     if m.Context != nil {
         return m.contextCommand(id)
     }
 
-    if m.modal != nil && m.standardDialogFrame() {
+    if m.standardDialogFrame() {
         handle := m.children[pair{m.clientHWND, id}]
         button := m.controls[handle]
 
@@ -687,8 +690,7 @@ func (m *Machine) drawText(hwnd, point, length, data int, underscore bool) {
     }
 
     m.applyTextColor(&run)
-
-    m.Labels = append(m.Labels, run)
+    m.retainText(run)
 
     if face.Vertical {
         at[1] += metrics.Measure(raw)
@@ -701,6 +703,13 @@ func (m *Machine) drawText(hwnd, point, length, data int, underscore bool) {
     if underscore || face.Underscore {
         m.underline(run, 0, metrics.Measure(raw))
     }
+}
+
+// retainText routes a copy to the destination window. The caller still
+// needs the original presentation space for the underline and its color.
+func (p *Presentation) retainText(run TextRun) {
+    run.Window = p.drawingWindow(run.Window)
+    p.Labels = append(p.Labels, run)
 }
 
 // applyTextColor snapshots the character bundle color before the guest

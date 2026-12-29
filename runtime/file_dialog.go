@@ -98,6 +98,10 @@ func (m *Machine) chooseDocument(address int, save bool) int {
 
 // fileField registers a stock editor or list in the shared PM field model.
 func (p *filePicker) fileField(id, class, style, x, y, width, height int) *standardControl {
+    if class == wcListBox {
+        height = p.listBoxHeight(p.clientHWND, style, height)
+    }
+
     handle := p.addSystemControl(id, class, style, "", x, y, width, height)
     control := &standardControl{
         dialogItem: p.dialogItems[len(p.dialogItems) - 1],

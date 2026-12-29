@@ -17,7 +17,9 @@ type pictureOverlay struct {
 // invertPicture applies FM_INVERT on the image window. Painting the same
 // rectangle a second time cancels it even if the pointer has reversed course.
 func (p *Presentation) invertPicture(h int, part image.Rectangle) bool {
-    if h != p.bandTarget || p.Drawing == nil || p.values[pair{h, psMix}] != 12 {
+    const fmInvert = 12 // FM_INVERT complements the destination.
+
+    if p.drawingWindow(h) != p.bandTarget || p.Drawing == nil || p.values[pair{h, psMix}] != fmInvert {
         return false
     }
 

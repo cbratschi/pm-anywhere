@@ -595,10 +595,6 @@ proc closeChoices {{commit 0}} {
     if {![info exists ::choiceField]} {return}
     set field $::choiceField
     unset ::choiceField
-    if {[info exists ::choiceRepeat]} {
-        after cancel $::choiceRepeat
-        unset ::choiceRepeat
-    }
     set row [.pmChoices.rows curselection]
     destroy .pmChoices
     if {![winfo exists $field]} {return}
@@ -641,7 +637,9 @@ proc openChoices {field} {
         -selectbackground $::blue -selectforeground white -selectborderwidth 0 -activestyle none
     $list insert end {*}$items
     if {$rows < [llength $items]} {
-        pmListScroll .pmChoices.bar $list
+        # NULLHANDLE identifies an expanded combo instead of a standalone list.
+        set comboListHandle 0
+        pmListScroll .pmChoices.bar $list $comboListHandle
         pack .pmChoices.bar -side right -fill y
     }
     pack $list -fill both -expand 1
@@ -682,62 +680,90 @@ proc openChoices {field} {
 
 # The list keeps its keyboard and wheel behavior. The shared PM scrollbar
 # owns the pixels, hit tests and repeat intervals, including at fractional DPI.
-proc pmListScroll {bar list} {
-    incr ::choiceSerial
+proc pmListScroll {bar list handle} {
+    set serial [incr ::choiceSerial]
+    set photo [image create photo]
+    set ::choiceLists($serial) [list $bar $list $photo $handle]
     canvas $bar -width [px $::choiceBarWidth] -height 1 -highlightthickness 0 \
         -borderwidth 0 -background $::face -takefocus 0
-    image create photo pmChoiceBar
-    $bar create image 0 0 -image pmChoiceBar -anchor nw
-    bind $bar <ButtonPress-1> {choiceInput press %x %y; break}
-    bind $bar <B1-Motion> {choiceInput drag %x %y; break}
-    bind $bar <ButtonRelease-1> {choiceInput release %x %y; break}
-    bind $bar <MouseWheel> {event generate .pmChoices.rows <MouseWheel> -delta %D; break}
+    $bar create image 0 0 -image $photo -anchor nw
+    bind $bar <Destroy> [list removeChoiceBar $serial]
+    bind $bar <Configure> [list choiceInput $serial paint]
+    bind $bar <ButtonPress-1> "choiceInput $serial press %x %y; break"
+    bind $bar <B1-Motion> "choiceInput $serial drag %x %y; break"
+    bind $bar <ButtonRelease-1> "choiceInput $serial release %x %y; break"
+    bind $bar <MouseWheel> "event generate $list <MouseWheel> -delta %D; break"
     if {[llength [info commands ::tk::PreciseScrollDeltas]]} {
-        bind $bar <TouchpadScroll> {event generate .pmChoices.rows <TouchpadScroll> -delta %D; break}
+        bind $bar <TouchpadScroll> "event generate $list <TouchpadScroll> -delta %D; break"
     }
     if {[tk windowingsystem] eq "x11"} {
         foreach button {4 5} {
             bind $bar <Button-$button> "event generate $list <Button-$button>; break"
         }
     }
-    $list configure -yscrollcommand choiceScrolled
-    choiceInput open
+    $list configure -yscrollcommand [list choiceScrolled $serial]
+    choiceInput $serial open
 }
 
-proc choiceScrolled {first last} {
-    choiceInput paint
+# A list may disappear with its parent while a press or repaint is queued.
+proc removeChoiceBar {serial} {
+    if {![info exists ::choiceLists($serial)]} {return}
+    lassign $::choiceLists($serial) bar list photo
+    unset ::choiceLists($serial)
+    if {[info exists ::choiceRepeat($serial)]} {
+        after cancel $::choiceRepeat($serial)
+        unset ::choiceRepeat($serial)
+    }
+    if {[winfo exists $list]} {$list configure -yscrollcommand {}}
+    image delete $photo
+}
+
+proc choiceScrolled {serial first last} {
+    choiceInput $serial paint
 }
 
 # Read the live viewport when processing each event, so several queued
 # presses advance from the last applied row. Ignore dismissed lists.
-proc choiceInput {action {x 0} {y 0}} {
-    if {![winfo exists .pmChoices.bar]} {return}
-    post choiceBar $::choiceSerial $action [expr {int(floor($x/$::scale))}] \
+proc choiceInput {serial action {x 0} {y 0}} {
+    if {![info exists ::choiceLists($serial)]} {return}
+    post choiceBar $serial $action [expr {int(floor($x/$::scale))}] \
         [expr {int(floor($y/$::scale))}]
 }
 
 proc choiceViewport {serial} {
-    if {![winfo exists .pmChoices.bar] || $serial != $::choiceSerial} {return}
-    lassign [.pmChoices.rows yview] first last
-    set total [.pmChoices.rows size]
-    return [list [expr {round($first*$total)}] [expr {round(($last-$first)*$total)}] \
-        $total [expr {round([winfo height .pmChoices.bar]/$::scale)}]]
+    if {![info exists ::choiceLists($serial)]} {return}
+    lassign $::choiceLists($serial) bar list photo handle
+    if {![winfo exists $bar] || ![winfo exists $list]} {return}
+    lassign [$list yview] first last
+    set total [$list size]
+    # A disabled bar on an empty list still needs a nonzero viewport.
+    set minimumRows 1
+    set visible [expr {max($minimumRows,round(($last-$first)*$total))}]
+    return [list [expr {round($first*$total)}] $visible $total \
+        [expr {round([winfo height $bar]/$::scale)}] $handle]
+}
+
+proc repeatChoiceBar {serial} {
+    unset -nocomplain ::choiceRepeat($serial)
+    choiceInput $serial repeat
 }
 
 # A scrollbar gesture only changes the first visible row. It never accepts
 # a highlighted choice or takes the keyboard focus away from the list.
-proc paintChoiceBar {data first delay} {
-    pmChoiceBar configure -data $data -format png
-    if {[.pmChoices.rows nearest 0] != $first} {
-        .pmChoices.rows yview $first
+proc paintChoiceBar {serial data first delay} {
+    if {![info exists ::choiceLists($serial)]} {return}
+    lassign $::choiceLists($serial) bar list photo
+    $photo configure -data $data -format png
+    if {[$list size] && [$list nearest 0] != $first} {
+        $list yview $first
     }
     if {$delay > 0} {
-        if {![info exists ::choiceRepeat]} {
-            set ::choiceRepeat [after $delay {unset ::choiceRepeat; choiceInput repeat}]
+        if {![info exists ::choiceRepeat($serial)]} {
+            set ::choiceRepeat($serial) [after $delay [list repeatChoiceBar $serial]]
         }
-    } elseif {[info exists ::choiceRepeat]} {
-        after cancel $::choiceRepeat
-        unset ::choiceRepeat
+    } elseif {[info exists ::choiceRepeat($serial)]} {
+        after cancel $::choiceRepeat($serial)
+        unset ::choiceRepeat($serial)
     }
 }
 
@@ -782,9 +808,27 @@ proc finishTab {id} {
     }
 }
 
+# Tk adds one screen pixel between rows, even with no selection border.
+# Fit the largest editor font that leaves room for every PM text row.
+proc listTextFont {rowHeight} {
+    if {$::native || $rowHeight <= 0} {return browserFont}
+    set gap 1
+    set target [expr {[px $rowHeight] - $gap}]
+    if {[font metrics browserFont -linespace] <= $target} {return browserFont}
+    # Tk treats a zero size as the default font size.
+    set minimumPixels 1
+    set size [px $::pmFontEm]
+    while {$size > $minimumPixels} {
+        incr size -1
+        set candidate [list $::pmFamily -$size]
+        if {[font metrics $candidate -linespace] <= $target} {return $candidate}
+    }
+    return browserFont
+}
+
 # Retain edit widgets and focus across guest paints. Only numeric handles
 # are put on the event queue. Go reads the text using literal Tcl arguments.
-proc browserField {id x y w h text selected combo listboxMode painted editable readOnly multiline inPlace args} {
+proc browserField {id x y w h text selected combo listboxMode rowHeight painted editable readOnly multiline inPlace args} {
     set field .paper.view.f$id
     set created [expr {![winfo exists $field]}]
     if {$combo && !$::native} {set painted 1}
@@ -836,16 +880,18 @@ proc browserField {id x y w h text selected combo listboxMode painted editable r
             $field mark set insert 1.0
         }
     } elseif {$listboxMode} {
-        $field configure -relief sunken -background white -foreground black \
+        $field configure -font [listTextFont $rowHeight] -relief sunken -background white -foreground black \
             -selectbackground $::blue -selectforeground white -selectborderwidth 0 -activestyle dotbox
         if {[$field get 0 end] ne $args} {
             $field delete 0 end
             $field insert end {*}$args
         }
-        $field selection clear 0 end
-        if {$selected >= 0} {
-            $field selection set $selected
-            $field see $selected
+        if {[$field curselection] ne $selected} {
+            $field selection clear 0 end
+            if {$selected >= 0} {
+                $field selection set $selected
+                $field see $selected
+            }
         }
     } elseif {$combo} {
         comboStyle $field
@@ -892,6 +938,16 @@ proc browserField {id x y w h text selected combo listboxMode painted editable r
         return
     }
 
+    # A WC_LISTBOX always has a bar, including when every row fits.
+    if {$listboxMode && !$::native && $w > $::choiceBarWidth} {
+        set bar ${field}bar
+        lappend ::formFields $bar
+        if {![winfo exists $bar]} {pmListScroll $bar $field $id}
+        set w [expr {$w-$::choiceBarWidth}]
+        set left [px [expr {$x+$w}]]
+        set right [px [expr {$x+$w+$::choiceBarWidth}]]
+        place $bar -x $left -y [px $y] -width [expr {$right-$left}] -height [px $h]
+    }
     if {$combo && !$::native} {set w [expr {$w-$::comboArrowWidth}]}
     place $field -x [px $x] -y [px $y] -width [px $w] -height [px $h]
 }

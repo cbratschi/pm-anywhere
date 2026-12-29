@@ -654,29 +654,37 @@ function restoreEditor(saved, active) {
 const comboArrowWidth = 17; // Width of the PM arrow and its outer edge in logical pixels.
 const comboRowHeight = 16; // Logical line height including the selection margin.
 const maxComboRows = 10; // Keep long lists within a small client and scroll remaining rows.
+const comboListHandle = 0; // NULLHANDLE identifies an expanded combo.
+const listBorder = 2; // One logical pixel at each edge of the list.
+const minListRows = 2; // HTML selects enter list mode only above one visible row.
 
 /**
- * Adds the shared PM scrollbar alongside an expanded list. The select retains
- * focus, highlighting and keyboard navigation until its owner closes it.
- * @param {HTMLSelectElement} list The open list in the guest client.
+ * Adds the shared PM scrollbar alongside a list box or an expanded combo.
+ * The select retains focus, highlighting and keyboard navigation.
+ * @param {HTMLSelectElement} list The visible list in the guest client.
+ * @param {number} [listHandle] WC_LISTBOX handle, or NULLHANDLE for a combo.
  * @returns {Function|undefined} Cleanup function for a scrollable list.
  */
-function choiceScroll(list) {
+function choiceScroll(list, listHandle = comboListHandle) {
+    const singleRow = 1; // Minimum viewport for the disabled bar of an empty WC_LISTBOX.
     const total = list.options.length;
     const height = list.clientHeight;
+    const overflow = list.scrollHeight > height;
 
-    if (!height || list.scrollHeight <= height) {
+    if (!height || (!listHandle && !overflow)) {
         return;
     }
 
     const edge = list.clientTop;
-    const rowHeight = list.scrollHeight / total;
-    const visible = Math.max(1, Math.floor(height / rowHeight));
+    const rowHeight = overflow && total ? list.scrollHeight / total : height;
+    const visible = overflow
+        ? Math.max(singleRow, Math.floor(height / rowHeight))
+        : Math.max(singleRow, total);
     const bar = document.createElement('canvas');
 
     let timer;
 
-    bar.className = 'pmChoiceBar';
+    bar.className = listHandle ? 'pmListBar' : 'pmChoiceBar';
 
     list.parentElement.append(bar);
 
@@ -697,7 +705,11 @@ function choiceScroll(list) {
             return;
         }
 
-        const first = Math.round(list.scrollTop / rowHeight);
+        //a clipped final row leaves less than a full line of travel at the bottom
+        const first =
+            overflow && list.scrollTop >= list.scrollHeight - height
+                ? total - visible
+                : Math.round(list.scrollTop / rowHeight);
         const state = pmAction(
             'choiceBar',
             first,
@@ -707,13 +719,18 @@ function choiceScroll(list) {
             action,
             Math.floor(event?.offsetX ?? 0),
             Math.floor(event?.offsetY ?? 0),
+            listHandle,
         );
 
         if (!state?.image) {
+            bar.remove();
+
             return;
         }
 
         if (action === 'open') {
+            list.classList.add('pmScrollList');
+
             list.style.paddingRight = state.width + 'px';
 
             Object.assign(bar.style, {
@@ -788,6 +805,8 @@ function choiceScroll(list) {
     return function removeBar() {
         clearTimeout(timer);
 
+        list.classList.remove('pmScrollList');
+
         list.onscroll = null;
         list.style.paddingRight = '';
 
@@ -801,9 +820,6 @@ function choiceScroll(list) {
  * @param {object} field Guest geometry, entries and current selection.
  */
 function bindCombo(node, field) {
-    const border = 2; // One logical pixel at each edge of the list.
-    const minRows = 2; // HTML selects enter list mode only above one visible row.
-
     let removeBar;
 
     node.setAttribute('aria-expanded', 'false');
@@ -818,9 +834,9 @@ function bindCombo(node, field) {
         const below = node.parentElement.clientHeight - bottom;
         const room = Math.max(below, field.y);
         const rows = Math.min(maxComboRows, node.options.length);
-        const height = Math.min(rows * comboRowHeight + border, room);
+        const height = Math.min(rows * comboRowHeight + listBorder, room);
 
-        node.size = Math.max(minRows, rows);
+        node.size = Math.max(minListRows, rows);
         node.style.top = (height <= below ? bottom : field.y - height) + 'px';
         node.style.height = height + 'px';
 
@@ -831,7 +847,7 @@ function bindCombo(node, field) {
         if (node.selectedIndex >= 0) {
             node.scrollTop = Math.max(
                 0,
-                (node.selectedIndex + 1) * comboRowHeight - height + border,
+                (node.selectedIndex + 1) * comboRowHeight - height + listBorder,
             );
         }
 
@@ -1036,13 +1052,11 @@ function fieldLayer(parent, fields) {
         });
 
         if (f.list) {
-            // Keep the last row visible when the compact PM spacing fits the whole list.
-            const available = f.height - 2;
-            const compact = f.choices.length * 14 > available && f.choices.length * 12 <= available;
+            const available = f.height - listBorder;
 
-            node.classList.toggle('compactRows', compact);
+            node.style.setProperty('--pm-list-row', f.rowHeight + 'px');
 
-            node.size = Math.max(2, Math.floor(available / (compact ? 12 : 14)));
+            node.size = Math.max(minListRows, Math.floor(available / f.rowHeight));
         }
 
         for (const choice of f.choices) {
@@ -1063,6 +1077,17 @@ function fieldLayer(parent, fields) {
         }
 
         parent.append(node);
+
+        if (f.list) {
+            /** Waits for the file pane to attach the list before measuring its rows. */
+            function attachListBar() {
+                if (node.isConnected) {
+                    choiceScroll(node, f.handle);
+                }
+            }
+
+            queueMicrotask(attachListBar);
+        }
 
         if (f.editable) {
             addFieldEditor(parent, f);

@@ -149,7 +149,7 @@ func (m *Machine) windowText(p params) int {
         m.applyTextColor(&run)
     }
 
-    m.Labels = append(m.Labels, run)
+    m.retainText(run)
 
     if style & dtUnderscore != 0 || face.Underscore {
         m.underline(run, 0, width)

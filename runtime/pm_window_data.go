@@ -3,7 +3,7 @@ package pm
 // qwpProc and qwsID are reserved negative offsets in flat OS/2 guest arguments.
 // Keep these unsigned like qwlStyle and separate from internal presentation keys.
 const (
-    qwpProc = 0xfffffffd // QWP_PFNWP, read-only procedure address.
+    qwpProc = 0xfffffffd // QWP_PFNWP, the guest window procedure address.
     qwsID   = 0xffffffff // QWS_ID, the 16-bit child identifier.
 )
 
@@ -273,6 +273,28 @@ func (m *Machine) winSetWindowULong(p params) int {
 // winSetWindowUShort writes only the low 16 bits of the supplied value.
 func (m *Machine) winSetWindowUShort(p params) int {
     return m.writeWindowField(p[0], p[1], wordBytes, p[2], wordMask)
+}
+
+// winSetWindowPtr stores four guest bytes or replaces the QWP_PFNWP
+// procedure. It returns a success flag even if the previous value was null.
+func (m *Machine) winSetWindowPtr(p params) int {
+    if uint32(p[1]) == qwpProc {
+        view := m.messageFrame(p[0])
+
+        if !view.hasFields(p[0]) {
+            return m.pmFailure(pmerrInvalidHWND)
+        }
+
+        view.procs[p[0]] = p[2]
+
+        return pmTrue
+    }
+
+    if int32(p[1]) < 0 {
+        return m.pmFailure(pmerrParameterRange)
+    }
+
+    return m.winSetWindowULong(p)
 }
 
 // winQueryWindowPtr returns a flat guest address. An installed procedure

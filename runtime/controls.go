@@ -33,10 +33,38 @@ type FieldView struct {
     Selected  int // Zero-based choice index, or -1 for no selection.
     Choices   []string
     List      bool // Show all visible rows instead of a combo box.
+    RowHeight int  // Logical pels per text row in a standalone list box.
     Editable  bool // CBS_SIMPLE or CBS_DROPDOWN has an entry alongside the list.
     ReadOnly  bool // Allow selection and copying while rejecting typed changes.
     Multiline bool // WC_MLE uses line feeds on the host and CRLF in the guest.
     InPlace   bool // The parent hosts a temporary editor for a guest-drawn item.
+}
+
+// lsOwnerDraw and lsNoAdjustPos preserve the supplied list box height.
+// The owner can supply nonuniform rows. LS_NOADJUSTPOS allows a partial row.
+const (
+    lsOwnerDraw   = 0x0002 // LS_OWNERDRAW
+    lsNoAdjustPos = 0x0004 // LS_NOADJUSTPOS
+)
+
+// listBoxHeight rounds a text list down to whole font cells inside the
+// two PM borders. Keep the lower-left origin and preserve a hidden or tiny
+// control until the application gives it room for a complete item.
+func (p *Presentation) listBoxHeight(h, style, requested int) int {
+    const edges = 2 // Top and bottom borders.
+
+    if style & (lsNoAdjustPos | lsOwnerDraw) != 0 {
+        return requested
+    }
+
+    row := p.face(h).Metrics().Height()
+    inner := requested - edges * systemValue(svCyBorder)
+
+    if row <= 0 || inner < row {
+        return requested
+    }
+
+    return requested - inner % row
 }
 
 // comboFieldHeight limits the collapsed editor to one row in logical pixels.
@@ -433,6 +461,10 @@ func (p *Presentation) addField(v *ClientView, item dialogItem) {
     if item.Class == wcComboBox || item.Class == wcListBox {
         f.List = item.Class == wcListBox
         f.Choices = append([]string{}, c.items...)
+
+        if f.List {
+            f.RowHeight = p.face(h).Metrics().Height()
+        }
     }
 
     if item.Class == wcComboBox {

@@ -9,7 +9,7 @@ import (
 // simpleRaster keeps the direct worker loop for untransformed, unclipped
 // primitives. A path bracket always takes precedence over immediate output.
 func (p *Presentation) simpleRaster(h int) bool {
-    if p.paintDamage(h) != nil {
+    if p.paintDamage(p.drawingWindow(h)) != nil {
         return false
     }
 
@@ -56,7 +56,7 @@ func (m *Machine) paintDevice(h int, r image.Rectangle, ink int, dotted bool) {
 func (m *Machine) paintPart(h int, r image.Rectangle, ink int, dotted bool) {
     dst := m.writableBitmap(h)
 
-    if dst == nil && m.workerFrame && h == m.clientHWND && m.surface != nil {
+    if dst == nil && m.workerFrame && m.drawingWindow(h) == m.clientHWND && m.surface != nil {
         dst = m.surface.image
         m.surface.dirty = true
     }

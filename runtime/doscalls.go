@@ -1,6 +1,9 @@
 package pm
 
-import "strings"
+import (
+    "slices"
+    "strings"
+)
 
 // lookupByName is the ordinal sentinel for named OS/2 procedure queries.
 const lookupByName = 0
@@ -28,37 +31,95 @@ var systemModules = map[int]string{
     diveModule:     "DIVE",
 }
 
-// dosLoadModule resolves a virtual system module or explicitly supplied LX library
-// without a host search.
-func (m *Machine) dosLoadModule(p params) int {
-    name := strings.ToUpper(m.text(p[2]))
+// moduleHandle resolves a virtual system DLL or an explicitly supplied LX
+// library by its guest name. It never searches a host path or loads a file.
+func (m *Machine) moduleHandle(name string) int {
+    name = strings.ToUpper(name)
 
     if !strings.HasSuffix(name, ".DLL") {
         name += ".DLL"
     }
 
-    if p[3] == nullPointer {
-        return rcInvalidParameter
-    }
-
     for handle, module := range systemModules {
         if name == module + ".DLL" || name == "C:\\OS2\\DLL\\" + module + ".DLL" {
-            m.words(p[3], handle)
-
-            return rcOK
+            return handle
         }
     }
 
     for _, lib := range m.Image.libraries {
         if name == lib.name || name == lib.name[strings.LastIndexByte(lib.name, '\\') + 1:] {
-            m.words(p[3], lib.handle)
-
-            return rcOK
+            return lib.handle
         }
     }
 
     //a PMWP probe requires shell associations beyond the static object APIs
-    return rcModuleNotFound
+    return nullHandle
+}
+
+// dosLoadModule pins a supported virtual system module or returns the
+// existing handle of a linked guest library for the life of the process.
+func (m *Machine) dosLoadModule(p params) int {
+    if p[3] == nullPointer {
+        return rcInvalidParameter
+    }
+
+    handle := m.moduleHandle(m.text(p[2]))
+
+    if handle == nullHandle {
+        return rcModuleNotFound
+    }
+
+    if systemModules[handle] != "" {
+        if m.process.loadedModules == nil {
+            m.process.loadedModules = make(map[int]bool)
+        }
+
+        m.process.loadedModules[handle] = true
+    }
+
+    m.words(p[3], handle)
+
+    return rcOK
+}
+
+// moduleLoaded distinguishes a permitted module from one already used by
+// the executable, a linked DLL or an earlier successful DosLoadModule call.
+func (m *Machine) moduleLoaded(handle int) bool {
+    if handle == nullHandle {
+        return false
+    }
+
+    name := systemModules[handle]
+
+    if name == "" || m.process.loadedModules[handle] || slices.Contains(m.Image.Modules, name) {
+        return true
+    }
+
+    for _, lib := range m.Image.libraries {
+        if lib.image != nil && slices.Contains(lib.image.Modules, name) {
+            return true
+        }
+    }
+
+    return false
+}
+
+// dosQueryModuleHandle returns an existing HMODULE without loading the
+// requested name. A failed probe leaves the caller's output untouched.
+func (m *Machine) dosQueryModuleHandle(p params) int {
+    if p[1] == nullPointer {
+        return rcInvalidParameter
+    }
+
+    handle := m.moduleHandle(m.text(p[0]))
+
+    if !m.moduleLoaded(handle) {
+        return rcInvalidName
+    }
+
+    m.words(p[1], handle)
+
+    return rcOK
 }
 
 // dosQueryModuleName copies a system or guest module path to the caller's buffer.

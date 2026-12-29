@@ -1,5 +1,10 @@
 package pm
 
+import (
+    "strconv"
+    "strings"
+)
+
 // didOK and didCancel are the standard dialog command identifiers.
 // A pushbutton can also complete a modal dialog with a custom command.
 const (
@@ -83,6 +88,86 @@ func (m *Machine) winSendDlgItemMsg(p params) int {
     return m.send(m.children[pair{p[0], p[1]}], p[2], p[3], p[4])
 }
 
+// numericItem looks up an existing child with a 16-bit dialog ID.
+// A missing item must not silently address a different control via truncation.
+func (m *Machine) numericItem(parent, id int) int {
+    h := m.children[pair{parent, id}]
+
+    if uint32(id) > wordMask || h == nullHandle || m.destroying[h] {
+        m.pmFailure(pmerrInvalidHWND)
+
+        return nullHandle
+    }
+
+    return h
+}
+
+// winQueryDlgItemShort converts decimal text to a SHORT or USHORT.
+// Failed conversions leave the two-byte destination and its neighbors intact.
+func (m *Machine) winQueryDlgItemShort(p params) int {
+    const decimal = 10 // PM numeric fields use ASCII decimal digits.
+
+    h := m.numericItem(p[0], p[1])
+
+    if h == nullHandle || p[2] == nullPointer {
+        return pmFalse
+    }
+
+    text := strings.Trim(m.titles[h], " \t")
+
+    if p[3] != pmFalse {
+        value, err := strconv.ParseInt(text, decimal, wordBits)
+
+        if err != nil {
+            return pmFalse
+        }
+
+        m.putShort(p[2], int(value))
+    } else {
+        value, err := strconv.ParseUint(text, decimal, wordBits)
+
+        if err != nil {
+            return pmFalse
+        }
+
+        m.putShort(p[2], int(value))
+    }
+
+    return pmTrue
+}
+
+// winSetDlgItemShort formats the low word of the guest argument as a signed
+// or unsigned decimal integer in the selected dialog child.
+func (m *Machine) winSetDlgItemShort(p params) int {
+    h := m.numericItem(p[0], p[1])
+
+    if h == nullHandle {
+        return pmFalse
+    }
+
+    value := int(uint16(p[2]))
+
+    if p[3] != pmFalse {
+        value = int(int16(p[2]))
+    }
+
+    m.titles[h] = strconv.Itoa(value)
+
+    return pmTrue
+}
+
+// winQueryDlgItemTextLength counts guest characters without the final NUL.
+// The item ID is a full ULONG, unlike the numeric dialog helpers' USHORT.
+func (m *Machine) winQueryDlgItemTextLength(p params) int {
+    h := m.children[pair{p[0], p[1]}]
+
+    if h == nullHandle || m.destroying[h] {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    return m.winQueryWindowTextLength(params{h})
+}
+
 // winQueryDlgItemText writes the available text up to the caller's buffer length.
 func (m *Machine) winQueryDlgItemText(p params) int {
     h := m.children[pair{p[0], p[1]}]
@@ -91,7 +176,7 @@ func (m *Machine) winQueryDlgItemText(p params) int {
         return pmFalse
     }
 
-    return m.putText(p[3], m.titles[h], p[2])
+    return m.winQueryWindowText(params{h, p[2], p[3]})
 }
 
 // winSetDlgItemText changes the title of an existing dialog child.

@@ -62,7 +62,17 @@ func TestMain(m *testing.M) {
             }
 
             if frameErr == nil {
-                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_CONTROLS"))
+                frameErr = checkControlsWindow(
+                    os.Getenv("PMANYWHERE_TEST_CONTROLS"),
+                    (*window).checkControlGallery,
+                )
+            }
+
+            if frameErr == nil {
+                frameErr = checkControlsWindow(
+                    os.Getenv("PMANYWHERE_TEST_PMCHECK"),
+                    (*window).checkControlRanges,
+                )
             }
 
             if frameErr == nil {

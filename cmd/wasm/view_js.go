@@ -297,6 +297,7 @@ func fields(src []pm.FieldView) []any {
 
             data["choices"] = choices
             data["list"] = f.List
+            data["rowHeight"] = f.RowHeight
             data["editable"] = f.Editable
         }
 

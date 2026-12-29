@@ -137,6 +137,10 @@ func (m *Machine) setWindowPosition(p params) {
     }
 
     if c := m.controls[p[0]]; c != nil {
+        if c.Class == wcListBox && p[6] & swpSize != 0 {
+            p[5] = m.listBoxHeight(p[0], c.Style, p[5])
+        }
+
         if p[6] & swpShow != 0 {
             c.Style |= wsVisible
         }

@@ -117,7 +117,7 @@ func paintOutline(view *pm.BrowserView) {
     }
 }
 
-// scrollChoices updates the live drop-down without refreshing the guest
+// scrollChoices updates the live list without refreshing the guest
 // or committing a selection. A queued event can outlive its list.
 func (w *window) scrollChoices(event []string) {
     values := strings.Fields(call("choiceViewport", event[1]))
@@ -126,16 +126,26 @@ func (w *window) scrollChoices(event []string) {
         return
     }
 
+    //the Tcl choiceViewport procedure returns these fields in logical pels and rows
+    const (
+        firstRow = iota
+        visibleRows
+        rowCount
+        height
+        listHandle
+    )
+
     view := pm.ChoiceViewport{
-        First:   number(values[0]),
-        Visible: number(values[1]),
-        Total:   number(values[2]),
-        Height:  number(values[3]),
+        First:      number(values[firstRow]),
+        Visible:    number(values[visibleRows]),
+        Total:      number(values[rowCount]),
+        Height:     number(values[height]),
+        ListHandle: number(values[listHandle]),
     }
     layer, first, delay := w.guest.ChoiceBar(view, w.dpi, event[2], number(event[3]), number(event[4]))
 
     if layer != nil {
-        call("paintChoiceBar", photo(layer), num(first), num(delay))
+        call("paintChoiceBar", event[1], photo(layer), num(first), num(delay))
     }
 }
 
@@ -411,7 +421,7 @@ func (w *window) renderClient() {
             "browserField", num(f.Handle),
             num(f.X), num(f.Y), num(f.W), num(f.H),
             f.Text, num(f.Selected), strconv.FormatBool(f.Choices != nil),
-            strconv.FormatBool(f.List),
+            strconv.FormatBool(f.List), num(f.RowHeight),
             strconv.FormatBool(content != nil && content.Dialog),
             strconv.FormatBool(f.Editable),
             strconv.FormatBool(f.ReadOnly),

@@ -125,3 +125,75 @@ func TestDisplayDevice(t *testing.T) {
         t.Fatal("closed device handle was accepted")
     }
 }
+
+// TestWindowDeviceContext follows PMTree's window DC through a private
+// presentation space, a change of target and destruction of the window.
+func TestWindowDeviceContext(t *testing.T) {
+    const (
+        openDC      = "PMWIN.794" // WinOpenWindowDC.
+        queryDC     = "PMWIN.835" // WinQueryWindowDC.
+        closeDC     = "PMGPI.604" // DevCloseDC.
+        createPS    = "PMGPI.369" // GpiCreatePS.
+        queryDevice = "PMGPI.444" // GpiQueryDevice.
+        associate   = "PMGPI.351" // GpiAssociate.
+        text        = "PMGPI.358" // GpiCharString.
+        rect        = "PMWIN.743" // WinFillRect.
+        buffer      = rasterPage
+        title       = "Tree"
+        oneRun      = 1 // One retained string or rectangle.
+    )
+
+    m := newAPIMachine(t)
+    m.workerFrame = false
+    hwnd := m.clientHWND
+    borrowed := m.winGetPS(params{hwnd})
+
+    if callOrdinal(t, m, queryDC, hwnd) != nullHandle {
+        t.Fatal("borrowing a space opened a window DC")
+    }
+
+    dc := callOrdinal(t, m, openDC, hwnd)
+
+    if dc == nullHandle || callOrdinal(t, m, queryDC, hwnd) != dc ||
+        callOrdinal(t, m, openDC, hwnd) != dc || callOrdinal(t, m, queryDevice, borrowed) != dc ||
+        callOrdinal(t, m, closeDC, dc) != deviceError || !m.deviceContext(dc) {
+        t.Fatal("window context must be stable and owned by PM")
+    }
+
+    h := callOrdinal(t, m, createPS, pmAnchor, dc, nullPointer, associateDevice | pagePixels)
+
+    if h == nullHandle || h == borrowed || callOrdinal(t, m, queryDevice, h) != dc ||
+        m.space(h).size != m.sizes[hwnd] {
+        t.Fatal("private presentation space did not inherit the window device size")
+    }
+
+    //the fill extends past both edges and must respect the current window
+    bounds := m.sizes[hwnd]
+
+    m.words(buffer, 0, 0, bounds[0] + 1, bounds[1] + 1)
+    callOrdinal(t, m, rect, h, buffer, clrRed)
+    m.write(buffer, []byte(title))
+    callOrdinal(t, m, text, h, len(title), buffer)
+
+    if len(m.marks[hwnd]) != oneRun || len(m.marks[h]) != 0 ||
+        m.marks[hwnd][0].W != bounds[0] || m.marks[hwnd][0].H != bounds[1] ||
+        len(m.Labels) != oneRun || m.Labels[0].Window != hwnd || m.Labels[0].Text != title {
+        t.Fatal("private space output missed the associated window")
+    }
+
+    if callOrdinal(t, m, associate, h, nullHandle) != pmTrue ||
+        callOrdinal(t, m, queryDevice, h) != nullHandle || m.drawingWindow(h) == hwnd ||
+        callOrdinal(t, m, associate, h, dc) != pmTrue || m.drawingWindow(h) != hwnd {
+        t.Fatal("association changes did not redirect drawing")
+    }
+
+    m.destroyWindow(hwnd)
+
+    if callOrdinal(t, m, queryDevice, h) != nullHandle || m.deviceContext(dc) ||
+        callOrdinal(t, m, queryDC, hwnd) != nullHandle ||
+        m.takePMError(false) & wordMask != pmerrInvalidHWND ||
+        callOrdinal(t, m, openDC, hwnd) != nullHandle ||
+        m.takePMError(false) & wordMask != pmerrInvalidHWND {
+        t.Fatal("window context survived destruction")
+    }
+}

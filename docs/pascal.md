@@ -30,6 +30,9 @@ The browser starts **Afterglow**. Click or tap to place the sun. Drag it with th
 
 ## PM Controls 1.0
 
+Use the [OS/2 comparison checklist](controls-1.3.md) for all fifteen
+runtime classes and the companion PM Control Checks program.
+
 Choose **PM Controls · Dialogs** in the current offline playground and press
 **Run**. From a current source build on macOS or Linux, run
 `sh examples/run.sh controls`. On Windows, run `examples\Controls.cmd`.

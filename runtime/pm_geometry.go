@@ -80,6 +80,12 @@ func (m *Machine) winQueryWindowPos(p params) int {
 
 // winSetWindowPos applies the requested movement, size and visibility flags.
 func (m *Machine) winSetWindowPos(p params) int {
+    return m.applyWindowPosition(p, nil)
+}
+
+// applyWindowPosition updates a window in its own presentation. A profile
+// restore also delivers parameter notifications to that window's queue.
+func (m *Machine) applyWindowPosition(p params, attributes map[int][]byte) int {
     active := m.Presentation
     owner := active.messageFrame(p[0])
 
@@ -94,6 +100,10 @@ func (m *Machine) winSetWindowPos(p params) int {
             owner.sender = previous
             m.Presentation = active
         }()
+    }
+
+    if len(attributes) != 0 && !m.restoreWindowParameters(p[0], attributes) {
+        return pmFalse
     }
 
     m.setWindowPosition(p)
@@ -118,7 +128,5 @@ func (m *Machine) winTrackRect(p params) int {
 
 // winSetRectEmpty writes an empty RECTL.
 func (m *Machine) winSetRectEmpty(p params) int {
-    m.words(p[1], 0, 0, 0, 0)
-
-    return pmTrue
+    return m.winSetRect(params{p[0], p[1]})
 }
