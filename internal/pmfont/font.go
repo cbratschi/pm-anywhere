@@ -48,6 +48,7 @@ type Metrics struct {
     positioning                        warpPairs   // Pair offsets in private font units at any character box size.
     outline                            *sfnt.Font
     horizontal                         int
+    vertical                           int // Fallback outline em in pels. Zero uses the requested character height.
     fitAdvance                         bool // High-DPI substitution for a measured bitmap strike.
     underline, thickness               int
     Fixed, Bold, Italic                bool
@@ -182,6 +183,40 @@ func (f Face) HorizontalEm() int {
     return (substituteWidth * f.Width() + originalWidth / 2) / originalWidth
 }
 
+// fallbackCell selects the screen cell for a missing family. The small
+// Helv strike in the Warp desktop uses a 15-pel line including the gap.
+// Preserve the application's requested point size and explicit GPI boxes.
+func (f Face) fallbackCell() (height, width int) {
+    const (
+        smallHelv = 11 // Eight points rounded at 96 logical pels per inch.
+        helvCell  = 15 // Line spacing inferred from the original 3.23 Selection Info screenshot.
+        lineGap   = 2  // Extra pels used by the built-in outline renderer.
+    )
+
+    if f.BoxWidth == 0 && f.Size() == smallHelv && strings.EqualFold(f.Name, "Helv") {
+        return helvCell - lineGap, helvCell - lineGap
+    }
+
+    return f.Size(), f.HorizontalEm()
+}
+
+// ScreenCell returns the character box of the resolved screen strike.
+// A logical request keeps its original size for PP_FONTNAMESIZE.
+func (f Face) ScreenCell() Face {
+    return f.Metrics().screenCell(f)
+}
+
+// screenCell supplies the measured box of a substituted screen font to
+// both FONTMETRICS and the outline rasterizer.
+func (m *Metrics) screenCell(f Face) Face {
+    if m.vertical != 0 && m.vertical != f.Size() {
+        f.Em = m.vertical
+        f.BoxWidth = m.horizontal
+    }
+
+    return f
+}
+
 // Metrics returns an immutable, lazily built table shared by both hosts.
 // A selected physical font retains its exact face across PM match lookups.
 func (f Face) Metrics() *Metrics {
@@ -215,7 +250,8 @@ func (f Face) Metrics() *Metrics {
         }
     }
 
-    slot := &tables[i][f.Size()][f.HorizontalEm()]
+    height, width := f.fallbackCell()
+    slot := &tables[i][height][width]
 
     slot.once.Do(func() {
         m := &Metrics{
@@ -223,8 +259,9 @@ func (f Face) Metrics() *Metrics {
         }
 
         slot.metrics = m
-        m.Descent = (f.Size() + 2) / 4
-        m.Ascent = f.Size() + 2 - m.Descent
+        m.vertical = height
+        m.Descent = (height + 2) / 4
+        m.Ascent = height + 2 - m.Descent
 
         if useStrikes {
             m.Ascent, m.Descent = 12 + (em - 12) / 3, 2 + (em - 12) / 3
@@ -234,7 +271,7 @@ func (f Face) Metrics() *Metrics {
         m.Bold = i == workplaceBold
         m.Fixed = f.Mono
 
-        m.measureFace(f.font(), f.HorizontalEm())
+        m.measureFace(f.font(), width)
     })
 
     return slot.metrics
@@ -460,14 +497,16 @@ func (p *Painter) mask(f Face, m *Metrics, cell textCell, x, shift int) *image.A
 
     var buf sfnt.Buffer
 
-    em := fixed.I(f.Size()) * fixed.Int26_6(p.dpi) / logicalDPI
+    height := m.screenCell(f).Size()
+
+    em := fixed.I(height) * fixed.Int26_6(p.dpi) / logicalDPI
     path, err := m.outline.LoadGlyph(&buf, m.glyphs[b], em, nil)
 
     if err != nil {
         return a
     }
 
-    xscale := float32(m.horizontal) / float32(f.Size() * fixedScale)
+    xscale := float32(m.horizontal) / float32(height * fixedScale)
 
     //fit each outline to the guest cell so the next glyph is neither clipped nor displaced
     if m.fitAdvance {
@@ -591,6 +630,10 @@ func (p *Painter) shearStrip(strip *image.RGBA, f Face, left, baseline int) {
     }
 }
 
+// MaxStripWidth caps one line of glyphs at the maximum supported logical
+// client width, even when a guest supplies a longer unbroken string.
+const MaxStripWidth = 8192
+
 // Draw paints a transparent text strip. Clip at the visible logical width
 // so an oversized line cannot force an unbounded host allocation.
 func (p *Painter) Draw(f Face, text string, ink, dpi, limit int) *image.RGBA {
@@ -603,7 +646,7 @@ func (p *Painter) Draw(f Face, text string, ink, dpi, limit int) *image.RGBA {
 
     m := f.Metrics()
     left, right := f.Overhang()
-    w := max(1, min(8192, limit, left + m.Width(text) + right))
+    w := max(1, min(MaxStripWidth, limit, left + m.Width(text) + right))
     out := image.NewRGBA(image.Rect(0, 0, p.px(w), p.px(m.Height())))
     brush := image.NewUniform(color.RGBA{byte(ink >> 16), byte(ink >> 8), byte(ink), 255})
     raster := m

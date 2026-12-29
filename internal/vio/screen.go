@@ -3,6 +3,7 @@
 package vio
 
 import (
+    "slices"
     "strconv"
     "strings"
     "unicode"
@@ -22,6 +23,37 @@ var palette = [...]string{
 
 // symbols maps the low character codes to their VGA display glyphs.
 var symbols = []rune(" ☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼")
+
+// DeleteCode is the VGA code for the house symbol when DEL is displayed.
+const DeleteCode = 0x7f
+
+// DisplaySymbol returns the display form of a PC control byte. Ordinary
+// characters use the caller's selected code page instead.
+func DisplaySymbol(code byte) (rune, bool) {
+    if int(code) < len(symbols) {
+        return symbols[code], true
+    }
+
+    if code == DeleteCode {
+        return '⌂', true
+    }
+
+    return 0, false
+}
+
+// SymbolCode finds a PC display glyph's control byte. Prefer a normal
+// code page encoding when the same character is available in both ranges.
+func SymbolCode(ch rune) (byte, bool) {
+    if ch == '⌂' {
+        return DeleteCode, true
+    }
+
+    if code := slices.Index(symbols, ch); code >= 0 {
+        return byte(code), true
+    }
+
+    return 0, false
+}
 
 // Render decodes 80x25 interleaved character and attribute cells. The
 // control range here holds VGA symbols, never host terminal escape codes.
@@ -55,12 +87,10 @@ func Render(cells []byte, cursor int) []Run {
             last = attr
         }
 
-        r := charmap.CodePage850.DecodeByte(b)
+        r, display := DisplaySymbol(b)
 
-        if b < 32 {
-            r = symbols[b]
-        } else if b == 127 {
-            r = '⌂'
+        if !display {
+            r = charmap.CodePage850.DecodeByte(b)
         }
 
         span.WriteRune(r)

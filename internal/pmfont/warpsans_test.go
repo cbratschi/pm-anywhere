@@ -79,6 +79,25 @@ func TestBitmapColumns(t *testing.T) {
         t.Fatal("custom OS/2 bitmap font")
     }
 
+    const (
+        familyOffset = 28        // FOCAMETRICS.szFamilyname.
+        faceOffset   = 60        // FOCAMETRICS.szFacename.
+        encoded      = "Gr\x81n" // CP850 spelling of the synthetic font family.
+    )
+
+    copy(b[familyOffset:], encoded)
+    copy(b[faceOffset:], encoded + " Fett")
+
+    if err := Install(b); err != nil {
+        t.Fatal(err)
+    }
+
+    face := ScreenFaces()[0]
+
+    if face.Family() != "Grün" || face.Name != "Grün Fett" || face.IsOutline() {
+        t.Fatal("the CP850 bitmap family or face was decoded incorrectly")
+    }
+
     for _, bad := range [][]byte{nil, b[:216], b[:len(b) - 1]} {
         if _, err := decodeFOCA(bad, 0); err == nil {
             t.Fatal("accepted truncated bitmap")

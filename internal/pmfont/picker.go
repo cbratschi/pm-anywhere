@@ -110,12 +110,9 @@ var bundledPickerFaces = sync.OnceValue(func() []PickerFace {
     return faces
 })
 
-// PickerFaces returns the current dialog catalog, preferring explicit session
-// fonts over bundled and local system faces. Only family names representable
-// in a guest FATTRS can be selected and passed back without truncation.
-func PickerFaces() []PickerFace {
-    const familyBytes = 32 // FATTRS.szFacename includes the CP850 terminator.
-
+// portablePickerFaces gathers the fonts available to every guest.
+// Local system families are added only when the user opens the chooser.
+func portablePickerFaces() []PickerFace {
     var candidates []PickerFace
 
     if set := active.Load(); set != nil {
@@ -136,8 +133,67 @@ func PickerFaces() []PickerFace {
         }
     }
 
-    candidates = append(candidates, bundledPickerFaces()...)
-    candidates = append(candidates, systemPickerFaces()...)
+    return append(candidates, bundledPickerFaces()...)
+}
+
+// ScreenFaces returns physical faces from the session and the bundled
+// collection, in preference order. No host font catalog is consulted.
+// The caller can retain these identities for the life of the guest.
+func ScreenFaces() []Face {
+    var faces []Face
+
+    for _, entry := range portablePickerFaces() {
+        face, ok := entry.Face(Default.Size())
+
+        if !ok {
+            continue
+        }
+
+        face.Name = face.selected.full
+
+        if screen := face.selected.screen; screen != nil {
+            face.Em = int(screen.bitmap.Fields[warpEm])
+
+            //the validated WarpSans cache retains the weight separately
+            if screen.vector != nil && face.Bold {
+                face.Name += " Bold"
+            }
+        }
+
+        if _, err := charmap.CodePage850.NewEncoder().String(entry.Family + face.Name); err != nil {
+            continue
+        }
+
+        faces = append(faces, face)
+    }
+
+    return faces
+}
+
+// Family returns the original family of a physical face or the PM name
+// of an unbound logical face.
+func (f Face) Family() string {
+    if f.selected != nil {
+        return f.selected.family
+    }
+
+    return f.Name
+}
+
+// IsOutline reports whether the guest selected an actual scalable face.
+// A logical screen cell can use a scalable fallback for high-DPI drawing
+// without acquiring the fallback's capabilities in FONTMETRICS.
+func (f Face) IsOutline() bool {
+    return f.selected != nil && f.selected.font != nil && f.selected.screen == nil
+}
+
+// PickerFaces returns the current dialog catalog, preferring explicit session
+// fonts over bundled and local system faces. Only family names representable
+// in a guest FATTRS can be selected and passed back without truncation.
+func PickerFaces() []PickerFace {
+    const familyBytes = 32 // FATTRS.szFacename includes the CP850 terminator.
+
+    candidates := append(portablePickerFaces(), systemPickerFaces()...)
 
     seen := make(map[string]bool)
     result := candidates[:0]

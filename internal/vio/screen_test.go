@@ -26,6 +26,26 @@ func TestScreen(t *testing.T) {
     }
 }
 
+// TestDisplaySymbols verifies every low PC glyph and DEL in both directions.
+func TestDisplaySymbols(t *testing.T) {
+    for code, symbol := range symbols {
+        decoded, ok := DisplaySymbol(byte(code))
+        encoded, found := SymbolCode(symbol)
+
+        if !ok || !found || decoded != symbol || int(encoded) != code {
+            t.Fatalf("PC symbol %q at %d failed to round-trip", symbol, code)
+        }
+    }
+
+    if house, ok := DisplaySymbol(DeleteCode); !ok || house != '⌂' {
+        t.Fatal("missing house glyph")
+    }
+
+    if _, ok := DisplaySymbol('A'); ok {
+        t.Fatal("ordinary code-page byte was replaced")
+    }
+}
+
 // TestKeys checks scan codes, CP850 text and modifier flags for guest keyboard input.
 func TestKeys(t *testing.T) {
     if Key("F9", 0) != 0x4300 ||

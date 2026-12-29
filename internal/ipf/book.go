@@ -19,9 +19,10 @@ var le = binary.LittleEndian
 // Book keeps offsets into the original, immutable virtual file. Open decodes
 // the shared vocabulary once. Article expands only the requested topic.
 type Book struct {
-    Title  string
-    Topics []Topic
-    Index  []Keyword // Optional IPFC primary and secondary index in display order.
+    Title    string
+    Topics   []Topic
+    Index    []Keyword // Optional IPFC primary and secondary index in display order.
+    Document bool      // HSP INF flag. The file extension may differ from the compiled type.
 
     data   []byte
     words  []string
@@ -60,7 +61,11 @@ func offset(data []byte, pos int) int {
 // Open validates a version 2 help file. The caller must keep data immutable
 // for the lifetime of the book. The limits bound indexes built from guest bytes.
 func Open(data []byte) (*Book, error) {
-    const headerSize = 155
+    const (
+        headerSize   = 155
+        flagsOffset  = 3    // The HSP flags byte follows the three-byte signature.
+        documentFlag = 0x01 // IPFC online document (INF), as opposed to application help.
+    )
 
     if len(data) < headerSize || len(data) > 16 << 20 ||
         string(data[:3]) != "HSP" || data[6] != 2 {
@@ -83,13 +88,14 @@ func Open(data []byte) (*Book, error) {
     }
 
     book := &Book{
-        Title:  decode(encoding, data[107:headerSize]),
-        data:   data,
-        words:  make([]string, count),
-        cells:  cells,
-        panels: make(map[uint16]int),
-        names:  make(map[string]int),
-        images: offset(data, 78),
+        Title:    decode(encoding, data[107:headerSize]),
+        Document: data[flagsOffset] & documentFlag != 0,
+        data:     data,
+        words:    make([]string, count),
+        cells:    cells,
+        panels:   make(map[uint16]int),
+        names:    make(map[string]int),
+        images:   offset(data, 78),
     }
 
     for i := range book.words {

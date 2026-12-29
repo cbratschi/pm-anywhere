@@ -5,6 +5,8 @@ import (
     "encoding/binary"
     "fmt"
     "strings"
+
+    "golang.org/x/text/encoding/charmap"
 )
 
 // A local cache contains only the metrics and CP850 glyphs needed by PM.
@@ -213,8 +215,15 @@ func (set *fontSet) addBitmap(raw []byte) error {
         return err
     }
 
-    family := strings.TrimRight(string(raw[28:60]), "\x00")
-    full := strings.TrimRight(string(raw[60:92]), "\x00")
+    const (
+        familyOffset   = 28 // FOCAMETRICS.szFamilyname follows the font header.
+        faceOffset     = 60 // FOCAMETRICS.szFacename.
+        registryOffset = 92 // First field after the two fixed names.
+    )
+
+    decoder := charmap.CodePage850.NewDecoder()
+    family, _ := decoder.String(string(bytes.TrimRight(raw[familyOffset:faceOffset], "\x00")))
+    full, _ := decoder.String(string(bytes.TrimRight(raw[faceOffset:registryOffset], "\x00")))
 
     if family == "" {
         family = full

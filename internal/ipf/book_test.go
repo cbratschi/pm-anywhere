@@ -4,6 +4,7 @@ import (
     "bytes"
     "image"
     "slices"
+    "strings"
     "testing"
 )
 
@@ -239,6 +240,47 @@ func TestKeywordIndex(t *testing.T) {
         if err != nil || len(fallback.Index) != 0 || fallback.Topics[first].Title != "Home" {
             t.Fatalf("damaged optional index at %d broke the contents, %v", at, err)
         }
+    }
+}
+
+// TestBookDocumentFlag checks the HSP type byte without consulting any
+// file name. IPFC online documents have a different default control area.
+func TestBookDocumentFlag(t *testing.T) {
+    const (
+        flagsOffset = 3    // After the HSP signature.
+        online      = 0x01 // INF produced by IPFC.
+        application = 0x10 // HLP produced by IPFC.
+    )
+
+    for _, flags := range []byte{application, online} {
+        data := sampleBook()
+        data[flagsOffset] = flags
+        book, err := Open(data)
+
+        if err != nil || book.Document != (flags == online) {
+            t.Fatalf("wrong type for HSP flag %#x, %v", flags, err)
+        }
+    }
+}
+
+// TestSearchSections verifies that the All sections scope scans the
+// authored body text, even when a heading contains the entire search term.
+func TestSearchSections(t *testing.T) {
+    book, err := Open(sampleBook())
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    heading := func(text string) bool { return strings.Contains(text, "Home") }
+    body := func(text string) bool { return strings.Contains(text, "Hello") }
+
+    if hits, complete := book.SearchSections(heading); !complete || len(hits) != 0 {
+        t.Fatalf("All sections searched the headings, %v", hits)
+    }
+
+    if hits, complete := book.SearchSections(body); !complete || !slices.Equal(hits, []int{0, 1}) {
+        t.Fatalf("All sections missed shared text, %v", hits)
     }
 }
 
