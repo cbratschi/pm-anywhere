@@ -3,17 +3,21 @@ package main
 
 import (
     "context"
+    "crypto/sha256"
     "flag"
     "fmt"
+    "maps"
     "os"
     "path/filepath"
     "runtime"
+    "slices"
     "strings"
 
     "pmanywhere/internal/catalog"
     "pmanywhere/internal/desktop"
     "pmanywhere/internal/diagnostic"
     "pmanywhere/internal/pmfont"
+    "pmanywhere/internal/workspace"
     "pmanywhere/program"
     pm "pmanywhere/runtime"
 )
@@ -30,6 +34,8 @@ type options struct {
     path, member, guestArgs, export string
     importDir                       string // Optional relative guest directory for the selected documents.
     imports, mounts                 []string
+    rwMounts                        []string
+    workspaceDir                    string
     headless, inspect, apis, trace  bool
     fileBrowser, stdin              bool
     audit                           *assessment
@@ -105,7 +111,13 @@ func main() {
     )
     flag.BoolVar(&o.trace, "trace", false, "write OS/2 calls to stderr")
     flag.BoolVar(&o.stdin, "stdin", false, "answer blocking console prompts from UTF-8 standard input")
-    flag.Func("mount", "mount a read-only folder snapshot, e.g. D=folder (repeatable, D-Z)", func(value string) error {
+
+    launcher := flag.Bool("launcher", false, "open the native application catalogue with persistent profiles")
+    launcherCatalog := flag.String("launcher-catalog", "", "optional local guest catalogue JSON for -launcher")
+
+    flag.StringVar(&o.workspaceDir, "workspace", "", "persist guest C: and mount choices in an explicitly selected profile directory")
+
+    parseMount := func(value string, rw bool) error {
         letter, folder, ok := strings.Cut(value, "=")
         letter = strings.ToUpper(strings.TrimSuffix(letter, ":"))
 
@@ -113,10 +125,17 @@ func main() {
             return fmt.Errorf("expected D=folder with an available letter D through Z")
         }
 
-        o.mounts = append(o.mounts, letter + "=" + folder)
+        if rw {
+            o.rwMounts = append(o.rwMounts, letter + "=" + folder)
+        } else {
+            o.mounts = append(o.mounts, letter + "=" + folder)
+        }
 
         return nil
-    })
+    }
+
+    flag.Func("mount", "mount a read-only folder snapshot, e.g. D=folder (repeatable, D-Z)", func(value string) error { return parseMount(value, false) })
+    flag.Func("mount-rw", "mount a writable folder snapshot and synchronize on clean exit (requires -workspace)", func(value string) error { return parseMount(value, true) })
     flag.Func("import", "copy one file into the virtual C: drive (repeatable)", func(path string) error {
         o.imports = append(o.imports, path)
 
@@ -190,6 +209,25 @@ func main() {
 
     o.Theme = strings.ToLower(o.Theme)
 
+    if *launcher {
+        if len(flag.Args()) != 0 || o.example != "" || len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 || o.headless || o.apis || o.inspect || o.fileBrowser || o.stdin || o.trace || *audit || o.member != "" || o.guestArgs != "" || o.export != "" || o.importDir != "" || o.commands != "" {
+            fmt.Fprintln(os.Stderr, "-launcher opens the application catalogue; choose a program there")
+            os.Exit(launchFailure)
+        }
+
+        if err := runLauncher(o.Options, o.workspaceDir, *launcherCatalog); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+            os.Exit(launchFailure)
+        }
+
+        return
+    }
+
+    if *launcherCatalog != "" {
+        fmt.Fprintln(os.Stderr, "-launcher-catalog requires -launcher")
+        os.Exit(launchFailure)
+    }
+
     o.selectProgram(flag.Args())
 
     if *audit {
@@ -227,7 +265,7 @@ func main() {
 
         fmt.Fprintln(os.Stderr, report)
 
-        if windowed == "yes" && !o.headless {
+        if (windowed == "yes" || os.Getenv("PMANYWHERE_LAUNCHER_CHILD") == "1") && !o.headless {
             desktop.Alert(report)
         }
 
@@ -310,7 +348,7 @@ func (o *options) readArchive() ([]byte, error) {
 // headless runs report the title and topic count without starting a desktop.
 func startHelp(o options, data []byte) (int, error) {
     if o.member != "" || o.guestArgs != "" || o.apis || o.audit != nil || o.stdin ||
-        len(o.imports) != 0 || len(o.mounts) != 0 || o.export != "" || o.importDir != "" {
+        len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 || o.workspaceDir != "" || o.export != "" || o.importDir != "" {
         return launchFailure, fmt.Errorf("open one OS/2 help file without program arguments or attachments")
     }
 
@@ -365,6 +403,16 @@ func start(o options) (int, error) {
     if o.example != "" && o.fileBrowser {
         return 1, fmt.Errorf("-example cannot be combined with -file-browser")
     }
+
+    if len(o.rwMounts) != 0 && o.workspaceDir == "" {
+        return launchFailure, fmt.Errorf("-mount-rw requires a persistent -workspace")
+    }
+
+    if o.workspaceDir != "" && (o.audit != nil || o.inspect || o.apis || strings.EqualFold(o.example, "sysbench")) {
+        return launchFailure, fmt.Errorf("workspace requires an ordinary application launch")
+    }
+
+    explicitImports := slices.Clone(o.imports)
 
     var gallery []byte
 
@@ -566,16 +614,91 @@ func start(o options) (int, error) {
         }
     }
 
-    for _, spec := range o.mounts {
-        letter, folder, _ := strings.Cut(spec, "=")
-        entries, err := program.Snapshot(folder)
+    var profile *workspace.Profile
 
-        if err != nil {
-            return 1, err
+    if o.workspaceDir != "" {
+        fingerprint := sha256.New()
+
+        fingerprint.Write(archive)
+
+        for _, lib := range slices.Sorted(maps.Keys(inputs.Libraries)) {
+            fmt.Fprintln(fingerprint, lib)
+            fingerprint.Write(inputs.Libraries[lib])
         }
 
-        if err := m.Drive.Mount(letter, entries); err != nil {
-            return 1, err
+        identity := fmt.Sprintf("%s:%x", name, fingerprint.Sum(nil))
+        profile, err = workspace.Open(o.workspaceDir, identity)
+
+        if err != nil {
+            return launchFailure, err
+        }
+
+        defer profile.Close()
+
+        if profile.Existing() {
+            if err = profile.Restore(m.Drive); err != nil {
+                return launchFailure, err
+            }
+
+            // An explicit attachment should replace its saved copy; sample
+            // defaults must not overwrite the user's previous edits.
+            for _, file := range explicitImports {
+                if strings.EqualFold(filepath.Ext(file), ".dll") {
+                    continue
+                }
+
+                if _, err = program.ImportInto(m.Drive, file, o.importDir); err != nil {
+                    return launchFailure, err
+                }
+            }
+        }
+
+        var overrides []string
+
+        for _, spec := range append(slices.Clone(o.mounts), o.rwMounts...) {
+            letter, _, _ := strings.Cut(spec, "=")
+            overrides = append(overrides, letter)
+        }
+
+        o.Options.Workspace = &desktop.WorkspaceOptions{MountFolder: profile.MountFolder, Sync: profile.Checkpoint}
+
+        for _, failure := range profile.RestoreMounts(m.Drive, overrides...) {
+            fmt.Fprintln(os.Stderr, failure)
+
+            o.Options.Workspace.MountWarnings = append(o.Options.Workspace.MountWarnings, failure.Error())
+        }
+    }
+
+    for _, group := range []struct {
+        specs []string
+        rw    bool
+    }{{o.mounts, false}, {o.rwMounts, true}} {
+        for _, spec := range group.specs {
+            letter, folder, _ := strings.Cut(spec, "=")
+
+            if profile != nil {
+                if err = profile.MountFolder(m.Drive, letter, folder, group.rw); err != nil {
+                    return launchFailure, err
+                }
+
+                continue
+            }
+
+            entries, err := program.Snapshot(folder)
+
+            if err != nil {
+                return launchFailure, err
+            }
+
+            if err = m.Drive.Mount(letter, entries); err != nil {
+                return launchFailure, err
+            }
+        }
+    }
+
+    if profile != nil {
+        if err = profile.Checkpoint(m.Drive, false); err != nil {
+            return launchFailure, err
         }
     }
 
@@ -642,10 +765,22 @@ func start(o options) (int, error) {
                 fmt.Println(strings.Join(view.Status, "  "))
             }
 
+            if profile != nil {
+                if err = profile.Checkpoint(m.Drive, true); err != nil {
+                    return launchFailure, err
+                }
+            }
+
             return 0, nil
         }
 
         if err := desktop.Run(m, o.Options); err != nil {
+            if profile != nil {
+                if saveErr := profile.Checkpoint(m.Drive, false); saveErr != nil {
+                    return launchFailure, fmt.Errorf("%v; workspace checkpoint: %w", err, saveErr)
+                }
+            }
+
             return 1, err
         }
     }
@@ -656,6 +791,12 @@ func start(o options) (int, error) {
         //a PM session can write diagnostics to stdout and still close successfully
         if windowed == "yes" && !o.headless && (!interactive || m.ExitCode > 0) {
             desktop.Alert(output)
+        }
+    }
+
+    if profile != nil {
+        if err = profile.Checkpoint(m.Drive, m.ExitCode == 0); err != nil {
+            return launchFailure, err
         }
     }
 

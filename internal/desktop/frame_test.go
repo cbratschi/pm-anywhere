@@ -15,6 +15,17 @@ import (
 
 // TestMain keeps the optional benchmark and frame checks on Tk's startup thread.
 func TestMain(m *testing.M) {
+    if os.Getenv("PMANYWHERE_LAUNCHER_UI_TEST") == "1" {
+        runtime.LockOSThread()
+
+        if err := checkLauncherUI(); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+            os.Exit(1)
+        }
+
+        os.Exit(0)
+    }
+
     if mode := os.Getenv("PMANYWHERE_GL_UI_TEST"); mode != "" {
         runtime.LockOSThread()
 

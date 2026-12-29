@@ -2,6 +2,7 @@ package desktop
 
 import (
     "fmt"
+    pm "pmanywhere/runtime"
     "slices"
     "strings"
 )
@@ -12,8 +13,17 @@ var themes = []string{"warp4", "warp3", "candybarz", "ecs", "native"}
 
 // Options selects the initial chrome and language for a seamless host window.
 type Options struct {
-    Language string // Language code for translated controls, currently en or de.
-    Theme    string // Frame renderer. Warp 4 is the launcher default.
+    Language  string            // Language code for translated controls, currently en or de.
+    Theme     string            // Frame renderer. Warp 4 is the launcher default.
+    Workspace *WorkspaceOptions // Optional persistent native profile.
+
+}
+
+// WorkspaceOptions defines host-only mount selection and warnings.
+type WorkspaceOptions struct {
+    MountFolder   func(*pm.Drive, string, string, bool) error
+    Sync          func(*pm.Drive, bool) error // Explicit checkpoint of mounted changes.
+    MountWarnings []string
 }
 
 // Validate rejects unknown preferences before any guest instructions run.

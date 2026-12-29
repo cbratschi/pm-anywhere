@@ -888,3 +888,28 @@ measurement of physical display refresh. The next presentation experiment
 should decouple rendering from synchronous display waits and measure
 completed frames separately. Direct GPU presentation remains unimplemented;
 it must preserve the CPU reference image and required synchronous readback.
+
+
+### Native persistent profiles
+
+The optional native workspace serializes a bounded private C: image,
+including OS/2 file and directory metadata and raw FEA2 lists, into an
+atomically replaced profile file. The launcher locks each profile for one
+process and binds it to the selected archive and linked DLLs. Runtime
+validation reconstructs a candidate drive before accepting it. Program
+loading still uses the original host-selected archive; neither host paths
+nor host filesystem access are exposed to guest code.
+
+Mount mappings store the explicit host selection and access mode outside
+the guest. Read-only is the zero/default mode. For a writable mount the
+host retains the original tree and the guest's desired tree before applying
+any host changes. A fresh snapshot must match the baseline (or an already
+committed desired tree). Writes are confined to the selected directory,
+check file contents and reject links/special entries; individual file
+replacement is atomic. Conflicts retain the pending data, rather than
+discarding guest edits or overwriting changed host files. A multi-file
+writeback can fail after a subset of entries was written; the stored
+baseline and desired trees support recovery. Host timestamps/permissions
+and native extended attribute conversion are separate concerns. Guest EA
+metadata on RW mounts stays in the profile and follows guest renames; it
+is not written to unrelated native xattrs.

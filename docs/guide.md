@@ -340,3 +340,46 @@ The importer reads four 9-point bitmap resources, regular and bold at 96 and 120
 With a valid cache, PM Anywhere builds scalable strokes locally from the four IBM screen fonts. The curves are reconstructions. The original bitmaps supply each character's advance and baseline. Small adjustments within a character cell improve pairs such as `at` and `Ta` without moving the caret or changing the line width. The local web launcher and native app use the same spacing. The Warp 4 title uses the bold face. The guest sees a 96 dpi display.
 
 On macOS, the themed frame uses process-local outlines for common PM fonts on Retina displays. The standard font dialog lists physical families and styles from the bundled fonts, explicit session fonts and supported Mac system fonts. The browser lists bundled and session fonts. Other proportional requests can use Go Regular and monospaced requests use Go Mono. See [text measurement](runtime.md#text-measurement-and-popup-windows) for the supported character boxes.
+
+
+## Native application launcher and saved workspaces
+
+Run `sh examples/run.sh launcher` from a current native build, or run
+`pm -launcher` directly. The application list opens an independent native
+guest window. Each listed application has a private workspace under the
+host's PM Anywhere configuration directory; an explicit `-workspace`
+with `-launcher` chooses a different base directory. Open program selects
+a local LX, ZIP, HLP or INF file. Help books and SysBench remain transient.
+For a local development catalogue, use `-launcher-catalog <file.json>`
+with a trusted JSON array of entries containing `Key`, `Name`, `Detail`
+and `Program`, optional `Member`, `ImportDir`, `Arguments`, `Imports`
+and `Transient`. Relative paths start in the catalogue directory, and
+only an explicit row selection starts a guest.
+
+A direct launch such as `pm -workspace <profile-folder> -file-browser`
+keeps its private C: data after a normal exit. The selected application
+archive and linked DLLs identify the profile; an incompatible application
+cannot overwrite it. Close one instance before reopening the profile.
+The native Drives chooser remembers the letter, selected folder and access
+mode. Missing folders remain unresolved until explicitly relinked.
+
+Read-only is the default. Choose Read-write explicitly when mounting, or
+pass `-mount-rw "D=<folder>"` with `-workspace`. Writes, renames and
+deletions apply to the bounded virtual copy immediately. Select **Save
+workspace and sync writable drives** or exit normally to commit changes to
+the selected host folder. Host edits that differ from the baseline cause
+a conflict rather than an overwrite. Any unsynchronized guest changes are
+retained in the workspace; they remain available when the same mapping is
+restored. A failed multi-file sync can have completed some changes; review
+the conflict before retrying. Guest paths cannot escape the selected
+folder. Other native launches and the browser retain their original
+transient behavior.
+
+Guest EAs (including exact binary FEA2 lists), timestamps and DOS attributes
+are saved in the private workspace. Writable mounted-volume metadata is
+retained per mapping and file name in that workspace, including guest
+renames. Host edits to a file's contents at the same path preserve that
+guest metadata. Moving or replacing a directory entry externally does not
+automatically move metadata to a new name. Native host xattrs, NTFS EAs
+and other host filesystem metadata are not translated or written by this
+version. Different application profiles have independent EA metadata.

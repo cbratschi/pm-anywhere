@@ -347,6 +347,8 @@ func (g *sessionGroup) start(request *pm.SessionStart, opts Options) error {
 
     selectInterpreter(interp)
 
+    opts.Workspace = nil // Independent guest sessions have their own transient drive.
+
     return g.open(m, opts, true)
 }
 

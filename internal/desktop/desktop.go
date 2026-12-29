@@ -222,6 +222,10 @@ func Run(m *pm.Machine, opts Options) (err error) {
         return err
     }
 
+    if opts.Workspace != nil && len(opts.Workspace.MountWarnings) != 0 {
+        Alert(strings.Join(opts.Workspace.MountWarnings, "\n"))
+    }
+
     return group.run()
 }
 
@@ -1342,9 +1346,9 @@ func (w *window) choose() string {
 func (w *window) chooseSave() string {
     name := call("saveName", w.label("Virtual drive"), w.label("Save"), w.label("Cancel"))
 
-    if name == "" || strings.ContainsAny(name, "\\/:") {
+    if name == "" {
         return ""
     }
 
-    return "C:\\" + name
+    return w.guest.Drive.SavePath(name)
 }

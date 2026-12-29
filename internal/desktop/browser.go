@@ -759,16 +759,35 @@ func (w *window) importDocument() error {
 // chooseDrive lists the mounted volumes and offers a new read-only snapshot.
 // The guest owns navigation and never receives the source folder's host path.
 func (w *window) chooseDrive() error {
-    letter := call(
+    rwLabel, syncLabel := "", ""
+
+    if w.Options.Workspace != nil && w.Options.Workspace.MountFolder != nil {
+        rwLabel = w.label("Read-write (changes synchronize on exit)")
+        syncLabel = w.label("Save workspace and sync writable drives")
+    }
+
+    choice := call(
         "drivePicker",
         w.guest.Drive.Letters(),
         w.label("Virtual drives"),
         w.label("Mount folder…"),
         w.label("Read-only copy for this session"),
         w.label("Cancel"),
+        rwLabel,
+        syncLabel,
     )
 
-    if letter == "" {
+    if choice == "sync" && w.Options.Workspace != nil && w.Options.Workspace.Sync != nil {
+        if err := w.Options.Workspace.Sync(w.guest.Drive, true); err != nil {
+            Alert(err.Error())
+        }
+
+        return nil
+    }
+
+    parts := strings.Fields(choice)
+
+    if len(parts) == 0 {
         return nil
     }
 
@@ -786,10 +805,21 @@ func (w *window) chooseDrive() error {
         return nil
     }
 
-    entries, err := program.Snapshot(folder)
+    letter := parts[0]
+    rw := len(parts) > 1 && parts[1] == "rw"
 
-    if err == nil {
-        err = w.guest.Mount(letter, entries)
+    var err error
+
+    if w.Options.Workspace != nil && w.Options.Workspace.MountFolder != nil {
+        err = w.Options.Workspace.MountFolder(w.guest.Drive, letter, folder, rw)
+    } else {
+        var entries map[string][]byte
+
+        entries, err = program.Snapshot(folder)
+
+        if err == nil {
+            err = w.guest.Mount(letter, entries)
+        }
     }
 
     if err != nil {

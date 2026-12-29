@@ -1639,8 +1639,9 @@ proc browserIcon {canvas x y name tag} {
 }
 
 # Show mounted volumes as text. Only a free drive letter may be selected.
-proc createDrivePicker {letters title mount hint cancel} {
+proc createDrivePicker {letters title mount hint cancel {rwLabel ""} {syncLabel ""}} {
     set ::driveChoice ""
+    set ::driveRW 0
     toplevel .drives
     transientWindow .drives
     wm title .drives $title
@@ -1662,8 +1663,19 @@ proc createDrivePicker {letters title mount hint cancel} {
         pack .drives.hint -anchor w -padx 10
         ttk::combobox .drives.letter -state readonly -values $free -width 4
         .drives.letter current 0
-        ttk::button .drives.mount -text $mount -command {set ::driveChoice [string index [.drives.letter get] 0]}
+        if {$rwLabel ne ""} {
+            ttk::checkbutton .drives.rw -text $rwLabel -variable ::driveRW
+            pack .drives.rw -anchor w -padx 10
+        }
+        ttk::button .drives.mount -text $mount -command {
+            set ::driveChoice [string index [.drives.letter get] 0]
+            if {$::driveRW} {append ::driveChoice " rw"}
+        }
         pack .drives.letter .drives.mount -side left -padx 8 -pady 10
+    }
+    if {$syncLabel ne ""} {
+        ttk::button .drives.sync -text $syncLabel -command {set ::driveChoice sync}
+        pack .drives.sync -anchor w -padx 10 -pady 6
     }
     ttk::button .drives.cancel -text $cancel -command {set ::driveChoice ""}
     pack .drives.cancel -side right -padx 10 -pady 10
@@ -1672,8 +1684,8 @@ proc createDrivePicker {letters title mount hint cancel} {
 }
 
 # Return only a new mount letter. Cancel and Close leave the session alone.
-proc drivePicker {letters title mount hint cancel} {
-    createDrivePicker $letters $title $mount $hint $cancel
+proc drivePicker {letters title mount hint cancel {rwLabel ""} {syncLabel ""}} {
+    createDrivePicker $letters $title $mount $hint $cancel $rwLabel $syncLabel
     tkwait visibility .drives
     grab .drives
     focus .drives
@@ -1681,4 +1693,48 @@ proc drivePicker {letters title mount hint cancel} {
     destroy .drives
     focus .
     return $::driveChoice
+}
+
+# Native host launch catalogue. Only a user selection returns an application
+# key or an explicitly chosen file; the guest has no access to this dialog.
+proc applicationPicker {args} {
+    set ::applicationChoice cancel
+    toplevel .launcher
+    wm title .launcher "PM Anywhere — Applications"
+    wm protocol .launcher WM_DELETE_WINDOW {set ::applicationChoice cancel}
+    ttk::label .launcher.title -text "PM Anywhere" -font TkHeadingFont
+    pack .launcher.title -anchor w -padx 12 -pady 12
+    ttk::label .launcher.hint -text "Each application has a private saved workspace. Mount folders from Drives."
+    pack .launcher.hint -anchor w -padx 12
+    ttk::treeview .launcher.apps -columns {name detail} -show headings -selectmode browse -height 12
+    .launcher.apps heading name -text "Application"
+    .launcher.apps heading detail -text "Description"
+    .launcher.apps column name -width 200
+    .launcher.apps column detail -width 360
+    set n 0
+    foreach {key name detail} $args {
+        .launcher.apps insert {} end -id $n -values [list $name $detail]
+        incr n
+    }
+    pack .launcher.apps -fill both -expand 1 -padx 12 -pady 12
+    if {$n>0} {.launcher.apps selection set 0}
+    ttk::frame .launcher.buttons
+    ttk::button .launcher.buttons.open -text "Launch" -command {set choice [.launcher.apps selection]; if {[llength $choice]} {set ::applicationChoice [lindex $choice 0]}}
+    ttk::button .launcher.buttons.file -text "Open program…" -command {
+        set file [tk_getOpenFile -parent .launcher -filetypes {{{OS/2 programs and archives} {.exe .zip .hlp .inf}} {{All files} *}}]
+        if {$file ne ""} {set ::applicationChoice "file $file"}
+    }
+    ttk::button .launcher.buttons.close -text "Close" -command {set ::applicationChoice cancel}
+    pack .launcher.buttons.open .launcher.buttons.file -side left -padx 6
+    pack .launcher.buttons.close -side right -padx 6
+    pack .launcher.buttons -fill x -padx 6 -pady 6
+    bind .launcher.apps <Double-1> {.launcher.buttons.open invoke}
+    bind .launcher <Return> {.launcher.buttons.open invoke}
+    bind .launcher <Escape> {set ::applicationChoice cancel}
+    wm minsize .launcher 560 300
+    raise .launcher
+    focus .launcher.apps
+    vwait ::applicationChoice
+    destroy .launcher
+    return $::applicationChoice
 }

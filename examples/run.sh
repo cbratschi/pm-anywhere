@@ -60,6 +60,10 @@ if [ "$#" -gt 0 ]; then
 fi
 
 case "$example" in
+    launcher)
+        launch pm -launcher "$@"
+        ;;
+
     bitmap)
         require_file "$apps/bitmap.zip"
         launch pm "$@"
@@ -139,7 +143,8 @@ case "$example" in
 
     *)
         printf '%s\n' 'Usage: sh examples/run.sh NAME [arguments]' \
-            'bitmap  files  controls  editor  mixomat  sound  doom  sysbench  pmview' \
+            'Applications: launcher  bitmap  files  editor  mixomat  doom  pmview' \
+            'Diagnostics: controls  sound  sysbench' \
             'afterglow  vp  vp-afterglow  playground  web'
 
         if [ -n "$local_examples" ]; then
