@@ -232,6 +232,11 @@ async function pascal() {
             }
 
             if (sample === 'COAST') {
+                // Older desktop frames passed undefined when no child scrollbars were present.
+                assert.equal(changed.scrollControls, undefined);
+                assert.deepEqual(run('scroll', true, false, undefined).canvas.marks, changed.marks);
+                assert.deepEqual(run('scroll', false, false).canvas.marks, changed.marks);
+
                 run('beginDrag', 120, 120, 0);
 
                 const moving = run('drag', 300, 120, false).canvas;

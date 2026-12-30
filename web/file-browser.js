@@ -2749,9 +2749,10 @@ function bindFileBrowser() {
          * Combines wheel events into a single guest scroll per animation frame.
          */
         (e) => {
-            const bars = (guest?.canvas ?? guest?.browser)?.scrollControls;
+            // A client with no child scrollbars omits the array. Always send a boolean axis.
+            const bars = (guest?.canvas ?? guest?.browser)?.scrollControls ?? [];
             const horizontal =
-                bars?.some((bar) => bar.width > bar.height) &&
+                bars.some((bar) => bar.width > bar.height) &&
                 Math.abs(e.deltaX) > Math.abs(e.deltaY);
             const delta = horizontal ? e.deltaX : e.deltaY;
 

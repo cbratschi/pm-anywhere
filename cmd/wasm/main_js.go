@@ -776,7 +776,10 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "scroll":
             const axisArgument = 3 // Optional horizontal flag following direction and page.
 
-            horizontal := len(args) > axisArgument && args[axisArgument].Bool()
+            //older hosts can pass an explicit undefined for a view without child bars
+            horizontal := len(args) > axisArgument &&
+                args[axisArgument].Type() == js.TypeBoolean && args[axisArgument].Bool()
+
             err = guest.ScrollAxis(args[1].Bool(), args[2].Bool(), horizontal)
 
         case "editDone":

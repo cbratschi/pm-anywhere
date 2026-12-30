@@ -3970,7 +3970,27 @@ async function vpIDE(page, frame) {
     ]);
 
     await preview.locator('#title').filter({ hasText: 'Afterglow' }).waitFor();
-    await preview.locator('#filePane').waitFor();
+
+    const pane = preview.locator('#filePane');
+    const trackpadStep = 3; // Small vertical wheel delta in CSS pixels.
+
+    await pane.waitFor();
+
+    // The graphical program has no scrollbars. A wheel event must leave
+    // the drawing intact and the next pointer action must reach the guest.
+    const coast = await pane.screenshot();
+
+    await pane.hover();
+    await page.mouse.wheel(0, trackpadStep);
+    await preview.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    assert.ok(coast.equals(await pane.screenshot()), 'wheel changed the unscrollable preview');
+
+    await pane.click();
+    assert.ok(
+        !coast.equals(await pane.screenshot()),
+        'preview stopped accepting input after scrolling',
+    );
+
     await reopenVP(page, frame, preview);
 }
 
