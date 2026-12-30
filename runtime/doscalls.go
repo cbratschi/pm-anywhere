@@ -18,6 +18,9 @@ const (
     pmwinModule    = 0xff05
     pmshapiModule  = 0xff06
     diveModule     = 0xff07
+    tcpip32Module  = 0xff08
+    so32DLLModule  = 0xff09
+    tcp32DLLModule = 0xff0a
 )
 
 // systemModules restricts dynamic OS/2 module probes to supported handles.
@@ -29,6 +32,9 @@ var systemModules = map[int]string{
     pmwinModule:    "PMWIN",
     pmshapiModule:  "PMSHAPI",
     diveModule:     "DIVE",
+    tcpip32Module:  "TCPIP32",
+    so32DLLModule:  "SO32DLL",
+    tcp32DLLModule: "TCP32DLL",
 }
 
 // moduleHandle resolves a virtual system DLL or an explicitly supplied LX

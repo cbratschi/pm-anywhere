@@ -2,12 +2,10 @@ package pm
 
 import "time"
 
-// registerTCPIPClock exposes only the time service used by the original
-// OGFViewer, TCPIP32.102 (GETTIMEOFDAY). No socket or network access is added.
+// registerTCPIPClock exposes the clock independently of network permission.
 func (c exportCatalog) registerTCPIPClock() {
-    tcp := c.module("TCPIP32")
-
-    tcp.add(102, "gettimeofday", (*Machine).gettimeofday)
+    c.module("TCPIP32").add(102, "gettimeofday", (*Machine).gettimeofday)
+    c.module("TCP32DLL").add(2, "gettimeofday", (*Machine).gettimeofday)
 }
 
 // gettimeofday implements the 32-bit OS/2 timeval and optional timezone

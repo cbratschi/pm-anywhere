@@ -12,7 +12,7 @@ type importHandler func(*Machine, params) int
 
 // exportFlags describes binding side effects and optional audit events.
 // These flags never select the implementation of an imported procedure.
-type exportFlags uint8
+type exportFlags uint16
 
 // startsSession retains an executable for a new guest. Guard modal entry
 // even for dynamically resolved procedures. The remaining flags identify
@@ -26,6 +26,7 @@ const (
     moduleLookup
     moduleHandleLookup
     procedureLookup
+    fullWordResult // All ULONG values are data, including the wait sentinel on 32-bit hosts.
 )
 
 // flatExport is an immutable 32-bit system entry. The key preserves the

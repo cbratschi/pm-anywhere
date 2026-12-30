@@ -100,15 +100,23 @@ type worker struct {
 const noWake = 0
 
 // WakeDelay returns the delay in milliseconds until the next worker turn,
-// PM timer, video or raster poll, audio refill or MIDI event. Zero means
-// no timer is needed. A modal loop keeps its own PM timers and queued
-// audio active while its owner's message loop is suspended.
+// PM timer, socket completion, video or raster poll, audio refill or MIDI
+// event. Zero means no timer is needed. A modal loop keeps its own PM timers
+// and queued audio active while its owner's message loop is suspended.
 func (m *Machine) WakeDelay() int {
     if m.stopped || m.Busy() {
         return noWake
     }
 
     next := m.audio.wake
+
+    if m.NetworkWaiting() {
+        poll := time.Now().Add(socketPollInterval)
+
+        if next.IsZero() || poll.Before(next) {
+            next = poll
+        }
+    }
 
     if wake := m.element.wake; !wake.IsZero() && (next.IsZero() || wake.Before(next)) {
         next = wake
@@ -424,9 +432,14 @@ func (m *Machine) waitThread(addr, option int) int {
     return rcOK
 }
 
-// releaseWorker cancels pending reads and frees a thread's saved registers
-// and stack mapping.
+// releaseWorker cancels pending reads and frees a thread's socket results,
+// saved registers and stack mapping.
 func (m *Machine) releaseWorker(w worker) {
+    if thread := m.network.threads[w.id]; thread != nil && thread.records != nullPointer {
+        m.freePages(thread.records)
+    }
+
+    m.network.releaseThread(w.id)
     delete(m.workerStacks, w.id)
 
     if !m.process.exiting {
@@ -666,7 +679,11 @@ func (m *Machine) runWorker() {
         return
     }
 
-    if m.pendingPipe != nil {
+    if m.network.pending[w.id] != nil {
+        //retry at the original instruction with the same thread and arguments
+        w.wake = time.Now().Add(socketPollInterval)
+        yielded = true
+    } else if m.pendingPipe != nil {
         w.pipe, m.pendingPipe = m.pendingPipe, nil
 
         if w.pipe.operation != pipeRead && w.pipe.operation != pipeWrite {

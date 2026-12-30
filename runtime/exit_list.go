@@ -113,6 +113,8 @@ func (m *Machine) endProcess(code int) {
     m.ExitCode = code
     m.process.exiting = true
 
+    defer m.network.close()
+
     if len(m.process.exits) == 0 {
         m.stopped = true
 

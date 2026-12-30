@@ -53,6 +53,7 @@ type Machine struct {
     childPending    bool
     childCode       int
     pipes           map[int]*pipe
+    network         socketState // Private descriptors, per-thread results and optional host transport.
     queues          queueTable
     drag            dragState
     pendingWindow   func()          // Synchronous PM query before the next queued input event.
@@ -310,9 +311,11 @@ func (m *Machine) Stopped() bool {
     return m.stopped
 }
 
-// Close releases a standalone book or the guest's atom tables, saved
-// callback contexts and emulated processor.
+// Close releases a standalone book or the guest's socket operations,
+// atom tables, saved callback contexts and emulated processor.
 func (m *Machine) Close() {
+    m.network.close()
+
     if m.independentViewer() != nil {
         if m.viewer == nil {
             m.Presentation = m.previous
@@ -718,6 +721,8 @@ func (m *Machine) runSlice() (err error) {
     defer func() {
         if x := recover(); x != nil {
             m.stopped = true
+
+            m.network.close()
 
             if _, ok := x.(exited); !ok {
                 err = fmt.Errorf("%s: %v", m.Name, x)
@@ -1269,7 +1274,7 @@ func (m *Machine) execute() bool {
 
         result := slot.invoke(m, p)
 
-        if result == wait {
+        if result == wait && slot.flags & fullWordResult == 0 {
             check(m.atThreadRoot(), "nested wait unsupported")
             m.set(ip, addr)
 

@@ -177,6 +177,12 @@ func (m *Machine) freePages(address int) int {
     delete(m.alloc, address)
     m.opengl.forgetVisuals(address)
 
+    for _, thread := range m.network.threads {
+        if thread.records == address {
+            thread.records = nullPointer
+        }
+    }
+
     if address == m.audio.base {
         m.audio.clearBuffers()
     }
