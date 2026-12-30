@@ -42,6 +42,7 @@ type options struct {
     starterFiles                    bool        // Populate missing examples without replacing saved documents.
     headless, inspect, apis, trace  bool
     fileBrowser, stdin              bool
+    internet                        bool // Per-process public IPv4 access for an explicitly selected guest.
     audit                           *assessment
     commands, example               string
     downloadProgress                func(catalog.Progress)
@@ -126,6 +127,7 @@ func main() {
     )
     flag.BoolVar(&o.trace, "trace", false, "write OS/2 calls to stderr")
     flag.BoolVar(&o.stdin, "stdin", false, "answer blocking console prompts from UTF-8 standard input")
+    flag.BoolVar(&o.internet, "internet", false, "allow this guest to use DNS and outgoing public IPv4 TCP and UDP")
 
     launcher := flag.Bool("launcher", false, "open the native PM Anywhere workplace")
     launcherCatalog := flag.String("launcher-catalog", "", "optional local guest catalog JSON for -launcher")
@@ -243,7 +245,7 @@ func main() {
     if *launcher {
         if flag.NArg() != 0 || o.example != "" || o.zipFolder || o.starterFiles || o.initialSize != (image.Point{}) ||
             len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 ||
-            o.headless || o.apis || o.inspect || o.fileBrowser || o.stdin || o.trace || *audit ||
+            o.headless || o.apis || o.inspect || o.fileBrowser || o.stdin || o.internet || o.trace || *audit ||
             o.member != "" || o.guestArgs != "" || o.export != "" || o.importDir != "" || o.commands != "" {
             fmt.Fprintln(os.Stderr, "choose a program in the launcher and omit guest arguments")
             os.Exit(launchFailure)
@@ -791,12 +793,20 @@ func start(o options) (int, error) {
     m.StandardDialogs = !o.headless && o.Theme != "native"
     m.SystemLanguage = o.Language
 
+    if o.internet {
+        m.EnableInternet()
+    }
+
     if !o.headless {
         desktop.InitializeMixer(m)
     }
 
     if err := m.Run(); err != nil {
         return 1, err
+    }
+
+    if err := resumeNetwork(m); err != nil {
+        return launchFailure, err
     }
 
     if o.initialSize != (image.Point{}) && m.ExitCode < 0 {

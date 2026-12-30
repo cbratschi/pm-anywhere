@@ -4,9 +4,24 @@ import (
     "bufio"
     "fmt"
     "io"
+    "time"
 
     pm "pmanywhere/runtime"
 )
+
+// resumeNetwork services blocking socket calls before a console or desktop
+// event loop is running. Worker calls use the ordinary PM wake timer.
+func resumeNetwork(m *pm.Machine) error {
+    for m.NetworkWaiting() {
+        time.Sleep(time.Duration(m.WakeDelay()) * time.Millisecond)
+
+        if err := m.Run(); err != nil {
+            return err
+        }
+    }
+
+    return nil
+}
 
 // answerPrompts prints each pending prompt once and supplies a line of input
 // only while the guest requests keys. It returns the number of UTF-8 output
@@ -38,6 +53,10 @@ func answerPrompts(m *pm.Machine, in io.Reader, out io.Writer) (int, error) {
             }
 
             if err := m.ConsoleKey(ch); err != nil {
+                return printed, err
+            }
+
+            if err := resumeNetwork(m); err != nil {
                 return printed, err
             }
         }
