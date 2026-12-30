@@ -5,9 +5,11 @@ import (
     "fmt"
     "image"
     "os"
+    "path/filepath"
     "strings"
     "time"
 
+    "pmanywhere/internal/chrome"
     "pmanywhere/program"
     pm "pmanywhere/runtime"
 )
@@ -21,17 +23,34 @@ const (
 
 // checkNativeGL checks the real Tk event queue and original guest render
 // path, including repeated input and timer wakes instead of a single frame.
-func checkNativeGL(archive, member, args string, assets []string, logo bool) error {
+func checkNativeGL(archive, member, args string, assets []string, logo, benchmark bool) error {
     const (
-        root       = "../../.."
-        frameCount = 12
-        waitLimit  = 5 * time.Second
-        tick       = 5 * time.Millisecond
-        dx         = 12 // Logical mouse displacement per test frame.
-        dy         = 5
+        privateFixtureFallback = "../../.."
+        testFrames             = 12
+        benchmarkFrames        = 120
+        pmRightKey             = 23 // PM VK_RIGHT; the desktop Tcl binding uses the same key code.
+        waitLimit              = 5 * time.Second
+        tick                   = 5 * time.Millisecond
+        dx                     = 12 // Logical mouse displacement per test frame.
+        dy                     = 5
     )
 
-    raw, err := os.ReadFile(root + "/" + archive)
+    frameCount := testFrames
+
+    if benchmark {
+        frameCount = benchmarkFrames
+    }
+
+    var dispatchTime, idleTime time.Duration
+    var measuredFrames int
+
+    root := os.Getenv("PMANYWHERE_GL_FIXTURES")
+
+    if root == "" {
+        root = privateFixtureFallback
+    }
+
+    raw, err := os.ReadFile(filepath.Join(root, archive))
 
     if err != nil {
         return err
@@ -58,7 +77,7 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
     defer m.Close()
 
     for _, asset := range assets {
-        contents, err := os.ReadFile(root + "/" + asset)
+        contents, err := os.ReadFile(filepath.Join(root, asset))
 
         if err != nil {
             return err
@@ -109,10 +128,20 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
             started := time.Now()
             prior := s.window.glFrame
             _, closing, err := s.step(event, noSession, noSessionSlots)
+            dispatch := time.Since(started)
             rendered := s.window.glFrame != nil && s.window.glFrame != prior
 
             if rendered {
+                idleStarted := time.Now()
+
                 call("update", "idletasks")
+
+                if benchmark && event[0] == "key" {
+                    measuredFrames++
+
+                    dispatchTime += dispatch
+                    idleTime += time.Since(idleStarted)
+                }
             }
 
             fmt.Printf("%s %s %s calls=%d wake=%d rendered=%t\n", member, event[0], time.Since(started), m.Calls, m.WakeDelay(), rendered)
@@ -129,9 +158,25 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
 
     client := m.Canvas()
 
-    if client == nil || call(".paper.view", "find", "withtag", "controls") == "" ||
+    if client == nil || (!s.window.glPlanes.active && call(".paper.view", "find", "withtag", "controls") == "") ||
         s.window.glFrame == nil || call("set", "::plainGLClient") != "1" {
         return fmt.Errorf("%s native canvas lacks its original rendering", member)
+    }
+
+    if benchmark {
+        //compare the same logical viewport as the original timing runs
+        call("sizeDocument", num(chrome.ClientWidth), num(chrome.ClientHeight))
+        call("post", "size", num(chrome.ClientWidth), num(chrome.ClientHeight))
+
+        if err := drain(); err != nil {
+            return err
+        }
+
+        client = m.Canvas()
+
+        if client == nil || client.Width != chrome.ClientWidth || client.Height != chrome.ClientHeight {
+            return fmt.Errorf("%s benchmark failed to establish the reference client size", member)
+        }
     }
 
     x, y := pixels(client.Width / 2, s.window.dpi), pixels(client.Height / 2, s.window.dpi)
@@ -144,7 +189,7 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
 
     if logo {
         call("event", "generate", ".paper.view", "<ButtonPress-1>", "-x", num(x), "-y", num(y))
-    } else if os.Getenv("PMANYWHERE_GL_UI_NO_CLICK") == "" {
+    } else if !benchmark && os.Getenv("PMANYWHERE_GL_UI_NO_CLICK") == "" {
         if err := nativeGLTestClick(x, y); err != nil {
             return err
         }
@@ -159,6 +204,9 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
     for i := range frameCount {
         if logo {
             call("event", "generate", ".paper.view", "<B1-Motion>", "-x", num(x + dx * (i + 1)), "-y", num(y + dy * (i + 1)))
+        } else if benchmark {
+            //feed the same normal desktop queue without depending on physical focus
+            call("post", "key", "0", num(pmRightKey), "0")
         } else {
             if err := nativeGLTestKey(glTestOrbit); err != nil {
                 return err
@@ -192,7 +240,7 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
         fmt.Printf("%s changed frame %d at %s\n", member, i + 1, time.Since(start))
     }
 
-    if !logo {
+    if !logo && !benchmark {
         for _, key := range []int{glTestZoomIn, glTestZoomOut} {
             if err := nativeGLTestKey(key); err != nil {
                 return err
@@ -244,6 +292,34 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
         }
     }
 
+    elapsed := time.Since(start)
+
+    if benchmark {
+        if capture := os.Getenv("PMANYWHERE_GL_CLIENT_CAPTURE"); capture != "" {
+            call("update")
+
+            if !captureGLClient(capture) {
+                return fmt.Errorf("could not capture the native test client")
+            }
+        }
+    }
+
+    if benchmark {
+        fmt.Printf("native independent compositor active=%t overlays=%d\n", s.window.glPlanes.active, len(s.window.glPlanes.text))
+
+        if os.Getenv("PMANYWHERE_GL_PLANES") == "1" && !s.window.glPlanes.active {
+            return fmt.Errorf("requested native independent GL layer did not render")
+        }
+
+        if measuredFrames != frameCount {
+            return fmt.Errorf("measured %d native render updates, expected %d", measuredFrames, frameCount)
+        }
+
+        fmt.Printf("native queued GL benchmark: %d frames in %s (%.1f frames/s); dispatch mean %s; synchronous Tk idle mean %s; physical display cadence not measured\n",
+            measuredFrames, elapsed, float64(measuredFrames) / elapsed.Seconds(),
+            dispatchTime / time.Duration(measuredFrames), idleTime / time.Duration(measuredFrames))
+    }
+
     stats := m.OpenGLRasterStats()
     thunks := m.APIThunkStats()
 
@@ -262,6 +338,105 @@ func checkNativeGL(archive, member, args string, assets []string, logo bool) err
     if os.Getenv("PMANYWHERE_GL_GPU") == "metal" && (stats.MetalSubmissions == 0 || stats.SoftwareReplays != 0) {
         return fmt.Errorf("%s did not complete the requested Metal rendering", member)
     }
+
+    if benchmark && s.window.glPlanes.active {
+        if err := checkGLPlaneLifecycle(s, drain); err != nil {
+            return err
+        }
+    }
+
+    return nil
+}
+
+// checkGLPlaneLifecycle exercises the same generic compositor eligibility and
+// resize paths after the recorded benchmark. It never changes guest files.
+func checkGLPlaneLifecycle(s *nativeSession, drain func() error) error {
+    const (
+        canvas      = ".paper.view"
+        deltaWidth  = 24 // Small logical resize forces a new source and target.
+        deltaHeight = 16
+    )
+
+    w := s.window
+    m := w.guest
+    client := m.Canvas()
+
+    if client == nil || len(w.glPlanes.text) == 0 || len(client.Runs) == 0 {
+        return fmt.Errorf("layered test requires independently rendered glyphs")
+    }
+
+    //remove and restore every text layer with the same base raster to check
+    //that changing the layer count leaves no stale glyphs
+    trimmed := *client
+    trimmed.Runs = nil
+
+    call(canvas, "delete", "guest")
+
+    if !w.paintGLClient(&trimmed) || !w.glPlanes.active || len(w.glPlanes.text) != 0 {
+        return fmt.Errorf("native GL overlay trimming failed")
+    }
+
+    w.renderClient()
+
+    if !w.glPlanes.active || len(w.glPlanes.text) == 0 {
+        return fmt.Errorf("native GL overlays did not return")
+    }
+
+    //a client with an unsupported icon layer must fall back to the normal
+    //canvas path with a fresh base image instead of a stale GL cache
+    unsupported := *client
+    unsupported.Icons = []pm.IconRun{{}}
+
+    call(canvas, "delete", "guest")
+
+    if !w.paintGLClient(&unsupported) || w.glPlanes.active ||
+        call(canvas, "find", "withtag", "controls") == "" {
+        return fmt.Errorf("native GL fallback failed")
+    }
+
+    w.renderClient()
+
+    if !w.glPlanes.active || call(canvas, "find", "withtag", "controls") != "" {
+        return fmt.Errorf("native GL plane did not recover after canvas fallback")
+    }
+
+    //native PM system menus use their own toplevel and must remain above
+    //the clipped noninteractive compositor with the normal menu queue
+    call("event", "generate", ".caption.icon", "<ButtonPress-1>", "-x", "4", "-y", "4")
+    call("update")
+
+    if call("set", "::pmMenu::count") == "0" || call("winfo", "toplevel", ".pmMenu0") != ".pmMenu0" {
+        return fmt.Errorf("native system menu did not open in a separate host surface")
+    }
+
+    call("pmMenu::close")
+
+    if err := drain(); err != nil {
+        return err
+    }
+
+    if !w.glPlanes.active || call("set", "::pmMenu::count") != "0" {
+        return fmt.Errorf("native GL menu close did not recover the original frame")
+    }
+
+    width, height := client.Width + deltaWidth, client.Height + deltaHeight
+
+    call("sizeDocument", num(width), num(height))
+    call("update")
+    call("post", "size", num(width), num(height))
+
+    if err := drain(); err != nil {
+        return err
+    }
+
+    next := m.Canvas()
+
+    if next == nil || next.Width != width || next.Height != height ||
+        !w.glPlanes.active || w.glFrame == nil || w.glFrame.Rect.Size() != image.Pt(width, height) {
+        return fmt.Errorf("native GL layered resize did not update the guest and presentation geometry")
+    }
+
+    fmt.Println("native layered compositor: text trim/restore, fallback/recovery, system menu and resize passed")
 
     return nil
 }

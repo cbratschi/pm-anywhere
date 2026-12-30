@@ -68,23 +68,23 @@ func TestMain(m *testing.M) {
 
         if mode == "1" || mode == "logo" {
             if err := checkDialogApplication(func() error {
-                return checkNativeGL("gllogo-ibm-glut.zip", "gllogo.exe", "", []string{"ENV.SRC", "FONT.SRC", "STRING.SRC"}, true)
+                return checkNativeGL("gllogo-ibm-glut.zip", "gllogo.exe", "", []string{"ENV.SRC", "FONT.SRC", "STRING.SRC"}, true, false)
             }); err != nil {
                 fmt.Fprintln(os.Stderr, err)
                 os.Exit(1)
             }
         }
 
-        if mode == "1" || mode == "native" {
+        if mode == "1" || mode == "native" || mode == "benchmark" {
             if err := checkDialogApplication(func() error {
-                return checkNativeGL("ogf-native-helpers.zip", "ogf_os2.exe", "C:\\2101.3DS", []string{"2101.3DS"}, false)
+                return checkNativeGL("ogf-native-helpers.zip", "ogf_os2.exe", "C:\\2101.3DS", []string{"2101.3DS"}, false, mode == "benchmark")
             }); err != nil {
                 fmt.Fprintln(os.Stderr, err)
                 os.Exit(1)
             }
         }
 
-        if mode != "1" && mode != "logo" && mode != "native" {
+        if mode != "1" && mode != "logo" && mode != "native" && mode != "benchmark" {
             fmt.Fprintln(os.Stderr, "unknown GL UI test mode")
             os.Exit(1)
         }
@@ -125,6 +125,14 @@ func TestMain(m *testing.M) {
         }
 
         if frameErr == nil {
+            //prepare the real high-density PM icon before the first simulated click
+            const frameDPI = 144 // 150 percent of the PM desktop density.
+
+            call("setDensity", num(frameDPI))
+            call("buildWindow")
+            prepareCaption("warp4", frameDPI)
+            call("captionIcon", "pm-system-0")
+
             _, frameErr = evalScript(frameTest)
 
             if frameErr == nil {
@@ -179,6 +187,10 @@ func TestMain(m *testing.M) {
 
             if frameErr == nil {
                 frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMENTRY"), (*window).checkEntryWindow)
+            }
+
+            if frameErr == nil {
+                frameErr = checkControlsWindow(os.Getenv("PMANYWHERE_TEST_PMLIMIT"), (*window).checkEntryLimits)
             }
 
             if frameErr == nil {
@@ -450,8 +462,6 @@ proc doubleClick {time} {
     }
     update
 }
-setDensity 144
-buildWindow
 setTheme warp4 en Host Min Max Restore Close Window
 finishControls
 showWindow
@@ -465,6 +475,9 @@ set left [expr {[winfo rootx .paper.view]-[winfo rootx .]}]
 set right [expr {[winfo width .]-[winfo width .paper.view]-$left}]
 if {$left != $inset || $right != $inset} {
     error "client has a second border: $left $right, expected $inset each"
+}
+if {[.caption.icon cget -image] ne "pm-system-0" || [winfo width .caption.icon] != [px $::captionCell]} {
+    error "missing or mis-sized PM system icon: [winfo geometry .caption.icon]"
 }
 if {[winfo width .edgew] != $inset || [winfo height .edgen] != $inset ||
     [.edgew cget -relief] ne "flat" || [.edgew cget -background] ne $::face ||
@@ -635,6 +648,25 @@ if {[lrange $::pending 0 1] ne {{key 65 0 0} {keyUp 0 0 0}} ||
 }
 set ::pending {}
 
+# A resizable document may explicitly request less than the host default.
+# Rebuilding a toolbar must preserve those bounds. The next large request
+# restores normal tracking limits without locking manual resizing.
+set smallWidth 92
+set smallHeight 74
+sizeDocument $smallWidth $smallHeight
+toolbarSize 0 0
+update
+if {[winfo width .paper.view] != [px $smallWidth] || [winfo height .paper.view] != [px $smallHeight]} {
+    error "host minimum enlarged a small guest document"
+}
+
+sizeDocument $::clientWidth $::clientHeight
+update
+if {[wm minsize .] ne [list [px $::minimumWidth] [px $::minimumHeight]]} {
+    error "document minimum did not recover"
+}
+set ::pending {}
+
 # A very small dialog retains both dimensions when dragged or restyled.
 frameMode 1 0 10
 setTheme warp4 en Host Min Max Restore Close Window
@@ -683,6 +715,42 @@ if {[winfo class $field] ne "Entry" || [$field get] ne "value"} {
     error "an entry inherited a combo"
 }
 
+# Win32 delivers both keys as VK_RETURN. The extended flag distinguishes
+# the keypad. Num Lock (Mod1) and Scroll Lock (Mod3) must not imply Alt.
+if {[tk windowingsystem] eq "win32"} {
+    set tkNumLock 0x08
+    set tkScrollLock 0x20
+    set tkExtended 0x40000
+    set tkAlt 0x20000
+    set kcAlt 32
+    set noModifiers 0
+    set noCharacter 0
+    set vkNewline 8
+    set vkEnter 30
+    set locks [expr {$tkNumLock | $tkScrollLock}]
+    set extended [expr {$locks | $tkExtended}]
+
+    if {[pointerFlags $locks] != $noModifiers ||
+        [pointerFlags [expr {$locks | $tkAlt}]] != $kcAlt} {
+        error "Windows lock keys changed the PM Alt modifier"
+    }
+    focus -force $field
+    update
+    foreach state [list $locks $extended] vk [list $vkNewline $vkEnter] {
+        set ::pending {}
+        event generate $field <KeyPress-Return> -state $state
+        update
+        set event [lsearch -inline -index 0 -exact $::pending entryKey]
+        if {$event ne [list entryKey $fieldID $field $vk $noModifiers]} {
+            error "unexpected Windows entry activation: $event"
+        }
+        clientKey Return {} $state
+        if {[lindex $::pending end] ne [list key $noCharacter $vk $noModifiers]} {
+            error "Windows client activation differs from the entry"
+        }
+    }
+}
+
 # Multiple rows and a distinct cursor must survive a redraw. The shared PM
 # control receives a row and KC_CTRL without Tk replacing the other choices.
 set listBox [list $fieldID 3 3 166 86]
@@ -711,6 +779,17 @@ event generate $field.pmRows <ButtonRelease-1> -x $center -y $y
 if {[lsearch -exact $::pending [list listRow $fieldID $row $noVirtualKey $kcCtrl]] < 0 ||
     [$field curselection] ne {0 2}} {
     error "Tk consumed or duplicated a PM row gesture: $::pending"
+}
+if {[tk windowingsystem] eq "win32"} {
+    set activeRow -1
+    focus -force $field
+    update
+    set ::pending {}
+    event generate $field <KeyPress-Return> -state $extended
+    update
+    if {[lsearch -exact $::pending [list listRow $fieldID $activeRow $vkEnter $noModifiers]] < 0} {
+        error "Windows list activation lost the keypad flag: $::pending"
+    }
 }
 event generate $field <KeyPress-Return>
 focus .

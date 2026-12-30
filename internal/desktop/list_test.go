@@ -3,7 +3,10 @@ package desktop
 import (
     "fmt"
     "image"
+    "slices"
     "strings"
+
+    pm "pmanywhere/runtime"
 )
 
 // checkListWindow sends pointer events to the PMLIST.PAS client. The
@@ -67,86 +70,134 @@ func (w *window) checkProbeLabels(labels ...string) error {
     return nil
 }
 
-// checkListTouchpadWindow delivers a real Tk precise-scroll event to the
-// visible list overlay and reads back the original guest's top and selection.
+// checkListTouchpadWindow delivers simulated Tk gestures through the session
+// dispatcher. Check the stock list, the simple combo and the owner-drawn list.
 func (w *window) checkListTouchpadWindow() error {
-    const downDelta = 0xffff // Tk packed dx=0, signed low word dy=-1.
-    const upDelta = 1        // Tk packed dx=0, dy=+1.
+    const expectedLists = 3 // The three permanent lists in PMLIST.PAS.
 
-    client, _, _ := w.frameContent()
-
-    var target int
-    var pt image.Point
-
-    found := false
-
-    for _, field := range client.Fields {
-        if field.List && len(field.Choices) > 4 && (!found || field.X < pt.X) {
-            target = field.Handle
-            pt = image.Pt(field.ListAreas.Rows.X + field.ListAreas.Rows.W / 2, field.ListAreas.Rows.Y + field.RowHeight / 2)
-            found = true
-        }
-    }
-
-    if !found {
-        return fmt.Errorf("no scrollable PMLIST")
-    }
-
-    current := func() (int, int, error) {
-        c, _, _ := w.frameContent()
-
-        for _, field := range c.Fields {
-            if field.Handle == target {
-                return field.ListTop, field.Selected, nil
-            }
-        }
-
-        return 0, 0, fmt.Errorf("PMLIST control disappeared")
-    }
-    first, selected, err := current()
-
-    if err != nil {
+    //give both LS_HORZSCROLL lists a range via LM_SETITEMWIDTH
+    if err := w.clickGuestLabel("Width"); err != nil {
         return err
     }
 
-    send := func(delta int) error {
-        const canvas = ".paper.view"
+    client, _, _ := w.frameContent()
+    tested := 0
 
+    for _, field := range client.Fields {
+        if !field.List || field.ListAreas == nil {
+            continue
+        }
+
+        for _, area := range []pm.ControlBox{field.ListAreas.Rows, field.ListAreas.Bar} {
+            pt := image.Pt(area.X + area.W / 2, area.Y + area.H / 2)
+
+            if err := w.checkListWheel(field, pt); err != nil {
+                return fmt.Errorf("list %d at %v: %w", field.Handle, pt, err)
+            }
+        }
+
+        tested++
+    }
+
+    if tested != expectedLists {
+        return fmt.Errorf("checked %d lists, want %d", tested, expectedLists)
+    }
+
+    //both horizontal and diagonal round trips over rows and bar send
+    //LN_SCROLL once per direction, with no notification for CBS_SIMPLE
+    return w.checkListReadback("101 top 0 sel 0", "102 top 0 sel 0", "103 top 0 sel 0", "Scroll 8 0 8")
+}
+
+// checkListWheel checks that only vertical input changes the top row.
+// A reverse gesture must undo one step even within a single flick.
+func (w *window) checkListWheel(field pm.FieldView, pt image.Point) error {
+    const (
+        canvas      = ".paper.view"
+        downDelta   = 0xffff  // Tk packs dx=0 and signed dy=-1 in the low word.
+        upDelta     = 1       // Packed dy=+1.
+        leftDelta   = 1 << 16 // Tk packs signed dx=+1 in the high word.
+        wheelDetent = 120     // Tk's standard MouseWheel increment.
+        oneRow      = 1       // The first precise motion and one detent each move a single PM row.
+    )
+
+    type motion struct {
+        event string
+        delta int
+        top   int
+    }
+
+    motions := []motion{
+        {"<TouchpadScroll>", -leftDelta, field.ListTop},
+        {"<TouchpadScroll>", leftDelta, field.ListTop},
+        {"<TouchpadScroll>", downDelta, field.ListTop + oneRow},
+        {"<TouchpadScroll>", upDelta, field.ListTop},
+        {"<TouchpadScroll>", -leftDelta | downDelta, field.ListTop + oneRow},
+        {"<TouchpadScroll>", leftDelta | upDelta, field.ListTop},
+        {"<MouseWheel>", -wheelDetent, field.ListTop + oneRow},
+        {"<MouseWheel>", wheelDetent, field.ListTop},
+    }
+
+    for _, step := range motions {
         x := number(call("winfo", "rootx", canvas)) + pixels(pt.X, w.dpi)
         y := number(call("winfo", "rooty", canvas)) + pixels(pt.Y, w.dpi)
         widget := call("winfo", "containing", num(x), num(y))
 
         if !strings.HasPrefix(widget, canvas + ".") {
-            return fmt.Errorf("not a visible list widget: %q", widget)
+            return fmt.Errorf("no visible list widget at %v, got %q", pt, widget)
         }
 
-        call("event", "generate", widget, "<TouchpadScroll>", "-delta", num(delta))
-        call("update")
+        call("event", "generate", widget, step.event, "-delta", num(step.delta))
 
-        return w.dispatchClientInput()
+        if err := w.dispatchListGesture(); err != nil {
+            return err
+        }
+
+        current, _, _ := w.frameContent()
+        index := slices.IndexFunc(current.Fields, func(f pm.FieldView) bool { return f.Handle == field.Handle })
+
+        if index < 0 {
+            return fmt.Errorf("control disappeared after %s", step.event)
+        }
+
+        got := current.Fields[index]
+
+        if got.ListTop != step.top || got.Selected != field.Selected {
+            return fmt.Errorf("%s delta %d moved top/selection to %d/%d, want %d/%d",
+                step.event, step.delta, got.ListTop, got.Selected, step.top, field.Selected)
+        }
     }
-
-    if err = send(downDelta); err != nil {
-        return err
-    }
-
-    top, row, err := current()
-
-    if err != nil || top != first + 1 || row != selected {
-        return fmt.Errorf("trackpad down: top=%d selected=%d want %d/%d, %v", top, row, first + 1, selected, err)
-    }
-
-    if err = send(upDelta); err != nil {
-        return err
-    }
-
-    top, row, err = current()
-
-    if err != nil || top != first || row != selected {
-        return fmt.Errorf("trackpad up: top=%d selected=%d want %d/%d, %v", top, row, first, selected, err)
-    }
-
-    fmt.Println("Original PMLIST: precise trackpad down/up changes guest top row, selection unchanged")
 
     return nil
+}
+
+// dispatchListGesture drains pending layout, wheel and repaint events through
+// the normal native session, including the guest busy check and error path.
+func (w *window) dispatchListGesture() error {
+    const eventLimit = 128 // Bound a feedback loop between native yview and the PM viewport.
+
+    session := &nativeSession{documentWindow: documentWindow{window: w}}
+    group := sessionGroup{sessions: []*nativeSession{session}}
+
+    session.remember()
+
+    for range eventLimit {
+        call("update")
+
+        if call("llength", call("set", "::pending")) == "0" {
+            return nil
+        }
+
+        index, event := group.next()
+        requests, closing, err := group.dispatch(index, event, noSession)
+
+        if err != nil {
+            return err
+        }
+
+        if closing || len(requests) != 0 {
+            return fmt.Errorf("unexpected session change during %s", event[0])
+        }
+    }
+
+    return fmt.Errorf("list input did not settle after %d events", eventLimit)
 }

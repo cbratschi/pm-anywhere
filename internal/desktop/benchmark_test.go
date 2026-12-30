@@ -217,7 +217,7 @@ func runDesktopBenchmark(key string) error {
 
     tick = time.Now()
 
-    if err := initialize(); err != nil {
+    if err := initializeToolkit(); err != nil {
         return err
     }
 

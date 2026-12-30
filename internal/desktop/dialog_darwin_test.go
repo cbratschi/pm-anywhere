@@ -5,6 +5,7 @@ package desktop
 import (
     "bytes"
     "fmt"
+    "strings"
 )
 
 // init enables the AppKit ownership check in the shared Tk tests.
@@ -46,6 +47,22 @@ func checkMacOwners(w *window) error {
 
         if !ok || !host.visible || host.child != child || host.monitor == noMonitor {
             return fmt.Errorf("Aqua dialog %d has no active owner (%+v)", i, host)
+        }
+
+        if child == macDrawable() {
+            var area []string
+
+            host.withParent(func() {
+                area = macMonitorArea()
+            })
+
+            //the first command word is the procedure name
+            got := call("monitorArea") + " " + call("monitorArea", "1")
+            want := strings.Join(area[1:], " ")
+
+            if got != want {
+                return fmt.Errorf("dialog monitor %s differs from its owner's %s", got, want)
+            }
         }
 
         child = host.drawable

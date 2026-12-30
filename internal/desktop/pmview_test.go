@@ -673,15 +673,6 @@ func (w *window) checkPMViewConversion(owner string, source []byte) error {
         return err
     }
 
-    for m.Busy() {
-        if err := w.dispatch([]string{"resume"}); err != nil {
-            return err
-        }
-
-        w.refresh()
-        call("update")
-    }
-
     if len(w.owners) != 0 || call("wm", "geometry", ".") != owner ||
         !strings.Contains(m.Title(), "SPIRAL.BMP") || m.ExitCode != -1 {
         return fmt.Errorf("conversion changed the image window, got %q", m.Title())
@@ -1305,12 +1296,57 @@ $menu invoke $index
     return nil
 }
 
+// checkBitmapPointer verifies the guest image and hotspot at a client point
+// in PM pels. It returns the Tk cursor expected beneath the native cursor
+// or canvas overlay, or an error if the selected artwork was lost.
+func (w *window) checkBitmapPointer(client string, x, y int) (string, error) {
+    const (
+        nativeFallback = "arrow"     // AppKit supplies the actual cursor.
+        hideSystem     = "none"      // The portable canvas draws the cursor itself.
+        photoName      = "pmPointer" // Shared Tk photo and canvas item tag.
+    )
+
+    artwork, hotspot := w.guest.PointerImage()
+
+    if artwork == nil || artwork != w.cursor.pixels || hotspot != w.cursor.hotspot {
+        return "", fmt.Errorf("the client lost its guest pointer or hotspot")
+    }
+
+    if w.cursor.native != nil {
+        return nativeFallback, nil
+    }
+
+    //synthetic motion does not move the system pointer into the test window
+    dx, dy := pixels(x, w.dpi), pixels(y, w.dpi)
+
+    call("event", "generate", client, "<Motion>", "-x", num(dx), "-y", num(dy))
+
+    coords := call(client, "coords", photoName)
+    size := artwork.Bounds().Size()
+
+    var left, top float64
+
+    if _, err := fmt.Sscan(coords, &left, &top); err != nil {
+        return "", fmt.Errorf("missing canvas pointer at (%d, %d): %w", dx, dy, err)
+    }
+
+    if left != float64(dx - hotspot.X) || top != float64(dy - hotspot.Y) ||
+        call(client, "itemcget", photoName, "-image") != photoName ||
+        call("image", "width", photoName) != num(size.X) ||
+        call("image", "height", photoName) != num(size.Y) {
+        return "", fmt.Errorf("unexpected pointer image at %s with hotspot %v", coords, hotspot)
+    }
+
+    return hideSystem, nil
+}
+
 // checkImagePointers sends motion through the native queue at 150% scale.
 // Cursor changes must not remap the image, replace it or move keyboard focus.
 func (w *window) checkImagePointers() error {
     const (
         client = ".paper.view"
         move   = "fleur"
+        bitmap = "bitmap" // Original custom pointer outside the selection.
     )
 
     session := nativeSession{documentWindow: documentWindow{window: w}}
@@ -1337,7 +1373,7 @@ func (w *window) checkImagePointers() error {
         {80, 200, ne},
         {80, 140, horizontal},
         {140, 150, move},
-        {330, 245, "arrow"}, // Tk's fallback under PMView's native bitmap cursor.
+        {330, 245, bitmap}, // Tk's fallback under PMView's native bitmap cursor.
         {80, 80, nw},
         {-1, -1, ""},
     } {
@@ -1371,9 +1407,21 @@ func (w *window) checkImagePointers() error {
             }
         }
 
+        expected := point.cursor
+
+        if expected == bitmap {
+            var err error
+
+            expected, err = w.checkBitmapPointer(client, point.x, point.y)
+
+            if err != nil {
+                return err
+            }
+        }
+
         cursor := call(client, "cget", "-cursor")
 
-        if cursor != point.cursor || w.guest.DisplayDrawing() != drawing ||
+        if cursor != expected || w.guest.DisplayDrawing() != drawing ||
             call("set", "::imageUnmaps") != "0" || call("focus") != focus {
             return fmt.Errorf(
                 "image hover at %v selected %q, drawing changed %t, unmaps %s, focus %q to %q",
@@ -1612,14 +1660,44 @@ func (w *window) clickClient(x, y int) error {
     return w.dispatchClientInput()
 }
 
-// dispatchClientInput drains input and menu events, skipping synthetic
+// nextClientInput polls the test window in queue order. When a worker has
+// yielded, wait for the actual Tk timer or return its timeout error. An
+// empty event means that both the input queue and the guest are idle.
+func (w *window) nextClientInput() ([]string, error) {
+    const noWait = "0" // Poll the Tcl queue before waiting for a worker.
+
+    event := strings.Fields(call("nextEvent", noWait))
+
+    if len(event) != 0 || !w.guest.Busy() {
+        return event, nil
+    }
+
+    return nextEvent("resume")
+}
+
+// dispatchClientInput drains input, menu and worker events, skipping synthetic
 // configure notifications. Refreshing after each event preserves focus order.
+// Return any input or worker error before inspecting the resulting files.
 func (w *window) dispatchClientInput() error {
-    for call("llength", call("set", "::pending")) != "0" {
-        event := strings.Fields(call("nextEvent"))
+    for {
+        event, err := w.nextClientInput()
+
+        if err != nil {
+            return err
+        }
+
+        if len(event) == 0 {
+            break
+        }
+
+        if event[0] == "resume" && !w.guest.Busy() {
+            continue
+        }
 
         if event[0] == "choiceBar" {
-            w.scrollChoices(event)
+            if err := w.scrollChoices(event); err != nil {
+                return err
+            }
 
             continue
         }
@@ -1630,15 +1708,16 @@ func (w *window) dispatchClientInput() error {
             continue
         }
 
-        if event[0] != "focusField" && event[0] != "entryKey" && event[0] != "field" &&
-            event[0] != "listRow" && event[0] != "press" &&
+        if event[0] != "resume" &&
+            event[0] != "focusField" && event[0] != "entryKey" && event[0] != "entryEdit" &&
+            event[0] != "field" && event[0] != "listRow" && event[0] != "press" &&
             event[0] != "click" && event[0] != "key" &&
             event[0] != "beginDrag" && event[0] != "drag" &&
             event[0] != "repeatScroll" && event[0] != "submenu" &&
             event[0] != "dialogTab" && event[0] != "toolPress" &&
             event[0] != "toolClick" && event[0] != "trackButton" &&
             event[0] != "doubleClick" && event[0] != "editDone" &&
-            event[0] != "command" && event[0] != "popupSubmenu" &&
+            event[0] != "command" && event[0] != "popupSubmenu" && event[0] != "dismissPopup" &&
             event[0] != "toolbarPointer" && event[0] != "toolbarKey" {
             continue
         }

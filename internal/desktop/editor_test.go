@@ -280,6 +280,13 @@ func (w *window) checkFileOpenEditor() error {
             return fmt.Errorf("Tab did not restore the File Open editor")
         }
 
+        keypadEnter := "<KeyPress-KP_Enter>"
+
+        if call("tk", "windowingsystem") == "win32" {
+            //Tk on Windows reports VK_RETURN with the extended flag for the keypad
+            keypadEnter = "<Extended-KeyPress-Return>"
+        }
+
         //the PMView help describes Enter on a file mask as a request
         //to filter the directory without dismissing File Open
         for _, step := range []struct {
@@ -290,7 +297,7 @@ func (w *window) checkFileOpenEditor() error {
             key:  "<KeyPress-Return>",
             mask: "JUL*.BMP",
         }, {
-            key:     "<KeyPress-KP_Enter>",
+            key:     keypadEnter,
             mask:    "*.BMP",
             visible: true,
         }} {

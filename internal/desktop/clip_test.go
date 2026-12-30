@@ -15,7 +15,6 @@ func (w *window) clickVisibleClient(pt image.Point) error {
 // clickVisiblePoint uses the actual native child under a PM point within
 // the supplied parent, including field editors and their visible fragments.
 func (w *window) clickVisiblePoint(client string, pt image.Point) error {
-
     for _, event := range []string{"<ButtonPress-1>", "<ButtonRelease-1>"} {
         x := number(call("winfo", "rootx", client)) + pixels(pt.X, w.dpi)
         y := number(call("winfo", "rooty", client)) + pixels(pt.Y, w.dpi)

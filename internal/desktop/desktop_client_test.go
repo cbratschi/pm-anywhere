@@ -47,6 +47,7 @@ func checkFBCenterWindow() error {
 
     defer m.Close()
 
+    m.SetSessionPrograms(inputs.SessionImages)
     inputs.Times.Apply(m.Drive)
 
     return checkPMWindow(m, (*window).checkDesktopEdge)
@@ -68,15 +69,19 @@ func (w *window) checkDesktopEdge() error {
         }
     }
 
-    return nil
+    if err := w.checkPopupReopen(); err != nil {
+        return err
+    }
+
+    return w.checkCompanionProgram()
 }
 
 // checkDesktopPopup checks the unframed root and its separate guest-drawn menu.
 func (w *window) checkDesktopPopup(edge string) error {
     const (
-        mapped = "1" // Tk result for a mapped widget.
-        pane = ".paper.view"
-        menu = ".pmPopupHost.view"
+        mapped  = "1" // Tk result for a mapped widget.
+        pane    = ".paper.view"
+        menu    = ".pmPopupHost.view"
         noPoint = 0 // An Escape key carries no pointer coordinates.
     )
 
@@ -84,8 +89,8 @@ func (w *window) checkDesktopPopup(edge string) error {
     work := strings.Fields(call("monitorArea"))
     area := image.Rect(0, 0, number(work[2]), number(work[3])).Add(image.Pt(number(work[0]), number(work[1])))
     rect := func(widget string) image.Rectangle {
-        origin := image.Pt(number(call("winfo","rootx",widget)),number(call("winfo","rooty",widget)))
-        size := image.Pt(number(call("winfo","width",widget)),number(call("winfo","height",widget)))
+        origin := image.Pt(number(call("winfo", "rootx", widget)), number(call("winfo", "rooty", widget)))
+        size := image.Pt(number(call("winfo", "width", widget)), number(call("winfo", "height", widget)))
 
         return image.Rectangle{Min: origin, Max: origin.Add(size)}
     }
@@ -93,16 +98,15 @@ func (w *window) checkDesktopPopup(edge string) error {
     bar := rect(pane)
     sides := map[string]bool{
         "Bottom": bar.Max.Y == area.Max.Y,
-        "Top": bar.Min.Y == area.Min.Y,
-        "Right": bar.Max.X == area.Max.X,
-        "Left": bar.Min.X == area.Min.X,
+        "Top":    bar.Min.Y == area.Min.Y,
+        "Right":  bar.Max.X == area.Max.X,
+        "Left":   bar.Min.X == area.Min.X,
     }
-
 
     if !p.Visible || !bar.In(area) || !sides[edge] ||
         bar.Dx() != pixels(p.Width, w.dpi) || bar.Dy() != pixels(p.Height, w.dpi) ||
-        call("winfo", "ismapped",".caption") == mapped || call("winfo", "ismapped", ".edgew") == mapped {
-        return fmt.Errorf("bar %v at %s does not fit work area %v with placement %+v",bar,edge,area,p)
+        call("winfo", "ismapped", ".caption") == mapped || call("winfo", "ismapped", ".edgew") == mapped {
+        return fmt.Errorf("bar %v at %s does not fit work area %v with placement %+v", bar, edge, area, p)
     }
 
     if err := w.clickGuestLabel("Start"); err != nil {
@@ -112,7 +116,7 @@ func (w *window) checkDesktopPopup(edge string) error {
     client, _, popup := w.frameContent()
 
     if client == nil || popup == nil || call("winfo", "exists", menu) != mapped || call("winfo", "ismapped", menu) != mapped {
-        return fmt.Errorf("missing %s desktop popup",edge)
+        return fmt.Errorf("missing %s desktop popup", edge)
     }
 
     bounds := rect(menu)
@@ -126,18 +130,18 @@ func (w *window) checkDesktopPopup(edge string) error {
 
     if !bounds.In(area) || bounds.In(bar) ||
         bounds.Dx() != pixels(popup.W, w.dpi) || bounds.Dy() != pixels(popup.H, w.dpi) {
-        return fmt.Errorf("desktop popup at %s clipped to %v with owner at %v",edge,bounds,bar)
+        return fmt.Errorf("desktop popup at %s clipped to %v with owner at %v", edge, bounds, bar)
     }
 
-    if err:=w.gesture(pane,"<KeyPress-Escape>",noPoint,noPoint,"key");err!=nil{
+    if err := w.gesture(pane, "<KeyPress-Escape>", noPoint, noPoint, "key"); err != nil {
         return err
     }
 
     w.refresh()
     call("update")
 
-    if call("winfo","ismapped",menu)==mapped || w.guest.Canvas().Popup!=nil {
-        return fmt.Errorf("Escape retained a popup on %s",edge)
+    if call("winfo", "ismapped", menu) == mapped || w.guest.Canvas().Popup != nil {
+        return fmt.Errorf("Escape retained a popup on %s", edge)
     }
 
     return nil
@@ -146,20 +150,21 @@ func (w *window) checkDesktopPopup(edge string) error {
 // moveDesktopBar selects the next guest position from the context menu.
 func (w *window) moveDesktopBar(edge string) error {
     const (
-        pane = ".paper.view"
-        rows = ".pmChoices.rows"
-        startInset = 5 // Inside FBCenter's Start caption.
-        oneField = 1 // The Position drop-down in Settings.
-        homeRow = "0" // Tk index of the first option.
-        arrowInset = 7 // Inside the arrow's 17-pel face.
+        pane       = ".paper.view"
+        rows       = ".pmChoices.rows"
+        startInset = 5   // Inside FBCenter's Start caption.
+        oneField   = 1   // The Position drop-down in Settings.
+        homeRow    = "0" // Tk index of the first option.
+        arrowInset = 7   // Inside the arrow's 17-pel face.
     )
 
     view := w.guest.Canvas()
+
     var at image.Point
 
     for _, run := range view.Runs {
         if run.Text == "Start" {
-            at = image.Pt(run.Left()+startInset,run.Y+startInset)
+            at = image.Pt(run.Left() + startInset, run.Y + startInset)
 
             break
         }
@@ -175,9 +180,9 @@ func (w *window) moveDesktopBar(edge string) error {
 
     w.showNotifications()
     call("update")
-    call("set","::pending","")
-    call("pmMenu::key","Down")
-    call("pmMenu::key","Return")
+    call("set", "::pending", "")
+    call("pmMenu::key", "Down")
+    call("pmMenu::key", "Return")
     call("update")
 
     if err := w.dispatchClientInput(); err != nil {
@@ -187,18 +192,18 @@ func (w *window) moveDesktopBar(edge string) error {
     dialog := w.guest.Canvas()
 
     if w.guest.Title() != "Settings" || dialog == nil || len(dialog.Fields) != oneField {
-        return fmt.Errorf("missing Settings before %s",edge)
+        return fmt.Errorf("missing Settings before %s", edge)
     }
 
     position := dialog.Fields[0]
-    arrow := image.Pt(position.X + position.W - arrowInset,position.Y+position.H/2)
+    arrow := image.Pt(position.X + position.W - arrowInset, position.Y + position.H / 2)
 
     if err := w.clickVisibleClient(arrow); err != nil {
         return err
     }
 
-    if call("winfo","exists",rows)!="1" {
-        return fmt.Errorf("Position drop-down failed at %s",edge)
+    if call("winfo", "exists", rows) != "1" {
+        return fmt.Errorf("Position drop-down failed at %s", edge)
     }
 
     //cancel the selection before checking that the next opening can commit
@@ -230,21 +235,74 @@ func (w *window) moveDesktopBar(edge string) error {
 
     key := "<KeyPress-Down>"
 
-    if edge=="Bottom" {
+    if edge == "Bottom" {
         key = "<KeyPress-Home>"
     }
 
-    call("event","generate",rows,key)
-    call("event","generate",rows,"<KeyPress-Return>")
+    call("event", "generate", rows, key)
+    call("event", "generate", rows, "<KeyPress-Return>")
     call("update")
 
     if err := w.dispatchClientInput(); err != nil {
         return err
     }
 
-    if selected:=w.guest.Canvas().Fields[0].Text;selected!=edge{
-        return fmt.Errorf("Position displayed %s, wanted %s",selected,edge)
+    if selected := w.guest.Canvas().Fields[0].Text; selected != edge {
+        return fmt.Errorf("Position displayed %s, wanted %s", selected, edge)
     }
 
     return w.clickGuestLabel("Ok")
+}
+
+// checkPopupReopen dismisses a desktop popup with one outside press, then
+// immediately clicks the same point. Only the latter belongs to the client.
+func (w *window) checkPopupReopen() error {
+    const (
+        pane    = ".paper.view"
+        first   = 1000 // Synthetic Tk timestamps in milliseconds.
+        dismiss = 2000 // A separate press beyond the double-click interval.
+        reopen  = 2100 // Within that interval at exactly the same position.
+        held    = 20   // Time from button down to release, in milliseconds.
+    )
+
+    for _, run := range w.guest.Canvas().Runs {
+        if run.Text != "Start" {
+            continue
+        }
+
+        x := num(pixels(run.Left() + run.Width() / 2, w.dpi))
+        y := num(pixels(run.Y + run.Font.Metrics().Height() / 2, w.dpi))
+
+        for _, stamp := range []int{first, dismiss, reopen} {
+            call("set", "::pending", "")
+            call("event", "generate", pane, "<ButtonPress-1>", "-time", num(stamp), "-x", x, "-y", y)
+            call("event", "generate", pane, "<ButtonRelease-1>", "-time", num(stamp + held), "-x", x, "-y", y)
+            call("update")
+
+            pending := call("set", "::pending")
+
+            if stamp == dismiss && !strings.Contains(pending, "dismissPopup") {
+                return fmt.Errorf("outside press did not dismiss popup: %q", pending)
+            }
+
+            if err := w.dispatchClientInput(); err != nil {
+                return err
+            }
+
+            if (w.guest.Canvas().Popup != nil) != (stamp != dismiss) {
+                return fmt.Errorf("popup state after %d ms: %q", stamp, pending)
+            }
+        }
+
+        if err := w.guest.DismissPopup(); err != nil {
+            return err
+        }
+
+        w.refresh()
+        call("update")
+
+        return nil
+    }
+
+    return fmt.Errorf("missing Start label")
 }
