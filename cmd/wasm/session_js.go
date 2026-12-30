@@ -11,6 +11,9 @@ import (
 // the range of the guest's ordinary child tools.
 var nextSessionID = 16
 
+// desktopSessionSlots excludes the calling process from each reservation.
+const desktopSessionSlots = pm.MaxSessions - 1
+
 // loadInputStart follows the action, executable name, bytes and member.
 // Ordinary inputs are name/data pairs. Independent sessions append a
 // separate OS/2 status record to every pair, empty for program libraries.
@@ -43,15 +46,38 @@ func sessionBytes(data []byte) js.Value {
     return out
 }
 
-// sessionView transfers the shared program and private inputs once per
-// command. The desktop opens one instance per verified document in order.
+// sessionResult consumes the successful reservations in one desktop action
+// and includes the ordered guest launches with the parent's current frame.
+func sessionResult(starts []*pm.SessionStart) map[string]any {
+    nextSessionID += len(starts)
+
+    result := view(false)
+    result["newSession"] = sessionView(starts)
+
+    return result
+}
+
+// sessionView copies each original image once. Documents and libraries
+// share one snapshot, even when the command started different programs.
 func sessionView(starts []*pm.SessionStart) map[string]any {
     start := starts[0]
     inputs := make([]any, 0, sessionStride * (len(start.Libraries) + len(start.Files)))
-    documents := make([]any, len(starts))
+    launches := make([]any, len(starts))
+    images := make(map[string]js.Value)
 
     for i, session := range starts {
-        documents[i] = session.Document
+        image, present := images[session.Name]
+
+        if !present {
+            image = sessionBytes(session.Image)
+            images[session.Name] = image
+        }
+
+        launches[i] = map[string]any{
+            "name":      strings.TrimPrefix(session.Name, "C:\\"),
+            "image":     image,
+            "arguments": session.Arguments(),
+        }
     }
 
     for _, group := range []map[string][]byte{start.Libraries, start.Files} {
@@ -61,9 +87,7 @@ func sessionView(starts []*pm.SessionStart) map[string]any {
     }
 
     return map[string]any{
-        "name":      strings.TrimPrefix(start.Name, "C:\\"),
-        "image":     sessionBytes(start.Image),
-        "input":     inputs,
-        "documents": documents,
+        "input":    inputs,
+        "launches": launches,
     }
 }
