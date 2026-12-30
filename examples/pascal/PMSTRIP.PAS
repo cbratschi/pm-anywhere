@@ -8,6 +8,12 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Compare entries in a frame strip and its client. ' +
+        'Move B between parents, hide and show the strips, then read all four values.';
+
     AppTitle = 'PM Strip Probe 1.0';
     NoResource = 0;
     NoHandle = 0;
@@ -73,9 +79,10 @@ const
     GroupFieldX = 30;
     GroupFieldY = (GroupH - EntryH) div 2;
     CaptionLift = (EntryH - LineH) div 2;
-    ButtonW = 82;
     ButtonH = 26;
-    ButtonStep = ButtonW + Gap;
+    ActionCount = IdClose - IdRead + 1;
+    ButtonStep = (BodyWidth - Sides * Edge + Gap) div (ActionCount + 1); { Include Help. }
+    ButtonW = ButtonStep - Gap;
     ReadoutY = Edge + ButtonH + 2 * Gap;
     RailTextY = BodyHeight - Edge - LineH;
 
@@ -132,6 +139,7 @@ type
         procedure ReadValues;
         procedure ChangeGroup(Reparent: Bool);
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PStripFrame = ^TStripFrame;
@@ -331,11 +339,23 @@ begin
     end;
 end;
 
+procedure TBody.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TBody.SetupWindow;
 var
     I: Long;
     Info: PLine;
     Action: PAction;
+    Purpose: PHelpButton;
 begin
     Reads := 0;
     New(Info, Init(@Self, IdGuide, 'Client fields C and D   /   Read samples all four entries',
@@ -355,6 +375,8 @@ begin
     New(Action, InitAction(@Self, IdMove, 'Move B'));
     New(Action, InitAction(@Self, IdParent, 'Parent B'));
     New(Action, InitAction(@Self, IdClose, 'Close'));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge + ActionCount * ButtonStep, Edge, ButtonW, ButtonH));
     inherited SetupWindow;
 end;
 

@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Compare matching controls in a frame strip and the client. ' +
+        'Press Read both, cycle Cover and check which control has focus. ' +
+        'Hold a button and drag away to test mouse capture.';
+
     AppTitle = 'PM Frame Controls 1.0';
     NoResource = 0;
     NoHandle = 0;
@@ -95,6 +102,7 @@ const
     ActionStart = Edge + Sides * ActionStep;
     CoverX = ActionStart + ActionStep;
     DelayX = CoverX + ActionStep;
+    HelpX = DelayX + ActionStep;
     ReportY = Edge + ButtonH + Gap;
     ReportW = BandW - Sides * Edge;
     BodyY = ReportY + Readouts * LineH;
@@ -183,6 +191,7 @@ type
         procedure ReadUpper;
         procedure ReadClient;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PBandFrame = ^TBandFrame;
@@ -422,10 +431,22 @@ begin
     else inherited WMCommand(Msg);
 end;
 
+procedure TBody.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TBody.SetupWindow;
 var
     I: Long;
     Action: PAction;
+    Purpose: PHelpButton;
 begin
     Row.Build(@Self, BodyBase, BodyY, 'Client', 'Read client', 'client');
     for I := 1 to Readouts do
@@ -437,6 +458,8 @@ begin
     New(Action, InitAction(@Self, IdCover, 'Cover', CoverX, Edge, True));
     New(Action, InitAction(@Self, IdDelay, 'After 2s', DelayX, Edge, True));
     Mode := Exposed;
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        HelpX, Edge, BandW - Edge - HelpX, ButtonH));
     inherited SetupWindow;
     Row.Prepare(@Self);
     Lines[TopRow]^.Display('Choose Read both to compare the two sets of controls.');

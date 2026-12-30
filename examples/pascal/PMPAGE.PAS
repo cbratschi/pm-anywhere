@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi, Warp4;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Compare automatic and manual notebook page sizes. ' +
+        'Narrow the page, press Read and compare the target positions. ' +
+        'Click each target and check the hit counts.';
+
     AppTitle = 'PM Page Sizing 1.0';
     NoResource = 0;
     NoPage = 0;
@@ -44,10 +51,10 @@ const
     Sides = 2;
     OffsetX = -32; { Conversion test with a signed nonzero origin. }
     OffsetY = 17;
-    ButtonW = 86;
+    BookW = 638; { Preserve the page measurements when the action row changes. }
     ButtonH = 26;
     Buttons = IdClose - IdWide + 1;
-    BookW = Buttons * (ButtonW + Gap) - Gap;
+    ButtonW = (BookW + Gap) div (Buttons + 1) - Gap; { One more slot for Help. }
     BookH = 180;
     TabW = 110;
     TabH = 26;
@@ -133,6 +140,7 @@ type
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
         procedure Report(Offset: Boolean);
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PSizeFrame = ^TSizeFrame;
@@ -425,6 +433,17 @@ begin
     Report(Action = IdOffset);
 end;
 
+procedure TSizeView.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TSizeView.SetupWindow;
 const
     Captions: array[IdWide..IdClose] of String[10] =
@@ -433,6 +452,7 @@ var
     I: Long;
     Action: PAction;
     Buffer: TBuffer;
+    Purpose: PHelpButton;
 begin
     Ready := False;
     Book := New(PSizeBook, Init(@Self, IdBook, Margin, BookY, BookW, BookH, AutoFlags));
@@ -442,6 +462,8 @@ begin
             LineY + (Rows - I) * RowH, BookW, RowH, MaxLine));
     for I := IdWide to IdClose do
         New(Action, InitAction(@Self, I, StrPCopy(Buffer, Captions[I])));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Margin + Buttons * (ButtonW + Gap), Margin, ButtonW, ButtonH));
     inherited SetupWindow;
     Ready := True;
     Report(False);

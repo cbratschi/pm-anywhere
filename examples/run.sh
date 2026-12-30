@@ -49,7 +49,7 @@ example=${1:---help}
 
 if [ -n "$local_examples" ]; then
     case "$example" in
-        pmcalc|pmtree|qplay|mdiedit|fbthumb|fbcenter|controls|pmcheck|pmtrace|pmentry|pmpane|pmps|pmorder|pmkeys|pmstack|pmclip|pmlist|pmbook|pmstrip|pmpage|pmband|pmdesk|pmbound|pmdlg|pmlimit|pmsbmp|help|hlp|--web)
+        pmcalc|pmtree|qplay|wave|gllogo|mesh|mdiedit|fbthumb|fbcenter|controls|pmcheck|pmtrace|pmentry|pmpane|pmps|pmorder|pmkeys|pmstack|pmclip|pmlist|pmbook|pmstrip|pmpage|pmband|pmdesk|pmbound|pmdlg|pmlimit|pmsbmp|pmsize|pmerase|pmrgn|pmpipe|pmtext|pmthread|help|hlp|--web)
             exec sh "$local_examples" "$@"
             ;;
     esac
@@ -74,17 +74,45 @@ case "$example" in
         launch pm -file-browser "$@"
         ;;
 
-    controls)
-        source_file=$pascal/CONTROLS.PAS
+    mdiedit)
+        require_file "$apps/mdiedit.zip"
+        launch pm "$@" "$apps/mdiedit.zip"
+        ;;
+
+    fbcenter)
+        require_file "$apps/fbrowser.zip"
+        launch pm "$@" -member FBCENTER.EXE "$apps/fbrowser.zip"
+        ;;
+
+    fbthumb)
+        require_file "$apps/fbrowser.zip"
+        require_file "$apps/JULIA.BMP"
+        require_file "$apps/SPIRAL.BMP"
+
+        launch pm "$@" -member FBTHUMB.EXE -import-dir PHOTOS -args 'C:\PHOTOS' \
+            "$apps/fbrowser.zip" "$apps/JULIA.BMP" "$apps/SPIRAL.BMP"
+        ;;
+
+    controls|pmcheck|pmtrace|pmentry|pmpane|pmps|pmorder|pmkeys|pmstack|pmclip|pmlist|pmbook|pmstrip|pmpage|pmband|pmdesk|pmbound|pmdlg|pmlimit|pmsbmp|pmsize|pmerase|pmrgn|pmpipe|pmtext|pmthread)
+        # The package contains the gallery. Additional PMApp sources live in a checkout.
+        if [ "$example" = controls ]; then
+            source_file=$pascal/CONTROLS.PAS
+        else
+            name=$(printf '%s' "$example" | LC_ALL=C tr 'a-z' 'A-Z')
+            source_file=$root/examples/pascal/$name.PAS
+        fi
+
         require_file "$source_file"
         require_file "$bin/vpc"
         require_file "$bin/pm"
 
         # Keep the compiled LX private to this invocation, including on errors.
         work=$(mktemp -d "${TMPDIR:-/tmp}/pm-controls.XXXXXXXX")
-        trap 'rm -f "$work/CONTROLS.EXE"; rmdir "$work"' EXIT
-        "$bin/vpc" -o "$work/CONTROLS.EXE" "$source_file"
-        "$bin/pm" "$@" "$work/CONTROLS.EXE"
+        output=$work/${source_file##*/}
+        output=${output%.PAS}.EXE
+        trap 'rm -f "$output"; rmdir "$work"' EXIT
+        "$bin/vpc" -o "$output" "$source_file"
+        "$bin/pm" "$@" "$output"
         ;;
 
     editor)
@@ -143,12 +171,22 @@ case "$example" in
 
     *)
         printf '%s\n' 'Usage: sh examples/run.sh NAME [arguments]' \
-            'Applications: launcher  bitmap  files  editor  mixomat  doom  pmview' \
-            'Diagnostics: controls  sound  sysbench' \
-            'afterglow  vp  vp-afterglow  playground  web'
+            'Workplace: launcher' \
+            'Programs: bitmap  files  fbthumb  fbcenter  editor  mdiedit  mixomat  pmview  doom  sysbench' \
+            'Pascal: afterglow  vp  vp-afterglow' \
+            'Browser: playground  web' \
+            'Tests: controls  sound'
+
+        if [ -f "$root/examples/pascal/PMCHECK.PAS" ] || [ -n "$local_examples" ]; then
+            printf '%s\n' 'Input and focus: pmcheck  pmtrace  pmkeys  pmlist  pmentry  pmlimit' \
+                'Dialogs and layout: pmbound  pmdlg  pmbook  pmpage  pmband  pmstrip  pmsize' \
+                'Stacking and clipping: pmorder  pmstack  pmclip  pmpane  pmdesk' \
+                'Graphics and services: pmps  pmsbmp  pmerase  pmrgn  pmpipe  pmtext  pmthread'
+        fi
 
         if [ -n "$local_examples" ]; then
-            printf '%s\n' 'Local tests: pmcalc  pmtree  mdiedit  fbthumb  fbcenter  qplay [audio]  help [book]  pmcheck  pmtrace  pmentry  pmpane  pmps  pmorder  pmkeys  pmstack  pmclip  pmlist  pmbook  pmstrip  pmpage  pmband  pmdesk  pmbound  pmdlg  pmlimit  pmsbmp' \
+            printf '%s\n' 'Local programs: pmcalc  pmtree  qplay [audio]  help [book]' \
+                'Local OpenGL programs: wave  gllogo  mesh' \
                 'Add --web before a local test, controls, files or sysbench for the offline page.'
         fi
 

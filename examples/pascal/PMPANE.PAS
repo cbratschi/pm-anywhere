@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Compare how PM clips sibling and child windows. ' +
+        'Click the same overlap on each board. Compare which pane ' +
+        'reports the click and which pixels change.';
+
     AppTitle = 'PM Pane Probe 1.0';
     NoResource = 0;
     NoHandle = 0;
@@ -40,11 +47,12 @@ const
     Edge = 10;
     Gap = 6;
     LineHeight = 18;
-    ButtonWidth = 69;
+    PageWidth = 594; { Preserve the measured client geometry, in PM pels. }
     ButtonHeight = 26;
-    ButtonStep = ButtonWidth + Gap;
-    ClientWidth = 2 * Edge + (IdClose - IdMove + 1) * ButtonStep - Gap;
-    PageWidth = ClientWidth - 2 * Edge;
+    ActionCount = IdClose - IdMove + 1;
+    ButtonStep = (PageWidth + Gap) div (ActionCount + 1); { Include Help. }
+    ButtonWidth = ButtonStep - Gap;
+    ClientWidth = PageWidth + FrameSides * Edge;
     UpY = Edge + ButtonHeight + Gap;
     DownY = UpY + LineHeight;
     ActionY = DownY + LineHeight;
@@ -141,6 +149,7 @@ type
         procedure WMButton1Down(var Msg: TMessage); virtual wm_First + wm_Button1Down;
         procedure WMButton1Up(var Msg: TMessage); virtual wm_First + wm_Button1Up;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PProbeFrame = ^TProbeFrame;
@@ -351,10 +360,22 @@ begin
     SetText(StrPCopy(Buffer, Copy(Text, 1, MaxCaption)));
 end;
 
+procedure TProbe.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TProbe.SetupWindow;
 var
     Line: PLine;
     Button: PAction;
+    Purpose: PHelpButton;
 begin
     Serial := 0;
     Moved := False;
@@ -376,6 +397,8 @@ begin
     New(Button, InitAction(@Self, IdDirect, '~Direct'));
     New(Button, InitAction(@Self, IdAll, '~Redraw all'));
     New(Button, InitAction(@Self, IdClose, 'Close'));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge + ActionCount * ButtonStep, Edge, ButtonWidth, ButtonHeight));
     inherited SetupWindow;
 end;
 

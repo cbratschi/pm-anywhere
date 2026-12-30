@@ -8,6 +8,12 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    PurposeText = 'Compare overlapping push buttons and radio buttons. ' +
+        'Hold down a button, drag out and release. ' +
+        'Compare its bevel, command count and radio notifications.';
+
     AppTitle = 'PM Stack Probe 1.0';
     NoResource = 0;
     NoHandle = 0;
@@ -48,10 +54,11 @@ const
     Sides = 2;
     Edge = 8;
     Gap = 4;
-    ActionWidth = 56;
+    PageWidth = 596; { Preserve the measured client geometry, in PM pels. }
     ActionHeight = 26;
-    ActionStep = ActionWidth + Gap;
-    PageWidth = (IdClose - IdTopA + 1) * ActionStep - Gap;
+    ActionCount = IdClose - IdTopA + 1;
+    ActionStep = (PageWidth + Gap) div (ActionCount + 1); { Include Help. }
+    ActionWidth = ActionStep - Gap;
     ClientWidth = PageWidth + Sides * Edge;
     LineHeight = 19;
     MaxCaption = 100;
@@ -158,6 +165,7 @@ type
         function Align: String;
         function Flip: String;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PStackFrame = ^TStackFrame;
@@ -401,12 +409,24 @@ begin
     ShowState;
 end;
 
+procedure TStack.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := NoResult;
+end;
+
 procedure TStack.SetupWindow;
 var
     Clip: PPanel;
     Button: PPush;
     Tool: PAction;
     Text: PLine;
+    Purpose: PHelpButton;
 
     procedure Hint(Row: Long; Caption: PChar);
     begin
@@ -459,6 +479,8 @@ begin
     New(Tool, InitAction(@Self, IdPanels, 'Panels'));
     New(Tool, InitAction(@Self, IdClear, 'Clear'));
     New(Tool, InitAction(@Self, IdClose, 'Close'));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge + ActionCount * ActionStep, Edge, ActionWidth, ActionHeight));
     inherited SetupWindow;
     Clear;
     Action^.Display('Click the overlap and the exposed ends. Compare the counts.');

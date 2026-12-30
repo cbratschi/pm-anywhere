@@ -10,6 +10,13 @@ uses
     PMApp, OS2Def, OS2Base, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Check that the window responds while four workers run. ' +
+        'Click the client area to start. Click again during the calculation ' +
+        'and resize the window. Check the final result.';
+
     JobCount = 4;
     StackBytes = 16 * 1024;
     BlockCount = 64;
@@ -22,6 +29,10 @@ const
     ProgressMsg = wm_User + 1;
     FinishMsg = wm_User + 2;
 
+    AppTitle = 'PMApp worker threads';
+    Edge = 8; { Footer button geometry in logical PM pels. }
+    HelpWidth = 72;
+    HelpHeight = 26;
     TitleRows = 2;
     FooterRows = 1;
     MarginDivisor = 10; { Inset each side by a tenth of the client width. }
@@ -38,11 +49,13 @@ type
 
     PView = ^TView;
     TView = object(TWindow)
+        procedure SetupWindow; virtual;
         procedure Paint(PS: HPS; var R: RectL); virtual;
         procedure Start;
         procedure WMButton1Down(var Msg: TMessage); virtual wm_First + wm_Button1Down;
         procedure Progress(var Msg: TMessage); virtual wm_First + ProgressMsg;
         procedure Finish(var Msg: TMessage); virtual wm_First + FinishMsg;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PFrame = ^TFrame;
@@ -85,6 +98,26 @@ begin
 
     WinPostMsg(Window, FinishMsg, Index, Value);
     Calculate := no_Error;
+end;
+
+procedure TView.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
+procedure TView.SetupWindow;
+var
+    Purpose: PHelpButton;
+begin
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge, Edge, HelpWidth, HelpHeight));
+    inherited SetupWindow;
 end;
 
 procedure TView.Start;
@@ -190,7 +223,7 @@ end;
 
 procedure TDemo.InitMainWindow;
 begin
-    MainWindow := New(PFrame, Init(nil, 'PMApp worker threads'));
+    MainWindow := New(PFrame, Init(nil, AppTitle));
 end;
 
 begin

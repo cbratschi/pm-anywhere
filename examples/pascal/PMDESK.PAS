@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Check the stacking of desktop windows and a transparent badge. ' +
+        'Show the layers and click the overlap and the badge. ' +
+        'Press F6 to change the order, then try again.';
+
     AppTitle = 'PM Desktop Layers 1.0';
     GuideText = 'Cascade gives Right focus. F6 switches order. Esc steps back.';
     NoResource = 0;
@@ -41,11 +48,12 @@ const
     Edge = 12;
     Gap = 8;
     LineH = 20;
-    ButtonW = 94;
+    LineW = 502; { Preserve the measured client geometry, in PM pels. }
     ButtonH = 26;
-    Step = ButtonW + Gap;
-    BodyW = Sides * Edge + (IdClose - IdPair + 1) * Step - Gap;
-    LineW = BodyW - Sides * Edge;
+    ActionCount = IdClose - IdPair + 1;
+    Step = (LineW + Gap) div (ActionCount + 1); { Include Help. }
+    ButtonW = Step - Gap;
+    BodyW = LineW + Sides * Edge;
     StateY = Edge + ButtonH + Gap;
     EventY = StateY + LineH;
     RightY = EventY + LineH + Edge;
@@ -105,6 +113,7 @@ type
         procedure Report(What: String);
         procedure WMButton1Down(var Msg: TMessage); virtual wm_First + wm_Button1Down;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PDeskFrame = ^TDeskFrame;
@@ -254,9 +263,21 @@ begin
     SetText(StrPCopy(Buffer, Copy(Text, 1, MaxLine)));
 end;
 
+procedure TBody.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TBody.SetupWindow;
 var
     Button: PAction;
+    Purpose: PHelpButton;
 begin
     Linked := False;
     LeftOnTop := False;
@@ -273,6 +294,8 @@ begin
     Badge := New(PLayer, InitLayer(@Self, IdBadge, BadgeW, clr_DarkGreen, 'Pass through'));
     RightLayer := New(PLayer, InitLayer(@Self, IdRight, LayerW, clr_DarkRed, 'Right'));
     LeftLayer := New(PLayer, InitLayer(@Self, IdLeft, LayerW, clr_DarkBlue, 'Left'));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge + ActionCount * Step, Edge, ButtonW, ButtonH));
     inherited SetupWindow;
 end;
 

@@ -8,6 +8,12 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Trace sibling order, pointer hits and radio groups. ' +
+        'Move B, enumerate again and check which radio button has focus.';
+
     AppTitle = 'PM Order Probe 1.0';
     NoHandle = 0;
     NoResource = 0;
@@ -39,10 +45,11 @@ const
     Gap = 6;
     CountPerPanel = 3;
     MaxSteps = CountPerPanel + 1; { Allow a final NULL, bound a broken loop. }
-    ButtonWidth = 69;
+    PageWidth = 594; { Preserve the measured client geometry, in PM pels. }
     ButtonHeight = 26;
-    ButtonStep = ButtonWidth + Gap;
-    PageWidth = (IdClose - IdEnum + 1) * ButtonStep - Gap;
+    ActionCount = IdClose - IdEnum + 1;
+    ButtonStep = (PageWidth + Gap) div (ActionCount + 1); { Include Help. }
+    ButtonWidth = ButtonStep - Gap;
     ClientWidth = PageWidth + 2 * Edge;
     CellStep = PageWidth div CountPerPanel;
     CellWidth = CellStep - Gap;
@@ -112,6 +119,7 @@ type
         procedure RadioPage(Action: Long);
         procedure WMRefresh(var Msg: TMessage); virtual wm_First + RefreshMsg;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     POrderFrame = ^TOrderFrame;
@@ -499,10 +507,22 @@ begin
     Flush;
 end;
 
+procedure TOrder.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TOrder.SetupWindow;
 var
     Button: PAction;
     I: Long;
+    Purpose: PHelpButton;
 begin
     Count := 0;
     Ready := False;
@@ -527,6 +547,8 @@ begin
     New(Button, InitAction(@Self, IdRead, '~Read'));
     New(Button, InitAction(@Self, IdClear, 'C~lear'));
     New(Button, InitAction(@Self, IdClose, 'Close'));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge + ActionCount * ButtonStep, Edge, ButtonWidth, ButtonHeight));
     inherited SetupWindow;
     Ready := True;
     Log('Enum compares two passes across NULL with a fresh enumeration.');

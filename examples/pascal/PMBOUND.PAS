@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Measure PM entry fields with and without a margin. ' +
+        'Repeat a move, then change the position. Compare the rectangles ' +
+        'and the flags reported during adjustment.';
+
     AppTitle = 'PM Entry Bounds 1.0';
     NoHandle = 0;
     NoResource = 0;
@@ -53,11 +60,11 @@ const
     RowPitch = 35;
     LineHeight = 17;
     ButtonY = Edge;
-    ButtonWidth = 88;
+    InnerWidth = 652; { Fixed width of the position reports, in PM pels. }
     ButtonHeight = 26;
-    ButtonStep = ButtonWidth + Gap;
     ColumnCount = IdClose - IdRead + 1;
-    InnerWidth = ColumnCount * ButtonStep - Gap;
+    ButtonStep = (InnerWidth + Gap) div (ColumnCount + 1); { Reserve the last slot for Help. }
+    ButtonWidth = ButtonStep - Gap;
     ClientWidth = Edge + InnerWidth + Edge;
     ResultWidth = ClientWidth - ResultX - Edge;
     StatusY = ButtonY + ButtonHeight + Gap;
@@ -108,6 +115,7 @@ type
         procedure SetupWindow; virtual;
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PBoundsFrame = ^TBoundsFrame;
@@ -296,10 +304,22 @@ begin
     WinFillRect(PS, Rect, sysclr_DialogBackground);
 end;
 
+procedure TBounds.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TBounds.SetupWindow;
 var
     Line: PLine;
     Button: PAction;
+    Purpose: PHelpButton;
 begin
     Serial := NoRecord;
     New(Line, Init(@Self, IdHeading, 'Sizing', Edge, HeaderY, LabelWidth, LineHeight, CaptionLimit));
@@ -327,6 +347,8 @@ begin
     Reuse := New(PAction, InitAction(@Self, IdReuse, 'Re~use +1'));
     New(Button, InitAction(@Self, IdClose, 'Close'));
 
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge + ColumnCount * ButtonStep, ButtonY, ButtonWidth, ButtonHeight));
     inherited SetupWindow;
     ShowBounds('Initial', NoErrors);
 end;
