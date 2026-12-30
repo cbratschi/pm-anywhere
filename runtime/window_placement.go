@@ -53,13 +53,8 @@ func (m *Machine) winStoreWindowPos(p params) int {
     hwnd := p[2]
     record := windowPlacement{
         origin:     view.origins[hwnd],
-        size:       view.sizes[hwnd],
+        size:       view.positionSize(hwnd),
         attributes: make(map[int][]byte),
-    }
-
-    if hwnd == view.frameHWND && view.standardDialogFrame() {
-        //fixed dialogs accept outer dimensions when restoring their frame
-        record.size, _ = view.frameBounds()
     }
 
     for entry, data := range view.windows.parameters {

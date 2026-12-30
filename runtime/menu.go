@@ -38,63 +38,112 @@ func (item Menu) RightAligned() bool {
     return strings.EqualFold(name, "Help") || strings.EqualFold(name, "Hilfe")
 }
 
-// parseMenu decodes nested RT_MENU records, retaining command IDs and mnemonic
-// markers. Each submenu has its own inclusive length and item count.
+// menuHeaderBytes covers the PMWIN.H MT fields preceding the first item.
+// In a version 0 template the length's high word is zero. The OS/2 Warp
+// PM Programming Reference, volume 2, chapter 31 defines the packed length
+// and version as separate USHORTs. Version 1 adds a PRESPARAMS offset.
+const (
+    menuHeaderBytes   = 5 * wordBytes
+    extendedMenuBytes = menuHeaderBytes + wordBytes
+    menuVersionBase   = 0
+    menuVersionParams = 1
+
+    //bound label scans and recursion across nested guest items
+    maxMenuLabelBytes = 256
+    maxMenuDepth      = 8
+)
+
+// parseMenu decodes one packed MT from RT_MENU or WinCreateMenu. A complete
+// empty menu has a non-nil slice. Invalid input returns nil without consuming
+// anything. Child templates cannot borrow a terminator or item from a sibling.
 func parseMenu(r *reader, depth int) []Menu {
-    check(depth <= 8, "menu nesting")
+    const (
+        itemBytes    = 3 * wordBytes // MTI style, attributes and command ID before the label.
+        noParameters = 0             // No trailing PRESPARAMS block.
+    )
 
-    start := r.p
-    end := start + r.u16()
+    data := r.data[r.p:]
 
-    r.take(4)
+    if depth > maxMenuDepth || len(data) < menuHeaderBytes {
+        return nil
+    }
 
-    header := r.u16()
-    count := r.u16()
-    itemsEnd := end
+    size := int(le.Uint16(data))
+    version := int(le.Uint16(data[wordBytes:]))
+
+    if size < menuHeaderBytes || size > len(data) ||
+        version != menuVersionBase && version != menuVersionParams {
+        return nil
+    }
+
+    record := reader{data: data[:size], p: dwordBytes}
+    codePage := record.u16()
+    header := record.u16()
+    count := record.u16()
+
+    //version zero also occurs with a reserved word and an inline MTI
+    if version == menuVersionParams && header != extendedMenuBytes {
+        return nil
+    }
 
     //a MENUTEMPLATE with presentation parameters stores their offset at byte ten
-    if header == 12 {
-        if offset := r.u16(); offset != 0 {
-            itemsEnd = start + offset
+    if header == extendedMenuBytes {
+        if size < extendedMenuBytes {
+            return nil
+        }
 
-            check(itemsEnd >= r.p && itemsEnd + 4 <= end, "invalid menu parameter offset")
+        if offset := record.u16(); offset != noParameters {
+            if offset < extendedMenuBytes || offset + dwordBytes > size ||
+                int(le.Uint32(record.data[offset:])) != size - offset - dwordBytes {
+                return nil
+            }
+
+            record.data = record.data[:offset]
         }
     }
 
-    check(count <= maxMenuItems, "too many menu items")
-
-    var items []Menu
-
-    for range count {
-        style := r.u16()
-        flags := r.u16()
-        item := Menu{ID: r.u16(), attributes: flags, style: style}
-
-        if style & misSeparator == 0 {
-            n := bytes.IndexByte(r.data[r.p:], 0)
-
-            check(n >= 0 && n <= 256, "bad menu text")
-
-            item.Label = decode(r.take(n))
-
-            r.u8()
-        }
-
-        if style & misSubmenu != 0 {
-            item.Children = parseMenu(r, depth + 1)
-        }
-
-        items = append(items, item)
+    if count > maxMenuItems || count * itemBytes > len(record.data) - record.p {
+        return nil
     }
 
-    check(r.p == itemsEnd, "invalid menu size")
+    items := make([]Menu, count)
 
-    if itemsEnd != end {
-        size := r.u32()
+    for i := range items {
+        if len(record.data) - record.p < itemBytes {
+            return nil
+        }
 
-        check(size == end - r.p, "invalid menu parameter size")
-        r.take(size)
+        item := &items[i]
+        item.style = record.u16()
+        item.attributes = record.u16()
+        item.ID = record.u16()
+
+        if item.style & misSeparator == 0 {
+            n := bytes.IndexByte(record.data[record.p:], 0)
+
+            if n < 0 || n > maxMenuLabelBytes {
+                return nil
+            }
+
+            item.Label = dialogCaption(record.take(n), codePage)
+
+            record.u8()
+        }
+
+        if item.style & misSubmenu != 0 {
+            item.Children = parseMenu(&record, depth + 1)
+
+            if item.Children == nil {
+                return nil
+            }
+        }
     }
+
+    if record.p != len(record.data) {
+        return nil
+    }
+
+    r.p += size
 
     return items
 }

@@ -241,7 +241,7 @@ func (m *Machine) standardWindow(p params, class classReference) int {
             m.words(clientOut, client)
         }
 
-        m.resize(bounds[0], bounds[1])
+        m.startupSize = m.resize(bounds[0], bounds[1])
 
         return m.frameHWND
     }
@@ -266,7 +266,11 @@ func (m *Machine) standardWindow(p params, class classReference) int {
     owner.focus = nullHandle
 
     m.send(owner.clientHWND, create, unusedParam, unusedParam)
-    owner.resize(bounds[0], bounds[1])
+
+    //WM_CREATE may already have sized the frame and notified its client
+    if owner.clientRequest == (pair{}) {
+        owner.startupSize = owner.resize(bounds[0], bounds[1])
+    }
 
     return owner.frameHWND
 }
@@ -283,7 +287,7 @@ func (m *Machine) childWindow(p params) int {
     }
 
     parent, classID, caption := p[0], class.system, p[2]
-    left, width, height, id := p[4], p[6], p[7], p[10]
+    left, bottom, width, height, id := p[4], p[5], p[6], p[7], p[10]
     handle := m.next()
 
     if classID == wcMenu && len(m.loadedMenus) >= maxLoadedMenus {
@@ -311,10 +315,14 @@ func (m *Machine) childWindow(p params) int {
         width, height = entryTextSize(title, int(int32(width)), int(int32(height)), entryDeviceUnit)
     }
 
+    if classID == wcEntryField {
+        left, bottom, width, height = entryWindowBounds(p[3], swpMove | swpSize, left, bottom, width, height)
+    }
+
     m.children[pair{parent, id}] = handle
     m.values[pair{handle, qwsID}] = id
     m.sizes[handle] = pair{width, height}
-    m.origins[handle] = pair{int(int32(left)), int(int32(p[5]))}
+    m.origins[handle] = pair{int(int32(left)), int(int32(bottom))}
     m.titles[handle] = title
     m.values[pair{handle, qwlStyle}] = p[3]
 
@@ -328,13 +336,7 @@ func (m *Machine) childWindow(p params) int {
         m.loadedMenus[handle] = nil
 
         if id == fidMenu && p[3] & msActionBar != 0 {
-            if parent == m.frameHWND {
-                m.attachMenu(handle)
-
-                m.frameFlags |= fcfMenu
-            } else if child := m.childFrame(parent); child != nil {
-                child.flags |= fcfMenu
-            }
+            m.bindActionBar(parent, handle)
         }
 
         return handle
@@ -388,6 +390,12 @@ func (m *Machine) childWindow(p params) int {
 
         c := m.registerControl(item, p[8])
         data := p[11]
+
+        //a scrollbar subclass can paint its entire track before accepting any input
+        if classID == wcScrollbar && !m.hiddenWindow(handle) &&
+            parent != hwndObject && !m.clientRect(handle).Empty() {
+            m.post(event{handle, paint})
+        }
 
         if classID == wcListBox {
             m.measureListItem(c, litNone)
@@ -484,7 +492,8 @@ func (m *Machine) sendWindowMessage(p params) int {
 }
 
 // nextMessage decodes WinGetMsg or WinPeekMsg and fills a guest QMSG only
-// for a match. The two calls share the filter and differ on removal and quit.
+// for a match. An empty poll after a complete screen copy yields to the host
+// after returning FALSE to the caller. It never retries the import as a wait.
 func (m *Machine) nextMessage(p params, blocking bool) int {
     qmsg, flags := p[1], p[5]
 

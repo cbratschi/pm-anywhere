@@ -37,6 +37,25 @@ func dialogActivation(flags, code int) bool {
     return false
 }
 
+// dialogKey identifies WM_CHAR events for default dialog or frame processing.
+// Keep group navigation on the focused radio's owner chain so an unrelated
+// control or a stale key cannot move a different group's selection.
+func (p *Presentation) dialogKey(target, flags, code int) bool {
+    if dialogActivation(flags, code) {
+        return true
+    }
+
+    if flags & (kcVirtualKey | kcKeyUp | kcAlt | kcCtrl) != kcVirtualKey ||
+        !radioArrow(code >> wordBits & wordMask) {
+        return false
+    }
+
+    button := p.controls[p.focus]
+
+    return button != nil && button.radioButton() &&
+        (target == p.focus || target == p.controlOwner(p.focus) || p.isDescendant(p.focus, target))
+}
+
 // activationButton finds the focused push button or the first enabled
 // BS_DEFAULT on the active page. A child frame cannot activate its siblings.
 func (p *Presentation) activationButton(target int) int {
@@ -66,10 +85,16 @@ func (p *Presentation) activationButton(target int) int {
     return chosen
 }
 
-// defaultActivation processes a dialog or frame WM_CHAR according to PM
+// defaultDialogKey processes a dialog or frame WM_CHAR according to PM
 // Reference III, WM_CHAR (Default Dialogs) and WM_CHAR (in Frame Controls).
-func (m *Machine) defaultActivation(target, flags, code int, dialog bool) int {
-    if code >> wordBits & wordMask == vkEsc {
+func (m *Machine) defaultDialogKey(target, flags, code int, dialog bool) int {
+    vk := code >> wordBits & wordMask
+
+    if radioArrow(vk) {
+        return m.moveRadio(vk)
+    }
+
+    if vk == vkEsc {
         m.post(event{target, command, didCancel, cmdSrcPushButton})
 
         return pmTrue

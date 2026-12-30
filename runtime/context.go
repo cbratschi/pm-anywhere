@@ -9,24 +9,91 @@ import (
 // maxLoadedMenus bounds the number of menu windows owned by one presentation.
 const maxLoadedMenus = 128
 
-// ContextMenu is a PM menu posted by WinPopupMenu. Coordinates are relative
+// ContextMenu is a PM popup posted by WinPopupMenu or a stock control. Coordinates are relative
 // to the top-left of the client, including any frame controls on its left.
 type ContextMenu struct {
     Handle, Owner, X, Y int
     Items               []Menu
+    pageBook            *notebook // A control-owned page list sends notebook notifications instead of commands.
 }
 
-// loadMenu keeps each loaded instance private. PMApp modifies the resource
-// with MM_* messages before showing it, including a dynamic Back command.
-func (m *Machine) loadMenu(resource []byte) int {
-    if len(resource) == 0 || len(m.loadedMenus) >= maxLoadedMenus {
-        return 0
+// bindActionBar attaches a WC_MENU with FID_MENU to the corresponding
+// standard or embedded frame. WM_UPDATEFRAME handles its final placement.
+func (p *Presentation) bindActionBar(parent, handle int) {
+    if parent == p.frameHWND {
+        p.attachMenu(handle)
+
+        p.frameFlags |= fcfMenu
+    } else if child := p.childFrame(parent); child != nil {
+        child.flags |= fcfMenu
+    }
+}
+
+// refreshActionBar follows FID_MENU after an ID, parent or lifetime
+// change. A displaced bar can become active again if its successor leaves.
+// A detached menu retains its own tree for subsequent reattachment.
+func (p *Presentation) refreshActionBar(frame int) {
+    bar := p.children[pair{frame, fidMenu}]
+
+    if p.parents[bar] == frame && p.systemClasses[bar] == wcMenu &&
+        p.values[pair{bar, qwlStyle}] & msActionBar != 0 && p.liveWindow(bar) {
+        p.bindActionBar(frame, bar)
+
+        return
     }
 
-    h := m.next()
-    m.loadedMenus[h] = parseMenu(&reader{resource, 0}, 0)
+    if frame == p.frameHWND {
+        *p.actionBar() = nil
+        p.menuHWND = nullHandle
+        p.frameFlags &^= fcfMenu
+    } else if child := p.childFrame(frame); child != nil {
+        child.flags &^= fcfMenu
+    }
+}
 
-    return h
+// loadMenu creates a private WC_MENU from a resource or caller-owned MT.
+// PM2.INF topics 333 and 1426 assign FID_MENU and the same owner and parent.
+// PMApp modifies the resource with MM_* messages before showing it,
+// including a dynamic Back command.
+func (m *Machine) loadMenu(parent int, resource []byte) int {
+    view := m.messageFrame(parent)
+
+    if !view.liveWindow(parent) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    if len(view.loadedMenus) >= maxLoadedMenus {
+        return m.pmFailure(pmerrResourceDepletion)
+    }
+
+    items := parseMenu(&reader{data: resource}, 0)
+
+    if items == nil {
+        return nullHandle
+    }
+
+    if view != m.Presentation {
+        defer m.enterFrame(view)()
+    }
+
+    handle := m.next()
+    m.loadedMenus[handle] = items
+    m.systemClasses[handle] = wcMenu
+    m.parents[handle] = parent
+    m.owners[handle] = parent
+    m.values[pair{handle, qwsID}] = fidMenu
+    key := pair{parent, fidMenu}
+
+    //a replacement can be loaded while the previous menu still exists
+    m.children[key] = handle
+
+    if parent == m.frameHWND || m.childFrame(parent) != nil {
+        m.values[pair{handle, qwlStyle}] = msActionBar | wsVisible
+
+        m.bindActionBar(parent, handle)
+    }
+
+    return handle
 }
 
 // findMenuItem searches the addressed menu before visiting its submenus.
@@ -155,6 +222,9 @@ func (m *Machine) insertMenuItem(h int, items []Menu, address, text int) int {
         item.submenu = child
         item.Children = m.loadedMenus[child]
         item.DefaultID = m.defaults[child]
+
+        m.moveChildID(child, h)
+
         m.parents[child] = h
     }
 
@@ -400,6 +470,16 @@ func (m *Machine) submenuHandle(parent int, item *Menu) int {
     return item.submenu
 }
 
+// actionBarOwner returns the owner of a real WC_MENU, including an explicit
+// disown. A presentation without a menu window notifies its client directly.
+func (p *Presentation) actionBarOwner() int {
+    if p.systemClasses[p.menuHWND] == wcMenu {
+        return p.controlOwner(p.menuHWND)
+    }
+
+    return p.clientHWND
+}
+
 // TrackSubmenu notifies the guest when a frame or popup cascade opens or closes.
 // It returns the current entries after WM_INITMENU, or nil on dismissal
 // or a stale request. Any guest execution error is returned to the host.
@@ -408,7 +488,7 @@ func (m *Machine) TrackSubmenu(id int, opening bool) ([]Menu, error) {
         return nil, nil
     }
 
-    root, owner, items := m.menuHWND, m.clientHWND, m.Menu
+    root, owner, items := m.menuHWND, m.actionBarOwner(), m.Menu
     popup := m.Context
 
     if popup != nil {
@@ -439,7 +519,7 @@ func (m *Machine) TrackSubmenu(id int, opening bool) ([]Menu, error) {
         message = wmInitMenu
     }
 
-    m.post(event{owner, message, id, handle})
+    m.postControl(event{owner, message, id, handle})
 
     //submenu requests return the final branch synchronously, without a frame message
     for {
@@ -474,7 +554,9 @@ func (m *Machine) TrackSubmenu(id int, opening bool) ([]Menu, error) {
 // Pair WM_INITMENU with WM_MENUEND so the next command can invalidate it.
 // Nested checkmarks are queried separately when the host opens a cascade.
 func (m *Machine) prepareMenuLabels() {
-    if !m.manualFrame || m.modal != nil || m.procs[m.clientHWND] == 0 {
+    owner := m.actionBarOwner()
+
+    if !m.manualFrame || m.modal != nil || owner == nullHandle {
         return
     }
 
@@ -490,8 +572,8 @@ func (m *Machine) prepareMenuLabels() {
                 break
             }
 
-            m.send(m.clientHWND, wmInitMenu, menu.ID, menu.submenu)
-            m.send(m.clientHWND, wmMenuEnd, menu.ID, menu.submenu)
+            m.sendWindowMessage(params{owner, wmInitMenu, menu.ID, menu.submenu})
+            m.sendWindowMessage(params{owner, wmMenuEnd, menu.ID, menu.submenu})
 
             break
         }
@@ -508,11 +590,25 @@ func (m *Machine) releaseMenu(h int) {
         m.releaseMenu(item.submenu)
     }
 
+    parent := m.parents[h]
+    wasBar := h == m.menuHWND ||
+        m.systemClasses[h] == wcMenu && m.values[pair{h, qwlStyle}] & msActionBar != 0
+
+    //MM_DELETEITEM can discard a loaded branch without WinDestroyWindow
+    if id, found := m.storedWindowID(h); found {
+        m.releaseChildID(pair{m.parents[h], id}, h)
+        delete(m.values, pair{h, qwsID})
+    }
+
     delete(m.parents, h)
     delete(m.owners, h)
     delete(m.systemClasses, h)
     delete(m.loadedMenus, h)
     delete(m.defaults, h)
+
+    if wasBar {
+        m.refreshActionBar(parent)
+    }
 }
 
 // syncMenu reconnects resized branches and their default commands through submenu handles.
@@ -604,18 +700,65 @@ func (m *Machine) postMenu(p params) int {
 
     m.syncMenu(items)
 
-    pos, base := m.origin(p[0]), m.origin(m.clientHWND)
-    x := pos[0] + int(int32(p[3])) - base[0]
-    y := m.sizes[m.clientHWND][1] - 1 - (pos[1] + int(int32(p[4])) - base[1])
+    at := m.menuSurfacePoint(p[0], int(int32(p[3])), int(int32(p[4])))
+
+    m.Context = &ContextMenu{Handle: p[2], Owner: p[1], X: at.X, Y: at.Y, Items: items}
+
+    return pmTrue
+}
+
+// menuSurfacePoint converts a PM window-relative position to the host client surface.
+func (m *Machine) menuSurfacePoint(window, relativeX, relativeY int) image.Point {
+    pos, base := m.origin(window), m.origin(m.clientHWND)
+    x := pos[0] + relativeX - base[0]
+    y := m.sizes[m.clientHWND][1] - 1 - (pos[1] + relativeY - base[1])
 
     //the browser canvas includes the tree to the left of FID_CLIENT
     if m.InBrowser() {
         x += m.origins[m.clientHWND][0]
     }
 
-    m.Context = &ContextMenu{Handle: p[2], Owner: p[1], X: x, Y: y, Items: items}
+    return image.Pt(x, y)
+}
 
-    return 1
+// bookContext opens the PM notebook page list on a tab or border. The
+// page contents handle their own context requests. Untabbed pages use
+// their status text as described in the OS/2 PM Guide, Notebook Controls.
+func (m *Machine) bookContext(book *notebook, position int) int {
+    x, y := int(int16(position)), int(int16(position >> wordBits))
+
+    if len(book.pages) == 0 || image.Pt(x, y).In(m.pageArea(book)) {
+        return unhandledMessage
+    }
+
+    items := make([]Menu, len(book.pages))
+
+    for index, page := range book.pages {
+        label := page.tab
+
+        if label == "" {
+            label = page.status
+        }
+
+        id := index + firstBookPage
+        items[index] = Menu{ID: id, Label: label}
+
+        if id == book.active {
+            items[index].attributes = miaChecked
+        }
+    }
+
+    at := m.menuSurfacePoint(book.handle, x, y)
+    m.Context = &ContextMenu{
+        Handle:   book.handle,
+        Owner:    book.handle,
+        X:        at.X,
+        Y:        at.Y,
+        Items:    items,
+        pageBook: book,
+    }
+
+    return pmTrue
 }
 
 // endContext retires the active menu and queues its owner's notification
@@ -626,7 +769,9 @@ func (m *Machine) endContext() *ContextMenu {
     if c != nil {
         m.Context = nil
 
-        m.post(event{c.Owner, wmMenuEnd, m.windowID(c.Handle), c.Handle})
+        if c.pageBook == nil {
+            m.post(event{c.Owner, wmMenuEnd, m.windowID(c.Handle), c.Handle})
+        }
     }
 
     return c
@@ -663,7 +808,11 @@ func (m *Machine) contextCommand(id int) error {
         }
 
         if len(item.Children) == 0 && item.Label != "" && item.attributes & miaDisabled == 0 {
-            m.post(event{c.Owner, item.message(), id, cmdSrcMenu})
+            if c.pageBook == nil {
+                m.post(event{c.Owner, item.message(), id, cmdSrcMenu})
+            } else if m.books[c.Owner] == c.pageBook {
+                m.bookMessage(c.pageBook, bkmTurnToPage, id, unusedParam)
+            }
         }
     }
 

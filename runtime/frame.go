@@ -141,9 +141,35 @@ func (p *Presentation) frameBounds() (pair, pair) {
     return size, pos
 }
 
-// sizeDialogFrame converts an outer WinSetWindowPos request to the client
-// dimensions queried while the guest lays out the dialog's child windows.
-func (p *Presentation) sizeDialogFrame(width, height int) {
+// usesOuterSize identifies a standard top-level frame with PM trim around
+// the host surface. Worker windows and manual frames own their own layout.
+func (p *Presentation) usesOuterSize(hwnd int) bool {
+    return hwnd == p.frameHWND && !p.manualFrame && !p.workerFrame &&
+        !p.DesktopClient() && (!p.FixedDialog() || p.standardDialogFrame())
+}
+
+// positionSize returns the dimensions expected by WinSetWindowPos. Saving
+// and comparing an inner surface as an outer size would apply its trim twice.
+func (p *Presentation) positionSize(hwnd int) pair {
+    if p.usesOuterSize(hwnd) {
+        outer, _ := p.frameBounds()
+
+        return outer
+    }
+
+    return p.sizes[hwnd]
+}
+
+// sizeStandardFrame converts an outer WinSetWindowPos request to the host
+// surface. A regular frame can request a new host size without subscribing
+// to visible-region notifications. Fixed dialogs size themselves separately.
+func (m *Machine) sizeStandardFrame(width, height int) {
+    p := m.Presentation
+
+    if !p.standardDialogFrame() && (width > maxRasterWidth || height > maxRasterHeight) {
+        return
+    }
+
     border, header := p.frameTrim()
     width -= 2 * border[0]
     height -= 2 * border[1] + header
@@ -152,8 +178,36 @@ func (p *Presentation) sizeDialogFrame(width, height int) {
         return
     }
 
-    if p.sizes[p.frameHWND] != (pair{width, height}) {
+    if p.sizes[p.frameHWND] == (pair{width, height}) {
+        return
+    }
+
+    if p.standardDialogFrame() {
         p.resize(width, height)
+
+        return
+    }
+
+    //the host surface includes the standard scrollbars inside the frame
+    p.clientRequest = pair{width, height}
+
+    p.discardInitialSize()
+
+    change, ready := p.layoutSurface(width, height)
+
+    if !ready {
+        return
+    }
+
+    //PM2 topic 3174 requires the real WM_SIZE before any repaint
+    client := p.clientHWND
+
+    if change[2] != change[3] && !p.destroying[client] {
+        m.send(client, size, change[2], change[3])
+    }
+
+    if p.liveWindow(client) {
+        p.post(event{client, paint})
     }
 }
 
@@ -260,10 +314,6 @@ func (m *Machine) setWindowPosition(p params) {
         }
     }
 
-    _, clientSubscribed := m.visibility[m.clientHWND]
-    _, frameSubscribed := m.visibility[m.frameHWND]
-    tracksFrame := clientSubscribed || frameSubscribed
-
     if len(m.visibility) != 0 && p[6] & (swpMove | swpSize) != 0 {
         m.changeVisibility(p[0], false)
 
@@ -279,6 +329,10 @@ func (m *Machine) setWindowPosition(p params) {
     }
 
     if c := m.controls[p[0]]; c != nil {
+        if c.Class == wcEntryField && change.window == nullHandle {
+            p[2], p[3], p[4], p[5] = entryWindowBounds(c.Style, p[6], p[2], p[3], p[4], p[5])
+        }
+
         if c.Class == wcListBox && change.window == nullHandle &&
             p[6] & (swpSize | swpNoAdjust) == swpSize {
             p[5] = m.listBoxHeight(p[0], c.Style, p[5])
@@ -321,18 +375,13 @@ func (m *Machine) setWindowPosition(p params) {
         }
     }
 
-    if p[0] == m.frameHWND && p[6] & swpSize != 0 && m.standardDialogFrame() {
-        m.sizeDialogFrame(p[4], p[5])
+    if p[6] & swpSize != 0 && m.usesOuterSize(p[0]) {
+        m.sizeStandardFrame(p[4], p[5])
     }
 
-    if (m.workerFrame || !m.manualFrame && tracksFrame) &&
-        p[0] == m.frameHWND && p[6] & swpSize != 0 &&
+    if m.workerFrame && p[0] == m.frameHWND && p[6] & swpSize != 0 &&
         p[4] > 0 && p[4] <= maxRasterWidth && p[5] > 0 && p[5] <= maxRasterHeight {
         m.resize(p[4], p[5])
-
-        if tracksFrame && !m.workerFrame {
-            m.clientRequest = m.sizes[m.clientHWND]
-        }
     }
 
     if p[6] & swpSize != 0 && (p[0] != m.clientHWND || desktop) && p[0] != m.frameHWND {

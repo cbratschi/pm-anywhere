@@ -13,7 +13,7 @@ type windowState struct {
     parameters    map[pair][]byte
     colors        map[int]int
     minimized     map[int]pair
-    stacking      map[int]int // Non-default sibling ranks assigned by SWP_ZORDER.
+    stacking      map[int]int  // Non-default sibling ranks assigned by SWP_ZORDER.
     visibility    map[int]bool // Nil unless WinLockVisRegions holds a snapshot.
     lockDepth     int
     inputDisabled bool
@@ -42,7 +42,11 @@ func (m *Machine) releaseWindowState(hwnd int) {
     m.closeWindowDC(hwnd)
 
     if m.clipboard.owner == hwnd {
-        m.clipboard.owner = 0
+        m.clipboard.owner = nullHandle
+    }
+
+    if m.clipboard.viewer == hwnd {
+        m.clipboard.viewer = nullHandle
     }
 
     delete(m.windows.minimized, hwnd)

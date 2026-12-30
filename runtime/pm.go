@@ -3,6 +3,7 @@ package pm
 import (
     "fmt"
     "image"
+    "slices"
 
     "pmanywhere/internal/chrome"
     "pmanywhere/internal/pmfont"
@@ -209,7 +210,7 @@ type Presentation struct {
     queueSerial   uint64               // Monotonic post order even when several QMSG times are equal.
     queueSeen     uint64               // Last post visible to an inspection by WinGetMsg or WinPeekMsg.
     queueWait     messageFilter        // Active WinGetMsg or WinWaitMsg filter while the PM thread sleeps.
-    clientRequest pair                 // Pending logical client size requested by a subscribed PM frame.
+    clientRequest pair                 // Pending logical client size requested by a PM window.
     visibility    map[int]bool         // WinSetVisibleRegionNotify subscriptions and their last enabled state.
     updates       map[int]windowUpdate // Pending PM damage survives removal of WM_PAINT.
     serial        int                  // Last handle assigned by next.
@@ -229,6 +230,7 @@ type Presentation struct {
     gesture       primaryGesture // A delivered physical press can outlive a change in capture.
     capture       int            // Mouse capture within the guest window tree.
     focus         int            // HWND that receives keyboard input.
+    focusRevision uint64         // Distinguishes a deliberate NULLHANDLE request during activation.
     popupFocus    int            // Live focus target before entering a guest popup chain.
     pendingFocus  int            // Sibling HWND requested before the current callback returns.
     inputFocus    int            // Pending input target for the next protected PM turn.
@@ -428,15 +430,52 @@ func (p *Presentation) enqueue(e event, at pair) {
     p.queue = append(p.queue, stampMessage(e, at, p.queueSerial))
 }
 
-// resize reserves the standard frame bars before packing the old and new
-// client sizes into WM_SIZE. The shared corner belongs to neither control.
-func (p *Presentation) resize(w, h int) {
+// noSizeMessage marks the absence of a queued size. Queue serials start at one.
+const noSizeMessage = 0
+
+// discardInitialSize retires only an unobserved startup notification.
+// Other WM_SIZE messages, including guest posts, keep their position.
+func (p *Presentation) discardInitialSize() {
+    if p.startupSize > p.queueSeen {
+        for i, message := range p.queue {
+            if message.serial == p.startupSize {
+                p.queue = slices.Delete(p.queue, i, i + 1)
+
+                break
+            }
+        }
+    }
+
+    p.startupSize = noSizeMessage
+}
+
+// resize queues a host resize and returns its WM_SIZE serial. The first
+// host size can be superseded by a guest request before the queue is read.
+func (p *Presentation) resize(w, h int) uint64 {
     if len(p.visibility) > 0 && p.sizes[p.frameHWND] != (pair{w, h}) {
         p.changeVisibility(p.frameHWND, false)
 
         defer p.changeVisibility(p.frameHWND, true)
     }
 
+    change, ready := p.layoutSurface(w, h)
+
+    if !ready {
+        return noSizeMessage
+    }
+
+    p.post(change)
+
+    serial := p.queueSerial
+
+    p.post(event{p.clientHWND, paint})
+
+    return serial
+}
+
+// layoutSurface reserves the standard frame bars and packs the old and new
+// client sizes into WM_SIZE. A custom frame defers its own client layout.
+func (p *Presentation) layoutSurface(w, h int) (event, bool) {
     p.sizes[p.frameHWND] = pair{w, h}
 
     p.layoutActionBar(p.frameHWND, 0, h, w)
@@ -444,7 +483,7 @@ func (p *Presentation) resize(w, h int) {
     if p.formatted {
         p.pendingLayout = true
 
-        return
+        return event{}, false
     }
 
     side, strip := p.frameScrollInsets(w, h)
@@ -467,8 +506,32 @@ func (p *Presentation) resize(w, h int) {
     old := p.sizes[p.clientHWND]
     p.sizes[p.clientHWND] = pair{w, h}
 
-    p.post(event{p.clientHWND, size, old[0] | old[1] << wordBits, w | h << wordBits})
-    p.post(event{p.clientHWND, paint})
+    return event{p.clientHWND, size, old[0] | old[1] << wordBits, w | h << wordBits}, true
+}
+
+// ValidClientSize checks the drawing bounds for an explicit host resize.
+func ValidClientSize(extent image.Point) bool {
+    return extent.X > 0 && extent.X <= maxSurfaceAxis &&
+        extent.Y > 0 && extent.Y <= maxSurfaceAxis &&
+        extent.X * extent.Y <= maxSurfacePixels
+}
+
+// SetInitialClientSize applies a host-selected size after initial guest
+// layout. Ordinary PM resize messages reach the guest. Any subsequent
+// request made by the guest while handling them takes precedence.
+func (m *Machine) SetInitialClientSize(extent image.Point) error {
+    if !ValidClientSize(extent) {
+        return fmt.Errorf("invalid initial client dimensions")
+    }
+
+    if m.Presentation == nil || m.clientHWND == nullHandle || m.FixedDialog() ||
+        m.DesktopClient() || m.FullScreen() || m.Modal() {
+        return nil
+    }
+
+    m.clientRequest = pair{extent.X, extent.Y}
+
+    return m.Resize(extent.X, extent.Y)
 }
 
 // Resize fits the guest client and any frame scrollbar into the logical
@@ -546,11 +609,17 @@ func (m *Machine) Quit() error {
 // send processes control, menu and Help Manager requests locally or re-enters
 // a guest window procedure. Unlike post, it immediately returns the result.
 func (m *Machine) send(hwnd, msg, a, b int) int {
-    if msg == wmAdjustWindowPos && m.procs[hwnd] == nullPointer && m.systemClasses[hwnd] == wcListBox {
-        return m.adjustListPosition(hwnd, a)
+    if msg == wmAdjustWindowPos && m.procs[hwnd] == nullPointer {
+        switch m.systemClasses[hwnd] {
+            case wcEntryField:
+                return m.adjustEntryPosition(hwnd, a)
+
+            case wcListBox:
+                return m.adjustListPosition(hwnd, a)
+        }
     }
 
-    if (msg == wmHScroll || msg == wmVScroll) && m.procs[hwnd] == nullPointer &&
+    if (msg == wmHScroll || msg == wmVScroll || msg == wmInitMenu) && m.procs[hwnd] == nullPointer &&
         m.systemClasses[hwnd] == wcFrame {
         return m.frameMessage(params{hwnd, msg, a, b})
     }
@@ -560,7 +629,7 @@ func (m *Machine) send(hwnd, msg, a, b int) int {
     }
 
     if m.procs[hwnd] == nullPointer &&
-        (msg == wmChar && dialogActivation(a, b) || msg == wmSetAccelTable || msg == wmQueryAccelTable) {
+        (msg == wmChar && m.dialogKey(hwnd, a, b) || msg == wmSetAccelTable || msg == wmQueryAccelTable) {
         if m.systemClasses[hwnd] == wcFrame {
             return m.frameMessage(params{hwnd, msg, a, b})
         }
@@ -612,8 +681,9 @@ func (m *Machine) send(hwnd, msg, a, b int) int {
         return m.containerMessage(hwnd, msg, a, b)
     }
 
-    if m.systemClasses[hwnd] == wcContainer && msg == wmContextMenu && m.procs[hwnd] == nullPointer {
-        return m.containerContext(hwnd, a)
+    if msg == wmContextMenu && m.procs[hwnd] == nullPointer &&
+        (m.systemClasses[hwnd] == wcContainer || m.books[hwnd] != nil) {
+        return m.defaultMessage(params{hwnd, msg, a, b}, false)
     }
 
     if book := m.books[hwnd]; book != nil &&
@@ -644,7 +714,7 @@ func (m *Machine) send(hwnd, msg, a, b int) int {
         return m.menuMessage(hwnd, msg, a, b)
     }
 
-    if hwnd == m.menuHWND {
+    if hwnd != nullHandle && hwnd == m.menuHWND {
         if msg >= mmInsertItem && msg <= mmIsItemValid &&
             msg != mmQueryItemAttr && msg != mmSetItemAttr {
             return m.menuMessage(hwnd, msg, a, b)

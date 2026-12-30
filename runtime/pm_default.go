@@ -50,9 +50,19 @@ var frameWindowProc = &flatExport{
 
 // frameMessage handles messages forwarded to the original WC_FRAME procedure.
 func (m *Machine) frameMessage(p params) int {
-    if p[1] == wmHScroll || p[1] == wmVScroll {
+    if p[1] == wmHScroll || p[1] == wmVScroll || p[1] == wmInitMenu {
         //WC_FRAME forwards to its own FID_CLIENT and discards the reply
         view := m.messageFrame(p[0])
+
+        if p[1] == wmInitMenu {
+            //the system menu and independent popups do not initialize FID_CLIENT
+            bar := view.frameActionBar(p[0])
+
+            if bar == nullHandle || p[3] != bar && !view.isDescendant(p[3], bar) {
+                return unhandledMessage
+            }
+        }
+
         client := view.children[pair{p[0], fidClient}]
 
         if client != nullHandle && client != p[0] && view.parents[client] == p[0] && !view.destroying[client] {
@@ -62,8 +72,8 @@ func (m *Machine) frameMessage(p params) int {
         return unhandledMessage
     }
 
-    if p[1] == wmChar && dialogActivation(p[2], p[3]) {
-        return m.defaultActivation(p[0], p[2], p[3], false)
+    if p[1] == wmChar && m.dialogKey(p[0], p[2], p[3]) {
+        return m.defaultDialogKey(p[0], p[2], p[3], false)
     }
 
     if p[1] == wmQueryBorderSize {
@@ -139,8 +149,14 @@ func (m *Machine) defaultMessage(p params, dialog bool) int {
         return m.defaultHelp(p[0], p[2], p[3])
     }
 
-    if p[1] == wmContextMenu && m.systemClasses[p[0]] == wcContainer {
-        return m.containerContext(p[0], p[2])
+    if p[1] == wmContextMenu {
+        if m.systemClasses[p[0]] == wcContainer {
+            return m.containerContext(p[0], p[2])
+        }
+
+        if book := m.books[p[0]]; book != nil {
+            return m.bookContext(book, p[2])
+        }
     }
 
     if m.systemClasses[p[0]] == wcMLE &&
@@ -152,9 +168,9 @@ func (m *Machine) defaultMessage(p params, dialog bool) int {
         return result
     }
 
-    if p[1] == wmChar && dialogActivation(p[2], p[3]) {
+    if p[1] == wmChar && m.dialogKey(p[0], p[2], p[3]) {
         if dialog {
-            return m.defaultActivation(p[0], p[2], p[3], true)
+            return m.defaultDialogKey(p[0], p[2], p[3], true)
         }
 
         return m.forwardCharacter(p[0], p[2], p[3])

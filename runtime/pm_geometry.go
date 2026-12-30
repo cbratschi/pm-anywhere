@@ -81,8 +81,14 @@ func (m *Machine) winGetMaxPosition(p params) int {
 // winQueryWindowRect writes the complete window geometry in local coordinates.
 func (m *Machine) winQueryWindowRect(p params) int {
     view := m.messageFrame(p[0])
+    rect := view.clientRect(p[0])
 
-    m.putGPIRect(p[1], view.clientRect(p[0]))
+    if view.usesOuterSize(p[0]) {
+        extent, _ := view.frameBounds()
+        rect.Max = image.Pt(extent[0], extent[1])
+    }
+
+    m.putGPIRect(p[1], rect)
 
     return pmTrue
 }
@@ -94,8 +100,8 @@ func (m *Machine) winQueryWindowPos(p params) int {
     return pmTrue
 }
 
-// windowPosition returns the complete WinQueryWindowPos state in
-// WinSetWindowPos argument order, before filtering any changed flags.
+// windowPosition returns the complete WinQueryWindowPos state in the same
+// units and argument order as WinSetWindowPos, before filtering flags.
 func (m *Machine) windowPosition(h int) params {
     view := m.messageFrame(h)
     s := view.sizes[h]
@@ -103,7 +109,8 @@ func (m *Machine) windowPosition(h int) params {
 
     if h == hwndDesktop {
         s = pair{systemValue(svCxScreen), systemValue(svCyScreen)}
-    } else if h == view.frameHWND {
+    } else if view.usesOuterSize(h) {
+        //manual frames save and restore their own SWP without host trim
         s, pos = view.frameBounds()
     }
 

@@ -230,30 +230,39 @@ func (m *Machine) winLoadAccelTable(p params) int {
     return m.moduleAccelerator(source, p[2], false)
 }
 
+// winCreateMenu checks the packed length before reading the guest template. The
+// application can free the storage as soon as this function returns.
+func (m *Machine) winCreateMenu(p params) int {
+    parent, address := p[0], p[1]
+
+    if !m.messageFrame(parent).liveWindow(parent) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    if !m.guestBuffer(address, dwordBytes, readAccess) {
+        return nullHandle
+    }
+
+    size := m.word(address) & wordMask
+
+    if size < menuHeaderBytes ||
+        !m.guestBuffer(address, size, readAccess) {
+        return nullHandle
+    }
+
+    return m.loadMenu(parent, m.read(address, size))
+}
+
 // winLoadMenu creates a WC_MENU owned by the supplied window. A subsequent
 // WinSetParent can move the popup to the desktop without changing its owner.
 func (m *Machine) winLoadMenu(p params) int {
     source := m.dialogModule(p[1])
 
-    if source == nil {
+    if source == nil || p[2] < 0 || p[2] > wordMask {
         return nullHandle
     }
 
-    h := m.loadMenu(source.Resource(rtMenu, p[2]))
-
-    if h == nullHandle {
-        return nullHandle
-    }
-
-    m.systemClasses[h] = wcMenu
-    m.parents[h] = p[0]
-    m.owners[h] = p[0]
-
-    if m.manualFrame && p[0] == m.frameHWND {
-        m.attachMenu(h)
-    }
-
-    return h
+    return m.loadMenu(p[0], source.Resource(rtMenu, p[2]))
 }
 
 // winPopupMenu opens an eligible guest popup with its requested selection and

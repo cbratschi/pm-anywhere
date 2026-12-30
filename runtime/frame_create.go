@@ -35,9 +35,9 @@ func manualFrameLimits() runLimits {
 // OS/2 FRAMECDATA. Its cb, hmodResources and idResources are 16-bit words.
 const (
     frameCreateFlags = wordBytes
-    frameModuleAt = frameCreateFlags + dwordBytes
-    frameResourceAt = frameModuleAt + wordBytes
-    frameDataSize = frameResourceAt + wordBytes
+    frameModuleAt    = frameCreateFlags + dwordBytes
+    frameResourceAt  = frameModuleAt + wordBytes
+    frameDataSize    = frameResourceAt + wordBytes
 )
 
 // frameResourceFlags selects the FCF_* controls that read hmodResources.
@@ -117,15 +117,7 @@ func (m *Machine) loadFrameResources(frame, flags, module, resource int) {
         return
     }
 
-    menu := m.winLoadMenu(params{frame, module, resource})
-
-    if menu != nullHandle {
-        m.children[key] = menu
-
-        if frame == m.frameHWND {
-            m.attachMenu(menu)
-        }
-    }
+    m.winLoadMenu(params{frame, module, resource})
 }
 
 // attachFrame adopts a WC_FRAME built with WinCreateWindow. The application

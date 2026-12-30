@@ -353,6 +353,7 @@ func (m *Machine) winGetNextWindow(p params) int {
     }
 
     h := walk.children[walk.next]
+
     walk.next++
 
     return h
@@ -374,6 +375,65 @@ func (m *Machine) winIsChild(p params) int {
     return pmTrue
 }
 
+// liveChild resolves an immediate child by ID, including the standard
+// combo subwindows. A window being destroyed no longer occupies its slot.
+func (p *Presentation) liveChild(parent, id int) int {
+    child := p.controlChild(parent, id)
+
+    if p.destroying[child] {
+        return nullHandle
+    }
+
+    return child
+}
+
+// winMultWindowFromIDs writes one HWND for every ID in the inclusive
+// USHORT range. A missing child consumes a NULLHANDLE slot and contributes
+// nothing to the returned count. The destination must fit before a combo
+// lookup is allowed to create either of its implicit children.
+func (m *Machine) winMultWindowFromIDs(p params) int {
+    const (
+        minID = 0 // Zero is a valid QWS_ID.
+        none  = 0 // Return count on failure.
+    )
+
+    parent, output, first, last := p[0], p[1], p[2], p[3]
+    view := m.messageFrame(parent)
+
+    if !view.liveWindow(parent) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    if first < minID || first > last || last > wordMask {
+        return none
+    }
+
+    slots := last - first + 1
+
+    if !m.guestBuffer(output, slots * dwordBytes, writeAccess) {
+        return none
+    }
+
+    if view != m.Presentation {
+        defer m.enterFrame(view)()
+    }
+
+    handles := make([]int, slots)
+    found := none
+
+    for i := range handles {
+        handles[i] = view.liveChild(parent, first + i)
+
+        if handles[i] != nullHandle {
+            found++
+        }
+    }
+
+    m.words(output, handles...)
+
+    return found
+}
+
 // winWindowFromID looks up a child or owned window. Keep direct children
 // first, including the implicit controls of a combo box. The PM Programming
 // Guide also allows a distinct owner to retrieve its window by ID.
@@ -381,7 +441,11 @@ func (m *Machine) winWindowFromID(p params) int {
     parent, id := p[0], p[1]
     view := m.messageFrame(parent)
 
-    if h := view.controlChild(parent, id); h != nullHandle && !view.destroying[h] {
+    if view != m.Presentation {
+        defer m.enterFrame(view)()
+    }
+
+    if h := view.liveChild(parent, id); h != nullHandle {
         return h
     }
 
@@ -434,15 +498,15 @@ func (m *Machine) winSetParent(p params) int {
             defer m.changeVisibility(p[0], true)
         }
 
-        if id, found := m.childIdentity(p[0]); found {
-            m.releaseChildID(pair{parent, id}, p[0])
-
-            m.children[pair{p[1], id}] = p[0]
-        }
-
+        m.moveChildID(p[0], p[1])
         m.detachDesktopClient(p[0])
 
         m.parents[p[0]] = p[1]
+
+        if m.systemClasses[p[0]] == wcMenu && m.windowID(p[0]) == fidMenu {
+            m.refreshActionBar(parent)
+            m.refreshActionBar(p[1])
+        }
 
         if m.formatted {
             m.layoutToolbar()
@@ -786,8 +850,9 @@ func (m *Machine) winSetActiveWindow(p params) int {
 }
 
 // activateWindow sends WM_ACTIVATE only when the active window changes.
-// PM identifies the main window in mp2 even when FID_CLIENT receives it.
-// A guest can associate its help instance during this callback.
+// A standard frame with no focus gives its initial focus
+// to FID_CLIENT after activation. A selection made by a guest callback,
+// including an explicit transfer to NULLHANDLE, takes precedence.
 func (m *Machine) activateWindow(hwnd int) {
     old := m.activeWindow
 
@@ -795,14 +860,26 @@ func (m *Machine) activateWindow(hwnd int) {
         return
     }
 
+    current := m.Presentation
+    revision := m.focusRevision
+    client := m.children[pair{hwnd, fidClient}]
+    first := m.focus == nullHandle && hwnd == m.frameHWND && client != nullHandle
     m.activeWindow = hwnd
 
     if old != nullHandle && !m.destroying[old] {
         m.notifyActivation(old, pmFalse)
     }
 
-    if hwnd != nullHandle && m.activeWindow == hwnd {
-        m.notifyActivation(hwnd, pmTrue)
+    if hwnd == nullHandle || current != m.Presentation || m.activeWindow != hwnd {
+        return
+    }
+
+    m.notifyActivation(hwnd, pmTrue)
+
+    if first && current == m.Presentation && m.activeWindow == hwnd && m.focusRevision == revision &&
+        m.focus == nullHandle && m.pendingFocus == nullHandle && m.inputFocus == nullHandle &&
+        m.children[pair{hwnd, fidClient}] == client && m.liveWindow(client) && !m.windowDisabled(client) {
+        m.transferFocus(client, fcDefault)
     }
 }
 

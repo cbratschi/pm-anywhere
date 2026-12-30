@@ -151,7 +151,7 @@ func (m *Machine) positionRequest(p params) params {
         p[6] &^= swpMove
     }
 
-    if p[6] & swpSize != 0 && m.sizes[h] == (pair{p[4], p[5]}) {
+    if p[6] & swpSize != 0 && m.positionSize(h) == (pair{p[4], p[5]}) {
         p[6] &^= swpSize
     }
 

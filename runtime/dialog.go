@@ -1,6 +1,7 @@
 package pm
 
 import (
+    "bytes"
     "image"
     "strconv"
 )
@@ -114,6 +115,7 @@ func dialogCaption(value []byte, page int) string {
 // loadDialog creates a top-level dialog, a frame client or a child page.
 // Nested template children retain their PM parent and control IDs. All
 // controls and their presentation parameters exist before WM_INITDLG.
+// Child text substitutions reach the dialog procedure before sizing a field.
 func (m *Machine) loadDialog(p params) int {
     source := m.dialogModule(p[3])
 
@@ -336,6 +338,20 @@ func (m *Machine) loadDialogTemplate(p params, source *Image, b []byte, associat
                     icon, _ = source.Icon(resource).(*image.RGBA)
                 }
             } else {
+                if i > 0 && bytes.IndexByte(value, substitutionMarker) >= 0 {
+                    replacement, ok := m.substituteText(root, value, maxDialogSubstitution)
+
+                    if !ok {
+                        if m.messageFrame(root).liveWindow(root) {
+                            m.destroyWindow(root)
+                        }
+
+                        return m.pmFailure(pmerrInvalidStringParm)
+                    }
+
+                    value = replacement
+                }
+
                 text = dialogCaption(value, page)
             }
         }
@@ -392,6 +408,10 @@ func (m *Machine) loadDialogTemplate(p params, source *Image, b []byte, associat
         branch := &branches[len(branches) - 1]
 
         branch.remaining--
+
+        if class == wcEntryField {
+            x, y, w, h = entryWindowBounds(style, swpMove | swpSize, x, y, w, h)
+        }
 
         parent := branch.parent
         handle := m.next()

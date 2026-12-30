@@ -93,12 +93,34 @@ func (m *Machine) radioFocus(item dialogItem, arrow bool) {
     }
 }
 
-// radioKey moves focus within the current group and wraps at either end.
-// Hidden, disabled and inactive page items cannot receive keyboard input.
-func (m *Machine) radioKey(vk int) (bool, error) {
-    reverse := vk == vkLeft || vk == vkUp
+// radioArrow reports whether a virtual key selects a sibling in a radio group.
+func radioArrow(vk int) bool {
+    return vk == vkLeft || vk == vkUp || vk == vkRight || vk == vkDown
+}
 
-    if !reverse && vk != vkRight && vk != vkDown && vk != vkSpace {
+// guestRadioOwner reports whether an owner or frame has a guest
+// procedure that can consume a cursor key before default processing.
+// A cyclic owner chain must not bypass normal message forwarding.
+func (p *Presentation) guestRadioOwner(h int) bool {
+    for range maxWindowDepth {
+        if h == nullHandle || h == hwndDesktop {
+            return false
+        }
+
+        if p.procs[h] != nullPointer {
+            return true
+        }
+
+        h = p.controlOwner(h)
+    }
+
+    return true
+}
+
+// radioKey prepares one host turn for stock buttons. Leave cursor keys
+// to guest procedures when any owner can process WM_CHAR itself.
+func (m *Machine) radioKey(vk int) (bool, error) {
+    if !radioArrow(vk) && vk != vkSpace {
         return false, nil
     }
 
@@ -120,30 +142,71 @@ func (m *Machine) radioKey(vk int) (bool, error) {
         return true, m.Run()
     }
 
-    radios := m.radioGroup(m.focus)
-    i := slices.Index(radios, m.focus)
-
-    if i < 0 {
+    if m.guestRadioOwner(m.controlOwner(m.focus)) {
         return false, nil
     }
 
+    if next := m.adjacentRadio(vk); next.Handle != nullHandle {
+        m.inputFocus = next.Handle
+
+        m.radioFocus(next, true)
+
+        return true, m.Run()
+    }
+
+    return true, nil
+}
+
+// adjacentRadio returns the next enabled radio on the active page, wrapping
+// within the current group. A zero handle means no other item can take focus.
+func (p *Presentation) adjacentRadio(vk int) dialogItem {
+    radios := p.radioGroup(p.focus)
+    i := slices.Index(radios, p.focus)
+
+    if i < 0 {
+        return dialogItem{}
+    }
+
     for range len(radios) - 1 {
-        if reverse {
+        if vk == vkLeft || vk == vkUp {
             i = (i + len(radios) - 1) % len(radios)
         } else {
             i = (i + 1) % len(radios)
         }
 
-        next, visible := m.activeDialogItem(radios[i])
+        next, visible := p.activeDialogItem(radios[i])
 
-        if visible && m.dialogEnabled(next) {
-            m.inputFocus = next.Handle
-
-            m.radioFocus(next, true)
-
-            return true, m.Run()
+        if visible && p.dialogEnabled(next) {
+            return next
         }
     }
 
-    return true, nil
+    return dialogItem{}
+}
+
+// moveRadio handles a WM_CHAR accepted by the default dialog or frame
+// inside an existing guest turn. The new owner receives WM_CONTROL only
+// after focus callbacks finish and the target still accepts selection.
+func (m *Machine) moveRadio(vk int) int {
+    item, ok := m.activeDialogItem(m.focus)
+
+    if !ok || !m.dialogEnabled(item) {
+        return unhandledMessage
+    }
+
+    next := m.adjacentRadio(vk)
+    view := m.Presentation
+
+    if next.Handle == nullHandle || m.transferFocus(next.Handle, fcDefault) != pmTrue ||
+        m.Presentation != view || m.focus != next.Handle {
+        return pmTrue
+    }
+
+    target, active := m.activeDialogItem(next.Handle)
+
+    if active && target.radioButton() && m.dialogEnabled(target) && target.Style & bsNoCursorSelect == 0 {
+        m.clickDialogButton(target)
+    }
+
+    return pmTrue
 }

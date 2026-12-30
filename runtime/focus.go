@@ -35,6 +35,8 @@ func (m *Machine) transferFocus(target, flags int) int {
     current := m.Presentation
     old := m.focus
 
+    current.focusRevision++
+
     if target == old {
         return pmTrue
     }

@@ -125,6 +125,16 @@ func (p *Presentation) releaseChildID(key pair, hwnd int) {
     }
 }
 
+// moveChildID transfers the existing QWS_ID index before changing a parent.
+// PM can reparent a menu through either WinSetParent or MM_INSERTITEM.
+func (p *Presentation) moveChildID(hwnd, parent int) {
+    if id, found := p.childIdentity(hwnd); found {
+        p.releaseChildID(pair{p.windowParent(hwnd), id}, hwnd)
+
+        p.children[pair{parent, id}] = hwnd
+    }
+}
+
 // setWindowID reindexes a child and updates the ID used for control notifications.
 func (p *Presentation) setWindowID(hwnd, id int) {
     parent := p.windowParent(hwnd)
@@ -134,6 +144,10 @@ func (p *Presentation) setWindowID(hwnd, id int) {
 
     p.values[pair{hwnd, qwsID}] = id
     p.children[pair{parent, id}] = hwnd
+
+    if p.systemClasses[hwnd] == wcMenu && (old[1] == fidMenu || id == fidMenu) {
+        p.refreshActionBar(parent)
+    }
 
     if control := p.controls[hwnd]; control != nil {
         control.ID = id
@@ -373,6 +387,9 @@ func (p *Presentation) classProcedure(h int) *flatExport {
         case wcListBox:
             return listWindowProc
 
+        case wcEntryField:
+            return entryWindowProc
+
         case wcStatic:
             return staticWindowProc
     }
@@ -434,6 +451,7 @@ func (m *Machine) winQueryWindowPtr(p params) int {
     }
 
     view := m.messageFrame(p[0])
+
     if !view.hasFields(p[0]) {
         return m.pmFailure(pmerrInvalidHWND)
     }
