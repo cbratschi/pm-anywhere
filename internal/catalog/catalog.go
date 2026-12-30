@@ -22,21 +22,24 @@ type Archive struct {
 
 // entry binds a single launch choice to a verified original archive.
 type entry struct {
-    file   string
-    member string
-    url    string
-    size   int64 // Archive bytes before extracting any members.
-    digest string
+    file     string
+    member   string
+    url      string
+    size     int64 // Archive bytes before extracting any members.
+    digest   string
+    recorded string // Original archive listing date, when documented for this exact pin.
 }
 
 // entries mirrors the pins in scripts/get-apps.ps1. Callers can select a key
 // but cannot supply a target URL, filename, member or expected hash.
 var entries = map[string]entry{
     "pmview": {
-        file:   "pmvos2e_323.exe",
-        url:    "https://hobbes.os2voice.org/sw/graphics/viewer/old/pmvos2e_323.exe",
-        size:   4571708,
-        digest: "ee4af351f3a68621e1b77ee7e8ddaf8976555287f5b1b9b9c25614516a690f80",
+        //English 3.23 trial archive record at https://hobbes.os2voice.org/sw/graphics/viewer/old/index.html
+        recorded: "2006-01-17",
+        file:     "pmvos2e_323.exe",
+        url:      "https://hobbes.os2voice.org/sw/graphics/viewer/old/pmvos2e_323.exe",
+        size:     4571708,
+        digest:   "ee4af351f3a68621e1b77ee7e8ddaf8976555287f5b1b9b9c25614516a690f80",
     },
     "doom": {
         file:   "dmos219s.zip",
@@ -70,6 +73,10 @@ func Save(ctx context.Context, apps, name string) (string, error) {
         return "", fmt.Errorf("unknown example %q, choose doom, pmview or sysbench", name)
     }
 
+    if err := ctx.Err(); err != nil {
+        return "", err
+    }
+
     root, err := os.OpenRoot(apps)
 
     if err != nil {
@@ -89,6 +96,10 @@ func Save(ctx context.Context, apps, name string) (string, error) {
     archive, err := Load(ctx, apps, name)
 
     if err != nil {
+        return "", err
+    }
+
+    if err := ctx.Err(); err != nil {
         return "", err
     }
 
@@ -114,8 +125,12 @@ func Load(ctx context.Context, apps, name string) (Archive, error) {
     cache, _ := os.UserCacheDir()
 
     if data, err := item.load(ctx, apps, cache, nil); err != nil {
+        reportProgress(ctx, Progress{Phase: "Failed", Total: item.size})
+
         return Archive{}, fmt.Errorf("cannot get %s: %w", item.file, err)
     } else {
+        reportProgress(ctx, Progress{Phase: "Verified", Received: item.size, Total: item.size})
+
         return Archive{
             Name:   item.file,
             Member: item.member,
@@ -132,33 +147,62 @@ func (e entry) load(
     cache string,
     transport http.RoundTripper,
 ) ([]byte, error) {
+    if err := ctx.Err(); err != nil {
+        return nil, err
+    }
+
+    data := e.local(apps, cache)
+
+    if err := ctx.Err(); err != nil {
+        return nil, err
+    }
+
+    if data != nil {
+        return data, nil
+    }
+
+    data, err := e.download(ctx, transport)
+
+    if err != nil {
+        return nil, err
+    }
+
+    //a progress observer can cancel even on the last body read
+    if err := ctx.Err(); err != nil {
+        return nil, err
+    }
+
+    if root := openCache(cache, true); root != nil {
+        defer root.Close()
+
+        store(root, e.file, data)
+    }
+
+    return data, nil
+}
+
+// local returns the first verified installed or cached copy, without
+// creating files, contacting a server, or trusting an unchecked file path.
+func (e entry) local(apps, cache string) []byte {
     if root, err := os.OpenRoot(apps); err == nil {
         data := e.read(root)
 
         root.Close()
 
         if data != nil {
-            return data, nil
+            return data
         }
     }
 
-    root := openCache(cache)
+    root := openCache(cache, false)
 
-    if root != nil {
-        defer root.Close()
-
-        if data := e.read(root); data != nil {
-            return data, nil
-        }
+    if root == nil {
+        return nil
     }
 
-    data, err := e.download(ctx, transport)
+    defer root.Close()
 
-    if err == nil && root != nil {
-        store(root, e.file, data)
-    }
-
-    return data, err
+    return e.read(root)
 }
 
 // download fetches the fixed HTTPS address and rejects redirects, partial
@@ -199,7 +243,11 @@ func (e entry) receive(client *http.Client, req *http.Request) ([]byte, error) {
             )
         }
 
-        return e.verify(response.Body)
+        reportProgress(req.Context(), Progress{Phase: "Downloading", Total: e.size})
+
+        reader := &progressReader{reader: response.Body, context: req.Context(), total: e.size}
+
+        return e.verify(reader)
     }
 }
 
@@ -226,4 +274,23 @@ func (e entry) verify(source io.Reader) ([]byte, error) {
         default:
             return data, nil
     }
+}
+
+// Describe returns the package pin, its optional archive listing date and
+// verified local bytes for the launcher. Missing files never trigger a download.
+func Describe(apps, name string) (archive Archive, size int64, recorded string, ok bool) {
+    item, ok := entries[name]
+
+    if !ok {
+        return Archive{}, 0, "", false
+    }
+
+    cache, _ := os.UserCacheDir()
+    archive = Archive{
+        Name:   item.file,
+        Member: item.member,
+        Data:   item.local(apps, cache),
+    }
+
+    return archive, item.size, item.recorded, true
 }

@@ -7,12 +7,15 @@ import (
     "runtime"
 )
 
-// openCache opens a private directory below the host's user cache. It returns
-// nil if the host has no usable cache or the application folder is unsafe.
-func openCache(base string) *os.Root {
-    const folder = "pm-anywhere"
+// cacheFolder is the private archive directory inside the user's cache.
+const cacheFolder = "pm-anywhere"
 
-    if !filepath.IsAbs(base) || os.MkdirAll(base, 0700) != nil {
+// openCache opens the private archive directory or returns nil if unsafe or
+// unavailable. Previewing metadata never creates a cache directory.
+func openCache(base string, create bool) *os.Root {
+    const privateDirectory = 0700
+
+    if !filepath.IsAbs(base) || create && os.MkdirAll(base, privateDirectory) != nil {
         return nil
     }
 
@@ -24,18 +27,20 @@ func openCache(base string) *os.Root {
 
     defer parent.Close()
 
-    if err := parent.Mkdir(folder, 0700); err != nil && !os.IsExist(err) {
-        return nil
+    if create {
+        if err := parent.Mkdir(cacheFolder, privateDirectory); err != nil && !os.IsExist(err) {
+            return nil
+        }
     }
 
-    info, err := parent.Lstat(folder)
+    info, err := parent.Lstat(cacheFolder)
 
     if err != nil || !info.IsDir() ||
         runtime.GOOS != "windows" && info.Mode().Perm() & 0077 != 0 {
         return nil
     }
 
-    root, _ := parent.OpenRoot(folder)
+    root, _ := parent.OpenRoot(cacheFolder)
 
     if root == nil {
         return nil
@@ -89,4 +94,16 @@ func store(root *os.Root, name string, data []byte) {
             _ = root.Link(temporary, name)
         }
     }
+}
+
+// CacheDirectory reports the actual fixed native archive cache directory.
+// Merely inspecting the settings does not create the cache.
+func CacheDirectory() (string, error) {
+    base, err := os.UserCacheDir()
+
+    if err != nil {
+        return "", err
+    }
+
+    return filepath.Join(base, cacheFolder), nil
 }

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+    "context"
     "io"
     "net/http"
     "os"
@@ -224,5 +225,101 @@ func TestSaveLocal(t *testing.T) {
 
     if err != nil || string(contents) != invalid {
         t.Fatalf("changed the existing file: %q, %v", contents, err)
+    }
+}
+
+// TestDownloadProgress verifies actual byte reporting with an offline response.
+func TestDownloadProgress(t *testing.T) {
+    item := testEntry()
+    server := &testTransport{status: http.StatusOK, length: item.size, body: "abc"}
+
+    var events []Progress
+
+    ctx := context.WithValue(t.Context(), progressKey{}, func(value Progress) { events = append(events, value) })
+
+    data, err := item.load(ctx, t.TempDir(), t.TempDir(), server)
+
+    if err != nil || string(data) != "abc" || len(events) < 2 || events[0].Received != 0 ||
+        events[len(events) - 1].Received != item.size || events[len(events) - 1].Total != item.size {
+        t.Fatal(events, string(data), err)
+    }
+}
+
+// TestCanceledLoad checks both a verified local hit and cancellation from
+// the last transfer notification before an archive could reach the cache.
+func TestCanceledLoad(t *testing.T) {
+    const privateFile = 0600
+
+    item := testEntry()
+    apps := t.TempDir()
+    cache := t.TempDir()
+    server := &testTransport{status: http.StatusOK, length: item.size, body: "abc"}
+
+    if err := os.WriteFile(filepath.Join(apps, item.file), []byte(server.body), privateFile); err != nil {
+        t.Fatal(err)
+    }
+
+    ctx, cancel := context.WithCancel(t.Context())
+
+    cancel()
+
+    if data, err := item.load(ctx, apps, cache, server); err != context.Canceled || data != nil || len(server.calls) != 0 {
+        t.Errorf("canceled local load returned %q, %v, requests %v", data, err, server.calls)
+    }
+
+    transfer, stop := context.WithCancel(t.Context())
+
+    defer stop()
+
+    notified := context.WithValue(transfer, progressKey{}, func(p Progress) {
+        if p.Received == item.size {
+            stop()
+        }
+    })
+
+    if data, err := item.load(notified, t.TempDir(), cache, server); err != context.Canceled || data != nil {
+        t.Errorf("canceled download returned %q, %v", data, err)
+    }
+
+    if _, err := os.Stat(filepath.Join(cache, "pm-anywhere", item.file)); !os.IsNotExist(err) {
+        t.Fatalf("canceled transfer populated the cache: %v", err)
+    }
+}
+
+// TestPreviewCache checks that browsing does not populate the cache and
+// that a bad installed copy cannot mask a valid or missing cached package.
+func TestPreviewCache(t *testing.T) {
+    const (
+        privateFile      = 0600
+        privateDirectory = 0700
+    )
+
+    item := testEntry()
+    apps := t.TempDir()
+    cache := t.TempDir()
+    folder := filepath.Join(cache, "pm-anywhere")
+
+    if err := os.WriteFile(filepath.Join(apps, item.file), []byte("bad"), privateFile); err != nil {
+        t.Fatal(err)
+    }
+
+    if data := item.local(apps, cache); data != nil {
+        t.Fatalf("preview accepted a changed package: %q", data)
+    }
+
+    if _, err := os.Stat(folder); !os.IsNotExist(err) {
+        t.Fatalf("preview created the cache: %v", err)
+    }
+
+    if err := os.Mkdir(folder, privateDirectory); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := os.WriteFile(filepath.Join(folder, item.file), []byte("abc"), privateFile); err != nil {
+        t.Fatal(err)
+    }
+
+    if data := item.local(apps, cache); string(data) != "abc" {
+        t.Fatalf("missing cached preview: %q", data)
     }
 }
