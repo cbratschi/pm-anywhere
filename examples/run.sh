@@ -93,7 +93,7 @@ case "$example" in
             "$apps/fbrowser.zip" "$apps/JULIA.BMP" "$apps/SPIRAL.BMP"
         ;;
 
-    controls|pmcheck|pmtrace|pmentry|pmpane|pmps|pmorder|pmkeys|pmstack|pmclip|pmlist|pmbook|pmstrip|pmpage|pmband|pmdesk|pmbound|pmdlg|pmlimit|pmsbmp|pmsize|pmerase|pmrgn|pmpipe|pmtext|pmthread)
+    controls|pmcheck|pmtrace|pmentry|pmpane|pmps|pmorder|pmkeys|pmstack|pmclip|pmlist|pmbook|pmstrip|pmpage|pmband|pmdesk|pmbound|pmdlg|pmlimit|pmsbmp|pmsize|pmerase|pmrgn|pmpipe|pmtext|pmthread|pmhttp|netcheck)
         # The package contains the gallery. Additional PMApp sources live in a checkout.
         if [ "$example" = controls ]; then
             source_file=$pascal/CONTROLS.PAS
@@ -113,6 +113,54 @@ case "$example" in
         trap 'rm -f "$output"; rmdir "$work"' EXIT
         "$bin/vpc" -o "$output" "$source_file"
         "$bin/pm" "$@" "$output"
+        ;;
+
+    4os2)
+        archive=$bin/guest/4os2/4os2.zip
+        settings=$root/examples/text/4OS2.INI
+        require_file "$bin/pm"
+        require_file "$archive"
+        require_file "$settings"
+        exec "$bin/pm" -vio -zip-folder -member 4OS2.EXE -args '@4OS2.INI' "$archive" "$settings" "$@"
+        ;;
+
+    cmd)
+        # Build the OS/2 interpreter with the same Virtual Pascal kit as the demos.
+        source_file=$root/examples/pascal/PMCMD.PAS
+        require_file "$source_file"
+        require_file "$bin/vpc"
+        require_file "$bin/pm"
+
+        work=$(mktemp -d "${TMPDIR:-/tmp}/pm-command.XXXXXXXX")
+        output=$work/PMCMD.EXE
+        compiler_failure=1
+        log=$work/compiler.log
+        trap 'rm -f "$output" "$log"; rmdir "$work"' EXIT
+
+        if ! "$bin/vpc" -o "$output" "$source_file" >"$log" 2>&1; then
+            cat "$log" >&2
+            exit "$compiler_failure"
+        fi
+
+        gcc=$bin/guest/gcc
+        if [ -d "$gcc" ]; then
+            "$bin/pm" -prompt "$output" -mount "D=$gcc/drive" \
+                -env 'EMXPATH=C:/' -env 'GCC_EXEC_PREFIX=C:/' \
+                -env 'C_INCLUDE_PATH=D:/include' -env 'LIBRARY_PATH=D:/lib' \
+                -tool GCC.EXE=CPP.EXE -tool GCC.EXE=CC1.EXE \
+                -tool GCC.EXE=AS.EXE -tool GCC.EXE=LD.EXE -tool LD.EXE=EMXBIND.EXE \
+                -- "$bin/guest/lib/EMX.DLL" "$gcc/bin/gcc.exe" "$gcc/bin/cpp.exe" \
+                "$gcc/bin/cc1.exe" "$gcc/bin/as.exe" "$gcc/bin/ld.exe" \
+                "$gcc/bin/emxbind.exe" "$gcc/bin/emxl.exe" \
+                "$root/examples/text/HELLO.C" "$root/examples/text/BUILD.CMD" "$@"
+        else
+            "$bin/pm" -prompt "$output" -- "$@"
+        fi
+        ;;
+
+    lynx|links)
+        require_file "$root/examples/text/browser.sh"
+        exec sh "$root/examples/text/browser.sh" "$example" "$@"
         ;;
 
     editor)
@@ -170,24 +218,62 @@ case "$example" in
         ;;
 
     *)
-        printf '%s\n' 'Usage: sh examples/run.sh NAME [arguments]' \
-            'Workplace: launcher' \
-            'Programs: bitmap  files  fbthumb  fbcenter  editor  mdiedit  mixomat  pmview  doom  sysbench' \
-            'Pascal: afterglow  vp  vp-afterglow' \
-            'Browser: playground  web' \
-            'Tests: controls  sound'
-
-        if [ -f "$root/examples/pascal/PMCHECK.PAS" ] || [ -n "$local_examples" ]; then
-            printf '%s\n' 'Input and focus: pmcheck  pmtrace  pmkeys  pmlist  pmentry  pmlimit' \
-                'Dialogs and layout: pmbound  pmdlg  pmbook  pmpage  pmband  pmstrip  pmsize' \
-                'Stacking and clipping: pmorder  pmstack  pmclip  pmpane  pmdesk' \
-                'Graphics and services: pmps  pmsbmp  pmerase  pmrgn  pmpipe  pmtext  pmthread'
-        fi
+        printf '%s\n' 'Usage: sh examples/run.sh NAME [arguments]' '' \
+            'Workplace and programs' \
+            '  launcher' \
+            '  bitmap  files  fbthumb  fbcenter  editor  mdiedit' \
+            '  mixomat  pmview  doom  sysbench'
 
         if [ -n "$local_examples" ]; then
-            printf '%s\n' 'Local programs: pmcalc  pmtree  qplay [audio]  help [book]' \
-                'Local OpenGL programs: wave  gllogo  mesh' \
-                'Add --web before a local test, controls, files or sysbench for the offline page.'
+            printf '%s\n' '  pmcalc  pmtree  qplay [audio]  help [book]' \
+                '  wave  gllogo  mesh  (OpenGL)'
+        fi
+
+        if [ -f "$root/examples/pascal/PMCMD.PAS" ] || [ -f "$bin/guest/4os2/4os2.zip" ]; then
+            printf '%s\n' '' 'OS/2 command prompts'
+
+            if [ -f "$root/examples/pascal/PMCMD.PAS" ]; then
+                printf '%s\n' '  cmd [files]     PMCmd'
+            fi
+
+            if [ -f "$bin/guest/4os2/4os2.zip" ]; then
+                printf '%s\n' '  4os2            Original 4OS2 shell'
+            fi
+        fi
+
+        if [ -f "$root/examples/pascal/PMHTTP.PAS" ] || [ -f "$root/examples/text/browser.sh" ]; then
+            printf '%s\n' '' 'TCP/IP and text browsers'
+
+            if [ -f "$root/examples/pascal/PMHTTP.PAS" ]; then
+                printf '%s\n' '  netcheck  pmhttp [-internet]' \
+                    '    Use -internet with pmhttp for public HTTP pages.'
+            fi
+
+            if [ -f "$root/examples/text/browser.sh" ]; then
+                printf '%s\n' '  lynx | links  [-offline] [-dump] [URL]' \
+                    '    Public Internet by default. Requires local guest files.'
+            fi
+        fi
+
+        printf '%s\n' '' 'Virtual Pascal and browser' \
+            '  afterglow  vp  vp-afterglow' \
+            '  playground  web'
+
+        if [ -n "$local_examples" ]; then
+            printf '%s\n' '  --web NAME      Offline page for local tests, controls, files or sysbench'
+        fi
+
+        printf '%s\n' '' 'Tests' '  controls  sound'
+
+        if [ -f "$root/examples/pascal/PMCHECK.PAS" ] || [ -n "$local_examples" ]; then
+            printf '%s\n' '' 'Input and focus' \
+                '  pmcheck  pmtrace  pmkeys  pmlist  pmentry  pmlimit' \
+                '' 'Dialogs and layout' \
+                '  pmbound  pmdlg  pmbook  pmpage  pmband  pmstrip  pmsize' \
+                '' 'Stacking and clipping' \
+                '  pmorder  pmstack  pmclip  pmpane  pmdesk' \
+                '' 'Graphics and services' \
+                '  pmps  pmsbmp  pmerase  pmrgn  pmpipe  pmtext  pmthread'
         fi
 
         case "$example" in

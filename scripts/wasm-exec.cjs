@@ -3,12 +3,12 @@
 /**
  * Runs a Go js/wasm test binary under Node.js through go test -exec.
  * Go supplies the binary and test flags in process.argv. Resolve the SDK
- * before starting the test with only the temporary directory. A large host
+ * before passing the temporary directory and opt-in fixtures. A large host
  * environment can exceed the Wasm startup buffer before any tests run.
  * @module wasm-exec
  */
 const { execFileSync } = require('node:child_process');
-const { readFileSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { instantiatePM } = require('../web/wasm.js');
@@ -26,6 +26,15 @@ require(path.join(sdk, 'lib', 'wasm', 'wasm_exec.js'));
  * @returns {Promise<void>} Resolves after the Go test binary exits.
  */
 async function runTests() {
+    const cpu = path.join(__dirname, '../web/vendor/cpu.wasm');
+    const fixtures = ['PMANYWHERE_TEST_4OS2', 'PMANYWHERE_TEST_BROWSERS'];
+
+    if (existsSync(cpu)) {
+        globalThis.pmCPU = await require('../web/vendor/cpu.js')({
+            wasmBinary: readFileSync(cpu),
+        });
+    }
+
     const go = new Go();
     const temp = tmpdir();
     const args = process.argv.slice(2);
@@ -33,6 +42,13 @@ async function runTests() {
 
     go.argv = args;
     go.env = { TEMP: temp, TMPDIR: temp };
+
+    for (const name of fixtures) {
+        if (process.env[name]) {
+            go.env[name] = process.env[name];
+        }
+    }
+
     go.exit = process.exit;
 
     //a stalled Go promise must never report a passing test to the parent
