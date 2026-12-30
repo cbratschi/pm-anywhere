@@ -44,8 +44,15 @@ func TestGraphicsField(t *testing.T) {
     //the inclusive right edge at page x=3 becomes device x=10
     want := image.Rect(area.Min.X, deviceY, offsetX + scale * bounds.Max.X + 1, area.Max.Y)
 
-    if callOrdinal(t, m, "PMGPI.435", h, bitmapTestOut) != regionRectangle || m.gpiRect(bitmapTestOut) != want {
-        t.Fatalf("combined clip rectangle %v, want %v", m.gpiRect(bitmapTestOut), want)
+    //inverse mapping sends device pels (7,8) and (10,9) to (1.5,1)
+    //and (3,1.5). Convert each final coordinate with PM point rounding
+    world := image.Rect(2, 1, 3, 2)
+    device, complexity := m.effectiveClip(h)
+
+    if complexity != regionRectangle || device != want ||
+        callOrdinal(t, m, "PMGPI.435", h, bitmapTestOut) != regionRectangle ||
+        m.gpiRect(bitmapTestOut) != world {
+        t.Fatalf("clip is %v in device and %v in world coordinates", device, m.gpiRect(bitmapTestOut))
     }
 
     m.words(bitmapTestPoints, 0, lineY, 5, lineY)

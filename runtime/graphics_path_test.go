@@ -53,6 +53,114 @@ func TestGraphicsBoundary(t *testing.T) {
     }
 }
 
+// TestGraphicsBoundaryHandles verifies that querying or resetting a null
+// or destroyed HPS never creates a new PS or writes the output rectangle.
+func TestGraphicsBoundaryHandles(t *testing.T) {
+    const out = rasterPage // Writable guest RECTL.
+
+    m := newAPIMachine(t)
+    stale := callOrdinal(t, m, "PMGPI.369", pmAnchor, nullHandle, nullPointer, longFormat | pagePixels)
+
+    if stale == nullHandle || callOrdinal(t, m, "PMGPI.379", stale) != pmTrue {
+        t.Fatal("could not create and destroy a private PS")
+    }
+
+    sentinel := image.Rect(-5, 7, 11, 23) // Distinguish all four signed fields.
+
+    m.putGPIRect(out, sentinel)
+
+    for _, h := range []int{nullHandle, stale} {
+        checkGPIError(t, m, callOrdinal(t, m, "PMGPI.428", h, out), pmFalse, pmerrInvHPS)
+        checkGPIError(t, m, callOrdinal(t, m, "PMGPI.497", h), pmFalse, pmerrInvHPS)
+
+        if m.spaces[h] != nil || m.gpiRect(out) != sentinel {
+            t.Fatalf("invalid HPS %#x changed the PS table or guest output", h)
+        }
+    }
+}
+
+// TestGraphicsBoundaryBuffer requires a complete writable RECTL. A failed
+// query preserves both the previous bounds and every mapped output byte.
+func TestGraphicsBoundaryBuffer(t *testing.T) {
+    const (
+        out     = rasterPage
+        partial = rasterPage + page - pointBytes // Only the lower-left point fits.
+        guard   = 0x11223344                     // Identify a partial write to either coordinate.
+    )
+
+    m := newAPIMachine(t)
+    h := m.clientHWND
+    measured := image.Rect(-3, 5, 9, 14) // Stored with exclusive upper limits.
+
+    m.space(h).boundary = measured
+
+    m.words(partial, guard, guard)
+
+    for _, address := range []int{nullPointer, partial} {
+        result := callOrdinal(t, m, "PMGPI.428", h, address)
+
+        checkGPIError(t, m, result, pmFalse, pmerrParameterRange)
+    }
+
+    if m.gpiPoint(partial) != (pair{guard, guard}) ||
+        callOrdinal(t, m, "PMGPI.428", h, out) != pmTrue ||
+        m.gpiRect(out) != image.Rect(-3, 5, 8, 13) {
+        t.Fatal("rejected query changed the mapped prefix or the accumulated bounds")
+    }
+
+    sentinel := image.Rect(-5, 7, 11, 23) // Detect a write to any output field.
+
+    m.putGPIRect(out, sentinel)
+
+    //retain CPU backing while exposing a read-only LX object to the guest
+    m.Image.objects = []object{{
+        addr:  rasterPage,
+        data:  make([]byte, page),
+        flags: readAccess,
+    }}
+
+    checkGPIError(t, m, callOrdinal(t, m, "PMGPI.428", h, out), pmFalse, pmerrParameterRange)
+
+    if m.gpiRect(out) != sentinel || m.spaces[h].boundary != measured {
+        t.Fatal("query changed read-only memory or the accumulated bounds")
+    }
+}
+
+// TestGraphicsBoundaryMetafile distinguishes a queryable recording DC
+// from OD_METAFILE_NOQUERY. A denied read must preserve the measurement.
+func TestGraphicsBoundaryMetafile(t *testing.T) {
+    const (
+        points = rasterPage // Opposite corners of a recorded box.
+        out    = points + rectBytes
+    )
+
+    m := newAPIMachine(t)
+    h := m.clientHWND
+    writer := callOrdinal(t, m, "PMGPI.610", pmAnchor, metafileNoQuery)
+    reader := callOrdinal(t, m, "PMGPI.610", pmAnchor, metafileDevice)
+    bounds := image.Rect(5, 7, 18, 20)
+    sentinel := image.Rect(-5, -4, -3, -2)
+
+    m.putGPIRect(points, bounds)
+    m.putGPIRect(out, sentinel)
+
+    if writer == deviceError || reader == deviceError ||
+        callOrdinal(t, m, "PMGPI.351", h, writer) != pmTrue ||
+        callOrdinal(t, m, "PMGPI.521", h, boundaryControl, drawControlOn) != pmTrue ||
+        m.gpiMove(params{h, points}) != pmTrue ||
+        m.gpiBox(params{h, drawFill, points + pointBytes}) != pmTrue {
+        t.Fatal("could not record a box in the output-only metafile")
+    }
+
+    checkGPIError(t, m, callOrdinal(t, m, "PMGPI.428", h, out), pmFalse, pmerrInvDCType)
+
+    if m.gpiRect(out) != sentinel ||
+        callOrdinal(t, m, "PMGPI.351", h, reader) != pmTrue ||
+        callOrdinal(t, m, "PMGPI.428", h, out) != pmTrue || m.gpiRect(out) != bounds {
+        t.Fatal("rejected query overwrote output or lost the measured bounds")
+    }
+}
+
 // TestRegionCutout checks a translated hole and an in-place difference.
 // Querying and painting must both preserve the excluded interior.
 func TestRegionCutout(t *testing.T) {

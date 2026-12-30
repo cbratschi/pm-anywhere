@@ -128,6 +128,7 @@ func TestNewDamageSurvivesValidation(t *testing.T) {
     }
 
     ps := m.winBeginPaint(params{h})
+
     m.putGPIRect(rasterPage, second)
     m.winInvalidateRect(params{h, rasterPage})
     m.winValidateRect(params{h, nullPointer})
@@ -157,13 +158,15 @@ func TestPaintPixelIsolation(t *testing.T) {
     m.replaceRegion(dirty, []image.Rectangle{left, right})
     m.replaceRegion(app, []image.Rectangle{limit})
     m.winInvalidateRegion(params{h, dirty})
+
     ps := m.winBeginPaint(params{h})
+
     m.gpiSetClipRegion(params{ps, app})
     m.putGPIRect(rasterPage, bounds)
     m.winFillRect(params{ps, rasterPage, ink})
 
     if m.gpiQueryClipBox(params{ps, rasterPage}) != regionComplex ||
-        m.gpiRect(rasterPage) != limit {
+        m.gpiRect(rasterPage) != image.Rect(2, 3, 7, 7) || m.regions[app] != limit {
         t.Fatal("wrong bounds for the visible parts of the paint clip")
     }
 

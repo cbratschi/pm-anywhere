@@ -180,6 +180,7 @@ func TestOverpaintFixedCells(t *testing.T) {
     }
 
     m.rectMark(h, cell.Min.X, cell.Min.Y, cell.Max.X, cell.Max.Y, rgbMask)
+
     if m.winReleasePS(params{m.winGetPS(params{h})}) != pmTrue {
         t.Fatal("could not release the window PS")
     }
