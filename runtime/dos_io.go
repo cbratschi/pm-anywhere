@@ -43,6 +43,12 @@ func (m *Machine) dosClose(p params) int {
     delete(drive.handles, handle)
 
     if drive.OutputClosed != nil && f.mode != openAccessReadOnly && len(buf) != 0 {
+        for _, alias := range drive.handles {
+            if alias == f {
+                return rcOK
+            }
+        }
+
         drive.OutputClosed(f.key)
     }
 
@@ -151,6 +157,22 @@ func (m *Machine) dosRead(p params) int {
     return rcOK
 }
 
+// writeConsole sends a DosWrite request on the original or a saved standard
+// output handle to the active VIO screen or redirected console transcript.
+func (m *Machine) writeConsole(p params) int {
+    data := m.read(p[1], p[2])
+
+    if m.term != nil {
+        m.videoTTY(data)
+    } else {
+        m.output(data)
+    }
+
+    m.words(p[3], len(data))
+
+    return rcOK
+}
+
 // dosWrite writes bytes to an open guest stream or file, extending the deadline only
 // for growing output.
 func (m *Machine) dosWrite(p params) int {
@@ -171,6 +193,10 @@ func (m *Machine) dosWrite(p params) int {
             return m.writeNamedPipe(stream, p)
         }
 
+        if stream.name == "" {
+            return m.writeConsole(p)
+        }
+
         return m.writePipe(stream, p)
     }
 
@@ -178,22 +204,14 @@ func (m *Machine) dosWrite(p params) int {
         return m.rejectOpticalWrite(handle)
     }
 
-    buffer, count, actual := p[1], p[2], p[3]
-
-    if handle == stdoutHandle || handle == stderrHandle {
-        if m.term != nil {
-            m.videoTTY(m.read(buffer, count))
-        } else {
-            m.output(m.read(buffer, count))
-        }
-
-        m.words(actual, count)
-
-        return rcOK
-    }
-
     drive := m.Drive
     f := drive.handles[handle]
+
+    if f == nil && (handle == stdoutHandle || handle == stderrHandle) {
+        return m.writeConsole(p)
+    }
+
+    buffer, count, actual := p[1], p[2], p[3]
 
     if f == nil {
         return rcInvalidHandle

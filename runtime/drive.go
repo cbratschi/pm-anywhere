@@ -23,7 +23,7 @@ const (
 // reach os.Open. A drive belongs to a single machine and is not concurrent.
 type Drive struct {
     // OutputClosed optionally observes the virtual path when a writable
-    // handle closes a nonempty file. It runs synchronously after DosClose.
+    // open file loses its final handle and is nonempty. DosClose calls it synchronously.
     OutputClosed func(string)
 
     placements map[placementKey]windowPlacement // Window profile entries for this virtual drive only.
@@ -40,14 +40,14 @@ type Drive struct {
     handles      map[int]*file
 }
 
-// file tracks the access mode and seek position of a single open handle.
-// Two opens of the same name share storage and keep independent offsets.
+// file tracks one open file description. DosDupHandle aliases share its
+// access mode, seek position and locks. Separate opens keep independent offsets.
 type file struct {
     key   string
     pos   int
     mode  int
     state int        // DosQueryFHState mode and sharing flags, independent of access checks.
-    locks []fileLock // Closing the handle also releases these guest byte ranges.
+    locks []fileLock // Closing the last alias releases these guest byte ranges.
 }
 
 // fileLock describes a half-open byte range in an OS/2 FILELOCKL request.

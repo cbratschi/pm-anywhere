@@ -41,10 +41,12 @@ const (
 // captions only. Always call Close when done.
 type Machine struct {
     cpu
-    Child           *ChildProgram     // Optional prelinked tool, used by the Pascal IDE.
-    TerminalRefresh func()            // Optional VIO repaint before a synchronous compiler call.
-    Tools           map[string][]byte // Additional guest executables keyed by absolute virtual path.
-    Profile         LaunchProfile     // Optional limits and virtual devices. Set before first execution.
+    Child           *ChildProgram                // Optional prelinked tool, used by the Pascal IDE.
+    TerminalRefresh func()                       // Optional VIO repaint before a synchronous compiler call.
+    Tools           map[string][]byte            // Additional guest executables keyed by absolute virtual path.
+    ToolLibraries   map[string][]byte            // Explicit guest DLLs for this tool set, including its authorized helpers.
+    ToolChildren    map[string]map[string][]byte // Direct tool path to the only helper images it may launch.
+    Profile         LaunchProfile                // Optional limits and virtual devices. Set before first execution.
     parent          *Machine
     giveable        map[int]bool
     toolsRunning    [maxChildProcesses]*Machine // Slots stay reserved until DosWaitChild collects their results.
@@ -979,8 +981,15 @@ func (m *Machine) execute() bool {
     computing := !cooperative && !m.manualFrame && m.workerID != mainThreadID &&
         m.atThreadRoot() && m.workerInstructions > limit
 
+    //a text program can compute between VIO calls without entering a PM callback
+    consoleMain := limit == interactiveInstructions && m.atMainRoot() &&
+        m.parent == nil && !m.manualFrame && !m.process.exiting &&
+        m.console != nil && m.Image != nil && m.Image.kind != windowAPI
+
     if computing {
         limit = m.workerInstructions
+    } else if consoleMain {
+        limit = batchInstructions
     } else if polling {
         limit = frameInstructions
     } else if runtime.GOOS == "js" && m.atMainRoot() && m.renderingVideo() {
@@ -1023,7 +1032,8 @@ func (m *Machine) execute() bool {
     timeout, count := cpuSlice(limit, isolated)
     quantum := count
 
-    if computing && m.yieldUI != nil {
+    //modal support alone does not let a synchronous console host resume a yield
+    if (computing || consoleMain && m.AsyncStartup) && m.yieldUI != nil {
         _, quantum = cpuSlice(cooperativeInstructions, false)
     }
 

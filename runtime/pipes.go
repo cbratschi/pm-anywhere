@@ -49,67 +49,6 @@ func (m *Machine) dosCreatePipe(p params) int {
     return rcOK
 }
 
-// dosDupHandle duplicates a stream or restores a guest standard output handle.
-func (m *Machine) dosDupHandle(p params) int {
-    const newHandle = 0xffffffff // Request a previously unused handle.
-
-    h := p[0]
-    stream, reserved := m.pipes[h]
-    target := m.word(p[1])
-
-    if stream == nil && (reserved || h != stdoutHandle && h != stderrHandle) {
-        return rcInvalidHandle
-    }
-
-    if target == newHandle {
-        if len(m.pipes) >= maxPipeHandles {
-            return rcTooManyOpenFiles
-        }
-
-        target = m.availableHandle(firstFileHandle)
-
-        if target == nullHandle {
-            return rcTooManyOpenFiles
-        }
-    } else if target != stdoutHandle && target != stderrHandle {
-        return rcInvalidHandle
-    }
-
-    if stream == nil {
-        stream = &pipe{}
-    }
-
-    if _, exists := m.pipes[target]; !exists && len(m.pipes) >= maxPipeHandles && stream.name != "" {
-        return rcTooManyOpenFiles
-    }
-
-    if old := m.pipes[target]; old != stream {
-        if old != nil {
-            m.closePipe(target, old)
-        }
-
-        if stream.named != nil {
-            stream.named.refs++
-        }
-    }
-
-    if stream.name == "" && target < firstFileHandle {
-        delete(m.pipes, target)
-    } else {
-        m.pipeTable()[target] = stream
-    }
-
-    if mode, set := m.process.fileModes[h]; set {
-        m.process.fileModes[target] = mode
-    } else {
-        delete(m.process.fileModes, target)
-    }
-
-    m.words(p[1], target)
-
-    return rcOK
-}
-
 // dosPeekNPipe copies available bytes and reports the peer state without consuming
 // data.
 func (m *Machine) dosPeekNPipe(p params) int {

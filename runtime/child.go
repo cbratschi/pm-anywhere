@@ -29,13 +29,18 @@ func (m *Machine) prepareChild(tool *ChildProgram) error {
 }
 
 // prelinkedSlot reserves the first process slot for the single explicit
-// child. Its virtual PID is terminalPID throughout its lifetime.
-const prelinkedSlot = 0
+// child. Tool PIDs start immediately after the virtual root process.
+const (
+    prelinkedSlot = 0
+    firstChildPID = pmProcessID + 1
+)
 
 // execGuest starts an explicitly supplied LX tool and returns an OS/2 status.
 // EXEC_SYNC waits for this child and writes its result before returning.
-// EXEC_ASYNCRESULT leaves the result for DosWaitChild. A prelinked tool
-// runs until exit or a blocked pipe transfer that needs its parent's CPU.
+// EXEC_ASYNCRESULT leaves the result for DosWaitChild. Ordinary tools receive
+// the OS/2 environment and only their explicitly authorized DLLs and helpers.
+// A prelinked tool runs until exit or a blocked pipe transfer that needs
+// its parent's CPU.
 // Only the explicitly supplied child can request one-time host preparation.
 // If setup fails, DosExecPgm reports an error and the caller can try again.
 func (m *Machine) execGuest(p params) int {
@@ -50,8 +55,12 @@ func (m *Machine) execGuest(p params) int {
     if tool == nil && len(m.Tools) > 0 {
         path := m.Drive.resolve(m.text(p[6]))
 
-        if data := m.Tools[path]; data != nil {
-            tool = &ChildProgram{Name: path, Image: data}
+        if data := m.Tools[path]; path != "" && data != nil {
+            tool = &ChildProgram{
+                Name:      path,
+                Image:     data,
+                Libraries: m.ToolLibraries,
+            }
         }
     }
 
@@ -88,6 +97,21 @@ func (m *Machine) execGuest(p params) int {
 
     if err != nil {
         return rcBadEXEFormat
+    }
+
+    if m.Child == nil {
+        if rc := m.copyToolEnvironment(child, p[4]); rc != rcOK {
+            child.Close()
+
+            return rc
+        }
+
+        //only the named tool receives this list, grandchildren cannot delegate again
+        child.Tools = m.ToolChildren[tool.Name]
+
+        if len(child.Tools) != 0 {
+            child.ToolLibraries = m.ToolLibraries
+        }
     }
 
     drive := *m.Drive
@@ -196,18 +220,40 @@ func (m *Machine) resumePipeChild() {
     }
 }
 
+// toolSlotTaken checks the session-wide PID reservation, including the exit
+// results retained by each parent until DosWaitChild collects them.
+func (m *Machine) toolSlotTaken(slot int) bool {
+    if m.toolsRunning[slot] != nil {
+        return true
+    }
+
+    for _, child := range m.toolsRunning {
+        if child != nil && child.toolSlotTaken(slot) {
+            return true
+        }
+    }
+
+    return false
+}
+
 // queueTool assigns a process ID and the parent's bounded resource profile.
-// The child has independent handles and no executable grants. Full queues
-// reject the launch and release the child's CPU immediately.
+// A nested helper cannot outlive its caller. Full queues reject the launch
+// and release the child's CPU immediately.
 func (m *Machine) queueTool(child *Machine, result int) int {
     const timedHelperCalls = 1_200_000 // Dispatch ceiling for a CPU-intensive helper pass.
 
-    for i, current := range m.toolsRunning {
-        if current != nil {
+    root := m
+
+    for root.parent != nil {
+        root = root.parent
+    }
+
+    for i := range m.toolsRunning {
+        if root.toolSlotTaken(i) {
             continue
         }
 
-        pid := i + 2
+        pid := firstChildPID + i
         m.toolsRunning[i] = child
         child.Profile = m.Profile
 
@@ -230,7 +276,10 @@ func (m *Machine) queueTool(child *Machine, result int) int {
             child.deadline = m.jobEnd
         }
 
-        child.words(pib, pid, 1)
+        //a tool may itself be the authorized parent of a bounded helper
+        child.jobEnd = child.deadline
+
+        child.words(pib, pid, m.word(pib))
         m.words(result, pid, 0)
 
         return 0
@@ -331,7 +380,8 @@ func (m *Machine) waitTool(p params) int {
     target := p[4]
 
     if target != 0 &&
-        (target < 2 || target >= 2 + len(m.toolsRunning) || m.toolsRunning[target - 2] == nil) {
+        (target < firstChildPID || target >= firstChildPID + len(m.toolsRunning) ||
+            m.toolsRunning[target - firstChildPID] == nil) {
         return rcNoChildren
     }
 
@@ -356,7 +406,7 @@ func (m *Machine) waitTool(p params) int {
                 continue
             }
 
-            pid := i + 2
+            pid := firstChildPID + i
             ready := child.advanceTool()
 
             if !child.stopped {

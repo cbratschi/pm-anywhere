@@ -1,6 +1,7 @@
 package pm
 
 import (
+    "bytes"
     "fmt"
     "slices"
     "strings"
@@ -65,4 +66,39 @@ func (m *Machine) SetEnvironment(entries []string) (err error) {
     m.process.environment = slices.Clone(entries)
 
     return nil
+}
+
+// copyToolEnvironment transfers the double-NUL-terminated DosExecPgm block
+// to a new tool. A null pointer selects the parent's guest environment.
+// Never copy bytes beyond the terminator or consult host variables. Reject
+// an unreadable address or a block larger than the reserved guest page.
+func (m *Machine) copyToolEnvironment(child *Machine, address int) int {
+    const end = "\x00\x00" // Empty string following the final ASCIIZ entry.
+
+    if address == nullPointer {
+        address = env
+    }
+
+    var block [page]byte
+
+    for copied := 0; copied < len(block); {
+        start := address + copied
+        count := min(page - start % page, len(block) - copied)
+
+        if !m.guestBuffer(start, count, readAccess) {
+            return rcInvalidAddress
+        }
+
+        copied += copy(block[copied:], m.read(start, count))
+
+        if pos := bytes.Index(block[:copied], []byte(end)); pos >= 0 {
+            clear(block[pos + len(end):])
+
+            child.write(env, block[:])
+
+            return rcOK
+        }
+    }
+
+    return rcInvalidData
 }

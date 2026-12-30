@@ -15,9 +15,9 @@ import (
     "pmanywhere/program"
 )
 
-// browserFile reads an explicitly selected test fixture, never a host DLL
+// privateGuestFile reads an explicitly selected test fixture, never a host DLL
 // search path. An incomplete private set is a configuration error.
-func browserFile(t *testing.T, dir, name string) []byte {
+func privateGuestFile(t *testing.T, dir, name string) []byte {
     t.Helper()
 
     data, err := os.ReadFile(filepath.Join(dir, name))
@@ -43,7 +43,7 @@ func textBrowser(t *testing.T, name string) *Machine {
     app := filepath.Join(base, name)
     shared := filepath.Join(base, "lib")
     executable := strings.ToUpper(name) + ".EXE"
-    data := browserFile(t, app, executable)
+    data := privateGuestFile(t, app, executable)
     libs := make(program.Libraries)
     args := "-no-g -no-connect "
 
@@ -51,7 +51,7 @@ func textBrowser(t *testing.T, name string) *Machine {
         args = "-cfg=C:\\PM.CFG -lss=C:\\LYNX.LSS "
 
         for _, module := range []string{"EMCRPT10.DLL", "EMSSL10.DLL"} {
-            libs[module] = browserFile(t, app, module)
+            libs[module] = privateGuestFile(t, app, module)
         }
     }
 
@@ -75,7 +75,7 @@ func textBrowser(t *testing.T, name string) *Machine {
 
     t.Cleanup(m.Close)
 
-    if _, err := m.Drive.Put("TERMCAP.DAT", browserFile(t, shared, "TERMCAP.DAT")); err != nil {
+    if _, err := m.Drive.Put("TERMCAP.DAT", privateGuestFile(t, shared, "TERMCAP.DAT")); err != nil {
         t.Fatal(err)
     }
 
@@ -84,15 +84,15 @@ func textBrowser(t *testing.T, name string) *Machine {
     }
 
     if name == "lynx" {
-        if _, err := m.Drive.Put("PM.CFG", browserFile(t, "../examples/text", "PM.CFG")); err != nil {
+        if _, err := m.Drive.Put("PM.CFG", privateGuestFile(t, "../examples/text", "PM.CFG")); err != nil {
             t.Fatal(err)
         }
 
-        if _, err := m.Drive.Put("LYNX.LSS", browserFile(t, app, "LYNX.LSS")); err != nil {
+        if _, err := m.Drive.Put("LYNX.LSS", privateGuestFile(t, app, "LYNX.LSS")); err != nil {
             t.Fatal(err)
         }
 
-        entries := map[string][]byte{"terminfo/a/ansi": browserFile(t, app, "data/terminfo/a/ansi")}
+        entries := map[string][]byte{"terminfo/a/ansi": privateGuestFile(t, app, "data/terminfo/a/ansi")}
 
         if err := m.Drive.Mount("T", entries); err != nil {
             t.Fatal(err)

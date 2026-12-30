@@ -173,7 +173,7 @@ func (m *Machine) dosQueryHType(p params) int {
         return rcOK
     }
 
-    if m.term != nil && p[0] < firstFileHandle {
+    if m.term != nil && p[0] < firstFileHandle && m.Drive.handles[p[0]] == nil {
         const (
             consoleInput  = 0x01 // Device supports standard input.
             consoleOutput = 0x02 // Device supports standard output.

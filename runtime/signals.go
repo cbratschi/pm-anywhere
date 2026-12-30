@@ -77,8 +77,6 @@ func (m *Machine) signalTarget(pid int) *Machine {
         return m
     }
 
-    const firstChildPID = 2 // Child slots follow the root PID.
-
     if pid >= firstChildPID && pid - firstChildPID < len(m.toolsRunning) {
         child := m.toolsRunning[pid - firstChildPID]
 
