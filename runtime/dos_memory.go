@@ -8,13 +8,16 @@ import (
 // maxGuestBlocks and the heap limits cap guest allocations independent of
 // the host. No allocation receives execute permission from a DOS flag.
 const (
-    maxGuestBlocks     = 1024            // Bound the process-local allocation and page tables.
-    heapBytes          = 48 << 20        // Private allocation arena in guest bytes.
-    maxAllocationBytes = 32 << 20        // One allocation must leave room for PM buffers.
-    heapPermissions    = dataPermissions // Unicorn read and write.
-    allocationFlags    = 0x1f            // Access, guard and commit bits of DosAllocMem.
-    objGettable        = 0x100           // OBJ_GETTABLE
-    objGiveable        = 0x200           // OBJ_GIVEABLE
+    maxGuestBlocks     = 1024     // Bound the process-local allocation and page tables.
+    residentHeapBytes  = 48 << 20 // Guest RAM available after the system reservation.
+    maxAllocationBytes = 32 << 20 // Maximum byte count of one DosAllocMem request.
+
+    //allow an extra maximum allocation for virtual pages beyond resident RAM
+    heapBytes       = residentHeapBytes + maxAllocationBytes
+    heapPermissions = dataPermissions // Unicorn read and write.
+    allocationFlags = 0x1f            // Access, guard and commit bits of DosAllocMem.
+    objGettable     = 0x100           // OBJ_GETTABLE
+    objGiveable     = 0x200           // OBJ_GIVEABLE
 )
 
 // dosGetNamedSharedMem resolves a process-local name and writes its flat address.

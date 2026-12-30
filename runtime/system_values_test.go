@@ -199,10 +199,24 @@ func TestVirtualSystemInfo(t *testing.T) {
     }
 
     if m.allocatePages(output, page, false) != rcOK ||
-        m.dosQuerySysInfo(query) != rcOK || value(qsvTotAvailMem) != heapBytes - page ||
+        m.dosQuerySysInfo(query) != rcOK || value(qsvTotAvailMem) != residentHeapBytes - page ||
         m.freePages(m.word(output)) != rcOK || m.dosQuerySysInfo(query) != rcOK ||
-        value(qsvTotAvailMem) != heapBytes {
+        value(qsvTotAvailMem) != residentHeapBytes {
         t.Fatal("QSV_TOTAVAILMEM did not track the guest allocation")
+    }
+
+    //model full resident allocations without committing their backing store
+    m.alloc[heap] = maxAllocationBytes
+    m.alloc[heap + maxAllocationBytes] = residentHeapBytes - maxAllocationBytes
+
+    const exhausted = 0 // No free physical RAM beyond the resident allocation budget.
+
+    if m.allocatePages(output, page, false) != rcOK ||
+        m.word(output) != heap + residentHeapBytes ||
+        m.dosQuerySysInfo(query) != rcOK || value(qsvTotAvailMem) != exhausted ||
+        value(qsvMaxPrMem) != heapBytes - residentHeapBytes - page ||
+        m.freePages(m.word(output)) != rcOK {
+        t.Fatal("a virtual page above guest RAM changed the physical memory count")
     }
 }
 
@@ -220,7 +234,7 @@ func TestSharedHeapGaps(t *testing.T) {
     free, largest := child.availableMemory(true)
     private, _ := child.availableMemory(false)
 
-    if free != heapBytes - parentSize - page || largest != heapBytes / 2 - page ||
+    if free != heapBytes - parentSize - page || largest != min(maxAllocationBytes, heapBytes / 2 - page) ||
         private != heapBytes - 2 * page {
         t.Fatalf("inconsistent heap gaps: shared %d, largest %d, private %d", free, largest, private)
     }

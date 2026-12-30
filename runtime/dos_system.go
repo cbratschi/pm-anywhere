@@ -147,20 +147,20 @@ func (m *Machine) environmentValue(name string) int {
 // dosQuerySysInfo copies a contiguous range of the one-based virtual system values.
 func (m *Machine) dosQuerySysInfo(p params) int {
     const (
-        mibShift          = 20                         // QSV_VIRTUALADDRESSLIMIT reports MiB.
-        residentMemory    = physicalMemory - heapBytes // Virtual RAM reserved outside the allocation arena.
-        noHighArena       = 0                          // This guest has no mappings above the 512 MiB boundary.
-        textSessions      = 128                        // Virtual limit reported to VIO applications.
-        pmSessions        = 32                         // Reported Presentation Manager session capacity.
-        dosSessions       = 1                          // One advertised virtual DOS machine.
-        bootDrive         = 3                          // QSV_BOOT_DRIVE numbers A through Z from one.
-        dynamicPriority   = 1                          // Report dynamic priority variation enabled.
-        maxWaitSeconds    = 32                         // QSV_MAX_WAIT before a priority boost.
-        minSliceMS        = 1                          // Shortest advertised scheduler timeslice in milliseconds.
-        maxSliceMS        = 16                         // Longest advertised scheduler timeslice in milliseconds.
-        timerInterval     = pmTickUnits                // QSV_TIMER_INTERVAL in tenths of a millisecond.
-        foregroundSession = 1                          // The guest's own foreground session.
-        rootProcess       = 1                          // Account for the owner of the child process slots.
+        mibShift          = 20                                 // QSV_VIRTUALADDRESSLIMIT reports MiB.
+        residentMemory    = physicalMemory - residentHeapBytes // RAM reserved outside the allocation arena.
+        noHighArena       = 0                                  // This guest has no mappings above the 512 MiB boundary.
+        textSessions      = 128                                // Virtual limit reported to VIO applications.
+        pmSessions        = 32                                 // Reported Presentation Manager session capacity.
+        dosSessions       = 1                                  // One advertised virtual DOS machine.
+        bootDrive         = 3                                  // QSV_BOOT_DRIVE numbers A through Z from one.
+        dynamicPriority   = 1                                  // Report dynamic priority variation enabled.
+        maxWaitSeconds    = 32                                 // QSV_MAX_WAIT before a priority boost.
+        minSliceMS        = 1                                  // Shortest advertised scheduler timeslice in milliseconds.
+        maxSliceMS        = 16                                 // Longest advertised scheduler timeslice in milliseconds.
+        timerInterval     = pmTickUnits                        // QSV_TIMER_INTERVAL in tenths of a millisecond.
+        foregroundSession = 1                                  // The guest's own foreground session.
+        rootProcess       = 1                                  // Account for the owner of the child process slots.
     )
 
     if p[0] < qsvMaxPathLength || p[1] > qsvInt10Enabled ||
@@ -196,7 +196,11 @@ func (m *Machine) dosQuerySysInfo(p params) int {
     }
 
     if p[0] <= qsvMaxShMem && p[1] >= qsvTotAvailMem {
-        info[qsvTotAvailMem], info[qsvMaxPrMem] = m.availableMemory(false)
+        free, largest := m.availableMemory(false)
+
+        //virtual address space beyond the RAM budget is not free physical memory
+        info[qsvTotAvailMem] = max(0, residentHeapBytes - (heapBytes - free))
+        info[qsvMaxPrMem] = largest
         info[qsvMaxShMem] = info[qsvMaxPrMem]
 
         if m.parent != nil {
