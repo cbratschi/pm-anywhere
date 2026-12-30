@@ -678,7 +678,9 @@ func (c exportCatalog) registerServices() {
 
     mmio.add(27, "mmioOpen", (*Machine).mmioOpen)
     mmio.add(28, "mmioRead", (*Machine).mmioRead)
+    mmio.add(29, "mmioWrite", (*Machine).mmioWrite)
     mmio.add(32, "mmioClose", (*Machine).mmioClose)
+    mmio.add(76, "mmioQueryHeaderLength", (*Machine).mmioQueryHeaderLength)
     mmio.add(77, "mmioGetHeader", (*Machine).mmioGetHeader)
 
     rexxapi := c.module("REXXAPI")

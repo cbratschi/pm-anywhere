@@ -180,6 +180,13 @@ func (m *Machine) freePages(address int) int {
         m.audio.clearBuffers()
     }
 
+    //a stale MEM file must not overwrite a later allocation at the same address
+    for id, file := range m.streams {
+        if file.memory != nullPointer && file.memory < address + size && file.memory + file.end > address {
+            delete(m.streams, id)
+        }
+    }
+
     //a guest can release an image directly and later reuse its address
     for id, buffer := range m.display.images {
         if buffer.address >= address && buffer.address < address + size {
