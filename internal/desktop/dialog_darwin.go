@@ -36,12 +36,18 @@ type macDialog struct {
 
 // macDrawable returns the current Aqua toplevel identifier in Tk's X namespace.
 func macDrawable() C.uintptr_t {
+    return macDrawableFor(".")
+}
+
+// macDrawableFor looks up a specific Tk toplevel. A launcher may be on
+// another display while the guest root remains withdrawn.
+func macDrawableFor(window string) C.uintptr_t {
     const (
         autoBase = 0 // Tk returns the identifier with a hexadecimal prefix.
         width    = strconv.IntSize
     )
 
-    id, err := strconv.ParseUint(call("winfo", "id", "."), autoBase, width)
+    id, err := strconv.ParseUint(call("winfo", "id", window), autoBase, width)
 
     if err != nil {
         panic(err)
@@ -74,6 +80,8 @@ func (w *window) openDialogWindow(view *pm.Presentation) dialogHost {
         panic(err)
     }
 
+    //a withdrawn child has no useful screen coordinates yet
+    area := macMonitorArea()
     bounds := call("mappedFrameBounds")
     percent := call("set", "::pmPercent")
     saved := *w
@@ -111,7 +119,7 @@ func (w *window) openDialogWindow(view *pm.Presentation) dialogHost {
     call("buildWindow")
     call("set", "::ownerLevel", "1")
     call("set", "::ownerBounds(1)", bounds)
-    updateMacMonitor()
+    call(area...)
 
     return host
 }

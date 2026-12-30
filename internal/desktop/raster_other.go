@@ -13,6 +13,11 @@ func rasterDPI(dpi int) int {
     return max(logicalDPI, dpi)
 }
 
+// rasterDPIFor needs no separate backing scale on a pixel-based Tk host.
+func rasterDPIFor(window string, dpi int) int {
+    return rasterDPI(dpi)
+}
+
 // upload selects the portable photo path.
 func (*rasterCache) upload(string, *image.RGBA, image.Point) bool {
     return false

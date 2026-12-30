@@ -34,7 +34,12 @@ type rasterCache map[string]rasterImage
 
 // rasterDPI converts Tk points to physical pixels for the current screen.
 func rasterDPI(dpi int) int {
-    scale := float64(C.pmRasterScale(macDrawable()))
+    return rasterDPIFor(".", dpi)
+}
+
+// rasterDPIFor uses the backing density of the actual visible toplevel.
+func rasterDPIFor(window string, dpi int) int {
+    scale := float64(C.pmRasterScale(macDrawableFor(window)))
 
     if scale <= 1 || math.IsNaN(scale) || math.IsInf(scale, 0) {
         return max(logicalDPI, dpi)
