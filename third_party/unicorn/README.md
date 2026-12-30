@@ -23,9 +23,9 @@ target="$(go env GOOS)-$(go env GOARCH)"
 cmake "-DPM_TARGET=$target" -P scripts/build-unicorn.cmake
 ```
 
-Linux and macOS accept `linux-amd64`, `linux-arm64`, `darwin-amd64` and `darwin-arm64` on the corresponding operating system. Set `CC` to the target compiler when cross-compiling on Linux. On macOS the script passes the selected architecture to Clang and to the architecture probes used by Unicorn and QEMU.
+On Linux choose `linux-amd64` or `linux-arm64`. Set `CC` to the target compiler when cross-compiling. Starting with PM Anywhere 1.3, the native macOS target is `darwin-arm64` on Apple silicon. The script passes that architecture to Clang and to the architecture probes used by Unicorn and QEMU.
 
-Unicorn 2.1.4 selects `MAP_JIT` automatically on Apple silicon. The recipe defines `USE_MAP_JIT` for `darwin-amd64` so the Intel translator also requests JIT memory. Without this flag, a signed host with the hardened runtime can start and report its font but fails when it allocates the first translation buffer. See the [signed Mac package checks](../../docs/release.md#signed-mac-packages).
+Unicorn 2.1.4 selects `MAP_JIT` automatically on Apple silicon. The historical [1.2 recipe](https://github.com/cbratschi/pm-anywhere/blob/v1.2/scripts/build-unicorn.cmake) used a separate `USE_MAP_JIT` setting on Intel so the signed host could allocate the first translation buffer under the hardened runtime. See the [signed Mac package checks](../../docs/release.md#signed-mac-packages) for the current target.
 
 Use `-DPM_SOURCE_ZIP=/absolute/path/to/unicorn-2.1.4.zip` to supply a local archive. Set `-DPM_OUTPUT=/absolute/output/directory` to choose another destination. The defaults are `release/` on Windows and `release/hosts/<target>/` on Unix. Run from the project root.
 
