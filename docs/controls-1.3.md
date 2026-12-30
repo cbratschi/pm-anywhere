@@ -4,9 +4,11 @@ Use the same LX executables on both systems. Start with the OS/2 screen at its u
 
 Use the [OS/2 comparison log](os2-checks-1.3.md) for detailed focus, input, font, toolbar and application cases. Retain the first difference even when later clicks appear to correct it.
 
-## Build the twenty programs
+## Build the 26 programs
 
-From a source checkout with the native tools already built, run the following commands. Use a fresh output directory so the reference executables remain unchanged.
+On macOS or Linux, run `sh examples/run.sh --help` to see the examples grouped by purpose. In a source checkout with the native tools built, `sh examples/run.sh pmlist` compiles and starts the list test. Use any other probe's lowercase name to run it. A private launcher can instead select a matching set of precompiled EXEs for native, browser and eCS comparisons.
+
+To keep the executables for eCS, build them in a fresh directory. Leave the reference files unchanged.
 
 ```sh
 mkdir -p release/controls-test
@@ -30,6 +32,12 @@ mkdir -p release/controls-test
 ./release/vpc -o release/controls-test/PMDLG.EXE examples/pascal/PMDLG.PAS
 ./release/vpc -o release/controls-test/PMLIMIT.EXE examples/pascal/PMLIMIT.PAS
 ./release/vpc -o release/controls-test/PMSBMP.EXE examples/pascal/PMSBMP.PAS
+./release/vpc -o release/controls-test/PMERASE.EXE examples/pascal/PMERASE.PAS
+./release/vpc -o release/controls-test/PMRGN.EXE examples/pascal/PMRGN.PAS
+./release/vpc -o release/controls-test/PMPIPE.EXE examples/pascal/PMPIPE.PAS
+./release/vpc -o release/controls-test/PMTEXT.EXE examples/pascal/PMTEXT.PAS
+./release/vpc -o release/controls-test/PMSIZE.EXE examples/pascal/PMSIZE.PAS
+./release/vpc -o release/controls-test/PMTHREAD.EXE examples/pascal/PMTHREAD.PAS
 ./release/pm release/controls-test/CONTROLS.EXE
 ./release/pm release/controls-test/PMCHECK.EXE
 ./release/pm release/controls-test/PMTRACE.EXE
@@ -50,9 +58,15 @@ mkdir -p release/controls-test
 ./release/pm release/controls-test/PMDLG.EXE
 ./release/pm release/controls-test/PMLIMIT.EXE
 ./release/pm release/controls-test/PMSBMP.EXE
+./release/pm release/controls-test/PMERASE.EXE
+./release/pm release/controls-test/PMRGN.EXE
+./release/pm release/controls-test/PMPIPE.EXE
+./release/pm release/controls-test/PMTEXT.EXE
+./release/pm release/controls-test/PMSIZE.EXE
+./release/pm release/controls-test/PMTHREAD.EXE
 ```
 
-The browser desktop can import each EXE. On eComStation or OS/2, copy the twenty EXEs into an empty folder and run them one at a time. These programs do not need the compiler at run time.
+The browser desktop can import each EXE. On eComStation or OS/2, copy the 26 EXEs into an empty folder and run them one at a time. Each program has a **Help** button with instructions. Dismiss it and check where keyboard focus returns. Running the programs requires no compiler.
 
 - [PM Controls 1.0](../web/demos/pascal/CONTROLS.PAS) opens a gallery, implements a guest menu and calls the standard dialog APIs.
 - [PM Control Checks 1.0](../examples/pascal/PMCHECK.PAS) uses PMApp subclasses for the numeric fields, scrolling list, vertical scroll bar and slider. The guest reports the result of each operation at the bottom of the window.
@@ -74,6 +88,12 @@ The browser desktop can import each EXE. On eComStation or OS/2, copy the twenty
 - [PM Dialog Template 1.0](../examples/pascal/PMDLG.PAS) creates a hidden dialog from a packed DLGTEMPLATE. It records the initial focus, parent, owner and eight entry sizes. Reuse and Edit hidden record both waits on the same dialog, including the text and focus after dismissal. Early ends the dialog in WM_INITDLG. Owner checks which windows survive when a separate owner closes.
 - [PM Entry Limits 1.0](../examples/pascal/PMLIMIT.PAS) compares three text limits. The owner logs the selection, text and notification order. It can refuse a change, increase the limit and retry, or increase it without retrying.
 - [PM System Bitmaps 1.0](../examples/pascal/PMSBMP.PAS) requests each bitmap twice. It compares headers and pixel indices, draws five color variants and enlarges the cells of the checkbox and radio button sheet.
+- [PM Erase 1.0](../examples/pascal/PMERASE.PAS) compares a clipped bitmap with window and paint presentation spaces. Record the four color samples, the visible child and the reported bounds in GP13.
+- [PM Regions 1.0](../examples/pascal/PMRGN.PAS) measures a ring made of four rectangles. Select Solid, Exclude, Offset and Repeat. Compare the blue bitmap, visibility and the two sets of bounds in GP42 through GP44. Launch it locally with `sh examples/run.sh pmrgn`.
+- [PM Named Pipes 1.0](../examples/pascal/PMPIPE.PAS) drives a local server and client. Save the Connections and Messages tables from the same run for GP19.
+- [PM Text Services 1.0](../examples/pascal/PMTEXT.PAS) compares the queue and process code pages and prints exact return values and bytes for case conversion, message insertion, translation, character navigation and dialog substitutions. Compare the six tables on eCS using GP11, GP12, GP23, GP24 and GP38 in the [checklist](os2-checks-1.3.md).
+- [PM Frame Size 1.0](../examples/pascal/PMSIZE.PAS) requests a square outer frame, fits the same square inside the client, repeats the request and restores the initial size. Compare the frame and client readings, activation and resize message counts in UI107.
+- [PMApp Worker Threads](../examples/pascal/PMTHREAD.PAS) starts four calculations. The PM thread paints their progress and reports whether the checksum matched. Compare input and resizing while work is pending.
 
 ## What to compare
 
