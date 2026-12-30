@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import json
+import posixpath
+import re
 import shutil
 import subprocess
 import tarfile
@@ -10,6 +12,7 @@ import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from native_cpu import SOURCE, VERSION, check_launcher, native_cpu
 from offline import offline_files
@@ -200,6 +203,40 @@ def stage_site():
     return {key: SITE / key for key in sorted(allowed)}
 
 
+def version_site(files):
+    """Give interdependent HTTP assets a shared cache key, including unchanged entry pages."""
+    build = hashlib.sha256()
+
+    for name, file in sorted(files.items()):
+        if not name.startswith('source/'):
+            build.update(name.encode('utf-8') + b'\0')
+            build.update(bytes.fromhex(digest(file)))
+
+    revision = build.hexdigest()
+    html_links = re.compile(r'(\b(?:src|href)=")([^"]+)(")')
+    css_links = re.compile(r'''((?:@import\s+|url\()["'])([^"']+)(["'])''')
+
+    def version(match):
+        """Leave external links and resources outside the public file list alone."""
+        prefix, value, suffix = match.groups()
+        url = urlsplit(value)
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(name), url.path))
+
+        if url.scheme or url.netloc or target not in files:
+            return match.group()
+
+        query = f'{url.query}&' if url.query else ''
+        link = urlunsplit(url._replace(query=query + 'build=' + revision))
+
+        return prefix + link + suffix
+
+    for name, file in files.items():
+        if name.endswith(('.html', '.css')):
+            pattern = html_links if name.endswith('.html') else css_links
+            text = pattern.sub(version, file.read_text(encoding='utf-8'))
+            file.write_text(text, encoding='utf-8', newline='\n')
+
+
 def make_zip(name, files):
     """Package a named set of files without scanning the build directory."""
     path = PACKAGES / f'pm-anywhere-{name}.zip'
@@ -267,7 +304,7 @@ def main():
     examples = bundled_files()
     examples['scripts/bundled-apps.json'] = ROOT / 'scripts/bundled-apps.json'
     examples['docs/compatibility.md'] = ROOT / 'docs/compatibility.md'
-    archives = [make_zip('web', public | examples)]
+    archives = []
 
     with tempfile.TemporaryDirectory() as temp:
         archives.append(make_zip('offline', offline_files(public, Path(temp)) | examples))
@@ -309,6 +346,10 @@ def main():
 
         for target in TARGETS:
             archives.append(make_unix(target, unix))
+
+    # File URLs and local desktop servers use the original relative links.
+    version_site(public)
+    archives.insert(0, make_zip('web', public | examples))
 
     checksums = ''.join(f'{digest(file)}  {file.name}\n' for file in archives)
     (PACKAGES / 'SHA256SUMS').write_bytes(checksums.encode('ascii'))

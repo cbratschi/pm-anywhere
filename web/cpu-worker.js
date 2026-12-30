@@ -2,7 +2,9 @@
 
 // A packaged file worker already contains both scripts in its own blob.
 if (typeof MUnicorn === 'undefined') {
-    importScripts('vendor/cpu.js', 'processors.js');
+    const build = self.location.search;
+
+    importScripts('vendor/cpu.js' + build, 'processors.js' + build);
 }
 
 /** Runs one isolated, bounded x86 calculation at a time. */

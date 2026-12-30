@@ -6,7 +6,13 @@ const workerKitBytes = 8 * 1024 * 1024;
 // Both engines live in the worker. VPC receives an isolated C: for each job.
 // No source, diagnostic or executable is sent to a server.
 if (!self.pmBinaries) {
-    importScripts('../vendor/wasm_exec.js', '../vendor/cpu.js', '../wasm.js');
+    const build = self.location.search;
+
+    importScripts(
+        '../vendor/wasm_exec.js' + build,
+        '../vendor/cpu.js' + build,
+        '../wasm.js' + build,
+    );
 }
 
 /**
@@ -24,7 +30,7 @@ async function compileWorkerModule(path) {
         return WebAssembly.compile(bytes);
     }
 
-    const response = await fetch('../vendor/' + path);
+    const response = await fetch('../vendor/' + path + self.location.search);
 
     if (!response.ok) {
         throw Error(path + ' could not be loaded');
@@ -85,7 +91,9 @@ async function compilerInput(pack, cached) {
         return pack;
     }
 
-    const response = await fetch('../pascal/vp21b279.zip', { mode: 'same-origin' });
+    const response = await fetch('../pascal/vp21b279.zip' + self.location.search, {
+        mode: 'same-origin',
+    });
 
     if (!response.ok) {
         throw Error('VP distribution could not be loaded');

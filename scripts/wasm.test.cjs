@@ -25,6 +25,57 @@ function script(name, globals) {
     return context;
 }
 
+/** Verifies one hosted revision across dynamic requests, frames and workers. */
+async function hostedBuild() {
+    const origin = 'https://pm.example';
+    const base = origin + '/site/';
+    const query = '?build=d41f';
+    const frame = {};
+
+    /** Captures the URL that would have launched a real worker. */
+    class Worker {
+        /** Records the script address without executing it. */
+        constructor(url) {
+            this.url = url;
+        }
+    }
+
+    const host = script('transport.js', {
+        URL,
+        Worker,
+        window: {},
+        document: { baseURI: base, currentScript: { src: base + 'transport.js' + query } },
+        location: { origin, search: '?launch=doom&build=ignore' },
+        fetch: async (path) => path,
+    });
+
+    host.pmSession(frame, 'session.html#desktop');
+
+    assert.equal(frame.src, base + 'session.html' + query + '#desktop');
+    assert.equal(await host.pmRead('vendor/pm.wasm'), base + 'vendor/pm.wasm' + query);
+    assert.equal(await host.pmRead('local/fonts'), 'local/fonts');
+    assert.equal(host.pmAsset('https://other.example/x'), 'https://other.example/x');
+    assert.equal(
+        host.pmCompiler('playground/compiler.js').url,
+        base + 'playground/compiler.js' + query,
+    );
+    assert.equal(host.pmProcessor().url, base + 'cpu-worker.js' + query);
+    assert.equal(host.pmUnpacker().url, base + 'unpack.js' + query);
+
+    for (const name of ['cpu-worker.js', 'unpack.js', 'playground/compiler.js']) {
+        const imports = [];
+
+        script(name, {
+            self: { location: { search: query } },
+            importScripts: (...paths) => imports.push(...paths),
+        });
+
+        assert.ok(imports.length && imports.every((path) => path.endsWith(query)), name);
+    }
+}
+
+test('hosted assets use the transport build and preserve the session mode', hostedBuild);
+
 /** Verifies heap growth, fault handling, register width and engine replacement. */
 async function typedImports() {
     const success = 0; // UC_ERR_OK.
@@ -400,7 +451,7 @@ async function compilerRecipe() {
         fetch: request,
     });
     const worker = script('playground/compiler.js', {
-        self: { pmBinaries: {} },
+        self: { pmBinaries: {}, location: { search: '' } },
         fetch: request,
         /** Models Go's comparison with the active embedded recipe. */
         pmAction(action, bytes) {

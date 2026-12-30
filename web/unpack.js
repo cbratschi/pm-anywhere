@@ -2,7 +2,9 @@
 
 // The offline worker already includes both scripts. No CPU or guest is needed.
 if (typeof Go === 'undefined') {
-    importScripts('vendor/wasm_exec.js', 'wasm.js');
+    const build = self.location.search;
+
+    importScripts('vendor/wasm_exec.js' + build, 'wasm.js' + build);
 }
 
 /**

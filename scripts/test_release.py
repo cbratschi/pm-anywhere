@@ -20,6 +20,48 @@ from release_checks import (
 class ReleaseChecks(unittest.TestCase):
     """Keep the public archive, demo and upload directory independent of the build host."""
 
+    def test_hosted_build_links(self):
+        """Changing only a dependency must invalidate every page's script URLs."""
+        pages = {
+            'index.html': '<script src="transport.js"></script><a href="https://example.org/">Web</a>',
+            'session.html': '<script src="menus.js"></script><link href="style.css">',
+            'playground/index.html': '<script src="../transport.js"></script>',
+            'style.css': "@import 'dialog.css';",
+            'dialog.css': 'body {}',
+            'transport.js': 'function transport() {}',
+        }
+
+        def build(directory, menu):
+            """Stage a private copy and extract its common revision from the root script."""
+            files = {}
+
+            for name, content in (pages | {'menus.js': menu}).items():
+                path = Path(directory) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding='utf-8')
+                files[name] = path
+
+            package.version_site(files)
+
+            data = {name: path.read_text(encoding='utf-8') for name, path in files.items()}
+            revision = data['index.html'].split('?build=')[1].split('"')[0]
+
+            self.assertTrue(revision)
+            self.assertIn(f'menus.js?build={revision}"', data['session.html'])
+            self.assertIn(f'style.css?build={revision}"', data['session.html'])
+            self.assertIn(f"dialog.css?build={revision}'", data['style.css'])
+            self.assertIn(f'../transport.js?build={revision}"', data['playground/index.html'])
+            self.assertIn('href="https://example.org/"', data['index.html'])
+            self.assertEqual(data['menus.js'], menu)
+
+            return revision
+
+        with tempfile.TemporaryDirectory() as directory:
+            original = build(directory, '')
+
+            self.assertEqual(original, build(directory, ''))
+            self.assertNotEqual(original, build(directory, 'function discardInput() {}'))
+
     def test_native_engine(self):
         """Catch stale binaries, archives, patches and recipes before an upload."""
         target = 'linux-amd64'
