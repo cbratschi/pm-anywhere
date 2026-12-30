@@ -5,8 +5,8 @@ I use Unicorn to run the guest's x86 instructions. The OS/2 loader, virtual driv
 ## Inputs
 
 - [native.json](native.json) pins the upstream [Unicorn 2.1.4](https://github.com/unicorn-engine/unicorn/tree/2.1.4) ZIP and its SHA-256.
-- [2.1.4-native.patch](2.1.4-native.patch) applies to that exact source. It contains the instruction limit changes and the existing Windows translation-cache allocation change.
-- [build-unicorn.cmake](../../scripts/build-unicorn.cmake) extracts the verified archive in a temporary directory, applies the patch and builds the shared library with only the x86 guest backend. The option is `UNICORN_X86_BLOCK_COUNT=ON`. No guest program is patched.
+- [2.1.4-native.patch](2.1.4-native.patch) applies to that exact source. It contains the instruction limit changes, the optional x86 writable-data TLB optimization, optional explicitly trusted PM Anywhere port-hook block counting, the native AArch64 inline x86 exit check and the existing Windows translation-cache allocation change.
+- [build-unicorn.cmake](../../scripts/build-unicorn.cmake) extracts the verified archive in a temporary directory, applies the patch and builds the shared library with only the x86 guest backend. The options are `UNICORN_X86_BLOCK_COUNT=ON` and, on Apple silicon only, `UNICORN_X86_DATA_TLB=ON` `UNICORN_X86_PM_PORT_COUNT=ON` and `UNICORN_X86_INLINE_EXIT=ON`. No guest program is patched.
 
 ## Rebuild
 
@@ -40,6 +40,12 @@ The PM Anywhere backport has three details specific to this build.
 1. The isolated worker CPUs can use the fast path with PM Anywhere's missing-page callbacks. They supply read, write and instruction-fetch pages without running guest code or changing the guest registers. This exception assumes PM Anywhere's page handlers. It is unsuitable for arbitrary callbacks.
 2. Before installing the counting hook on x86, the backport flushes cached translations. This version of Unicorn predates automatic invalidation when a hook is added.
 3. On Windows, reserving and committing the translation cache together retains PM Anywhere's existing allocation behavior. This change is independent of the counter.
+
+The optional data-page optimization clears the not-dirty TLB flag after the first store to ordinary, non-executable read/write RAM. Executable pages, memory or TLB hooks, and snapshots retain Unicorn's original path. Installing a memory/TLB hook or changing permissions flushes the cached TLB entries first. The recipe currently enables this optimization on Apple silicon only; other native targets and WebAssembly retain their existing behavior. The synthetic [regression harness](../../scripts/test-unicorn-data-tlb.c) checks warmed stores, late hook installation, page permissions, self-modifying code, cross-page protection and memory snapshots.
+
+The private port-hook extension only trusts the exact two installed IN and OUT hook handles, when the host explicitly guarantees they do not redirect registers, stop, or re-enter emulation. Installing another instruction hook revokes the contract. PM Anywhere enables the extension only when requested with `PMANYWHERE_PORT_BLOCK_COUNT=1` and when the loaded native library provides it. All unrelated hooks and executable-memory restrictions remain in effect. See the [synthetic port test](../../scripts/test-unicorn-port-count.c), including warmed translations and accurate stop/resume boundaries.
+
+The inline exit check on native AArch64 emits a load of the exact x86 CPU exit-request sign bit and a conditional branch past the ordinary helper when no exit is requested. A set bit still calls the original helper, retaining its register synchronization and fault/stop recovery. It does not remove checks or change instruction metering. The [synthetic exit test](../../scripts/test-unicorn-inline-exit.c) prints guest state and hook counts for precise limits, code/read/write stop, missing-page and protected-write cases; compare its output between the previous and new engine.
 
 For an A/B comparison, point `PMANYWHERE_UNICORN` at an absolute path to either the built library or the original Unicorn 2.1.4 library. Restart between runs. See the [performance guide](../../docs/performance.md) for the workloads and the [native test](../../runtime/cpu_native_test.go) for the stop and resume check. The WebAssembly engine has [its own build](../../docs/runtime.md#webassembly-cpu).
 

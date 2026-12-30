@@ -14,6 +14,10 @@ set(patch "${vendor}/${version}-native.patch")
 file(SHA256 "${patch}" patch_hash)
 file(SHA256 "${CMAKE_CURRENT_LIST_FILE}" recipe_hash)
 
+set(data_tlb OFF)
+set(pm_port_count OFF)
+set(inline_exit OFF)
+
 if(PM_TARGET STREQUAL "windows-amd64" AND CMAKE_HOST_WIN32)
     set(library unicorn.dll)
     set(config Release/)
@@ -28,6 +32,9 @@ elseif(PM_TARGET MATCHES "^(darwin-arm64|linux-(amd64|arm64))$" AND CMAKE_HOST_U
 
     if(PM_TARGET MATCHES "^darwin-" AND CMAKE_HOST_APPLE)
         set(library libunicorn.2.dylib)
+        set(data_tlb ON)
+        set(pm_port_count ON)
+        set(inline_exit ON)
     elseif(PM_TARGET MATCHES "^linux-" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         set(library libunicorn.so.2)
     else()
@@ -109,6 +116,9 @@ execute_process(
     COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${build}" ${platform}
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
             -DUNICORN_ARCH=x86 -DUNICORN_X86_BLOCK_COUNT=ON
+            "-DUNICORN_X86_DATA_TLB=${data_tlb}"
+            "-DUNICORN_X86_PM_PORT_COUNT=${pm_port_count}"
+            "-DUNICORN_X86_INLINE_EXIT=${inline_exit}"
             -DUNICORN_LEGACY_STATIC_ARCHIVE=OFF -DUNICORN_BUILD_TESTS=OFF
             -DBUILD_SHARED_LIBS=ON
     COMMAND_ERROR_IS_FATAL ANY

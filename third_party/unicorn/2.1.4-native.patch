@@ -1,25 +1,68 @@
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -89,4 +89,8 @@
- set(UNICORN_ARCH "x86;arm;aarch64;riscv;mips;sparc;m68k;ppc;s390x;tricore" CACHE STRING "Enabled unicorn architectures")
+@@ -90,3 +90,22 @@
  option(UNICORN_TRACER "Trace unicorn execution" OFF)
++option(UNICORN_X86_DATA_TLB "Cache ordinary writable x86 data pages" OFF)
++if(UNICORN_X86_DATA_TLB)
++    add_compile_options(-DUNICORN_X86_DATA_TLB)
++endif()
+
++option(UNICORN_X86_INLINE_EXIT "Inline the x86 exit-request check on AArch64" OFF)
++if(UNICORN_X86_INLINE_EXIT)
++    add_compile_options(-DUNICORN_X86_INLINE_EXIT)
++endif()
++
++option(UNICORN_X86_PM_PORT_COUNT "Allow explicitly trusted PM Anywhere device hooks" OFF)
++if(UNICORN_X86_PM_PORT_COUNT)
++    add_compile_options(-DUNICORN_X86_PM_PORT_COUNT)
++endif()
++
 +option(UNICORN_X86_BLOCK_COUNT "Meter x86 execution by translation block" OFF)
 +if(UNICORN_X86_BLOCK_COUNT)
 +    add_compile_options(-DUNICORN_X86_BLOCK_COUNT)
 +endif()
-
++
  foreach(ARCH_LOOP ${UNICORN_ARCH})
 --- a/include/uc_priv.h
 +++ b/include/uc_priv.h
-@@ -369,4 +369,8 @@
-     size_t emu_counter; // current counter of uc_emu_start()
+@@ -370,2 +370,9 @@
      size_t emu_count;   // save counter of uc_emu_start()
 +#ifdef UNICORN_X86_BLOCK_COUNT
 +    // Active uc_emu_start frame, or NULL for uncounted and traced execution.
 +    size_t *block_budget;
++#ifdef UNICORN_X86_PM_PORT_COUNT
++    bool pm_trusted_port_hooks;
++#endif
 +#endif
 
-     int size_recur_mem; // size for mem access when in a recursive call
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -1203,3 +1203,25 @@
+         page_collection_unlock(pages);
++    }
++
++#if defined(UNICORN_X86_DATA_TLB) && defined(TARGET_I386)
++    /* An ordinary writable RAM page cannot contain active guest code.
++     * Only clean it when no memory/TLB hooks or snapshots are installed.
++     * Permission changes and new memory hooks flush the cached entries. */
++    if (mr && mr->ram && mr->perms == (UC_PROT_READ | UC_PROT_WRITE) &&
++            cpu->uc->snapshot_level == 0 &&
++            !HOOK_EXISTS(cpu->uc, UC_HOOK_MEM_READ) &&
++            !HOOK_EXISTS(cpu->uc, UC_HOOK_MEM_WRITE) &&
++            !HOOK_EXISTS(cpu->uc, UC_HOOK_MEM_FETCH) &&
++            !HOOK_EXISTS(cpu->uc, UC_HOOK_MEM_READ_AFTER) &&
++            !HOOK_EXISTS(cpu->uc, UC_HOOK_MEM_READ_UNMAPPED) &&
++            !HOOK_EXISTS(cpu->uc, UC_HOOK_MEM_WRITE_UNMAPPED) &&
++            !HOOK_EXISTS(cpu->uc, UC_HOOK_MEM_FETCH_UNMAPPED) &&
++            !HOOK_EXISTS(cpu->uc, UC_HOOK_MEM_READ_PROT) &&
++            !HOOK_EXISTS(cpu->uc, UC_HOOK_MEM_WRITE_PROT) &&
++            !HOOK_EXISTS(cpu->uc, UC_HOOK_MEM_FETCH_PROT) &&
++            !HOOK_EXISTS(cpu->uc, UC_HOOK_TLB_FILL)) {
++        tlb_set_dirty(cpu, mem_vaddr);
++        return;
+     }
++#endif
+
 --- a/qemu/accel/tcg/tcg-runtime.c
 +++ b/qemu/accel/tcg/tcg-runtime.c
 @@ -166,23 +166,64 @@
@@ -146,10 +189,40 @@
  }
 --- a/uc.c
 +++ b/uc.c
-@@ -1041,4 +1041,38 @@
- }
-
+@@ -1040,4 +1040,72 @@
+                        QEMU_THREAD_JOINABLE);
++}
++
 +#ifdef UNICORN_X86_BLOCK_COUNT
++#ifdef UNICORN_X86_PM_PORT_COUNT
++/* PM Anywhere explicitly vouches for these two device-only callbacks.
++ * Validate the exact installed hook handles; no arbitrary hook is trusted.
++ * Caller guarantees neither callback changes guest CPU state, stops, or
++ * re-enters emulation. Adding any later instruction hook revokes trust. */
++UNICORN_EXPORT
++uc_err uc_pm_trust_port_hooks(uc_engine *uc, uc_hook input, uc_hook output)
++{
++    struct list_item *item;
++    bool saw_input = false, saw_output = false;
++    if (uc->arch != UC_ARCH_X86 || uc->nested_level || !input || !output) {
++        return UC_ERR_ARG;
++    }
++    uc->pm_trusted_port_hooks = false;
++    for (item = uc->hook[UC_HOOK_INSN_IDX].head; item; item = item->next) {
++        struct hook *h = (struct hook *)item->data;
++        if (!h->to_delete && (uc_hook)h == input && h->insn == UC_X86_INS_IN && !saw_input) {
++            saw_input = true;
++        } else if (!h->to_delete && (uc_hook)h == output && h->insn == UC_X86_INS_OUT && !saw_output) {
++            saw_output = true;
++        } else {
++            return UC_ERR_ARG;
++        }
++    }
++    uc->pm_trusted_port_hooks = saw_input && saw_output;
++    return uc->pm_trusted_port_hooks ? UC_ERR_OK : UC_ERR_ARG;
+ }
++#endif
+
 +/* An early exit or a callback that redirects the PC can leave part of a
 + * charged TB unexecuted. Use the instruction hook for those configurations. */
 +static bool can_count_blocks(uc_engine *uc)
@@ -168,6 +241,11 @@
 +            i == UC_HOOK_MEM_FETCH_UNMAPPED_IDX) {
 +            continue;
 +        }
++#ifdef UNICORN_X86_PM_PORT_COUNT
++        if (i == UC_HOOK_INSN_IDX && uc->pm_trusted_port_hooks) {
++            continue;
++        }
++#endif
 +        if (uc->hook[i].head) {
 +            return false;
 +        }
@@ -184,9 +262,7 @@
 +#endif
 +
  static void hook_count_cb(struct uc_struct *uc, uint64_t address, uint32_t size,
-                           void *user_data)
-@@ -1190,4 +1224,12 @@
-     uc->stop_request = false;
+@@ -1191,2 +1259,10 @@
 
 +#ifdef UNICORN_X86_BLOCK_COUNT
 +    size_t remaining = 0;
@@ -197,9 +273,7 @@
 +#endif
 +
      uc->emu_count = count;
-     // remove count hook if counting isn't necessary
-@@ -1205,4 +1247,10 @@
-         // so instead of appending, we must insert the hook at the begin
+@@ -1206,2 +1282,8 @@
          // of the hook list
 +#ifdef UNICORN_X86_BLOCK_COUNT
 +        /* This release predates automatic invalidation in uc_hook_add. */
@@ -208,9 +282,7 @@
 +        }
 +#endif
          uc->hook_insert = 1;
-         err = uc_hook_add(uc, &uc->count_hook, UC_HOOK_CODE, hook_count_cb,
-@@ -1226,5 +1274,13 @@
-     }
+@@ -1227,3 +1309,11 @@
 
 +#ifdef UNICORN_X86_BLOCK_COUNT
 +    // A callback may start another emulation on this engine.
@@ -222,4 +294,71 @@
 +    uc->block_budget = outer_budget;
 +#endif
 
-     uc->nested_level--;
+@@ -1761,2 +1851,8 @@
+
++#ifdef UNICORN_X86_DATA_TLB
++    /* A cached data page may gain EXEC without changing its READ/WRITE
++     * bits. Flush before any mutation, including partial failure. */
++    uc->tcg_flush_tlb(uc);
++#endif
++
+     // Now we know entire region is mapped, so change permissions
+@@ -1915,2 +2011,19 @@
+
++#ifdef UNICORN_X86_PM_PORT_COUNT
++    if (type & UC_HOOK_INSN) {
++        uc->pm_trusted_port_hooks = false;
++    }
++#endif
++
++
++#ifdef UNICORN_X86_DATA_TLB
++    if (type & (UC_HOOK_MEM_INVALID | UC_HOOK_MEM_VALID |
++                UC_HOOK_MEM_READ_AFTER | UC_HOOK_TLB_FILL)) {
++        /* Cached data-page stores must enter the helper before any new
++         * memory hook becomes visible, even if hook allocation fails. */
++        uc->tcg_flush_tlb(uc);
++    }
++#endif
++
++
+     struct hook *hook = calloc(1, sizeof(struct hook));
+--- a/qemu/tcg/aarch64/tcg-target.inc.c
++++ b/qemu/tcg/aarch64/tcg-target.inc.c
+@@ -1336,2 +1336,6 @@
+ }
++
++#if defined(UNICORN_X86_INLINE_EXIT) && defined(TARGET_I386)
++extern void helper_check_exit_request_x86_64(void *p, uint32_t in_delay_slot);
++#endif
+
+@@ -1339,2 +1343,16 @@
+ {
++#if defined(UNICORN_X86_INLINE_EXIT) && defined(TARGET_I386)
++    tcg_insn_unit *skip = NULL;
++    if ((uintptr_t)target == (uintptr_t)helper_check_exit_request_x86_64) {
++        /* The original helper tests exactly this sign bit. Retain its
++         * normal call and register synchronization for the slow case.
++         * No TCG IR branch or liveness changes are needed. */
++        const intptr_t flag_offset =
++            (intptr_t)offsetof(ArchCPU, neg.icount_decr.u32) -
++            (intptr_t)offsetof(ArchCPU, env);
++        tcg_out_ld(s, TCG_TYPE_I32, TCG_REG_TMP, TCG_AREG0, flag_offset);
++        skip = s->code_ptr;
++        tcg_out32(s, 0); // Patched below after the ordinary helper call.
++    }
++#endif
+     ptrdiff_t offset = target - s->code_ptr;
+@@ -1346,2 +1364,12 @@
+     }
++#if defined(UNICORN_X86_INLINE_EXIT) && defined(TARGET_I386)
++    if (skip) {
++        enum { tbz_base = 0x36000000, sign_bit = 31, bit_shift = 19,
++            displacement_shift = 5, displacement_bits = 14 };
++        ptrdiff_t distance = s->code_ptr - skip;
++        tcg_debug_assert(distance == sextract64(distance, 0, displacement_bits));
++        *skip = tbz_base | (sign_bit << bit_shift) |
++            ((uint32_t)distance << displacement_shift) | TCG_REG_TMP;
++    }
++#endif
+ }
