@@ -2,6 +2,7 @@ package pm
 
 import (
     "image"
+    "math"
     "slices"
 )
 
@@ -29,11 +30,11 @@ func (p *Presentation) regionParts(id int) []image.Rectangle {
 // complexity. Adjacent parts covering their entire bounding box collapse to one.
 func (p *Presentation) replaceRegion(id int, parts []image.Rectangle) int {
     var bounds image.Rectangle
-    var area int64
+    var area uint64
 
     for _, part := range parts {
         bounds = bounds.Union(part)
-        area += int64(part.Dx()) * int64(part.Dy())
+        area += regionRectArea(part)
     }
 
     p.regions[id] = bounds
@@ -44,7 +45,7 @@ func (p *Presentation) replaceRegion(id int, parts []image.Rectangle) int {
         return regionEmpty
     }
 
-    if int64(bounds.Dx()) * int64(bounds.Dy()) == area {
+    if regionRectArea(bounds) == area {
         return regionRectangle
     }
 
@@ -102,15 +103,22 @@ func splitRect(parts []image.Rectangle, r, cut image.Rectangle) []image.Rectangl
 // subtractRegion removes all cut rectangles. A work limit prevents hostile
 // intersections from consuming unbounded time or memory inside a guest call.
 func subtractRegion(src, cuts []image.Rectangle) ([]image.Rectangle, bool) {
-    parts := slices.Clone(src)
     budget := maxRegionComparisons
+
+    return subtractRegionWithin(src, cuts, &budget)
+}
+
+// subtractRegionWithin shares a comparison limit across related masks.
+// It rejects excessive fragmentation without altering the source region.
+func subtractRegionWithin(src, cuts []image.Rectangle, budget *int) ([]image.Rectangle, bool) {
+    parts := slices.Clone(src)
 
     var next []image.Rectangle
 
     for _, cut := range cuts {
-        budget -= len(parts)
+        *budget -= len(parts)
 
-        if budget < 0 {
+        if *budget < 0 {
             return nil, false
         }
 
@@ -191,20 +199,33 @@ func combineParts(a, b []image.Rectangle, op int) ([]image.Rectangle, bool) {
     return nil, false
 }
 
-// readRegion unions an array of guest RECTLs, eliminating overlapping pixels.
+// maxRegionInput limits the cost of normalizing an untrusted RECTL array.
+// Each rectangle may need to be split against all previously added strips.
+const maxRegionInput = 1024
+
+// readRegion unions guest RECTLs for PMGPI and DIVE after checking the
+// whole array. A count of zero denotes an empty region and ignores at.
 func (m *Machine) readRegion(count, at int) ([]image.Rectangle, bool) {
-    if count < 0 || count > 1024 || count > 0 && at == 0 {
+    if count == 0 {
+        return nil, true
+    }
+
+    if count < 0 || count > maxRegionInput || !m.guestBuffer(at, count * rectBytes, readAccess) {
         return nil, false
     }
 
-    data := m.read(at, count * 16)
+    data := m.read(at, count * rectBytes)
     parts := make([]image.Rectangle, 0, count)
 
     for i := range count {
-        a := pointPair(data[i * 16:])
-        b := pointPair(data[i * 16 + 8:])
+        a := pointPair(data[i * rectBytes:])
+        b := pointPair(data[i * rectBytes + pointBytes:])
 
-        if a[0] >= b[0] || a[1] >= b[1] {
+        if a[0] > b[0] || a[1] > b[1] {
+            return nil, false
+        }
+
+        if a[0] == b[0] || a[1] == b[1] {
             continue
         }
 
@@ -221,69 +242,20 @@ func (m *Machine) readRegion(count, at int) ([]image.Rectangle, bool) {
     return parts, true
 }
 
-// regionOrder compares two rectangles in an OS/2 RGNRECT enumeration direction.
-func regionOrder(a, b image.Rectangle, direction int) int {
-    if direction <= 2 && a.Max.Y != b.Max.Y {
-        return b.Max.Y - a.Max.Y
+// inputRegion translates validation failures to PMGPI error codes before
+// either creation or replacement can modify the handle table.
+func (m *Machine) inputRegion(count, at int) ([]image.Rectangle, int) {
+    if count < 0 || count > maxRegionInput {
+        return nil, pmerrInvLengthOrCount
     }
 
-    if direction > 2 && a.Min.Y != b.Min.Y {
-        return a.Min.Y - b.Min.Y
+    parts, ok := m.readRegion(count, at)
+
+    if !ok {
+        return nil, pmerrInvRect
     }
 
-    if direction == 2 || direction == 4 {
-        return b.Max.X - a.Max.X
-    }
-
-    return a.Min.X - b.Min.X
-}
-
-// queryRegionRects enumerates clipped rectangles from a one-based start.
-// A null array requests the number of rectangles without copying them.
-func (m *Machine) queryRegionRects(p params) int {
-    if p[3] == 0 || m.regionType(p[1]) == 0 {
-        return 0
-    }
-
-    parts := slices.Clone(m.regionParts(p[1]))
-
-    if p[2] != 0 {
-        limit := m.gpiRect(p[2])
-        clipped := parts[:0]
-
-        for _, r := range parts {
-            if part := r.Intersect(limit); !part.Empty() {
-                clipped = append(clipped, part)
-            }
-        }
-
-        parts = clipped
-    }
-
-    start := max(0, m.word(p[3]) - 1)
-    count, direction := m.word(p[3] + 4), m.word(p[3] + 12)
-
-    if direction > 4 {
-        return 0
-    }
-
-    slices.SortFunc(parts, func(a, b image.Rectangle) int {
-        return regionOrder(a, b, direction)
-    })
-
-    parts = parts[min(start, len(parts)):]
-
-    if p[4] != 0 {
-        parts = parts[:min(count, len(parts))]
-
-        for i, r := range parts {
-            m.putGPIRect(p[4] + i * 16, r)
-        }
-    }
-
-    m.words(p[3] + 8, len(parts))
-
-    return 1
+    return parts, rcOK
 }
 
 // maxRegions bounds handles separately from the per-region rectangle limit.
@@ -296,16 +268,20 @@ const (
     regionComplex   = 3
 )
 
-// gpiCreateRegion constructs a region from disjoint guest rectangles.
+// gpiCreateRegion constructs a region from the union of guest rectangles.
 func (m *Machine) gpiCreateRegion(p params) int {
-    if len(m.regions) >= maxRegions {
-        return nullHandle
+    if _, code := m.clipSpace(p[0]); code != rcOK {
+        return m.pmFailure(code)
     }
 
-    parts, ok := m.readRegion(p[1], p[2])
+    if len(m.regions) >= maxRegions {
+        return m.pmFailure(pmerrResourceDepletion)
+    }
 
-    if !ok {
-        return nullHandle
+    parts, code := m.inputRegion(p[1], p[2])
+
+    if code != rcOK {
+        return m.pmFailure(code)
     }
 
     id := m.next()
@@ -315,19 +291,35 @@ func (m *Machine) gpiCreateRegion(p params) int {
     return id
 }
 
-// gpiSetClipRegion writes the old clip and selects a new region, returning its
-// complexity.
+// gpiSetClipRegion writes the previous clip handle and selects the new one.
+// Reject a busy region or unreadable HPS before replacing the active clip.
 func (m *Machine) gpiSetClipRegion(p params) int {
-    h, id := p[0], p[1]
+    h, id, previous := p[0], p[1], p[2]
 
-    if id != nullHandle && m.regionType(id) == regionError {
-        return regionError
+    if _, code := m.clipSpace(h); code != rcOK {
+        return m.pmFailure(code)
     }
 
     key := pair{h, psClipRegion}
 
-    if p[2] != nullPointer {
-        m.words(p[2], m.values[key])
+    if id != nullHandle && id != m.values[key] {
+        owner, code := m.regionOwner(id)
+
+        if code != rcOK {
+            return m.pmFailure(code)
+        }
+
+        if owner != m.Presentation {
+            return m.pmFailure(pmerrInvRegion)
+        }
+    }
+
+    if previous != nullPointer {
+        if !m.guestBuffer(previous, dwordBytes, writeAccess) {
+            return m.pmFailure(pmerrParameterRange)
+        }
+
+        m.words(previous, m.values[key])
     }
 
     m.values[key] = id
@@ -339,14 +331,23 @@ func (m *Machine) gpiSetClipRegion(p params) int {
     return m.regionType(id)
 }
 
-// gpiQueryClipRegion returns the selected clip handle.
+// gpiQueryClipRegion returns the selected clip handle for a valid HPS.
 func (m *Machine) gpiQueryClipRegion(p params) int {
+    if m.checkedSpace(p[0]) == nil {
+        return m.pmFailure(pmerrInvHPS)
+    }
+
     return m.values[pair{p[0], psClipRegion}]
 }
 
-// gpiQueryClipBox returns the visible device bounds and clipping complexity.
+// gpiQueryClipBox reports the tight inclusive world rectangle around
+// visible pels. GpiQueryRegionBox instead returns half-open device bounds.
+// Transform every band before accumulating the world extrema so that
+// rotation or shear never introduces corners from invisible areas.
 func (m *Machine) gpiQueryClipBox(p params) int {
-    if m.checkedSpace(p[0]) == nil {
+    s := m.checkedSpace(p[0])
+
+    if s == nil {
         return m.pmFailure(pmerrInvHPS)
     }
 
@@ -354,120 +355,142 @@ func (m *Machine) gpiQueryClipBox(p params) int {
         return m.pmFailure(pmerrInvRect)
     }
 
-    bounds, complexity := m.effectiveClip(p[0])
+    inverse, ok := s.worldToDevice().inverse()
 
-    m.putGPIRect(p[1], bounds)
+    if !ok {
+        return m.pmFailure(pmerrCoordinateOverflow)
+    }
+
+    box, complexity := m.measureClip(p[0], &inverse)
+
+    if complexity == regionError {
+        return m.pmFailure(pmerrCoordinateOverflow)
+    }
+
+    m.putGPIRect(p[1], box)
 
     return complexity
 }
 
 // gpiSetRegion replaces a region after validating the entire guest rectangle array.
 func (m *Machine) gpiSetRegion(p params) int {
-    id := p[1]
+    owner, code := m.queryRegionOwner(p[0], p[1])
 
-    if m.regionType(id) == regionError {
-        return regionError
+    if code != rcOK {
+        return m.pmFailure(code)
     }
 
-    parts, ok := m.readRegion(p[2], p[3])
+    parts, code := m.inputRegion(p[2], p[3])
 
-    if !ok {
-        return pmFalse
+    if code != rcOK {
+        return m.pmFailure(code)
     }
 
-    m.replaceRegion(id, parts)
+    owner.replaceRegion(p[1], parts)
 
     return pmTrue
 }
 
-// gpiOffsetRegion translates a region only if every resulting rectangle fits the
-// device.
+// gpiOffsetRegion translates a region only if every resulting rectangle fits
+// the device. The offset is a device vector and skips world transformation.
 func (m *Machine) gpiOffsetRegion(p params) int {
     id := p[1]
+    owner, code := m.regionOperand(p[0], id)
 
-    if m.regionType(id) == regionError {
-        return regionError
+    if code != rcOK {
+        return m.pmFailure(code)
     }
 
-    if p[2] == nullPointer {
-        return pmFalse
+    if !m.guestBuffer(p[2], pointBytes, readAccess) {
+        return m.pmFailure(pmerrParameterRange)
     }
 
     vector := m.gpiPoint(p[2])
     offset := image.Pt(vector[0], vector[1])
-    parts := slices.Clone(m.regionParts(id))
+    parts := slices.Clone(owner.regionParts(id))
 
     for i := range parts {
         r := parts[i].Add(offset)
 
         if !validDeviceRect(r) {
-            return pmFalse
+            return m.pmFailure(pmerrInvCoordinate)
         }
 
         parts[i] = r
     }
 
-    m.replaceRegion(id, parts)
+    owner.replaceRegion(id, parts)
 
     return pmTrue
 }
 
-// gpiCombineRegion applies the requested set operation and reports the new
-// complexity.
+// gpiCombineRegion checks all participating handles before replacing the
+// destination. CRGN_COPY ignores the second handle, even if it is invalid.
 func (m *Machine) gpiCombineRegion(p params) int {
-    id := p[1]
+    id, first, second, mode := p[1], p[2], p[3], p[4]
+    dest, code := m.regionOperand(p[0], id)
 
-    if m.regionType(id) == regionError {
-        return regionError
+    if code != rcOK {
+        return m.pmFailure(code)
     }
 
-    if m.regionType(p[2]) == regionError || p[4] != regionCopy && m.regionType(p[3]) == regionError {
-        return pmFalse
+    left, code := m.regionOwner(first)
+
+    if code != rcOK {
+        return m.pmFailure(code)
     }
 
-    parts, ok := combineParts(m.regionParts(p[2]), m.regionParts(p[3]), p[4])
+    var other []image.Rectangle
+
+    if mode != regionCopy {
+        if mode != regionIntersection && mode != regionUnion &&
+            mode != regionDifference && mode != regionXOR {
+            return m.pmFailure(pmerrInvRegionMix)
+        }
+
+        right, code := m.regionOwner(second)
+
+        if code != rcOK {
+            return m.pmFailure(code)
+        }
+
+        other = right.regionParts(second)
+    }
+
+    parts, ok := combineParts(left.regionParts(first), other, mode)
 
     if !ok {
-        return pmFalse
+        return m.pmFailure(pmerrResourceDepletion)
     }
 
-    return m.replaceRegion(id, parts)
+    return dest.replaceRegion(id, parts)
 }
 
-// gpiQueryRegionRects enumerates the requested rectangles of a valid region.
-func (m *Machine) gpiQueryRegionRects(p params) int {
-    id := p[1]
-
-    if m.regionType(id) == regionError {
-        return regionError
-    }
-
-    return m.queryRegionRects(p)
-}
-
-// gpiDestroyRegion releases both the region bounds and any disjoint bands.
+// gpiDestroyRegion releases both the region bounds and any disjoint bands
+// once the region is no longer selected for clipping.
 func (m *Machine) gpiDestroyRegion(p params) int {
     id := p[1]
+    owner, code := m.regionOperand(p[0], id)
 
-    if m.regionType(id) == regionError {
-        return regionError
+    if code != rcOK {
+        return m.pmFailure(code)
     }
 
-    delete(m.regions, id)
-    delete(m.bands, id)
+    delete(owner.regions, id)
+    delete(owner.bands, id)
 
     return pmTrue
 }
 
-// gpiPaintRegion fills each part of a valid region.
+// gpiPaintRegion fills each part of an unselected region in device space.
 func (m *Machine) gpiPaintRegion(p params) int {
-    id := p[1]
+    owner, code := m.regionOperand(p[0], p[1])
 
-    if m.regionType(id) == regionError {
-        return regionError
+    if code != rcOK {
+        return m.pmFailure(code)
     }
 
-    for _, r := range m.regionParts(id) {
+    for _, r := range owner.regionParts(p[1]) {
         m.paintArea(p[0], r)
     }
 
@@ -476,6 +499,6 @@ func (m *Machine) gpiPaintRegion(p params) int {
 
 // validDeviceRect rejects an offset that would wrap a signed OS/2 LONG.
 func validDeviceRect(r image.Rectangle) bool {
-    return r.Min.X >= -1 << 31 && r.Min.Y >= -1 << 31 &&
-        r.Max.X < 1 << 31 && r.Max.Y < 1 << 31
+    return r.Min.X >= math.MinInt32 && r.Min.Y >= math.MinInt32 &&
+        r.Max.X <= math.MaxInt32 && r.Max.Y <= math.MaxInt32
 }

@@ -205,6 +205,7 @@ type Presentation struct {
     attributes    map[int]int         // PM menu flags keyed by command ID.
     dialogs       []Dialog
     queue         []queuedMessage
+    startupSize   uint64               // Synthetic startup WM_SIZE serial until the first explicit resize.
     queueSerial   uint64               // Monotonic post order even when several QMSG times are equal.
     queueSeen     uint64               // Last post visible to an inspection by WinGetMsg or WinPeekMsg.
     queueWait     messageFilter        // Active WinGetMsg or WinWaitMsg filter while the PM thread sleeps.

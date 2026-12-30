@@ -124,36 +124,100 @@ func (p *Presentation) invalidateParts(hwnd int, parts []image.Rectangle) {
     p.enqueue(event{hwnd, paint}, p.pointer)
 }
 
-// validateParts subtracts a region from a stable snapshot. A rectangle
-// validated against an older query must not consume a newer invalidation.
-func (p *Presentation) validateParts(hwnd int, parts []image.Rectangle) {
+// validatedWindow holds the disjoint damage left after a successful subtraction.
+type validatedWindow struct {
+    hwnd      int
+    remaining []image.Rectangle
+}
+
+// validationPlan stages all affected windows before canceling any WM_PAINT.
+// Descendants share the comparison limit and fail the operation as a unit.
+type validationPlan struct {
+    budget     int
+    exhausted  bool
+    queueDelta int // Net change in coalesced paints at this stage of validation.
+    windows    []validatedWindow
+}
+
+// subtract removes covered pixels from a stable snapshot. Validation against
+// an older query must not consume a newer invalidation in the same window.
+func (v *validationPlan) subtract(p *Presentation, hwnd int, parts []image.Rectangle) {
     old := p.updates[hwnd]
 
-    if old.newer || !old.full && len(old.parts) == 0 {
+    if v.exhausted || old.newer || !old.full && len(old.parts) == 0 {
         return
     }
 
-    if parts == nil {
-        p.finishUpdate(hwnd)
+    var remaining []image.Rectangle
 
-        return
+    if parts != nil {
+        var ok bool
+
+        remaining, ok = subtractRegionWithin(p.updateParts(hwnd), parts, &v.budget)
+
+        if !ok {
+            v.exhausted = true
+
+            return
+        }
     }
 
-    remaining, ok := subtractRegion(p.updateParts(hwnd), parts)
+    //a guest may have dequeued the old paint and filled the queue since then
+    queued := slices.ContainsFunc(p.queue, func(msg queuedMessage) bool {
+        return msg.event == (event{hwnd, paint})
+    })
 
-    if !ok {
-        return
+    if len(remaining) == 0 && queued {
+        v.queueDelta--
+    } else if len(remaining) != 0 && !queued {
+        v.queueDelta++
+
+        if len(p.queue) + v.queueDelta > maxQueuedMessages {
+            v.exhausted = true
+
+            return
+        }
     }
 
-    if len(remaining) == 0 {
-        p.finishUpdate(hwnd)
+    v.windows = append(v.windows, validatedWindow{hwnd, remaining})
+}
 
-        return
+// validateUpdate commits successful subtractions while preserving the last
+// query marker even after a complete validation. A later invalidation must
+// still survive a second validation based on the old query.
+func (m *Machine) validateUpdate(p params, parts []image.Rectangle) int {
+    plan := validationPlan{budget: maxRegionComparisons}
+
+    if m.applyUpdate(p, parts, plan.subtract) != pmTrue {
+        return pmFalse
     }
 
-    p.updates[hwnd] = windowUpdate{parts: remaining, observed: old.observed}
+    if plan.exhausted {
+        return m.pmFailure(pmerrResourceDepletion)
+    }
 
-    p.enqueue(event{hwnd, paint}, p.pointer)
+    view := m.messageFrame(p[0])
+
+    for _, change := range plan.windows {
+        hwnd := change.hwnd
+        observed := view.updates[hwnd].observed
+
+        if len(change.remaining) == 0 {
+            view.finishUpdate(hwnd)
+
+            if observed {
+                view.updates[hwnd] = windowUpdate{observed: true}
+            }
+
+            continue
+        }
+
+        view.updates[hwnd] = windowUpdate{parts: change.remaining, observed: observed}
+
+        view.enqueue(event{hwnd, paint}, view.pointer)
+    }
+
+    return pmTrue
 }
 
 // clippedParts copies a disjoint region into window coordinates. A nil
@@ -228,41 +292,115 @@ func (m *Machine) applyUpdate(p params, parts []image.Rectangle, change updateOp
     return pmTrue
 }
 
-// updateRect reads a guest RECTL. A null pointer selects the entire window.
-func (m *Machine) updateRect(at int) []image.Rectangle {
-    if at == nullPointer {
-        return nil
+// updateRect checks the Boolean scope and reads the supplied RECTL before
+// either operation changes the paint queue. NULL selects the entire window.
+func (m *Machine) updateRect(p params) ([]image.Rectangle, int) {
+    if p[2] != pmFalse && p[2] != pmTrue {
+        return nil, pmerrInvalidFlag
     }
 
-    return []image.Rectangle{m.gpiRect(at)}
+    if p[1] == nullPointer {
+        return nil, rcOK
+    }
+
+    if !m.guestBuffer(p[1], rectBytes, readAccess) {
+        return nil, pmerrInvRect
+    }
+
+    return []image.Rectangle{m.gpiRect(p[1])}, rcOK
 }
 
 // winInvalidateRect adds the requested pixels to the pending update region.
 func (m *Machine) winInvalidateRect(p params) int {
-    return m.applyUpdate(p, m.updateRect(p[1]), (*Presentation).invalidateParts)
+    parts, code := m.updateRect(p)
+
+    if code != rcOK {
+        return m.pmFailure(code)
+    }
+
+    return m.applyUpdate(p, parts, (*Presentation).invalidateParts)
+}
+
+// updateRegionOwner finds an existing HRGN without switching the active
+// window. An owner PS can create a region while its dialog is active.
+func (p *Presentation) updateRegionOwner(id int) *Presentation {
+    if id == nullHandle {
+        return nil
+    }
+
+    if _, ok := p.regions[id]; ok {
+        return p
+    }
+
+    for view := range p.messageFrames {
+        if _, ok := view.regions[id]; ok {
+            return view
+        }
+    }
+
+    return nil
+}
+
+// updateRegionParts checks the documented Boolean scope and resolves a
+// caller-owned HRGN. PM documents NULLHANDLE as the entire window only for
+// WinInvalidateRegion. A real empty HRGN never selects the whole window.
+func (m *Machine) updateRegionParts(p params, allowNull bool) ([]image.Rectangle, int) {
+    if p[2] != pmFalse && p[2] != pmTrue {
+        return nil, pmerrInvalidFlag
+    }
+
+    if allowNull && p[1] == nullHandle {
+        return nil, rcOK
+    }
+
+    owner := m.updateRegionOwner(p[1])
+
+    if owner == nil {
+        return nil, pmerrInvRegion
+    }
+
+    parts := owner.regionParts(p[1])
+
+    if parts == nil {
+        parts = []image.Rectangle{}
+    }
+
+    return parts, rcOK
 }
 
 // winInvalidateRegion copies the supplied GPI region, or invalidates the
 // complete window for NULLHANDLE. Empty regions leave the queue unchanged.
 func (m *Machine) winInvalidateRegion(p params) int {
-    if p[1] == nullHandle {
-        return m.applyUpdate(p, nil, (*Presentation).invalidateParts)
+    parts, code := m.updateRegionParts(p, true)
+
+    if code != rcOK {
+        return m.pmFailure(code)
     }
 
-    switch m.regionType(p[1]) {
-        case regionError:
-            return m.pmFailure(pmerrInvRegion)
-
-        case regionEmpty:
-            return pmTrue
-    }
-
-    return m.applyUpdate(p, m.regionParts(p[1]), (*Presentation).invalidateParts)
+    return m.applyUpdate(p, parts, (*Presentation).invalidateParts)
 }
 
 // winValidateRect removes only pixels covered by the guest's validation.
 func (m *Machine) winValidateRect(p params) int {
-    return m.applyUpdate(p, m.updateRect(p[1]), (*Presentation).validateParts)
+    parts, code := m.updateRect(p)
+
+    if code != rcOK {
+        return m.pmFailure(code)
+    }
+
+    return m.validateUpdate(p, parts)
+}
+
+// winValidateRegion validates the input in window coordinates. Neither the
+// HRGN nor the caller's rectangle bands become part of the pending damage.
+func (m *Machine) winValidateRegion(p params) int {
+    parts, code := m.updateRegionParts(p, false)
+
+    if code != rcOK {
+        return m.pmFailure(code)
+    }
+
+    return m.validateUpdate(p, parts)
 }
 
 // winQueryUpdateRect reports the current update bounds. A fully valid
@@ -272,6 +410,10 @@ func (m *Machine) winQueryUpdateRect(p params) int {
 
     if !view.liveWindow(p[0]) {
         return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    if p[1] != nullPointer && !m.guestBuffer(p[1], rectBytes, writeAccess) {
+        return m.pmFailure(pmerrInvRect)
     }
 
     bounds := regionBounds(view.observeUpdate(p[0]))
@@ -296,11 +438,79 @@ func (m *Machine) winQueryUpdateRegion(p params) int {
         return m.pmFailure(pmerrInvalidHWND)
     }
 
-    if m.regionType(p[1]) == regionError {
+    owner := m.updateRegionOwner(p[1])
+
+    if owner == nil {
         return m.pmFailure(pmerrInvRegion)
     }
 
-    return m.replaceRegion(p[1], slices.Clone(view.observeUpdate(p[0])))
+    return owner.replaceRegion(p[1], slices.Clone(view.observeUpdate(p[0])))
+}
+
+// winExcludeUpdateRegion removes pending window damage from a device-space
+// clip without observing, validating or taking ownership of the damage.
+// Only the returned complexity includes temporary visibility and field limits.
+func (m *Machine) winExcludeUpdateRegion(p params) int {
+    h, hwnd := p[0], p[1]
+    view := m.messageFrame(hwnd)
+
+    if !view.liveWindow(hwnd) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    space := m.checkedSpace(h)
+
+    if space == nil {
+        return m.pmFailure(pmerrInvHPS)
+    }
+
+    if space.device == nullHandle {
+        return m.pmFailure(pmerrPSNotAssociated)
+    }
+
+    if m.devices[space.device] == memoryDevice && m.bitmaps[m.values[pair{h, psBitmap}]] == nil {
+        return m.pmFailure(pmerrNoBitmapSelected)
+    }
+
+    key := pair{h, psClipRegion}
+    id := m.values[key]
+    parts := m.regionParts(id)
+
+    if id == nullHandle {
+        if bounds := m.clipDeviceBounds(h); !bounds.Empty() {
+            parts = []image.Rectangle{bounds}
+        }
+    } else if m.regionType(id) == regionError {
+        return m.pmFailure(pmerrInvRegion)
+    }
+
+    remaining, ok := subtractRegion(parts, view.updateParts(hwnd))
+
+    if !ok {
+        return m.pmFailure(pmerrResourceDepletion)
+    }
+
+    //check the visible clip budget before changing the application region
+    if _, ok := windowIntersection(remaining, m.paintDamage(h)); !ok {
+        return m.pmFailure(pmerrResourceDepletion)
+    }
+
+    if !slices.Equal(parts, remaining) {
+        if id == nullHandle {
+            if len(m.regions) >= maxRegions {
+                return m.pmFailure(pmerrResourceDepletion)
+            }
+
+            id = m.next()
+            m.values[key] = id
+        }
+
+        m.replaceRegion(id, remaining)
+    }
+
+    _, complexity := m.effectiveClip(h)
+
+    return complexity
 }
 
 // winUpdateWindow delivers a pending paint synchronously in the owning frame.

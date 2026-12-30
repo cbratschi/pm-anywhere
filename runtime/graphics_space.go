@@ -418,12 +418,14 @@ const (
     spaceOptions          = 0x7000 // Retained space type and association bits.
     microSpace            = 0x1000 // GPIT_MICRO, no retained segment functions.
     associateDevice       = 0x4000 // GPIA_ASSOC
-    firstDrawControl      = 1      // DCTL_ERASE, first valid selector.
-    displayControl        = 2      // DCTL_DISPLAY.
-    boundaryControl       = 3      // DCTL_BOUNDARY.
-    lastDrawControl       = 5      // DCTL_CORRELATE.
-    drawControlOff        = 0      // DCTL_OFF.
-    drawControlOn         = 1      // DCTL_ON.
+    eraseControl          = 1      // DCTL_ERASE, clear the device before retained replay.
+    firstDrawControl      = eraseControl
+    displayControl        = 2 // DCTL_DISPLAY.
+    boundaryControl       = 3 // DCTL_BOUNDARY.
+    dynamicControl        = 4 // DCTL_DYNAMIC, retained dynamic segments.
+    lastDrawControl       = 5 // DCTL_CORRELATE.
+    drawControlOff        = 0 // DCTL_OFF.
+    drawControlOn         = 1 // DCTL_ON.
 )
 
 // gpiCreatePS allocates a private presentation space and applies its initial size and
@@ -659,27 +661,45 @@ func (m *Machine) gpiSetDrawControl(p params) int {
         return pmFalse
     }
 
+    //micro presentation spaces ignore both retained segment controls
+    if s.options & microSpace != 0 && (p[1] == eraseControl || p[1] == dynamicControl) {
+        return pmTrue
+    }
+
     s.controls[p[1]] = p[2]
 
     return pmTrue
 }
 
-// gpiResetBoundaryData clears the accumulated drawing bounds.
+// gpiResetBoundaryData clears the accumulated drawing bounds of a live PS.
+// An invalid handle returns FALSE with PMERR_INV_HPS.
 func (m *Machine) gpiResetBoundaryData(p params) int {
-    s := m.space(p[0])
+    s := m.checkedSpace(p[0])
+
+    if s == nil {
+        return m.pmFailure(pmerrInvHPS)
+    }
 
     s.boundary = image.Rectangle{}
 
     return pmTrue
 }
 
-// gpiQueryBoundaryData writes the inclusive maximum of the accumulated drawing
-// bounds.
+// gpiQueryBoundaryData writes the accumulated bounds with inclusive maxima.
+// A bad HPS, output-only metafile or unwritable RECTL leaves both intact.
 func (m *Machine) gpiQueryBoundaryData(p params) int {
-    s := m.space(p[0])
+    s := m.checkedSpace(p[0])
 
-    if p[1] == nullPointer {
-        return pmFalse
+    if s == nil {
+        return m.pmFailure(pmerrInvHPS)
+    }
+
+    if m.devices[s.device] == metafileNoQuery {
+        return m.pmFailure(pmerrInvDCType)
+    }
+
+    if !m.guestBuffer(p[1], rectBytes, writeAccess) {
+        return m.pmFailure(pmerrParameterRange)
     }
 
     r := s.boundary
