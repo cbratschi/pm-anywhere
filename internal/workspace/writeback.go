@@ -7,6 +7,7 @@ import (
     "fmt"
     "io"
     "io/fs"
+    "maps"
     "os"
     "path"
     "sort"
@@ -81,6 +82,27 @@ func safeEntry(root *os.Root, rel string) (os.FileInfo, error) {
     }
 
     return nil, fmt.Errorf("refusing symlink or special entry %q", rel)
+}
+
+// replacementMetadata captures the host attributes that survive an ordinary
+// content update. Access identifies the owner, group and host access policy.
+// Host attributes are independent of the guest's OS/2 EA records.
+type replacementMetadata struct {
+    access     string
+    mode       os.FileMode
+    attributes map[string][]byte
+}
+
+// matches reports whether all supported host metadata is identical.
+func (m replacementMetadata) matches(other replacementMetadata) bool {
+    return m.access == other.access && m.mode == other.mode &&
+        maps.EqualFunc(m.attributes, other.attributes, bytes.Equal)
+}
+
+// checkedFile binds the verified contents and metadata to the opened file.
+type checkedFile struct {
+    info     os.FileInfo
+    metadata replacementMetadata
 }
 
 // checkFile verifies an existing regular file's exact baseline bytes just
