@@ -2,6 +2,25 @@ package pm
 
 import "image"
 
+// winMakePoints checks the in-place WPOINT to POINTL conversion. In the
+// flat PM ABI WPOINT is an alias for POINTL (IBM PM5, WPOINT). Each pair
+// is already two signed LONGs, so every coordinate survives unchanged.
+func (m *Machine) winMakePoints(p params) int {
+    count := p[2]
+
+    if count < onePoint || count > virtualAddressLimit / pointBytes {
+        return pmFalse
+    }
+
+    return guestBool(m.guestBuffer(p[1], count * pointBytes, dataPermissions))
+}
+
+// winMakeRect validates the whole in/out WRECT. The flat PM definition
+// aliases RECTL (IBM PM5, WRECT), including the order of reversed edges.
+func (m *Machine) winMakeRect(p params) int {
+    return guestBool(m.guestBuffer(p[1], rectBytes, dataPermissions))
+}
+
 // winSetRect assigns all four RECTL fields in OS/2 order. Reversed edges
 // describe an empty rectangle and must not be exchanged by image.Rect.
 func (m *Machine) winSetRect(p params) int {

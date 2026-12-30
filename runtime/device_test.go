@@ -197,3 +197,50 @@ func TestWindowDeviceContext(t *testing.T) {
         t.Fatal("window context survived destruction")
     }
 }
+
+// TestWindowFromDC distinguishes device handles borrowed through WinGetPS
+// from an explicit window DC, including while another frame is active.
+func TestWindowFromDC(t *testing.T) {
+    const (
+        fromDC  = "PMWIN.898" // WinWindowFromDC
+        openDC  = "PMWIN.794" // WinOpenWindowDC
+        queryDC = "PMWIN.835" // WinQueryWindowDC
+        device  = "PMGPI.444" // GpiQueryDevice
+    )
+
+    m := newAPIMachine(t)
+    m.workerFrame = false
+    owner := m.clientHWND
+    ps := m.winGetPS(params{owner})
+    borrowed := callOrdinal(t, m, device, ps)
+    memory := m.devOpenDC(params{pmAnchor, memoryDevice})
+
+    if ps == nullHandle || memory == nullHandle || borrowed == nullHandle {
+        t.Fatal("missing test presentation space or device")
+    }
+
+    for _, handle := range []int{nullHandle, memory, borrowed} {
+        checkGPIError(t, m, callOrdinal(t, m, fromDC, handle), nullHandle, pmerrInvHDC)
+    }
+
+    if callOrdinal(t, m, queryDC, owner) != nullHandle {
+        t.Fatal("looking up an implicit DC opened it")
+    }
+
+    dc := callOrdinal(t, m, openDC, owner)
+
+    if dc != borrowed || callOrdinal(t, m, fromDC, dc) != owner {
+        t.Fatal("explicit DC did not identify its window")
+    }
+
+    m.pushFrame()
+
+    if callOrdinal(t, m, fromDC, dc) != owner || callOrdinal(t, m, queryDC, m.clientHWND) != nullHandle {
+        t.Fatal("an independent window changed the DC lookup")
+    }
+
+    m.Presentation = m.previous
+
+    m.destroyWindow(owner)
+    checkGPIError(t, m, callOrdinal(t, m, fromDC, dc), nullHandle, pmerrInvHDC)
+}

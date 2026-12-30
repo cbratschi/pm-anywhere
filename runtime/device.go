@@ -55,6 +55,20 @@ func (m *Machine) winQueryWindowDC(p params) int {
     return hwnd
 }
 
+// winWindowFromDC returns the window that explicitly opened this DC.
+// Borrowed spaces may expose the same numeric device before WinOpenWindowDC.
+// Neither a borrowed device nor a memory DC establishes a window association.
+func (m *Machine) winWindowFromDC(p params) int {
+    dc := p[0]
+    view := m.messageFrame(dc)
+
+    if !view.windowDCs[dc] || !view.liveWindow(dc) {
+        return m.pmFailure(pmerrInvHDC)
+    }
+
+    return dc
+}
+
 // drawingWindow routes a cache or private presentation space to its
 // window. Colors, transforms and clip regions still belong to the PS.
 func (p *Presentation) drawingWindow(h int) int {
