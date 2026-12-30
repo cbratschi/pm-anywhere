@@ -23,6 +23,7 @@ const (
     wmMeasureItem        = 0x37  // WM_MEASUREITEM
     wmControlPointer     = 0x38  // WM_CONTROLPOINTER
     wmInitDlg            = 0x3b  // WM_INITDLG
+    wmSubstituteString   = 0x3c  // WM_SUBSTITUTESTRING
     wmSaveApplication    = 0x3e  // WM_SAVEAPPLICATION
     wmFlashWindow        = 0x40  // WM_FLASHWINDOW
     wmFocusChange        = 0x43  // WM_FOCUSCHANGE
@@ -36,6 +37,7 @@ const (
     wmWindowPosChanged   = 0x55  // WM_WINDOWPOSCHANGED
     wmRenderFmt          = 0x60  // WM_RENDERFMT
     wmDestroyClipboard   = 0x62  // WM_DESTROYCLIPBOARD
+    wmDrawClipboard      = 0x67  // WM_DRAWCLIPBOARD
     wmMouseMove          = 0x70  // WM_MOUSEMOVE
     wmButton1Down        = 0x71  // WM_BUTTON1DOWN
     wmButton1Up          = 0x72  // WM_BUTTON1UP
