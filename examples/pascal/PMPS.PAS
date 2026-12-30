@@ -8,6 +8,11 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    PurposeText = 'Inspect the graphics state of overlapping windows. ' +
+        'Reverse their order and compare clipping, colors, fonts and saved positions.';
+
     AppTitle = 'PM PS Probe 1.0';
     NoHandle = 0;
     NoResource = 0;
@@ -52,10 +57,11 @@ const
     Edge = 8;
     Gap = 6;
     LineHeight = 17;
-    ButtonWidth = 94;
+    PageWidth = 594; { Preserve the measured client geometry, in PM pels. }
     ButtonHeight = 26;
-    Step = ButtonWidth + Gap;
-    PageWidth = (IdClose - IdCache + 1) * Step - Gap;
+    ActionCount = IdClose - IdCache + 1;
+    Step = (PageWidth + Gap) div (ActionCount + 1); { Include Help. }
+    ButtonWidth = Step - Gap;
     ClientWidth = PageWidth + Edge * 2;
     HeadingY = Edge + ButtonHeight + Gap + RowCount * LineHeight;
     PanelY = HeadingY + LineHeight + Gap;
@@ -120,6 +126,7 @@ type
         procedure ClipRow(Name: String; Ref: HWnd; ClipFlags: Long);
         procedure Clipping(Reverse: Boolean);
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PProbeFrame = ^TProbeFrame;
@@ -515,10 +522,22 @@ begin
     Flush;
 end;
 
+procedure TProbe.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := Handled;
+end;
+
 procedure TProbe.SetupWindow;
 var
     Button: PAction;
     I: Long;
+    Purpose: PHelpButton;
 begin
     Count := 0;
     Panel := New(PSurface, InitSurface(@Self, @Self, IdPanel,
@@ -544,6 +563,8 @@ begin
     New(Button, InitAction(@Self, IdReverse, '~Reverse'));
     New(Button, InitAction(@Self, IdClear, 'Cl~ear'));
     New(Button, InitAction(@Self, IdClose, 'Close'));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge + ActionCount * Step, Edge, ButtonWidth, ButtonHeight));
     inherited SetupWindow;
     Log('Cache compares two simultaneous WinGetPS handles and a fresh paint.');
     Log('Private records GpiSavePS levels before, inside and after WM_PAINT.');

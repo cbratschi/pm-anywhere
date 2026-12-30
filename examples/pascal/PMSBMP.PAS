@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Compare two copies of each PM system bitmap. ' +
+        'Press Refresh to compare their sizes, colors and handles. ' +
+        'Check the enlarged checkbox and radio button images.';
+
     AppTitle = 'PM System Bitmaps 1.0';
     NoResource = 0;
     NoHandle = 0;
@@ -69,6 +76,7 @@ type
         procedure SetupWindow; virtual;
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PProbeFrame = ^TProbeFrame;
@@ -290,12 +298,26 @@ begin
         Edge, ButtonW, ButtonH, False);
 end;
 
+procedure TProbe.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TProbe.SetupWindow;
 var
     Button: PAction;
+    Purpose: PHelpButton;
 begin
     New(Button, InitAction(@Self, IdRefresh, '~Refresh'));
     New(Button, InitAction(@Self, IdClose, '~Close'));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge + 2 * ButtonStep, Edge, ButtonW, ButtonH));
     inherited SetupWindow;
 end;
 

@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Check how overlapping controls clip text and receive input. ' +
+        'Move B over A, select text backwards and click Read. ' +
+        'Type again to see which entry kept the focus.';
+
     AppTitle = 'PM Clip Probe 1.0';
     NoResource = 0;
     NoHandle = 0;
@@ -143,6 +150,7 @@ type
         procedure ReadValues;
         procedure MoveB;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PClipFrame = ^TClipFrame;
@@ -175,7 +183,9 @@ constructor TValue.InitValue(Owner: PWindowsObject; Id: Long; Caption: PChar;
     X, Y, W, H: Long);
 begin
     inherited Init(Owner, Id, Caption, X, Y, W, H, EntryLimit);
-    Attr.Style := Attr.Style or ws_ClipSiblings;
+    { The overlap test uses exact outer rectangles, including the queried
+      X position. ES_MARGIN would add a font-dependent border outside them. }
+    Attr.Style := (Attr.Style or ws_ClipSiblings) and not es_Margin;
 end;
 
 function TValue.Reading: String;
@@ -389,11 +399,23 @@ begin
     ReadValues;
 end;
 
+procedure TClipView.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TClipView.SetupWindow;
 var
     Action: PPush;
     Info: PLine;
     I: Long;
+    Purpose: PHelpButton;
 begin
     A := New(PValue, InitValue(@Self, IdA, InitialA, Edge, EntryY, EntryW, EntryH));
     B := New(PValue, InitValue(@Self, IdB, InitialB, OtherX, OtherY, OtherW, OtherH));
@@ -406,7 +428,7 @@ begin
         HorizontalX, HorizontalY));
     Mask[IdStrip] := New(PPush, InitMask(@Self, IdStrip, 'S  List', StripX, StripY));
     New(Info, Init(@Self, IdEntryTitle, 'Entry A and B   /   Move B cycles through three positions',
-        Edge, TitleY, PageWidth, LineH, MaxCaption));
+        Edge, TitleY, PageWidth - ActionStep, LineH, MaxCaption));
     New(Info, Init(@Self, IdEditorTitle, 'M   Multiline editor', Edge, CaptionY,
         EditorW, LineH, MaxCaption));
     New(Info, Init(@Self, IdListTitle, 'L   List box', ListX, CaptionY,
@@ -422,6 +444,8 @@ begin
     New(Action, InitAction(@Self, IdTopB, 'B top'));
     New(Action, InitAction(@Self, IdRead, 'Read'));
     New(Action, InitAction(@Self, IdClose, 'Close'));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge + PageWidth - ActionW, TitleY + (LineH - ActionH) div Sides, ActionW, ActionH));
     inherited SetupWindow;
     for I := IdText to IdStrip do Counts[I] := 0;
     Last := 'Ready';
