@@ -58,12 +58,38 @@ func (m *Machine) SetEnvironment(entries []string) (err error) {
         return fmt.Errorf("guest environment must fit in one %d-byte CP850 page", page)
     }
 
-    var blockPage [page]byte
-
-    copy(blockPage[:], data)
-    m.write(env, blockPage[:])
+    if err := m.installEnvironment(data, m.Image.stack); err != nil {
+        return err
+    }
 
     m.process.environment = slices.Clone(entries)
+
+    return nil
+}
+
+// installEnvironment writes the OS/2 startup layout before the LX entry
+// point runs. The full path immediately follows the double NUL. Both the
+// PIB and the entry stack point past it to the command strings. Overlarge
+// input leaves the previous block and both pointers intact.
+func (c *cpu) installEnvironment(data []byte, stack int) error {
+    const commandOffset = 3 * dwordBytes // PIB.pib_pchcmd follows pid, ppid and module.
+
+    if len(data) > page || len(data) + len(c.startupTail) > envBytes {
+        return fmt.Errorf("program arguments exceed the OS/2 environment segment")
+    }
+
+    var block [envBytes]byte
+
+    copy(block[:], data)
+    copy(block[len(data):], c.startupTail)
+    c.write(env, block[:])
+
+    if c.programBytes != 0 {
+        command := env + len(data) + c.programBytes
+
+        c.words(pib + commandOffset, command)
+        c.words(stack - dwordBytes, command)
+    }
 
     return nil
 }
@@ -92,9 +118,9 @@ func (m *Machine) copyToolEnvironment(child *Machine, address int) int {
         copied += copy(block[copied:], m.read(start, count))
 
         if pos := bytes.Index(block[:copied], []byte(end)); pos >= 0 {
-            clear(block[pos + len(end):])
-
-            child.write(env, block[:])
+            if err := child.installEnvironment(block[:pos + len(end)], child.Image.stack); err != nil {
+                return rcInvalidData
+            }
 
             return rcOK
         }

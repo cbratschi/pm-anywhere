@@ -274,6 +274,32 @@ func (m *Machine) systemExport(p params) *flatExport {
     return exports.byName[module + "." + strings.ToUpper(m.text(p[2]))]
 }
 
+// farExportKey resolves a system ordinal or name in the segmented registry.
+// The loader returns a flat address for conversion through DosFlatToSel.
+func (m *Machine) farExportKey(p params) string {
+    prefix := systemModules[p[0]] + "."
+
+    if p[1] != lookupByName {
+        key := prefix + strconv.Itoa(p[1])
+
+        if segmented[key].call != nil {
+            return key
+        }
+
+        return ""
+    }
+
+    name := m.text(p[2])
+
+    for key, spec := range segmented {
+        if strings.HasPrefix(key, prefix) && strings.EqualFold(name, spec.name) {
+            return key
+        }
+    }
+
+    return ""
+}
+
 // systemProcedure reuses the first static or dynamic slot for an export.
 // Index existing slots only on the first dynamic query. No guest receives
 // a host function address, including when the import table grows.
@@ -281,7 +307,20 @@ func (m *Machine) systemProcedure(p params) int {
     spec := m.systemExport(p)
 
     if spec == nil {
-        return rcProcNotFound
+        key := m.farExportKey(p)
+
+        if key == "" {
+            return rcProcNotFound
+        }
+
+        for _, slot := range m.imports {
+            if slot.key == key {
+                return m.writeProcedure(slot.flatExport, p[3])
+            }
+        }
+
+        //a segmented procedure must never interpret a flat argument frame
+        spec = &flatExport{key: key, name: segmented[key].name, call: (*Machine).unsupportedImport}
     }
 
     if spec.flags & exportedData != 0 {

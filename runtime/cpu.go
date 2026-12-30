@@ -39,8 +39,8 @@ const (
     gis        = gdt + (512 << 10) // Tiled, read-only global information segment.
     tib        = gdt + 2 * page
     pib        = tib + page
-    cmd        = pib + page
-    env        = cmd + page
+    env        = pib + page
+    envBytes   = 2 * page         // Environment followed by the absolute program path and command strings.
     traps      = gdt + (1 << 20)  // Leave a separate tile for the process data.
     heap       = gdt + (16 << 20) // Above the import thunks, command ring and VIO.
 )
@@ -139,8 +139,10 @@ func uc(rc int32) {
 // cpu owns a Unicorn engine and a per-guest table of tiled 16-bit selectors.
 // All integer addresses passed to its memory methods are guest addresses.
 type cpu struct {
-    handle   uintptr
-    segments map[int]int
+    handle       uintptr
+    segments     map[int]int
+    startupTail  []byte // CP850 program path, argv[0] and argument tail for the initial LX stack.
+    programBytes int    // Absolute path including the terminating NUL before argv[0].
 }
 
 // Close releases the engine and all its guest mappings. Calling it twice is safe.
@@ -299,6 +301,7 @@ func (c *cpu) setup(im *Image, name, args string) {
     const (
         startupBytes    = 5 * dwordBytes // Return address and four LX entry arguments.
         initialGISWord  = 310            // Preserve the original third GIS word after both clocks.
+        gisVersionAt    = 21             // GINFOSEG.uchMajorVersion and uchMinorVersion follow weekday.
         initialUptimeMS = 0              // The private system starts with this process.
         noParent        = 0              // The sandbox root has no parent PID.
         noStatus        = 0              // Initial PIB status flags.
@@ -324,6 +327,7 @@ func (c *cpu) setup(im *Image, name, args string) {
     now := time.Now()
 
     c.words(gis, int(now.Unix()), initialUptimeMS, initialGISWord)
+    c.write(gis + gisVersionAt, []byte{warpMajor, warpMinor})
 
     uc(memMap(c.handle, traps, trapPageBytes, trapPermissions))
     c.write(traps, bytes.Repeat([]byte{breakpoint, nearReturn}, trapPageBytes / flatStubBytes))
@@ -361,10 +365,21 @@ func (c *cpu) setup(im *Image, name, args string) {
     c.set(ss, flatDataSelector)
     c.set(fs, threadInfoSelector)
     c.initializeThread(tib, im.stackBottom(), im.stack, pmThreadID)
-    c.words(pib, pmProcessID, noParent, mainModule, cmd, env, noStatus, pmSession)
-    c.putText(cmd, name + "\x00" + args + "\x00", page)
-    c.putText(env, initialEnvironment, page)
-    c.words(im.stack - startupBytes, traps, mainModule, reserved, env, cmd)
+
+    path, err := charmap.CodePage850.NewEncoder().Bytes([]byte(name + "\x00"))
+
+    must(err)
+
+    arguments, err := charmap.CodePage850.NewEncoder().Bytes([]byte(args + "\x00\x00"))
+
+    must(err)
+
+    c.programBytes = len(path)
+    c.startupTail = append(append(path, path...), arguments...)
+
+    c.words(pib, pmProcessID, noParent, mainModule, nullPointer, env, noStatus, pmSession)
+    c.words(im.stack - startupBytes, traps, mainModule, reserved, env, nullPointer)
+    must(c.installEnvironment([]byte(initialEnvironment), im.stack))
     c.set(sp, im.stack - startupBytes)
     c.set(ip, im.entry)
 }

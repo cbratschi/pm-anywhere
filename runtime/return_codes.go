@@ -41,7 +41,9 @@ const (
     rcInvalidLevel         = 124  // ERROR_INVALID_LEVEL
     rcEnvVarNotFound       = 203  // ERROR_ENVVAR_NOT_FOUND
     rcMessageTooLong       = 316  // ERROR_MR_MSG_TOO_LONG
+    rcMessageNotFound      = 317  // ERROR_MR_MID_NOT_FOUND
     rcMessageUnavailable   = 318  // ERROR_MR_UN_ACC_MSGF
+    rcMessageFormat        = 319  // ERROR_MR_INV_MSGF_FORMAT
     rcInvalidInsertCount   = 320  // ERROR_MR_INV_IVCOUNT
     rcInvalidCodePage      = 472  // ERROR_INVALID_CODE_PAGE
     rcCodePageListTooSmall = 473  // ERROR_CPLIST_TOO_SMALL
@@ -59,6 +61,7 @@ const (
     rcNoChildren          = 128 // ERROR_WAIT_NO_CHILDREN
     rcChildNotComplete    = 129 // ERROR_CHILD_NOT_COMPLETE
     rcMaxThreads          = 164 // ERROR_MAX_THRDS_REACHED
+    rcInvalidEXESignature = 191 // ERROR_INVALID_EXE_SIGNATURE
     rcBadEXEFormat        = 193 // ERROR_BAD_EXE_FORMAT
     rcInvalidSignal       = 209 // ERROR_INVALID_SIGNAL_NUMBER
     rcThreadNotTerminated = 294 // ERROR_THREAD_NOT_TERMINATED

@@ -206,6 +206,37 @@ func lxHeader(data []byte) []byte {
     return hdr
 }
 
+// lxWindowKind extracts the two OS/2 window compatibility bits from
+// e32_mflags for both process startup and DosQueryAppType.
+func lxWindowKind(flags int) int {
+    const (
+        windowShift = 8    // E32NOPMW / E32PMW / E32PMAPI in the LX header.
+        windowMask  = 0x03 // FAPPTYP_EXETYPE in BSEDOS.H.
+    )
+
+    return flags >> windowShift & windowMask
+}
+
+// lxAppType reads the OS/2 application flags from a bounded LX header.
+// A malformed file produces an error without faulting the calling guest.
+func lxAppType(data []byte) (result int, err error) {
+    const (
+        app32Bit = 0x4000 // FAPPTYP_32BIT
+        appDLL   = 0x0010 // FAPPTYP_DLL
+    )
+
+    defer fault(&err)
+
+    flags := int(le.Uint32(lxHeader(data)[lxModuleFlags:]))
+    result = app32Bit | lxWindowKind(flags)
+
+    if flags & lxDLLFlag != 0 {
+        result |= appDLL
+    }
+
+    return result, nil
+}
+
 // lxModules reads the counted names in the LX import module table.
 func lxModules(hdr []byte) []string {
     u := func(n int) int { return int(le.Uint32(hdr[n:])) }
@@ -233,7 +264,7 @@ func (l *linker) decode(data []byte, dll bool) *Image {
         resourceAddr: make(map[resourceID]int, u(lxResourceCount)),
         aliases:      l.aliases,
         Pages:        u(lxPageCount),
-        kind:         u(lxModuleFlags) >> 8 & 3,
+        kind:         lxWindowKind(u(lxModuleFlags)),
     }
 
     pages := make([]mapping, im.Pages)

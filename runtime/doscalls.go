@@ -200,9 +200,57 @@ func (m *Machine) dosQueryProcType(p params) int {
     return m.queryProcType(p)
 }
 
-// dosQueryAppType writes the executable type from the loaded image.
+// dosQueryAppType inspects the requested virtual file without loading it.
+// Unqualified names are searched in the current directory and guest PATH.
+// Failed probes leave the caller's flags untouched.
 func (m *Machine) dosQueryAppType(p params) int {
-    m.words(p[1], m.Image.kind)
+    if p[0] == nullPointer || !m.guestBuffer(p[1], dwordBytes, writeAccess) {
+        return rcInvalidAddress
+    }
+
+    name := m.pathText(p[0])
+    separator := strings.LastIndexAny(name, "\\/:")
+    base := name[separator + 1:]
+
+    if base == "" {
+        return rcInvalidName
+    }
+
+    if diskettePath(name) {
+        return rcNotReady
+    }
+
+    if !strings.Contains(base, ".") {
+        name += ".EXE"
+    }
+
+    data, found := m.Drive.files[m.Drive.resolve(name)]
+
+    if !found && separator < 0 {
+        for dir := range strings.SplitSeq(m.text(m.environmentValue("PATH")), ";") {
+            if dir == "" {
+                continue
+            }
+
+            data, found = m.Drive.files[m.Drive.resolve(strings.TrimRight(dir, "\\/") + "\\" + name)]
+
+            if found {
+                break
+            }
+        }
+    }
+
+    if !found {
+        return rcFileNotFound
+    }
+
+    flags, err := lxAppType(data)
+
+    if err != nil {
+        return rcInvalidEXESignature
+    }
+
+    m.words(p[1], flags)
 
     return rcOK
 }

@@ -12,6 +12,8 @@ func TestToolEnvironment(t *testing.T) {
         inherited = "PROJECT=parent"
         supplied  = "PROJECT=child\x00TARGET=x86\x00\x00"
         trailing  = "PRIVATE=unrelated"
+        program   = "TEST.EXE\x00" // Absolute path slot in the synthetic startup frame.
+        commandAt = 3 * dwordBytes // PIB.pib_pchcmd
         boundary  = env - len(inherited)
     )
 
@@ -35,10 +37,14 @@ func TestToolEnvironment(t *testing.T) {
 
     want := make([]byte, page)
 
-    copy(want, supplied)
+    copy(want, supplied + program + program)
 
-    if !bytes.Equal(child.read(env, page), want) {
-        t.Fatal("copied unrelated bytes or retained stale variables")
+    command := env + len(supplied) + len(program)
+
+    if !bytes.Equal(child.read(env, page), want) ||
+        child.word(pib + commandAt) != command ||
+        child.word(child.Image.stack - dwordBytes) != command {
+        t.Fatal("child path, command pointers or environment isolation changed")
     }
 
     parent.write(rasterPage, bytes.Repeat([]byte{'X'}, page))

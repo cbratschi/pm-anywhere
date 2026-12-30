@@ -1,5 +1,12 @@
 package pm
 
+// warpMajor and warpMinor are the OS/2 API version bytes for Warp 4.52.
+// The final IBM convenience pack still reports 4.50 to command shells.
+const (
+    warpMajor = 20
+    warpMinor = 45
+)
+
 // qsvMaxPathLength and related selectors index the one-based DosQuerySysInfo table.
 // The virtual machine supplies the limits and version independently of the host.
 const (

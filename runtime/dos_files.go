@@ -387,6 +387,11 @@ func (m *Machine) dosQueryFSAttach(p params) int {
         return rcNotReady
     }
 
+    //a drive attachment describes the volume even with a non-root current directory
+    if len(name) == driveBytes && name[driveBytes - 1] == ':' {
+        name += "\\"
+    }
+
     root := m.Drive.resolve(name)
 
     if len(root) != driveBytes + 1 {

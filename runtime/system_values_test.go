@@ -149,11 +149,13 @@ func TestPMDisplayLevels(t *testing.T) {
     }
 }
 
-// TestVirtualSystemInfo compares QSV memory and time fields with the guest
-// heap, OS/2 uptime counter and Unix epoch. The address limit is in MiB.
+// TestVirtualSystemInfo checks the Warp version and compares QSV memory and
+// time fields with the guest heap, OS/2 uptime counter and Unix epoch.
 func TestVirtualSystemInfo(t *testing.T) {
     const (
-        first    = qsvMSCount
+        first    = qsvVersionMajor
+        apiMajor = 20 // Warp 4.52 reports API version 20.45.
+        apiMinor = 45
         last     = qsvVirtualAddressLimit
         values   = rasterPage
         size     = (last - first + 1) * dwordBytes
@@ -177,6 +179,10 @@ func TestVirtualSystemInfo(t *testing.T) {
 
     after := time.Now().Unix()
     epoch := int64(value(qsvTimeHigh)) << dwordBits | int64(uint32(value(qsvTimeLow)))
+
+    if value(qsvVersionMajor) != apiMajor || value(qsvVersionMinor) != apiMinor {
+        t.Fatal("unexpected OS/2 API version", value(qsvVersionMajor), value(qsvVersionMinor))
+    }
 
     if epoch < before || epoch > after ||
         value(qsvMSCount) < int(uptime.Milliseconds()) ||

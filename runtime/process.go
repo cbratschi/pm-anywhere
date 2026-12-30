@@ -99,7 +99,11 @@ func (m *Machine) queryProcType(p params) int {
 
     if systemModules[p[0]] != "" {
         if m.systemExport(p) == nil {
-            return rcProcNotFound
+            if m.farExportKey(p) == "" {
+                return rcProcNotFound
+            }
+
+            kind = procedure16
         }
     } else {
         if m.Image == nil || p[0] < mainModule || p[0] >= firstDLLHandle + len(m.Image.libraries) {

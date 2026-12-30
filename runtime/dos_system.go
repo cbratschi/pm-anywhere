@@ -109,8 +109,20 @@ func (m *Machine) dosQueryCP(p params) int {
 // dosScanEnv returns a pointer into the guest environment or the missing-variable
 // error.
 func (m *Machine) dosScanEnv(p params) int {
-    name := m.text(p[0])
+    value := m.environmentValue(m.text(p[0]))
 
+    if value == nullPointer {
+        return rcEnvVarNotFound
+    }
+
+    m.words(p[1], value)
+
+    return rcOK
+}
+
+// environmentValue returns the address of a value in the guest's current
+// CP850 environment block, or a null pointer if the name is absent.
+func (m *Machine) environmentValue(name string) int {
     const terminatorBytes = 1 // Each CP850 entry ends with one NUL.
 
     for pos := env; pos < env + page; {
@@ -123,24 +135,13 @@ func (m *Machine) dosScanEnv(p params) int {
         separator := bytes.IndexByte(entry, '=')
 
         if separator >= 0 && strings.EqualFold(decode(entry[:separator]), name) {
-            m.words(p[1], pos + separator + 1)
-
-            return rcOK
+            return pos + separator + 1
         }
 
         pos += len(entry) + terminatorBytes
     }
 
-    return rcEnvVarNotFound // ERROR_ENVVAR_NOT_FOUND
-}
-
-// dosTrueGetMessage returns an empty result when no message catalog is available.
-func (m *Machine) dosTrueGetMessage(p params) int {
-    if p[7] != nullPointer {
-        m.words(p[7], 0)
-    }
-
-    return rcMessageUnavailable // ERROR_MR_UN_ACC_MSGF
+    return nullPointer
 }
 
 // dosQuerySysInfo copies a contiguous range of the one-based virtual system values.
@@ -157,8 +158,6 @@ func (m *Machine) dosQuerySysInfo(p params) int {
         maxWaitSeconds    = 32                         // QSV_MAX_WAIT before a priority boost.
         minSliceMS        = 1                          // Shortest advertised scheduler timeslice in milliseconds.
         maxSliceMS        = 16                         // Longest advertised scheduler timeslice in milliseconds.
-        warpMajor         = 20                         // OS/2 2.x and Warp use major version 20.
-        warpMinor         = 40                         // Warp 4 minor version.
         timerInterval     = pmTickUnits                // QSV_TIMER_INTERVAL in tenths of a millisecond.
         foregroundSession = 1                          // The guest's own foreground session.
         rootProcess       = 1                          // Account for the owner of the child process slots.
