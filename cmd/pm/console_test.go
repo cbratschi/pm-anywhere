@@ -13,14 +13,10 @@ import (
     pm "pmanywhere/runtime"
 )
 
-// TestConsolePrompts checks the original PMM2NS keyboard prompts without
-// attaching a physical keyboard. A failed read must leave the prompt active.
-func TestConsolePrompts(t *testing.T) {
-    const archive = "../../apps/pmm2ns.zip"
-
-    if _, err := os.Stat(archive); os.IsNotExist(err) {
-        t.Skip("optional PMM2NS fixture is unavailable")
-    }
+// useNativeTestEngine selects the checkout DLL for a Windows test process.
+// Respect an explicit library selection on every platform.
+func useNativeTestEngine(t *testing.T) {
+    t.Helper()
 
     if runtime.GOOS == "windows" && os.Getenv("PMANYWHERE_UNICORN") == "" {
         path, err := filepath.Abs("../../release/unicorn.dll")
@@ -31,6 +27,18 @@ func TestConsolePrompts(t *testing.T) {
 
         t.Setenv("PMANYWHERE_UNICORN", path)
     }
+}
+
+// TestConsolePrompts checks the original PMM2NS keyboard prompts without
+// attaching a physical keyboard. A failed read must leave the prompt active.
+func TestConsolePrompts(t *testing.T) {
+    const archive = "../../apps/pmm2ns.zip"
+
+    if _, err := os.Stat(archive); os.IsNotExist(err) {
+        t.Skip("optional PMM2NS fixture is unavailable")
+    }
+
+    useNativeTestEngine(t)
 
     name, data, err := program.Read(archive, "")
 

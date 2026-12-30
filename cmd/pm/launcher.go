@@ -1,7 +1,6 @@
 package main
 
 import (
-    "crypto/sha256"
     "encoding/json"
     "fmt"
     "io"
@@ -9,8 +8,10 @@ import (
     "os/exec"
     "path/filepath"
     "strings"
+    "unicode"
 
     "pmanywhere/internal/desktop"
+    "pmanywhere/internal/workspace"
     "pmanywhere/program"
 )
 
@@ -18,7 +19,10 @@ import (
 // Diagnostic-only applications keep their original transient state.
 type launcherApp struct {
     key, name, detail, archive, member, example string
-    fileBrowser, transient                      bool
+    category, tags                              string // Optional search labels supplied by a local catalog.
+    fileBrowser, transient, demo, zipFolder     bool
+    starterFiles                                bool   // Supply the packaged documents and the selected ZIP's files.
+    clientSize                                  string // Optional initial client area in logical PM pels.
     imports                                     []string
     importDir, guestArgs                        string
 }
@@ -26,31 +30,61 @@ type launcherApp struct {
 // launcherApps lists the bundled original applications and verified on-demand
 // examples. Other original programs may be opened through the file chooser.
 var launcherApps = []launcherApp{
-    {key: "files", name: "File Browser", detail: "Browse and manage virtual drives", archive: "fbrowser.zip", fileBrowser: true},
+    {key: "files", name: "File Browser", detail: "Browse and manage virtual drives", archive: "fbrowser.zip", member: "FBROWSER.EXE", fileBrowser: true},
     {key: "fbthumb", name: "File Browser Thumbnails", detail: "Browse the sample photographs", archive: "fbrowser.zip", member: "FBTHUMB.EXE", imports: []string{"JULIA.BMP", "SPIRAL.BMP"}, importDir: "PHOTOS", guestArgs: "C:\\PHOTOS"},
     {key: "fbcenter", name: "File Browser Center", detail: "Desktop and application controls", archive: "fbrowser.zip", member: "FBCENTER.EXE"},
-    {key: "editor", name: "Editor+", detail: "Text editor", archive: "edp101b2.zip"},
-    {key: "mdiedit", name: "MDI Editor", detail: "Multiple document editor", archive: "mdiedit.zip"},
-    {key: "bitmap", name: "Bitmap Viewer", detail: "Display bitmap images", archive: "bitmap.zip"},
-    {key: "pmview", name: "PMView Pro", detail: "Image viewer and editor (verified trial)", example: "pmview"},
+    {key: "editor", name: "Editor+", detail: "Text editor", archive: "edp101b2.zip", guestArgs: "C:\\NOTES.TXT"},
+    {key: "mdiedit", name: "MDI Editor", detail: "Multiple document editor", archive: "mdiedit.zip", guestArgs: "C:\\NOTES.TXT"},
+    {key: "bitmap", name: "Bitmap Viewer", detail: "Display bitmap images", archive: "bitmap.zip", guestArgs: "C:\\GALLERY.BMP"},
+    {key: "pmview", name: "PMView Pro", detail: "Image viewer and editor (verified trial)", example: "pmview", guestArgs: "C:\\SPIRAL.BMP"},
     {key: "mixomat", name: "Mixomat", detail: "Virtual sound mixer", archive: "mixom200.zip", member: "MIXOMAT.EXE"},
-    {key: "doom", name: "DOOM", detail: "Original OS/2 shareware demo", example: "doom"},
+    {key: "doom", name: "DOOM", detail: "Original OS/2 shareware game", example: "doom"},
     {key: "sysbench", name: "SysBench", detail: "Transient system benchmark", example: "sysbench", transient: true},
 }
 
-// localLauncherApp describes an optional user-selected local catalogue.
+// localLauncherApp describes an optional user-selected local catalog.
 // All entries refer to guest program files, never host executable commands.
 type localLauncherApp struct {
     Key, Name, Detail, Program, Member, ImportDir, Arguments string
+    Category                                                 string
+    Tags                                                     []string // Individual display labels in the order chosen by the user.
     Imports                                                  []string
-    Transient                                                bool
+    Transient, Demo, ZIPFolder                               bool
+    ClientSize                                               string // WIDTHxHEIGHT in logical PM pels, independent of host scaling.
+}
+
+// classification validates the single-line category and joins nonempty
+// search tags for display. All is reserved for clearing the page filter.
+func (row localLauncherApp) classification() (string, string, error) {
+    category := strings.TrimSpace(row.Category)
+
+    if strings.EqualFold(category, "All") || strings.IndexFunc(row.Category, unicode.IsControl) >= 0 {
+        return "", "", fmt.Errorf("invalid catalog category for %q", row.Key)
+    }
+
+    var tags []string
+
+    for _, tag := range row.Tags {
+        if strings.IndexFunc(tag, unicode.IsControl) >= 0 {
+            return "", "", fmt.Errorf("invalid catalog tag for %q", row.Key)
+        }
+
+        if label := strings.TrimSpace(tag); label != "" {
+            tags = append(tags, label)
+        }
+    }
+
+    return category, strings.Join(tags, " · "), nil
 }
 
 // loadLauncherCatalog validates a bounded JSON list and resolves paths
-// relative to the catalogue. Only an explicit selection launches a row.
+// relative to the catalog. Only an explicit selection launches a row.
 func loadLauncherCatalog(filename string) ([]launcherApp, error) {
-    const maxCatalogBytes = 1 << 20
-    const maxCatalogApps = 256
+    const (
+        maxCatalogBytes    = 1 << 20 // Bound descriptor input to one MiB before parsing.
+        maxCatalogApps     = 256     // Limit the number of icons retained by the launcher.
+        maxCatalogKeyBytes = 64      // One short, portable workspace directory component.
+    )
 
     if filename == "" {
         return nil, nil
@@ -71,7 +105,7 @@ func loadLauncherCatalog(filename string) ([]launcherApp, error) {
     }
 
     if len(raw) > maxCatalogBytes {
-        return nil, fmt.Errorf("launcher catalogue exceeds size limit")
+        return nil, fmt.Errorf("launcher catalog exceeds size limit")
     }
 
     var entries []localLauncherApp
@@ -101,7 +135,8 @@ func loadLauncherCatalog(filename string) ([]launcherApp, error) {
     var apps []launcherApp
 
     for _, row := range entries {
-        if row.Key == "" || len(row.Key) > 64 || strings.ContainsAny(row.Key, "./\\:") || row.Name == "" || row.Program == "" {
+        if row.Key == "" || len(row.Key) > maxCatalogKeyBytes || strings.ContainsAny(row.Key, "./\\:") ||
+            row.Name == "" || row.Program == "" {
             return nil, fmt.Errorf("invalid local launcher entry")
         }
 
@@ -111,13 +146,44 @@ func loadLauncherCatalog(filename string) ([]launcherApp, error) {
             }
         }
 
+        category, tags, err := row.classification()
+
+        if err != nil {
+            return nil, err
+        }
+
         archive := resolve(row.Program)
 
-        if !strings.EqualFold(filepath.Ext(archive), ".exe") && !strings.EqualFold(filepath.Ext(archive), ".zip") && !program.IsHelpFile(archive) {
+        if !strings.EqualFold(filepath.Ext(archive), ".exe") &&
+            !strings.EqualFold(filepath.Ext(archive), ".zip") && !program.IsHelpFile(archive) {
             return nil, fmt.Errorf("invalid local guest program %q", row.Program)
         }
 
-        app := launcherApp{key: "local-" + row.Key, name: row.Name, detail: row.Detail, archive: archive, member: row.Member, transient: row.Transient || program.IsHelpFile(archive), importDir: row.ImportDir, guestArgs: row.Arguments}
+        if row.ZIPFolder && !strings.EqualFold(filepath.Ext(archive), ".zip") {
+            return nil, fmt.Errorf("ZIPFolder requires a ZIP program")
+        }
+
+        if row.ClientSize != "" {
+            if _, err := parseClientSize(row.ClientSize); err != nil {
+                return nil, fmt.Errorf("%s: %w", row.Name, err)
+            }
+        }
+
+        app := launcherApp{
+            key:        "local-" + row.Key,
+            name:       row.Name,
+            detail:     row.Detail,
+            category:   category,
+            tags:       tags,
+            archive:    archive,
+            member:     row.Member,
+            transient:  row.Transient || program.IsHelpFile(archive),
+            demo:       row.Demo,
+            zipFolder:  row.ZIPFolder,
+            importDir:  row.ImportDir,
+            guestArgs:  row.Arguments,
+            clientSize: row.ClientSize,
+        }
 
         for _, name := range row.Imports {
             app.imports = append(app.imports, resolve(name))
@@ -129,7 +195,66 @@ func loadLauncherCatalog(filename string) ([]launcherApp, error) {
     return apps, nil
 }
 
-// runLauncher presents a native catalogue and starts the selected program
+// arguments uses the same guest layout for an initial selection and
+// later launches. Import samples only once. Linked libraries remain
+// required on every launch and participate in the workspace fingerprint.
+func (app launcherApp) arguments(base string, opts desktop.Options) []string {
+    args := []string{"-lang", opts.Language, "-theme", opts.Theme}
+    profile := filepath.Join(base, app.key)
+
+    switch {
+        case app.fileBrowser:
+            args = append(args, "-file-browser")
+
+        case app.example != "":
+            args = append(args, "-example", app.example)
+
+        default:
+            if app.member != "" {
+                args = append(args, "-member", app.member)
+            }
+
+            if app.zipFolder {
+                args = append(args, "-zip-folder")
+            }
+    }
+
+    if app.importDir != "" {
+        args = append(args, "-import-dir", app.importDir)
+    }
+
+    if app.guestArgs != "" {
+        args = append(args, "-args", app.guestArgs)
+    }
+
+    if app.clientSize != "" {
+        args = append(args, "-client-size", app.clientSize)
+    }
+
+    if app.starterFiles {
+        args = append(args, "-starter-files")
+    }
+
+    if !app.transient {
+        args = append(args, "-workspace", profile)
+    }
+
+    if !app.fileBrowser && app.example == "" {
+        args = append(args, app.archive)
+    }
+
+    firstLaunch := app.transient || !workspace.ProfileInitialized(profile)
+
+    for _, name := range app.imports {
+        if firstLaunch || strings.EqualFold(filepath.Ext(name), ".dll") {
+            args = append(args, name)
+        }
+    }
+
+    return args
+}
+
+// runLauncher presents a native catalog and starts the selected program
 // with its own durable profile. Only host UI selections can start a process;
 // guest DosStartSession cannot invoke this route.
 func runLauncher(opts desktop.Options, base, catalogFile string) error {
@@ -149,6 +274,12 @@ func runLauncher(opts desktop.Options, base, catalogFile string) error {
         base = filepath.Join(config, "PM Anywhere", "workspaces")
     }
 
+    opts, err = loadLauncherSettings(base, opts)
+
+    if err != nil {
+        return err
+    }
+
     apps := filepath.Join(program.DataRoot(executable), "apps")
     available := make(map[string]launcherApp)
 
@@ -160,16 +291,33 @@ func runLauncher(opts desktop.Options, base, catalogFile string) error {
         return err
     }
 
+    registered, err := loadRegisteredPrograms(base)
+
+    if err != nil {
+        return err
+    }
+
     catalog := append(append([]launcherApp(nil), launcherApps...), local...)
 
-    for _, app := range catalog {
+    for _, source := range registered {
+        catalog = append(catalog, source.application())
+    }
+
+    for index, app := range catalog {
+        //only the built-in catalog opts into supplying the packaged documents
+        app.starterFiles = index < len(launcherApps) && !app.transient
+
         if app.archive != "" {
             if !filepath.IsAbs(app.archive) {
                 app.archive = filepath.Join(apps, app.archive)
             }
 
             if info, err := os.Stat(app.archive); err != nil || !info.Mode().IsRegular() {
-                continue
+                if !strings.HasPrefix(app.key, "program-") {
+                    continue
+                }
+
+                app.detail = "Original program unavailable; saved workspace remains accessible"
             }
         }
 
@@ -184,106 +332,186 @@ func runLauncher(opts desktop.Options, base, catalogFile string) error {
         }
 
         available[app.key] = app
-        choices = append(choices, desktop.ApplicationChoice{Key: app.key, Name: app.name, Detail: app.detail})
+
+        choices = append(choices, launcherChoice(app, base, apps))
     }
 
-    for {
-        key, file, err := desktop.SelectApplication(choices)
+    choices = append(choices, discoveryChoices()...)
+
+    refresh := func() error {
+        activity, err := workspace.ReadLauncherActivity(base)
 
         if err != nil {
             return err
         }
 
-        if key == "" && file == "" {
+        for i := range choices {
+            applyLauncherActivity(&choices[i], activity[choices[i].Key])
+
+            if app, ok := available[choices[i].Key]; ok {
+                choices[i].Status = launcherWorkspaceStatus(app, base)
+            }
+        }
+
+        return nil
+    }
+
+    open := func(action, key string) error {
+        if action == "show-base" || action == "show-cache" {
+            return showLauncherStorage(base, action)
+        }
+
+        app, known := available[key]
+
+        if !known {
+            return fmt.Errorf("application unavailable")
+        }
+
+        if action == "show-workspace" {
+            if app.transient {
+                return fmt.Errorf("no saved workspace for %s", app.name)
+            }
+
+            return revealWorkspace(filepath.Join(base, key))
+        }
+
+        return app.launch(executable, base, opts)
+    }
+
+    for {
+        if err = refresh(); err != nil {
+            return err
+        }
+
+        action, key, file, err := desktop.SelectLauncher(
+            choices,
+            opts,
+            base,
+            desktop.LauncherEvents{Refresh: refresh, Open: open},
+        )
+
+        if err != nil {
+            return err
+        }
+
+        if action == "cancel" {
             return nil
         }
 
-        args := []string{"-lang", opts.Language, "-theme", opts.Theme}
+        if action == "settings" {
+            updated := desktop.Options{Theme: key, Language: file}
 
-        var programArgs []string
-
-        profileKey := key
-        transient := false
-
-        var attachments []string
-
-        if file != "" {
-            file, err = filepath.Abs(file)
-
-            if err != nil {
-                return err
-            }
-
-            profileKey = fmt.Sprintf("program-%x", sha256.Sum256([]byte(file)))
-            transient = program.IsHelpFile(file)
-            programArgs = []string{file}
-        } else {
-            app, ok := available[key]
-
-            if !ok {
-                return fmt.Errorf("application unavailable")
-            }
-
-            transient = app.transient
-
-            if app.fileBrowser {
-                args = append(args, "-file-browser")
-            } else if app.example != "" {
-                args = append(args, "-example", app.example)
+            if err = saveLauncherSettings(base, updated); err != nil {
+                desktop.Alert(err.Error())
             } else {
-                if app.member != "" {
-                    args = append(args, "-member", app.member)
-                }
-
-                programArgs = []string{app.archive}
+                opts = updated
             }
-
-            attachments = app.imports
-
-            if app.importDir != "" {
-                args = append(args, "-import-dir", app.importDir)
-            }
-
-            if app.guestArgs != "" {
-                args = append(args, "-args", app.guestArgs)
-            }
-        }
-
-        if !transient {
-            args = append(args, "-workspace", filepath.Join(base, profileKey))
-        }
-
-        args = append(args, programArgs...)
-        firstLaunch := true
-
-        if !transient {
-            if _, err := os.Stat(filepath.Join(base, profileKey, "workspace.json")); err == nil {
-                firstLaunch = false
-            }
-        }
-
-        for _, name := range attachments {
-            if firstLaunch || strings.EqualFold(filepath.Ext(name), ".dll") {
-                args = append(args, name)
-            }
-        }
-
-        child := exec.Command(executable, args...)
-        child.Stdout, child.Stderr = os.Stdout, os.Stderr
-        child.Env = append(os.Environ(), "PMANYWHERE_LAUNCHER_CHILD=1")
-
-        // Spawn only the already-running trusted native launcher. Do not
-        // interpret file names, guest arguments or shell metacharacters.
-        if err = child.Start(); err != nil {
-            desktop.Alert(err.Error())
 
             continue
         }
 
-        go func() {
-            if err := child.Wait(); err != nil {
-                fmt.Fprintln(os.Stderr, "Application:", strings.TrimSpace(err.Error()))
+        if action == "favorite" {
+            if key != "" {
+                err = workspace.UpdateLauncherActivity(base, key, func(record workspace.ApplicationActivity) workspace.ApplicationActivity {
+                    record.Favorite = !record.Favorite
+
+                    return record
+                })
+
+                if err != nil {
+                    desktop.Alert(err.Error())
+                }
             }
-        }()
+
+            continue
+        }
+
+        if action == "manage" || action == "mount-workspace" {
+            if app, ok := available[key]; ok && !app.transient {
+                if err = manageLauncherWorkspace(filepath.Join(base, key), app.name, action, opts.Theme); err != nil {
+                    desktop.Alert(err.Error())
+                }
+            }
+
+            continue
+        }
+
+        app, known := available[key]
+
+        var selection programLocation
+
+        if file != "" {
+            selection, err = chooseProgram(file, opts.Theme)
+
+            if err != nil {
+                desktop.Alert(err.Error())
+
+                continue
+            }
+
+            if selection.Path == "" {
+                continue
+            }
+
+            app = selection.application()
+        } else if !known {
+            return fmt.Errorf("application unavailable")
+        }
+
+        if app.archive != "" {
+            if info, err := os.Stat(app.archive); err != nil || !info.Mode().IsRegular() {
+                desktop.Alert("Original program unavailable. Its saved workspace is unchanged.")
+
+                continue
+            }
+        }
+
+        if _, exists := available[app.key]; !exists && !app.transient {
+            if err = rememberProgram(base, selection); err != nil {
+                desktop.Alert(err.Error())
+
+                continue
+            }
+
+            available[app.key] = app
+            choices = append(choices, launcherChoice(app, base, apps))
+        }
+
+        if err := app.launch(executable, base, opts); err != nil {
+            desktop.Alert(err.Error())
+        }
     }
+}
+
+// launch starts only the trusted PM Anywhere executable. Its arguments
+// are separate strings and the guest never supplies a host command.
+func (app launcherApp) launch(executable, base string, opts desktop.Options) error {
+    if app.archive != "" {
+        if info, err := os.Stat(app.archive); err != nil || !info.Mode().IsRegular() {
+            return fmt.Errorf("original program unavailable. Its saved workspace is unchanged")
+        }
+    }
+
+    child := exec.Command(executable, app.arguments(base, opts)...)
+    child.Stdout, child.Stderr = os.Stdout, os.Stderr
+    child.Env = append(
+        os.Environ(),
+        "PMANYWHERE_LAUNCHER_CHILD=1",
+        launchActivityBase + "=" + base,
+        launchActivityKey + "=" + app.key,
+    )
+
+    // Spawn only the already-running trusted native launcher. Do not
+    // interpret file names, guest arguments or shell metacharacters.
+    if err := child.Start(); err != nil {
+        return err
+    }
+
+    go func() {
+        if err := child.Wait(); err != nil {
+            fmt.Fprintln(os.Stderr, "Application:", strings.TrimSpace(err.Error()))
+        }
+    }()
+
+    return nil
 }

@@ -2,6 +2,7 @@ package main
 
 import (
     "slices"
+    "strings"
     "testing"
 )
 
@@ -43,6 +44,36 @@ func TestInvalidExamples(t *testing.T) {
     }} {
         if _, err := o.readArchive(); err == nil {
             t.Fatalf("accepted example %q with member %q", o.example, o.member)
+        }
+    }
+}
+
+// TestFolderSelection requires an explicit ZIP before opening a file,
+// considering the default gallery or requesting a download.
+func TestFolderSelection(t *testing.T) {
+    for _, o := range []options{{
+        zipFolder: true,
+    }, {
+        zipFolder: true,
+        path:      "SAMPLE.EXE",
+    }, {
+        zipFolder: true,
+        path:      "BOOK.HLP",
+    }, {
+        zipFolder:   true,
+        fileBrowser: true,
+    }, {
+        zipFolder: true,
+        example:   "unknown",
+    }} {
+        o.Language = "en"
+        o.Theme = "warp4"
+        o.headless = true
+
+        code, err := start(o)
+
+        if code != launchFailure || err == nil || !strings.Contains(err.Error(), "-zip-folder") {
+            t.Errorf("accepted unrelated input %+v or opened it before validation: %d %v", o, code, err)
         }
     }
 }

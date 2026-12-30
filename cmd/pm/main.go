@@ -6,6 +6,7 @@ import (
     "crypto/sha256"
     "flag"
     "fmt"
+    "image"
     "maps"
     "os"
     "path/filepath"
@@ -33,13 +34,17 @@ type options struct {
     desktop.Options
     path, member, guestArgs, export string
     importDir                       string // Optional relative guest directory for the selected documents.
+    zipFolder                       bool   // Include the selected EXE's complete ZIP subtree.
     imports, mounts                 []string
     rwMounts                        []string
     workspaceDir                    string
+    initialSize                     image.Point // Requested client extent in PM pels. The zero point preserves the guest's request.
+    starterFiles                    bool        // Populate missing examples without replacing saved documents.
     headless, inspect, apis, trace  bool
     fileBrowser, stdin              bool
     audit                           *assessment
     commands, example               string
+    downloadProgress                func(catalog.Progress)
     processors                      *int // Optional override for independent native worker threads.
 }
 
@@ -54,11 +59,21 @@ func main() {
 
     var o options
 
+    migrateWorkspace := flag.String("migrate-workspace", "", "convert one explicitly selected legacy workspace to native files and SQLite")
     download := flag.String("download", "", "save a verified example in apps without running it")
 
     flag.StringVar(&o.example, "example", "", "get and run a verified example (doom, pmview or sysbench)")
     flag.StringVar(&o.member, "member", "", "EXE member in a ZIP with multiple programs")
+    flag.BoolVar(&o.zipFolder, "zip-folder", false, "load the selected program's ZIP folder into its private working directory")
     flag.StringVar(&o.guestArgs, "args", "", "command line passed to the OS/2 program")
+    flag.BoolVar(&o.starterFiles, "starter-files", false, "supply missing sample documents and a private copy of the ZIP folder under C:\\Apps")
+    flag.Func("client-size", "initial drawing area of a resizable window, WIDTHxHEIGHT in PM pels", func(value string) error {
+        size, err := parseClientSize(value)
+
+        o.initialSize = size
+
+        return err
+    })
     flag.StringVar(&o.importDir, "import-dir", "", "relative virtual directory for imported documents")
     flag.StringVar(
         &o.export,
@@ -112,8 +127,8 @@ func main() {
     flag.BoolVar(&o.trace, "trace", false, "write OS/2 calls to stderr")
     flag.BoolVar(&o.stdin, "stdin", false, "answer blocking console prompts from UTF-8 standard input")
 
-    launcher := flag.Bool("launcher", false, "open the native application catalogue with persistent profiles")
-    launcherCatalog := flag.String("launcher-catalog", "", "optional local guest catalogue JSON for -launcher")
+    launcher := flag.Bool("launcher", false, "open the native PM Anywhere workplace")
+    launcherCatalog := flag.String("launcher-catalog", "", "optional local guest catalog JSON for -launcher")
 
     flag.StringVar(&o.workspaceDir, "workspace", "", "persist guest C: and mount choices in an explicitly selected profile directory")
 
@@ -158,6 +173,22 @@ func main() {
     license := flag.Bool("font-license", false, "print the bundled Workplace Sans notice and exit")
 
     flag.Parse()
+
+    if *migrateWorkspace != "" {
+        const migrationOnly = 1
+
+        if flag.NFlag() != migrationOnly || flag.NArg() != 0 {
+            fmt.Fprintln(os.Stderr, "choose exactly one workspace directory to migrate")
+            os.Exit(launchFailure)
+        }
+
+        if err := migrateSavedWorkspace(*migrateWorkspace); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+            os.Exit(launchFailure)
+        }
+
+        return
+    }
 
     if *download != "" {
         if err := saveExample(*download); err != nil {
@@ -210,8 +241,11 @@ func main() {
     o.Theme = strings.ToLower(o.Theme)
 
     if *launcher {
-        if len(flag.Args()) != 0 || o.example != "" || len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 || o.headless || o.apis || o.inspect || o.fileBrowser || o.stdin || o.trace || *audit || o.member != "" || o.guestArgs != "" || o.export != "" || o.importDir != "" || o.commands != "" {
-            fmt.Fprintln(os.Stderr, "-launcher opens the application catalogue; choose a program there")
+        if flag.NArg() != 0 || o.example != "" || o.zipFolder || o.starterFiles || o.initialSize != (image.Point{}) ||
+            len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 ||
+            o.headless || o.apis || o.inspect || o.fileBrowser || o.stdin || o.trace || *audit ||
+            o.member != "" || o.guestArgs != "" || o.export != "" || o.importDir != "" || o.commands != "" {
+            fmt.Fprintln(os.Stderr, "choose a program in the launcher and omit guest arguments")
             os.Exit(launchFailure)
         }
 
@@ -238,6 +272,7 @@ func main() {
         }
     }
 
+    o.downloadProgress = launcherDownloadProgress()
     code, err := start(o)
 
     if o.audit != nil {
@@ -334,7 +369,7 @@ func (o *options) readArchive() ([]byte, error) {
         apps = filepath.Join(program.DataRoot(exe), "apps")
     }
 
-    if archive, err := catalog.Load(context.Background(), apps, o.example); err != nil {
+    if archive, err := catalog.LoadWithProgress(context.Background(), apps, o.example, o.downloadProgress); err != nil {
         return nil, err
     } else {
         o.path = archive.Name
@@ -347,7 +382,7 @@ func (o *options) readArchive() ([]byte, error) {
 // startHelp opens a standalone book using the normal PM host. Inspection and
 // headless runs report the title and topic count without starting a desktop.
 func startHelp(o options, data []byte) (int, error) {
-    if o.member != "" || o.guestArgs != "" || o.apis || o.audit != nil || o.stdin ||
+    if o.member != "" || o.zipFolder || o.guestArgs != "" || o.apis || o.audit != nil || o.stdin ||
         len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 || o.workspaceDir != "" || o.export != "" || o.importDir != "" {
         return launchFailure, fmt.Errorf("open one OS/2 help file without program arguments or attachments")
     }
@@ -365,6 +400,10 @@ func startHelp(o options, data []byte) (int, error) {
     if err := viewer.Run(); err != nil {
         return launchFailure, err
     }
+
+    finishActivity := beginLaunchActivity()
+
+    defer finishActivity()
 
     const success = 0 // Normal command-line exit status.
 
@@ -390,6 +429,10 @@ func start(o options) (int, error) {
 
     if o.stdin && (o.audit != nil || o.apis || o.inspect || windowed == "yes") {
         return 1, fmt.Errorf("-stdin requires a console run without inspection or audit options")
+    }
+
+    if o.zipFolder && (o.example != "" || o.fileBrowser || !strings.EqualFold(filepath.Ext(o.path), ".zip")) {
+        return launchFailure, fmt.Errorf("-zip-folder requires an explicit ZIP file")
     }
 
     if o.commands != "" && (o.audit == nil || !o.headless) {
@@ -499,7 +542,13 @@ func start(o options) (int, error) {
         return 0, nil
     }
 
-    inputs, err := program.ArchiveInputs(archive, o.member)
+    loadInputs := program.ArchiveInputs
+
+    if o.zipFolder {
+        loadInputs = program.ArchiveFolder
+    }
+
+    inputs, err := loadInputs(archive, o.member)
 
     if err != nil {
         return 1, err
@@ -575,6 +624,7 @@ func start(o options) (int, error) {
 
     defer m.Close()
 
+    m.SetSessionPrograms(inputs.SessionImages)
     inputs.Times.Apply(m.Drive)
 
     if strings.EqualFold(filepath.Base(o.path), program.PMViewInstaller) {
@@ -626,7 +676,19 @@ func start(o options) (int, error) {
             fingerprint.Write(inputs.Libraries[lib])
         }
 
-        identity := fmt.Sprintf("%s:%x", name, fingerprint.Sum(nil))
+        if inputs.WorkspaceMember != "" {
+            //same-named executables in one archive can own different resource trees
+            fmt.Fprintf(fingerprint, "\x00member=%s", inputs.WorkspaceMember)
+        }
+
+        //a root install cannot restore its saved files over a folder install
+        identityName := name
+
+        if o.zipFolder {
+            identityName = m.Name
+        }
+
+        identity := fmt.Sprintf("%s:%x", identityName, fingerprint.Sum(nil))
         profile, err = workspace.Open(o.workspaceDir, identity)
 
         if err != nil {
@@ -666,6 +728,18 @@ func start(o options) (int, error) {
             fmt.Fprintln(os.Stderr, failure)
 
             o.Options.Workspace.MountWarnings = append(o.Options.Workspace.MountWarnings, failure.Error())
+        }
+    }
+
+    if o.starterFiles {
+        exe, err := os.Executable()
+
+        if err != nil {
+            return launchFailure, err
+        }
+
+        if err := supplyStarterFiles(m.Drive, program.DataRoot(exe), archive, o.member); err != nil {
+            return launchFailure, err
         }
     }
 
@@ -724,6 +798,16 @@ func start(o options) (int, error) {
     if err := m.Run(); err != nil {
         return 1, err
     }
+
+    if o.initialSize != (image.Point{}) && m.ExitCode < 0 {
+        if err := m.SetInitialClientSize(o.initialSize); err != nil {
+            return launchFailure, err
+        }
+    }
+
+    finishActivity := beginLaunchActivity()
+
+    defer finishActivity()
 
     printed := 0
 

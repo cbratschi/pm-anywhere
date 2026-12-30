@@ -26,6 +26,11 @@ var script string
 //go:embed browser.tcl
 var browserScript string
 
+// workplaceScript defines the standalone program and drive manager.
+//
+//go:embed workplace.tcl
+var workplaceScript string
+
 // editorScript keeps native text input and the shared PM glyph surface together.
 //
 //go:embed editor.tcl
@@ -167,7 +172,13 @@ func loadWindowScripts() error {
         return err
     }
 
-    source := strings.Join([]string{script, warp, themeScript, browserScript, editorScript, menuScript}, "\n")
+    if family := displayFamily(); family != "" {
+        if _, err := evalWords("set", "pmDisplayFamily", family); err != nil {
+            return err
+        }
+    }
+
+    source := strings.Join([]string{script, warp, themeScript, browserScript, editorScript, menuScript, workplaceScript}, "\n")
     _, err := evalScript(strings.ReplaceAll(source, "\r\n", "\n"))
 
     return err
