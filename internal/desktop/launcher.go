@@ -1,8 +1,11 @@
 package desktop
 
 import (
+    "bytes"
+    _ "embed"
     "fmt"
     "image"
+    "image/png"
     "strconv"
     "strings"
     "time"
@@ -336,11 +339,16 @@ func ManageWorkspace(
     return art.dialog(theme, ".workspace", "::workspaceChoice", words...)
 }
 
+// dockIcon is the PM Anywhere fallback for programs without application art.
+//
+//go:embed pm-anywhere.png
+var dockIcon []byte
+
 // launcherIconSide reserves one square in logical PM pels for each program.
 const launcherIconSide = 48
 
-// launcherIcon fits the visible part of the original image to a square
-// device surface. The natural-size source keeps its original pixels.
+// launcherIcon fits the visible part of an original icon to the device
+// surface. Missing icons use the full-size artwork shared with the Mac Dock.
 func launcherIcon(source image.Image, dpi int) *image.RGBA {
     const margin = 4 // Clear space on each side, in logical PM pels.
 
@@ -349,6 +357,18 @@ func launcherIcon(source image.Image, dpi int) *image.RGBA {
     dst := image.NewRGBA(image.Rect(0, 0, iconSide, iconSide))
 
     if source == nil {
+        artwork, err := png.Decode(bytes.NewReader(dockIcon))
+
+        if err != nil {
+            return dst
+        }
+
+        marginPixels := (iconSide - artworkSide) / 2
+        origin := image.Pt(marginPixels, marginPixels)
+        target := image.Rectangle{Min: origin, Max: origin.Add(image.Pt(artworkSide, artworkSide))}
+
+        draw.CatmullRom.Scale(dst, target, artwork, artwork.Bounds(), draw.Src, nil)
+
         return dst
     }
 

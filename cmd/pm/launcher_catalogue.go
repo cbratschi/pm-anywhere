@@ -1,9 +1,6 @@
 package main
 
-import (
-    "pmanywhere/internal/desktop"
-    pm "pmanywhere/runtime"
-)
+import "pmanywhere/internal/desktop"
 
 // catalogueTags supplies the built-in catalog metadata. Local keys belong
 // to the user and cannot establish the identity or features of a program.
@@ -69,7 +66,6 @@ var classicCatalogue = []struct {
 // from locally runnable programs and from test binaries.
 func discoveryChoices() []desktop.ApplicationChoice {
     var result []desktop.ApplicationChoice
-    var source *pm.Image
 
     for _, entry := range classicCatalogue {
         result = append(result, desktop.ApplicationChoice{
@@ -84,7 +80,6 @@ func discoveryChoices() []desktop.ApplicationChoice {
             Size:     "Unknown",
             Showcase: true,
             Source:   entry.source,
-            Icon:     source.ApplicationIcon(),
         })
     }
 

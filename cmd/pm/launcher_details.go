@@ -4,7 +4,6 @@ import (
     "archive/zip"
     "bytes"
     "fmt"
-    "image"
     "image/png"
     "os"
     "path/filepath"
@@ -134,7 +133,7 @@ func launcherChoice(app launcherApp, base, apps string) desktop.ApplicationChoic
         features = app.detail
     }
 
-    var icon image.Image = guestImage.ApplicationIcon()
+    icon := guestImage.OriginalApplicationIcon()
 
     if app.example != "" {
         //reuse the pinned guest's catalog artwork so rendering the launcher

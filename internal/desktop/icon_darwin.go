@@ -8,15 +8,7 @@ int pmSetDockIcon(const unsigned char *png, size_t length);
 */
 import "C"
 
-import (
-    "bytes"
-    _ "embed"
-)
-
-// dockIcon is the PM Anywhere fallback for programs without application art.
-//
-//go:embed pm-anywhere.png
-var dockIcon []byte
+import "bytes"
 
 // activeDockIcon retains the last PNG accepted by AppKit on the Tk thread.
 var activeDockIcon []byte

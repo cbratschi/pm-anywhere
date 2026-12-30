@@ -94,3 +94,36 @@ func TestLauncherButtonSize(t *testing.T) {
         t.Fatalf("partial button row was resampled at %v points", size)
     }
 }
+
+// TestLauncherFallback checks that the full-size program artwork follows
+// the backing scale and one disabled entry cannot recolor other entries.
+func TestLauncherFallback(t *testing.T) {
+    const (
+        retina   = 2                  // Backing pixels per Tk point.
+        enlarged = logicalDPI * 3 / 2 // 150 percent UI scale.
+    )
+
+    art := launcherArtwork{device: logicalDPI}
+    first := art.applicationIcon(nil)
+    other := art.applicationIcon(nil)
+    center := first.Bounds().Dx() / 2
+    original := first.RGBAAt(center, center)
+
+    if original.A == 0 || first.Bounds().Dx() != launcherIconSide {
+        t.Fatal("missing launcher artwork")
+    }
+
+    first.SetRGBA(center, center, color.RGBA{})
+
+    if other.RGBAAt(center, center) != original || art.fallback.RGBAAt(center, center) != original {
+        t.Fatal("changed another entry's fallback icon")
+    }
+
+    art.device = retina * enlarged
+    scaled := art.applicationIcon(nil)
+
+    if scaled.Bounds().Dx() != pixels(launcherIconSide, retina * enlarged) ||
+        scaled.Bounds() != art.fallback.Bounds() {
+        t.Fatal("display change retained the previous backing size")
+    }
+}

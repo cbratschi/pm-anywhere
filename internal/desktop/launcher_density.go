@@ -14,12 +14,13 @@ import (
 // launcherArtwork keeps Tk placement in screen points and paints PM
 // controls at the device density of the window that owns them.
 type launcherArtwork struct {
-    points  int // Tk points in one logical PM inch.
-    device  int // Backing pixels in one logical PM inch.
-    bars    map[string]*pm.HostScrollbar
-    rasters rasterCache
-    images  map[string]bool
-    actions []string // Modal button captions to repaint when backing density changes.
+    points   int // Tk points in one logical PM inch.
+    device   int // Backing pixels in one logical PM inch.
+    bars     map[string]*pm.HostScrollbar
+    fallback *image.RGBA // Resampled PM Anywhere artwork for the current backing scale.
+    rasters  rasterCache
+    images   map[string]bool
+    actions  []string // Modal button captions to repaint when backing density changes.
 }
 
 // launcherFolderLabel describes the file manager command on this platform.
@@ -263,6 +264,24 @@ func launcherIconName(index int) string {
     return "pmLauncherIcon" + num(index)
 }
 
+// applicationIcon decodes the full-size fallback once per backing scale.
+// Each entry gets a private copy so disabled items can be grayed independently.
+func (a *launcherArtwork) applicationIcon(original image.Image) *image.RGBA {
+    if original != nil {
+        return launcherIcon(original, a.device)
+    }
+
+    if a.fallback == nil || a.fallback.Rect.Dx() != pixels(launcherIconSide, a.device) {
+        a.fallback = launcherIcon(nil, a.device)
+    }
+
+    icon := image.NewRGBA(a.fallback.Bounds())
+
+    copy(icon.Pix, a.fallback.Pix)
+
+    return icon
+}
+
 // workplaceImages prepares all caption and application images for the calls
 // that construct the Tk window. A monitor change updates the same names.
 func (a *launcherArtwork) workplaceImages(theme string, choices []ApplicationChoice) {
@@ -272,7 +291,7 @@ func (a *launcherArtwork) workplaceImages(theme string, choices []ApplicationCho
     size := a.buttonSize(launcherIconSide, launcherIconSide)
 
     for i, choice := range choices {
-        icon := launcherIcon(choice.Icon, a.device)
+        icon := a.applicationIcon(choice.Icon)
 
         if choice.Showcase {
             for y := range icon.Rect.Dy() {
