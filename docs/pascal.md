@@ -28,6 +28,44 @@ The browser starts **Afterglow**. Click or tap to place the sun. Drag it with th
 | [CONTROLS.PAS](../web/demos/pascal/CONTROLS.PAS) | Test PM controls, menus and standard dialogs. The status line reports the guest's response. |
 | [CONSOLE.PAS](../web/demos/pascal/CONSOLE.PAS) | Edit the string and see the text emitted by the generated executable. |
 
+## TCP/IP examples
+
+These two development examples run from a checkout with a current native
+`release/pm` and `release/vpc`. The launcher compiles the selected source
+in a temporary directory. Neither example needs a new host library.
+
+```sh
+sh examples/run.sh netcheck
+sh examples/run.sh pmhttp -internet
+```
+
+[NetCheck 1.0](../examples/pascal/NETCHECK.PAS) is a VIO program.
+It checks address conversion, byte order, the UDP echo service entry,
+descriptor lifetime and the error after a duplicate close. It sends no
+packets. A successful run prints three lines ending in `OK`.
+
+[PM HTTP 1.0](../examples/pascal/PMHTTP.PAS) is a small PMApp text browser.
+Choose **Go** to load [CERN's first website](http://info.cern.ch/).
+Select a row marked `>` to see its target. Double-click it or press Enter
+to follow it. **Back** revisits a previous address. **Help** works while
+a worker waits for the server. Leave **Proxy** empty for direct access.
+To try a classic web archive, enter its public HTTP proxy as `host:port`.
+The proxy receives the complete URL. Use public pages only. HTTP sends
+the request and response in clear text.
+
+The reader requests HTTP/1.0 and displays uncompressed plain text and
+basic HTML, up to 32 KiB including headers and 256 rows. It shows a
+redirect as a link. It does not execute scripts, load images, send cookies,
+submit forms, decode chunked bodies or implement HTTPS. It keeps up to
+16 addresses in memory. The address and proxy fields accept up to 208
+characters each. The only network code in the host implements the
+[OS/2 socket calls](runtime.md#outgoing-tcpip).
+
+Omit `-internet` to exercise the denied request. The WebAssembly tests
+also build and run the two Pascal programs offline. On real OS/2, compile
+the same sources with Virtual Pascal and PMApp. The installed OS/2 stack
+controls network access there.
+
 ## PM Controls 1.0
 
 Use the [OS/2 comparison checklist](controls-1.3.md) for all fifteen

@@ -55,6 +55,77 @@ Import `fmt`, `pmanywhere/program` and `pm "pmanywhere/runtime"`. For a complete
 
 The `Choose` callback may present virtual filenames or import a user-selected host file. Return the canonical virtual name from `Drive.Put` or an empty string to cancel. Avoid calling `Run` inside this callback. Time spent in the picker is excluded from the guest budget.
 
+## Outgoing TCP/IP
+
+Native callers can grant a single guest Internet access with
+`pm -internet program.exe` or by calling `Machine.EnableInternet()`
+before the first `Run`. The flag is off by default. The two native
+[text browser demos](text-browsers.md) pass it automatically unless you use
+`-offline`. The launcher does not save it in workspaces, and child machines
+do not inherit it. Static
+inspection, audit sessions and WebAssembly guests have no transport.
+Offline code can still create a virtual descriptor, convert an address
+or query the built-in service table.
+
+The [native transport](../runtime/socket_native.go) accepts outgoing
+TCP and UDP to public IPv4 endpoints. It asks the host resolver for
+absolute DNS names and checks the numeric address again before dialing.
+It rejects loopback, private, link-local, shared, multicast, reserved and
+directly attached IPv4 ranges, including public addresses on local
+interfaces. The filters use the [IANA special-purpose address registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml).
+They cannot determine where a remote proxy forwards data or how a VPN
+routes a public address. Only enable access for trusted code. Mount only
+files the program may transmit. No incoming listener, raw socket, IPv6,
+TLS provider or automatic proxy is available.
+
+The [flat imports](../runtime/socket_abi.go) support `TCPIP32` and the
+older `SO32DLL` and `TCP32DLL` layouts. The transport uses one remote
+peer per socket. UDP can select its peer on the first `sendto`.
+The libraries implement initialization, error reporting, connection setup,
+send, receive, shutdown, name and address conversion, and local protocol
+and service tables. The older `SO32DLL.select` and `TCPIP32.os2_select`
+[use arrays of handles](../runtime/socket_select.go). `FIONBIO` enables
+asynchronous connect and receive readiness. `FIONREAD` reports buffered
+input. A short stream read preserves the remaining bytes. A write can
+still yield while its data reaches the host socket. Transfers accept zero
+flags. The runtime limits each process to 64 descriptors, each stream
+operation to 64 KiB and each UDP payload to 65,507 bytes. Each DNS lookup,
+connection, read or write has a 30-second timeout.
+
+[Pending calls](../runtime/socket_wait.go) save their continuation on the
+guest thread. Only copied data and host connections cross to an I/O
+goroutine. The emulator rechecks output buffers on resumption and keeps
+errors and network database records private to the calling thread.
+Console hosts can resume pending network calls and timed muxwaits while
+`ConsoleIOWaiting()` is true, using `WakeDelay()` and `Run()`. Interactive
+VIO sessions use `TerminalKey` with a zero key on timer wakeups. PM workers
+use the normal timer path. A nested callback cannot suspend a second caller on the same CPU
+context. Closing a descriptor interrupts its pending operations. Closing
+the guest releases the connections without waiting on the server.
+
+The main thread of a standalone VIO program can use the existing bounded
+command-line instruction allowance between imports. PM callbacks, workers,
+child tools and exit handlers keep their own limits. `DosDupHandle` can
+redirect a standard descriptor to an open virtual file, save console output
+under another number and restore it later. File aliases share the seek
+position and locks. Each alias has its own mutable handle flags. Only the
+last close of a writable open file can signal completed output.
+
+See [the Pascal samples](pascal.md#tcpip-examples) for a native browser
+and an offline VIO check. For optional [echo tests](../runtime/socket_test.go)
+set `PMANYWHERE_TEST_ECHOCLNT` and `PMANYWHERE_TEST_ECHOC1ST` to their
+respective unmodified [IBM Toolkit executables](https://github.com/bitwiseworks/os2tk45/tree/c0ec7250eded133e9152416a7ae8906c319f7dd6/samples/tcpiptk/echosamp/echoclnt).
+Set `PMANYWHERE_TEST_PMHTTP` to a locally compiled `PMHTTP.EXE` for
+[direct, proxy and stalled-server tests](../runtime/http_probe_test.go).
+These tests use private in-memory peers. Keep the binaries out of Git.
+
+Before claiming OS/2 parity, compare both echo clients on an isolated
+OS/2 system with a controlled echo server. Check the UDP source address,
+port and length, errors on double close, and output at end of input.
+Test NetCheck on the old and new socket libraries. In PM HTTP, compare
+an HTTP/1.0 page with a relative link, then Back, an explicit proxy,
+Help while waiting and closing during an incomplete response.
+
 ## Execution path
 
 The [architecture overview](architecture.svg) follows an executable into a private session. The [Afterglow sequence diagram](paint-path.svg) follows one mouse movement through the window procedure and back to the host. In the bundled `COAST.EXE`, `PMWIN.743` resolves to `WinFillRect`. Run `./pm -apis web/demos/pascal/COAST.EXE` in an extracted Unix package, or `.\pm.exe -apis web\demos\pascal\COAST.EXE` in PowerShell, to inspect its other imports.
@@ -81,7 +152,7 @@ Later input starts with a three-second allowance. An event that opens a new page
 | [runtime/pm.go](../runtime/pm.go), [pm_queue.go](../runtime/pm_queue.go) and [pm_messages_api.go](../runtime/pm_messages_api.go) | Keep presentation state, filter queued messages and deliver them to the guest |
 | [runtime/pm_window_data.go](../runtime/pm_window_data.go) and [pm_update.go](../runtime/pm_update.go) | Store window data and track which parts of each window need painting |
 | [runtime/bitmap.go](../runtime/bitmap.go) | Decode bitmap information headers, palettes and pixel buffers |
-| [runtime/segmented.go](../runtime/segmented.go) | Decode 35 far Pascal calls for VIO, KBD, MOU and MON in an LX process |
+| [runtime/segmented.go](../runtime/segmented.go) | Decode far Pascal calls for DOS, VIO, KBD, MOU and MON in an LX process |
 | [runtime/cpu_js.go](../runtime/cpu_js.go) | Bridge a Go WebAssembly process to Unicorn.js |
 | [cmd/wasm](../cmd/wasm/) | Handle browser events and transfer PM state and changed pixels |
 | [internal/chrome](../internal/chrome/) | Rasterize the same controls for the desktop and the browser at device resolution |
@@ -162,6 +233,39 @@ Each fatal runtime diagnostic preserves the guest name, raw failure and last OS/
 ## File Browser and mounted folders
 
 A: and B: are empty removable devices. Their drive types identify a 3½-inch and a 5¼-inch diskette drive respectively. Opening a disk without media returns `ERROR_NOT_READY`. C: supplies the virtual HPFS volume. D: through Z: are available for snapshots.
+
+### Unicode volume names
+
+[OS/2 JFS](https://en.ecomstation.ru/showarticle.php?id=94) stores names
+in Unicode. PM Anywhere follows that distinction between storage and a
+program's code page on both native and web drives. The emulator still
+reports HPFS through `DosQueryFSAttach` and retains the existing allocation
+model. It does not read JFS disk images or implement a journal.
+
+The [volume key](../internal/drivequota/paths.go) uses NFC and simple Unicode
+uppercase. A decomposed host accent and its precomposed form resolve to
+the same key. Mounts reject collisions before installing any entries.
+The native synchronizer keeps the host's exact spelling and verifies its
+identity separately. Host tools can import, persist and export names such
+as `東京.TXT` even when the current guest cannot encode them.
+
+[DosQueryCp](https://www.edm2.com/index.php/DosQueryCp) returns the
+current process code page followed by the prepared pages, CP850 and CP437.
+[DosSetProcessCp](https://www.edm2.com/index.php/PMGuide_-_Appendices)
+selects one for the calling process. The PM queue and VIO display stay
+independent. A process starts on CP850. Executable and DLL paths must fit
+the startup encoding. File contents and EA bytes never pass through name
+conversion.
+
+The [filename converter](../runtime/path_encoding.go) counts bytes for DOS
+buffers. If the uppercase form cannot be encoded, a representable lowercase
+form that resolves to the same key can still reopen the file. For example,
+byte `E3` opens `Ò.TXT` on CP850 and `π.TXT` on CP437. Directory searches
+and file pickers omit names that cannot round-trip. They never substitute a
+wildcard. On an OS/2 or eCS VM, compare a mixed directory on JFS under both
+prepared pages, changing pages during a search. Check the spelling of pi,
+the handling of unrepresentable names, exact buffer sizes and
+`WinFileDlg` choices with an independent PM queue code page.
 
 The system menu presents **Drives…** and **Import…** whenever a session has a virtual drive. The native host takes a snapshot of a folder chosen by the user. The web adapter sends relative paths and file bytes from the directory picker. `m.Mount` validates the snapshot before changing the mask. It cannot mount over an existing volume, open the new drive, simulate a keystroke or refresh the guest tree. For a read-only mount before startup, use `program.Snapshot` and `m.Drive.Mount`. Only the host can request a writable virtual copy through `m.Drive.MountMode`. The [native workspace](#native-persistent-profiles) handles synchronization separately. Pass the initial path on the guest command line. After startup navigate with the guest’s own controls. `m.EnterAddress` is an explicit automation operation.
 
@@ -717,13 +821,46 @@ Guests can [allocate or associate image buffers](../runtime/dive_buffer.go), loa
 `BenchmarkStartup` includes LX decoding, processor initialization, first idle and teardown. `BenchmarkPMCommand` toggles Stretch. `BenchmarkBitmapResize` alternates the client width by one pixel with a bitmap loaded. The latter two exclude Tk drawing and display refresh. Use the same host, CPU library and guest version when comparing results.
 ## OS/2 tools and VIO
 
-[Application library selection](../program/libraries.go) collects regular DLL entries in the selected ZIP directory. For a raw program, supply its DLLs in the same drop, selection or command. The runtime never searches host library directories on the guest’s behalf. It validates leaf names, rejects duplicates and caps the module set at 32 files and 16 MiB. System API imports go to runtime handlers.
+[Application library selection](../program/libraries.go) collects regular DLL entries in the selected ZIP directory. For a raw program, supply its DLLs in the same drop, selection or command. The native CLI also accepts one explicit [shared DLL directory](text-browsers.md#use-shared-dlls-with-another-program) with `-libpath`. The runtime never searches the host's own library paths. It validates leaf names, rejects duplicates and caps the module set at 32 files and 16 MiB. System API imports go to runtime handlers.
 
-[The linker](../runtime/link.go) resolves explicit LX DLLs by ordinal or name, rebases their objects in a common guest address space and calls initializers in dependency order. A module remains pinned for the process lifetime. `DosLoadModule` can locate these prelinked application modules and six [virtual system modules](../runtime/doscalls.go) named `DOSCALLS`, `DOSCALL1`, `HELPMGR`, `PMCTLS`, `PMWIN` and `PMSHAPI`. `DosQueryProcAddr` supplies interrupt stubs for supported exports by ordinal or name. Missing exports and unapproved library paths fail inside the guest. A module handle alone says nothing about how much of the API is implemented. Ordinary sessions keep their interactive budgets.
+[The linker](../runtime/link.go) resolves explicit LX DLLs by ordinal or name, rebases their objects in a common guest address space and calls initializers in dependency order. A module remains pinned for the process lifetime. `DosLoadModule` can locate these prelinked application modules and the [virtual system modules](../runtime/doscalls.go) named `DOSCALLS`, `DOSCALL1`, `HELPMGR`, `PMCTLS`, `PMWIN`, `PMSHAPI`, `DIVE`, `TCPIP32`, `SO32DLL` and `TCP32DLL`. `DosQueryProcAddr` supplies interrupt stubs for supported exports by ordinal or name. Missing exports and unapproved library paths fail inside the guest. A module handle alone says nothing about how much of the API is implemented. Ordinary sessions keep their interactive budgets.
+
+The [LX loader](../runtime/lx.go) places executable objects, zero-filled
+sections and relocated DLLs below 64 MiB. The former descriptor table at
+32 MiB overlapped large fixed-address images. The [process map](../runtime/cpu.go)
+places descriptors, import traps and the other reserved areas above those
+objects. The 48 MiB heap now starts at 80 MiB. The [Lynx and Links examples](text-browsers.md)
+exercise this layout with the original EMX runtime. Their 16-bit thunks
+can form local selectors for stack tiles. The [suballocator](../runtime/suballoc.go)
+supports aligned blocks, sparse pages, growth and coalescing within an
+existing guest allocation.
+
+On normal exit, [DosExitList](../runtime/exit_list.go) runs registered
+callbacks on thread one with the OS/2 `TC_EXIT` reason. Lower order values
+run first, with the newest entry first among ties. Owned mutexes pass to
+the cleanup thread. See [IBM's termination rules](https://bitsavers.trailing-edge.com/pdf/ibm/pc/os2/OS2_2.x/IBM_OS2_2.0_Technical_Library_1992/S10G-6263-00_OS2_2.0_Control_Program_Programming_Reference_199203.pdf#page=112).
+PM Anywhere limits registration to 256 entries. All callbacks share at
+most 4,096 dispatch iterations and 250 ms checked between guest turns,
+with at most 1,048,576 instructions between calls. The existing action
+budget can end sooner. This lets guest libraries flush buffered output
+while bounding a stuck cleanup routine. A forced host close or guest
+fault bypasses these callbacks. Test ordinary exit, reversed registration
+order at equal priority and buffered console output on OS/2. Exercise
+infinite loops only in the bounded emulator tests.
 
 `RunBatch` gives a batch request 60 seconds, 180,000 dispatch iterations and 30 million instructions per uninterrupted CPU call. A compiler writing a growing library gets up to 30 seconds from its last append on native hosts and 60 seconds in the browser. The total batch limit is six minutes on both hosts. This lets the first PMApp build finish on slow systems while the compiler continues to produce new output. Rewrites, empty writes, preallocation and console output do not extend the wait. The next interactive request starts with its own limits.
 
 [Segmented imports](../runtime/segmented.go) use selectors for 64 KiB guest memory tiles. An interrupt stub decodes arguments at SS:SP, then a far return removes the Pascal arguments. Each invocation has its own import counter. This bridge supports mixed 16-bit and 32-bit calls from an LX application. It does not load standalone NE files.
+
+Use `pm -vio` for an interactive 80 by 25 text display. The guest gets
+an exclusive VIO screen and a private environment with `TERM=ansi`.
+`-env NAME=value` adds or replaces one CP850 entry before startup.
+[ANSI output](../runtime/terminal_ansi.go) can span multiple writes.
+The [keyboard queue](../runtime/terminal_wait.go) resumes a blocked worker
+on its original stack. [Muxwait semaphores](../runtime/mux.go) can combine
+event notifications from keyboard workers and [named pipes](../runtime/pipe_event.go).
+[Signals](../runtime/signals.go) are delivered on the recipient's first
+guest thread. A virtual PID never selects a host process.
 
 [Console programs](../runtime/console.go) pause on a blocking `KbdCharIn` with no key queued. A host can query `Machine.ConsoleWaiting()` and resume one character at a time with `Machine.ConsoleKey`. The native CLI requires `-stdin` before it forwards any input. Auditing stops at the prompt and records `waitingForKey` without reading standard input.
 
@@ -761,6 +898,20 @@ Both hosts use the originally selected LX and its original application DLLs. The
 
 File Browser's New Window command creates another standard frame within the existing process. The [native host](../internal/desktop/documents.go) keeps the two widget trees alive and activates the correct PM frame before delivering an event. Closing a frame releases its widgets while the other documents keep their shared virtual drive. Host changes to the theme, language and macOS scale repaint sibling frames without changing which document receives input.
 
+## OS/2 command interpreter
+
+The [Pascal command interpreter](../examples/pascal/PMCMD.PAS) shares VIO display cells, keyboard
+events and the native terminal window with text applications. It interprets
+a [documented command subset](text-browsers.md#interactive-command-prompt)
+inside an offline, temporary drive. Executables run in separate guest CPUs
+and share the virtual files. File handles and working directories are local
+to each process. [A command session](../runtime/prompt_process.go) lets the selected root
+use synchronous `DosExecPgm` for text programs from virtual C: only.
+Programs receive only explicitly imported DLLs.
+Helper grants depend on the original caller and helper images. Standard
+console output from a tool goes to its parent unless redirected or owned
+by the separate prelinked IDE session.
+
 ## Benchmark devices and processes
 
 [DosPerfSysCall](../runtime/cpu_usage.go) returns one `CPUUTIL` record per configured virtual processor. Child tools sample their parent's counters. Each record contains four cumulative 64-bit counters in microseconds for elapsed, idle, busy and interrupt time. Interrupt time stays zero. The process CPU counts guest execution and runtime calls as busy. Additional processors account for worker intervals. Re-enabling the counters preserves the running totals. These counters describe guest activity and cannot measure physical host utilization.
@@ -769,11 +920,24 @@ Each new machine starts with synthetic `CONFIG.SYS`, `STARTUP.CMD` and `AUTOEXEC
 
 The host can set [Machine.Profile](../runtime/launch_profile.go) before the first `Run` or `RunBatch`. Its zero value uses ordinary limits. The three options are independent. `TimedJobs` selects bounded worker scheduling and job deadlines. `ExtendedScratch` reserves another 128 MiB of volatile capacity for guest writes and permits a single file up to that size. The normal 16 MiB import limit stays in effect. `VirtualMedia` attaches simulated read-only disks. The SysBench launchers use `pm.BenchmarkProfile()` to request all three. SysBench sizes its scratch file at twice the reported 64 MiB of guest RAM.
 
-`Machine.Tools` separately authorizes helper images by absolute virtual path. Adding a helper leaves scheduling, deadlines, media and storage limits unchanged. A profile alone grants no executable access.
+`Machine.Tools` authorizes helper images by absolute virtual path. A profile
+alone grants no executable access. The host can supply guest DLL images in
+`Machine.ToolLibraries` for the tools in that set. `Machine.ToolChildren`
+maps each direct tool's path to the exact additional images it may launch.
+The latter tools cannot delegate again. A file on a mounted drive does
+not grant execution. The [EMX GCC test](text-browsers.md#emx-and-gcc-tests)
+allows the linker alone to run its binder.
+
+All levels share the virtual process slot limit. Uncollected results retain
+their PIDs. Each process has its own CPU, handle table and destination for
+the OS/2 environment. An explicit double-NUL-terminated `DosExecPgm` block
+replaces the inherited guest environment within the reserved page. Nested
+tools inherit the caller's deadline as an upper bound and receive no host
+environment, host process access or network permission.
 
 [The archive loader](../program/sysbench.go) selects the seven CPU benchmarks, `DISKIT.EXE` and `SBCPUSE.RUN` from the supplied SysBench ZIP. The last file is an LX executable. SysBench starts it synchronously before and after each disk and CD CPU-load test. The helper reads the counters and exchanges samples through files on the private drive. Copying another executable onto that drive does not authorize its execution.
 
-[Child execution](../runtime/child.go) supports up to four outstanding tools. `EXEC_SYNC` waits for the requested child and stores its result in the caller's buffer. A result from `EXEC_ASYNCRESULT` remains available for `DosWaitChild`. Each process has a private CPU, threads, handles and process ID. A child cannot launch further tools. While the parent calls `DosWaitChild`, the scheduler advances runnable children in turn. The parent can collect their exit codes separately, in any order. Closing the session also closes uncollected children. Ordinary helpers stay within the launching action’s time and dispatch limits. Timed jobs use one overall deadline and finite dispatch budgets. Native sessions allow 45 minutes per job and five minutes per helper. Timed WebAssembly sessions allow two hours per job and ten minutes per helper. The extra wall time accommodates slower guest CPU loops. It does not change the guest clock, test durations or scoring formulas. A helper cannot outlive the job deadline.
+[Child execution](../runtime/child.go) supports up to four outstanding tools. `EXEC_SYNC` waits for the requested child and stores its result in the caller's buffer. A result from `EXEC_ASYNCRESULT` remains available for `DosWaitChild`. Each process has a private CPU, threads, handles and process ID. Only a direct child with an explicit helper grant can launch a further tool. While the parent calls `DosWaitChild`, the scheduler advances runnable children in turn. The parent can collect their exit codes separately, in any order. Closing the session also closes uncollected children. Ordinary helpers stay within the launching action’s time and dispatch limits. Timed jobs use one overall deadline and finite dispatch budgets. Native sessions allow 45 minutes per job and five minutes per helper. Timed WebAssembly sessions allow two hours per job and ten minutes per helper. The extra wall time accommodates slower guest CPU loops. It does not change the guest clock, test durations or scoring formulas. A helper cannot outlive the job deadline.
 
 [Virtual media](../runtime/media.go) supplies zero-filled, read-only sectors when `LaunchProfile.VirtualMedia` is enabled. Two 1 GiB disks each have 1,024 cylinders, 16 heads and 128 sectors of 512 bytes per track. The 625 MiB optical device is available when D: is free. A mounted D: takes precedence. File I/O uses the separate in-memory file system.
 
@@ -1031,7 +1195,9 @@ volumes, including startup files, roots and implicit parents. The
 [mount validator](../runtime/mount.go) checks 16 MiB per file and 32 MiB
 of combined file data when adding a snapshot. C: and writable mounts also
 share 32 MiB of allocated space in 512-byte units. Relative paths must fit
-230 bytes and remain unique and encodable in CP850 after uppercasing.
+230 UTF-16 units after [normalization](#unicode-volume-names). A supplementary
+character uses two units. Host filesystem component limits also apply
+when writing a private C: tree or a writable mount.
 Each packed EA list is limited to 64 KiB. Benchmark scratch space is
 temporary and the SysBench example does not accept `-workspace`.
 

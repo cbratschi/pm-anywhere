@@ -113,7 +113,15 @@ Right-click the tree, file list, text document or Address label for the correspo
 
 Choose a folder you are comfortable sharing. The guest can read every included file. Browser sessions and native launches without a workspace use temporary read-only snapshots. Start a new session to pick up host edits. Native snapshots skip symbolic links and special files. The browser requires a directory picker, omits empty directories and keeps the selection on your device. A [native workspace](#native-application-launcher-and-saved-workspaces) can remember folders and synchronize changes if you enable write access.
 
-Allow space for startup files and samples. An ordinary session supports 128 files and 256 directories, including drive roots. Each file can hold up to 16 MiB. The [storage limits](runtime.md#native-storage-limits) include a 32 MiB check when adding a snapshot. Use distinct names that fit OS/2 code page 850 after conversion to uppercase. See [compatibility](compatibility.md) for other limits.
+Allow space for startup files and samples. An ordinary session supports 128 files and 256 directories, including drive roots. Each file can hold up to 16 MiB. The [storage limits](runtime.md#native-storage-limits) include a 32 MiB check when adding a snapshot. See [compatibility](compatibility.md) for other limits.
+
+Virtual drives keep [Unicode filenames](runtime.md#unicode-volume-names).
+An OS/2 program sees names it can reopen in its process code page, usually
+CP850. For example, a folder containing `Zürich.txt` and `東京.txt` mounts
+as a whole. The first file appears in the CP850 file picker. The second
+remains available to the host file manager and, on virtual C:, to web
+export. To open it in a CP850 application, give a copy a compatible name.
+Avoid names that differ only by case or by the composition of an accent.
 
 ## Try Bitmap Viewer on Windows
 
