@@ -1042,7 +1042,7 @@ func (m *Machine) execute() bool {
         var rc int32
         var apiFrame nativeAPIFrame
 
-        batched := false
+        batched, crossedImport := false, false
 
         glHook := !parallel && !cooperative && !computing && m.Image.thunkMode != "1" && m.glFastEligible()
         thunks := m.prepareAPIThunks(!parallel && !cooperative && !computing && !polling && !glHook)
@@ -1079,17 +1079,19 @@ func (m *Machine) execute() bool {
                 pc = m.reg(ip)
             }
 
+            if rc == ucSuccess && m.apiThunk.mapped &&
+                (thunks || !parallel && !cooperative && !computing && !interactive) {
+                apiFrame.valid = 0
+                rc, pc = m.finishAPIThunk(pc, timeout)
+            }
+
             if thunks {
-                //Complete a partially executed ring publication before exposing a CPU yield.
-                for steps := 0; rc == ucSuccess && insideAPIThunk(pc); steps++ {
-                    check(steps < apiThunkBytes, "incomplete API thunk")
+                crossedImport = m.drainAPIThunks()
 
-                    apiFrame.valid = 0
-                    rc = m.emulate(uint64(pc), timeout, 1)
-                    pc = m.reg(ip)
+                if crossedImport && rc == ucSuccess {
+                    //replay already charged the imports, so release the unused interrupt reservation
+                    m.budget++
                 }
-
-                m.drainAPIThunks()
             }
         }
 

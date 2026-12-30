@@ -3,6 +3,7 @@ package pm
 import (
     "bytes"
     "image/color"
+    "io"
     "runtime"
     "testing"
 )
@@ -54,6 +55,84 @@ func runThunkTest(m *Machine, code []byte, budget int) bool {
     m.budget = budget
 
     return m.execute()
+}
+
+// TestAPIThunkCaller compares a four-call program using only the stack
+// space required by its arguments and return addresses. A nonflat DS is
+// legal because these flat imports load no arguments from the data segment.
+func TestAPIThunkCaller(t *testing.T) {
+    const (
+        lowerSlot     = 0 // The only import is UniTolower.
+        calls         = 4
+        returnStops   = 1              // The final INT3 sentinel consumes one guest call.
+        stackBytes    = 2 * dwordBytes // PUSH argument and CALL return address.
+        originalCX    = 0x2468ace0
+        originalDX    = 0x13579bdf
+        traceSlice    = 8  // Between the generated entry guard and the reference INT3.
+        fallbackSlice = 16 // Inside the non-Latin fallback sequence.
+        commandSlice  = 64 // Ends during a subsequent buffered operation.
+        initialBudget = calls + returnStops
+    )
+
+    for _, test := range []struct {
+        name        string
+        input, want int
+        trace       bool
+        count       uintptr
+    }{{
+        name:  "compact-stack",
+        input: 'A',
+        want:  'a',
+        count: commandSlice,
+    }, {
+        name:  "traced",
+        input: 'A',
+        want:  'a',
+        trace: true,
+        count: traceSlice,
+    }, {
+        name:  "fallback",
+        input: 'Α',
+        want:  'α',
+        count: fallbackSlice,
+    }} {
+        t.Run(test.name, func(t *testing.T) {
+            m := setupAPIThunkTest(t, []string{"LIBUNI.UniTolower"})
+            stack := heap + stackBytes
+
+            uc(memMap(m.handle, heap, page, dataPermissions))
+            m.set(sp, stack)
+            m.set(ds, threadInfoSelector)
+            m.set(cx, originalCX)
+            m.set(dx, originalDX)
+
+            m.Image.stack = heap + page
+            m.instructions = test.count
+
+            if test.trace {
+                m.Trace = io.Discard
+            }
+
+            var code []byte
+
+            for range calls {
+                code = thunkTestCall(m, code, lowerSlot, test.input)
+            }
+
+            returned := runThunkTest(m, code, initialBudget)
+
+            if !returned || m.Calls != calls || m.budget != 0 || m.reg(ax) != test.want ||
+                m.reg(sp) != stack + dwordBytes || m.reg(cx) != originalCX || m.reg(dx) != originalDX ||
+                m.reg(ds) != threadInfoSelector {
+                t.Fatalf("caller state changed: calls=%d, remaining=%d, EAX=%x, SP=%x, CX=%x, DX=%x, DS=%x",
+                    m.Calls, m.budget, m.reg(ax), m.reg(sp), m.reg(cx), m.reg(dx), m.reg(ds))
+            }
+
+            if test.trace && m.apiThunk.calls != 0 {
+                t.Fatal("tracing must preserve ordinary import boundaries")
+            }
+        })
+    }
 }
 
 // TestAPIThunkUnicode verifies actual guest-code results, fallback for the

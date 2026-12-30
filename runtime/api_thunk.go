@@ -36,9 +36,11 @@ const (
     apiThunkMutexRequest = 0xfe
     apiThunkMutexRelease = 0xfd
     apiThunkData         = apiThunkRing + apiThunkHeaderBytes
-    apiThunkRingBytes    = (apiThunkHeaderBytes + apiThunkCapacity * apiThunkEntryBytes + page - 1) & -page
-    apiThunkStackArgs    = 5 * dwordBytes // Return address and four saved registers/flags.
-    apiThunkSavedResult  = 3 * dwordBytes // Saved EAX below EDX, ECX and status.
+    apiThunkFlags        = apiThunkData + apiThunkCapacity * apiThunkEntryBytes // Private spills after the last ring record.
+    apiThunkCX           = apiThunkFlags + dwordBytes
+    apiThunkDX           = apiThunkCX + dwordBytes
+    apiThunkRingBytes    = (apiThunkDX + dwordBytes - apiThunkRing + page - 1) & -page
+    apiThunkStackArgs    = dwordBytes // Only the flat return address precedes the caller's arguments.
 )
 
 // apiThunkMode selects only explicitly requested Apple silicon experiments.
@@ -117,8 +119,9 @@ type apiThunkState struct {
 }
 
 // apiThunkCode emits a flat x86 cdecl thunk. The opcode bytes below are
-// Intel instruction encodings, not virtual OS/2 identifiers. The fallback
-// preserves the original argument frame, flags and registers.
+// Intel instruction encodings. Only stack-argument handlers returning EAX
+// are eligible. Both paths preserve the caller's stack, flags and all other
+// registers. The fallback forwards the original arguments to INT3.
 func apiThunkCode(index, args, unicodeArg, ordinal int, op byte) []byte {
     address := apiThunkBase + index * apiThunkBytes
 
@@ -137,9 +140,41 @@ func apiThunkCode(index, args, unicodeArg, ordinal int, op byte) []byte {
         imm(0)
     }
 
-    //Arithmetic instructions affect only the six arithmetic flags.
-    //LAHF/SETO preserve them without POPFD's control-state boundary.
-    emit(0x50, 0x0f, 0x90, 0xc0, 0x9f, 0x50, 0x51, 0x52) // PUSH EAX; SETO AL; LAHF; PUSH EAX; PUSH ECX; PUSH EDX.
+    //the flat stack ABI guarantees neither extra space below ESP nor a flat DS
+    const stackSegment = 0x36 // SS override for non-stack memory references.
+
+    memory := func(opcodes ...byte) {
+        emit(stackSegment)
+        emit(opcodes...)
+    }
+
+    //keep arithmetic flags in EAX across the read-only guard, before sharing any scratch
+    emit(0x0f, 0x90, 0xc0, 0x9f) // SETO AL, LAHF.
+    emit(0x2e, 0x83, 0x3d)       // CMP CS:[limit],0.
+    imm(apiThunkLimit)
+    emit(0x00, 0x0f, 0x84)
+
+    disabled := len(code)
+
+    imm(0)
+    memory(0xa3)
+    imm(apiThunkFlags)
+    memory(0x89, 0x0d)
+    imm(apiThunkCX)
+    memory(0x89, 0x15)
+    imm(apiThunkDX)
+
+    restoreDX := func() {
+        memory(0x8b, 0x15)
+        imm(apiThunkDX)
+    }
+
+    restoreCXAndFlags := func() {
+        memory(0x8b, 0x0d)
+        imm(apiThunkCX)
+        memory(0xa1)
+        imm(apiThunkFlags)
+    }
 
     if unicodeArg >= 0 {
         emit(0x0f, 0xb7, 0x54, 0x24, byte(apiThunkStackArgs + unicodeArg * dwordBytes)) // MOVZX EDX, WORD [ESP+arg].
@@ -148,35 +183,35 @@ func apiThunkCode(index, args, unicodeArg, ordinal int, op byte) []byte {
         branch(0x73)       // JAE fallback.
     }
 
-    emit(0xa1)
+    memory(0xa1)
     imm(apiThunkRing) // MOV EAX, [count].
-    emit(0x3b, 0x05)
+    memory(0x3b, 0x05)
     imm(apiThunkLimit)                               // CMP EAX, [limit].
     branch(0x73)                                     // JAE fallback.
     emit(0x89, 0xc1, 0xc1, 0xe1, apiThunkEntryShift) // MOV ECX,EAX; SHL ECX,entryShift.
     emit(0x81, 0xc1)
     imm(apiThunkData) // ADD ECX, entries.
-    emit(0xc7, 0x01)
+    memory(0xc7, 0x01)
     imm(index) // MOV [ECX], binding index.
 
     if unicodeArg >= 0 {
-        emit(0x8b, 0x14, 0x95)
+        memory(0x8b, 0x14, 0x95)
         imm(apiThunkTables + ordinal * apiThunkTableBytes) // MOV EDX,[EDX*4+table].
     } else if op == apiThunkMutexRequest || op == apiThunkMutexRelease {
         emit(0x8b, 0x54, 0x24, apiThunkStackArgs) // MOV EDX,[ESP+handle].
         emit(0x85, 0xd2)                          // TEST EDX,EDX.
         branch(0x74)                              // JE fallback.
-        emit(0x3b, 0x15)
-        imm(apiThunkMutexHandle)     // CMP EDX,[mirrored handle].
-        branch(0x75)                 // JNE fallback.
-        emit(0x89, 0x51, dwordBytes) // MOV [ECX+handle],EDX.
+        memory(0x3b, 0x15)
+        imm(apiThunkMutexHandle)       // CMP EDX,[mirrored handle].
+        branch(0x75)                   // JNE fallback.
+        memory(0x89, 0x51, dwordBytes) // MOV [ECX+handle],EDX.
 
         if op == apiThunkMutexRequest {
             emit(0x8b, 0x54, 0x24, apiThunkStackArgs + dwordBytes) // MOV EDX,[ESP+timeout].
-            emit(0x89, 0x51, 2 * dwordBytes)                       // MOV [ECX+timeout],EDX.
+            memory(0x89, 0x51, 2 * dwordBytes)                     // MOV [ECX+timeout],EDX.
         }
 
-        emit(0x8b, 0x15)
+        memory(0x8b, 0x15)
         imm(apiThunkMutexDepth) // MOV EDX,[mirror depth].
 
         if op == apiThunkMutexRequest {
@@ -190,48 +225,55 @@ func apiThunkCode(index, args, unicodeArg, ordinal int, op byte) []byte {
             emit(0x4a)       // DEC EDX.
         }
 
-        emit(0x89, 0x15)
+        memory(0x89, 0x15)
         imm(apiThunkMutexDepth) // MOV [mirror depth],EDX.
         emit(0x31, 0xd2)        // XOR EDX,EDX: rcOK.
     } else if op & glFastArrayFlag != 0 {
         //Only the bounded, position-only packed float array uses this path.
         emit(0x8b, 0x44, 0x24, apiThunkStackArgs) // MOV EAX,[ESP+index].
-        emit(0x3b, 0x05)
-        imm(apiThunkArrayCount)      // CMP EAX,[validated index count].
-        branch(0x73)                 // JAE fallback, including signed negatives and disabled arrays.
-        emit(0x89, 0x41, dwordBytes) // Save index in ring.
-        emit(0x0f, 0xaf, 0x05)
+        memory(0x3b, 0x05)
+        imm(apiThunkArrayCount)        // CMP EAX,[validated index count].
+        branch(0x73)                   // JAE fallback, including signed negatives and disabled arrays.
+        memory(0x89, 0x41, dwordBytes) // Save index in ring.
+        memory(0x0f, 0xaf, 0x05)
         imm(apiThunkArrayStride) // IMUL EAX,[stride].
-        emit(0x03, 0x05)
+        memory(0x03, 0x05)
         imm(apiThunkArrayBase) // ADD EAX,[base].
 
         for i := range apiThunkVertexBytes / dwordBytes {
-            emit(0x8b, 0x50, byte(i * dwordBytes))     // MOV EDX,[EAX+component].
-            emit(0x89, 0x51, byte((i + 2) * dwordBytes)) // MOV [ECX+snapshot],EDX.
+            memory(0x8b, 0x50, byte(i * dwordBytes))     // MOV EDX,[EAX+component].
+            memory(0x89, 0x51, byte((i + 2) * dwordBytes)) // MOV [ECX+snapshot],EDX.
         }
 
-        emit(0xa1)
+        memory(0xa1)
         imm(apiThunkRing) // Reload ring count.
         emit(0x31, 0xd2)  // XOR EDX,EDX: virtual void result.
     } else {
         for i := range args {
             emit(0x8b, 0x54, 0x24, byte(apiThunkStackArgs + i * dwordBytes)) // MOV EDX,[ESP+arg].
-            emit(0x89, 0x51, byte((i + 1) * dwordBytes))                     // MOV [ECX+arg],EDX.
+            memory(0x89, 0x51, byte((i + 1) * dwordBytes))                   // MOV [ECX+arg],EDX.
         }
 
         emit(0x31, 0xd2) // XOR EDX,EDX: virtual void result.
     }
 
-    emit(0x89, 0x54, 0x24, apiThunkSavedResult) // MOV [ESP+saved EAX],EDX.
-    emit(0x40, 0xa3)
-    imm(apiThunkRing)                                          // INC EAX; MOV [count],EAX: publish last.
-    emit(0x5a, 0x59, 0x58, 0x04, 0x7f, 0x9e, 0x58, nearReturn) // POP EDX; POP ECX; POP EAX; ADD AL,127 (OF); SAHF; POP EAX; RET.
+    emit(0x40) // INC EAX.
+    memory(0xa3)
+    imm(apiThunkRing) // Publish the ring count last.
+    restoreCXAndFlags()
+    emit(0x04, 0x7f, 0x9e) // ADD AL,127 restores OF. SAHF restores the other arithmetic flags.
+    emit(0x89, 0xd0)       // MOV EAX,EDX returns the scalar result without a stack write.
+    restoreDX()
+    emit(nearReturn)
 
     for _, offset := range fallback {
         le.PutUint32(code[offset:], uint32(len(code) - offset - dwordBytes))
     }
 
-    emit(0x5a, 0x59, 0x58, 0x04, 0x7f, 0x9e, 0x58, 0xe9) // Restore original frame and arithmetic flags; JMP rel32.
+    restoreDX()
+    restoreCXAndFlags()
+    le.PutUint32(code[disabled:], uint32(len(code) - disabled - dwordBytes))
+    emit(0x04, 0x7f, 0x9e, 0xe9) // Restore flags and tail-call the original trap.
     imm(trapAddress(index) - address - len(code) - dwordBytes)
     check(len(code) <= apiThunkBytes, "API thunk too large")
 
@@ -370,14 +412,15 @@ func (m *Machine) prepareAPIThunks(allowed bool) bool {
 }
 
 // drainAPIThunks applies committed commands before another ordinary API or
-// observable CPU yield. Unicode results are already computed in guest code.
-func (m *Machine) drainAPIThunks() {
+// observable CPU yield. It reports whether an import boundary was crossed.
+// Unicode results are already computed in guest code.
+func (m *Machine) drainAPIThunks() bool {
     used := m.word(apiThunkRing)
 
     check(used >= 0 && used <= m.apiThunk.limit, "invalid API command count")
 
     if used == 0 {
-        return
+        return false
     }
 
     data := m.read(apiThunkData, used * apiThunkEntryBytes)
@@ -472,6 +515,33 @@ func (m *Machine) drainAPIThunks() {
     if m.atMainRoot() {
         m.display.uninterrupted = 0
     }
+
+    return true
+}
+
+// finishAPIThunk completes only the generated import sequence and its
+// possible tail jump to INT3. A short CPU slice must never expose temporary
+// flags or a half-written command. Guest instructions after RET stay queued.
+func (m *Machine) finishAPIThunk(pc int, timeout uint64) (int32, int) {
+    rc := int32(ucSuccess)
+
+    for steps := 0; rc == ucSuccess && insideAPIThunk(pc); steps++ {
+        check(steps < apiThunkBytes, "incomplete API thunk")
+
+        rc = m.emulate(uint64(pc), timeout, 1)
+        pc = m.reg(ip)
+    }
+
+    if rc == ucSuccess {
+        index, valid := m.importIndex(pc)
+
+        if valid && index < len(m.apiThunk.bindings) && m.apiThunk.bindings[index] != 0 {
+            rc = m.emulate(uint64(pc), timeout, 1)
+            pc = m.reg(ip)
+        }
+    }
+
+    return rc, pc
 }
 
 // insideAPIThunk recognizes an interrupted generated code sequence.
