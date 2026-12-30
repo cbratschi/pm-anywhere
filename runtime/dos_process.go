@@ -59,15 +59,9 @@ func (m *Machine) dosSetPriority(p params) int {
 
 // dosAcknowledgeSignalException clears the pending bit for an accepted guest signal.
 func (m *Machine) dosAcknowledgeSignalException(p params) int {
-    const (
-        interrupt   = 1 // XCPT_SIGNAL_INTR
-        killProcess = 3 // XCPT_SIGNAL_KILLPROC
-        breakSignal = 4 // XCPT_SIGNAL_BREAK
-    )
-
     signal := p[0]
 
-    if signal != interrupt && signal != killProcess && signal != breakSignal {
+    if signal != signalInterrupt && signal != signalTerminate && signal != signalBreak {
         return rcInvalidSignal
     }
 
@@ -149,7 +143,7 @@ func (m *Machine) dosSleep(p params) int {
     )
 
     if m.workerID != mainThreadID && m.atThreadRoot() {
-        if p[0] != yieldOnly && m.parent == nil && !m.Profile.TimedJobs && m.term == nil {
+        if p[0] != yieldOnly && m.parent == nil && !m.Profile.TimedJobs {
             //loaders can yield repeatedly while waiting for their peers
             //give the other threads a turn before reporting an idle window
             if p[0] == shortDelay && m.shortYields > 0 {
@@ -199,9 +193,42 @@ func (m *Machine) dosVerifyPidTid(p params) int {
     return m.verifyThread(p[0], p[1])
 }
 
-// dosSetSignalExceptionFocus returns the requested process-local signal focus.
+// dosSetSignalExceptionFocus counts outstanding requests within this VIO
+// screen group. The host terminal's own signal disposition is unchanged.
 func (m *Machine) dosSetSignalExceptionFocus(p params) int {
-    m.words(p[1], p[0])
+    const (
+        unsetFocus = 0 // SIG_UNSETFOCUS
+        setFocus   = 1 // SIG_SETFOCUS
+    )
+
+    if m.Image.kind == windowAPI && m.term == nil {
+        return rcInvalidFunction
+    }
+
+    if !m.guestBuffer(p[1], dwordBytes, writeAccess) {
+        return rcInvalidAddress
+    }
+
+    switch p[0] {
+        case setFocus:
+            if m.process.signalFocus == dwordMask {
+                return rcNestingTooDeep
+            }
+
+            m.process.signalFocus++
+
+        case unsetFocus:
+            if m.process.signalFocus == 0 {
+                return rcAlreadyReset
+            }
+
+            m.process.signalFocus--
+
+        default:
+            return rcInvalidFunction
+    }
+
+    m.words(p[1], m.process.signalFocus)
 
     return rcOK
 }

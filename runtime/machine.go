@@ -52,6 +52,7 @@ type Machine struct {
     resumeAt        time.Time                   // Earliest useful host resume during a virtual device wait.
     childPending    bool
     childCode       int
+    childReason     int // Termination class kept after a prelinked child is released.
     pipes           map[int]*pipe
     network         socketState // Private descriptors, per-thread results and optional host transport.
     queues          queueTable
@@ -833,24 +834,7 @@ func (m *Machine) invoke(proc int, args ...int) int {
         return unhandledMessage
     }
 
-    check(m.depth < len(m.contexts), "callback depth limit")
-
-    // Nested PM calls need separate contexts. Reuse them across messages.
-    if m.contexts[m.depth] == 0 {
-        uc(ctxAlloc(m.handle, &m.contexts[m.depth]))
-    }
-
-    ctx := m.contexts[m.depth]
-
-    m.depth++
-
-    defer func() {
-        m.depth--
-    }()
-
-    uc(ctxSave(m.handle, ctx))
-
-    defer ctxRestore(m.handle, ctx)
+    defer m.restoreCallback(m.saveCallback())
 
     stack := m.reg(sp) - dwordBytes * (1 + len(args)) // Return trap followed by the arguments.
 
@@ -860,6 +844,32 @@ func (m *Machine) invoke(proc int, args ...int) int {
     m.execute()
 
     return m.reg(ax)
+}
+
+// saveCallback preserves the interrupted CPU at the next nesting level.
+// Flat PM procedures and segmented signal callbacks share the depth limit.
+func (m *Machine) saveCallback() uintptr {
+    check(m.depth < len(m.contexts), "callback depth limit")
+
+    // Nested PM calls need separate contexts. Reuse them across messages.
+    if m.contexts[m.depth] == 0 {
+        uc(ctxAlloc(m.handle, &m.contexts[m.depth]))
+    }
+
+    ctx := m.contexts[m.depth]
+
+    uc(ctxSave(m.handle, ctx))
+
+    m.depth++
+
+    return ctx
+}
+
+// restoreCallback restores the registers and nesting of an interrupted caller.
+func (m *Machine) restoreCallback(ctx uintptr) {
+    m.depth--
+
+    uc(ctxRestore(m.handle, ctx))
 }
 
 // maxArgumentWords covers WinCreateWindow, the widest flat call supported
@@ -1014,6 +1024,13 @@ func (m *Machine) execute() bool {
     frameWorker := m.pump.dispatch && workerRoot
 
     for {
+        if m.process.queuedSignals != 0 && m.atMainRoot() && !m.process.exiting &&
+            m.process.mustComplete[mainThreadID] == 0 {
+            m.deliverSignals()
+
+            pc = m.reg(ip)
+        }
+
         now := time.Now()
 
         //a frame worker must run a bounded guest step before it can yield
@@ -1222,7 +1239,7 @@ func (m *Machine) execute() bool {
             panic(fmt.Errorf("CPU stopped at %#x (%s)", pc, errorString(rc)))
         }
 
-        if addr == traps {
+        if addr == traps || addr == farSignalReturn && m.process.inSignal && m.reg(cs) == m.segments[traps] {
             return true
         }
 

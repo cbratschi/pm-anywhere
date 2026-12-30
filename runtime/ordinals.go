@@ -139,6 +139,7 @@ func (c exportCatalog) registerDOS() {
     doscalls.add(363, "DosTmrQueryTime", (*Machine).dosTmrQueryTime)
     doscalls.add(372, "DosEnumAttribute", (*Machine).dosEnumAttribute)
     doscalls.add(378, "DosSetSignalExceptionFocus", (*Machine).dosSetSignalExceptionFocus)
+    doscalls.add(379, "DosSendSignalException", (*Machine).dosSendSignalException)
     doscalls.add(380, "DosEnterMustComplete", (*Machine).dosEnterMustComplete)
     doscalls.add(381, "DosExitMustComplete", (*Machine).dosExitMustComplete)
     doscalls.add(382, "DosSetRelMaxFH", (*Machine).dosSetRelMaxFH)

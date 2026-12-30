@@ -12,16 +12,21 @@ type processState struct {
     starts       []*SessionStart   // Validated requests in DosStartSession order.
 
     environment    []string     // Explicit CP850-compatible overrides retained across VIO selection.
+    signalFocus    int          // Nested SIG_SETFOCUS requests for this virtual screen group.
+    exitReason     int          // OS/2 TC_EXIT unless a guest signal terminates the process.
     loadedModules  map[int]bool // System modules pinned by DosLoadModule in this process.
     extPath        [3]string    // BEGINLIBPATH, ENDLIBPATH and LIBPATHSTRICT.
     pages          map[int]memoryPages
-    fileModes      map[int]int      // Mutable OPEN_FLAGS for live HFILE values.
-    pools          map[int]*subPool // Guest DosSubSetMem pools, keyed by allocation base.
-    exits          []exitRoutine    // Ordered process termination callbacks.
-    exiting        bool             // EXLST_EXIT transfers control only during termination.
-    gettable       map[int]bool     // OBJ_GETTABLE blocks available to this guest's children.
-    pendingSignals int              // Bits indexed by the OS/2 signal numbers.
-    mustComplete   map[int]int      // Nesting by guest thread, with ID zero for the main thread.
+    fileModes      map[int]int                  // Mutable OPEN_FLAGS for live HFILE values.
+    pools          map[int]*subPool             // Guest DosSubSetMem pools, keyed by allocation base.
+    exits          []exitRoutine                // Ordered process termination callbacks.
+    exiting        bool                         // EXLST_EXIT transfers control only during termination.
+    gettable       map[int]bool                 // OBJ_GETTABLE blocks available to this guest's children.
+    queuedSignals  int                          // Undelivered guest signals for thread one.
+    inSignal       bool                         // A 16-bit callback may return only to its own trap.
+    pendingSignals int                          // Bits indexed by the OS/2 signal numbers.
+    signals        [signalFlagC + 1]guestSignal // Legacy dispositions and arguments by OS/2 signal number.
+    mustComplete   map[int]int                  // Nesting by guest thread, with ID zero for the main thread.
     mainSuspended  bool
     activeStack    int // Byte length of the active worker mapping, including its TIB.
 }

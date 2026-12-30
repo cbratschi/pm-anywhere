@@ -109,11 +109,13 @@ func (m *Machine) execGuest(p params) int {
 
     for _, fd := range []int{stdoutHandle, stderrHandle} {
         if stream := m.pipes[fd]; stream != nil {
-            if stream.named != nil {
-                if stream.named.access & pipeNoInherit != 0 {
-                    continue
-                }
+            state, _ := m.fileState(fd)
 
+            if m.handleMode(fd, state) & pipeNoInherit != 0 {
+                continue
+            }
+
+            if stream.named != nil {
                 stream.named.refs++
             }
 
@@ -167,7 +169,7 @@ func (m *Machine) runPipeChild() int {
     }
 
     m.toolsRunning[prelinkedSlot] = nil
-    m.childCode = child.ExitCode
+    m.childCode, m.childReason = child.ExitCode, child.process.exitReason
 
     child.Close()
 
@@ -189,7 +191,7 @@ func (m *Machine) resumePipeChild() {
         return
     }
 
-    if child.pipeResult(child.mainPipe, time.Now()) != wait {
+    if child.process.queuedSignals != 0 || child.pipeResult(child.mainPipe, time.Now()) != wait {
         m.runPipeChild()
     }
 }
@@ -262,7 +264,7 @@ func (m *Machine) waitChild(p params) int {
         return rcInterrupt
     }
 
-    m.words(p[2], rcOK, m.childCode)
+    m.words(p[2], m.childReason, m.childCode)
 
     if p[3] != nullPointer {
         m.words(p[3], terminalPID)
@@ -346,7 +348,8 @@ func (m *Machine) waitTool(p params) int {
 
             //a parent must drain an inherited pipe before its child can
             //continue. Retrying the same pending trap here would spin
-            if !child.stopped && child.mainPipe != nil && len(child.workers) == 0 &&
+            if !child.stopped && child.process.queuedSignals == 0 && child.mainPipe != nil &&
+                len(child.workers) == 0 &&
                 child.pipeResult(child.mainPipe, time.Now()) == wait {
                 waitingForPipe = true
 
@@ -378,7 +381,7 @@ func (m *Machine) waitTool(p params) int {
                 return rcInterrupt
             }
 
-            m.words(p[2], 0, child.ExitCode)
+            m.words(p[2], child.process.exitReason, child.ExitCode)
 
             if p[3] != 0 {
                 m.words(p[3], pid)

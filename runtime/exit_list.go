@@ -13,6 +13,7 @@ const (
     exlstRemove          = 2                      // EXLST_REMOVE
     exlstExit            = 3                      // EXLST_EXIT
     tcExit               = 0                      // TC_EXIT, normal process termination.
+    tcKillProcess        = 3                      // TC_KILLPROCESS in BSEDOS.H, also TC_SIGNAL in BSEERR.H.
     maxExitRoutines      = 256                    // Bound process storage independently of the guest heap.
     exitCallLimit        = 4096                   // Enough for buffered streams and module cleanup, shared by all callbacks.
     exitInstructionLimit = 1 << 20                // Bound CPU work between API calls even in a long-running tool.
@@ -168,5 +169,5 @@ func (m *Machine) invokeExitRoutine(address int) {
         }
     }()
 
-    m.invoke(address, tcExit)
+    m.invoke(address, m.process.exitReason)
 }

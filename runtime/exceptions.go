@@ -5,65 +5,118 @@ import "fmt"
 // handleException dispatches a software exception or unwinds registered guest
 // handlers on the current thread. CPU backend faults remain host diagnostics.
 func (m *Machine) handleException(p params, unwind bool) int {
+    return m.dispatchException(p, unwind, noSignal)
+}
+
+// noSignal distinguishes an explicit DosRaiseException or DosUnwindException
+// from asynchronous XCPT_SIGNAL delivery at an instruction boundary.
+const noSignal = 0
+
+// raiseSignal uses the interrupted IP and SP instead of assuming that the
+// guest has just pushed a flat return address. A handler may resume elsewhere.
+func (m *Machine) raiseSignal(number int) {
+    m.dispatchException(params{}, false, number)
+}
+
+// dispatchException walks the current TIB chain with a guest CONTEXTRECORD.
+// Synthetic reports share the space reserved for an unwind without a report.
+func (m *Machine) dispatchException(p params, unwind bool, signal int) int {
+    const (
+        // EXCEPTIONREPORTRECORD and EXCEPTIONREGISTRATIONRECORD from BSEXCPT.H.
+        flagsOffset       = dwordBytes
+        addressOffset     = 3 * dwordBytes
+        countOffset       = 4 * dwordBytes
+        parameterLimit    = 4          // EXCEPTION_MAXIMUM_PARAMETERS
+        handlerOffset     = dwordBytes // Handler follows the previous registration pointer.
+        endOfChain        = dwordMask  // END_OF_CHAIN
+        chainLimit        = 256        // Bound callbacks even when the guest mutates its chain.
+        continueExecution = dwordMask  // XCPT_CONTINUE_EXECUTION
+        continueSearch    = 0          // XCPT_CONTINUE_SEARCH
+        noFlags           = 0          // Synthetic reports begin without EH_* flags.
+        noncontinuable    = 0x01       // EH_NONCONTINUABLE
+        unwinding         = 0x02       // EH_UNWINDING
+        exitUnwind        = 0x04       // EH_EXIT_UNWIND
+        unwindException   = 0xc0000026 // XCPT_UNWIND
+        noParameters      = 0          // An unwind report carries no ExceptionInfo.
+        contextBytes      = 176        // OS/2 32-bit CONTEXTRECORD.
+        reportSpace       = 48         // Aligned space for a report with up to four parameters.
+        signalException   = 0xc0010003 // XCPT_SIGNAL in BSEXCPT.H.
+        signalParameters  = 1          // ExceptionInfo[0] identifies the signal.
+        exitProcess       = 1          // EXIT_PROCESS on an unhandled signal.
+    )
+
     report := p[0]
     head := tib
-    target := 0
+    target := nullPointer
 
-    if m.workerID != 0 {
+    if m.workerID != mainThreadID {
         head = m.workerTIB
     }
 
     if unwind {
         target, report = p[0], p[2]
-    } else if report == 0 {
+    } else if report == nullPointer && signal == noSignal {
         return rcInvalidParameter
     }
 
-    if report != 0 && m.word(report + 16) > 4 {
+    if report != nullPointer && m.word(report + countOffset) > parameterLimit {
         return rcInvalidParameter
     }
 
     //reserve both packed records above any arguments pushed by invoke
     stack := m.reg(sp)
-    context := (stack - 224) &^ 3
-    caller := m.word(stack)
 
-    if report == 0 {
-        report = context + 176
+    var caller int
 
-        m.words(report, 0xc0000026, 0, 0, caller, 0)
+    if signal == noSignal {
+        caller = m.word(stack)
+    } else {
+        caller = m.reg(ip)
+        stack -= dwordBytes
     }
 
-    flags := m.word(report + 4)
+    context := (stack - contextBytes - reportSpace) & -dwordBytes
 
-    if unwind {
-        flags |= 2
+    if report == nullPointer {
+        report = context + contextBytes
 
-        if target == 0 {
-            flags |= 4
+        if signal != noSignal {
+            m.words(report, signalException, noFlags, nullPointer, caller, signalParameters, signal)
+        } else {
+            m.words(report, unwindException, noFlags, nullPointer, caller, noParameters)
         }
     }
 
-    m.words(report + 4, flags)
+    flags := m.word(report + flagsOffset)
 
-    if m.word(report + 12) == 0 {
-        m.words(report + 12, caller)
+    if unwind {
+        flags |= unwinding
+
+        if target == nullPointer {
+            flags |= exitUnwind
+        }
     }
 
-    m.saveExceptionContext(context, caller, stack + 4)
+    m.words(report + flagsOffset, flags)
+
+    if m.word(report + addressOffset) == nullPointer {
+        m.words(report + addressOffset, caller)
+    }
+
+    m.saveExceptionContext(context, caller, stack + dwordBytes)
 
     record := m.word(head)
     seen := make(map[int]bool)
 
-    for record != 0 && record != 0xffffffff && record != target {
-        if record & 3 != 0 || seen[record] || len(seen) >= 256 {
+    for record != nullPointer && record != endOfChain && record != target {
+        if record & (dwordBytes - 1) != 0 || seen[record] || len(seen) >= chainLimit {
             return rcInvalidParameter
         }
 
         seen[record] = true
-        next, handler := m.word(record), m.word(record + 4)
+        next, handler := m.word(record), m.word(record + handlerOffset)
 
-        if handler == 0 {
+        if handler == nullPointer {
             return rcInvalidParameter
         }
 
@@ -71,29 +124,35 @@ func (m *Machine) handleException(p params, unwind bool) int {
 
         if unwind {
             m.words(head, next)
-        } else if result == 0xffffffff && flags & 1 == 0 {
-            return m.resumeException(context, caller, stack + 4)
-        } else if result != 0 {
+        } else if result == continueExecution && flags & noncontinuable == 0 {
+            return m.resumeException(context, caller, stack + dwordBytes)
+        } else if result != continueSearch {
             return rcInvalidParameter
         }
 
         record = next
     }
 
-    if !unwind {
-        panic(fmt.Errorf("unhandled guest exception %#x at %#x", m.word(report), m.word(report + 12)))
+    if signal != noSignal {
+        m.process.exitReason = tcKillProcess
+
+        return m.dosExit(params{exitProcess, rcInterrupt})
     }
 
-    if target != 0 && target != record {
+    if !unwind {
+        panic(fmt.Errorf("unhandled guest exception %#x at %#x", m.word(report), m.word(report + addressOffset)))
+    }
+
+    if target != nullPointer && target != record {
         return rcInvalidParameter
     }
 
-    if p[1] != 0 {
+    if p[1] != nullPointer {
         m.set(ip, p[1])
-        m.set(sp, stack + 4)
+        m.set(sp, stack + dwordBytes)
     }
 
-    return 0
+    return rcOK
 }
 
 // callExceptionHandler keeps the exception record above the guest callback
