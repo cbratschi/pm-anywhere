@@ -49,7 +49,7 @@ func parityControl(t *testing.T, style int, nested bool) (*Machine, int) {
     const (
         parentX = 7 // Child coordinates are relative to this container.
         parentY = 5
-        text = rasterPage // Writable title buffer in the guest.
+        text    = rasterPage // Writable title buffer in the guest.
     )
 
     parent := m.next()
@@ -83,9 +83,9 @@ func TestControlParity(t *testing.T) {
     const (
         single = logicalDPI
         scaled = single * 3 / 2 // 150 percent in a single-density window.
-        retina = scaled * 2 // The same window with a double-density backing.
-        x = parityLeft + parityW / 2
-        y = parityHeight - parityBottom - parityH / 2
+        retina = scaled * 2     // The same window with a double-density backing.
+        x      = parityLeft + parityW / 2
+        y      = parityHeight - parityBottom - parityH / 2
     )
 
     for _, style := range []int{bsPushButton, bsDefault, bsAutoCheckbox, bsAutoRadioButton, bsAuto3State} {
@@ -158,7 +158,7 @@ func TestControlParity(t *testing.T) {
 func TestChoiceFocus(t *testing.T) {
     const (
         clearance = 1 // One logical PM pel on each side of the label.
-        edges = 4 // A complete rectangle.
+        edges     = 4 // A complete rectangle.
     )
 
     for _, style := range []int{bsAutoCheckbox, bsAutoRadioButton} {
@@ -181,6 +181,7 @@ func TestChoiceFocus(t *testing.T) {
             }
 
             got = got.Union(image.Rect(line.X, line.Y, line.X + line.W, line.Y + line.H))
+
             count++
         }
 
@@ -192,7 +193,7 @@ func TestChoiceFocus(t *testing.T) {
         //all four sides follow the alternating pel pattern in Warp's Confirmations notebook
         const (
             focusGray = 0xa0a0a0 // The reference's gray cursor in the PM palette.
-            period = 2 // A single dark pel alternates with a clear pel.
+            period    = 2        // A single dark pel alternates with a clear pel.
         )
 
         layer := v.ControlLayer(logicalDPI)
@@ -220,16 +221,16 @@ func TestChoiceFocus(t *testing.T) {
 // row-major gray bytes at x=19 and y=91, 131, 271 and 171, respectively.
 func TestWarpIndicators(t *testing.T) {
     const (
-        side = 13 // Ink and both recessed edges on the Warp 4 desktop.
-        emptyRadio = 0xe2289dec
+        side          = 13 // Ink and both recessed edges on the Warp 4 desktop.
+        emptyRadio    = 0xe2289dec
         selectedRadio = 0xfc918b62
-        emptyCheck = 0xc10b40d0
+        emptyCheck    = 0xc10b40d0
         selectedCheck = 0xf312a49e
     )
 
     for _, sample := range []struct {
         kind, state int
-        expected uint32
+        expected    uint32
     }{
         {bsRadioButton, unchecked, emptyRadio},
         {bsAutoRadioButton, checked, selectedRadio},
@@ -268,8 +269,8 @@ func TestWarpIndicators(t *testing.T) {
 // parent. Returning the em size as points changes the next layout pass.
 func TestWindowFontParity(t *testing.T) {
     const (
-        name = "8.Helv" // OS/2 presentation parameter in points.
-        capacity = 32 // Room for a terminated point-size.face value.
+        name     = "8.Helv" // OS/2 presentation parameter in points.
+        capacity = 32       // Room for a terminated point-size.face value.
     )
 
     m := newAPIMachine(t)
