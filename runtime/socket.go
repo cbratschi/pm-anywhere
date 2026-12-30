@@ -29,11 +29,18 @@ const (
 // the connection. Independent channels serialize readers and writers and
 // allow a queued operation to stop without waiting for the preceding one.
 type guestSocket struct {
-    network   string
-    peer      netip.AddrPort
-    conn      net.Conn
-    readSlot  chan struct{}
-    writeSlot chan struct{}
+    listed                  bool // Membership in the guest library cleanup list.
+    nonblocking             bool // FIONBIO on this descriptor.
+    readClosed, writeClosed bool
+    options                 int // SOL_SOCKET flags.
+    connectError            int // SO_ERROR after a nonblocking dial.
+    connecting              *pendingConnect
+    input                   socketInput
+    network                 string
+    peer                    netip.AddrPort
+    conn                    net.Conn
+    readSlot                chan struct{}
+    writeSlot               chan struct{}
 }
 
 // socketInit initializes no host resources. The virtual TCP/IP library
@@ -81,6 +88,7 @@ func (m *Machine) openSocket(p params) int {
     for fd := firstSocket; fd < firstSocket + maxSockets; fd++ {
         if m.network.sockets[fd] == nil {
             m.network.sockets[fd] = &guestSocket{
+                listed:    true,
                 network:   network,
                 readSlot:  make(chan struct{}, directionSlots),
                 writeSlot: make(chan struct{}, directionSlots),
@@ -112,9 +120,7 @@ func (m *Machine) closeSocket(p params) int {
         }
     }
 
-    if s.conn != nil {
-        s.conn.Close()
-    }
+    s.disconnect()
 
     return rcOK
 }
@@ -129,6 +135,12 @@ func (m *Machine) connectSocket(p params, legacy bool) int {
 
     if s == nil {
         return m.socketFailure(soceNotSocket)
+    }
+
+    s.pollConnect()
+
+    if s.connecting != nil {
+        return m.socketFailure(soceAlready)
     }
 
     if s.conn != nil {
@@ -178,6 +190,19 @@ func (m *Machine) dialSocket(s *guestSocket, peer netip.AddrPort, payload []byte
 
         return result
     }
+
+    if s.nonblocking && payload == nil {
+        ctx, cancel := context.WithCancel(context.Background())
+        result := make(chan socketResult)
+        s.peer = peer
+        s.connectError = rcOK
+        s.connecting = &pendingConnect{result, cancel}
+
+        go runSocketOperation(ctx, dial, result)
+
+        return m.socketFailure(soceInProgress)
+    }
+
     finish := func(result socketResult) int {
         if result.err != nil {
             if result.conn != nil {
@@ -302,6 +327,16 @@ func (m *Machine) sendSocketData(p params, peer netip.AddrPort) int {
         return m.socketFailure(soceFault)
     }
 
+    s.pollConnect()
+
+    if s.writeClosed {
+        return m.socketFailure(socePipe)
+    }
+
+    if s.nonblocking && (s.connecting != nil || len(s.writeSlot) != 0) {
+        return m.socketFailure(soceWouldBlock)
+    }
+
     data := m.read(p[1], n)
     conn := s.conn
 
@@ -354,6 +389,12 @@ func (m *Machine) socketReceiveFrom(p params, legacy bool) int {
         return m.socketFailure(soceNotSocket)
     }
 
+    s.pollConnect()
+
+    if s.readClosed {
+        return 0
+    }
+
     conn := s.conn
 
     if conn == nil {
@@ -397,12 +438,6 @@ func (m *Machine) socketReceiveFrom(p params, legacy bool) int {
         return 0
     }
 
-    receive := func(ctx context.Context) socketResult {
-        data := make([]byte, count)
-        n, err := socketTransfer(ctx, s.readSlot, conn.SetReadDeadline, conn.Read, data)
-
-        return socketResult{data: data[:n], n: n, err: err}
-    }
     finish := func(result socketResult) int {
         if result.n == 0 && result.err != nil && !errors.Is(result.err, io.EOF) {
             return m.socketFailure(socketCode(result.err))
@@ -420,6 +455,31 @@ func (m *Machine) socketReceiveFrom(p params, legacy bool) int {
         }
 
         return result.n
+    }
+
+    if s.nonblocking {
+        if _, ready := s.available(); ready {
+            if result, ok := s.takeBuffered(count); ok {
+                return finish(result)
+            }
+        }
+
+        //another worker may have consumed the ready fragment first
+        return m.socketFailure(soceWouldBlock)
+    }
+
+    read := func(data []byte) (int, error) {
+        if result, ok := s.takeBuffered(len(data)); ok {
+            return copy(data, result.data), result.err
+        }
+
+        return conn.Read(data)
+    }
+    receive := func(ctx context.Context) socketResult {
+        data := make([]byte, count)
+        n, err := socketTransfer(ctx, s.readSlot, conn.SetReadDeadline, read, data)
+
+        return socketResult{data: data[:n], n: n, err: err}
     }
 
     return m.awaitSocket(s, receive, finish)

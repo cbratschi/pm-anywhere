@@ -21,6 +21,7 @@ type socketTransport interface {
 // socketState belongs to one virtual process. A descriptor never represents
 // a host file handle and error codes and library storage are thread-local.
 type socketState struct {
+    hostError int // Legacy TCP32DLL h_errno data export, shared by the process.
     transport socketTransport
     sockets   map[int]*guestSocket
     threads   map[int]*socketThread
@@ -29,8 +30,10 @@ type socketState struct {
 
 // socketThread owns reusable OS/2 library results for one guest thread.
 type socketThread struct {
-    errno   int
-    records int // Base address of nonoverlapping hostent, servent and address buffers.
+    selection *socketSelection // Live array select across cooperative scheduler turns.
+    hostErrno int              // Thread-local resolver result exposed by tcp_h_errno.
+    errno     int
+    records   int // Base address of nonoverlapping hostent, servent and address buffers.
 }
 
 // socketResult contains only copied data and host resources. A successful
@@ -71,7 +74,14 @@ func (m *Machine) socketThread() *socketThread {
 // NetworkWaiting reports a suspended main-thread socket call. A native
 // console host can resume it with Run after WakeDelay milliseconds.
 func (m *Machine) NetworkWaiting() bool {
-    return !m.stopped && m.network.pending[mainThreadID] != nil
+    return !m.stopped && m.network.waiting(mainThreadID)
+}
+
+// waiting checks socket calls that retry on the original guest thread.
+func (n *socketState) waiting(tid int) bool {
+    t := n.threads[tid]
+
+    return n.pending[tid] != nil || t != nil && t.selection != nil
 }
 
 // resumeSocket consumes the saved operation on a retry without repeating
@@ -165,9 +175,7 @@ func (n *socketState) close() {
     }
 
     for _, s := range n.sockets {
-        if s.conn != nil {
-            s.conn.Close()
-        }
+        s.disconnect()
     }
 
     *n = socketState{}

@@ -123,6 +123,10 @@ func (m *Machine) getHostByName(p params) int {
         return nullPointer
     }
 
+    if strings.EqualFold(name, virtualHost) {
+        return m.hostEntry(virtualHost, netip.MustParseAddr("127.0.0.1"))
+    }
+
     if addr, err := netip.ParseAddr(name); err == nil && addr.Is4() {
         return m.hostEntry(name, addr)
     }
@@ -130,6 +134,7 @@ func (m *Machine) getHostByName(p params) int {
     transport := m.network.transport
 
     if transport == nil {
+        m.setHostError(hostUnavailable)
         m.socketFailure(soceAccess)
 
         return nullPointer
@@ -148,6 +153,13 @@ func (m *Machine) getHostByName(p params) int {
     }
     finish := func(result socketResult) int {
         if result.err != nil {
+            code := hostMissing
+
+            if socketCode(result.err) == soceTimedOut {
+                code = hostTemporary
+            }
+
+            m.setHostError(code)
             m.socketFailure(socketCode(result.err))
 
             return nullPointer
@@ -167,6 +179,7 @@ func (m *Machine) hostEntry(name string, addr netip.Addr) int {
         return nullPointer
     }
 
+    m.setHostError(rcOK)
     m.words(base, base + hostName, base + hostAliases, socketIPv4, socketIPBytes, base + hostList)
     m.words(base + hostAliases, nullPointer, base + hostAddress, nullPointer)
     m.write(base + hostAddress, addr.AsSlice())

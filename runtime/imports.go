@@ -26,6 +26,7 @@ const (
     moduleLookup
     moduleHandleLookup
     procedureLookup
+    exportedData   // A loader query returns a guest data address instead of an instruction stub.
     fullWordResult // All ULONG values are data, including the wait sentinel on 32-bit hosts.
 )
 
@@ -281,6 +282,18 @@ func (m *Machine) systemProcedure(p params) int {
 
     if spec == nil {
         return rcProcNotFound
+    }
+
+    if spec.flags & exportedData != 0 {
+        addr := spec.call(m, params{})
+
+        if addr == nullPointer {
+            return rcNotEnoughMemory
+        }
+
+        m.words(p[3], addr)
+
+        return rcOK
     }
 
     return m.writeProcedure(spec, p[3])
