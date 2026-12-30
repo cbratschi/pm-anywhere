@@ -26,6 +26,8 @@ The browser needs WebAssembly, BigInt and Canvas 2D. All five bundled examples w
 
 Drop a trusted OS/2 EXE or ZIP onto the desktop or choose **Start → Open program…**. Select an executable if the ZIP contains several. If a call is missing, the [contribution guide](../CONTRIBUTING.md#bringing-your-own-program-to-pm-anywhere) explains how to add it to the shared runtime and write a regression test.
 
+If a program expects data beside its executable, select **Start → Open ZIP as folder…**. On the command line, use `pm -zip-folder -member bin/tool.exe package.zip`. PM Anywhere copies the executable's folder and its subfolders to a writable guest directory such as `C:\TOOL`. The expanded folder can hold up to 16 MiB. Changes stay in the virtual drive. Use Export or a native workspace to keep them after quitting. The ZIP stays unchanged.
+
 ### Use a native package or a source build
 
 Extract the whole native package. On Windows, double-click **PMAnywhereWeb.exe**. On Linux or macOS, run `./pmweb`. The launcher serves the desktop on your computer. Keep its terminal open and press **Ctrl+C** to stop the server. On Windows, use `.\PMAnywhereWeb.exe -open=false` to open the printed URL in a browser of your choice.
@@ -109,9 +111,9 @@ Click **Address** to open File Browser Bookmarks. Hover over **Settings** and ch
 
 Right-click the tree, file list, text document or Address label for the corresponding guest menu. Right-click an enabled Back or Forward button to see its history. Use the guest toolbar buttons to go back and forward.
 
-Mounts are read-only snapshots of the selected folder and its subfolders. The guest can read every included file. Choose a folder you are comfortable sharing with that guest. The snapshot stays in memory until you close or replace the guest. Start a new session to pick up later host changes. Native mounts skip links and special files. Browser mounts require a directory-capable file picker and omit empty directories. The page never uploads the selection.
+Choose a folder you are comfortable sharing. The guest can read every included file. Browser sessions and native launches without a workspace use temporary read-only snapshots. Start a new session to pick up host edits. Native snapshots skip symbolic links and special files. The browser requires a directory picker, omits empty directories and keeps the selection on your device. A [native workspace](#native-application-launcher-and-saved-workspaces) can remember folders and synchronize changes if you enable write access.
 
-The 128-file and 32 MiB session limits include the EXE, history and examples. Each file must fit in 16 MiB. The host rejects an oversized selection, duplicate names after case folding and names outside code page 850. For other limitations see [compatibility](compatibility.md).
+Allow space for startup files and samples. An ordinary session supports 128 files and 256 directories, including drive roots. Each file can hold up to 16 MiB. The [storage limits](runtime.md#native-storage-limits) include a 32 MiB check when adding a snapshot. Use distinct names that fit OS/2 code page 850 after conversion to uppercase. See [compatibility](compatibility.md) for other limits.
 
 ## Try Bitmap Viewer on Windows
 
@@ -265,7 +267,7 @@ Open a terminal in the repository folder and put options before the program name
 .\release\pm.exe -inspect -member FBROWSER.EXE .\apps\fbrowser.zip
 ```
 
-Each extra file is copied to the root of the virtual drive. File Browser starts on the first mounted drive or `C:\`. For other programs the first file becomes the guest argument, for example `C:\HELLO.XML`. Use `-import` to add files before the program name and `-args` to override the guest command line. Use `-headless` to stop at the first idle PM message wait, `-trace` to log API calls and `-h` to list flags.
+Additional documents go to the root of C: by default. Use `-import` to add files before the program name. File Browser opens the first explicit `-mount` drive or `C:\`. Other programs receive the first document as an argument, for example `C:\HELLO.XML`. Use `-args` to override the command line or open a remembered or writable drive. Use `-headless` to stop at the first idle PM message wait, `-trace` to log API calls and `-h` to list flags.
 
 DupeFinder and PMM2NS request read/write handles. Import their inputs into virtual C: so read-only mounts do not cause skipped files. Pass both arguments to PMM2NS or use `-stdin`. Enter `C:\*.MSG` at **Source** and `C:\INBOX` at **Dest**. With `-stdin`, imported files stay on the drive and the first filename is no longer an implicit argument. Only this option lets the console host read UTF-8 lines for a blocking keyboard prompt. The console host exports one named virtual file after exit code zero. Only the user chooses the host path and existing files are protected.
 
@@ -341,45 +343,136 @@ With a valid cache, PM Anywhere builds scalable strokes locally from the four IB
 
 On macOS, the themed frame uses process-local outlines for common PM fonts on Retina displays. The standard font dialog lists physical families and styles from the bundled fonts, explicit session fonts and supported Mac system fonts. The browser lists bundled and session fonts. Other proportional requests can use Go Regular and monospaced requests use Go Mono. See [text measurement](runtime.md#text-measurement-and-popup-windows) for the supported character boxes.
 
-
 ## Native application launcher and saved workspaces
 
-Run `sh examples/run.sh launcher` from a current native build, or run
-`pm -launcher` directly. The application list opens an independent native
-guest window. Each listed application has a private workspace under the
-host's PM Anywhere configuration directory; an explicit `-workspace`
-with `-launcher` chooses a different base directory. Open program selects
-a local LX, ZIP, HLP or INF file. Help books and SysBench remain transient.
-For a local development catalogue, use `-launcher-catalog <file.json>`
-with a trusted JSON array of entries containing `Key`, `Name`, `Detail`
-and `Program`, optional `Member`, `ImportDir`, `Arguments`, `Imports`
-and `Transient`. Relative paths start in the catalogue directory, and
-only an explicit row selection starts a guest.
+Run `pm -launcher` directly, `sh examples/run.sh launcher` from a macOS or
+Linux checkout, or `.\release\PMAnywhere.exe -launcher` from a Windows build.
+The launcher uses the PM notebook, push buttons, scrollbars and drop-down
+frames. Original program icons share one display size. On macOS the
+workplace caption and system menu use the selected PM theme. At small
+window sizes the program details and settings form scroll independently.
+The Launch and Save preferences buttons remain accessible.
 
-A direct launch such as `pm -workspace <profile-folder> -file-browser`
-keeps its private C: data after a normal exit. The selected application
-archive and linked DLLs identify the profile; an incompatible application
-cannot overwrite it. Close one instance before reopening the profile.
-The native Drives chooser remembers the letter, selected folder and access
-mode. Missing folders remain unresolved until explicitly relinked.
+**Discover** recommends programs. Untested OS/2 classics are grayed out
+and cannot be opened from the catalog. **Programs** includes applications,
+games and utilities such as SysBench. **Tests** contains diagnostics only.
+Right-click the notebook border or a tab for the page list.
+Browse categories, search by feature,
+add favorites or sort by name, date, package size or local usage.
+Optional downloads show transfer and verification progress.
 
-Read-only is the default. Choose Read-write explicitly when mounting, or
-pass `-mount-rw "D=<folder>"` with `-workspace`. Writes, renames and
-deletions apply to the bounded virtual copy immediately. Select **Save
-workspace and sync writable drives** or exit normally to commit changes to
-the selected host folder. Host edits that differ from the baseline cause
-a conflict rather than an overwrite. Any unsynchronized guest changes are
-retained in the workspace; they remain available when the same mapping is
-restored. A failed multi-file sync can have completed some changes; review
-the conflict before retrying. Guest paths cannot escape the selected
-folder. Other native launches and the browser retain their original
-transient behavior.
+Dates come from original ZIP members when available. The
+[archive catalog](https://hobbes.os2voice.org/sw/graphics/viewer/old/index.html)
+dates the English PMView Pro 3.23 installer to January 17, 2006.
+**Settings** saves the theme and language and shows the workspace and
+archive-cache folders. **Help** explains storage and local usage statistics.
+Starts count after the guest's first successful run. The launcher records
+elapsed time on exit, including idle time, without tracking input.
 
-Guest EAs (including exact binary FEA2 lists), timestamps and DOS attributes
-are saved in the private workspace. Writable mounted-volume metadata is
-retained per mapping and file name in that workspace, including guest
-renames. Host edits to a file's contents at the same path preserve that
-guest metadata. Moving or replacing a directory entry externally does not
-automatically move metadata to a new name. Native host xattrs, NTFS EAs
-and other host filesystem metadata are not translated or written by this
-version. Different application profiles have independent EA metadata.
+### Reopen a program
+
+Each persistent program has its own saved C: drive. **Open program…**
+remembers the path to a selected OS/2 EXE or ZIP. For an archive, choose
+the original program by its full member path. **Open program** uses the
+usual program and library selection. **Open as folder** adds the data files
+beside that EXE and below it. The launcher remembers the selected member and
+layout. Choosing two members called `VIEW.EXE` from different directories
+gives each its own files and preferences. Keep the original in place. If the executable name, archive or linked DLLs change, choose a
+new workspace. Standalone HLP and INF books and the SysBench example are
+temporary. Windows of one guest share its files. An independent session
+started by the guest gets a temporary copy of eligible C: files without
+the parent's drive mappings or permission to save to its profile.
+
+The built-in persistent examples supply sample documents on C:. PMView
+opens `SPIRAL.BMP`, Bitmap Viewer opens `GALLERY.BMP`, and Editor+ and
+MDI Editor receive `NOTES.TXT`. A ZIP supplies a private working copy of
+its program folder in `C:\APPS`. Existing documents and a preexisting
+`APPS` directory take precedence. Editing the copy leaves the source ZIP
+unchanged. Use `-starter-files` for the same behavior on a direct launch.
+
+By default, the launcher keeps profiles under `PM Anywhere/workspaces` in
+your user configuration directory. With `-launcher`, `-workspace <folder>`
+selects the parent directory. On a direct launch, the same option selects
+one profile. To start File Browser with its own saved drive from a macOS
+or Linux build, run the following command.
+
+```sh
+./release/pm -workspace "$HOME/PM Files" -file-browser
+```
+
+### Manage files and folders
+
+Close the program, then select it in **Files & Drives**.
+
+- **Mount folder…** lets you select a letter from D: through Z: and a host
+  folder, even before first launch. Keep the folder separate from the
+  workspace. Read-only is the default. Check **Read-write** explicitly to
+  allow the program to create, replace, rename and delete host files at
+  synchronization. **Forget mapping** removes the connection and its
+  saved OS/2 metadata. Host files stay in place.
+- **View / Export files…** lets you filter by drive, search and preview
+  text, images or hexadecimal data. **Export selected file…** copies the
+  contents to a new host file. After the first launch, **Import into `C:\IMPORT`…**
+  adds a new document. Neither action replaces an existing destination.
+- **Show in Finder** on macOS or **Show folder** on Windows and Linux
+  opens the private `C` directory or a selected mount in the host file
+  manager. Close the program before editing files there.
+  Keep `workspace.db` with the profile. It holds OS/2 metadata, including
+  extended attributes. Back up the whole closed profile and the original
+  program and mounted folders separately.
+
+### Save and recover changes
+
+During a run, **Drives…** also lets you mount a folder. A profile remembers
+the letter, folder and access mode. From the command line, use
+`-mount "D=<folder>"` for read-only access or `-mount-rw "D=<folder>"`
+with `-workspace` for write access. Each launch takes a fresh snapshot.
+Save open documents in the guest, then choose **Drives… → Save workspace
+and sync writable drives** or exit the program successfully.
+
+A host change can block synchronization. This includes replacing a file
+with a new copy that has identical contents or adding a host attribute to
+the original. Keep concurrent editors closed during a save. Some files
+may already have changed. Close the program and use **View / Export files…** to save copies
+of pending guest files before resolving the conflict. Relink a missing
+folder in **Files & Drives**. With pending writes, select the original
+directory and **Read-write** on the same letter. Keep the
+[recovery files](runtime.md#recovering-an-interrupted-save) intact.
+
+For an older JSON workspace, confirm conversion when opening the folder
+or run `pm -migrate-workspace <profile-folder>` separately. Conversion saves
+and verifies a copy of the JSON in `legacy-workspace.backup.gz`. This
+backup covers only the JSON file.
+
+Keep older launchers in a separate workspace. An older launcher can treat
+a converted profile as empty and create a new `workspace.json` beside
+`workspace.db`. An interrupted conversion can also leave both files.
+PM Anywhere stops before opening either save in this situation.
+
+Close all launchers and back up the entire profile, including hidden
+recovery folders. Keep the original `C` directory and `workspace.db`
+together in place. A copied directory has a different identity.
+If an older launcher created a separate version 1 JSON image, move
+that `workspace.json` into its own empty profile folder after backup.
+Compare both saves before synchronizing writable drives. If the JSON
+references a native directory or the conversion was interrupted, keep
+all files together for recovery. The two formats may share files.
+
+For a trusted local development catalog, `-launcher-catalog <file.json>`
+accepts rows with `Key`, `Name`, `Detail`, `Program`, optional `Member`,
+`ZIPFolder`, `ImportDir`, `Arguments`, `Imports`, `ClientSize`, `Category`, `Tags`, `Transient`
+and `Demo`. Relative paths start in the catalog directory. Set `Demo` to
+true for a diagnostic test and `Transient` to true to start with a fresh
+drive every time. The two settings are independent.
+
+Set `"ClientSize": "640x420"` or pass `-client-size 640x420` to request
+a larger initial drawing area in logical OS/2 pixels. This sends a normal
+resize after the guest creates its main window. For example, Mesh Tool
+starts with a 100×100 frame. The override gives it more room for the model.
+Omit the option to keep the application's initial size. Fixed dialogs,
+desktop windows and full-screen sessions keep their own dimensions.
+
+Each page offers the categories present on that page. An optional
+`"Category": "Books"` adds Books to the filter. The name `All` clears the
+filter and is reserved. Use a list such as `"Tags": ["Text", "Help"]`
+for searchable features. These labels have no effect on how the program runs.
