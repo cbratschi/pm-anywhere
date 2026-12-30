@@ -203,6 +203,10 @@ func decode(b []byte) string {
     return string(text)
 }
 
+// initialEnvironment is the private OS/2 environment, including the
+// second NUL that terminates the list of strings.
+const initialEnvironment = "PATH=C:\\\x00\x00"
+
 // maxGuestText limits a scalar ASCIIZ argument in guest bytes.
 const maxGuestText = 1024
 
@@ -347,7 +351,7 @@ func (c *cpu) setup(im *Image, name, args string) {
     c.initializeThread(tib, im.stack - initialStackBytes, im.stack, pmThreadID)
     c.words(pib, pmProcessID, noParent, mainModule, cmd, env, noStatus, pmSession)
     c.putText(cmd, name + "\x00" + args + "\x00", page)
-    c.putText(env, "PATH=C:\\\x00\x00", page)
+    c.putText(env, initialEnvironment, page)
     c.words(im.stack - startupBytes, traps, mainModule, reserved, env, cmd)
     c.set(sp, im.stack - startupBytes)
     c.set(ip, im.entry)

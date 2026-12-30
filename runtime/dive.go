@@ -30,6 +30,7 @@ type diveDisplay struct {
     lastClockCall       int       // Process import count at the previous clock read.
     clockWake           time.Time // Next DATETIME tick if the caller is polling.
     uninterrupted       uintptr   // Instructions since the last main-thread import.
+    indexedBatches      int       // Successful single-crossing indexed screen writes.
     blitter             diveBlitter
     held                map[int]event       // WM_CHAR presses awaiting release, keyed by PC scan code.
     buttons             [mouseButtons]event // Button releases owed to the video client.

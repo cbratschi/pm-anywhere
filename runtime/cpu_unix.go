@@ -9,6 +9,7 @@ package pm
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 // Resolve the Unicorn 2 ABI at runtime so loading an LX for inspection
 // does not require an installed emulator or a specific SDK header path.
@@ -46,10 +47,18 @@ static int install_missing(uintptr_t h, int kind) {
     size_t hook;
     return p_hook_add((engine *)h, &hook, kind, (void *)missing_page, NULL, all_start, all_end);
 }
-static int install_ports(uintptr_t h, int kind, int in, int out) {
-    size_t hook;
-    int rc = p_hook_add((engine *)h, &hook, kind, (void *)input_port, NULL, all_start, all_end, in);
-    return rc ? rc : p_hook_add((engine *)h, &hook, kind, (void *)output_port, NULL, all_start, all_end, out);
+static int (*p_pm_trust_port_hooks)(engine *, size_t, size_t);
+static int install_ports(uintptr_t h, int kind, int in, int out, int trust) {
+    size_t input_hook, output_hook;
+    int rc = p_hook_add((engine *)h, &input_hook, kind, (void *)input_port, NULL, all_start, all_end, in);
+    if (rc) return rc;
+    rc = p_hook_add((engine *)h, &output_hook, kind, (void *)output_port, NULL, all_start, all_end, out);
+    if (rc) return rc;
+    if (trust && p_pm_trust_port_hooks) {
+        // Refusal leaves the original instruction-count path enabled.
+        (void)p_pm_trust_port_hooks((engine *)h, input_hook, output_hook);
+    }
+    return 0;
 }
 static int (*p_emu_start)(engine *, uint64_t, uint64_t, uint64_t, size_t);
 static int (*p_emu_stop)(engine *);
@@ -86,6 +95,7 @@ static int load_unicorn(const char *path, char *message, size_t n) {
     BIND(context_restore);
     BIND(context_free);
     BIND(strerror);
+    p_pm_trust_port_hooks = dlsym(lib, "uc_pm_trust_port_hooks");
 #undef BIND
     return 1;
 failure: {
@@ -120,6 +130,54 @@ static int read_reg(uintptr_t h, int reg, void *p) { return p_reg_read((engine *
 static int write_reg(uintptr_t h, int reg, const void *p) { return p_reg_write((engine *)h, reg, p); }
 static int start_engine(uintptr_t h, uint64_t start, uint64_t end, uint64_t timeout, size_t count) {
     return p_emu_start((engine *)h, start, end, timeout, count);
+}
+
+// Indexed video stays in ordinary host-owned buffers. Write each guest row
+// via the existing memory API, in the same order as the reference path.
+static int dive_indexed_batch(uintptr_t h, uint64_t address, size_t dest_stride,
+    size_t src_stride, unsigned repeat, const int32_t *rows, const int32_t *columns, size_t height,
+    const uint8_t *pixels, uint8_t *line, uint8_t *rgba, size_t row_bytes,
+    const uint32_t *source, const uint32_t *opaque) {
+    enum {
+        pixel_bytes = 4, // One packed BGR4 or RGBA pixel.
+        double_width = 2,
+        pair_bytes = pixel_bytes * double_width,
+        dword_bits = 32,
+        no_row = -1 // Validated source rows are nonnegative.
+    };
+    const size_t width = row_bytes / pixel_bytes;
+    int32_t last = no_row;
+    for (size_t y = 0; y < height; ++y) {
+        uint8_t *client = rgba + (height - 1 - y) * row_bytes;
+        int32_t top = rows[y];
+        if (top == last) {
+            memcpy(client, client + row_bytes, row_bytes);
+        } else {
+            const uint8_t *indices = pixels + (size_t)top * src_stride;
+            if (repeat == double_width) {
+                for (size_t x = 0; x < width / double_width; ++x) {
+                    unsigned index = indices[x];
+                    uint64_t g = source[index], r = opaque[index];
+                    g |= g << dword_bits;
+                    r |= r << dword_bits;
+                    memcpy(line + x * pair_bytes, &g, pair_bytes);
+                    memcpy(client + x * pair_bytes, &r, pair_bytes);
+                }
+            } else {
+                for (size_t x = 0; x < width; ++x) {
+                    unsigned index = indices[columns ? columns[x] : x];
+                    memcpy(line + x * pixel_bytes, &source[index], pixel_bytes);
+                    memcpy(client + x * pixel_bytes, &opaque[index], pixel_bytes);
+                }
+            }
+            last = top;
+        }
+        int rc = p_mem_write((engine *)h, address - y * dest_stride, line, row_bytes);
+        if (rc) {
+            return rc;
+        }
+    }
+    return 0;
 }
 
 // Capture the stop PC at the same native halt/exception/budget boundary;
@@ -336,6 +394,7 @@ import "C"
 
 import (
     "fmt"
+    "os"
     "unsafe"
 )
 
@@ -355,7 +414,15 @@ func loadCPU(path string) {
         return int32(C.install_missing(C.uintptr_t(handle), hookMissingPages))
     }
 
-    installPorts = func(h uintptr) int32 { return int32(C.install_ports(C.uintptr_t(h), hookInsn, insnIn, insnOut)) }
+    installPorts = func(h uintptr) int32 {
+        trust := C.int(0)
+
+        if os.Getenv("PMANYWHERE_PORT_BLOCK_COUNT") == "1" {
+            trust = 1
+        }
+
+        return int32(C.install_ports(C.uintptr_t(h), hookInsn, insnIn, insnOut, trust))
+    }
     openCPU = func(arch, mode int32, out *uintptr) int32 {
         return int32(C.open_engine(C.int(arch), C.int(mode), (*C.uintptr_t)(unsafe.Pointer(out))))
     }
@@ -396,6 +463,31 @@ func loadCPU(path string) {
             C.uint64_t(end),
             C.uint64_t(timeout),
             C.size_t(count),
+        ))
+    }
+
+    nativeDiveBatch = func(m *Machine, batch diveIndexedBatch) int32 {
+        var columns *C.int32_t
+
+        if len(batch.columns) != 0 {
+            columns = (*C.int32_t)(unsafe.Pointer(&batch.columns[0]))
+        }
+
+        return int32(C.dive_indexed_batch(
+            C.uintptr_t(m.handle),
+            C.uint64_t(batch.address),
+            C.size_t(batch.destStride),
+            C.size_t(batch.sourceStride),
+            C.uint(batch.repeat),
+            (*C.int32_t)(unsafe.Pointer(&batch.rows[0])),
+            columns,
+            C.size_t(len(batch.rows)),
+            (*C.uint8_t)(unsafe.Pointer(&batch.pixels[0])),
+            (*C.uint8_t)(unsafe.Pointer(&batch.line[0])),
+            (*C.uint8_t)(unsafe.Pointer(&batch.rgba[0])),
+            C.size_t(len(batch.line)),
+            (*C.uint32_t)(unsafe.Pointer(&batch.source[0])),
+            (*C.uint32_t)(unsafe.Pointer(&batch.opaque[0])),
         ))
     }
 

@@ -282,72 +282,76 @@ func (m *Machine) diveBlitImage(p params) int {
         }
     }
 
-    if !contiguous && !doubled {
-        columns = b.sourceColumns(bounds)
-    }
-
-    for _, visible := range b.visible {
-        part := bounds.Intersect(visible)
-
-        if part.Empty() {
-            continue
-        }
-
-        var previous []byte
-        var span []int
-
-        row := line[:part.Dx() * divePixelBytes]
-        left := part.Min.X - bounds.Min.X
-        last := noRow
-
+    if complete && indexed && nativeDiveBatchEnabled() {
+        m.batchDiveIndexed(b, bounds, src, dst, pixels, line, frame, opaque, contiguous, doubled)
+    } else {
         if !contiguous && !doubled {
-            span = columns[left : left + part.Dx()]
+            columns = b.sourceColumns(bounds)
         }
 
-        for y := part.Min.Y; y < part.Max.Y; y++ {
-            var client []byte
+        for _, visible := range b.visible {
+            part := bounds.Intersect(visible)
 
-            if frame != nil {
-                at := frame.PixOffset(left, bounds.Max.Y - y - 1)
-
-                client = frame.Pix[at : at + len(row)]
+            if part.Empty() {
+                continue
             }
 
-            top := b.sourceRow(y)
+            var previous []byte
+            var span []int
 
-            if top == last {
-                //the BGR4 row is still valid when a scaled image repeats a line
-                copy(client, previous)
-            } else {
-                data := pixels[top * src.stride:]
+            row := line[:part.Dx() * divePixelBytes]
+            left := part.Min.X - bounds.Min.X
+            last := noRow
 
-                if contiguous {
-                    first := b.source.Min.X + part.Min.X - b.target.Min.X
-                    indices := data[first : first + part.Dx()]
+            if !contiguous && !doubled {
+                span = columns[left : left + part.Dx()]
+            }
 
-                    diveIndexedLine(row, client, indices, &d.source, &opaque)
-                } else if doubled {
-                    indices := data[b.source.Min.X:b.source.Max.X]
+            for y := part.Min.Y; y < part.Max.Y; y++ {
+                var client []byte
 
-                    diveDoubledLine(row, client, indices, &d.source, &opaque)
-                } else if indexed {
-                    diveScaledLine(row, client, data, span, &d.source, &opaque)
-                } else {
-                    diveBufferLine(row, data, span, src.format, &d.source)
+                if frame != nil {
+                    at := frame.PixOffset(left, bounds.Max.Y - y - 1)
 
-                    if client != nil {
-                        copyDiveLine(client, row)
-                    }
+                    client = frame.Pix[at : at + len(row)]
                 }
 
-                last = top
-                previous = client
+                top := b.sourceRow(y)
+
+                if top == last {
+                    //the BGR4 row is still valid when a scaled image repeats a line
+                    copy(client, previous)
+                } else {
+                    data := pixels[top * src.stride:]
+
+                    if contiguous {
+                        first := b.source.Min.X + part.Min.X - b.target.Min.X
+                        indices := data[first : first + part.Dx()]
+
+                        diveIndexedLine(row, client, indices, &d.source, &opaque)
+                    } else if doubled {
+                        indices := data[b.source.Min.X:b.source.Max.X]
+
+                        diveDoubledLine(row, client, indices, &d.source, &opaque)
+                    } else if indexed {
+                        diveScaledLine(row, client, data, span, &d.source, &opaque)
+                    } else {
+                        diveBufferLine(row, data, span, src.format, &d.source)
+
+                        if client != nil {
+                            copyDiveLine(client, row)
+                        }
+                    }
+
+                    last = top
+                    previous = client
+                }
+
+                rowOffset := (dst.size.Y - (b.screen.Y + y) - 1) * dst.stride
+                columnOffset := (b.screen.X + part.Min.X) * divePixelBytes
+
+                m.write(dst.address + rowOffset + columnOffset, row)
             }
-
-            rowOffset := (dst.size.Y - (b.screen.Y + y) - 1) * dst.stride
-            columnOffset := (b.screen.X + part.Min.X) * divePixelBytes
-
-            m.write(dst.address + rowOffset + columnOffset, row)
         }
     }
 
