@@ -901,7 +901,15 @@ func (w *window) toolbar() {
         previous[button.Handle] = button
     }
 
-    call("toolbarSize", num(w.guest.ToolbarHeight()), num(w.guest.ToolbarMinimumWidth()))
+    var minimum int
+
+    if w.Theme == "native" {
+        minimum = w.guest.ToolbarContentMinimumWidth()
+    } else {
+        minimum = w.guest.ToolbarMinimumWidth()
+    }
+
+    call("toolbarSize", num(w.guest.ToolbarHeight()), num(minimum))
 
     for _, button := range w.guest.Buttons {
         old, exists := previous[button.Handle]

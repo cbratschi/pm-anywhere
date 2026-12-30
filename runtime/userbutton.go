@@ -13,16 +13,29 @@ import (
 // malformed trees with a cycle between nested toolbar containers.
 const maxToolbarDepth = 32
 
-// ToolbarMinimumWidth returns the host width needed to expose the last
-// visible button, or zero if the strip is empty. Both hosts use logical PM
-// pels and cap the request to keep oversized guest layouts resizable.
-func (p *Presentation) ToolbarMinimumWidth() int {
-    const (
-        trailingMargin = 6   // Seamless clearance after the last button.
-        toolbarLimit   = 900 // Maximum minimum width requested by the strip.
-    )
+// toolbarLimit caps the minimum in logical pels to keep oversized toolbars resizable.
+const toolbarLimit = 900
 
-    if p.ToolbarHeight() <= 0 {
+// ToolbarMinimumWidth returns the minimum width including the two PM frame edges.
+func (p *Presentation) ToolbarMinimumWidth() int {
+    width := p.ToolbarContentMinimumWidth()
+
+    if width <= 0 {
+        return 0
+    }
+
+    return min(width + 2 * chrome.FrameInset, toolbarLimit)
+}
+
+// ToolbarContentMinimumWidth measures the visible buttons in logical PM
+// pels. A divider can push buttons against the strip's clip edge. Limit
+// the margin to the actual strip before accounting for any frame edges.
+func (p *Presentation) ToolbarContentMinimumWidth() int {
+    const trailingMargin = 6 // Seamless clearance after the last button.
+
+    strip := p.sizes[p.toolbarHandle()]
+
+    if strip[1] <= 0 {
         return 0
     }
 
@@ -38,7 +51,7 @@ func (p *Presentation) ToolbarMinimumWidth() int {
         return 0
     }
 
-    return min(extent + 2 * chrome.FrameInset + trailingMargin, toolbarLimit)
+    return min(extent + trailingMargin, toolbarLimit, strip[0])
 }
 
 // toolbarPosition maps a visible control into the upper frame strip. A

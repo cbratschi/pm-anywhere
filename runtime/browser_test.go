@@ -6,6 +6,7 @@ import (
     "strings"
     "testing"
 
+    "pmanywhere/internal/chrome"
     "pmanywhere/program"
 )
 
@@ -939,5 +940,56 @@ func TestFileStatusMenus(t *testing.T) {
         }
 
         m.DismissContext()
+    }
+}
+
+// TestToolbarDividerAtMinimum drags the divider beside the address field
+// with no remaining host space for the trailing toolbar margin.
+func TestToolbarDividerAtMinimum(t *testing.T) {
+    const (
+        dividerInset = 4   // Midpoint of the strip just beyond the guest entry field.
+        toolbarY     = -11 // Toolbar coordinates lie above the client origin.
+        drag         = 20  // Logical pels in each direction.
+        height       = 408 // A normal guest client with the tool strip visible.
+        modifiers    = 0   // Unmodified primary-button drag.
+    )
+
+    m := loadTest(t, "fbrowser.zip", "FBROWSER.EXE", "C:\\")
+
+    if err := m.Run(); err != nil {
+        t.Fatal(err)
+    }
+
+    width := m.ToolbarContentMinimumWidth()
+
+    if err := m.Resize(width, height); err != nil {
+        t.Fatal(err)
+    }
+
+    for _, delta := range []int{drag, -drag} {
+        field := m.Browser().Field
+        x := field.X + field.W + dividerInset
+
+        if _, err := m.MovePointer(x, toolbarY); err != nil {
+            t.Fatal(err)
+        }
+
+        if err := m.BeginDrag(x, toolbarY, modifiers); err != nil {
+            t.Fatal(err)
+        }
+
+        for _, release := range []bool{false, true} {
+            if err := m.DragTo(x + delta, toolbarY, release); err != nil {
+                t.Fatal(err)
+            }
+
+            if m.ToolbarContentMinimumWidth() > width || m.ToolbarMinimumWidth() > width + 2 * chrome.FrameInset {
+                t.Fatal("drag grew the required window width", width, m.ToolbarMinimumWidth())
+            }
+        }
+
+        if got := m.Browser().Field.W; got != field.W + delta {
+            t.Fatal("divider did not move the guest field", field.W, delta, got)
+        }
     }
 }
