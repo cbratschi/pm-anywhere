@@ -87,11 +87,6 @@ func (m *Machine) winQueryDesktopWindow(_ params) int {
     return hwndDesktop
 }
 
-// winStartApp denies arbitrary host program launches from the guest.
-func (m *Machine) winStartApp(_ params) int {
-    return nullHandle
-}
-
 // winGetErrorInfo consumes the active PM error and returns its guest detail block.
 func (m *Machine) winGetErrorInfo(_ params) int {
     return m.takePMError(true)

@@ -48,7 +48,9 @@ func (m *Machine) fileInfo(k string, p params) int {
         return rc
     }
 
-    if _, ok := m.Drive.files[k]; !ok && !m.Drive.dirs[k] {
+    viewer := m.systemViewerAvailable(k)
+
+    if _, ok := m.Drive.files[k]; !ok && !m.Drive.dirs[k] && !viewer {
         return rcFileNotFound
     }
 
@@ -66,6 +68,10 @@ func (m *Machine) fileInfo(k string, p params) int {
     const shortStatus = statusAttributes + wordBytes
 
     entry := m.Drive.directoryEntry(k, "")
+
+    if viewer {
+        entry.fileMetadata = m.term.viewerStatus
+    }
 
     if p[1] == filStandard && p[3] == shortStatus && p[2] != nullPointer {
         m.words(
@@ -254,6 +260,17 @@ func (m *Machine) findFirst(p params) int {
         }
     }
 
+    if m.systemViewerAvailable(systemViewer) && m.term.viewerStatus.matchesAttributes(p[2]) {
+        unix := strings.ReplaceAll(systemViewer, "\\", "/")
+
+        if matches(unix) {
+            entries = append(entries, directoryEntry{
+                name:         path.Base(unix),
+                fileMetadata: m.term.viewerStatus,
+            })
+        }
+    }
+
     if len(entries) == 0 {
         m.words(p[5], 0)
 
@@ -365,7 +382,7 @@ func (m *Machine) searchPath(p params) int {
 
         k := m.Drive.resolve(strings.TrimRight(dir, "\\/") + "\\" + name)
 
-        if _, ok := m.Drive.files[k]; ok {
+        if _, ok := m.Drive.files[k]; ok || m.systemViewerAvailable(k) {
             _, rc := m.writePath(p[3], p[4], k)
 
             return rc

@@ -29,12 +29,14 @@ type terminal struct {
     mouse        [mouseEventBytes]byte // Packed MOU event with flags, milliseconds, row and column.
     queued       bool
     buttons      int
-    debugSession bool   // A detached guest session can answer debugger lifecycle queries.
-    debugLoad    bool   // The next stop should announce the guest executable.
-    launch       []byte // Detached copy of the compiled program waiting for the host.
+    debugSession bool          // A detached guest session can answer debugger lifecycle queries.
+    debugLoad    bool          // The next stop should announce the guest executable.
+    viewerStatus fileMetadata  // Read-only attributes of the virtual VIEW command.
+    help         *TerminalHelp // A VIEW request waiting for an independent reader.
+    launch       []byte        // Detached copy of the compiled program waiting for the host.
 }
 
-// terminalPID identifies the one virtual child session available to the IDE.
+// terminalPID identifies a terminal child running an IDE target or VIEW.
 const terminalPID = 2
 
 // debugDetached answers lifecycle requests for a terminal's detached launch.

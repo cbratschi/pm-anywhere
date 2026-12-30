@@ -1,7 +1,5 @@
 package pm
 
-import "strings"
-
 // catalogMessage reads an OS/2 MKMSGF v2 record. Each little-endian index
 // points to a type byte followed by the counted text, including any CRLF.
 // Both the short and long index forms store absolute file offsets.
@@ -76,25 +74,9 @@ func catalogMessage(file []byte, id int) ([]byte, int) {
 // messageFile resolves an explicit virtual path or a bare catalog name
 // against the guest current directory and DPATH, never the host.
 func (m *Machine) messageFile(name string) ([]byte, bool) {
-    file, ok := m.Drive.files[m.Drive.resolve(name)]
+    file, ok := m.Drive.files[m.guestFilePath(name, "DPATH")]
 
-    if ok || strings.ContainsAny(name, "\\/:") {
-        return file, ok
-    }
-
-    for dir := range strings.SplitSeq(m.text(m.environmentValue("DPATH")), ";") {
-        if dir == "" {
-            continue
-        }
-
-        path := m.Drive.resolve(strings.TrimRight(dir, "\\/") + "\\" + name)
-
-        if file, ok := m.Drive.files[path]; ok {
-            return file, true
-        }
-    }
-
-    return nil, false
+    return file, ok
 }
 
 // dosTrueGetMessage handles MSG.6. The OS/2 DosGetMessage entry stub

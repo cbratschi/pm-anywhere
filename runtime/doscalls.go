@@ -208,43 +208,19 @@ func (m *Machine) dosQueryAppType(p params) int {
         return rcInvalidAddress
     }
 
-    name := m.pathText(p[0])
-    separator := strings.LastIndexAny(name, "\\/:")
-    base := name[separator + 1:]
+    path, rc := m.applicationPath(m.pathText(p[0]))
 
-    if base == "" {
-        return rcInvalidName
+    if rc != rcOK {
+        return rc
     }
 
-    if diskettePath(name) {
-        return rcNotReady
+    if m.systemViewerAvailable(path) {
+        m.words(p[1], app32Bit | windowAPI)
+
+        return rcOK
     }
 
-    if !strings.Contains(base, ".") {
-        name += ".EXE"
-    }
-
-    data, found := m.Drive.files[m.Drive.resolve(name)]
-
-    if !found && separator < 0 {
-        for dir := range strings.SplitSeq(m.text(m.environmentValue("PATH")), ";") {
-            if dir == "" {
-                continue
-            }
-
-            data, found = m.Drive.files[m.Drive.resolve(strings.TrimRight(dir, "\\/") + "\\" + name)]
-
-            if found {
-                break
-            }
-        }
-    }
-
-    if !found {
-        return rcFileNotFound
-    }
-
-    flags, err := lxAppType(data)
+    flags, err := lxAppType(m.Drive.files[path])
 
     if err != nil {
         return rcInvalidEXESignature

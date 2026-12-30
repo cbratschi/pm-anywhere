@@ -272,9 +272,10 @@ func (d *Drive) PutSessionFile(name string, content, status []byte) error {
     return nil
 }
 
-// startSession handles independent PM launches and the VP debugger's
-// preauthorized MAIN.EXE request. Independent programs can only come
-// from host-selected original images. No request opens a host file.
+// startSession handles the virtual book reader, independent PM launches
+// and the VP debugger's preauthorized MAIN.EXE request. Independent
+// programs can only come from host-selected original images. No request
+// opens a host file.
 func (m *Machine) startSession(p params) int {
     const (
         startSize     = 60 // STARTDATA.Length for the flat OS/2 request.
@@ -308,6 +309,30 @@ func (m *Machine) startSession(p params) int {
     name := m.Drive.resolve(program)
 
     if m.term != nil {
+        if m.systemViewerAvailable(name) {
+            if m.term.help != nil || m.word(data) != startSize || !m.guestBuffer(data, startSize, readAccess) {
+                return rcAccessDenied
+            }
+
+            kind := m.word(data + typeOffset) >> wordBits
+            line, valid := m.sessionText(m.word(data + inputOffset))
+
+            if !valid || kind != ssfTypeDefault && kind != pmType {
+                return rcInvalidParameter
+            }
+
+            m.term.help = m.viewBook(line)
+
+            if m.term.help == nil {
+                return rcFileNotFound
+            }
+
+            m.words(p[1], terminalPID)
+            m.words(p[2], terminalPID)
+
+            return rcOK
+        }
+
         if m.Child == nil || m.term.launch != nil || name != "C:\\MAIN.EXE" {
             return rcAccessDenied
         }
