@@ -91,9 +91,9 @@ type verticalBar struct {
     left, width, height int
     arrow, track        int
     horizontal          bool // The device swaps axes after painting this strip.
-    top, length         int // Zero length indicates an inactive scrollbar.
-    pressed             int // Scroll command to draw recessed, or zero.
-    delay               int // Milliseconds to the next repeat, or zero.
+    top, length         int  // Zero length indicates an inactive scrollbar.
+    pressed             int  // Scroll command to draw recessed, or zero.
+    delay               int  // Milliseconds to the next repeat, or zero.
 }
 
 // scrollDrag retains the pressed part, the pointer and the original grab
@@ -179,12 +179,12 @@ func (s scrollbar) layout(left, width, height, arrowMetric int, disabled bool) v
     )
 
     bar := verticalBar{
-        scrollbar: s,
+        scrollbar:  s,
         horizontal: arrowMetric == svCxHScrollArrow,
-        left:      left,
-        width:     width,
-        height:    height,
-        arrow:     min(systemValue(arrowMetric), max(0, height / ends - shaftInset)),
+        left:       left,
+        width:      width,
+        height:     height,
+        arrow:      min(systemValue(arrowMetric), max(0, height / ends - shaftInset)),
     }
     bar.track = bar.height - ends * (bar.arrow + shaftInset)
 
@@ -921,14 +921,17 @@ func (v *ClientView) scrollArrow(center, y int, down, disabled, pressed bool) {
     v.Marks = append(v.Marks, systemArrow(center, y, down, disabled, pressed))
 }
 
+// systemArrowHeight counts the logical scan lines of the stock Warp 4 mask.
+const systemArrowHeight = 3
+
 // systemArrow uses a vector triangle for both directions. The disabled
 // state keeps the same outline in the PM shadow color. A pressed arrow
 // shifts one logical pixel into the recessed button.
 func systemArrow(center, y int, down, disabled, pressed bool) Mark {
     const (
-        halfWidth = 3         // Three two-pel steps in a Warp 4 system arrow.
-        height    = halfWidth // Six logical pels across and three high.
-        arrowInk  = 0x000000  // Enabled system arrows use black ink.
+        halfWidth = systemArrowHeight // Three two-pel steps in a Warp 4 system arrow.
+        height    = halfWidth         // Six logical pels across and three high.
+        arrowInk  = 0x000000          // Enabled system arrows use black ink.
     )
 
     if pressed {

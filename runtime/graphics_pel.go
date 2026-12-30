@@ -123,13 +123,46 @@ func (m *Machine) locatePel(h, at int, write bool) (pelAddress, int) {
     return loc, rcOK
 }
 
-// pelRGB samples a resolved raster or the topmost retained window mark.
+// pelRGB samples the selected raster, visible bitmap layer or retained mark.
 func (p *Presentation) pelRGB(h int, loc pelAddress) int {
     if loc.image != nil {
         return packedRGB(loc.image.At(loc.pixel.X, loc.pixel.Y))
     }
 
-    return p.markColor(p.drawingWindow(h), loc.device.X, loc.device.Y)
+    window := p.drawingWindow(h)
+
+    if picture := p.windowPicture(window); picture != nil && picture.Image != nil {
+        point := image.Pt(loc.device.X, p.sizes[window][1] - 1 - loc.device.Y)
+
+        if window == p.clientHWND {
+            point = point.Sub(image.Pt(picture.X, picture.Y))
+        }
+
+        if rgb, visible := picture.samplePel(point); visible {
+            return rgb
+        }
+    }
+
+    return p.markColor(window, loc.device.X, loc.device.Y)
+}
+
+// samplePel selects the source pel at the center of a logical device
+// pel, matching the nearest-neighbor sampler in composeClient. Empty
+// pixels between separate bitmap bands expose the retained background.
+func (d *Drawing) samplePel(point image.Point) (int, bool) {
+    const halfPels = 2 // Express a pel center as a whole number of half-pels.
+
+    if point.X < 0 || point.Y < 0 || point.X >= d.W || point.Y >= d.H {
+        return 0, false
+    }
+
+    bounds := d.Image.Bounds()
+    x := bounds.Min.X + (point.X * halfPels + 1) * bounds.Dx() / (d.W * halfPels)
+    y := bounds.Min.Y + (point.Y * halfPels + 1) * bounds.Dy() / (d.H * halfPels)
+    color := d.Image.At(x, y)
+    _, _, _, alpha := color.RGBA()
+
+    return packedRGB(color), alpha != 0
 }
 
 // gpiQueryPel returns an exact index in the current logical table or a

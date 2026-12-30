@@ -158,11 +158,19 @@ func (mark Mark) deviceRect(dpi int) image.Rectangle {
     const hairline = 1 // Single PM pel.
 
     if mark.W == hairline {
-        bounds.Max.X = bounds.Min.X + textPixel(hairline, dpi)
+        if mark.anchorEnd {
+            bounds.Min.X = bounds.Max.X - textPixel(hairline, dpi)
+        } else {
+            bounds.Max.X = bounds.Min.X + textPixel(hairline, dpi)
+        }
     }
 
     if mark.H == hairline {
-        bounds.Max.Y = bounds.Min.Y + textPixel(hairline, dpi)
+        if mark.anchorEnd {
+            bounds.Min.Y = bounds.Max.Y - textPixel(hairline, dpi)
+        } else {
+            bounds.Max.Y = bounds.Min.Y + textPixel(hairline, dpi)
+        }
     }
 
     return bounds
@@ -273,8 +281,31 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
     }
 }
 
-// paintArrow uses the exact PM scan lines at logical resolution. Every
-// larger arrow is drawn from its vertices at the requested device DPI.
+// arrowMask holds the resized logical ink bands relative to a retained
+// arrow origin. Fragments share this immutable geometry across clips.
+type arrowMask [systemArrowHeight]image.Rectangle
+
+// arrowBand maps one scan line of the original vertical arrow into
+// logical destination pels. An enlarged one-bit bitmap replicates its
+// source samples. A reduced bitmap can omit a scan line entirely.
+func (m Mark) arrowBand(row int) image.Rectangle {
+    if m.arrowRows != nil {
+        return m.arrowRows[row].Add(image.Pt(m.X, m.Y))
+    }
+
+    inset := row
+
+    if m.arrow == arrowUp {
+        inset = systemArrowHeight - row - 1
+    }
+
+    y := m.Y + row
+
+    return image.Rect(m.X + inset, y, m.X + m.W - inset, y + 1)
+}
+
+// paintArrow preserves the one-bit source mask in logical pels. Higher
+// display densities use the full triangle before device clipping.
 func (m Mark) paintArrow(dst *image.RGBA, dpi int) {
     if dpi != logicalDPI || m.arrow == arrowLeft || m.arrow == arrowRight {
         path := controlPath{rgb: m.RGB, points: m.Triangle()}
@@ -286,15 +317,8 @@ func (m Mark) paintArrow(dst *image.RGBA, dpi int) {
 
     ink := image.NewUniform(rasterColor(m.RGB))
 
-    for row := range m.H {
-        inset := row
-
-        if m.arrow == arrowUp {
-            inset = m.H - row - 1
-        }
-
-        y := m.Y + row
-        strip := image.Rect(m.X + inset, y, m.X + m.W - inset, y + 1)
+    for row := range systemArrowHeight {
+        strip := m.arrowBand(row)
 
         if m.stipple != solidArrow {
             const pitch = 2 // Every other pel of the black system bitmap.
@@ -306,7 +330,7 @@ func (m Mark) paintArrow(dst *image.RGBA, dpi int) {
             }
 
             for x := start; x < strip.Max.X; x += pitch {
-                dst.SetRGBA(x, y, rasterColor(pmColor(clrBlack)))
+                dst.SetRGBA(x, strip.Min.Y, rasterColor(pmColor(clrBlack)))
             }
 
             continue
@@ -316,11 +340,45 @@ func (m Mark) paintArrow(dst *image.RGBA, dpi int) {
     }
 }
 
+// fallbackArrow identifies a clip or resized mask that cannot use
+// the plain triangle accepted by the native and browser fallback painters.
+func (m Mark) fallbackArrow() bool {
+    return m.arrow == arrowDown && (!m.clip.Empty() || m.arrowRows != nil) && m.stipple == solidArrow
+}
+
+// appendFallbackMarks emits only the visible portions of clipped bitmap
+// arrows. At most one opaque rectangle is needed per source scan line.
+func appendFallbackMarks(dst, marks []Mark) []Mark {
+    for _, mark := range marks {
+        if !mark.fallbackArrow() {
+            dst = append(dst, mark)
+
+            continue
+        }
+
+        for row := range systemArrowHeight {
+            part := mark.arrowBand(row).Intersect(mark.visibleBounds())
+
+            if !part.Empty() {
+                dst = append(dst, Mark{
+                    X:   part.Min.X,
+                    Y:   part.Min.Y,
+                    W:   part.Dx(),
+                    H:   part.Dy(),
+                    RGB: mark.RGB,
+                })
+            }
+        }
+    }
+
+    return dst
+}
+
 // ControlMarks flattens paths into logical scan lines when the full control
 // layer exceeds the host allocation limit. Check marks, tabs, radio buttons
 // and spin arrows retain their original order relative to solid fills.
 func (v *ClientView) ControlMarks() []Mark {
-    if len(v.paths) == 0 {
+    if len(v.paths) == 0 && !slices.ContainsFunc(v.Marks, Mark.fallbackArrow) {
         return v.Marks
     }
 
@@ -329,7 +387,7 @@ func (v *ClientView) ControlMarks() []Mark {
     first := 0
 
     for _, path := range v.paths {
-        out = append(out, v.Marks[first:path.before]...)
+        out = appendFallbackMarks(out, v.Marks[first:path.before])
         first = path.before
 
         bounds := path.bounds(logicalDPI).Intersect(clip)
@@ -369,7 +427,7 @@ func (v *ClientView) ControlMarks() []Mark {
         }
     }
 
-    return append(out, v.Marks[first:]...)
+    return appendFallbackMarks(out, v.Marks[first:])
 }
 
 // bounds includes the partially covered edge pixels of a scaled outline.
@@ -496,9 +554,10 @@ func traceCircle(pen *vector.Rasterizer, cx, cy, radius, inner float32, part int
             end = start + half
     }
 
+    //round both radius products before center translation to prevent fused ARM64 arithmetic
     for i := start; i <= end; i++ {
         y, x := math.Sincos(float64(i) * 2 * math.Pi / steps)
-        dx, dy := float32(x) * radius, float32(y) * radius
+        dx, dy := float32(float32(x) * radius), float32(float32(y) * radius)
 
         if i == start {
             pen.MoveTo(cx + dx, cy + dy)
@@ -513,7 +572,8 @@ func traceCircle(pen *vector.Rasterizer, cx, cy, radius, inner float32, part int
 
     for i := end; i >= start; i-- {
         y, x := math.Sincos(float64(i) * 2 * math.Pi / steps)
+        dx, dy := float32(float32(x) * inner), float32(float32(y) * inner)
 
-        pen.LineTo(cx + float32(x) * inner, cy + float32(y) * inner)
+        pen.LineTo(cx + dx, cy + dy)
     }
 }

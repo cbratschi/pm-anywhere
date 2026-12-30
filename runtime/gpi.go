@@ -13,8 +13,11 @@ type Mark struct {
     X, Y, W, H, RGB int
     Dotted          bool
     Disk            bool
+    anchorEnd       bool // Snap a trailing one-pel outline inward from its right or bottom edge.
+    glFrame         bool // The current immutable PGL drawable belongs to this retained mark.
     arrow           scrollDirection
-    stipple         arrowStipple // Logical bitmap phase of a disabled scrollbar arrow.
+    stipple         arrowStipple    // Logical bitmap phase of a disabled scrollbar arrow.
+    arrowRows       *arrowMask      // Resized logical ink relative to the full glyph.
     pixels          *image.RGBA     // Immutable copy of a dense child blit, in original device bounds.
     clip            image.Rectangle // Optional visible fragment after projecting the HWND.
 }
@@ -91,10 +94,22 @@ func pmColor(index int) int {
     return index & rgbMask
 }
 
-// coveredBy tests complete containment in a top-left client rectangle.
+// visibleBounds returns the part of a retained operation that can affect
+// the window. Its full bounds still determine source samples and scaling.
+func (r Mark) visibleBounds() image.Rectangle {
+    bounds := image.Rect(r.X, r.Y, r.X + r.W, r.Y + r.H)
+
+    if !r.clip.Empty() {
+        bounds = bounds.Intersect(r.clip)
+    }
+
+    return bounds
+}
+
+// coveredBy reports whether a top-left client rectangle replaces the
+// complete visible part of a retained operation.
 func (r Mark) coveredBy(bounds image.Rectangle) bool {
-    return r.X >= bounds.Min.X && r.X + r.W <= bounds.Max.X &&
-        r.Y >= bounds.Min.Y && r.Y + r.H <= bounds.Max.Y
+    return r.visibleBounds().In(bounds)
 }
 
 // dropCoveredMarks discards older strokes fully covered by an opaque
@@ -102,11 +117,26 @@ func (r Mark) coveredBy(bounds image.Rectangle) bool {
 func (p *Presentation) dropCoveredMarks(h int, area image.Rectangle) {
     height := p.sizes[h][1]
     bounds := image.Rect(area.Min.X, height - area.Max.Y, area.Max.X, height - area.Min.Y)
+
+    p.dropReplacedMarks(h, bounds, false)
+}
+
+// replacedBy includes a prior PGL front buffer when publishing a new
+// drawable. A full repaint also retires rasters larger than the client
+// after a shrink. Partial replacements must preserve surrounding pixels.
+func (r Mark) replacedBy(bounds, client image.Rectangle, glFrame bool) bool {
+    return glFrame && r.glFrame || r.pixels != nil && bounds == client || r.coveredBy(bounds)
+}
+
+// dropReplacedMarks applies the same top-left replacement predicate used
+// when checking the PM picture and mark budgets before an image upload.
+func (p *Presentation) dropReplacedMarks(h int, bounds image.Rectangle, glFrame bool) {
     old := p.marks[h]
     kept := old[:0]
+    client := p.clientRect(h)
 
     for _, r := range old {
-        if r.coveredBy(bounds) {
+        if r.replacedBy(bounds, client, glFrame) {
             continue
         }
 
@@ -220,14 +250,14 @@ func (p *Presentation) markColor(h, x, y int) int {
     return rgb
 }
 
-// baseMarkColor samples the retained paint before any reversible border.
+// baseMarkColor samples only visible retained paint before reversible borders.
 func (p *Presentation) baseMarkColor(h, x, y int) int {
     y = p.sizes[h][1] - 1 - y
 
     for i := len(p.marks[h]) - 1; i >= 0; i-- {
         r := p.marks[h][i]
 
-        if x >= r.X && y >= r.Y && x < r.X + r.W && y < r.Y + r.H {
+        if image.Pt(x, y).In(r.visibleBounds()) {
             if r.pixels != nil {
                 source := r.pixels.Bounds().Min
 
@@ -235,29 +265,47 @@ func (p *Presentation) baseMarkColor(h, x, y int) int {
             }
 
             if r.arrow == arrowDown {
-                //SBMP_COMBODOWN leaves the corners below the base transparent
-                dx := 2 * (x - r.X) + 1 - r.W
-                dy := 2 * (y - r.Y) + 1
-
-                if max(dx, -dx) * 2 * r.H > r.W * (2 * r.H - dy) {
-                    continue
+                //sample the same logical mask without allocating a stretched image
+                for row := range systemArrowHeight {
+                    if image.Pt(x, y).In(r.arrowBand(row)) {
+                        return r.RGB
+                    }
                 }
+
+                continue
             }
 
-            if r.Disk {
-                radius := r.W / 2
-                dx, dy := x - r.X - radius, y - r.Y - radius
-
-                if dx * dx + dy * dy > radius * (radius + 1) {
-                    continue
-                }
+            if r.fillsPel(x, y) {
+                return r.RGB
             }
-
-            return r.RGB
         }
     }
 
     return 0xcccccc
+}
+
+// fillsPel tests the logical ink of a solid, circular or dotted primitive.
+// The point is inside its visible top-left bounds. Use the original stroke
+// origin for the same one-pel dash phase as the control painter.
+func (r Mark) fillsPel(x, y int) bool {
+    if r.Disk {
+        radius := r.W / 2
+        dx, dy := x - r.X - radius, y - r.Y - radius
+
+        return dx * dx + dy * dy <= radius * (radius + 1)
+    }
+
+    if r.Dotted {
+        const pitch = 2 // One logical pel each for the dot and the gap.
+
+        if r.W >= r.H {
+            return (x - r.X) % pitch == 0
+        }
+
+        return (y - r.Y) % pitch == 0
+    }
+
+    return true
 }
 
 // rectMark records a packed color, bypassing any indexed GPI palette.
@@ -445,11 +493,16 @@ func (p *Presentation) dottedLine(h, x0, y0, x1, y1 int, alternate bool) {
     }
 }
 
-// offsetMarks projects one child window into the host canvas.
+// offsetMarks projects one child window and its clips into the host canvas.
 func offsetMarks(out, src []Mark, x, y int) []Mark {
     for _, mark := range src {
         mark.X += x
         mark.Y += y
+
+        if !mark.clip.Empty() {
+            mark.clip = mark.clip.Add(image.Pt(x, y))
+        }
+
         out = append(out, mark)
     }
 

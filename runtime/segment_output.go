@@ -182,62 +182,129 @@ func (m *Machine) replaySegment(h int, segment *graphicSegment) {
     }
 }
 
-// gpiDrawSegment explicitly draws one segment, including an unchained one.
+// replaySpace validates the PS before a retained draw can change its
+// device or measurements. An open segment alone permits another draw.
+func (m *Machine) replaySpace(h int) *graphicsSpace {
+    space := m.checkedSpace(h)
+
+    switch {
+        case space == nil:
+            m.pmFailure(pmerrInvHPS)
+
+        case space.options & microSpace != 0:
+            m.pmFailure(pmerrInvMicroPS)
+
+        case space.path.open:
+            m.pmFailure(pmerrInPath)
+
+        default:
+            return space
+    }
+
+    return nil
+}
+
+// startReplay handles DCTL_ERASE and resets bounds once after validation.
+// Keep the last measurement if the implicit device erase cannot complete.
+func (m *Machine) startReplay(h int) bool {
+    if m.spaces[h].controls[eraseControl] == drawControlOn && m.gpiErase(params{h}) != pmTrue {
+        return false
+    }
+
+    return m.gpiResetBoundaryData(params{h}) == pmTrue
+}
+
+// gpiDrawSegment draws one named segment, including an unchained one.
+// Reject a missing or invalid name before starting a new measurement.
 func (m *Machine) gpiDrawSegment(p params) int {
-    segment := m.space(p[0]).segments.find(p[1])
+    h, id := p[0], int(int32(p[1]))
+    space := m.replaySpace(h)
+
+    if space == nil {
+        return pmFalse
+    }
+
+    if id <= unnamedSegment {
+        return m.pmFailure(pmerrInvSegmentName)
+    }
+
+    segment := space.segments.find(id)
 
     if segment == nil {
+        return m.pmFailure(pmerrSegmentNotFound)
+    }
+
+    if !m.startReplay(h) {
         return pmFalse
     }
 
     if segment.enabled(segmentVisible) {
-        m.replaySegment(p[0], segment)
+        m.replaySegment(h, segment)
     }
 
     return pmTrue
 }
 
-// gpiDrawChain replays the visible picture in drawing priority order.
-func (m *Machine) gpiDrawChain(p params) int {
-    for _, segment := range m.space(p[0]).segments.picture {
-        if segment.enabled(segmentChained) && segment.enabled(segmentVisible) {
-            m.replaySegment(p[0], segment)
-        }
+// replayChain accumulates a single boundary over the visible chained
+// segments in priority order. An unnamed end means the entire chain.
+func (m *Machine) replayChain(h int, picture []*graphicSegment, end int) int {
+    if !m.startReplay(h) {
+        return pmFalse
     }
 
-    return pmTrue
-}
-
-// gpiDrawFrom includes both endpoints in chain order. A missing upper
-// endpoint extends the traversal to the last segment.
-func (m *Machine) gpiDrawFrom(p params) int {
-    started := false
-
-    for _, segment := range m.space(p[0]).segments.picture {
+    for _, segment := range picture {
         if !segment.enabled(segmentChained) {
             continue
         }
 
-        if segment.id == p[1] {
-            started = true
-        }
-
-        if !started {
-            continue
-        }
-
         if segment.enabled(segmentVisible) {
-            m.replaySegment(p[0], segment)
+            m.replaySegment(h, segment)
         }
 
-        if segment.id == p[2] {
+        if end != unnamedSegment && segment.id == end {
             break
         }
     }
 
-    if !started {
+    return pmTrue
+}
+
+// gpiDrawChain replays the complete picture, including an empty chain.
+func (m *Machine) gpiDrawChain(p params) int {
+    space := m.replaySpace(p[0])
+
+    if space == nil {
         return pmFalse
     }
 
-    return pmTrue
+    return m.replayChain(p[0], space.segments.picture, unnamedSegment)
+}
+
+// gpiDrawFrom draws an inclusive range. The first segment must be chained.
+// A missing, unchained or earlier end extends the range to the last segment.
+func (m *Machine) gpiDrawFrom(p params) int {
+    h, first, last := p[0], int(int32(p[1])), int(int32(p[2]))
+    space := m.replaySpace(h)
+
+    if space == nil {
+        return pmFalse
+    }
+
+    if first <= unnamedSegment || last <= unnamedSegment {
+        return m.pmFailure(pmerrInvSegmentName)
+    }
+
+    for i, segment := range space.segments.picture {
+        if segment.id != first {
+            continue
+        }
+
+        if !segment.enabled(segmentChained) {
+            return m.pmFailure(pmerrSegmentNotChained)
+        }
+
+        return m.replayChain(h, space.segments.picture[i:], last)
+    }
+
+    return m.pmFailure(pmerrSegmentNotFound)
 }

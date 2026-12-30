@@ -120,7 +120,8 @@ func (m *Machine) bitmapBlit(p params, world bool) int {
 }
 
 // drawTransfer chooses the PM drawing target before intersecting the
-// transfer with its clip region. It returns zero for an invalid target.
+// transfer with its clip region. A full client copy can finish a polling frame.
+// Return zero for an invalid target or an over-budget transfer.
 func (m *Machine) drawTransfer(h int, op *bitmapTransfer) int {
     if space := m.spaces[h]; space != nil && space.controls[displayControl] == drawControlOff {
         return 1
@@ -145,7 +146,16 @@ func (m *Machine) drawTransfer(h int, op *bitmapTransfer) int {
         op.height = op.dst.Bounds().Dy()
         m.surface.dirty = true
     } else if size := m.sizes[window]; size[0] > 0 && size[1] > 0 {
-        return m.transferWindow(h, window, op)
+        serial := m.paintSerial
+        result := m.transferWindow(h, window, op)
+
+        if result == pmTrue && m.paintSerial != serial && window == m.clientHWND && op.rop == ropSourceCopy &&
+            op.to == m.clientRect(window) && op.dst != nil && op.dst.Bounds() == op.to &&
+            m.rasterClient() {
+            m.rasterFrame = m.Presentation
+        }
+
+        return result
     } else {
         return 0
     }
@@ -186,10 +196,10 @@ func (p *Presentation) transferAreas(h int, target image.Rectangle) []image.Rect
 }
 
 // transferWindow reconstructs and replaces only the visible bands of
-// a window raster. A bounding rectangle would also erase retained text,
-// icons and inversions in the holes of a complex clip.
+// a window raster. A direct, unscaled source can replace a large area without
+// reading old marks. Preserve text, icons and inversions in the holes of a clip.
 func (m *Machine) transferWindow(h, window int, op *bitmapTransfer) int {
-    const maxWindowTransfer = 65536 // Bound scratch pixels per window blit.
+    const maxReadbackPixels = 65536 // Bound reconstruction of existing marks for a window operation.
 
     target := op.to.Intersect(m.clientRect(window))
     areas := m.transferAreas(h, target)
@@ -198,24 +208,118 @@ func (m *Machine) transferWindow(h, window int, op *bitmapTransfer) int {
         return pmTrue
     }
 
-    if target.Dx() * target.Dy() > maxWindowTransfer || len(areas) > maxWindowMarks {
+    direct := op.rop == ropSourceCopy && op.src != nil && op.from.Size() == op.to.Size()
+    sampled := op.sampledTarget()
+
+    if clipArea(areas) > maxReadbackPixels && (!direct || !regionBounds(areas).In(sampled)) {
+        //a destination-dependent operation or an incomplete source needs the bounded readback path
+        return pmFalse
+    }
+
+    if !target.In(sampled) {
+        //a skipped source sample must not erase foreground objects or count toward a frame
+        areas = markClips(areas[:0], sampled, areas)
+    }
+
+    if len(areas) > maxWindowMarks {
         return pmFalse
     }
 
     op.height = m.sizes[window][1]
+    plan := m.windowRasterPlan(window, areas)
+
+    if !m.canPublishRaster(window, plan) {
+        return pmFalse
+    }
 
     for _, area := range areas {
-        op.dst = m.windowPixels(window, area)
+        bounds := bitmapRows(area, op.height)
+
+        if direct {
+            op.dst = image.NewRGBA(bounds)
+        } else {
+            op.dst = m.windowPixels(window, area)
+        }
 
         op.copyPart(area)
-        m.retainPixels(window, area, op.dst)
+
+        if len(plan.images) != 0 && bounds == plan.images[0] {
+            m.appendImage(window, op.dst, false)
+
+            plan.images = plan.images[1:]
+        } else {
+            m.retainPixels(window, area, op.dst)
+        }
     }
 
     return pmTrue
 }
 
+// sampledTarget clips to the pels with source data without changing the
+// sampling origin. BBO_OR and BBO_AND can sample the first valid pel
+// from a cell that starts outside the bitmap when reducing an axis.
+func (op *bitmapTransfer) sampledTarget() image.Rectangle {
+    if op.src == nil || op.from.In(image.Rectangle{Max: op.src.Bounds().Size()}) {
+        return op.to
+    }
+
+    span := func(low, extent, available, output int) (int, int) {
+        skip := max(0, -low)
+        first := (skip * output + extent - 1) / extent
+        limit := min(extent, max(0, available - low))
+        end := (limit * output + extent - 1) / extent
+
+        if op.mode != bboIgnore && extent > output {
+            //the next cell boundary must fall strictly after the first available source pel
+            first = ((skip + 1) * output - 1) / extent
+        }
+
+        return first, end
+    }
+
+    bounds := op.src.Bounds()
+    left, right := span(op.from.Min.X, op.from.Dx(), bounds.Dx(), op.to.Dx())
+    bottom, top := span(op.from.Min.Y, op.from.Dy(), bounds.Dy(), op.to.Dy())
+
+    return image.Rectangle{Min: image.Pt(left, bottom), Max: image.Pt(right, top)}.Add(op.to.Min)
+}
+
+// rasterPlan reserves one complete clipped operation. Its images are
+// disjoint top-left rectangles in paint order. Runs bound the number
+// of extra solid strokes needed for any small bands.
+type rasterPlan struct {
+    images  []image.Rectangle
+    runs    int
+    glFrame bool
+}
+
+// windowRasterPlan reserves worst-case alternating colors for small bands
+// and one immutable image per dense band. Decide before sampling any source.
+func (p *Presentation) windowRasterPlan(h int, areas []image.Rectangle) rasterPlan {
+    room := min(maxWindowMarks - len(p.marks[h]), maxSessionMarks - p.markCount)
+
+    var plan rasterPlan
+
+    for _, area := range areas {
+        runs := area.Dx() * area.Dy()
+
+        if runs < maxWindowMarks && runs <= room {
+            plan.runs += runs
+            room -= runs
+        } else {
+            plan.images = append(plan.images, bitmapRows(area, p.sizes[h][1]))
+
+            room--
+        }
+    }
+
+    return plan
+}
+
 // windowPixels reconstructs the visible background for mask and color
-// operations on small child windows such as status-bar indicators.
+// operations on small child windows such as status-bar indicators. Clipped
+// source marks retain the sample origin of the original operation.
+// Preserve logical shape coverage and any reversible border in the clip.
 func (p *Presentation) windowPixels(h int, area image.Rectangle) *image.RGBA {
     height := p.sizes[h][1]
     bounds := image.Rect(area.Min.X, height - area.Max.Y, area.Max.X, height - area.Min.Y)
@@ -224,19 +328,40 @@ func (p *Presentation) windowPixels(h int, area image.Rectangle) *image.RGBA {
     draw.Draw(dst, bounds, image.NewUniform(rasterColor(p.controlFace())), image.Point{}, draw.Src)
 
     for _, mark := range p.marks[h] {
-        rect := image.Rect(mark.X, mark.Y, mark.X + mark.W, mark.Y + mark.H)
-
-        if part := rect.Intersect(bounds); !part.Empty() {
+        if part := mark.visibleBounds().Intersect(bounds); !part.Empty() {
             if mark.pixels != nil {
-                src := mark.pixels.Bounds().Min.Add(part.Min.Sub(rect.Min))
+                src := mark.pixels.Bounds().Min.Add(part.Min.Sub(image.Pt(mark.X, mark.Y)))
 
                 draw.Draw(dst, part, mark.pixels, src, draw.Src)
             } else if mark.arrow != noArrow {
-                path := controlPath{rgb: mark.RGB, points: mark.Triangle()}
+                mark.paintArrow(dst.SubImage(part).(*image.RGBA), logicalDPI)
+            } else if mark.Disk || mark.Dotted {
+                //sample only the readback clip, even for a large disk
+                ink := rasterColor(mark.RGB)
 
-                path.paint(dst, logicalDPI)
+                for y := part.Min.Y; y < part.Max.Y; y++ {
+                    for x := part.Min.X; x < part.Max.X; x++ {
+                        if mark.fillsPel(x, y) {
+                            dst.SetRGBA(x, y, ink)
+                        }
+                    }
+                }
             } else {
                 draw.Draw(dst, part, image.NewUniform(rasterColor(mark.RGB)), image.Point{}, draw.Src)
+            }
+        }
+    }
+
+    //reversible border strips are disjoint and affect the visible destination
+    for _, strip := range p.inversions.windows[h] {
+        part := bitmapRows(strip.Intersect(area), height)
+
+        for y := part.Min.Y; y < part.Max.Y; y++ {
+            for x := part.Min.X; x < part.Max.X; x++ {
+                pixel := dst.RGBAAt(x, y)
+                pixel.R, pixel.G, pixel.B = pixel.A - pixel.R, pixel.A - pixel.G, pixel.A - pixel.B
+
+                dst.SetRGBA(x, y, pixel)
             }
         }
     }
@@ -247,15 +372,50 @@ func (p *Presentation) windowPixels(h int, area image.Rectangle) *image.RGBA {
 // retainImage keeps an immutable child raster in paint order. Count images
 // and pixels independently of the bounded list of solid GPI strokes.
 func (p *Presentation) retainImage(h int, pixels *image.RGBA) {
-    bounds := pixels.Bounds()
-    count, total := 1, bounds.Dx() * bounds.Dy()
-    replaced := 0
+    p.publishImage(h, pixels, false)
+}
 
-    //keep the old display intact if the replacement exceeds a drawing limit
-    for target, marks := range p.marks {
-        for _, mark := range marks {
-            if target == h && mark.coveredBy(bounds) {
-                replaced++
+// publishImage retains an immutable raster only if its replacement fits
+// all PM budgets. A PGL swap replaces any earlier front on the same HWND.
+// A failed reservation leaves the old image and every other mark intact.
+func (p *Presentation) publishImage(h int, pixels *image.RGBA, glFrame bool) bool {
+    plan := rasterPlan{
+        images:  []image.Rectangle{pixels.Bounds()},
+        glFrame: glFrame,
+    }
+
+    if !p.canPublishRaster(h, plan) {
+        return false
+    }
+
+    p.appendImage(h, pixels, glFrame)
+
+    return true
+}
+
+// canPublishRaster checks all disjoint bands together, including replacements
+// by later bands. Keep the old display intact if any drawing limit would fail.
+func (p *Presentation) canPublishRaster(h int, plan rasterPlan) bool {
+    count := len(plan.images)
+    marks := count + plan.runs
+
+    if count == 0 {
+        return len(p.marks[h]) + marks <= maxWindowMarks && p.markCount + marks <= maxSessionMarks
+    }
+
+    if count > maxPictures {
+        return false
+    }
+
+    total := clipArea(plan.images)
+    client := p.clientRect(h)
+
+    for target, retained := range p.marks {
+        for _, mark := range retained {
+            if target == h && slices.ContainsFunc(plan.images, func(bounds image.Rectangle) bool {
+                return mark.replacedBy(bounds, client, plan.glFrame)
+            }) {
+                marks--
 
                 continue
             }
@@ -263,28 +423,31 @@ func (p *Presentation) retainImage(h int, pixels *image.RGBA) {
             if mark.pixels != nil {
                 count++
 
-                total += mark.W * mark.H
+                total += int64(mark.W) * int64(mark.H)
             }
         }
     }
 
-    if count > maxPictures || total > maxPicturePixels ||
-        len(p.marks[h]) - replaced >= maxWindowMarks || p.markCount - replaced >= maxSessionMarks {
-        return
-    }
+    return count <= maxPictures && total <= maxPicturePixels &&
+        len(p.marks[h]) + marks <= maxWindowMarks && p.markCount + marks <= maxSessionMarks
+}
 
-    height := p.sizes[h][1]
-    area := image.Rect(bounds.Min.X, height - bounds.Max.Y, bounds.Max.X, height - bounds.Min.Y)
+// appendImage commits one reserved image. All bands in the same operation
+// have already been checked against the picture, pixel and stroke budgets.
+func (p *Presentation) appendImage(h int, pixels *image.RGBA, glFrame bool) {
+    bounds := pixels.Bounds()
+    area := bitmapRows(bounds, p.sizes[h][1])
 
-    p.dropCoveredMarks(h, area)
+    p.dropReplacedMarks(h, bounds, glFrame)
     p.dropCoveredContent(h, area)
 
     p.marks[h] = append(p.marks[h], Mark{
-        X:      bounds.Min.X,
-        Y:      bounds.Min.Y,
-        W:      bounds.Dx(),
-        H:      bounds.Dy(),
-        pixels: pixels,
+        X:       bounds.Min.X,
+        Y:       bounds.Min.Y,
+        W:       bounds.Dx(),
+        H:       bounds.Dy(),
+        pixels:  pixels,
+        glFrame: glFrame,
     })
 
     p.markCount++
@@ -294,7 +457,11 @@ func (p *Presentation) retainImage(h int, pixels *image.RGBA) {
 // retainPixels replaces fully covered marks with the final blit. A dense
 // control image can need more runs than an entire window's stroke budget.
 func (p *Presentation) retainPixels(h int, area image.Rectangle, pixels *image.RGBA) {
-    if area.Dx() * area.Dy() >= maxWindowMarks {
+    //reserve for the worst case of alternating colors before erasing earlier drawing
+    runs := area.Dx() * area.Dy()
+
+    if runs >= maxWindowMarks || runs > maxWindowMarks - len(p.marks[h]) ||
+        runs > maxSessionMarks - p.markCount {
         p.retainImage(h, pixels)
 
         return

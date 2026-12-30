@@ -345,42 +345,90 @@ func (m *Machine) paintTreeStroke(h int, source, dest, stroke image.Rectangle, i
     m.paintDevice(h, bounds.Add(dest.Min), ink, false)
 }
 
-// drawComboDown retains the system bitmap as the same triangle used by PM
-// dropdown lists and scrollbars. DBM_INVERT complements the source ink
-// before scaling. The transparent corners leave the existing face intact.
-func (m *Machine) drawComboDown(target, dest, flags int) {
-    size := m.sizes[target]
-    point := m.gpiPoint(dest)
-    center := image.Pt(point[0] + comboCell / 2, point[1] + comboCell / 2)
-    glyph := systemArrow(center.X, size[1] - center.Y, true, false, false)
+// drawComboDown retains the same vector triangle as a stock drop-down.
+// A clipped bitmap keeps its full source bounds. DBM_INVERT complements
+// only the source ink, preserving the transparent corners of the glyph.
+func (m *Machine) drawComboDown(p params, target int) int {
+    cell := image.Rect(0, 0, comboCell, comboCell)
+    plan, ok := m.screenBitmapPlan(p, target, cell)
 
-    if flags & dbmInvert != 0 {
+    if !ok {
+        return pmFalse
+    }
+
+    if len(plan.parts) == 0 {
+        return pmTrue
+    }
+
+    glyph := systemArrow(comboCell / 2, comboCell / 2, true, false, false)
+
+    if p[6] & dbmInvert != 0 {
         glyph.RGB ^= rgbMask
     }
 
-    area := image.Rect(glyph.X, glyph.Y, glyph.X + glyph.W, glyph.Y + glyph.H)
-    client := image.Rect(0, 0, size[0], size[1])
+    //map the full triangle before intersecting with the visible portion
+    bounds := plan.mapGlyph(glyph.visibleBounds())
+    parts := markClips(plan.parts[:0], bounds, plan.parts)
 
-    if !area.In(client) {
-        clip := area.Intersect(client)
-
-        if !clip.Empty() {
-            rect := image.Rect(clip.Min.X, size[1] - clip.Max.Y, clip.Max.X, size[1] - clip.Min.Y)
-            pixels := m.windowPixels(target, rect)
-
-            glyph.paintArrow(pixels, logicalDPI)
-            m.retainPixels(target, rect, pixels)
-        }
-
-        return
+    if len(parts) > maxWindowMarks - len(m.marks[target]) ||
+        len(parts) > maxSessionMarks - m.markCount {
+        return pmFalse
     }
 
-    if len(m.marks[target]) < maxWindowMarks && m.markCount < maxSessionMarks {
-        m.marks[target] = append(m.marks[target], glyph)
+    if plan.area.Size() != plan.dest.Size() {
+        //keep the original sample phase when a crop cuts through a scan line
+        var rows arrowMask
+
+        for row := range rows {
+            rows[row] = plan.mapGlyph(glyph.arrowBand(row)).Sub(bounds.Min)
+        }
+
+        glyph.arrowRows = &rows
+    }
+
+    glyph.X, glyph.Y = bounds.Min.X, bounds.Min.Y
+    glyph.W, glyph.H = bounds.Dx(), bounds.Dy()
+
+    for _, part := range parts {
+        mark := glyph
+
+        if part != bounds {
+            mark.clip = part
+        }
+
+        m.marks[target] = append(m.marks[target], mark)
 
         m.markCount++
         m.paintSerial++
     }
+
+    return pmTrue
+}
+
+// bitmapSampleEdge returns the first destination pel whose center samples
+// the source at or beyond edge. Double the coordinates to keep half-pel
+// ties exact. A crop can move the full glyph left or above the origin.
+func bitmapSampleEdge(edge, source, dest int) int {
+    if edge < 0 {
+        return -((-edge * 2 * dest + source) / (2 * source))
+    }
+
+    return (edge * 2 * dest + source - 1) / (2 * source)
+}
+
+// mapGlyph projects logical glyph bounds through a WinDrawBitmap request.
+// Source and destination use top-left pels. A partial source changes the
+// destination origin, not the scale of the uncropped glyph.
+func (plan screenBitmap) mapGlyph(r image.Rectangle) image.Rectangle {
+    src, dst := plan.area.Size(), plan.dest.Size()
+    r = r.Sub(plan.area.Min)
+
+    return image.Rect(
+        bitmapSampleEdge(r.Min.X, src.X, dst.X),
+        bitmapSampleEdge(r.Min.Y, src.Y, dst.Y),
+        bitmapSampleEdge(r.Max.X, src.X, dst.X),
+        bitmapSampleEdge(r.Max.Y, src.Y, dst.Y),
+    ).Add(plan.dest.Min)
 }
 
 // drawBitmap converts OS/2 bottom-left coordinates to host top-left pixels.
@@ -415,10 +463,8 @@ func (m *Machine) drawBitmap(p params) int {
         return m.drawTreeBitmap(p)
     }
 
-    if bitmapID == comboDown && p[3] != nullPointer {
-        m.drawComboDown(target, p[3], p[6])
-
-        return pmTrue
+    if bitmapID == comboDown {
+        return m.drawComboDown(p, target)
     }
 
     im := m.bitmaps[bitmapID]
@@ -514,6 +560,12 @@ func (m *Machine) blitClient(p params, src image.Image) int {
         return pmFalse
     }
 
+    return m.composeClient(plan, src, p[6] & dbmStretch != 0)
+}
+
+// composeClient publishes the clipped bitmap or reset bands without
+// modifying a previous host snapshot. The plan is in top-left pixels.
+func (m *Machine) composeClient(plan screenBitmap, src image.Image, stretch bool) int {
     if len(plan.parts) == 0 {
         return pmTrue
     }
@@ -563,10 +615,29 @@ func (m *Machine) blitClient(p params, src image.Image) int {
         Y:       box.Min.Y,
         W:       box.Dx(),
         H:       box.Dy(),
-        Stretch: p[6] & dbmStretch != 0,
+        Stretch: stretch,
     })
 
     return pmTrue
+}
+
+// windowPicture returns the bitmap plane that a device draws above
+// ordinary GPI marks. A child stores a complete local plane even when
+// its top-left position in the host client changes.
+func (p *Presentation) windowPicture(window int) *Drawing {
+    if window == p.clientHWND && p.bandTarget == nullHandle {
+        return p.Drawing
+    }
+
+    if p.modal != nil {
+        return p.modal.pictures[window]
+    }
+
+    if p.bandTarget == window {
+        return p.DisplayDrawing()
+    }
+
+    return nil
 }
 
 // setClientDrawing replaces the full client image and detaches any retained
@@ -703,7 +774,7 @@ func (m *Machine) blitChild(p params, src image.Image) int {
     //document and the modal window's transparent bitmap planes
     if m.userButton(target) || m.paletteControl(target) || target == m.documentPane() ||
         !m.isDescendant(target, m.clientHWND) || m.modal == nil && !m.manualFrame {
-        if len(parts) > maxPictures {
+        if !m.canPublishRaster(target, rasterPlan{images: parts}) {
             return pmFalse
         }
 
@@ -711,11 +782,19 @@ func (m *Machine) blitChild(p params, src image.Image) int {
             patch := image.NewRGBA(part)
 
             copyBitmapPart(patch, dest, src, area, part)
-            m.retainImage(target, patch)
+            m.appendImage(target, patch, false)
         }
 
         return pmTrue
     }
+
+    return m.composeBand(target, bounds, plan, src)
+}
+
+// composeBand merges bitmap or reset spans into an image-backed child.
+// A previously published surface is copied before accepting another band.
+func (m *Machine) composeBand(target int, bounds image.Rectangle, plan screenBitmap, src image.Image) int {
+    w, h := bounds.Dx(), bounds.Dy()
 
     if m.bandSurface == nil || m.bandSurface.Bounds() != bounds || m.bandTarget != target {
         prior := m.Drawing
@@ -724,7 +803,7 @@ func (m *Machine) blitChild(p params, src image.Image) int {
             prior = m.modal.pictures[target]
 
             if prior == nil && !m.modal.canRetain(w * h) {
-                return 0
+                return pmFalse
             }
         } else if m.bandTarget != target {
             prior = nil
@@ -740,8 +819,8 @@ func (m *Machine) blitChild(p params, src image.Image) int {
         m.bandTarget = target
     }
 
-    for _, part := range parts {
-        copyBitmapPart(m.bandSurface, dest, src, area, part)
+    for _, part := range plan.parts {
+        copyBitmapPart(m.bandSurface, plan.dest, src, plan.area, part)
     }
 
     picture := &Drawing{
@@ -754,7 +833,7 @@ func (m *Machine) blitChild(p params, src image.Image) int {
     if m.modal == nil {
         m.Drawing = picture
 
-        return 1
+        return pmTrue
     }
 
     if m.modal.pictures == nil {
@@ -764,7 +843,7 @@ func (m *Machine) blitChild(p params, src image.Image) int {
     m.modal.pictures[target] = picture
     m.modal.picture = nil
 
-    return 1
+    return pmTrue
 }
 
 // canRetain limits the combined memory of independent child bitmap planes.

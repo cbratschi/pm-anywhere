@@ -11,7 +11,7 @@ type scrollChild struct {
     bar        verticalBar
     face       int
     horizontal bool
-    box        ControlBox       // Full PM rectangle, independent of clipping.
+    box        ControlBox        // Full PM rectangle, independent of clipping.
     visible    []image.Rectangle // Exposed pieces in client pels. Nil means the whole bar.
 }
 
@@ -77,6 +77,7 @@ func (v *ClientView) ScrollImages(dpi int) []ScrollImage {
         }
 
         budget -= layer.Rect.Dx() * layer.Rect.Dy()
+
         if child.visible != nil {
             layer = child.clipImage(layer, dpi)
         }
