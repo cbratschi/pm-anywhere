@@ -12,7 +12,7 @@
 
 **Seamless mode** — [Open File Browser in its own window](#seamless-mode) alongside your everyday apps. You can keep the Warp 4 title bar or use the one from your operating system.
 
-**[What’s new in PM Anywhere 1.2](docs/releases/1.2.md)** · [Latest published release](https://github.com/cbratschi/pm-anywhere/releases/latest) · [Compatibility](docs/compatibility.md)
+**[1.3 preview and performance results](docs/releases/1.3.md)** · [1.2 release notes](docs/releases/1.2.md) · [Latest published release](https://github.com/cbratschi/pm-anywhere/releases/latest) · [Compatibility](docs/compatibility.md)
 
 **[Play DOOM for OS/2 Warp](https://cbratschi.github.io/pm-anywhere/?launch=doom)** in the browser with music and effects. In a 1.2 native package, run `sh examples/run.sh doom` or open `examples\Doom.cmd`. Start Mixomat alongside it to adjust the balance. Version 1.2 also [selects multiple guest CPUs automatically](docs/performance.md#run-the-same-os2-program-on-multiple-cpus).
 
@@ -188,7 +188,7 @@ The default frame recreates Warp 4. Choose Warp 3, CandyBarZ, eComStation or hos
 
 ## Launch the examples
 
-The packages include [my eleven original ZIPs](apps/README.md), the two sample images and Virtual Pascal with its examples. The current native launchers retrieve DOOM, PMView and SysBench on first use and verify them before running them. Start in the extracted package, or at the root of a checkout after building the launchers. The Windows launchers can also be opened in Explorer. The Unix launcher looks for `pm`, `pmweb` and `vpc` in the package root or in the checkout's `release/` directory. Use `sh examples/run.sh help` for the complete list.
+The packages include [my eleven original ZIPs](apps/README.md), the two sample images and Virtual Pascal with its examples. The current native launchers retrieve DOOM, PMView and SysBench on first use and verify them before running them. Start in the extracted package, or at the root of a checkout after building the launchers. The Windows launchers can also be opened in Explorer. The Unix launcher looks for `pm`, `pmweb` and `vpc` in the package root or in the checkout's `release/` directory. Use `sh examples/run.sh --help` for the complete list.
 
 | Example | Windows | Linux and macOS | Program files |
 | --- | --- | --- | --- |
@@ -225,7 +225,7 @@ See the [compatibility table](docs/compatibility.md) for specific versions and t
 | [Virtual Pascal](docs/pascal.md) | Compile in the playground or use VP2 with its original text screen, menus, keyboard and mouse. |
 | [Command-line tools](docs/guide.md#run-from-powershell) | Check XML, find duplicate files and convert PMMail messages. |
 
-**Files and processes.** Independent sessions normally start with an in-memory `C:`. Imports are copies, and read-only mounts are snapshots. Use `sh examples/run.sh launcher` on a native macOS or Linux build to select an application with its own saved workspace, or run `pm -workspace <folder> <program>` explicitly. The workspace retains guest files, directory status and OS/2 extended attributes and remembers drive mappings. Select read-write explicitly in Drives or use `-mount-rw "D=folder"` with `-workspace`; guest writes remain virtual until explicit synchronization or normal guest exit. Conflicting host changes are not overwritten and pending changes remain recoverable in the workspace. Each file is limited to 16 MiB, with up to 128 files and 32 MiB of writable storage per session. Imported BMPs can contain up to four million pixels. Guests cannot open arbitrary host paths, access the host network or start host processes through the runtime.
+**Files and processes.** Independent sessions normally start with an in-memory `C:`. Imports are copies, and read-only mounts are snapshots. Use `sh examples/run.sh launcher` on a native macOS or Linux build to open the OS/2-style PM Anywhere center, with separate Programs and Tests, saved Files & Drives, Settings and Help, or run `pm -workspace <folder> <program>` explicitly. New native workspaces keep real C: files in a Finder-accessible directory and preserve directory status and exact OS/2 extended attributes in a SQLite database; remembered drive mappings remain explicit. Select read-write explicitly in Drives or use `-mount-rw "D=folder"` with `-workspace`; guest writes remain virtual until explicit synchronization or normal guest exit. Conflicting host changes are not overwritten and pending changes remain recoverable in the workspace. Each file is limited to 16 MiB, with up to 128 files and 32 MiB of writable storage per session. Imported BMPs can contain up to four million pixels. Guests cannot open arbitrary host paths, access the host network or start host processes through the runtime.
 
 **Programs and devices.** PM Anywhere loads 32-bit OS/2 LX programs, including those that call supported 16-bit services. Standalone 16-bit NE programs are outside the current scope. The LX loader accepts up to 32 application DLLs totaling 16 MiB. `DosLoadModule` can find prelinked DLLs and [selected virtual modules](docs/runtime.md#os2-tools-and-vio). Workplace Shell objects, general device drivers and arbitrary process launch are outside the current implementation.
 

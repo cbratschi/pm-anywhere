@@ -1,8 +1,8 @@
 # Release preparation
 
 The first release is [PM Anywhere 1.0](releases/1.0.md). Its Git tag is `v1.0`.
-See the [1.1 release notes](releases/1.1.md) for the previous release and the
-[1.2 release notes](releases/1.2.md) for the new packages.
+See the [1.1 release notes](releases/1.1.md), [1.2 release notes](releases/1.2.md)
+and [1.3 preview notes](releases/1.3.md) for each version's scope and measurements.
 
 Local builds and GitHub publication are separate steps. Neither building nor
 packaging updates a remote. The public site and all desktop packages include

@@ -25,7 +25,7 @@ node scripts/benchmark.cjs --host both --apps pmview,sysbench --scale 1.5 --runs
 node scripts/benchmark.cjs --host both --apps sysbench --extended --out compute.json
 ```
 
-Use `--host native` for a Go and Tk run without Playwright. It builds a temporary test executable, starts one process per sample and removes that executable at the end. Windows uses a separate desktop for the test windows and leaves your own windows alone. The default Windows library locations are `release/tk` and `release/unicorn.dll`. Set `PMANYWHERE_TK_DIR` and `PMANYWHERE_UNICORN` to use a different build. Other native hosts need a graphical session and may display the test windows. Keep the machine idle and leave those windows alone while measuring.
+Use `--host native` for a Go and Tk run without Playwright. It builds a temporary test executable, starts one process per sample and removes that executable at the end. Windows uses a separate desktop for the test windows and leaves your own windows alone. The default Windows library locations are `release/tk` and `release/unicorn.dll`. Set `PMANYWHERE_TK_DIR` and `PMANYWHERE_UNICORN` to use a different build. On macOS and Linux, a temporary link beside the test executable makes the checkout's `release/lib/pm-anywhere` bundle available for the run. A checkout without that bundle uses system library lookup. Both hosts need a graphical session and may display the test windows. Keep the machine idle and leave those windows alone while measuring.
 
 ## What gets timed
 
@@ -283,3 +283,366 @@ These individual measurements used Chrome 159 on an M3 Max with the OS/2 1.9b be
 A repeat with the 1.2 offline desktop after the Export and focus changes showed 2,125 new frames from 2,130 submissions in 61.372 s at 4× slowdown. Chrome 159.0.8154.113 displayed 34.6 frames/s with a 33 ms 95th percentile interval and an 83 ms maximum. Music and digital effects were both present. The minimum music lead was 40.7 ms with no late packets.
 
 A separate comparison used a stationary scene at 4× slowdown, generated guest PCM and bypassed Web Audio in both runs. Before the changes to x86 execution, scaling, menus and scheduling, the browser showed 145 frames in 6.702 s (21.6 frames/s). Afterward it showed 234 in the same interval (34.9 frames/s), a 61% increase. The 95th percentile interval fell from 67 to 33 ms. The animation-frame counts measure presentation opportunities. They cannot establish physical display latency or speaker quality.
+
+
+## Native x86 writable data pages
+
+Unicorn 2.1.4's dirty-store slow path repeatedly looks up the backing memory region even for ordinary writable data with no executable permission. The optional native engine patch caches those writes after the first store. It leaves executable pages, memory/TLB hooks and memory snapshots on the original path; adding a hook or changing permissions invalidates the cached entries before the operation. The build recipe enables it on Apple silicon only pending testing on other hosts. It does not change the guest ABI, OpenGL renderer or guest binaries.
+
+On the Apple M3 Max, alternating the patched and previous engine with the same native Metal renderer, generated API thunks and original Mesh Tool scene gave these results. Each run rendered 400 orbit frames, with 18,709,600 thunk calls across 22,000 batches and 401 successful hardware submissions, with no fallback. The final screenshot hashes matched exactly. The timing includes guest execution and rendering, not desktop refresh or physical display cadence.
+
+| Workload | Previous | Writable-data cache | Improvement |
+| --- | ---: | ---: | ---: |
+| Mesh Tool, 400 frames | 62.6 fps | 130.0–132.6 fps | 2.08–2.12× throughput |
+| Startup benchmark, median of three | 4.429 ms | 4.082 ms | 7.8% less time |
+| PM command benchmark, median of three | 17.084 µs | 12.711 µs | 25.6% less time |
+| Bitmap resize benchmark, median of three | 66.124 µs | 54.423 µs | 17.7% less time |
+
+The general benchmarks used the CPU renderer, identical thunk settings, three runs per engine and 500 ms per run. The separate [synthetic engine regression](../scripts/test-unicorn-data-tlb.c) verifies that optimized stores do not bypass a subsequently installed bounded write hook, changed permissions, executable code invalidation, cross-page protection or memory snapshots. Run the native runtime tests against each library using an absolute `PMANYWHERE_UNICORN` path. The original Mesh Tool fixture is private and must not be distributed.
+
+### Native queued presentation benchmark
+
+With the private original Mesh Tool archive and `2101.3DS` in a single fixture directory, build the desktop test executable and run the queued-input benchmark. The same native event dispatch, frame upload and synchronous Tk idle draw are exercised without physical keyboard injection. It checks 120 distinct frames and reports mean guest/host dispatch and idle drawing times separately. This deliberately forces each frame through the idle redraw, so it does not measure monitor refresh, input latency, or frames actually scanned out.
+
+```sh
+go test -c -o release/desktop-presentation-benchmark.test ./internal/desktop
+cd internal/desktop
+PMANYWHERE_GL_FIXTURES=/absolute/private/fixture/directory \
+PMANYWHERE_UNICORN=/absolute/path/to/libunicorn.2.dylib \
+PMANYWHERE_GL_GPU=metal PMANYWHERE_API_THUNKS=1 PMANYWHERE_GL_FAST=0 \
+PMANYWHERE_GL_UI_TEST=benchmark ../../release/desktop-presentation-benchmark.test
+```
+
+Two alternating runs per engine on the M3 Max, with identical guest inputs and 5,612,880 generated API calls in 6,600 batches per run:
+
+| Engine | Queued render sequence | Mean dispatch | Mean synchronous Tk idle |
+| --- | ---: | ---: | ---: |
+| Previous native engine | 34.9–35.1 frames/s | 15.97–16.06 ms | 11.77–11.82 ms |
+| Writable-data TLB engine | 48.5–48.7 frames/s | 7.95–7.97 ms | 11.78–11.83 ms |
+
+The engine improvement halves dispatch time; it does not change Tk's synchronous idle redraw. The native rendering stage now limits the forced redraw benchmark. Physical screen cadence still requires a visible, focused desktop measurement. Isolated trials of reusable Metal allocations (about 3% in headless throughput), shared color-texture readback (slower), direct INT3 return and fused callback setup (small/no consistent general improvement), and fully compositing the high-DPI client to a single Core Animation layer (25.7 queued frames/s instead of about 48) were not integrated. The next design should decouple the guest frame from native redraw and preserve separately rendered PM text/controls and input, rather than resampling the entire client on the CPU.
+
+### Optional independent native GL presentation layers
+
+On Apple silicon, `PMANYWHERE_GL_PLANES=1` selects a clipped, noninteractive Core Animation view for eligible plain full-client OpenGL frames. The base texture's original-resolution RGBA image and each retained device-resolution text strip have independent native layers, preserving guest text alignment without resampling the entire client in Go. Native PM controls, icons, dialogs, popups, non-GL content and contexts that cannot use the plane retain the Tk composition path. The setting is opt-in pending physical desktop review. Other hosts and DIVE video retain their existing paths.
+
+On the same optimized engine and same 120-frame native queued benchmark, two alternating Tk runs took 2.43–2.48 s (48.4–49.4 frames/s); the independent layers took 1.138–1.140 s (105.3–105.5 queued frames/s). Mean dispatch was 8.76–8.83 ms, and the synchronous Tk idle operation took less than 1 µs because it had no client redraw pending. The GPU still submits asynchronously to the compositor; this does not establish how many different frames reach a physical display.
+
+Native test-client captures at 1920 × 1260 (3× the logical dimensions) matched exactly outside the changing FPS readout: 2,418,391 of 2,419,200 pixels matched, and all 809 differing pixels were inside the FPS text. The layered test also verifies text layer trimming/restoration, fallback to Tk for an unsupported icon, reactivation, the separate native system menu, and a guest/window resize. The original GL Logo pointer-input test passed. Run the same benchmark command above with `PMANYWHERE_GL_PLANES=0` or `1` for a matched comparison; optionally specify `PMANYWHERE_GL_CLIENT_CAPTURE=/absolute/private/test-client.png` to capture only the original test client's own AppKit view after timing. Never distribute captured private fixtures. Full native tests, vet, and build-only Windows/Linux checks passed; physical input and scanout still require a visible desktop check.
+
+### Native DOOM game-clock comparison
+
+Use the original checksum-verified private `apps/dmos219s.zip` with the optional native runtime benchmark. A fresh virtual drive starts the default New Game at 640 × 400, turns using the normal guest input API, and counts 120 new DIVE frames. Audio packets are discarded without playing or saving them. Each Run is timed separately from its scheduled sleep and discarded audio. The workload obeys the game's pacing, so reported dispatch time is more informative than FPS; it is not a fixed instruction workload or a physical display measurement.
+
+```sh
+PMANYWHERE_DOOM_BENCH=1 PMANYWHERE_API_THUNKS=1 \
+PMANYWHERE_UNICORN=/absolute/path/to/libunicorn.2.dylib \
+go test ./runtime -run '^TestDoomNativePerformance$' -count=1 -v
+```
+
+Two alternating runs per native engine on the M3 Max: the previous engine delivered 35.05–35.26 frames/s and spent 15.18–15.37 ms per frame inside Run; the writable-data TLB engine delivered 35.10–35.11 frames/s and spent 10.58–11.01 ms per frame (about 29% less dispatch time at the same ~35 Hz game cadence). The independently layered OpenGL presentation option does not alter DIVE. DIVE's host palette conversion still runs on the CPU; its native video layer handles display/compositing.
+
+**Clock rollover under investigation.** Two native engines stopped in the transition into a new game after a change of minute. In an isolated test, only the timestamp returned to the guest was shifted. The host scheduler kept its normal clock. Of 20 runs crossing from second 59 to second 0, 14 exhausted the existing 30 million instruction allowance after `DosGetDateTime`. All 20 matched runs crossing from second 15 to 16 succeeded. These samples varied the crossing time from 40 to 400 ms after the first guest clock read. A rollover outside the transition could succeed.
+
+The guest register value of −2,099 at the stop is consistent with a calculation using only seconds and hundredths at 35 ticks per second. [IBM's clock specification](https://ftpmirror.your.org/pub/misc/bitsavers/pdf/ibm/pc/os2/OS2_2.x/IBM_OS2_2.0_Technical_Library_1992/S10G-6263-00_OS2_2.0_Control_Program_Programming_Reference_199203.pdf#page=140) gives minutes and seconds separate fields. Compare on OS/2 using [MM03](os2-checks-1.3.md#application-comparisons) before attributing this to the original program. Keep the normal wall clock and execution bounds. Report any failed runs separately from successful frame timings.
+
+### Optional batched indexed DIVE transfer
+
+The native Apple silicon `PMANYWHERE_DIVE_BATCH=1` experiment combines the indexed palette expansion and the ordinary Unicorn guest framebuffer row writes in one native call. The guest still receives the same BGR4 rows, the immutable host snapshot still receives RGBA, and clipping/crop/scale orientation use the same precomputed source coordinates. It does not map guest pointers into the host or require a GPU transfer. Only fully covered indexed screen frames take this path; partial visible-region, direct-color and offscreen blits retain the reference Go implementation. The default non-batched path retains its original allocation count. Other hosts, including WebAssembly, do not select the native batch.
+
+Three alternating synthetic native runs per mode, 500 ms per run, same M3 Max and optimized Unicorn:
+
+| DIVE workload | Reference median | Batched median | Speedup |
+| --- | ---: | ---: | ---: |
+| Indexed 320 × 200 | 116.7 µs | 55.2 µs | 2.11× |
+| Indexed 640 × 400 | 187.1 µs | 120.2 µs | 1.56× |
+
+The actual DOOM game remained at ~35 fps and its guest dispatch measurements overlapped (10.74–10.99 ms without batching, 10.42–10.79 ms with batching). A separate sampled run confirmed 120 native indexed batches for 120 new frames. The DIVE change optimizes transfer overhead, not the guest's software renderer. Profiling still identified Unicorn's x86 condition-code helpers, instruction-count hook and exit checks as native CPU costs. A GPU palette kernel would not remove these and would still need to keep the guest framebuffer coherent.
+
+The exact native parity regression compares the complete BGR4 screen including untouched guard bytes, opaque host RGBA, padded source stride, nonzero source/destination origins, unscaled/doubled/fractional/reflected and clipped frames, and the reference partial-visibility fallback. Use:
+
+```sh
+PMANYWHERE_DIVE_BATCH=1 PMANYWHERE_UNICORN=/absolute/path/to/libunicorn.2.dylib \
+go test ./runtime -run '^TestDive' -count=1 -v
+```
+
+Native tests, vet, Windows/Linux amd64 build checks and WebAssembly test compilation passed. The feature remains opt-in for review.
+
+### Opt-in trusted device-hook block counting
+
+The native Unicorn block-counter optimization deliberately falls back to instruction-by-instruction counting when a guest installs hooks that might redirect, stop, or recursively enter its CPU. The tested DOOM archive has no executable-writable objects but installs two I/O permission-level port callbacks, which previously disabled block counting. PM Anywhere's actual sound callbacks only manipulate device state. The Apple silicon build can now explicitly identify the two exact IN and OUT hook handles using the private engine extension. All other hooks/protection conditions still use the established conservative checks, and adding any instruction hook revokes that trust. The opt-in setting `PMANYWHERE_PORT_BLOCK_COUNT=1` only activates when the loaded library supports the private extension; a refusal leaves the original counting path. Never enable this contract for arbitrary callbacks that can redirect or stop guest execution.
+
+In alternating runs on the same native test engine (DIVE batch enabled), DOOM's dispatch per 120 new video frames was 10.48–10.93 ms with the original counting fallback versus 6.60–7.29 ms with explicitly trusted port callbacks. Startup was 101.6–127.9 ms versus 33.8–34.4 ms. Actual game cadence remained about 35 Hz. The [synthetic exact-count test](../scripts/test-unicorn-port-count.c) verifies each instruction boundary, repeated single-instruction resume, IN/OUT data and counts, late code trace, rejection and revocation on a new untrusted port hook, including warmed translations. The native suite, sound-device/isolated ports tests, previous native data-page safety harness, vet, Windows/Linux build checks, and WebAssembly test compilation passed. The extension remains opt-in for independent review before default activation.
+
+For the same silent local original fixture, run the native DOOM comparison above with `PMANYWHERE_DIVE_BATCH=1` and compare `PMANYWHERE_PORT_BLOCK_COUNT=0` or `1` against the identical new engine library.
+
+### Inline native x86 exit checks on Apple silicon
+
+The previous engine emitted a host helper call after a guest memory access just to test for a pending execution exit. The AArch64 emitter now emits the exact same flag load and branch over the helper when the flag's sign bit is clear. The slow case still uses the original call, with the existing register synchronization and recovery code. This changes neither guest instruction counting nor memory callback/fault semantics. The recipe compiles the change only for Apple silicon; other native targets and WebAssembly remain unchanged.
+
+In the initial private A/B study (same trusted port/count and indexed-DIVE batch settings), DOOM's per-frame dispatch went from 7.41–7.65 ms to 5.42–5.45 ms. Repeating with the exact pinned recipe-built engines on an idle M3 Max gave 5.79–6.24 ms (previous) and 4.86–4.88 ms (inline), paired frame count 120 and approximately 35.1 frames/s for both. A further integrated run gave 6.60 ms, so processing time varies with host load. At the final matched 4.87 ms, the guest dispatch uses about 17% of the 28.6 ms game-tick interval; the original measured 15.2–15.4 ms consumed about 53%. DOOM's gameplay clock is not an uncapped display benchmark.
+
+Original Mesh Tool, same 400 headless frames and exact API count: 130.2–132.2 fps (previous) versus 145.5 fps (inline), identical screenshot hash and zero hardware fallback. The final queued native desktop benchmark using independent GL presentation layers measured 101.7 frames/s before and 117.3 frames/s afterward (not physical scanout). Small generic PM command/startup benchmarks were noisy and do not establish a material improvement by themselves.
+
+The [synthetic exit regression](../scripts/test-unicorn-inline-exit.c) produced 42 byte-for-byte matching guest register, memory, return-code and callback-count outcome records across the previous and inline engines, including memory hooks that stop execution and missing-page maps, protection failures and exact count boundaries. Existing trusted-port and data-page safety harnesses also passed. Full native tests, vet, Windows/Linux cross-builds and WebAssembly test compilation passed. The native samples now predominantly contain generated JIT code rather than repeated exit helpers; the next major CPU comparison should be a separate alternative dynamic translator proof of concept with identical guest semantics and inputs.
+
+### Time to the first native window
+
+On an M3 Max, two paired launches each of Bitmap Viewer, File Browser, Editor+ and Mixomat compared the previous startup path with exact Core Text family matching and deferred fallback Dock icon setup. Both used the same terminal, engine and 144 DPI setting. Each pair had identical logical API call counts for all 17 measured steps, including startup, pointer movement and resizing.
+
+| Median across eight launches per build | Before | After |
+| --- | ---: | ---: |
+| First host render | 523.44 ms | 245.28 ms |
+| Whole measured open step | 548.73 ms | 279.22 ms |
+
+The host render time fell by 53%. These short runs include warm caches. The open step includes guest preparation and execution. It excludes process creation and physical display refresh. Reproduce with a terminal attached because redirecting standard input changes the startup environment.
+
+### Independent native checks
+
+The Apple silicon comparison used the original Mesh Tool and the same 400-frame input on both sides of the API thunk corrections. Three alternating pairs gave median rates of 146.2 and 146.8 frames/s with the same final picture and 46,853 logical calls per frame. The corrections cover short stack ranges, segment selection and instruction limits. The small difference between the rates is within run-to-run variation.
+
+Two more 120-frame runs per presentation path measured 50.5–50.8 frames/s through Tk and 114.9–116.3 frames/s through the separate layers. Both paths received queued input. Screen refresh and device latency still require a physical test. The separate silent DOOM run measured 15.73 ms per frame on the original engine and 5.77 ms with the experimental engine settings. Both observed the game clock described above.
+
+One engine contract check remains open. In both the prior library and the optimized test library, a warmed translation could survive an execute-permission change made through `uc_mem_protect` with the stop address set to zero. Restoring permission after rewriting the page could then return the earlier value. The same check with an explicit nonzero stop passed. The current PM runtime does not change permissions through this API. Recheck revocation, writes and subsequent instruction fetches before using that path or widening the optimization.
+
+## Alternative 32-bit CPU translation study (Apple silicon)
+
+The native Windows x64 release also uses Unicorn 2.1.4 (a 64-bit DLL with the
+32-bit x86 guest engine); it does not execute OS/2 code directly. The same
+guest CPU contract should apply to every backend.
+
+The synthetic [throughput probe](../scripts/test-cpu-throughput.c) runs two
+fixed 32-bit x86 instruction loops, with 12 million arithmetic instructions
+and 18 million indexed-memory instructions over 64 KiB of data. It compares
+registers and a memory fingerprint with an independently compiled native C
+implementation. Initialization, checksum calculations and the warm-up
+iteration are excluded from the measurements. This is not an OS/2 application
+or frame-rate benchmark.
+
+A separate experimental reference used [FEXCore at e2f973f](https://github.com/FEX-Emu/FEX/tree/e2f973fe931e6dc2ce523795e51ca1ac3ca85816)
+with the Darwin port from [Neo98 at c294a09](https://github.com/horvath456/neo98/tree/c294a09605c224d7f4f42a995256547b1876ccd4).
+The original FEX source is MIT-licensed and the Neo98 adapter and its patches
+must undergo a separate license review; no Neo98 code has been integrated
+into PM Anywhere. Both references ran natively on the M3 Max in the same
+restricted experimental process sandbox, using only synthetic instructions.
+Alternating two runs of five measured samples per backend gave:
+
+| Workload | Optimized Unicorn | FEX reference | Native C (Unicorn / FEX process) | FEX speedup |
+| --- | ---: | ---: | ---: | ---: |
+| Integer arithmetic | 4.844 ms | 2.160 ms | 2.395 / 2.165 ms | 2.24× |
+| Indexed memory | 9.052 ms | 1.686 ms | 1.588 / 1.551 ms | 5.37× |
+
+Median elapsed time, identical guest inputs and checksums. Arithmetic:
+`80f5a99b:05e6a6a3:0:0000000000000000`. Memory:
+`f2ef50a2:3635598d:1152:da9281fa62a43bcb`. Unicorn stops at the precise
+instruction budget; the reference stops at the known end PC instead. CPU
+frequency varied across rounds. No OS/2 program has run on the reference
+backend, and these results cannot predict application speedup.
+
+The [CPU contract probe](../scripts/test-cpu-contract.c) exposes eight
+observable cases to compare with alternative engines:
+
+| Case | Current Unicorn | FEX reference |
+| --- | --- | --- |
+| Read from read-only page | Reads expected value | Same |
+| Write to read-only page | Protection fault | Same |
+| Read or write unmapped page | Fault | Same |
+| Write crossing into read-only page | Fault, read-only neighbor unchanged | Same |
+| Fetch from non-executable guest page | Execute protection fault | Incorrectly executes |
+| Execute exactly one instruction | One executed | Three executed |
+| Unhandled INT3 followed by INC | Stops at trap boundary | Executes INC |
+
+In the reference, rebasing and explicit data-page checks protect neighboring
+4 KiB guest pages within a 16 KiB macOS host page in the tested cases. This
+is not proof of full isolation. Exact budgets, execution permissions,
+API traps, 16-bit support, segment and FS/TIB semantics, context switching,
+fault recovery, self-modifying code and host-memory isolation must be
+validated before any replacement. Both probes were compiled against the
+latest private Unicorn library with warnings enabled; all checksum checks
+passed and the eight contract output records matched the original suite.
+
+[Box64 at da7b268](https://github.com/ptitSeb/box64/tree/da7b2685679f678a01fe9bdcf5e8159e97ac8b3c)
+is another MIT-licensed ARM64 dynamic translator. Box32 support is enabled
+by default; the documented M1 configuration targets Asahi Linux. A native
+Darwin CMake configure attempt with M1, Box32 and libbox64 enabled failed at
+the Linux libc obstack layout check. The public libbox64 API embeds x86-64
+ELF libraries rather than exposing a raw 32-bit guest CPU. The separate
+WOWBox64 target builds a Windows ARM64 PE DLL for x86 execution and may be
+a useful starting point for a native CPU-only port; it still depends on
+Windows-specific runtime and memory services. No native Darwin execution
+or comparable performance measurements have been obtained for Box64.
+See [upstream build instructions](https://github.com/ptitSeb/box64/blob/da7b2685679f678a01fe9bdcf5e8159e97ac8b3c/docs/COMPILE.md).
+
+Keep the verified Unicorn backend while developing alternatives behind a
+separate CPU adapter. First establish the contract and license suitability,
+then compare OS/2 applications and API crossing overhead on the same host.
+
+To compile the independent Unicorn probes on Apple silicon, use the
+headers of the pinned source and the corresponding built dylib:
+
+```sh
+clang -O3 -Wall -Wextra -Werror -I"$UNICORN_INCLUDE" \
+    scripts/test-cpu-throughput.c "$UNICORN_LIBRARY" \
+    -Wl,-rpath,"$(dirname "$UNICORN_LIBRARY")" -o /tmp/pm-cpu-throughput
+clang -O3 -Wall -Wextra -Werror -I"$UNICORN_INCLUDE" \
+    scripts/test-cpu-contract.c "$UNICORN_LIBRARY" \
+    -Wl,-rpath,"$(dirname "$UNICORN_LIBRARY")" -o /tmp/pm-cpu-contract
+/tmp/pm-cpu-throughput
+/tmp/pm-cpu-contract
+```
+
+The contract probe prints the return code, stopping PC, EAX and EBX, and
+neighbor checksum value; compare the output before treating another
+backend as equivalent.
+
+### Synthetic API boundary comparison and CPU contract follow-up
+
+The original guest import stubs are INT3 followed by RET. A synthetic loop
+exercises 50,000 such calls, verifying the guest PC, return address, ESP,
+ECX, EAX, final state, number of calls and CPU entries. The native Go probe
+also requests a nonzero instruction budget. No application API or guest
+application is involved. In each mode, two alternating runs of five samples
+were measured after warm-up on the same M3 Max; the figures are medians.
+
+The first experiment used a nonzero end PC. That makes Unicorn invalidate
+translated blocks at the exit address after every run (see
+`resume_all_vcpus` in Unicorn 2.1.4), which is unlike PM Anywhere's normal
+`untilTrap = 0` execution. It overstated the potential speedup. The corrected
+probe uses a separate INT3 return sentinel and no end PC:
+
+| Engine and handling path | ns/call |
+| --- | ---: |
+| Unicorn, C, external INT3 stop and resume | 292.9 |
+| Unicorn, C, internal interrupt hook | 166.1 |
+| FEX reference, C, external INT3 stop and resume | 106.25 |
+| FEX reference, C, internal interrupt hook | 100.25 |
+| FEX reference, C, pre-instruction gate with external stop | 132.4 |
+| FEX reference, C, pre-instruction gate with internal handler | 42.15 |
+| Unicorn, Go, separate external frame accesses | 597.8 |
+| Unicorn, Go, fused external frame read | 460.95 |
+| Unicorn, Go, internal callback with separate frame accesses | 485.5 |
+| Unicorn, Go, internal callback with fused frame read | 375.2 |
+
+The pre-instruction reference hook advances past INT3 before exposing the
+same PC and stack contract; the interrupt hook observes the actual INT3.
+The external mode enters the engine 50,001 times, while the internal mode
+does so once. The native Go external fused frame probe is illustrative, not
+the exact production bridge: PM Anywhere also fuses the run and reading the
+flat frame into a single cgo crossing. The measured 1.23× Go improvement
+does not establish a production performance gain. Callback reentrancy,
+waiting APIs, guest exceptions, thread/segment state and bounded scheduling
+still require tests. FEX is approximately 2.76× faster for the raw external
+C stop/resume case, but the test does not exercise exact FEX budgets.
+
+A second, separate FEX reference experiment corrected its decoder's
+read-permission check to check execution permission; it also invalidated
+cached translations on permission changes. Its cross-page fetch fault
+prototype records the denied instruction byte and invalidates a faulting
+translation when either page is mapped or protected. Eleven synthetic
+fetch results now match current Unicorn exactly: initial executable
+fetch, non-executable adjacent page, execution revoked after warming,
+execute-only grant, neighbor grant, unmapped fetch, instruction split
+across a page boundary with permission denied/granted/revoked, and an
+unmapped second page followed by mapping. This is narrow prototype
+evidence, not proof of safe memory isolation. A production-quality decoder
+must carry exact fault metadata rather than relying on the reference
+prototype's most recent refused address.
+
+To explore exact instruction limits, FEX's one-instruction block mode
+(`NEO98_FEX_MAXINST=1 NEO98_FEX_MULTIBLOCK=0`) with a stopping budget hook
+matched the expected state at all 12 limits of a short branching loop and
+12 successive single-step resumes. The default block budget does not
+have this property. Using the same synthetic throughput workloads, this
+slow reference mode cost 8.60 ms for arithmetic and 9.42 ms for indexed
+memory, versus 1.977 ms and 1.674 ms in the normal-block reference with
+the execute-permission prototype. These five-sample medians were measured
+separately from the prior matched comparison.
+
+The architecture to investigate is an exact budget charged by the number
+of guest instructions in each compiled block, with a precise tail path
+when fewer instructions remain than the next block contains. Account for
+partial execution on faults, guest traps, direct and indirect branches,
+REP instructions, code invalidation, callbacks and context switches.
+Preserve the existing verified Unicorn implementation until a complete
+CPU-contract suite and actual PM application benchmarks pass. The
+experimental FEX adapter and its modifications remain in private
+research; they are not PM Anywhere source.
+
+### Exact instruction-budget reference experiment
+
+The next isolated FEX research variant charges the decoded guest instruction
+count at each compiled guest-block head, instead of counting each block as
+one instruction. If the next block does not fit, it preserves the remaining
+budget and compiles a temporary bounded tail. The initial prototype
+invalidated the hot translation to compile the tail; the subsequent variant
+uses the uncached dispatcher compilation path and keeps normal cached
+blocks and links. This is a private research modification of FEXCore and the
+Neo98 reference adapter, not a PM Anywhere implementation.
+
+The initial matched 10-sample comparison with real instruction bounds
+and no end PC measured 4.389 / 9.042 ms (arithmetic / indexed-memory) on
+Unicorn and 2.272 / 1.926 ms on the FEX reference. Final repeated-slice
+tests exercised the real PM Anywhere transfer, frame and interactive
+instruction limits. The final reference also includes the repeated
+memory-string changes below.
+
+| Exact budget per slice | Unicorn arithmetic | FEX arithmetic | Unicorn indexed memory | FEX indexed memory |
+| --- | ---: | ---: | ---: | ---: |
+| 65,536 | 5.451 ms | 3.135 ms | 9.133 ms | 2.544 ms |
+| 262,144 | 5.590 ms | 2.275 ms | 9.496 ms | 1.978 ms |
+| 3,000,000 | 4.492 ms | 2.442 ms | 9.318 ms | 1.827 ms |
+
+Each row is two reversed-order runs of five measured samples per engine
+on M3 Max, using the same synthetic instruction loops and final checksums.
+Both engines stop according to the instruction budget. Every intermediate
+warm-up PC and EAX/EDX/ECX/ESI snapshot matched (459, 115 and 10
+boundaries, respectively, in each comparison pass). The 262,144-instruction
+case is 2.46× faster for arithmetic and 4.80× for indexed memory.
+The single-instruction fallback is not used for these read/execute code
+workloads. Benchmark speedups do not establish application-level speedup.
+
+Unicorn's instruction counting treats REP memory-string iterations as
+individual budget units, including a zero-count exit when the loop runs
+to completion. The initial block-count variant incorrectly ran the entire
+REP in one budget unit. The latest private prototype ends the decoded
+guest block at the repeated string operation, excludes that operation from
+the static count, and meters the dynamically generated iteration loop.
+In 32-bit mode it retains architectural pointers, counter and comparison
+flags at every budget boundary. The 136 string checks matched the
+Unicorn results exactly: MOVS (byte, word and dword, reverse direction,
+zero count and repaired page fault), STOS, LODS, CMPS and SCAS, including
+conditional early termination. These tests include return code, PC,
+general registers, condition flags, output fingerprint and repair count.
+Address-size overrides, REP port string operations, broader segment
+semantics and all fault combinations remain unverified.
+
+A separate matched benchmark processes 2 MiB of synthetic data with
+262,144-instruction slices. It verifies all bytes, remaining count,
+stopping PC and final source/destination registers; median of ten measured
+samples per engine:
+
+| String workload | Unicorn | FEX reference | Speedup |
+| --- | ---: | ---: | ---: |
+| REP MOVSB | 61.325 ms | 2.045 ms | 30.0× |
+| REP STOSD | 1.094 ms | 0.393 ms | 2.79× |
+
+The final reference matched 37 additional edge outcomes (traps, invalid
+opcodes, unmapped and repaired reads, call/return, REP and the conservative
+self-modifying-code mode), 11 execute-permission outcomes and the earlier
+24 loop-limit/resume checks. In the self-modifying-code test, normal block
+metering still overcharges instructions when the engine exits to restart a
+write. Four of the five normal-mode restart checks differed from Unicorn. Configuring single-instruction blocks matches all five tested
+Unicorn restart states. A production adapter needs to select that
+conservative path, or the existing Unicorn backend, whenever executable
+memory can also be written; mapping and permission changes must revoke
+fast metering safely. It must also account for actual completed progress
+on any mid-block restart, nested callbacks, cancellation, context
+switches, cache/translation lifetime and guest 16-bit execution.
+The temporary tail code is uncached and may increase compilation and code
+buffer pressure; long-running workloads must be checked.
+
+No application has been run on the FEX reference. Its upstream source is
+MIT-licensed; the isolated reference adapter/patches still require license
+review. Keep the verified production Unicorn implementation and establish
+a comprehensive CPU acceptance suite and independent actual application
+comparison before any integration.

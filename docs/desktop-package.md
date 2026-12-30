@@ -1,8 +1,22 @@
-# PM Anywhere 1.2
+# PM Anywhere 1.3
 
 I wanted to see the OS/2 programs I remember from the ’90s running on the computers we use today. I started with my own applications because I know how they should behave. This package runs their original, unmodified OS/2 executables.
 
 **Try the included examples first.** PM Anywhere implements only a subset of the OS/2 APIs. Your own EXE may need additional API functions to start or to use a particular feature.
+
+## Start the native launcher
+
+Run `PMAnywhere.exe -launcher` on Windows or `sh examples/run.sh launcher`
+on macOS or Linux. Open a program, double-click a favorite or right-click
+the notebook border to switch pages. Use **Files & Drives** to view or
+export a file, reveal the saved C: directory or mount a host folder.
+
+Each persistent program gets its own saved C: drive. Native files and
+SQLite metadata belong together. Back up the entire workspace before
+converting a legacy profile. Keep older launchers away from converted
+profiles. Folder mounts default to read-only. An explicit read-write
+mount synchronizes on request or normal exit. Resolve any conflicting
+host edits before retrying a save.
 
 ## Open the desktop
 
@@ -57,7 +71,7 @@ To adjust sound, run `sh examples/run.sh mixomat` in another terminal, open `exa
 
 ## Use more than one processor
 
-Version 1.2 automatically selects up to 16 guest processors on native hosts and up to four in a browser with Web Workers. A program needs independent worker threads to benefit. To compare the same program on one CPU, run `./pm -cpus 1 ./APP.EXE` or `pm.exe -cpus 1 APP.EXE`. See the [1.2 measurements](https://github.com/cbratschi/pm-anywhere/blob/main/docs/performance.md#native-comparison-of-11-and-12).
+PM Anywhere automatically selects up to 16 guest processors on native hosts and up to four in a browser with Web Workers. A program needs independent worker threads to benefit. To compare the same program on one CPU, run `./pm -cpus 1 ./APP.EXE` or `pm.exe -cpus 1 APP.EXE`. See the [1.2 measurements](https://github.com/cbratschi/pm-anywhere/blob/main/docs/performance.md#native-comparison-of-11-and-12).
 
 ## Open your own program
 
@@ -65,7 +79,7 @@ Version 1.2 automatically selects up to 16 guest processors on native hosts and 
 - On Linux or macOS, run `./pm ./APP.EXE`.
 - In the browser, drop an EXE or ZIP onto the desktop. Choose the executable if the archive contains several programs.
 
-PM Anywhere loads 32-bit OS/2 LX executables. Each process has its own virtual drive. Export files you want to keep before closing a session. Use only trusted programs. The virtual drive does not provide OS-level security isolation.
+PM Anywhere loads 32-bit OS/2 LX executables. Direct launches without a workspace use a temporary drive. Export files you want to keep before closing a temporary session. Use only trusted programs. The virtual drive does not provide OS-level security isolation.
 
 ## Compile an OS/2 program
 
