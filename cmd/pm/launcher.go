@@ -21,6 +21,8 @@ type launcherApp struct {
     key, name, detail, archive, member, example string
     category, tags                              string // Optional search labels supplied by a local catalog.
     fileBrowser, transient, demo, zipFolder     bool
+    terminal                                    bool   // Open an OS/2 VIO window for a text application.
+    prompt                                      bool   // Run the selected local interpreter on a transient C: drive.
     starterFiles                                bool   // Supply the packaged documents and the selected ZIP's files.
     clientSize                                  string // Optional initial client area in logical PM pels.
     imports                                     []string
@@ -50,6 +52,7 @@ type localLauncherApp struct {
     Tags                                                     []string // Individual display labels in the order chosen by the user.
     Imports                                                  []string
     Transient, Demo, ZIPFolder                               bool
+    VIO                                                      bool   // Use a windowed text session instead of PM.
     ClientSize                                               string // WIDTHxHEIGHT in logical PM pels, independent of host scaling.
 }
 
@@ -180,6 +183,7 @@ func loadLauncherCatalog(filename string) ([]launcherApp, error) {
             transient:  row.Transient || program.IsHelpFile(archive),
             demo:       row.Demo,
             zipFolder:  row.ZIPFolder,
+            terminal:   row.VIO,
             importDir:  row.ImportDir,
             guestArgs:  row.Arguments,
             clientSize: row.ClientSize,
@@ -199,6 +203,10 @@ func loadLauncherCatalog(filename string) ([]launcherApp, error) {
 // later launches. Import samples only once. Linked libraries remain
 // required on every launch and participate in the workspace fingerprint.
 func (app launcherApp) arguments(base string, opts desktop.Options) []string {
+    if app.prompt {
+        return []string{"-prompt", app.archive}
+    }
+
     args := []string{"-lang", opts.Language, "-theme", opts.Theme}
     profile := filepath.Join(base, app.key)
 
@@ -217,6 +225,10 @@ func (app launcherApp) arguments(base string, opts desktop.Options) []string {
             if app.zipFolder {
                 args = append(args, "-zip-folder")
             }
+    }
+
+    if app.terminal {
+        args = append(args, "-vio")
     }
 
     if app.importDir != "" {
@@ -297,7 +309,9 @@ func runLauncher(opts desktop.Options, base, catalogFile string) error {
         return err
     }
 
-    catalog := append(append([]launcherApp(nil), launcherApps...), local...)
+    catalog := append(append([]launcherApp(nil), launcherApps...), launcherTerminals(executable)...)
+
+    catalog = append(catalog, local...)
 
     for _, source := range registered {
         catalog = append(catalog, source.application())

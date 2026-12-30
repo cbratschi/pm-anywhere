@@ -46,6 +46,10 @@ func runPrompt(executable string, o options, tools []string) error {
         return err
     }
 
+    finishActivity := beginLaunchActivity()
+
+    defer finishActivity()
+
     return desktop.RunTerminal(prompt)
 }
 
