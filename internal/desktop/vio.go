@@ -87,12 +87,30 @@ func runTerminalImage(image []byte, processors int) error {
         return nil
     }
 
-    //reuse the Tk root for each PM program while the IDE retains its own toplevel
+    return runTerminalWindow(child)
+}
+
+// runTerminalWindow reuses the PM root while preserving the VIO toplevel
+// and its keyboard queue until the child window has closed.
+func runTerminalWindow(child *pm.Machine) error {
     call("wm", "withdraw", ".terminal")
 
     defer call("wm", "deiconify", ".terminal")
 
     return Run(child, Options{Theme: "warp4", Language: "en"})
+}
+
+// runTerminalHelp opens the guest's book in the ordinary PM help viewer.
+func runTerminalHelp(book *pm.TerminalHelp) error {
+    reader, err := pm.NewHelpViewerAt(book.Name, book.Data, book.Keyword)
+
+    if err != nil {
+        return err
+    }
+
+    defer reader.Close()
+
+    return runTerminalWindow(reader)
 }
 
 // pollTerminal processes native window events while the terminal waits for
@@ -217,15 +235,21 @@ func RunTerminal(m *pm.Machine) (err error) {
             return nil
         }
 
-        if image := m.TakeTerminalLaunch(); image != nil {
-            if err := runTerminalImage(image, m.Processors()); err != nil {
-                call(
-                    "tk_messageBox",
-                    "-parent", ".terminal",
-                    "-icon", "error",
-                    "-message", err.Error(),
-                )
-            }
+        var childErr error
+
+        if book := m.TakeTerminalHelp(); book != nil {
+            childErr = runTerminalHelp(book)
+        } else if image := m.TakeTerminalLaunch(); image != nil {
+            childErr = runTerminalImage(image, m.Processors())
+        }
+
+        if childErr != nil {
+            call(
+                "tk_messageBox",
+                "-parent", ".terminal",
+                "-icon", "error",
+                "-message", childErr.Error(),
+            )
         }
     }
 

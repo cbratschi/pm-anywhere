@@ -204,6 +204,14 @@ func action(_ js.Value, args []js.Value) (result any) {
                 preparedKit = nil
             }
 
+            if book := guest.TakeTerminalHelp(); book != nil {
+                view["help"] = map[string]any{
+                    "name":    book.Name,
+                    "data":    browserBytes(book.Data),
+                    "keyword": book.Keyword,
+                }
+            }
+
             if image := guest.TakeTerminalLaunch(); image != nil {
                 out := js.Global().Get("Uint8Array").New(len(image))
 
@@ -497,7 +505,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             archive := bytesFrom(args[2])
 
             if !independent && program.IsHelpFile(args[1].String()) {
-                reader, err := pm.NewHelpViewer(args[1].String(), archive)
+                reader, err := pm.NewHelpViewerAt(args[1].String(), archive, line)
 
                 if err != nil {
                     return err.Error()

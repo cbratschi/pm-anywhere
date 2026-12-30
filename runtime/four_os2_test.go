@@ -39,6 +39,10 @@ func TestOriginal4OS2(t *testing.T) {
         t.Fatal(err)
     }
 
+    if _, err := m.Drive.Put("4OS2.INF", privateGuestFile(t, dir, "4OS2.INF")); err != nil {
+        t.Fatal(err)
+    }
+
     settings, err := os.ReadFile("../examples/text/4OS2.INI")
 
     if err != nil {
@@ -106,6 +110,44 @@ func TestOriginal4OS2(t *testing.T) {
 
     if m.Title() != "live" || !strings.Contains(shellScreen(t, m), "Usage: HISTORY") {
         t.Fatal(m.Title(), shellScreen(t, m))
+    }
+
+    //check HELP through WinStartApp without the optional system volume
+    //and VIEW through a separate DosStartSession request
+    for _, test := range []struct {
+        command string
+        title   string
+    }{{
+        command: "help",
+        title:   "Contents",
+    }, {
+        command: "help dir",
+        title:   "DIR - Display directories",
+    }, {
+        command: "view 4os2.inf",
+        title:   "Contents",
+    }} {
+        submit(test.command)
+
+        book := m.TakeTerminalHelp()
+
+        if book == nil || book.Name != "4OS2.INF" || m.TakeTerminalHelp() != nil {
+            t.Fatal("missing or repeated VIEW request", test.command, shellScreen(t, m))
+        }
+
+        reader, err := NewHelpViewerAt(book.Name, book.Data, book.Keyword)
+
+        if err != nil {
+            t.Fatal(err)
+        }
+
+        title := reader.viewer.page.title
+
+        reader.Close()
+
+        if title != test.title || m.Stopped() {
+            t.Fatalf("%s opened %q or closed the shell", test.command, title)
+        }
     }
 
     submit("cd ..")

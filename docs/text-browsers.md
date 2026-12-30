@@ -207,7 +207,8 @@ is passed to the host shell.
 
 The [Netlabs command processor](https://trac.netlabs.org/4os2) runs as
 an original LX guest. Keep a private ZIP at `release/guest/4os2/4os2.zip`
-with the unmodified `4OS2.EXE`, `JPOS2DLL.DLL` and `4OS2H.MSG` at its root.
+with the unmodified `4OS2.EXE`, `JPOS2DLL.DLL`, `4OS2H.MSG` and `4OS2.INF`
+at its root. The INF file supplies the original help contents.
 Restart the workplace and select **Programs → System → 4OS2**, or run
 `sh examples/run.sh 4os2` to open a temporary virtual drive. A local
 catalog can set `"VIO": true` on other text programs to select a terminal
@@ -222,8 +223,14 @@ The shell chooses the caption and directory colors. The runtime reads
 external MKMSGF v2 text from the current directory or the guest DPATH.
 Embedded catalogs and VIO icon changes are outside this initial support.
 
+Use `help` to open the contents, `help dir` to go to the directory
+command or `view 4os2.inf` to open the book directly. The original shell
+asks for the optional system command reference as well. The reader can
+open the installed 4OS2 volume on its own. Compare topic selection and
+return to the prompt with OS/2, including a system with `CMDREF.INF`.
+
 For the native and WebAssembly runtime tests, point
-`PMANYWHERE_TEST_4OS2` at the directory containing those three extracted
+`PMANYWHERE_TEST_4OS2` at the directory containing those four extracted
 files. After preparing the normal web CPU assets, run both tests from the
 checkout root with an absolute fixture path.
 
@@ -234,7 +241,7 @@ GOOS=js GOARCH=wasm go test -count=1 -exec 'node ../scripts/wasm-exec.cjs' -run 
 ```
 
 `TestOriginal4OS2` checks the banner, a Swiss file date, directory creation, window
-titles, message text, colors, keyboard history, exact file contents,
+titles, message text, colors, help topics, keyboard history, exact file contents,
 console restoration and exit. A browser desktop entry, external
 programs, REXX and the complete set of shell commands remain unverified.
 Check the local and global information fields, keyboard packets and

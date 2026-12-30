@@ -2,6 +2,7 @@ package pm
 
 import (
     "fmt"
+    "strings"
 
     "pmanywhere/internal/ipf"
     "pmanywhere/internal/pmfont"
@@ -11,6 +12,12 @@ import (
 // session. The reader owns a snapshot of the selected file. It needs no
 // original executable, CPU, DLL, companion file or suspended owner.
 func NewHelpViewer(name string, data []byte) (*Machine, error) {
+    return NewHelpViewerAt(name, data, "")
+}
+
+// NewHelpViewerAt opens an independent IPF reader at a named panel,
+// index entry or topic heading. An unknown term leaves the contents open.
+func NewHelpViewerAt(name string, data []byte, keyword string) (*Machine, error) {
     drive := NewDrive()
     file, err := drive.Put(name, data)
 
@@ -40,15 +47,45 @@ func NewHelpViewer(name string, data []byte) (*Machine, error) {
         title = name
     }
 
-    w.open(helpPosition{topic: helpContents})
+    topic := viewTopic(book, strings.TrimSpace(keyword))
 
-    if len(w.page.links) == 0 && !w.open(helpPosition{topic: book.First()}) {
-        return nil, fmt.Errorf("no readable OS/2 help topic in %s", name)
+    if !w.open(helpPosition{topic: topic}) || topic == helpContents && len(w.page.links) == 0 {
+        if !w.open(helpPosition{topic: book.First()}) {
+            return nil, fmt.Errorf("no readable OS/2 help topic in %s", name)
+        }
     }
 
     w.prepare(title)
 
     return m, nil
+}
+
+// viewTopic resolves VIEW's case-insensitive lookup. Command references
+// often use a heading such as "COPY - Copy files" without an IPFC index.
+func viewTopic(book *ipf.Book, keyword string) int {
+    if keyword == "" {
+        return helpContents
+    }
+
+    if topic, ok := book.NamedPanel(keyword); ok {
+        return topic
+    }
+
+    for _, term := range book.Index {
+        if strings.EqualFold(term.Text, keyword) {
+            return term.Topic
+        }
+    }
+
+    for i, entry := range book.Topics {
+        heading, _, _ := strings.Cut(entry.Title, " - ")
+
+        if strings.EqualFold(heading, keyword) || strings.EqualFold(entry.Title, keyword) {
+            return i
+        }
+    }
+
+    return helpContents
 }
 
 // independentViewer returns the standalone book that owns this frame or
