@@ -8,6 +8,12 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    PurposeText = 'Trace focus, mouse capture and message order. ' +
+        'Drag in the blank area with capture off and on. ' +
+        'Compare the numbered messages before the list wraps.';
+
     AppTitle = 'PM Input Trace 1.0';
     NoHandle = 0;
     NoResource = 0;
@@ -42,16 +48,18 @@ const
     DragHeight = 76;
     ToggleWidth = 84;
     RadioWidth = 58;
-    ButtonWidth = 70;
     CaptureX = Edge;
     QueueX = CaptureX + ToggleWidth + Gap;
     RadioX = QueueX + ToggleWidth + Gap;
     NextRadioX = RadioX + RadioWidth + Gap;
     TargetX = NextRadioX + RadioWidth + Gap;
+    ClientWidth = 622; { Preserve the trace and capture area in PM pels. }
+    ButtonCount = IdClose - IdTarget + 1;
+    ButtonWidth = (ClientWidth - Edge - TargetX + Gap) div (ButtonCount + 1) - Gap;
     TestX = TargetX + ButtonWidth + Gap;
     ResetX = TestX + ButtonWidth + Gap;
     CloseX = ResetX + ButtonWidth + Gap;
-    ClientWidth = CloseX + ButtonWidth + Edge;
+    HelpX = CloseX + ButtonWidth + Gap;
     TextWidth = ClientWidth - 2 * Edge;
     RowCount = 14;
     MaxCaption = 160;
@@ -113,6 +121,7 @@ type
         procedure WMControl(var Msg: TMessage); virtual wm_First + wm_Control;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
         procedure WMDestroy(var Msg: TMessage); virtual wm_First + wm_Destroy;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PTraceFrame = ^TTraceFrame;
@@ -513,20 +522,26 @@ const
     NoSize = 0; { Ignored by SWP_MOVE. }
 var
     Id, Y: Long;
-    Child: PWindow;
+
+    procedure MoveChild(ChildID, YPos: Long);
+    var
+        Child: PWindow;
+    begin
+        Child := PWindow(ChildWithID(ChildID));
+        if (Child <> nil) and (Child^.Attr.Y <> YPos) then
+            WinSetWindowPos(Child^.HWindow, NoHandle, Child^.Attr.X, YPos,
+                NoSize, NoSize, swp_Move);
+    end;
+
 begin
     PadTop := HintY;
     if Attr.H > ClientHeight then
         Inc(PadTop, Attr.H - ClientHeight);
     Y := PadTop + LabelHeight + Gap;
-    for Id := IdCapture to IdHint do
-    begin
-        if Id = IdHint then
-            Y := PadTop;
-        Child := PWindow(ChildWithID(Id));
-        if (Child <> nil) and (Child^.Attr.Y <> Y) then
-            WinSetWindowPos(Child^.HWindow, NoHandle, Child^.Attr.X, Y, NoSize, NoSize, swp_Move);
-    end;
+    for Id := IdCapture to IdClose do
+        MoveChild(Id, Y);
+    MoveChild(IdPurpose, Y);
+    MoveChild(IdHint, PadTop);
 end;
 
 procedure TTraceView.SizeChanged(OldW, OldH: LongInt);
@@ -536,11 +551,23 @@ begin
         PlaceHeader;
 end;
 
+procedure TTraceView.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := Handled;
+end;
+
 procedure TTraceView.SetupWindow;
 var
     I: Long;
     Line: PTraceLine;
     Button: PTraceButton;
+    Purpose: PHelpButton;
 begin
     CaptureBox := New(PTraceCheck, Init(@Self, IdCapture, '~Capture', CaptureX,
         ControlsY, ToggleWidth, ButtonHeight, nil));
@@ -571,6 +598,8 @@ begin
     for I := 1 to RowCount do
         Rows[I] := New(PTraceLine, Init(@Self, IdFirstLine + I - 1, nil,
             Edge, CountsY - I * LabelHeight, TextWidth, LabelHeight, MaxCaption));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        HelpX, ControlsY, ButtonWidth, ButtonHeight));
     inherited SetupWindow;
     UpdateWindowRect;
     PlaceHeader;

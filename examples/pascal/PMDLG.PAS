@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Compare focus, owner and entry sizes in an OS/2 dialog template. ' +
+        'Open it, edit a field and dismiss it. Try Reuse and Edit hidden ' +
+        'to see which values the dialog keeps.';
+
     AppTitle = 'PM Dialog Template 1.0';
     DialogTitle = 'Entry sizes';
     InitialText = 'projects.xls';
@@ -88,15 +95,15 @@ const
     Edge = 12;
     InnerW = 544;
     ClientW = InnerW + Sides * Edge;
-    ButtonW = 92;
+    Actions = IdOwner - IdOpen + 1;
+    ButtonStep = (InnerW + Edge) div (Actions + 1); { Include Help after the commands. }
+    ButtonW = ButtonStep - Edge;
     ButtonH = 26;
-    CloseX = Edge + ButtonW + Edge;
-    ReuseX = CloseX + ButtonW + Edge;
-    ExtraButtons = 4;
-    ExtraW = (ClientW - ReuseX) div ExtraButtons - Edge;
-    EarlyX = ReuseX + ExtraW + Edge;
-    EditX = EarlyX + ExtraW + Edge;
-    OwnerX = EditX + ExtraW + Edge;
+    CloseX = Edge + ButtonStep;
+    ReuseX = CloseX + ButtonStep;
+    EarlyX = ReuseX + ButtonStep;
+    EditX = EarlyX + ButtonStep;
+    OwnerX = EditX + ButtonStep;
     LineH = 20;
     TitleLine = 1;
     InitLine = 2;
@@ -178,6 +185,7 @@ type
         procedure SetupWindow; virtual;
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PViewFrame = ^TViewFrame;
@@ -219,11 +227,8 @@ begin
 end;
 
 constructor TAction.InitAction(Owner: PWindowsObject; Id, X: Long; Caption: PChar);
-var
-    Width: Long;
 begin
-    if (Id = IdOpen) or (Id = IdClose) then Width := ButtonW else Width := ExtraW;
-    inherited Init(Owner, Id, Caption, X, Edge, Width, ButtonH, False);
+    inherited Init(Owner, Id, Caption, X, Edge, ButtonW, ButtonH, False);
 end;
 
 function TField.Reading: String;
@@ -620,10 +625,22 @@ begin
     WinFillRect(PS, Rect, sysclr_DialogBackground);
 end;
 
+procedure TView.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TView.SetupWindow;
 var
     Row, Y, Right: Long;
     Button: PAction;
+    Purpose: PHelpButton;
 begin
     Serial := NoCalls;
     for Row := TitleLine to DestroyLine do
@@ -654,6 +671,8 @@ begin
     New(Button, InitAction(@Self, IdEarly, EarlyX, '~Early'));
     New(Button, InitAction(@Self, IdEdit, EditX, 'Edit ~hidden'));
     New(Button, InitAction(@Self, IdOwner, OwnerX, 'O~wner'));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        OwnerX + ButtonStep, Edge, ButtonW, ButtonH));
     inherited SetupWindow;
     Headings(False);
     Lines[TitleLine]^.Display('Open the dialog. Compare the eight fields. Choose OK or Cancel.');

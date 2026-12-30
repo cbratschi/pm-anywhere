@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Compare how PM translates accelerators with an explicit or current table. ' +
+        'Read the input and output messages for each key. ' +
+        'This test translates commands without executing them.';
+
     AppTitle = 'PM Keys Probe 1.0';
     NoHandle = 0;
     NoResource = 0;
@@ -41,10 +48,11 @@ const
     FrameSides = 2;
     Edge = 8;
     Gap = 6;
-    ButtonWidth = 94;
+    PageWidth = 594; { Fixed width of the keyboard trace, in PM pels. }
     ButtonHeight = 26;
-    ButtonStep = ButtonWidth + Gap;
-    PageWidth = (IdClose - IdExplicit + 1) * ButtonStep - Gap;
+    Commands = IdClose - IdExplicit + 1;
+    ButtonStep = (PageWidth + Gap) div (Commands + 1); { Include Help after the commands. }
+    ButtonWidth = ButtonStep - Gap;
     ClientWidth = PageWidth + 2 * Edge;
     RowCount = 17;
     RowHeight = 18;
@@ -90,6 +98,7 @@ type
         procedure CurrentTables;
         procedure MenuKeys(Shared: Boolean);
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PKeysFrame = ^TKeysFrame;
@@ -439,11 +448,23 @@ begin
     Flush;
 end;
 
+procedure TKeys.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TKeys.SetupWindow;
 var
     Button: PAction;
     Heading: PLine;
     I: Long;
+    Purpose: PHelpButton;
 begin
     Count := 0;
     New(Heading, Init(@Self, IdHeading,
@@ -458,6 +479,8 @@ begin
     New(Button, InitAction(@Self, IdShared, '~Shared ID'));
     New(Button, InitAction(@Self, IdClear, 'C~lear'));
     New(Button, InitAction(@Self, IdClose, 'Close'));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge + Commands * ButtonStep, Edge, ButtonWidth, ButtonHeight));
     inherited SetupWindow;
     Log('WinTranslateAccel   Local WM_CHAR records only. No trial is posted or dispatched.');
     Log('Explicit uses a supplied accelerator table for three entries and a modifier mismatch.');

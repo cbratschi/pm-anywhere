@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi, Warp4;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Compare when notebook pages are created. ' +
+        'Select Now, press Right, then Enter. Repeat with the mouse. ' +
+        'Try Veto once and compare the page order.';
+
     AppTitle = 'PM Notebook Probe 1.0';
     NoResource = 0;
     NoPage = 0;
@@ -51,10 +58,10 @@ const
     Edge = 8;
     Gap = 6;
     Sides = 2;
-    ButtonW = 86;
+    BookW = 638; { Preserve the page measurements when the action row changes. }
     ButtonH = 26;
     Buttons = IdClose - IdNext + 1;
-    BookW = Buttons * (ButtonW + Gap) - Gap;
+    ButtonW = (BookW + Gap) div (Buttons + 1) - Gap; { One more slot for Help. }
     BookH = 158;
     TabW = 100;
     TabH = 26;
@@ -133,6 +140,7 @@ type
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
         procedure Report;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PProbeFrame = ^TProbeFrame;
@@ -435,6 +443,17 @@ begin
     Report;
 end;
 
+procedure TProbeView.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TProbeView.SetupWindow;
 const
     Captions: array[IdNext..IdClose] of String[10] =
@@ -443,6 +462,7 @@ var
     I: Long;
     Action: PAction;
     Buffer: TBuffer;
+    Purpose: PHelpButton;
 begin
     Ready := False;
     Book := New(PProbeBook, Init(@Self, IdBook, Edge, BookY, BookW, BookH, PageFlags));
@@ -452,6 +472,8 @@ begin
             LineY + (Rows - I) * RowH, BookW, RowH, MaxLine));
     for I := IdNext to IdClose do
         New(Action, InitAction(@Self, I, StrPCopy(Buffer, Captions[I])));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge + Buttons * (ButtonW + Gap), Edge, ButtonW, ButtonH));
     inherited SetupWindow;
     Ready := True;
     Report;

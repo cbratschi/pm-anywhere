@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Check numeric input and scrolling. ' +
+        'Enter signed and unsigned values and press Check values. ' +
+        'Compare the list, slider and scroll bar.';
+
     AppTitle = 'PM Control Checks 1.0';
     NoHandle = 0;
     NoResource = 0;
@@ -109,6 +116,7 @@ type
         procedure Report(Text: String);
         procedure WMControl(var Msg: TMessage); virtual wm_First + wm_Control;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PCheckFrame = ^TCheckFrame;
@@ -217,10 +225,22 @@ begin
     New(CaptionText, Init(@Self, StaticID, Caption, X, Y, W, LabelHeight, MaxCaption));
 end;
 
+procedure TCheckView.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TCheckView.SetupWindow;
 var
     Sample: PEntryField;
     Button: PButton;
+    Purpose: PHelpButton;
 begin
     Group('Entry fields', NumberX, NumberWidth);
     LabelAt('Signed short', NumberX + Margin, FirstLabel, FieldWidth);
@@ -253,8 +273,11 @@ begin
         RangeX + HalfRange + Margin div 2, ContentY, RangeButtonWidth, ButtonHeight, False));
 
     ResultLine := New(PStatic, Init(@Self, IdResult, nil,
-        Margin, Margin, ClientWidth - 2 * Margin, LabelHeight, MaxCaption));
+        Margin, Margin, ClientWidth - 3 * Margin - RangeButtonWidth, LabelHeight, MaxCaption));
 
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        ClientWidth - Margin - RangeButtonWidth, Margin - (ButtonHeight - LabelHeight) div FrameSides,
+        RangeButtonWidth, ButtonHeight));
     inherited SetupWindow;
     Sample^.EnableReadOnly;
     ResetFields;

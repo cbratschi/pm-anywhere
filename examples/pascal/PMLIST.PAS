@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Compare a list, a combo box and a list drawn by the application. ' +
+        'Scroll and press Read. Compare the top and selected rows, ' +
+        'item tags and drawing counts.';
+
     AppTitle = 'PM List Probe 1.0';
     NoResource = 0;
     NoHandle = 0;
@@ -152,6 +159,7 @@ type
         procedure InsertBatch(Box: PListBox; Position: Long);
         procedure WMControl(var Msg: TMessage); virtual wm_First + wm_Control;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PListFrame = ^TListFrame;
@@ -563,6 +571,17 @@ begin
     Report;
 end;
 
+procedure TListView.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TListView.SetupWindow;
 const
     Captions: array[IdTop..IdResetPaint] of String[10] = (
@@ -574,6 +593,7 @@ var
     LabelLine: PLine;
     Action: PAction;
     Buffer: array[0..MaxCaption] of Char;
+    Purpose: PHelpButton;
 begin
     for I := IdList to IdDraw do
     begin
@@ -594,12 +614,14 @@ begin
     New(LabelLine, Init(@Self, IdComboTitle, '102   CBS_SIMPLE',
         ComboX, TitleY, BoxW, LineH, MaxCaption));
     New(LabelLine, Init(@Self, IdDrawTitle, '103   LS_OWNERDRAW',
-        DrawX, TitleY, BoxW, LineH, MaxCaption));
+        DrawX, TitleY, BoxW - ButtonW - Gap, LineH, MaxCaption));
     for I := 1 to LineCount do
         Lines[I] := New(PLine, Init(@Self, IdRows + I - 1, nil, Edge,
             StatusY + (LineCount - I) * LineH, PageW, LineH, MaxCaption));
     for I := IdTop to IdResetPaint do
         New(Action, InitAction(@Self, I, StrPCopy(Buffer, Captions[I])));
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        ClientW - Edge - ButtonW, TitleY - (ButtonH - LineH) div Sides, ButtonW, ButtonH));
     inherited SetupWindow;
     Report;
 end;

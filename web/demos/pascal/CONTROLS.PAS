@@ -9,6 +9,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Compare OS/2 controls and standard dialogs. ' +
+        'Tab through the fields, change a notebook style and try the menu tests. ' +
+        'Open and dismiss a dialog, then check the status line.';
+
     AppTitle = 'PM Controls 1.0';
     NoHandle = 0;
     NoResource = 0; { Use the system miniature for the program-built frame. }
@@ -195,6 +202,7 @@ type
         procedure MessageDialog;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
         procedure WMControl(var Msg: TMessage); virtual wm_First + wm_Control;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PControlsFrame = ^TControlsFrame;
@@ -426,14 +434,27 @@ begin
         ActionsY, ButtonWidth, ButtonHeight, False));
 end;
 
+procedure TControlsView.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TControlsView.SetupWindow;
 var
     Row, Col: SmallWord;
     ImportAt: IPT;
     Sample: PChar;
+    Purpose: PHelpButton;
 
     { PMApp creates each child at HWND_TOP. Restore declaration order so the
       WS_GROUP marker on Radio A precedes Radio B and ends at Push button. }
+
     procedure OrderChild(Child: PWindowsObject);
     begin
         Child^.SetZOrderBottom;
@@ -450,7 +471,11 @@ begin
     Action(3, '~Message...', IdMessage);
     Action(4, 'Close', IdClose);
     StatusLine := New(PStatic, Init(@Self, IdStatus, nil,
-        Margin, StatusY, ClientWidth - 2 * Margin, LabelHeight, MaxCaption));
+        Margin, StatusY, ClientWidth - 2 * Margin - ActionStep, LabelHeight, MaxCaption));
+
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        ClientWidth - Margin - ButtonWidth, StatusY - (ButtonHeight - LabelHeight) div 2,
+        ButtonWidth, ButtonHeight));
 
     { Create all child handles before selecting an item or sending notifications. }
     inherited SetupWindow;
@@ -562,6 +587,7 @@ begin
     Bar.AddCascade(IdTestMenu, '~Menu tests', Tests, PlainCascade);
 
     Help.InitPopup(IdHelpMenu, PlainPopup);
+    Help.AddText(IdPurpose, '~About this test');
     Help.AddText(IdHelp, '~How to test menus');
     Bar.AddCascade(IdHelpMenu, '~Help', Help, mis_ButtonSeparator);
     UpdateFrame(fcf_Menu);
@@ -738,6 +764,7 @@ begin
         IdFirst: Report('Menu: first command (default)');
         IdSecond: Report('Menu: second command');
         IdHelp: MenuHelp;
+        IdPurpose: ShowMessage(HWindow, PurposeText, AppTitle);
         IdClose: Application^.Quit(True);
     else
         inherited WMCommand(Msg);

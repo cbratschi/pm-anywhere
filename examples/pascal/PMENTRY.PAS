@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Compare entry field styles and an editable combo box. ' +
+        'Move the caret beyond the visible text, then change focus. ' +
+        'Read the first visible character and the notifications.';
+
     AppTitle = 'PM Entry Probe 1.0';
     NoHandle = 0;
     NoResource = 0;
@@ -51,15 +58,16 @@ const
     RowHeight = 30;
     EditHeight = 22;
     ListHeight = 84;
-    ButtonWidth = 80;
     ButtonHeight = 26;
-    ButtonStep = ButtonWidth + Gap;
+    PageWidth = 596; { Width of the entry results and trace in PM pels. }
+    Actions = IdClose - IdSkip + 1;
+    ButtonStep = (PageWidth + Gap) div (Actions + 1); { Include Help. }
+    ButtonWidth = ButtonStep - Gap;
     NameWidth = 146;
     EditWidth = 204;
     EditX = Edge + NameWidth + Gap;
     ResultX = EditX + EditWidth + Edge;
-    ClientWidth = 2 * Edge + (IdClose - IdSkip + 1) * ButtonStep - Gap;
-    PageWidth = ClientWidth - 2 * Edge;
+    ClientWidth = 2 * Edge + PageWidth;
     ResultWidth = ClientWidth - ResultX - Edge;
     HeadingY = Edge + LogCount * LineHeight;
     ButtonsY = HeadingY + LineHeight + Edge;
@@ -111,6 +119,7 @@ type
         procedure WMRefresh(var Msg: TMessage); virtual wm_First + RefreshMsg;
         procedure WMControl(var Msg: TMessage); virtual wm_First + wm_Control;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PEntryFrame = ^TEntryFrame;
@@ -340,11 +349,23 @@ begin
     WinFillRect(PS, Rect, sysclr_DialogBackground);
 end;
 
+procedure TEntryView.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TEntryView.SetupWindow;
 var
     Line: PLine;
     Button: PAction;
     I, Y: Long;
+    Purpose: PHelpButton;
 begin
     Ready := False;
     Pending := False;
@@ -380,6 +401,8 @@ begin
         Rows[I] := New(PLine, Init(@Self, IdLog + I - 1, nil,
             Edge, HeadingY - I * LineHeight, PageWidth, LineHeight, MaxCaption));
 
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        Edge + Actions * ButtonStep, ButtonsY, ButtonWidth, ButtonHeight));
     inherited SetupWindow;
     for I := IdLeft to IdCombo do
         LastSet[I] := '-';

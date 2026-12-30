@@ -8,6 +8,13 @@ uses
     PMApp, Strings, OS2Def, OS2PMApi;
 
 const
+    { Help belongs to the probe, outside the measured control IDs. }
+    IdPurpose = 975;
+    HelpHandled = 0; { WM_HELP has no return data. }
+    PurposeText = 'Compare how entry fields handle their text limits. ' +
+        'Append past the limit in 102. Try Refuse, Retry and Raise only. ' +
+        'Check the text, selection and notification order.';
+
     AppTitle = 'PM Entry Limits 1.0';
     DefaultText = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ012345';
     InitialText = 'projects.xls';
@@ -108,6 +115,7 @@ type
         procedure RecordField(Id: Long; EventName: String);
         procedure WMControl(var Msg: TMessage); virtual wm_First + wm_Control;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
+        procedure WMPurpose(var Msg: TMessage); virtual wm_First + wm_Help;
     end;
 
     PViewFrame = ^TViewFrame;
@@ -315,6 +323,17 @@ begin
     WinFillRect(PS, Rect, sysclr_DialogBackground);
 end;
 
+procedure TView.WMPurpose(var Msg: TMessage);
+begin
+    if Msg.Param1Lo <> IdPurpose then
+    begin
+        DefWndProc(Msg);
+        Exit;
+    end;
+    ShowMessage(HWindow, PurposeText, AppTitle);
+    Msg.Result := HelpHandled;
+end;
+
 procedure TView.SetupWindow;
 const
     Captions: array[IdSelect..IdClose] of PChar = (
@@ -323,6 +342,7 @@ var
     Line: PLine;
     Button: PAction;
     I: Long;
+    Purpose: PHelpButton;
 begin
     Ready := False;
     AddRow(IdDefault, '101   Default', DefaultText, 'Set 101');
@@ -331,12 +351,14 @@ begin
     for I := IdSelect to IdClose do
         New(Button, InitAction(@Self, I, Edge + (I - IdSelect) * Step, ActionY, Captions[I]));
     New(Line, Init(@Self, IdGuide, 'Set appends ! with WinSetWindowText. Select and Paste use 102.',
-        Edge, GuideY, InnerW, LineH, CaptionLimit));
+        Edge, GuideY, InnerW - Step, LineH, CaptionLimit));
     Status := New(PLine, Init(@Self, IdMode, nil, Edge, ModeY, InnerW, LineH, CaptionLimit));
     for I := 1 to LogRows do
         Rows[I] := New(PLine, Init(@Self, IdLog + I - 1, nil,
             Edge, ModeY - Gap - I * LineH, InnerW, LineH, CaptionLimit));
 
+    New(Purpose, Init(@Self, IdPurpose, '~Help',
+        ClientW - Edge - ButtonW, GuideY - (ButtonH - LineH) div Sides, ButtonW, ButtonH));
     inherited SetupWindow;
     for I := IdDefault to IdReduced do Results[I]^.Display(Entries[I]^.Reading);
     ClearLog;
