@@ -164,3 +164,68 @@ func TestDialogIconIsolation(t *testing.T) {
         t.Fatal("closing the dialog replaced the application icon")
     }
 }
+
+// TestIconExtendedHeader checks the two BITMAPFILEHEADER2 records in
+// a 40-pel CI resource. Its mask rows are padded to two DWORDs.
+func TestIconExtendedHeader(t *testing.T) {
+    const (
+        side              = 40 // Warp large application icon in pels.
+        last              = side - 1
+        infoAt            = 14 // Type, size, hotspot and offBits.
+        bitsAt            = infoAt - dwordBytes
+        planesAt          = infoAt + 3 * dwordBytes
+        compressionAt     = planesAt + 2 * wordBytes
+        header            = infoAt + extendedHeaderBytes
+        maskPalette       = 2 * dwordBytes // Black and white RGB2 entries.
+        colorAt           = header + maskPalette
+        palette           = colorAt + header
+        mask              = palette + maxPaletteEntries * dwordBytes
+        half              = side * 2 * dwordBytes
+        pixels            = mask + 2 * half
+        singlePlane       = 1
+        resource          = 1    // RT_POINTER identifier in the synthetic module.
+        ink               = 7    // Index with distinct blue, green, red and unused bytes.
+        transparentSecond = 0x40 // Leftmost pel occupies bit seven.
+        compressed        = 1    // BCA_RLE8 cannot be read as flat rows.
+    )
+
+    file := make([]byte, pixels + side * side)
+    headerAt := func(offset, height, depth, bits int) {
+        raw := file[offset:]
+
+        copy(raw, "CI")
+        le.PutUint32(raw[bitsAt:], uint32(bits))
+        le.PutUint32(raw[infoAt:], extendedHeaderBytes)
+        le.PutUint32(raw[infoAt + dwordBytes:], side)
+        le.PutUint32(raw[infoAt + 2 * dwordBytes:], uint32(height))
+        le.PutUint16(raw[planesAt:], singlePlane)
+        le.PutUint16(raw[planesAt + wordBytes:], uint16(depth))
+    }
+
+    headerAt(0, 2 * side, bitmapMono, mask)
+    headerAt(colorAt, side, bitmapIndexed, pixels)
+    copy(file[palette + ink * dwordBytes:], []byte{3, 2, 1, 4})
+
+    file[mask + half] = transparentSecond
+    file[pixels] = ink
+    file[pixels + 1] = ink
+
+    source := Image{resources: map[resourceID][]byte{{rtPointer, resource}: file}}
+    icon := source.OriginalApplicationIcon()
+
+    if icon == nil || icon.Bounds().Dx() != side ||
+        icon.At(0, last) != (color.RGBA{R: 1, G: 2, B: 3, A: byteMask}) ||
+        icon.At(1, last) != (color.RGBA{}) {
+        t.Fatal("extended color icon lost its RGB2 palette or AND mask")
+    }
+
+    if decodeIconFile(file[:len(file) - 1], false) != nil {
+        t.Fatal("accepted truncated BITMAPFILEHEADER2 pixels")
+    }
+
+    le.PutUint32(file[colorAt + compressionAt:], compressed)
+
+    if source.OriginalApplicationIcon() != nil {
+        t.Fatal("accepted compressed pixels as flat rows")
+    }
+}

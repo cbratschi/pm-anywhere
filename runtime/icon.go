@@ -133,6 +133,16 @@ func (source *Image) Icon(id int) image.Image {
 // ApplicationIcon returns the first valid original application icon in
 // resource order, with the standard system program icon as fallback.
 func (source *Image) ApplicationIcon() image.Image {
+    if icon := source.OriginalApplicationIcon(); icon != nil {
+        return icon
+    }
+
+    return source.Icon(systemFrameIcon)
+}
+
+// OriginalApplicationIcon returns the first supported resource or nil.
+// Hosts can then choose fallback artwork at their actual presentation size.
+func (source *Image) OriginalApplicationIcon() image.Image {
     if source != nil {
         var ids []int
 
@@ -151,7 +161,7 @@ func (source *Image) ApplicationIcon() image.Image {
         }
     }
 
-    return source.Icon(systemFrameIcon)
+    return nil
 }
 
 // iconPlane describes a validated bottom-up OS/2 color icon or pointer.
@@ -160,48 +170,125 @@ type iconPlane struct {
     side, depth  int
     mask, pixels int
     palette      []byte
+    entryBytes   int // RGB triples in core headers, RGB2 quads in extended headers.
+}
+
+// iconBitsAt and iconInfoAt locate the absolute bit offset and the
+// information header after the OS/2 bitmap type, size and hotspot.
+const (
+    iconBitsAt   = 10 // BITMAPFILEHEADER.offBits
+    iconInfoAt   = iconBitsAt + dwordBytes
+    iconRGBBytes = 3 // RGB stores blue, green and red without the RGB2 option byte.
+)
+
+// iconBitmap describes one validated packed CI or CP header. The color
+// bitmap follows the mask header and its two palette entries.
+type iconBitmap struct {
+    width, height, depth        int
+    pixels, palette, entryBytes int
+}
+
+// readIconBitmap decodes the short or long OS/2 bitmap dimensions.
+// Older producers sometimes leave cbFix and the mask format fields zero.
+func readIconBitmap(raw []byte) (iconBitmap, bool) {
+    const (
+        dimensionsAt  = dwordBytes                 // cx and cy follow cbFix.
+        corePlanesAt  = dimensionsAt + 2 * wordBytes // Core cx and cy are unsigned shorts.
+        planesAt      = dimensionsAt + 2 * dwordBytes
+        compressionAt = planesAt + 2 * wordBytes
+        onePlane      = 1 // Packed uncompressed pixels.
+        uncompressed  = 0 // BCA_UNCOMP
+        implicitCore  = 0 // Legacy BITMAPINFOHEADER with an unset cbFix.
+    )
+
+    if len(raw) < iconInfoAt + coreHeaderBytes {
+        return iconBitmap{}, false
+    }
+
+    info := raw[iconInfoAt:]
+    size := int(le.Uint32(info))
+    b := iconBitmap{pixels: int(le.Uint32(raw[iconBitsAt:]))}
+
+    switch size {
+        case implicitCore, coreHeaderBytes:
+            if size != implicitCore && le.Uint16(info[corePlanesAt:]) != onePlane {
+                return iconBitmap{}, false
+            }
+
+            size = coreHeaderBytes
+            b.width = int(le.Uint16(info[dimensionsAt:]))
+            b.height = int(le.Uint16(info[dimensionsAt + wordBytes:]))
+            b.depth = int(le.Uint16(info[coreHeaderBytes - wordBytes:]))
+            b.entryBytes = iconRGBBytes
+
+        case shortHeaderBytes, commonHeaderBytes, extendedHeaderBytes:
+            if len(info) < size || le.Uint16(info[planesAt:]) != onePlane ||
+                size >= commonHeaderBytes && le.Uint32(info[compressionAt:]) != uncompressed {
+                return iconBitmap{}, false
+            }
+
+            b.width = int(le.Uint32(info[dimensionsAt:]))
+            b.height = int(le.Uint32(info[dimensionsAt + dwordBytes:]))
+            b.depth = int(le.Uint16(info[planesAt + wordBytes:]))
+            b.entryBytes = dwordBytes
+
+        default:
+            return iconBitmap{}, false
+    }
+
+    b.palette = iconInfoAt + size
+
+    return b, true
 }
 
 // readIconPlane validates both CI or CP headers and their bitmaps.
 // The second half of the monochrome plane is the transparency mask.
 func readIconPlane(file []byte, offset int) iconPlane {
+    const (
+        maskColors   = 1 << maskDepth
+        implicitMask = 0 // Some core icon headers omit the one-bit mask depth.
+    )
+
     raw := file[offset:]
+    mask, ok := readIconBitmap(raw)
 
-    if len(raw) < 58 ||
-        (string(raw[:2]) != "CI" && string(raw[:2]) != "CP") {
+    if !ok || string(raw[:wordBytes]) != "CI" && string(raw[:wordBytes]) != "CP" ||
+        mask.width <= 0 || mask.width > maxPointerSide || mask.height != maskHalves * mask.width ||
+        mask.depth != maskDepth && (mask.entryBytes != iconRGBBytes || mask.depth != implicitMask) {
         return iconPlane{}
     }
 
-    side := int(le.Uint16(raw[18:]))
-    depth := int(le.Uint16(raw[56:]))
+    colorAt := mask.palette + maskColors * mask.entryBytes
 
-    if side < 1 || side > 256 ||
-        int(le.Uint16(raw[20:])) != 2 * side ||
-        int(le.Uint16(raw[50:])) != side ||
-        int(le.Uint16(raw[52:])) != side ||
-        le.Uint16(raw[54:]) != 1 ||
-        (depth != 4 && depth != 8) {
+    if colorAt > len(raw) {
         return iconPlane{}
     }
 
-    mask := int(le.Uint32(raw[10:]))
-    pixels := int(le.Uint32(raw[42:]))
-    end := 58 + 3 * (1 << depth)
-    maskBytes := side * ((side + 31) / 32) * 4
-    colorBytes := side * ((side * depth + 31) / 32) * 4
+    plane, ok := readIconBitmap(raw[colorAt:])
+
+    if !ok || plane.width != mask.width || plane.height != mask.width ||
+        plane.depth != bitmapVGA && plane.depth != bitmapIndexed {
+        return iconPlane{}
+    }
+
+    palette := colorAt + plane.palette
+    end := palette + plane.entryBytes * (1 << plane.depth)
+    maskBytes := mask.width * pointerStride(mask.width)
+    colorBytes := plane.width * pointerStride(plane.width * plane.depth)
 
     if len(raw) < end ||
-        mask < offset + end || mask > len(file) - 2 * maskBytes ||
-        pixels < offset + end || pixels > len(file) - colorBytes {
+        mask.pixels < offset + end || mask.pixels > len(file) - maskHalves * maskBytes ||
+        plane.pixels < offset + end || plane.pixels > len(file) - colorBytes {
         return iconPlane{}
     }
 
     return iconPlane{
-        side:    side,
-        depth:   depth,
-        mask:    mask + maskBytes,
-        pixels:  pixels,
-        palette: raw[58:end],
+        side:       mask.width,
+        depth:      plane.depth,
+        mask:       mask.pixels + maskBytes,
+        pixels:     plane.pixels,
+        palette:    raw[palette:end],
+        entryBytes: plane.entryBytes,
     }
 }
 
@@ -302,8 +389,8 @@ func (plane iconPlane) decode(file []byte) *image.RGBA {
                 index &= 15
             }
 
-            offset := 3 * int(index)
-            bgr := plane.palette[offset : offset + 3]
+            offset := plane.entryBytes * int(index)
+            bgr := plane.palette[offset : offset + iconRGBBytes]
 
             im.SetRGBA(x, side - 1 - y, color.RGBA{bgr[2], bgr[1], bgr[0], 255})
         }
