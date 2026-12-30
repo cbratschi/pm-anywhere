@@ -315,6 +315,14 @@ func loadToolkit(dir, ext string) error {
         return fmt.Errorf("initialize Tcl: %w", err)
     }
 
+    //without a terminal, Aqua otherwise opens a console and moves the
+    //first owned dialog when its startup window events arrive
+    if runtime.GOOS == "darwin" {
+        if _, err := evalWords("set", "tcl_interactive", "false"); err != nil {
+            return fmt.Errorf("configure embedded Tcl: %w", err)
+        }
+    }
+
     if dir == "" {
         _, err = evalScript("package require Tk 8.6 9")
     } else {

@@ -15,6 +15,23 @@ import (
 
 // TestMain keeps the optional benchmark and frame checks on Tk's startup thread.
 func TestMain(m *testing.M) {
+    if os.Getenv("PMANYWHERE_UI_TEST") == startupDialogMode {
+        //report the child result to the parent through the process exit status
+        const (
+            startupPassed = 0
+            startupFailed = 1
+        )
+
+        runtime.LockOSThread()
+
+        if err := checkStartupDialog(); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+            os.Exit(startupFailed)
+        }
+
+        os.Exit(startupPassed)
+    }
+
     if os.Getenv("PMANYWHERE_LIST_WHEEL_TEST") == "1" {
         runtime.LockOSThread()
 
@@ -424,6 +441,10 @@ func TestWindowTransitions(t *testing.T) {
 
     if frameErr != nil {
         t.Fatal(frameErr)
+    }
+
+    if runtime.GOOS == "darwin" {
+        checkLauncherChild(t)
     }
 }
 
