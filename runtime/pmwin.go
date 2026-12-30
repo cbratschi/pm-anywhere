@@ -153,6 +153,7 @@ func (m *Machine) pushFrame() {
     m.ecs = old.ecs
     m.classes = old.classes
     m.serial = old.serial
+    m.palettes = old.palettes
     m.bitmaps = old.bitmaps
     m.bitmapDepths = old.bitmapDepths
     m.bitmapSizes = old.bitmapSizes

@@ -558,6 +558,7 @@ func (c exportCatalog) registerGraphics() {
     objects.add(594, "GpiCreatePalette", (*Machine).gpiCreatePalette)
     objects.add(595, "GpiAnimatePalette", (*Machine).gpiAnimatePalette)
     objects.add(596, "GpiSetPaletteEntries", (*Machine).gpiSetPaletteEntries)
+    objects.add(597, "GpiQueryPaletteInfo", (*Machine).gpiQueryPaletteInfo)
     pmgpi.add(598, "GpiCreateBitmap", (*Machine).gpiCreateBitmap)
     pmgpi.add(599, "GpiQueryBitmapBits", (*Machine).gpiQueryBitmapBits)
     objects.add(601, "GpiQueryBitmapInfoHeader", (*Machine).gpiQueryBitmapInfoHeader)

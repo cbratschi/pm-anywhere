@@ -173,30 +173,30 @@ type Presentation struct {
     Drawing                  *Drawing     // Most recent client paint. Nil denotes a blank client.
 
     enumerations  map[int]*windowEnumeration // Frozen top-to-bottom snapshots.
-    parents       map[int]int               // HWND hierarchy within this session.
-    origins       map[int]pair              // Bottom-left positions relative to parent windows.
-    icons         []IconRun                 // Copied pointer artwork, ordered by paint.
-    planes        map[int]IconRun           // Selected pointer planes per off-screen bitmap.
-    Labels        []TextRun                 // Text emitted by character-based GPI drawing calls.
-    fixedEdit     *fixedCells               // Pending direct replacement of one fixed-width row.
-    classes       map[string]windowClass    // Process-wide WinRegisterClass definitions.
-    fields        map[int]windowFields      // Application bytes belong to a single HWND.
-    fieldBytes    int                       // Bytes allocated for this presentation's window data.
-    procs         map[int]int               // Installed window procedure for each HWND.
-    regions       map[int]image.Rectangle   // Device bounds of each GPI region.
-    bands         map[int][]image.Rectangle // Disjoint rectangles for nonrectangular regions.
-    cachedSpaces  map[int]windowPS          // Borrowed window PS handles and system clips.
-    clipRevision uint64                    // Geometry revision for cached PS visibility.
-    cacheFree     []int                     // Reuse PM cache handles across redraws.
-    spaces        map[int]*graphicsSpace    // Extended GPI state, allocated on first use.
-    pictureBudget pictureBudget             // Retained segments across this presentation's spaces.
-    palettes      map[int][]int             // Guest RGB entries with high-byte palette flags.
-    devices       map[int]int               // Device context type per DevOpenDC handle.
-    recorders     map[int]*metafilePage     // Drawing orders keyed by open metafile DC.
-    windowDCs     map[int]bool              // Windows with an explicit WinOpenWindowDC call.
-    values        map[pair]int              // System styles and private presentation state.
-    children      map[pair]int              // Child HWND by parent and control ID.
-    sizes         map[int]pair              // Window dimensions in pixels.
+    parents       map[int]int                // HWND hierarchy within this session.
+    origins       map[int]pair               // Bottom-left positions relative to parent windows.
+    icons         []IconRun                  // Copied pointer artwork, ordered by paint.
+    planes        map[int]IconRun            // Selected pointer planes per off-screen bitmap.
+    Labels        []TextRun                  // Text emitted by character-based GPI drawing calls.
+    fixedEdit     *fixedCells                // Pending direct replacement of one fixed-width row.
+    classes       map[string]windowClass     // Process-wide WinRegisterClass definitions.
+    fields        map[int]windowFields       // Application bytes belong to a single HWND.
+    fieldBytes    int                        // Bytes allocated for this presentation's window data.
+    procs         map[int]int                // Installed window procedure for each HWND.
+    regions       map[int]image.Rectangle    // Device bounds of each GPI region.
+    bands         map[int][]image.Rectangle  // Disjoint rectangles for nonrectangular regions.
+    cachedSpaces  map[int]windowPS           // Borrowed window PS handles and system clips.
+    clipRevision  uint64                     // Geometry revision for cached PS visibility.
+    cacheFree     []int                      // Reuse PM cache handles across redraws.
+    spaces        map[int]*graphicsSpace     // Extended GPI state, allocated on first use.
+    pictureBudget pictureBudget              // Retained segments across this presentation's spaces.
+    palettes      map[int][]int              // Guest RGB entries with high-byte palette flags.
+    devices       map[int]int                // Device context type per DevOpenDC handle.
+    recorders     map[int]*metafilePage      // Drawing orders keyed by open metafile DC.
+    windowDCs     map[int]bool               // Windows with an explicit WinOpenWindowDC call.
+    values        map[pair]int               // System styles and private presentation state.
+    children      map[pair]int               // Child HWND by parent and control ID.
+    sizes         map[int]pair               // Window dimensions in pixels.
     titles        map[int]string
     bitmaps       map[int]image.Image // Live GPI bitmap handles.
     bitmapDepths  map[int]int         // Guest depth survives conversion to writable host pixels.

@@ -282,7 +282,7 @@ const (
 func (m *Machine) gpiCreatePalette(p params) int {
     if p[2] != paletteRGB ||
         p[3] <= 0 || p[3] > maxPaletteEntries ||
-        p[4] == nullPointer ||
+        !m.guestBuffer(p[4], p[3] * dwordBytes, readAccess) ||
         len(m.palettes) >= maxPalettes {
         return nullHandle
     }
@@ -319,20 +319,98 @@ func (m *Machine) gpiQueryPalette(p params) int {
     return m.space(p[0]).palette
 }
 
+// paletteFailure records the thread's PM error and returns PAL_ERROR.
+func (m *Machine) paletteFailure(code int) int {
+    m.pmFailure(code)
+
+    return paletteError
+}
+
+// gpiQueryPaletteInfo returns packed palette entries including their flags.
+// A nonzero HPAL takes precedence over HPS. A null HPAL asks for the device
+// defaults, even if the space has a logical color table. Both the capacity
+// and the return value count ULONGs, including any requested index words.
+func (m *Machine) gpiQueryPaletteInfo(p params) int {
+    const sizeOnly = 0 // ulCount requests the necessary size without an output array.
+
+    pal, hps, options, start, count, out := p[0], p[1], p[2], p[3], p[4], p[5]
+    entries := pmPalette[:]
+
+    if pal != nullHandle {
+        entries = m.palettes[pal]
+
+        if entries == nil {
+            return m.paletteFailure(pmerrInvHPAL)
+        }
+    } else if m.spaceFrame(hps).checkedSpace(hps) == nil {
+        return m.paletteFailure(pmerrInvHPS)
+    }
+
+    if options &^ queryIndexes != 0 {
+        return m.paletteFailure(pmerrInvColorOptions)
+    }
+
+    if start < 0 || start >= len(entries) {
+        return m.paletteFailure(pmerrInvColorStartIndex)
+    }
+
+    words := len(entries) - start
+    indexed := options & queryIndexes != 0
+
+    if indexed {
+        words *= colorPairWords
+    }
+
+    if count == sizeOnly {
+        return words
+    }
+
+    words = min(count, words)
+
+    if indexed {
+        words -= words % colorPairWords
+    }
+
+    if count < 0 || words > 0 && !m.guestBuffer(out, words * dwordBytes, writeAccess) {
+        return m.paletteFailure(pmerrInvLengthOrCount)
+    }
+
+    if words == 0 {
+        return words
+    }
+
+    //GpiCreatePalette and GpiSetPaletteEntries keep consecutive entries
+    values := entries[start:]
+
+    if indexed {
+        values = make([]int, 0, words)
+
+        for i := start; len(values) < words; i++ {
+            values = append(values, i, entries[i])
+        }
+    }
+
+    m.words(out, values[:words]...)
+
+    return words
+}
+
 // gpiDeletePalette releases a palette only if no active or saved space references it.
 func (m *Machine) gpiDeletePalette(p params) int {
     if m.palettes[p[0]] == nil {
         return pmFalse
     }
 
-    for _, s := range m.spaces {
-        if s.palette == p[0] {
-            return pmFalse
-        }
-
-        for i := range s.saved {
-            if s.saved[i].palette == p[0] {
+    for view := range m.messageFrames {
+        for _, s := range view.spaces {
+            if s.palette == p[0] {
                 return pmFalse
+            }
+
+            for i := range s.saved {
+                if s.saved[i].palette == p[0] {
+                    return pmFalse
+                }
             }
         }
     }
@@ -358,7 +436,8 @@ func (m *Machine) changePalette(p params, animate bool) int {
     entries := m.palettes[p[0]]
 
     if entries == nil || p[1] != paletteRGB || p[2] < 0 || p[3] < 0 ||
-        p[3] > len(entries) - p[2] || p[3] != 0 && p[4] == nullPointer {
+        p[3] > len(entries) - p[2] ||
+        p[3] != 0 && !m.guestBuffer(p[4], p[3] * dwordBytes, readAccess) {
         if animate {
             return paletteError
         }
