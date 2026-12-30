@@ -33,6 +33,16 @@ async function runTests() {
         globalThis.pmCPU = await require('../web/vendor/cpu.js')({
             wasmBinary: readFileSync(cpu),
         });
+
+        /** Mirrors the browser's Unicorn entry point for CPUs without pmRunInstructions. */
+        globalThis.pmEmulate = (handle, start, end, timeout, count) =>
+            globalThis.pmCPU._uc_emu_start(
+                handle,
+                BigInt(start),
+                BigInt(end),
+                BigInt(timeout),
+                count,
+            );
     }
 
     const go = new Go();
