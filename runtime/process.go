@@ -5,10 +5,11 @@ import "strings"
 // processState keeps path changes, memory attributes and scheduling decisions
 // local to the guest. No host search path, signal or thread is modified.
 type processState struct {
-    source       *ChildProgram // Original executable and DLLs for a new independent PM session.
-    sessionID    int           // Host reservation valid only while delivering a user command.
-    sessionSlots int           // Remaining independent starts during the current command.
-    documents    []string      // Validated virtual paths in DosStartSession order.
+    source       *ChildProgram     // Original executable and DLLs for a new independent PM session.
+    sessionID    int               // Host reservation valid only while delivering a user command.
+    sessionSlots int               // Remaining independent starts during the current command.
+    programs     map[string][]byte // Original PM candidates from the selected archive, separate from the drive.
+    starts       []*SessionStart   // Validated requests in DosStartSession order.
 
     loadedModules  map[int]bool // System modules pinned by DosLoadModule in this process.
     extPath        [3]string    // BEGINLIBPATH, ENDLIBPATH and LIBPATHSTRICT.

@@ -197,6 +197,20 @@ func NewWithDirectory(
     args string,
     libraries map[string][]byte,
     directory map[string][]byte,
+) (*Machine, error) {
+    return newMachineInFolder(name, data, args, libraries, directory, "")
+}
+
+// newMachineInFolder installs a new package directory or preserves the
+// existing session folder before relocating DLL paths and writing the PIB.
+// Independent sessions copy their documents after loading the original code.
+func newMachineInFolder(
+    name string,
+    data []byte,
+    args string,
+    libraries map[string][]byte,
+    directory map[string][]byte,
+    sessionFolder string,
 ) (m *Machine, err error) {
     im, err := link(data, libraries)
 
@@ -237,7 +251,11 @@ func NewWithDirectory(
         if err := m.Drive.installApplication(name, directory); err != nil {
             return nil, err
         }
+    } else if sessionFolder != "" {
+        m.Drive.cwd['C'] = sessionFolder
+    }
 
+    if m.Drive.cwd['C'] != "" {
         for i := range im.libraries {
             lib := &im.libraries[i]
             lib.name = m.Drive.resolve(strings.TrimPrefix(lib.name, "C:\\"))

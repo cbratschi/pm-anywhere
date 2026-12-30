@@ -486,7 +486,7 @@ func TestMemoryQuery(t *testing.T) {
 func TestPipeAndQueueState(t *testing.T) {
     const (
         name           = rasterPage
-        mode           = testPipeMode | pipeTypeMessage
+        mode           = testPipeMode | pipeTypeMessage | pipeReadMessage
         expectedServer = 0xc501 // Server end, nonblocking, message type and read mode, one instance.
         expectedClient = 0x0401 // Only the message type and instance count carry over.
         out            = rasterPage + 128
@@ -508,7 +508,8 @@ func TestPipeAndQueueState(t *testing.T) {
         t.Fatal("missing server state")
     }
 
-    if m.dosOpen(params{name, out, ptr}) != rcOK ||
+    if callOrdinal(t, m, "DOSCALLS.241", m.word(out)) != rcPipeNotConnected ||
+        m.dosOpen(params{name, out, ptr, 0, 0, openActionOpenIfExists, testPipeOpen}) != rcOK ||
         callOrdinal(t, m, "DOSCALLS.245", m.word(out), count) != rcOK ||
         m.word(count) != expectedClient {
         t.Fatal("incorrect client state")

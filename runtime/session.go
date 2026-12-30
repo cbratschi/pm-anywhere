@@ -15,6 +15,7 @@ type SessionStart struct {
     Files      map[string][]byte
     Status     map[string][]byte // Read-only timestamps, flags and EAs for the copied documents.
     Document   string            // Canonical virtual C: path, or empty for a blank window.
+    arguments  string            // Verbatim guest arguments for a sibling executable only.
     processors int               // Inherit the launcher's selection across independent windows.
 }
 
@@ -113,14 +114,14 @@ func (m *Machine) startFromControl(
     defer func() {
         m.process.sessionID = noSessionID
         m.process.sessionSlots = noSessionSlots
-        m.process.documents = nil
+        m.process.starts = nil
     }()
 
     if err := action(id); err != nil {
         return nil, err
     }
 
-    if len(m.process.documents) == 0 {
+    if len(m.process.starts) == 0 {
         return nil, nil
     }
 
@@ -134,19 +135,13 @@ func (m *Machine) startFromControl(
         }
     }
 
-    starts := make([]*SessionStart, 0, len(m.process.documents))
-
-    for _, document := range m.process.documents {
-        starts = append(starts, &SessionStart{
-            ChildProgram: *m.process.source,
-            Files:        files,
-            Status:       status,
-            Document:     document,
-            processors:   m.Processors(),
-        })
+    for _, start := range m.process.starts {
+        start.Files = files
+        start.Status = status
+        start.processors = m.Processors()
     }
 
-    return starts, nil
+    return m.process.starts, nil
 }
 
 // sessionFile excludes program images and libraries from copied documents.
@@ -164,9 +159,13 @@ func (m *Machine) sessionFile(name string) bool {
     return true
 }
 
-// Arguments returns the single guest filename, quoted if needed. No host
-// command line or environment is forwarded to an independent process.
+// Arguments returns a sibling program's guest inputs or the original
+// program's selected document. The string goes only to the guest PIB.
 func (s *SessionStart) Arguments() string {
+    if s.arguments != "" {
+        return s.arguments
+    }
+
     if strings.Contains(s.Document, " ") {
         return `"` + s.Document + `"`
     }
@@ -179,7 +178,7 @@ func (s *SessionStart) Arguments() string {
 // the machine and must close it even if its first Run fails. Loading errors
 // leave no live guest.
 func (s *SessionStart) Open() (*Machine, error) {
-    m, err := NewWithLibraries(s.Name, s.Image, s.Arguments(), s.Libraries)
+    m, err := NewSessionImage(s.Name, s.Image, s.Arguments(), s.Libraries)
 
     if err != nil {
         return nil, err
@@ -274,9 +273,8 @@ func (d *Drive) PutSessionFile(name string, content, status []byte) error {
 }
 
 // startSession handles independent PM launches and the VP debugger's
-// preauthorized MAIN.EXE request. A foreground request for the original
-// executable may name one existing document on the private drive. Other requests
-// return ERROR_ACCESS_DENIED without starting a host process.
+// preauthorized MAIN.EXE request. Independent programs can only come
+// from host-selected original images. No request opens a host file.
 func (m *Machine) startSession(p params) int {
     const (
         startSize     = 60 // STARTDATA.Length for the flat OS/2 request.
@@ -288,8 +286,12 @@ func (m *Machine) startSession(p params) int {
 
     data := p[0]
 
-    if data == nullPointer || p[1] == nullPointer || p[2] == nullPointer ||
-        m.word(data) & wordMask < programOffset + dwordBytes {
+    const minimumSize = programOffset + dwordBytes // Through PgmName in STARTDATA.
+
+    if !m.guestBuffer(data, minimumSize, readAccess) ||
+        !m.guestBuffer(p[1], dwordBytes, writeAccess) ||
+        !m.guestBuffer(p[2], dwordBytes, writeAccess) ||
+        m.word(data) & wordMask < minimumSize {
         return rcAccessDenied
     }
 
@@ -297,13 +299,13 @@ func (m *Machine) startSession(p params) int {
         return rcAccessDenied
     }
 
-    address := m.word(data + programOffset)
+    program, ok := m.sessionText(m.word(data + programOffset))
 
-    if address == 0 {
+    if !ok {
         return rcAccessDenied
     }
 
-    name := m.Drive.resolve(m.text(address))
+    name := m.Drive.resolve(program)
 
     if m.term != nil {
         if m.Child == nil || m.term.launch != nil || name != "C:\\MAIN.EXE" {
@@ -327,8 +329,10 @@ func (m *Machine) startSession(p params) int {
     }
 
     id := m.process.sessionID
+    sibling := name != m.process.source.Name
 
-    if name != m.process.source.Name || m.word(data) != startSize {
+    if m.word(data) != startSize || !m.guestBuffer(data, startSize, readAccess) ||
+        !m.packagedProgram(program, name) {
         return rcAccessDenied
     }
 
@@ -340,7 +344,14 @@ func (m *Machine) startSession(p params) int {
 
         value := m.word(data + field)
 
-        if field == typeOffset && value == pmType << wordBits {
+        if field == typeOffset {
+            //STARTDATA.InheritOpt and SessionType are consecutive USHORTs
+            kind, inherit := value >> wordBits, value & wordMask
+
+            if kind != ssfTypeDefault && kind != pmType || !m.sessionInheritance(inherit) {
+                return rcAccessDenied
+            }
+
             continue
         }
 
@@ -349,33 +360,28 @@ func (m *Machine) startSession(p params) int {
         }
     }
 
-    var document string
+    start := &SessionStart{ChildProgram: *m.process.source}
 
-    if input := m.word(data + inputOffset); input != nullPointer {
-        //low words are not flat OS/2 pointers
-        if input <= wordMask {
+    if sibling {
+        candidate := m.process.programs[name]
+        image, err := link(candidate, start.Libraries)
+
+        if err != nil || image.kind != windowAPI {
             return rcAccessDenied
         }
 
-        argument := m.text(input)
+        start.Name = name
+        start.Image = candidate
+    }
 
-        if len(argument) >= 2 && argument[0] == '"' && argument[len(argument) - 1] == '"' {
-            argument = argument[1 : len(argument) - 1]
-        }
-
-        document = m.Drive.resolve(argument)
-        _, present := m.Drive.files[document]
-
-        if !present || !m.sessionFile(document) || !strings.EqualFold(argument, document) ||
-            strings.ContainsAny(argument, "\"\r\n\t") {
-            return rcAccessDenied
-        }
+    if !m.sessionInput(start, m.word(data + inputOffset), sibling) {
+        return rcAccessDenied
     }
 
     m.words(p[1], id)
     m.words(p[2], id)
 
-    m.process.documents = append(m.process.documents, document)
+    m.process.starts = append(m.process.starts, start)
 
     if m.process.sessionSlots > singleSession {
         m.process.sessionSlots--
