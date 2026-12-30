@@ -2,13 +2,15 @@ package pm
 
 import "math"
 
-// OpenGL matrix modes and bounded stack capacities. The minimum modelview
-// stack in GL 1.x is 32 levels; the projection stack has at least two.
+// OpenGL 1.1 section 2.10.2 specifies at least 32 model-view entries
+// and at least two projection and texture entries, including the base.
 const (
     glModelview       = 0x1700
     glProjection      = 0x1701
+    glTexture         = 0x1702
     glModelStack      = 32
     glProjectionStack = 2
+    glTextureStack    = 2
     glMatrixOrder     = 4
     glMatrixElements  = glMatrixOrder * glMatrixOrder
 )
@@ -59,15 +61,19 @@ func (a glMatrix) vector(b glVector) glVector {
 
 // glStack returns the selected fixed-function stack and its depth limit.
 func (g *glContext) glStack() (*[]glMatrix, int) {
-    if g.matrixMode == glProjection {
-        return &g.projection, glProjectionStack
-    }
+    switch g.matrixMode {
+        case glProjection:
+            return &g.projection, glProjectionStack
 
-    return &g.model, glModelStack
+        case glTexture:
+            return &g.textureStack, glTextureStack
+
+        default:
+            return &g.model, glModelStack
+    }
 }
 
-// glMatrixMode selects the modelview or projection stack. Texture transforms
-// are outside this first subset and generate GL_INVALID_ENUM.
+// glMatrixMode selects the model-view, projection or texture stack.
 func (m *Machine) glMatrixMode(p params) int {
     if m.glRecordScalar(p, (*Machine).glMatrixMode) {
         return unusedParam
@@ -75,7 +81,7 @@ func (m *Machine) glMatrixMode(p params) int {
 
     if g := m.glOutside(); g != nil {
         switch p[0] {
-            case glModelview, glProjection:
+            case glModelview, glProjection, glTexture:
                 g.matrixMode = p[0]
 
             default:
@@ -395,16 +401,19 @@ func (m *Machine) gluOrtho2D(p params) int {
 
 // gluPerspective constructs a symmetric frustum from vertical field of view
 // in degrees and the aspect ratio using the guest double calling convention.
+// The cotangent of the half-angle repeats after a full turn. Reducing the
+// angle before converting units keeps equivalent frusta identical.
 func (m *Machine) gluPerspective(p params) int {
     if m.glRecordScalar(p, (*Machine).gluPerspective) {
         return unusedParam
     }
 
-    const degreesPerTurn = 360
+    const degreesPerTurn = 360 // A full turn yields one period of the half-angle tangent.
 
     angle, aspect, near, far := glDouble(p, 0), glDouble(p, 2), glDouble(p, 4), glDouble(p, 6)
+    angle = math.Remainder(angle, degreesPerTurn)
 
-    if angle <= 0 || angle >= degreesPerTurn / 2 || aspect <= 0 {
+    if angle == 0 || math.IsNaN(angle) || aspect <= 0 || math.IsNaN(aspect) || math.IsInf(aspect, 0) {
         return m.glProjectionResult(glMatrix{}, false)
     }
 

@@ -87,12 +87,12 @@ func (g *glContext) discardHardware() {
 // releaseHardwareStorage frees the bounded staging arrays when the context
 // is moved to another drawable or its window is destroyed.
 func (g *glContext) releaseHardwareStorage() {
-    g.gpu, g.gpuReuse, g.gpuPacked, g.gpuDepthRead = nil, nil, nil, nil
-    g.gpuDepthPending = false
+    g.gpu, g.gpuReuse, g.gpuPacked, g.gpuDepthFrame = nil, nil, nil, nil
 }
 
 // recordHardware defers compatible clipped primitive rasterization. Unsupported
-// fragment operations finish earlier GPU work before the CPU applies them.
+// fragment operations, including fog, finish earlier GPU work before the CPU
+// applies them.
 func (g *glContext) recordHardware(primitive, samples int, vertices ...glScreenVertex) bool {
     frame := g.gpu
     g.gpuClearMask = 0
@@ -101,7 +101,7 @@ func (g *glContext) recordHardware(primitive, samples int, vertices ...glScreenV
         return false
     }
 
-    if g.texture.enabled || g.alphaEnabled ||
+    if g.texture.enabled || g.alphaEnabled || g.fog.enabled ||
         len(frame.vertices) + len(vertices) > glGPUVertexLimit ||
         samples > glGPUSampleLimit - frame.samples {
         g.finishHardware()
@@ -170,8 +170,9 @@ func (g *glContext) recordHardware(primitive, samples int, vertices ...glScreenV
     return true
 }
 
-// finishHardware materializes the deferred framebuffer and depth so later
-// partial clears, reads, blending, accumulation or publication see its pixels.
+// finishHardware materializes deferred color for PM publication and GL
+// readback. The original command buffer stays available for depth replay
+// until the next depth clear or software depth test.
 // Failed GPU commands never modify the reference buffers; replay the original
 // primitive sequence rather than returning a partial or blank picture.
 func (g *glContext) finishHardware() {
@@ -182,9 +183,9 @@ func (g *glContext) finishHardware() {
         return
     }
 
-    defer g.recycleHardware(frame)
-
     if len(frame.vertices) == 0 {
+        g.recycleHardware(frame)
+
         return
     }
 
@@ -213,16 +214,8 @@ func (g *glContext) finishHardware() {
         packed[i].color = [4]float32{float32(v.color[0]), float32(v.color[1]), float32(v.color[2]), float32(v.color[3])}
     }
 
-    if cap(g.gpuDepthRead) < len(g.depth) {
-        g.gpuDepthRead = make([]float32, len(g.depth))
-    } else {
-        g.gpuDepthRead = g.gpuDepthRead[:len(g.depth)]
-    }
-
-    depth := g.gpuDepthRead
-
-    if glMetalDraw(size.X, size.Y, frame.clear, frame.depth, packed, frame.batches, g.buffer.Pix, depth) {
-        g.gpuDepthPending = true
+    if glMetalDraw(size.X, size.Y, frame.clear, frame.depth, packed, frame.batches, g.buffer.Pix) {
+        g.gpuDepthFrame = frame
 
         g.gpuFrames++
 
@@ -232,36 +225,50 @@ func (g *glContext) finishHardware() {
     g.gpuFallbacks++
 
     g.replayHardware(frame)
+    g.recycleHardware(frame)
 }
 
-// materializeHardwareDepth converts the retained native depth only when
-// a software depth test needs it. A subsequent full depth clear discards
-// it, avoiding a per-pixel conversion during complete GPU redraws.
+// discardHardwareDepth releases deferred depth commands on a depth clear
+// or drawable resize. The next frame can reuse their backing arrays.
+func (g *glContext) discardHardwareDepth() {
+    g.recycleHardware(g.gpuDepthFrame)
+
+    g.gpuDepthFrame = nil
+}
+
+// materializeHardwareDepth rebuilds guest depth from the same bounded
+// primitive stream and unchanged clear depth. Converting Metal floats loses
+// a bit near 24-bit rounding boundaries, breaking an identical GL_EQUAL pass.
+// A later PM presentation or color-only clear must survive this replay.
 func (g *glContext) materializeHardwareDepth() {
-    if !g.gpuDepthPending {
-        return
-    }
+    frame := g.gpuDepthFrame
+    g.gpuDepthFrame = nil
+    g.depthOnly = true
 
-    for i, value := range g.gpuDepthRead {
-        g.depth[i] = glQuantizeDepth(float64(value))
-    }
+    g.replayHardware(frame)
+    g.recycleHardware(frame)
 
-    g.gpuDepthPending = false
+    g.depthOnly = false
 }
 
 // replayHardware executes the already reserved and clipped primitives using
 // their original depth state. Restore the active caller's current state.
+// Captured batches always predate any fog, alpha test or texture fallback.
 func (g *glContext) replayHardware(frame *glGPUFrame) {
     depthEnabled, depthWrite, depthFunc := g.depthEnabled, g.depthWrite, g.depthFunc
-    texture, blend, alpha := g.texture.enabled, g.blend, g.alphaEnabled
-    g.texture.enabled, g.blend.enabled, g.alphaEnabled = false, false, false
+    texture, blend, alpha, fog := g.texture.enabled, g.blend, g.alphaEnabled, g.fog.enabled
+    g.texture.enabled, g.blend.enabled, g.alphaEnabled, g.fog.enabled = false, false, false, false
 
     defer func() {
         g.depthEnabled, g.depthWrite, g.depthFunc = depthEnabled, depthWrite, depthFunc
-        g.texture.enabled, g.blend, g.alphaEnabled = texture, blend, alpha
+        g.texture.enabled, g.blend, g.alphaEnabled, g.fog.enabled = texture, blend, alpha, fog
     }()
 
     for _, batch := range frame.batches {
+        if g.depthOnly && batch.write == 0 {
+            continue
+        }
+
         g.depthFunc = int(batch.compare) + glNever
         g.depthWrite = batch.write != 0
         g.depthEnabled = g.depthFunc != glAlways || g.depthWrite

@@ -6,8 +6,8 @@ import (
     "math"
 )
 
-// The first texture path implements 2D unsigned-byte RGB/RGBA, texture
-// names and parameters. Sampling is nearest or bilinear at the base level.
+// The 2D texture path accepts GL 1.1 byte luminance, luminance-alpha, RGB
+// and RGBA images. Sampling is nearest or bilinear at the base level.
 const (
     glTexture2D             = 0x0de1
     glTextureEnv            = 0x2300
@@ -34,6 +34,7 @@ const (
     glTextureGreenSize      = 0x805d
     glTextureBlueSize       = 0x805e
     glTextureAlphaSize      = 0x805f
+    glTextureLuminanceSize  = 0x8060
     glUnpackAlignment       = 0x0cf5
     glPackAlignment         = 0x0d05
     glUnpackRowLength       = 0x0cf2
@@ -43,15 +44,29 @@ const (
     glMaxTextures           = 512       // Reserve names independently from uploaded images.
     glMaxTexturePixels      = 4_000_000 // Total texels per context across mip levels.
     glMaxMipLevel           = 10
+    glLuminance             = 0x1909
+    glLuminanceAlpha        = 0x190a
+    glLuminance8            = 0x8040
+    glLuminance8Alpha8      = 0x8045
     glRGB8                  = 0x8051
     glRGBA8                 = 0x8058
 )
 
-// glTexLevel retains exact straight-alpha texels and guest internal format.
+// Byte counts describe one GL_UNSIGNED_BYTE input group, independently
+// of the destination texture format and unpack row alignment.
+const (
+    luminancePixelBytes      = 1
+    luminanceAlphaPixelBytes = 2
+    unsupportedTexelBytes    = 0
+)
+
+// glTexLevel keeps straight-alpha samples and the internal components used
+// by level queries, mipmap completeness and texture environment operations.
 type glTexLevel struct {
-    pixels *image.NRGBA
-    format int
-    alpha  bool
+    pixels           *image.NRGBA
+    format           int // Original guest internalformat, including numeric aliases.
+    symbol           int // Equivalent GL 1.1 token, preserving sized formats.
+    luminance, alpha bool
 }
 
 // glTexObject stores a texture name's levels and sampling parameters.
@@ -256,6 +271,35 @@ func (m *Machine) glDeleteTextures(p params) int {
     return unusedParam
 }
 
+// glFloatToken converts a GLfloat symbolic argument without accepting a
+// fractional token or relying on a host conversion of NaN or infinity.
+func glFloatToken(word int) int {
+    const invalidToken = -1 // Outside the supported GLenum domains.
+
+    value := glFloat(word)
+
+    if value < 0 || value > math.MaxInt32 || math.Trunc(value) != value {
+        return invalidToken
+    }
+
+    return int(value)
+}
+
+// glTexParameterf sets an enumerated 2D wrap or filter parameter.
+// Pass a decoded value to the existing display-list recorder.
+func (m *Machine) glTexParameterf(p params) int {
+    p[2] = glFloatToken(p[2])
+
+    return m.glTexParameteri(p)
+}
+
+// glTexEnvf selects a texture environment mode supplied as a GLfloat.
+func (m *Machine) glTexEnvf(p params) int {
+    p[2] = glFloatToken(p[2])
+
+    return m.glTexEnvi(p)
+}
+
 // glTexParameteri validates filters and wraps on the bound texture.
 func (m *Machine) glTexParameteri(p params) int {
     if m.glRecordScalar(p, (*Machine).glTexParameteri) {
@@ -324,17 +368,66 @@ func (m *Machine) glTexEnvi(p params) int {
     return unusedParam
 }
 
-// glTextureInternal normalizes the supported internal component formats.
-func glTextureInternal(format int) (bool, bool) {
+// glTextureSourceBytes returns the width of a supported unsigned-byte group.
+// Sized formats and numeric aliases are valid only as internal formats.
+func glTextureSourceBytes(format int) int {
     switch format {
-        case 3, glRGB, glRGB8:
-            return false, true
+        case glLuminance:
+            return luminancePixelBytes
 
-        case 4, glRGBAFormat, glRGBA8:
-            return true, true
+        case glLuminanceAlpha:
+            return luminanceAlphaPixelBytes
+
+        case glRGB:
+            return rgbPixelBytes
+
+        case glRGBAFormat:
+            return rgbaPixelBytes
     }
 
-    return false, false
+    return unsupportedTexelBytes
+}
+
+// glTextureInternal resolves the GL 1.0 numeric aliases before deciding
+// which components to retain. Sized and unsized names stay distinct.
+func glTextureInternal(format int) (glTexLevel, bool) {
+    const firstLegacy = 1 // GL 1.1 section 3.8 orders the four legacy component counts.
+
+    legacy := [...]int{glLuminance, glLuminanceAlpha, glRGB, glRGBAFormat}
+    level := glTexLevel{format: format, symbol: format}
+
+    if format >= firstLegacy && format < firstLegacy + len(legacy) {
+        level.symbol = legacy[format - firstLegacy]
+    }
+
+    switch level.symbol {
+        case glLuminance, glLuminance8, glLuminanceAlpha, glLuminance8Alpha8:
+            level.luminance = true
+            level.alpha = level.symbol == glLuminanceAlpha || level.symbol == glLuminance8Alpha8
+
+        case glRGB, glRGB8, glRGBAFormat, glRGBA8:
+            level.alpha = level.symbol == glRGBAFormat || level.symbol == glRGBA8
+
+        default:
+            return glTexLevel{}, false
+    }
+
+    return level, true
+}
+
+// unpackLayout returns the first byte offset and aligned row stride. Skip
+// counts offset the base independently of the stride (GL 1.1 equations 3.8 and 3.9).
+func (s *glTextureState) unpackLayout(width, channels int) (int, int) {
+    length := s.rowLength
+
+    if length == 0 {
+        length = width
+    }
+
+    stride := (length * channels + s.unpack - 1) & -s.unpack
+    skip := s.skipRows * stride + s.skipPixels * channels
+
+    return skip, stride
 }
 
 // glTexturePixels counts already allocated texels, excluding the replaced
@@ -366,16 +459,16 @@ func (m *Machine) glTexImage2D(p params) int {
     }
 
     level, width, height, border := int(int32(p[1])), int(int32(p[3])), int(int32(p[4])), int(int32(p[5]))
-    alpha, valid := glTextureInternal(p[2])
+    captured, valid := glTextureInternal(p[2])
+    channels := glTextureSourceBytes(p[6])
 
-    if p[0] != glTexture2D || p[7] != glUnsignedByte ||
-        p[6] != glRGB && p[6] != glRGBAFormat || !valid {
+    if p[0] != glTexture2D || p[7] != glUnsignedByte || channels == unsupportedTexelBytes {
         g.setError(glInvalidEnum)
 
         return unusedParam
     }
 
-    if level < 0 || level > glMaxMipLevel || border != 0 || width < 0 || height < 0 ||
+    if !valid || level < 0 || level > glMaxMipLevel || border != 0 || width < 0 || height < 0 ||
         width > glMaxTextureSize >> level || height > glMaxTextureSize >> level ||
         width > 0 && width & (width - 1) != 0 || height > 0 && height & (height - 1) != 0 {
         g.setError(glInvalidValue)
@@ -399,57 +492,49 @@ func (m *Machine) glTexImage2D(p params) int {
         return unusedParam
     }
 
-    channels := rgbPixelBytes
+    upload := p[8] != nullPointer && width > 0 && height > 0
+    skip, stride := g.texture.unpackLayout(width, channels)
 
-    if p[6] == glRGBAFormat {
-        channels = rgbaPixelBytes
+    if upload {
+        //the final row needs no trailing alignment bytes
+        size := (height - 1) * stride + width * channels
+
+        if p[8] < nullPointer || p[8] > virtualAddressLimit - skip ||
+            !m.guestBuffer(p[8] + skip, size, readAccess) {
+            g.setError(glInvalidValue)
+
+            return unusedParam
+        }
     }
 
-    pixels := image.NewNRGBA(image.Rect(0, 0, width, height))
+    captured.pixels = image.NewNRGBA(image.Rect(0, 0, width, height))
 
-    if p[8] != nullPointer && width > 0 && height > 0 {
-        rowLength := g.texture.rowLength
-
-        if rowLength == 0 {
-            rowLength = width
-        }
-
-        if rowLength < width + g.texture.skipPixels {
-            g.setError(glInvalidValue)
-
-            return unusedParam
-        }
-
-        rowBytes := rowLength * channels
-        stride := (rowBytes + g.texture.unpack - 1) & -g.texture.unpack
-        skip := g.texture.skipRows * stride + g.texture.skipPixels * channels
-        total := skip + (height - 1) * stride + width * channels
-
-        if !m.guestBuffer(p[8], total, readAccess) {
-            g.setError(glInvalidValue)
-
-            return unusedParam
-        }
+    if upload {
+        //source luminance expands to RGB, destination luminance retains red
+        gray := captured.luminance || p[6] == glLuminance || p[6] == glLuminanceAlpha
+        copyAlpha := captured.alpha && (p[6] == glLuminanceAlpha || p[6] == glRGBAFormat)
 
         for y := range height {
             row := m.read(p[8] + skip + y * stride, width * channels)
 
             for x := range width {
                 i := x * channels
-                ink := color.NRGBA{R: row[i], G: row[i + 1], B: row[i + 2], A: 255}
+                ink := color.NRGBA{R: row[i], G: row[i], B: row[i], A: glOpaqueByte}
 
-                if channels == rgbaPixelBytes && alpha {
-                    ink.A = row[i + 3]
+                if !gray {
+                    ink.G, ink.B = row[i + 1], row[i + 2]
                 }
 
-                pixels.SetNRGBA(x, y, ink)
+                if copyAlpha {
+                    ink.A = row[i + channels - 1]
+                }
+
+                captured.pixels.SetNRGBA(x, y, ink)
             }
         }
-    } else if !alpha {
-        fillGLColor(pixels, color.NRGBA{A: 255})
+    } else if !captured.alpha {
+        fillGLColor(captured.pixels, color.NRGBA{A: glOpaqueByte})
     }
-
-    captured := glTexLevel{pixels: pixels, format: p[2], alpha: alpha}
 
     if g.compiling() {
         g.lists.pendingTexels += width * height
@@ -552,7 +637,12 @@ func (m *Machine) glGetTexLevelParameteriv(p params) int {
                 }
 
             case glTextureRedSize, glTextureGreenSize, glTextureBlueSize:
-                if exists {
+                if exists && !level.luminance {
+                    value = glColorBits
+                }
+
+            case glTextureLuminanceSize:
+                if exists && level.luminance {
                     value = glColorBits
                 }
 
@@ -574,7 +664,8 @@ func (m *Machine) glGetTexLevelParameteriv(p params) int {
 }
 
 // glMixTexture interpolates texture coordinates with reciprocal-w weighting.
-func glMixTexture(a, b, c glScreenVertex, wa, wb, wc float64) glVector {
+// The caller retains ownership of the read-only screen vertices.
+func glMixTexture(a, b, c *glScreenVertex, wa, wb, wc float64) glVector {
     aw, bw, cw := wa * a.invW, wb * b.invW, wc * c.invW
     total := aw + bw + cw
 
@@ -677,7 +768,8 @@ func (s *glTextureState) apply(ink, tex glVector) glVector {
             w, h = max(1, w / 2), max(1, h / 2)
             next, ok := object.levels[n]
 
-            if !ok || next.pixels.Rect.Dx() != w || next.pixels.Rect.Dy() != h || next.alpha != level.alpha {
+            if !ok || next.symbol != level.symbol ||
+                next.pixels.Rect.Dx() != w || next.pixels.Rect.Dy() != h {
                 return ink
             }
         }

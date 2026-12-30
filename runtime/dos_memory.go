@@ -175,6 +175,7 @@ func (m *Machine) freePages(address int) int {
 
     uc(memUnmap(m.handle, uint64(address), uintptr(size)))
     delete(m.alloc, address)
+    m.opengl.forgetVisuals(address)
 
     if address == m.audio.base {
         m.audio.clearBuffers()

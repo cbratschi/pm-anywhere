@@ -14,5 +14,5 @@ typedef struct PMGLBatch {
 int pmGLMetalAvailable(void);
 int pmGLMetalDraw(int width, int height, const uint8_t *clearColor, double clearDepth,
     const PMGLVertex *vertices, unsigned vertexCount, const PMGLBatch *batches,
-    unsigned batchCount, uint8_t *rgba, float *depth);
+    unsigned batchCount, uint8_t *rgba);
 #endif

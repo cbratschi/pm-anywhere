@@ -74,11 +74,11 @@ int pmGLMetalAvailable(void) {
 }
 
 /* A single submission renders the complete opaque batch into offscreen GPU
-   textures. Read back color and depth only after successful completion,
+   textures. Read back color only after successful completion,
    keeping the previous CPU buffers unchanged on any command failure. */
 int pmGLMetalDraw(int width, int height, const uint8_t *clearColor, double clearDepth,
     const PMGLVertex *vertices, unsigned vertexCount, const PMGLBatch *batches,
-    unsigned batchCount, uint8_t *rgba, float *depth) {
+    unsigned batchCount, uint8_t *rgba) {
     @autoreleasepool {
         enum { rowAlignment = 256, channels = 4, opaque = 255 };
         if (!pmGLMetalAvailable() || width <= 0 || height <= 0 || !vertexCount || !batchCount) {
@@ -102,11 +102,10 @@ int pmGLMetalDraw(int width, int height, const uint8_t *clearColor, double clear
         const NSUInteger stride = (row + rowAlignment - 1) & ~(rowAlignment - 1);
         const NSUInteger bytes = stride * height;
         id<MTLBuffer> colorBuffer = [[device newBufferWithLength:bytes options:MTLResourceStorageModeShared] autorelease];
-        id<MTLBuffer> depthBuffer = [[device newBufferWithLength:bytes options:MTLResourceStorageModeShared] autorelease];
         id<MTLBuffer> vertexBuffer = [[device newBufferWithBytes:vertices length:(NSUInteger)vertexCount * sizeof(PMGLVertex)
             options:MTLResourceStorageModeShared] autorelease];
 
-        if (!color || !depthTexture || !colorBuffer || !depthBuffer || !vertexBuffer) {
+        if (!color || !depthTexture || !colorBuffer || !vertexBuffer) {
             return 0;
         }
 
@@ -119,7 +118,7 @@ int pmGLMetalDraw(int width, int height, const uint8_t *clearColor, double clear
             (double)clearColor[2]/opaque, (double)clearColor[3]/opaque);
         pass.depthAttachment.texture = depthTexture;
         pass.depthAttachment.loadAction = MTLLoadActionClear;
-        pass.depthAttachment.storeAction = MTLStoreActionStore;
+        pass.depthAttachment.storeAction = MTLStoreActionDontCare;
         pass.depthAttachment.clearDepth = clearDepth;
 
         id<MTLCommandBuffer> command = [queue commandBuffer];
@@ -157,8 +156,6 @@ int pmGLMetalDraw(int width, int height, const uint8_t *clearColor, double clear
         const MTLSize size = MTLSizeMake(width,height,1);
         [blit copyFromTexture:color sourceSlice:0 sourceLevel:0 sourceOrigin:origin sourceSize:size
             toBuffer:colorBuffer destinationOffset:0 destinationBytesPerRow:stride destinationBytesPerImage:bytes];
-        [blit copyFromTexture:depthTexture sourceSlice:0 sourceLevel:0 sourceOrigin:origin sourceSize:size
-            toBuffer:depthBuffer destinationOffset:0 destinationBytesPerRow:stride destinationBytesPerImage:bytes];
         [blit endEncoding];
         [command commit];
         [command waitUntilCompleted];
@@ -168,10 +165,8 @@ int pmGLMetalDraw(int width, int height, const uint8_t *clearColor, double clear
         }
 
         const uint8_t *pixels = colorBuffer.contents;
-        const uint8_t *depthPixels = depthBuffer.contents;
         for (int y = 0; y < height; y++) {
             memcpy(rgba + y * row, pixels + y * stride, row);
-            memcpy((uint8_t *)depth + y * row, depthPixels + y * stride, row);
         }
         return 1;
     }

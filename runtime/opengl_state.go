@@ -1,6 +1,9 @@
 package pm
 
-import "image/color"
+import (
+    "image/color"
+    "math"
+)
 
 // Fixed-function blend factors and the capability query names supported by
 // the isolated IBM GL subset. No extension string is advertised.
@@ -31,6 +34,19 @@ const (
     glGreenBitsQuery      = 0x0d53
     glBlueBitsQuery       = 0x0d54
     glAlphaBitsQuery      = 0x0d55
+)
+
+// IBM OpenGL 1.1 GL.H transformation state and stack capacity queries.
+const (
+    glModelviewStackDepth     = 0x0ba3
+    glProjectionStackDepth    = 0x0ba4
+    glTextureStackDepth       = 0x0ba5
+    glModelviewMatrix         = 0x0ba6
+    glProjectionMatrix        = 0x0ba7
+    glTextureMatrix           = 0x0ba8
+    glMaxModelviewStackDepth  = 0x0d36
+    glMaxProjectionStackDepth = 0x0d38
+    glMaxTextureStackDepth    = 0x0d39
 )
 
 // glBlendState stores the blend enable and source/destination factors.
@@ -138,44 +154,232 @@ func (m *Machine) glWriteInts(g *glContext, address int, values ...int) {
     m.words(address, values...)
 }
 
-// glGetIntegerv exposes actual limits and selected state; unsupported enums
-// produce GL_INVALID_ENUM without touching caller memory.
-func (m *Machine) glGetIntegerv(p params) int {
-    if g := m.glOutside(); g != nil {
-        switch p[0] {
-            case glViewportQuery:
-                m.glWriteInts(g, p[1], g.viewport.Min.X, g.viewport.Min.Y, g.viewport.Dx(), g.viewport.Dy())
+// Query widths count scalar components, independent of guest element size.
+// An unsupported name has no defined output span.
+const (
+    glUnknownQuery     = 0
+    glScalarComponents = 1
+)
 
-            case glMaxTextureSizeQuery:
-                m.glWriteInts(g, p[1], glMaxTextureSize)
+// matrixValues returns a read-only view of all 16 column-major components
+// on the named stack, independent of the active matrix mode.
+func (g *glContext) matrixValues(name int) []float64 {
+    switch name {
+        case glModelviewMatrix:
+            return g.model[len(g.model) - 1][:]
 
-            case glMaxLightsQuery:
-                m.glWriteInts(g, p[1], glLightCount)
+        case glProjectionMatrix:
+            return g.projection[len(g.projection) - 1][:]
 
-            case glRedBitsQuery, glGreenBitsQuery, glBlueBitsQuery, glAlphaBitsQuery:
-                m.glWriteInts(g, p[1], glColorBits)
+        case glTextureMatrix:
+            return g.textureStack[len(g.textureStack) - 1][:]
+    }
 
-            case glDepthBitsQuery:
-                m.glWriteInts(g, p[1], glDepthBits)
+    return nil
+}
 
-            case glMatrixModeQuery:
-                m.glWriteInts(g, p[1], g.matrixMode)
+// stateValues selects supported scalar and vector state in native precision.
+// An empty result denotes an unsupported query. Vector counts determine the
+// exact guest write span independently of the requested scalar type.
+func (g *glContext) stateValues(name int) (glVector, int) {
+    var value glVector
 
-            case glTextureBinding2D:
-                m.glWriteInts(g, p[1], g.texture.bound)
+    switch name {
+        case glViewportQuery:
+            return glVector{
+                float64(g.viewport.Min.X),
+                float64(g.viewport.Min.Y),
+                float64(g.viewport.Dx()),
+                float64(g.viewport.Dy()),
+            }, glVectorComponents
 
-            case glUnpackAlignment:
-                m.glWriteInts(g, p[1], g.texture.unpack)
+        case glMaxTextureSizeQuery:
+            value[0] = glMaxTextureSize
 
-            case glPackAlignment:
-                m.glWriteInts(g, p[1], g.texture.pack)
+        case glMaxLightsQuery:
+            value[0] = glLightCount
 
-            default:
-                g.setError(glInvalidEnum)
+        case glRedBitsQuery, glGreenBitsQuery, glBlueBitsQuery, glAlphaBitsQuery:
+            value[0] = glColorBits
+
+        case glDepthBitsQuery:
+            value[0] = glDepthBits
+
+        case glMatrixModeQuery:
+            value[0] = float64(g.matrixMode)
+
+        case glModelviewStackDepth:
+            value[0] = float64(len(g.model))
+
+        case glProjectionStackDepth:
+            value[0] = float64(len(g.projection))
+
+        case glTextureStackDepth:
+            value[0] = float64(len(g.textureStack))
+
+        case glMaxModelviewStackDepth:
+            value[0] = glModelStack
+
+        case glMaxProjectionStackDepth:
+            value[0] = glProjectionStack
+
+        case glMaxTextureStackDepth:
+            value[0] = glTextureStack
+
+        case glPerspectiveCorrectionHint, glPointSmoothHint, glLineSmoothHint,
+            glPolygonSmoothHint, glFogHint:
+            value[0] = float64(g.hints[name - glPerspectiveCorrectionHint])
+
+        case glTextureBinding2D:
+            value[0] = float64(g.texture.bound)
+
+        case glUnpackAlignment:
+            value[0] = float64(g.texture.unpack)
+
+        case glPackAlignment:
+            value[0] = float64(g.texture.pack)
+
+        case glUnpackRowLength:
+            value[0] = float64(g.texture.rowLength)
+
+        case glUnpackSkipRows:
+            value[0] = float64(g.texture.skipRows)
+
+        case glUnpackSkipPixels:
+            value[0] = float64(g.texture.skipPixels)
+
+        case glFogMode:
+            value[0] = float64(g.fog.mode)
+
+        case glFogDensity:
+            value[0] = g.fog.density
+
+        case glFogStart:
+            value[0] = g.fog.start
+
+        case glFogEnd:
+            value[0] = g.fog.end
+
+        case glFogIndex:
+            value[0] = g.fog.index
+
+        case glFogColor:
+            return g.fog.color, glVectorComponents
+
+        default:
+            enabled, known := g.capabilityEnabled(name)
+
+            if !known {
+                return value, glUnknownQuery
+            }
+
+            if enabled {
+                value[0] = pmTrue
+            }
+    }
+
+    return value, glScalarComponents
+}
+
+// glWriteQuery validates the full output span before converting a state
+// vector or matrix to guest booleans, signed integers, floats or doubles.
+func (m *Machine) glWriteQuery(g *glContext, address, kind int, values []float64) {
+    width := glScalarBytes(kind)
+    size := len(values) * width
+
+    if !m.guestBuffer(address, size, writeAccess) {
+        g.setError(glInvalidValue)
+
+        return
+    }
+
+    data := make([]byte, size)
+
+    for i, value := range values {
+        at := data[i * width:]
+
+        switch kind {
+            case glUnsignedByte:
+                if value != 0 {
+                    at[0] = pmTrue
+                }
+
+            case glInt:
+                rounded := min(math.MaxInt32, max(math.MinInt32, math.Round(value)))
+
+                le.PutUint32(at, uint32(int32(rounded)))
+
+            case glFloatType:
+                bounded := min(math.MaxFloat32, max(-math.MaxFloat32, value))
+
+                le.PutUint32(at, math.Float32bits(float32(bounded)))
+
+            case glDoubleType:
+                le.PutUint64(at, math.Float64bits(value))
         }
     }
 
+    m.write(address, data)
+}
+
+// glGetState reads the active context immediately, even while compiling a
+// list. Unknown names leave the guest destination untouched.
+func (m *Machine) glGetState(p params, kind int) int {
+    if g := m.glOutside(); g != nil {
+        name, address := p[0], p[1]
+
+        if matrix := g.matrixValues(name); matrix != nil {
+            m.glWriteQuery(g, address, kind, matrix)
+
+            return unusedParam
+        }
+
+        values, count := g.stateValues(name)
+
+        if count == glUnknownQuery {
+            g.setError(glInvalidEnum)
+
+            return unusedParam
+        }
+
+        if kind == glInt {
+            switch name {
+                case glFogColor:
+                    //table 4.7 reverses signed component normalization
+                    for i, channel := range values {
+                        values[i] = math.RoundToEven((math.MaxUint32 * channel - 1) / 2)
+                    }
+
+                case glTextureBinding2D:
+                    //preserve the full GLuint object name in the guest word
+                    values[0] = float64(int32(g.texture.bound))
+            }
+        }
+
+        m.glWriteQuery(g, address, kind, values[:count])
+    }
+
     return unusedParam
+}
+
+// glGetIntegerv returns GL state in signed 32-bit guest words.
+func (m *Machine) glGetIntegerv(p params) int {
+    return m.glGetState(p, glInt)
+}
+
+// glGetFloatv returns GL state in single-precision guest words.
+func (m *Machine) glGetFloatv(p params) int {
+    return m.glGetState(p, glFloatType)
+}
+
+// glGetDoublev returns GL state in double-precision guest values.
+func (m *Machine) glGetDoublev(p params) int {
+    return m.glGetState(p, glDoubleType)
+}
+
+// glGetBooleanv writes one GLboolean byte for each state component.
+func (m *Machine) glGetBooleanv(p params) int {
+    return m.glGetState(p, glUnsignedByte)
 }
 
 // glGetString publishes stable guest pointers to actual implementation

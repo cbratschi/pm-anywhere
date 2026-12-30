@@ -10,6 +10,6 @@ func glMetalAvailable() bool {
 }
 
 // glMetalDraw leaves the framebuffer untouched on an unsupported platform.
-func glMetalDraw(int, int, color.NRGBA, float64, []glGPUVertex, []glGPUBatch, []byte, []float32) bool {
+func glMetalDraw(int, int, color.NRGBA, float64, []glGPUVertex, []glGPUBatch, []byte) bool {
     return false
 }

@@ -26,9 +26,12 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(63, "glMaterialf", (*Machine).glMaterialf)
     gl.add(66, "glShadeModel", (*Machine).glShadeModel)
     gl.add(71, "glColor3ubv", (*Machine).glColor3ubv)
+    gl.add(76, "glGetDoublev", (*Machine).glGetDoublev)
+    gl.add(78, "glVertex3fv", (*Machine).glVertex3fv)
     gl.add(89, "glGetString", (*Machine).glGetString)
     gl.add(91, "glClearAccum", (*Machine).glClearAccum)
     gl.add(92, "glGetLightfv", (*Machine).glGetLightfv)
+    gl.add(93, "glGetFloatv", (*Machine).glGetFloatv)
     gl.add(96, "glClearColor", (*Machine).glClearColor)
     gl.add(101, "glPopMatrix", (*Machine).glPopMatrix)
     gl.add(106, "glDrawArrays", (*Machine).glDrawArrays)
@@ -39,8 +42,12 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(126, "glTranslated", (*Machine).glTranslated)
     gl.add(127, "glTranslatef", (*Machine).glTranslatef)
     gl.add(128, "glPushMatrix", (*Machine).glPushMatrix)
+    gl.add(130, "glGetBooleanv", (*Machine).glGetBooleanv)
     gl.add(133, "glGetIntegerv", (*Machine).glGetIntegerv)
     gl.add(136, "glLightModelf", (*Machine).glLightModelf)
+    gl.add(138, "glGetTexGendv", (*Machine).glGetTexGendv)
+    gl.add(140, "glGetTexGenfv", (*Machine).glGetTexGenfv)
+    gl.add(141, "glGetTexGeniv", (*Machine).glGetTexGeniv)
     gl.add(142, "glLoadMatrixd", (*Machine).glLoadMatrixd)
     gl.add(143, "glLoadMatrixf", (*Machine).glLoadMatrixf)
     gl.add(144, "pglIsIndirect", (*Machine).pglIsIndirect)
@@ -62,12 +69,16 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(215, "gluPerspective", (*Machine).gluPerspective)
     gl.add(219, "glEnd", (*Machine).glEnd)
     gl.add(226, "glColorMaterial", (*Machine).glColorMaterial)
+    gl.add(227, "glFogf", (*Machine).glFogf)
+    gl.add(228, "glTexParameterf", (*Machine).glTexParameterf)
+    gl.add(229, "glFogi", (*Machine).glFogi)
     gl.add(230, "glGetMaterialfv", (*Machine).glGetMaterialfv)
     gl.add(231, "glTexParameteri", (*Machine).glTexParameteri)
     gl.add(232, "pglChooseConfig", (*Machine).pglChooseConfig)
     gl.add(235, "glNormalPointer", (*Machine).glNormalPointer)
     gl.add(237, "glHint", (*Machine).glHint)
     gl.add(245, "pglCreateContext", (*Machine).pglCreateContext)
+    gl.add(246, "pglQueryConfigs", (*Machine).pglQueryConfigs)
     gl.add(248, "glVertexPointer", (*Machine).glVertexPointer)
     gl.add(252, "glDeleteTextures", (*Machine).glDeleteTextures)
     gl.add(262, "pglDestroyContext", (*Machine).pglDestroyContext)
@@ -75,8 +86,11 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(275, "glBegin", (*Machine).glBegin)
     gl.add(276, "glClear", (*Machine).glClear)
     gl.add(277, "glAccum", (*Machine).glAccum)
+    gl.add(279, "pglQueryCapability", (*Machine).pglQueryCapability)
     gl.add(281, "glFlush", (*Machine).glFlush)
     gl.add(282, "glEnable", (*Machine).glEnable)
+    gl.add(284, "glFogfv", (*Machine).glFogfv)
+    gl.add(286, "glFogiv", (*Machine).glFogiv)
     gl.add(289, "glOrtho", (*Machine).glOrtho)
     gl.add(290, "glScaled", (*Machine).glScaled)
     gl.add(291, "glScalef", (*Machine).glScalef)
@@ -87,9 +101,13 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(313, "glColor3f", (*Machine).glColor3f)
     gl.add(314, "glColor4f", (*Machine).glColor4f)
     gl.add(316, "glEndList", (*Machine).glEndList)
+    gl.add(321, "glTexGend", (*Machine).glTexGend)
+    gl.add(322, "glTexGenf", (*Machine).glTexGenf)
+    gl.add(323, "glTexGeni", (*Machine).glTexGeni)
     gl.add(326, "glNewList", (*Machine).glNewList)
     gl.add(332, "glLightfv", (*Machine).glLightfv)
     gl.add(335, "glRotated", (*Machine).glRotated)
+    gl.add(336, "glTexEnvf", (*Machine).glTexEnvf)
     gl.add(337, "glRotatef", (*Machine).glRotatef)
     gl.add(338, "glTexEnvi", (*Machine).glTexEnvi)
     gl.add(339, "glFrustum", (*Machine).glFrustum)
@@ -106,9 +124,13 @@ func (c exportCatalog) registerOpenGL() {
     gl.add(367, "gluOrtho2D", (*Machine).gluOrtho2D)
     gl.add(369, "glVertex3i", (*Machine).glVertex3i)
     gl.add(375, "glCallList", (*Machine).glCallList)
+    gl.add(376, "glColor3fv", (*Machine).glColor3fv)
     gl.add(384, "glGenLists", (*Machine).glGenLists)
     gl.add(390, "glDisableClientState", (*Machine).glDisableClientState)
     gl.add(392, "glGetError", (*Machine).glGetError)
+    gl.add(393, "glTexGendv", (*Machine).glTexGendv)
+    gl.add(394, "glTexGenfv", (*Machine).glTexGenfv)
+    gl.add(396, "glTexGeniv", (*Machine).glTexGeniv)
     gl.add(398, "pglGetCurrentWindow", (*Machine).pglGetCurrentWindow)
     gl.add(400, "glGetTexParameteriv", (*Machine).glGetTexParameteriv)
     gl.add(408, "pglGetCurrentContext", (*Machine).pglGetCurrentContext)
@@ -169,14 +191,14 @@ type glVisualKey struct {
 // glState owns visuals, handles, and current bindings for one guest process.
 type glState struct {
     visuals              map[glVisualKey]int
+    visualEntries        map[int]glVisualKey // Exact guest record addresses returned by pglQueryConfigs.
     contexts             map[int]*glContext
-    current              map[int]int         // Indexed by guest thread ID, not host goroutine.
-    front                map[int]*image.RGBA // Last immutable GL image retained by each HWND.
-    workerPause          bool                // The active GL worker will yield after the current import.
-    workerPresented      map[int]int         // Last yield call number for a worker that has published a frame.
-    workerCritical       map[int]int         // Nested critical-section depth for GL workers.
-    workerUnbound        map[int]bool        // An explicit worker unbind suppresses legacy context fallback.
-    startupBudgetGranted bool                // One bounded first-context model-loading allowance.
+    current              map[int]int  // Indexed by guest thread ID, not host goroutine.
+    workerPause          bool         // The active GL worker will yield after the current import.
+    workerPresented      map[int]int  // Last yield call number for a worker that has published a frame.
+    workerCritical       map[int]int  // Nested critical-section depth for GL workers.
+    workerUnbound        map[int]bool // An explicit worker unbind suppresses legacy context fallback.
+    startupBudgetGranted bool         // One bounded first-context model-loading allowance.
 }
 
 // glContext stores a first fixed-function rendering subset. State is private
@@ -194,7 +216,10 @@ type glContext struct {
     currentColor                      glVector
     lighting                          glLightingState
     texture                           glTextureState
+    texgen                            glTexgenState
     blend                             glBlendState
+    hints                             glHintState
+    fog                               glFogState
     strings                           map[int]int
     arrays                            glClientArrays
     lists                             glDisplayLists
@@ -213,7 +238,7 @@ type glContext struct {
     depthWrite                        bool
     depthFunc                         int
     matrixMode                        int
-    model, projection                 []glMatrix
+    model, projection, textureStack   []glMatrix
     viewport                          image.Rectangle // In bottom-left GL coordinates.
     viewportSet                       bool
     buffer                            *image.NRGBA
@@ -224,9 +249,9 @@ type glContext struct {
     gpu                               *glGPUFrame // Deferred compatible hardware raster commands.
     gpuReuse                          *glGPUFrame // Reusable bounded command backing.
     gpuPacked                         []glGPUVertex
-    gpuDepthRead                      []float32
-    gpuDepthPending                   bool // Preserve GPU depth until a subsequent CPU depth test.
-    gpuFrames, gpuFallbacks           int  // Host diagnostic counts of successful submissions and replays.
+    gpuDepthFrame                     *glGPUFrame // Bounded submitted geometry for an exact depth reconstruction.
+    depthOnly                         bool        // Reconstruct guest depth without touching the live color buffer.
+    gpuFrames, gpuFallbacks           int         // Host diagnostic counts of successful submissions and replays.
 }
 
 // glVisualRequest validates the exact IBM attribute grammar. Return false for
@@ -318,29 +343,13 @@ func (m *Machine) pglChooseConfig(p params) int {
         return existing
     }
 
-    pointer := m.allocatePMBlock(glVisualWords * dwordBytes)
+    pointer := m.allocatePMBlock(glVisualBytes)
 
     if pointer == nullPointer {
         return nullPointer
     }
 
-    id, buffering := glVisualSingleID, pmFalse
-
-    if visual.double {
-        id, buffering = glVisualDoubleID, pmTrue
-    }
-
-    accumBits := 0
-
-    if visual.accum {
-        id += glVisualAccumOffset
-        accumBits = glAccumBits
-    }
-
-    //fields follow IBM VISUALCONFIG, including reserved and next pointers
-    m.words(pointer, id, pmTrue, glColorBits, glColorBits, glColorBits, glColorBits,
-        glRedMask, glGreenMask, glBlueMask, accumBits, accumBits, accumBits, accumBits, buffering, pmFalse,
-        glBufferBits, glDepthBits, 0, 0, 0, nullPointer, nullPointer)
+    m.writeGLVisual(pointer, visual)
 
     if m.opengl.visuals == nil {
         m.opengl.visuals = make(map[glVisualKey]int)
@@ -351,6 +360,35 @@ func (m *Machine) pglChooseConfig(p params) int {
     return pointer
 }
 
+// writeGLVisual writes one IBM PGL.H VISUALCONFIG in guest field order.
+// Both configuration entry points must advertise exactly the same buffers.
+func (m *Machine) writeGLVisual(pointer int, visual glVisualKey) {
+    const (
+        noAccumBits   = 0 // A visual without an accumulation buffer.
+        noStencilBits = 0 // Stencil testing is unavailable.
+        noAuxBuffers  = 0 // Color output uses the main planes only.
+        mainLevel     = 0 // Neither overlay nor underlay.
+    )
+
+    id, buffering := glVisualSingleID, pmFalse
+
+    if visual.double {
+        id, buffering = glVisualDoubleID, pmTrue
+    }
+
+    accumBits := noAccumBits
+
+    if visual.accum {
+        id += glVisualAccumOffset
+        accumBits = glAccumBits
+    }
+
+    //fields follow IBM VISUALCONFIG, including reserved and next pointers
+    m.words(pointer, id, pmTrue, glColorBits, glColorBits, glColorBits, glColorBits,
+        glRedMask, glGreenMask, glBlueMask, accumBits, accumBits, accumBits, accumBits, buffering, pmFalse,
+        glBufferBits, glDepthBits, noStencilBits, noAuxBuffers, mainLevel, nullPointer, nullPointer)
+}
+
 // pglCreateContext creates an indirect rendering context. Shared object
 // namespaces are not implemented and must not be reported as supported.
 func (m *Machine) pglCreateContext(p params) int {
@@ -359,17 +397,7 @@ func (m *Machine) pglCreateContext(p params) int {
         return nullHandle
     }
 
-    var visual glVisualKey
-
-    found := false
-
-    for candidate, pointer := range m.opengl.visuals {
-        if p[1] == pointer {
-            visual, found = candidate, true
-
-            break
-        }
-    }
+    visual, found := m.opengl.lookupVisual(p[1])
 
     if !found {
         return nullHandle
@@ -386,7 +414,10 @@ func (m *Machine) pglCreateContext(p params) int {
         currentColor:     glVector{1, 1, 1, 1},
         lighting:         newGLLighting(),
         texture:          newGLTextureState(),
+        texgen:           newGLTexgenState(),
         blend:            glBlendState{source: glOne, destination: glZero},
+        hints:            newGLHintState(),
+        fog:              newGLFogState(),
         clearColor:       color.NRGBA{},
         clearDepth:       1,
         depthWrite:       true,
@@ -400,6 +431,7 @@ func (m *Machine) pglCreateContext(p params) int {
         matrixMode:       glModelview,
         model:            []glMatrix{glIdentity()},
         projection:       []glMatrix{glIdentity()},
+        textureStack:     []glMatrix{glIdentity()},
     }
 
     return id
@@ -433,7 +465,9 @@ func (g *glContext) resize(size image.Point) {
     g.discardHardware()
 
     g.gpuClearMask = 0
-    g.gpuDepthPending = false
+
+    g.discardHardwareDepth()
+
     g.buffer = image.NewNRGBA(image.Rectangle{Max: size})
     g.depth = make([]float64, size.X * size.Y)
     g.accum = nil
@@ -585,8 +619,6 @@ func (m *Machine) glCurrent() *glContext {
 
 // releaseGLWindow releases bindings and buffer storage on WinDestroyWindow.
 func (m *Machine) releaseGLWindow(hwnd int) {
-    delete(m.opengl.front, hwnd)
-
     for id, g := range m.opengl.contexts {
         if g.window != hwnd {
             continue
@@ -605,6 +637,18 @@ func (m *Machine) releaseGLWindow(hwnd int) {
             }
         }
     }
+}
+
+// glFront returns the immutable PGL image still retained by this HWND.
+// PM overpainting and window destruction remove the only owning mark.
+func (p *Presentation) glFront(hwnd int) *image.RGBA {
+    for _, mark := range p.marks[hwnd] {
+        if mark.glFrame {
+            return mark.pixels
+        }
+    }
+
+    return nil
 }
 
 // presentGL publishes an immutable image to the same retained PM window path
@@ -626,49 +670,11 @@ func (m *Machine) presentGL(g *glContext) {
         next.Pix[i] = glOpaqueByte
     }
 
-    previous := m.opengl.front[g.window]
-
-    //retainImage can refuse a frame because of PM's existing image limits.
-    //Do not discard the previously visible GL frame unless publication succeeds.
-    view.retainImage(g.window, next)
-
-    published := false
-
-    for _, mark := range view.marks[g.window] {
-        if mark.pixels == next {
-            published = true
-
-            break
-        }
-    }
-
-    if !published {
+    if !view.publishImage(g.window, next, true) {
         g.setError(glOutOfMemory)
 
         return
     }
-
-    if previous != nil {
-        marks := view.marks[g.window]
-
-        for i, mark := range marks {
-            if mark.pixels == previous {
-                copy(marks[i:], marks[i + 1:])
-                clear(marks[len(marks) - 1:])
-
-                view.marks[g.window] = marks[:len(marks) - 1]
-
-                view.markCount--
-                break
-            }
-        }
-    }
-
-    if m.opengl.front == nil {
-        m.opengl.front = make(map[int]*image.RGBA)
-    }
-
-    m.opengl.front[g.window] = next
 
     if m.workerID != mainThreadID && m.atThreadRoot() && m.toolUntil.IsZero() {
         if m.opengl.workerPresented == nil {
@@ -764,7 +770,7 @@ func (m *Machine) OpenGLClientFrame(view *ClientView) *image.RGBA {
         return nil
     }
 
-    front := m.opengl.front[m.clientHWND]
+    front := m.glFront(m.clientHWND)
     mark := view.Marks[0]
 
     if front == nil || mark.pixels != front || mark.X != 0 || mark.Y != 0 ||
@@ -776,11 +782,9 @@ func (m *Machine) OpenGLClientFrame(view *ClientView) *image.RGBA {
     return front
 }
 
-// FocusOpenGLClient activates an unclaimed plain GL client for an explicit
-// host keyboard action. The original viewer does not always acquire PM
-// focus during startup, so a key sent to NULLHANDLE otherwise reaches the
-// message queue without a target. Retain a deliberate active guest control,
-// popup, dialog, or disabled window instead of stealing its focus.
+// FocusOpenGLClient requests focus for a plain GL client on an explicit
+// embedding request. Desktop and web input rely on normal PM activation.
+// Retain any active guest control, popup, dialog or disabled window.
 func (m *Machine) FocusOpenGLClient() error {
     if m.Busy() || m.windows.inputDisabled || m.Modal() || m.Context != nil ||
         m.popupWindow() != nullHandle || m.focus == m.clientHWND ||

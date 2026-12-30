@@ -16,8 +16,8 @@ import (
     "time"
 )
 
-// TestOpenGLLogoWindow verifies IBM GLUT visual selection, a nonblank
-// original renderer frame, and mouse-driven later frames through the normal host wake path.
+// TestOpenGLLogoWindow verifies IBM GLUT visual selection, an error-free
+// first frame and mouse-driven later frames through the normal host wake path.
 func TestOpenGLLogoWindow(t *testing.T) {
     const (
         archive = "../../gllogo-ibm-glut.zip"
@@ -97,7 +97,7 @@ func TestOpenGLLogoWindow(t *testing.T) {
         }
     }
 
-    first := m.opengl.front[g.window]
+    first := m.glFront(g.window)
 
     if first == nil {
         t.Fatal("original GLUT render worker did not publish its first frame")
@@ -113,6 +113,10 @@ func TestOpenGLLogoWindow(t *testing.T) {
 
     if len(pixels) < 3 {
         t.Fatalf("original GLUT first frame is blank: %v", pixels)
+    }
+
+    if g.error != glNoError {
+        t.Fatalf("original GLUT startup left GL error %#x", g.error)
     }
 
     t.Logf("original GLUT first frame: %v, %d colors, %d calls, wake %d, workers %d blocked %d error %x", first.Rect.Size(), len(pixels), m.Calls, m.WakeDelay(), len(m.workers), len(m.blocked), g.error)
@@ -185,7 +189,7 @@ func TestOpenGLLogoWindow(t *testing.T) {
             t.Fatal("GL render worker did not resume", err)
         }
 
-        next = m.opengl.front[g.window]
+        next = m.glFront(g.window)
 
         t.Logf("turn %d, calls %d, delay %d, updated %t", i, m.Calls, m.WakeDelay(), next != first)
 
@@ -196,6 +200,10 @@ func TestOpenGLLogoWindow(t *testing.T) {
 
     if next == nil || bytes.Equal(next.Pix, first.Pix) {
         t.Fatal("original mouse interaction did not change visible pixels")
+    }
+
+    if g.error != glNoError {
+        t.Fatalf("original GLUT mouse interaction left GL error %#x", g.error)
     }
 
     save("next", next)

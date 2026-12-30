@@ -374,8 +374,10 @@ func (m *Machine) glArrayElementFast(p params, snapshot *glFastCall) int {
 
 // glArrayElementContext consumes one index in the already selected
 // context, including any immutable array bytes captured at the trap.
+// During list compilation snapshot the enabled arrays now. The caller
+// can provide the enclosing primitive when executing the stored vertices.
 func (m *Machine) glArrayElementContext(g *glContext, p params, snapshot *glFastCall) {
-    if !g.primitiveOpen() && g.arrays.vertex.enabled {
+    if !g.compiling() && !g.primitiveOpen() && g.arrays.vertex.enabled {
         g.setError(glInvalidOperation)
     } else if !m.fastArrayVertex(g, int(int32(p[0])), snapshot) {
         m.glSubmitArrayValues(g, int(int32(p[0])), snapshot)

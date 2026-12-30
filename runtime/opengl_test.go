@@ -313,6 +313,9 @@ func TestOpenGLOGFViewer(t *testing.T) {
         archiveHash  = "55c49f0dbb085195777956758ce2c26169712b02f2e056747ae874824482ae8b"
         viewerHash   = "cb6fab055f3c0a9cd9b83b9076db8803d95669125213081769ec48f02f1f6fd4"
         modelHash    = "182de43a862e9328d1b6472e56118c0103172aeb803e3733e73d57c4e6169ab2"
+        startupSide  = 100 // The original viewer requests this outer frame in PM pels.
+        orbitWidth   = 640 // Keep the measured orbit at the historical drawing resolution.
+        orbitHeight  = 420
         resizeWidth  = 600
         resizeHeight = 400
     )
@@ -388,10 +391,32 @@ func TestOpenGLOGFViewer(t *testing.T) {
         t.Fatal("no bound original drawable")
     }
 
-    front := m.opengl.front[context.window]
+    front := m.glFront(context.window)
 
     if front == nil || front.Bounds().Empty() {
         t.Fatal("no swapped original frame")
+    }
+
+    initial := image.Pt(
+        startupSide - 2 * systemValue(svCxSizeBorder),
+        startupSide - 2 * systemValue(svCySizeBorder) - systemValue(svCyTitleBar),
+    )
+    width, height := m.TakeClientSize()
+
+    if front.Rect.Size() != initial || context.viewport.Size() != initial ||
+        image.Pt(width, height) != initial || m.OpenGLClientFrame(m.Canvas()) != front {
+        t.Fatalf(
+            "startup drawable %v, viewport %v, host %dx%d, want %v",
+            front.Rect,
+            context.viewport,
+            width,
+            height,
+            initial,
+        )
+    }
+
+    if err = m.Click(width / 2, height / 2); err != nil || m.focus != context.window {
+        t.Fatalf("startup focus click: %v, focus %#x", err, m.focus)
     }
 
     for _, entry := range observation.Imports {
@@ -413,6 +438,25 @@ func TestOpenGLOGFViewer(t *testing.T) {
     }
 
     t.Logf("original viewer: %v, %d colors, %d mapped imports", front.Rect.Size(), len(count), len(observation.Imports))
+
+    orbitSize := image.Pt(orbitWidth, orbitHeight)
+
+    if err = m.SetInitialClientSize(orbitSize); err != nil {
+        t.Fatalf("orbit surface: %v", err)
+    }
+
+    front = m.glFront(context.window)
+    width, height = m.TakeClientSize()
+
+    if image.Pt(width, height) != orbitSize {
+        t.Fatalf("host did not receive the requested launch size, got %dx%d", width, height)
+    }
+
+    if front == nil || front.Rect.Size() != orbitSize || context.viewport.Size() != orbitSize {
+        t.Fatalf("the measured orbit requires a %v client and viewport", orbitSize)
+    }
+
+    t.Logf("measured orbit client: %v", orbitSize)
 
     save := func(label string, picture *image.RGBA) {
         t.Helper()
@@ -441,7 +485,7 @@ func TestOpenGLOGFViewer(t *testing.T) {
 
     save("model", front)
 
-    if err = m.Click(320, 210); err != nil {
+    if err = m.Click(orbitWidth / 2, orbitHeight / 2); err != nil {
         t.Fatal("focus click", err)
     }
 
@@ -460,13 +504,13 @@ func TestOpenGLOGFViewer(t *testing.T) {
     calls := m.Calls
 
     for range orbitFrames {
-        prior := m.opengl.front[context.window]
+        prior := m.glFront(context.window)
 
         if err := m.Key(0, vkRight, 0); err != nil {
             t.Fatal("original viewer orbit", err)
         }
 
-        next := m.opengl.front[context.window]
+        next := m.glFront(context.window)
 
         if next == nil || bytes.Equal(prior.Pix, next.Pix) {
             t.Fatal("orbit did not publish a distinct original frame")
@@ -475,7 +519,7 @@ func TestOpenGLOGFViewer(t *testing.T) {
 
     elapsed := time.Since(started)
 
-    save("orbit", m.opengl.front[context.window])
+    save("orbit", m.glFront(context.window))
     t.Logf("original %d orbit frames in %v (%.1f fps), %d API calls/frame", orbitFrames, elapsed, float64(orbitFrames) / elapsed.Seconds(), (m.Calls - calls) / orbitFrames)
     t.Logf("hardware raster: %d successful submissions, %d fallbacks; %d native GL batches in %d attempts; %d thunk calls in %d batches", context.gpuFrames, context.gpuFallbacks, m.glFast.batches, m.glFast.attempts, m.apiThunk.calls, m.apiThunk.batches)
 
@@ -487,7 +531,7 @@ func TestOpenGLOGFViewer(t *testing.T) {
         t.Fatalf("original draw-mode key: %v", err)
     }
 
-    rotated := m.opengl.front[context.window]
+    rotated := m.glFront(context.window)
 
     if rotated == nil || bytes.Equal(front.Pix, rotated.Pix) {
         t.Fatal("original viewer draw-mode change produced no distinct frame")
@@ -499,7 +543,7 @@ func TestOpenGLOGFViewer(t *testing.T) {
         t.Fatalf("original resize: %v", err)
     }
 
-    resized := m.opengl.front[context.window]
+    resized := m.glFront(context.window)
 
     if resized == nil || resized.Rect.Size() != image.Pt(resizeWidth, resizeHeight) {
         t.Fatalf("unexpected resized drawable %v", resized)
@@ -519,7 +563,7 @@ func TestOpenGLClientFrame(t *testing.T) {
     glTestTriangle(t, m, 0)
     glTestCall(t, m, "pglSwapBuffers", pmAnchor, m.clientHWND)
 
-    front := m.opengl.front[m.clientHWND]
+    front := m.glFront(m.clientHWND)
     view := m.Canvas()
 
     if front == nil || m.OpenGLClientFrame(view) != front {
@@ -548,8 +592,8 @@ func TestOpenGLClientFrame(t *testing.T) {
     }
 }
 
-// TestOpenGLMetalRaster exercises the opt-in real Metal render and color/depth
-// readback on supported hosts. The reference CPU backend stays the default.
+// TestOpenGLMetalRaster exercises the opt-in real Metal render, color
+// readback and depth reconstruction on supported hosts. The reference CPU backend stays the default.
 func TestOpenGLMetalRaster(t *testing.T) {
     if !glMetalAvailable() {
         t.Skip("native Metal device or pipeline unavailable")
@@ -570,7 +614,7 @@ func TestOpenGLMetalRaster(t *testing.T) {
     glTestCall(t, m, "pglSwapBuffers", pmAnchor, m.clientHWND)
 
     g := m.glCurrent()
-    front := m.opengl.front[m.clientHWND]
+    front := m.glFront(m.clientHWND)
 
     if g.gpuFrames != 1 || g.gpuFallbacks != 0 || front == nil {
         t.Fatalf("Metal did not complete a successful draw: %d GPU frames, %d fallbacks", g.gpuFrames, g.gpuFallbacks)
@@ -583,7 +627,7 @@ func TestOpenGLMetalRaster(t *testing.T) {
         t.Fatalf("GPU depth and color readback: %v, want %v", got, want)
     }
 
-    if !g.gpuDepthPending {
+    if g.gpuDepthFrame == nil {
         t.Fatal("GPU depth should be retained until a CPU depth test needs it")
     }
 
@@ -592,14 +636,14 @@ func TestOpenGLMetalRaster(t *testing.T) {
     glTestTriangle(t, m, 0)
     glTestCall(t, m, "pglSwapBuffers", pmAnchor, m.clientHWND)
 
-    if got := m.opengl.front[m.clientHWND].RGBAAt(center.X, center.Y); got != want {
+    if got := m.glFront(m.clientHWND).RGBAAt(center.X, center.Y); got != want {
         t.Fatalf("software continuation did not preserve GPU depth: %v", got)
     }
 
     const nearDepth = 0.25 // NDC -0.5 maps to normalized window depth 0.25.
 
-    if got := g.depth[center.Y * front.Rect.Dx() + center.X]; g.gpuDepthPending || math.Abs(got - nearDepth) > 1e-6 {
-        t.Fatalf("Metal depth readback = %v, expected %v", got, nearDepth)
+    if got := g.depth[center.Y * front.Rect.Dx() + center.X]; g.gpuDepthFrame != nil || math.Abs(got - nearDepth) > 1e-6 {
+        t.Fatalf("Reconstructed Metal depth = %v, expected %v", got, nearDepth)
     }
 
     // Separate full-surface clears and the standard GL source-alpha blend
@@ -645,7 +689,7 @@ func TestOpenGLMetalRaster(t *testing.T) {
     const hybridSubmission = 3
 
     if g.gpuFrames != hybridSubmission || g.gpuFallbacks != 0 ||
-        m.opengl.front[m.clientHWND].RGBAAt(center.X, center.Y) != want {
+        m.glFront(m.clientHWND).RGBAAt(center.X, center.Y) != want {
         t.Fatal("unsupported GPU state did not preserve the earlier hardware frame")
     }
 }
@@ -689,7 +733,7 @@ func BenchmarkOpenGLRaster(b *testing.B) {
             for range b.N {
                 fillGLColor(g.buffer, g.clearColor)
 
-                g.gpuDepthPending = false
+                g.discardHardwareDepth()
 
                 for i := range g.depth {
                     g.depth[i] = g.clearDepth

@@ -8,6 +8,7 @@ import (
 // OpenGL 1.1 list modes and process-resource limits. Every stored operation
 // requires bounded storage, and nested calls share a single execution budget.
 const (
+    glInvalidListName   = 0 // Index zero is reserved by GenLists for allocation failure.
     glCompile           = 0x1300
     glCompileAndExecute = 0x1301
     glMaxListNames      = 4096
@@ -138,7 +139,7 @@ func (m *Machine) glNewList(p params) int {
         case l.mode != 0:
             g.setError(glInvalidOperation)
 
-        case name == 0:
+        case name == glInvalidListName:
             g.setError(glInvalidValue)
 
         case p[1] != glCompile && p[1] != glCompileAndExecute:
@@ -199,6 +200,7 @@ func (m *Machine) glEndList(_ params) int {
 
 // glCallList records a late-bound list name or executes its current commands.
 // All nested calls share a depth, operation and elapsed-time limit.
+// OpenGL 1.1 section 5.4 rejects index zero at execution time.
 func (m *Machine) glCallList(p params) int {
     g := m.glCurrent()
 
@@ -209,6 +211,12 @@ func (m *Machine) glCallList(p params) int {
     if g.compiling() && g.record(func(m *Machine) {
         m.glCallList(p)
     }) {
+        return unusedParam
+    }
+
+    if p[0] == glInvalidListName {
+        g.setError(glInvalidValue)
+
         return unusedParam
     }
 

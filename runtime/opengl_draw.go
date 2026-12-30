@@ -42,16 +42,20 @@ const (
     glOutOfMemory      = 0x0505
 )
 
-// glVertex holds clipped homogeneous coordinates and unprojected RGBA color.
+// glVertex holds homogeneous clip coordinates, eye depth, texture
+// coordinates and unprojected RGBA colors.
 type glVertex struct {
     p, color, backColor, tex glVector
+    eye                      glFogDepth
 }
 
 // glScreenVertex contains window coordinates, normalized depth and reciprocal
-// clip w for perspective-correct color interpolation.
+// clip w for perspective-correct interpolation. Fog depth is already
+// weighted by reciprocal clip w.
 type glScreenVertex struct {
     x, y, z, invW         float64
     color, backColor, tex glVector
+    fog                   glFogDepth
 }
 
 // setError retains the first unconsumed error for a context.
@@ -181,7 +185,7 @@ func (m *Machine) glClear(p params) int {
         }
 
         if p[0] & glDepthBufferBit != 0 && g.depthWrite {
-            g.gpuDepthPending = false
+            g.discardHardwareDepth()
 
             for i := range g.depth {
                 g.depth[i] = g.clearDepth
@@ -199,10 +203,13 @@ func (m *Machine) glClear(p params) int {
     return unusedParam
 }
 
-// glCapability implements GL_DEPTH_TEST; other capabilities explicitly fail.
+// glCapability sets a supported fixed-function capability outside a primitive.
 func (m *Machine) glCapability(p params, enable bool) int {
     if g := m.glOutside(); g != nil {
         switch p[0] {
+            case glFog:
+                g.fog.enabled = enable
+
             case glDepthTest:
                 g.depthEnabled = enable
 
@@ -211,6 +218,9 @@ func (m *Machine) glCapability(p params, enable bool) int {
 
             case glAlphaTest:
                 g.alphaEnabled = enable
+
+            case glTextureGenS, glTextureGenT, glTextureGenR, glTextureGenQ:
+                g.texgen.enable(p[0], enable)
 
             case glTexture2D:
                 g.texture.enabled = enable
@@ -348,6 +358,50 @@ func (m *Machine) glColor(v glVector) int {
     return unusedParam
 }
 
+// glTriplet reads exactly three GLfloat components, with an implicit
+// alpha of one for an RGB color or W of one for a vertex. Record values
+// immediately so display lists never retain the caller's memory.
+func (m *Machine) glTriplet(address int) (glVector, bool) {
+    const (
+        components    = 3 // Three explicit coordinates or RGB channels.
+        unitComponent = 1 // Default homogeneous coordinate or opacity.
+    )
+
+    g := m.glCurrent()
+
+    if g == nil {
+        return glVector{}, false
+    }
+
+    v, ok := m.glReadFloats(g, address, components)
+
+    if !ok {
+        return glVector{}, false
+    }
+
+    v[components] = unitComponent
+
+    return v, true
+}
+
+// glColor3fv sets RGB from a pointer to three guest floats.
+func (m *Machine) glColor3fv(p params) int {
+    if value, ok := m.glTriplet(p[0]); ok {
+        return m.glColor(value)
+    }
+
+    return unusedParam
+}
+
+// glVertex3fv submits three guest floats using the current attributes.
+func (m *Machine) glVertex3fv(p params) int {
+    if value, ok := m.glTriplet(p[0]); ok {
+        return m.glVertex(value)
+    }
+
+    return unusedParam
+}
+
 // glColor3f sets RGB from guest floats and alpha to one.
 func (m *Machine) glColor3f(p params) int {
     return m.glColor(glVector{glFloat(p[0]), glFloat(p[1]), glFloat(p[2]), 1})
@@ -376,13 +430,17 @@ func (m *Machine) glVertex(v glVector) int {
     return unusedParam
 }
 
-// glVertexContext reuses the context selected by a validated array call;
-// no guest code or context binding changes between decode and submission.
+// glVertexContext emits a vertex in the selected context. For textured
+// draws the texture matrix follows coordinate generation. A display list
+// can supply vertices inside its caller's glBegin/glEnd pair. Record their
+// coordinates before checking the primitive at execution time (GL 1.1, 5.4).
 func (m *Machine) glVertexContext(g *glContext, v glVector) {
+    if g.compiling() && g.record(func(m *Machine) { m.glVertex(v) }) {
+        return
+    }
+
     if !g.primitiveOpen() {
         g.setError(glInvalidOperation)
-    } else if g.compiling() && g.record(func(m *Machine) { m.glVertex(v) }) {
-        return
     } else if len(g.vertices) >= glMaxVertices {
         g.setError(glOutOfMemory)
     } else {
@@ -390,7 +448,23 @@ func (m *Machine) glVertexContext(g *glContext, v glVector) {
         projection := g.projection[len(g.projection) - 1]
         eye := model.vector(v)
         front, back := g.lighting.vertexColor(eye, model, g.currentColor)
-        g.vertices = append(g.vertices, glVertex{p: projection.vector(eye), color: front, backColor: back, tex: g.texture.coord})
+        tex := g.texture.coord
+
+        if g.texgen.enabled != noTexgen {
+            tex = g.generatedCoords(v, eye, model)
+        }
+
+        if g.texture.enabled {
+            tex = g.textureStack[len(g.textureStack) - 1].vector(tex)
+        }
+
+        g.vertices = append(g.vertices, glVertex{
+            p:         projection.vector(eye),
+            color:     front,
+            backColor: back,
+            tex:       tex,
+            eye:       glFogDepth{z: eye[2], w: eye[3]},
+        })
     }
 }
 
@@ -548,11 +622,14 @@ func (g *glContext) drawPrimitives() {
     }
 }
 
+// glPlanesPerAxis counts the negative and positive clip planes for one axis.
+const glPlanesPerAxis = 2
+
 // glPlaneDistance tests one of the six homogeneous clip planes (w ± x/y/z).
 func glPlaneDistance(v glVertex, plane int) float64 {
-    coordinate := v.p[plane / 2]
+    coordinate := v.p[plane / glPlanesPerAxis]
 
-    if plane % 2 == 0 {
+    if plane % glPlanesPerAxis == 0 {
         return v.p[3] + coordinate
     }
 
@@ -570,9 +647,12 @@ func glFinite(v glVertex) bool {
     return true
 }
 
-// glInterpolate interpolates homogeneous coordinates and color before division.
+// glInterpolate clips coordinates, eye depth, texture and color before division.
 func glInterpolate(a, b glVertex, t float64) glVertex {
     var out glVertex
+
+    out.eye.z = a.eye.z + (b.eye.z - a.eye.z) * t
+    out.eye.w = a.eye.w + (b.eye.w - a.eye.w) * t
 
     for i := range glMatrixOrder {
         out.p[i] = a.p[i] + (b.p[i] - a.p[i]) * t
@@ -582,6 +662,22 @@ func glInterpolate(a, b glVertex, t float64) glVertex {
     }
 
     return out
+}
+
+// glPlaneIntersection clips a crossing edge using the signed distances of
+// its endpoints. Set the constrained coordinate to the exact plane value.
+// A rounding error here can add a full raster step to a viewport-wide line.
+func glPlaneIntersection(a, b glVertex, plane int, d1, d2 float64) glVertex {
+    v := glInterpolate(a, b, d1 / (d1 - d2))
+    boundary := v.p[3]
+
+    if plane % glPlanesPerAxis == 0 {
+        boundary = -boundary
+    }
+
+    v.p[plane / glPlanesPerAxis] = boundary
+
+    return v
 }
 
 // glClipPlanes is the number of planes in the canonical homogeneous cube.
@@ -602,7 +698,7 @@ func glClipPolygon(vertices []glVertex) []glVertex {
             next := glPlaneDistance(current, plane)
 
             if (distance >= 0) != (next >= 0) {
-                output = append(output, glInterpolate(previous, current, distance / (distance - next)))
+                output = append(output, glPlaneIntersection(previous, current, plane, distance, next))
             }
 
             if next >= 0 {
@@ -626,11 +722,22 @@ func (g *glContext) screen(v glVertex) (glScreenVertex, bool) {
         return glScreenVertex{}, false
     }
 
-    inv := 1 / v.p[3]
-    x := float64(g.viewport.Min.X) + (v.p[0] * inv + 1) * float64(g.viewport.Dx()) / 2
-    y := float64(g.viewport.Min.Y) + (v.p[1] * inv + 1) * float64(g.viewport.Dy()) / 2
+    //divide directly so ±w maps exactly to the viewport edges
+    w := v.p[3]
+    inv := 1 / w
+    x := float64(g.viewport.Min.X) + (v.p[0] / w + 1) * float64(g.viewport.Dx()) / 2
+    y := float64(g.viewport.Min.Y) + (v.p[1] / w + 1) * float64(g.viewport.Dy()) / 2
 
-    return glScreenVertex{x, float64(g.buffer.Rect.Dy()) - y, glClamp((v.p[2] * inv + 1) / 2), inv, v.color, v.backColor, v.tex}, true
+    return glScreenVertex{
+        x:         x,
+        y:         float64(g.buffer.Rect.Dy()) - y,
+        z:         glClamp((v.p[2] * inv + 1) / 2),
+        invW:      inv,
+        color:     v.color,
+        backColor: v.backColor,
+        tex:       v.tex,
+        fog:       glFogDepth{z: v.eye.z * inv, w: v.eye.w * inv},
+    }, true
 }
 
 // glCompare implements a GL comparison function for normalized buffers.
@@ -664,21 +771,26 @@ func glCompare(compare int, incoming, stored float64) bool {
     return false
 }
 
-// fragment writes an in-bounds pixel after optional depth testing. Use the
-// actual 24-bit visual precision to make equality comparisons deterministic.
-func (g *glContext) fragment(x, y int, z float64, ink, tex glVector) {
+// fragment applies texture and fog before alpha and depth testing, then
+// blends the surviving fragment. Use the actual 24-bit visual precision
+// to make equality comparisons deterministic.
+func (g *glContext) fragment(x, y int, z float64, ink, tex glVector, fog glFogDepth) {
     if !image.Pt(x, y).In(g.buffer.Rect) {
         return
     }
 
     ink = g.texture.apply(ink, tex)
 
+    if g.fog.enabled {
+        ink = g.fog.apply(ink, fog)
+    }
+
     if g.alphaEnabled && !glCompare(g.alphaFunc, glClamp(ink[3]), g.alphaRef) {
         return
     }
 
     if g.depthEnabled {
-        if g.gpuDepthPending {
+        if g.gpuDepthFrame != nil {
             g.materializeHardwareDepth()
         }
 
@@ -692,6 +804,10 @@ func (g *glContext) fragment(x, y int, z float64, ink, tex glVector) {
         if g.depthWrite {
             g.depth[i] = z
         }
+    }
+
+    if g.depthOnly {
+        return
     }
 
     if g.blend.enabled {
@@ -722,7 +838,7 @@ func (g *glContext) drawPoint(v glVertex) {
 
 // rasterPoint writes the already clipped logical pixel.
 func (g *glContext) rasterPoint(p glScreenVertex) {
-    g.fragment(int(math.Floor(p.x)), int(math.Floor(p.y)), p.z, p.color, p.tex)
+    g.fragment(int(math.Floor(p.x)), int(math.Floor(p.y)), p.z, p.color, p.tex, p.fog)
 }
 
 // glInsideClip recognizes finite positive-w vertices inside all six clip
@@ -755,9 +871,9 @@ func (g *glContext) drawLine(a, b glVertex) {
             }
 
             if d1 < 0 {
-                a = glInterpolate(a, b, d1 / (d1 - d2))
+                a = glPlaneIntersection(a, b, plane, d1, d2)
             } else if d2 < 0 {
-                b = glInterpolate(a, b, d1 / (d1 - d2))
+                b = glPlaneIntersection(a, b, plane, d1, d2)
             }
         }
     }
@@ -799,14 +915,32 @@ func (g *glContext) rasterLine(p, q glScreenVertex) {
         return
     }
 
-    for i := 0; i <= steps; i++ {
-        t := float64(i) / float64(steps)
-        x, y := p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t
-        z := p.z + (q.z - p.z) * t
-        ink := glMixColor(p, q, q, 1 - t, t, 0)
+    //an integral span advances by exactly one pixel on its major axis
+    dx, dy := (q.x - p.x) / float64(steps), (q.y - p.y) / float64(steps)
 
-        g.fragment(int(math.Floor(x)), int(math.Floor(y)), z, ink, glMixTexture(p, q, q, 1 - t, t, 0))
+    for i := range steps {
+        t := float64(i) / float64(steps)
+        x, y := p.x + dx * float64(i), p.y + dy * float64(i)
+        z := p.z + (q.z - p.z) * t
+        ink := glMixColor(&p, &q, &q, 1 - t, t, 0)
+
+        var tex glVector
+        var fog glFogDepth
+
+        if g.texture.enabled {
+            tex = glMixTexture(&p, &q, &q, 1 - t, t, 0)
+        }
+
+        if g.fog.enabled {
+            fog.z = p.fog.z + (q.fog.z - p.fog.z) * t
+            fog.w = p.fog.w + (q.fog.w - p.fog.w) * t
+        }
+
+        g.fragment(int(math.Floor(x)), int(math.Floor(y)), z, ink, tex, fog)
     }
+
+    //use the endpoint itself to avoid rounding its other coordinate
+    g.rasterPoint(q)
 }
 
 // glEdge computes twice the signed triangle area for an oriented edge.
@@ -815,7 +949,8 @@ func glEdge(a, b glScreenVertex, x, y float64) float64 {
 }
 
 // glMixColor interpolates per-vertex colors with reciprocal-w weighting.
-func glMixColor(a, b, c glScreenVertex, wa, wb, wc float64) glVector {
+// Read vertices in place to avoid three full attribute copies per fragment.
+func glMixColor(a, b, c *glScreenVertex, wa, wb, wc float64) glVector {
     aw, bw, cw := wa * a.invW, wb * b.invW, wc * c.invW
     total := aw + bw + cw
 
@@ -937,7 +1072,21 @@ func (g *glContext) rasterTrianglePixels(a, b, c glScreenVertex, area float64, b
             wa, wb, wc = wa / area, wb / area, wc / area
             z := wa * a.z + wb * b.z + wc * c.z
 
-            g.fragment(x, y, z, glMixColor(a, b, c, wa, wb, wc), glMixTexture(a, b, c, wa, wb, wc))
+            ink := glMixColor(&a, &b, &c, wa, wb, wc)
+
+            var tex glVector
+            var fog glFogDepth
+
+            if g.texture.enabled {
+                tex = glMixTexture(&a, &b, &c, wa, wb, wc)
+            }
+
+            if g.fog.enabled {
+                fog.z = wa * a.fog.z + wb * b.fog.z + wc * c.fog.z
+                fog.w = wa * a.fog.w + wb * b.fog.w + wc * c.fog.w
+            }
+
+            g.fragment(x, y, z, ink, tex, fog)
         }
     }
 }
@@ -1077,38 +1226,44 @@ func (m *Machine) glAlphaFunc(p params) int {
     return unusedParam
 }
 
+// capabilityEnabled returns the value and validity of a server capability
+// for both glIsEnabled and typed state queries.
+func (g *glContext) capabilityEnabled(name int) (bool, bool) {
+    switch name {
+        case glFog:
+            return g.fog.enabled, true
+
+        case glDepthTest:
+            return g.depthEnabled, true
+
+        case glCullFaceCap:
+            return g.cullEnabled, true
+
+        case glAlphaTest:
+            return g.alphaEnabled, true
+
+        case glTextureGenS, glTextureGenT, glTextureGenR, glTextureGenQ:
+            return g.texgen.active(name - glTextureGenS), true
+
+        case glTexture2D:
+            return g.texture.enabled, true
+
+        case glBlend:
+            return g.blend.enabled, true
+
+        default:
+            return g.lighting.isEnabled(name)
+    }
+}
+
 // glIsEnabled reports only the capabilities implemented by this renderer.
 func (m *Machine) glIsEnabled(p params) int {
     if g := m.glOutside(); g != nil {
-        enabled := false
+        enabled, known := g.capabilityEnabled(p[0])
 
-        switch p[0] {
-            case glDepthTest:
-                enabled = g.depthEnabled
-
-            case glCullFaceCap:
-                enabled = g.cullEnabled
-
-            case glAlphaTest:
-                enabled = g.alphaEnabled
-
-            case glTexture2D:
-                enabled = g.texture.enabled
-
-            case glBlend:
-                enabled = g.blend.enabled
-
-            default:
-                var known bool
-
-                enabled, known = g.lighting.isEnabled(p[0])
-
-                if !known {
-                    g.setError(glInvalidEnum)
-                }
-        }
-
-        if enabled {
+        if !known {
+            g.setError(glInvalidEnum)
+        } else if enabled {
             return pmTrue
         }
     }
@@ -1205,22 +1360,47 @@ func (m *Machine) glReadPixels(p params) int {
 // interpolation.
 const (
     glPerspectiveCorrectionHint = 0x0c50
+    glPointSmoothHint           = 0x0c51
+    glLineSmoothHint            = 0x0c52
+    glPolygonSmoothHint         = 0x0c53
+    glFogHint                   = 0x0c54
     glDontCare                  = 0x1100
     glFastest                   = 0x1101
     glNicest                    = 0x1102
 )
 
-// glHint accepts the supported advisory hint and rejects unknown modes/targets.
-// It deliberately does not claim antialiasing or fog support.
+// glHintState holds one preference per contiguous OpenGL 1.1 hint target.
+type glHintState [glFogHint - glPerspectiveCorrectionHint + 1]int
+
+// newGLHintState sets the initial preferences from OpenGL 1.1 table 6.18.
+func newGLHintState() glHintState {
+    var hints glHintState
+
+    for i := range hints {
+        hints[i] = glDontCare
+    }
+
+    return hints
+}
+
+// glHint records a queryable preference without enabling any capabilities.
+// OpenGL 1.1 section 5.6 allows the rasterizer to ignore the preference.
 func (m *Machine) glHint(p params) int {
     if m.glRecordScalar(p, (*Machine).glHint) {
         return unusedParam
     }
 
     if g := m.glOutside(); g != nil {
-        if p[0] != glPerspectiveCorrectionHint || p[1] < glDontCare || p[1] > glNicest {
+        target, mode := p[0], p[1]
+
+        if target < glPerspectiveCorrectionHint || target > glFogHint ||
+            mode < glDontCare || mode > glNicest {
             g.setError(glInvalidEnum)
+
+            return unusedParam
         }
+
+        g.hints[target - glPerspectiveCorrectionHint] = mode
     }
 
     return unusedParam
