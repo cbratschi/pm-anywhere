@@ -50,6 +50,60 @@ func resourceArchive(t *testing.T, stamp time.Time, files ...resourceFixture) []
     return buffer.Bytes()
 }
 
+// TestArchiveFolder selects resources explicitly without recognizing an
+// executable name or data format. Only the chosen folder may supply files.
+func TestArchiveFolder(t *testing.T) {
+    const (
+        member = "Tools/View.exe"
+        want   = 2 // One settings file and one image in a subdirectory.
+    )
+
+    stamp := time.Unix(0, 0)
+    executable := resourceFixture{name: member, data: []byte("LX")}
+    settings := resourceFixture{name: "tools/view.cfg", data: []byte("mode=1")}
+    nested := resourceFixture{name: "TOOLS/Images/One.bmp", data: []byte("BM")}
+    other := resourceFixture{name: "Other/Images/One.bmp", data: []byte("other")}
+    archive := resourceArchive(t, stamp, executable, settings, nested, other)
+
+    plain, err := ArchiveInputs(archive, member)
+
+    if err != nil || plain.Directory != nil {
+        t.Fatalf("ordinary ZIP layout changed: %v", err)
+    }
+
+    inputs, err := ArchiveFolder(archive, member)
+
+    if err != nil || len(inputs.Directory) != want ||
+        !bytes.Equal(inputs.Directory["VIEW.CFG"], settings.data) ||
+        !bytes.Equal(inputs.Directory["IMAGES/ONE.BMP"], nested.data) ||
+        inputs.DocumentArgument("picture.bmp") != "picture.bmp" {
+        t.Fatalf("wrong program folder: %v %v", inputs.Directory, err)
+    }
+
+    for _, bad := range []resourceFixture{
+        {name: "tools/../escape.bmp"},
+        {name: "Tools/link", mode: fs.ModeSymlink},
+        {name: "tools/VIEW.CFG"},
+        {name: "tools/images/one.bmp"},
+    } {
+        invalid := resourceArchive(t, stamp, executable, settings, nested, bad)
+
+        if partial, err := ArchiveFolder(invalid, member); err == nil || partial.Directory != nil {
+            t.Fatalf("partial output for %q", bad.name)
+        }
+    }
+
+    for _, name := range []string{"Tools/Missing.exe", settings.name} {
+        if _, err := ArchiveFolder(archive, name); err == nil {
+            t.Fatalf("accepted non-program %q", name)
+        }
+    }
+
+    if _, err := ArchiveFolder(executable.data, member); err == nil {
+        t.Fatal("accepted a raw executable as a folder")
+    }
+}
+
 // TestArchiveDirectory checks a nested, mixed-case launch. The selected
 // directory must retain all of its siblings and subdirectories, including
 // data, documentation and empty directories, without unrelated files.

@@ -2,7 +2,6 @@ package program
 
 import (
     "archive/zip"
-    "bytes"
     "fmt"
     "io/fs"
     "path"
@@ -16,9 +15,11 @@ import (
 // excludes the executable and its eligible DLLs, which the loader installs
 // separately. A nil directory keeps the normal drive-root layout.
 type Companions struct {
-    Libraries Libraries
-    Times     ModuleTimes
-    Directory map[string][]byte
+    Libraries       Libraries
+    Times           ModuleTimes
+    Directory       map[string][]byte
+    WorkspaceMember string      // Original ZIP path only when a leaf cannot identify a profile.
+    programs        []*zip.File // Regular sibling executables from the same selected ZIP folder.
 }
 
 // DocumentArgument gives the first imported document a path relative to
@@ -55,16 +56,63 @@ func ArchiveInputs(archive []byte, member string) (Companions, error) {
             return Companions{}, err
         }
 
-        return Companions{Libraries: libs, Times: times}, nil
+        return Companions{
+            Libraries:       libs,
+            Times:           times,
+            WorkspaceMember: workspaceMember(z, member),
+            programs:        siblingPrograms(z, folder, selected),
+        }, nil
     }
 
+    return folderInputs(z, folder, selected, member)
+}
+
+// ArchiveFolder selects a complete ZIP subtree even without a WAD. The
+// executable and eligible DLLs are installed separately in the same virtual
+// working directory. Non-ZIP inputs and missing selections are errors.
+func ArchiveFolder(archive []byte, member string) (Companions, error) {
+    z, folder, selected, err := applicationZIP(archive, member)
+
+    if err != nil {
+        return Companions{}, err
+    }
+
+    if z == nil {
+        return Companions{}, fmt.Errorf("select a ZIP containing an OS/2 program")
+    }
+
+    return folderInputs(z, folder, selected, member)
+}
+
+// ArchiveSnapshot reads the selected executable's directory, including
+// the executable itself. Plain LX programs have no archive to expose.
+// The same bounds and path checks apply as for Open as folder.
+func ArchiveSnapshot(archive []byte, member string) (map[string][]byte, ModuleTimes, error) {
+    z, folder, _, err := applicationZIP(archive, member)
+
+    if err != nil || z == nil {
+        return nil, nil, err
+    }
+
+    return readDirectory(z, folder)
+}
+
+// folderInputs validates the selected program and the complete resource
+// tree before returning any files. Never search a parent for dependencies.
+func folderInputs(z *zip.Reader, folder, selected, member string) (Companions, error) {
     files, times, err := readDirectory(z, folder)
 
     if err != nil {
         return Companions{}, err
     }
 
-    delete(files, strings.ToUpper(selected))
+    key := strings.ToUpper(selected)
+
+    if _, found := files[key]; !found {
+        return Companions{}, fmt.Errorf("missing executable in ZIP folder")
+    }
+
+    delete(files, key)
 
     libs := Libraries{}
 
@@ -80,33 +128,59 @@ func ArchiveInputs(archive []byte, member string) (Companions, error) {
         delete(files, name)
     }
 
-    return Companions{Libraries: libs, Times: times, Directory: files}, nil
+    return Companions{
+        Libraries:       libs,
+        Times:           times,
+        Directory:       files,
+        WorkspaceMember: workspaceMember(z, member),
+        programs:        siblingPrograms(z, folder, selected),
+    }, nil
 }
 
-// applicationZIP resolves the member selected by Decode. It returns a nil
-// reader for non-ZIP inputs and an error for an unreadable archive.
-func applicationZIP(archive []byte, member string) (*zip.Reader, string, string, error) {
-    if !bytes.HasPrefix(archive, []byte("PK")) {
-        return nil, "", "", nil
+// workspaceMember disambiguates executables with the same leaf in one ZIP.
+// Keep the existing identity of unambiguous profiles. Use the original
+// spelling so case differences in a caller's selection have no effect.
+func workspaceMember(z *zip.Reader, member string) string {
+    if z == nil || member == "" {
+        return ""
     }
 
-    z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+    _, selected := path.Split(strings.ReplaceAll(member, "\\", "/"))
+    ambiguous := false
 
-    if err != nil {
-        return nil, "", "", err
-    }
+    var original string
 
-    if member == "" {
-        for _, f := range z.File {
-            if strings.EqualFold(path.Ext(f.Name), ".exe") {
-                member = f.Name
+    for _, entry := range z.File {
+        if strings.EqualFold(entry.Name, member) {
+            original = entry.Name
 
-                break
-            }
+            continue
+        }
+
+        _, leaf := path.Split(strings.ReplaceAll(entry.Name, "\\", "/"))
+
+        if strings.EqualFold(leaf, selected) && entry.Mode().IsRegular() {
+            ambiguous = true
         }
     }
 
-    dir, selected := path.Split(strings.ReplaceAll(member, "\\", "/"))
+    if ambiguous {
+        return original
+    }
+
+    return ""
+}
+
+// applicationZIP resolves the same executable as Decode. A raw program
+// returns a nil reader. Invalid archives and member selections return an error.
+func applicationZIP(archive []byte, member string) (*zip.Reader, string, string, error) {
+    z, entry, err := selectedImage(archive, member)
+
+    if err != nil || entry == nil {
+        return nil, "", "", err
+    }
+
+    dir, selected := path.Split(strings.ReplaceAll(entry.Name, "\\", "/"))
 
     return z, dir, selected, nil
 }

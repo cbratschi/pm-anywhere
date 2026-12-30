@@ -3,8 +3,6 @@
 package program
 
 import (
-    "archive/zip"
-    "bytes"
     "fmt"
     "io"
     "os"
@@ -33,6 +31,23 @@ func ReadFile(path string) ([]byte, error) {
     return data, err
 }
 
+// ReadFileInRoot reads a bounded regular file below dir. The confined open
+// allows a concurrent publisher to replace the file on Windows while this
+// reader finishes reading the previous snapshot.
+func ReadFileInRoot(dir, name string) ([]byte, error) {
+    f, err := os.OpenInRoot(dir, name)
+
+    if err != nil {
+        return nil, err
+    }
+
+    defer f.Close()
+
+    data, _, err := readBoundedFile(f)
+
+    return data, err
+}
+
 // readDatedFile takes the modification time from the same open descriptor
 // as the imported bytes. No other host metadata is passed to the drive.
 // It reports open, stat and read errors and rejects nonregular or oversized files.
@@ -45,6 +60,13 @@ func readDatedFile(path string) ([]byte, time.Time, error) {
 
     defer f.Close()
 
+    return readBoundedFile(f)
+}
+
+// readBoundedFile reads the contents and timestamp of an open regular
+// file, enforcing the size limit even when the file grows during the read.
+// The caller owns the file and closes it.
+func readBoundedFile(f *os.File) ([]byte, time.Time, error) {
     st, err := f.Stat()
 
     if err != nil {
@@ -92,7 +114,8 @@ func Read(path, member string) (string, []byte, error) {
 
 // Decode returns the display name and executable data from a local buffer.
 // ZIP auto-selection considers only EXEs. Callers can select a RUN helper
-// explicitly. Ambiguous, missing or oversized inputs return an error.
+// explicitly. A selected member requires a regular, unambiguous ZIP path.
+// Reject invalid or oversized inputs before reading any executable data.
 func Decode(name string, b []byte, member string) (string, []byte, error) {
     if len(b) > maxFile {
         return "", nil, fmt.Errorf("file too large")
@@ -108,57 +131,31 @@ func Decode(name string, b []byte, member string) (string, []byte, error) {
         return "PMVIEW.EXE", data, nil
     }
 
-    if bytes.HasPrefix(b, []byte("PK")) {
-        z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+    _, found, err := selectedImage(b, member)
 
-        if err != nil {
-            return "", nil, err
-        }
-
-        var found *zip.File
-
-        for _, f := range z.File {
-            ext := strings.ToUpper(filepath.Ext(f.Name))
-
-            if ext != ".EXE" && (member == "" || ext != ".RUN") {
-                continue
-            }
-
-            if member != "" && !strings.EqualFold(f.Name, member) {
-                continue
-            }
-
-            if found != nil {
-                return "", nil, fmt.Errorf("multiple executables, specify -member")
-            }
-
-            found = f
-        }
-
-        if found == nil || found.UncompressedSize64 > maxFile {
-            return "", nil, fmt.Errorf("missing or oversized executable")
-        }
-
-        r, err := found.Open()
-
-        if err != nil {
-            return "", nil, err
-        }
-
-        defer r.Close()
-
-        b, err = io.ReadAll(io.LimitReader(r, maxFile + 1))
-
-        if err != nil {
-            return "", nil, err
-        }
-
-        if len(b) > maxFile {
-            return "", nil, fmt.Errorf("oversized EXE")
-        }
-
-        name = filepath.Base(strings.ReplaceAll(found.Name, "\\", "/"))
+    if err != nil {
+        return "", nil, err
     }
+
+    if found == nil {
+        if strings.EqualFold(filepath.Ext(name), ".zip") {
+            return "", nil, fmt.Errorf("expected a ZIP archive")
+        }
+
+        return strings.ToUpper(name), b, nil
+    }
+
+    b, err = readLibrary(found, maxFile)
+
+    if err != nil {
+        return "", nil, err
+    }
+
+    if len(b) > maxFile {
+        return "", nil, fmt.Errorf("oversized EXE")
+    }
+
+    name = filepath.Base(strings.ReplaceAll(found.Name, "\\", "/"))
 
     return strings.ToUpper(name), b, nil
 }

@@ -48,3 +48,51 @@ func TestSnapshot(t *testing.T) {
         t.Fatal("host file changed")
     }
 }
+
+// TestSnapshotOpenRoot checks that probing file identity and reading data
+// both use the caller's open directory after its original name is reused.
+func TestSnapshotOpenRoot(t *testing.T) {
+    const (
+        privateTree = 0700 // Disposable owner-only fixture directory.
+        privateFile = 0600 // Owner-only text files.
+        document    = "Notes.txt"
+    )
+
+    folder := t.TempDir()
+    selected := filepath.Join(folder, "selected")
+    moved := filepath.Join(folder, "moved")
+
+    if err := os.Mkdir(selected, privateTree); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := os.WriteFile(filepath.Join(selected, document), []byte("selected"), privateFile); err != nil {
+        t.Fatal(err)
+    }
+
+    root, err := os.OpenRoot(selected)
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    defer root.Close()
+
+    if err := os.Rename(selected, moved); err != nil {
+        t.Skipf("the file system cannot rename an open directory: %v", err)
+    }
+
+    if err := os.Mkdir(selected, privateTree); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := os.WriteFile(filepath.Join(selected, document), []byte("unrelated"), privateFile); err != nil {
+        t.Fatal(err)
+    }
+
+    files, err := SnapshotRoot(root)
+
+    if err != nil || string(files[document]) != "selected" {
+        t.Fatal("snapshot did not follow the open directory", err)
+    }
+}
