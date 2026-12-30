@@ -29,7 +29,7 @@ func hostNames(entries map[string][]byte) (map[string]string, error) {
             return nil, fmt.Errorf("invalid mount path %q", name)
         }
 
-        upper := strings.ToUpper(rel)
+        upper := drivequota.PathKey(rel)
 
         if _, exists := names[upper]; exists {
             return nil, fmt.Errorf("conflicting mount path %q", name)
@@ -149,7 +149,7 @@ func (files fileGuards) checkFile(root *os.Root, name string, expected []byte) (
 
     id := hostFileIdentity(f, opened)
 
-    if id == "" || files[strings.ToUpper(name)] != entryProof(name, id, opened.Mode(), metadata) {
+    if id == "" || files[drivequota.PathKey(name)] != entryProof(name, id, opened.Mode(), metadata) {
         return nil, fmt.Errorf("host file identity or metadata changed: %q", name)
     }
 
@@ -389,7 +389,7 @@ func (files fileGuards) removalFolder(root *os.Root, name string, expected os.Fi
     }
 
     id := hostFileIdentity(folder, current)
-    key := strings.ToUpper(name) + "/"
+    key := drivequota.PathKey(name) + "/"
 
     if id == "" || files[key] != entryProof(name + "/", id, current.Mode(), metadata) {
         folder.Close()
@@ -430,7 +430,7 @@ func (files fileGuards) checkRemovalChildren(
         for _, child := range children {
             actual := path.Join(name, child.Name())
 
-            if names[strings.ToUpper(actual)] != actual || !child.IsDir() && !child.Type().IsRegular() {
+            if names[drivequota.PathKey(actual)] != actual || !child.IsDir() && !child.Type().IsRegular() {
                 return fmt.Errorf("cannot remove directory with untracked host entry: %q", actual)
             }
         }

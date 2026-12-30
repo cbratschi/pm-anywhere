@@ -49,7 +49,6 @@ func SnapshotRootChecked(
     //and a local name below the longest mounted directory
     const (
         maxEntries       = drivequota.Files + drivequota.Directories
-        maxPathBytes     = 230
         maxSnapshotBytes = 2 * maxFile // 32 MiB across one selected tree.
     )
 
@@ -72,7 +71,11 @@ func SnapshotRootChecked(
             return nil
         }
 
-        if len(entries) >= maxEntries || len(rel) > maxPathBytes {
+        if !drivequota.SafeText(rel) {
+            return fmt.Errorf("invalid OS/2 name %q", rel)
+        }
+
+        if len(entries) >= maxEntries || drivequota.PathUnits(drivequota.PathKey(rel)) > drivequota.RelativePathUnits {
             return fmt.Errorf("too many entries or path too long at %q", rel)
         }
 

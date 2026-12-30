@@ -26,6 +26,8 @@ func TestFileBrowserMount(t *testing.T) {
     check(m.Mount("d:", map[string][]byte{
         "A long directory name for the tree/Note.txt": []byte("test"),
 
+        //the guest must reach Note.txt after a name outside its process code page
+        "Manuals/A東京.txt":  []byte("Unicode only"),
         "Manuals/Note.txt": []byte("Nested document\r\n"),
         "Root.txt":         []byte("Hello"),
         "Empty/":           nil,
@@ -264,7 +266,7 @@ func TestApplicationName(t *testing.T) {
 
     for _, name := range []string{
         ".exe", "..exe", "...exe", "sub/game.exe", "app:game.exe", "*.exe",
-        "app\n.exe", "☃.exe", strings.Repeat("X", maxRelativePathBytes) + ".exe",
+        "app\n.exe", "☃.exe", strings.Repeat("X", maxRelativePathUnits) + ".exe",
     } {
         if drive.installApplication(name, nil) == nil || drive.resolve("test") != "C:\\TEST" {
             t.Fatalf("unsafe name %q changed the guest directory", name)

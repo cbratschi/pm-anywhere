@@ -10,8 +10,8 @@ import (
     pm "pmanywhere/runtime"
 )
 
-// resumeNetwork services blocking socket calls before a console or desktop
-// event loop is running. Worker calls use the ordinary PM wake timer.
+// resumeNetwork services blocking sockets and timed mux waits before a
+// console or desktop event loop starts. Workers use the ordinary PM wake timer.
 func resumeNetwork(m *pm.Machine) error {
     for m.ConsoleIOWaiting() {
         time.Sleep(time.Duration(m.WakeDelay()) * time.Millisecond)

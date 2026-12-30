@@ -208,7 +208,7 @@ func (m *Machine) uniMapCpToUcsCp(p params) int {
     cp := p[0]
 
     if cp == defaultPage {
-        cp = guestCodePage
+        cp = m.processCodePage()
     }
 
     if singleBytePages[cp] == nil {
@@ -261,7 +261,7 @@ func (m *Machine) uniCreateUconvObject(p params) int {
     }
 
     if table == "" {
-        table = converterName(guestCodePage)
+        table = converterName(m.processCodePage())
     }
 
     for cp := range singleBytePages {

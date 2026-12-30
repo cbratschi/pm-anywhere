@@ -26,7 +26,7 @@ func (m *Machine) enumAttributes(p params) int {
 
         key = f.key
     } else {
-        name := m.text(p[1])
+        name := m.pathText(p[1])
 
         if diskettePath(name) {
             return rcNotReady

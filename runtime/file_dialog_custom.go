@@ -146,7 +146,7 @@ func (m *Machine) chooseDocument(args params) int {
 
     //a procedure may set szFullFile itself and call WinDismissDlg
     if procedure != nullPointer && result == didOK && picker.result == "" {
-        picker.result = m.textLimit(address + filePathOffset, guestPathBytes)
+        picker.result = m.pathTextLimit(address + filePathOffset, guestPathBytes)
     }
 
     if !m.finishFileDialog(address, result, multiple, picker.result, picker.selected) {
@@ -218,7 +218,7 @@ func (p *filePicker) initialize() {
 
     p.initialized = true
 
-    p.populate(p.textLimit(p.address + filePathOffset, guestPathBytes))
+    p.populate(p.pathTextLimit(p.address + filePathOffset, guestPathBytes))
 }
 
 // dispatch implements WinDefFileDlgProc for the active dialog only. Invoke
@@ -284,7 +284,9 @@ func (p *filePicker) fileRequest(message int, name string, source int) bool {
 
     defer p.set(sp, saved)
 
-    p.putQueueText(address, name, guestPathBytes)
+    if _, rc := p.writePath(address, guestPathBytes, name); rc != rcOK {
+        return false
+    }
 
     accepted := p.send(p.clientHWND, message, address, source) != pmFalse
 

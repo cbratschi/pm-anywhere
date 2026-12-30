@@ -14,6 +14,7 @@ import (
     "strings"
     "time"
 
+    "pmanywhere/internal/drivequota"
     "pmanywhere/program"
     pm "pmanywhere/runtime"
 )
@@ -131,7 +132,7 @@ func readNativeMetadata(
     rootFile.Close()
 
     for name := range entries {
-        key := strings.ToUpper(name)
+        key := drivequota.PathKey(name)
         rel := strings.TrimSuffix(name, "/")
         info, err := safeEntry(root, rel)
 
@@ -221,7 +222,7 @@ func writeNativeMetadata(root *os.Root, state *nativeDriveState, mirrorXattrs bo
 
     for name := range entries {
         rel := strings.TrimSuffix(name, "/")
-        key := strings.ToUpper(name)
+        key := drivequota.PathKey(name)
         raw, ok := state.Status[key]
 
         if !ok {

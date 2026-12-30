@@ -9,10 +9,10 @@ import (
     "pmanywhere/internal/drivequota"
 )
 
-// Session limits apply equally to guest-created files, startup documents
-// and mounted trees. Relative paths exclude the drive and leading slash.
+// maxRelativePathUnits excludes the drive prefix and leading slash.
+// Session limits apply to guest files, startup documents and mounted trees.
 const (
-    maxRelativePathBytes = 230
+    maxRelativePathUnits = drivequota.RelativePathUnits
     maxDriveFiles        = drivequota.Files
     maxDriveDirectories  = drivequota.Directories
     systemDriveMask      = 1 << ('C' - 'A') // C: is always a writable virtual drive.
@@ -174,7 +174,7 @@ var systemFiles = map[string]string{
 }
 
 // Documents lists selectable paths in the host picker, excluding this
-// executable and unchanged startup files. Guest enumeration sees all files.
+// executable and unchanged startup files. Guest pickers also check encoding.
 func (m *Machine) Documents() []string {
     var names []string
 
@@ -207,7 +207,7 @@ func (d *Drive) installSystemFiles() error {
 func canonical(letter byte, s string) string {
     s = path.Clean("/" + s)
 
-    if len(s) > maxRelativePathBytes + len("/") {
+    if drivequota.PathUnits(s) > maxRelativePathUnits + len("/") {
         return ""
     }
 
@@ -264,7 +264,7 @@ func (d *Drive) Put(name string, b []byte) (string, error) {
 
     rel := strings.ReplaceAll(k[len("C:\\"):], "\\", "/")
 
-    if _, err := treeName(rel, maxRelativePathBytes); err != nil {
+    if _, err := volumeName(rel, maxRelativePathUnits); err != nil {
         return "", err
     }
 

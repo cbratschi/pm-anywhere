@@ -1375,7 +1375,7 @@ func (w *window) fillContext(parent string, items []pm.Menu) {
 // choose presents virtual names first. Only an explicit host import copies
 // an additional file into the guest drive. Cancellation returns an empty name.
 func (w *window) choose() string {
-    names := w.guest.Documents()
+    names := w.guest.GuestDocuments()
     args := []string{"chooseFile", w.label("Virtual drive"), w.label("Import…"), w.label("Open"), w.label("Cancel")}
 
     args = append(args, names...)

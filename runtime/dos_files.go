@@ -54,7 +54,7 @@ func (m *Machine) dosSetFileInfo(p params) int {
 
 // dosSetPathInfo resolves a guest path and updates its metadata.
 func (m *Machine) dosSetPathInfo(p params) int {
-    name := m.text(p[0])
+    name := m.pathText(p[0])
 
     if diskettePath(name) {
         return rcNotReady
@@ -197,22 +197,22 @@ func (m *Machine) dosQueryHType(p params) int {
 
 // dosCopy copies a guest path according to the requested overwrite policy.
 func (m *Machine) dosCopy(p params) int {
-    return m.Drive.copyPath(m.text(p[0]), m.text(p[1]), p[2])
+    return m.Drive.copyPath(m.pathText(p[0]), m.pathText(p[1]), p[2])
 }
 
 // dosCreateDir creates a directory and parses optional guest attributes.
 func (m *Machine) dosCreateDir(p params) int {
-    return m.createDirectory(m.text(p[0]), p[1])
+    return m.createDirectory(m.pathText(p[0]), p[1])
 }
 
 // dosDeleteDir removes an eligible empty directory.
 func (m *Machine) dosDeleteDir(p params) int {
-    return m.Drive.removeDirectory(m.text(p[0]))
+    return m.Drive.removeDirectory(m.pathText(p[0]))
 }
 
 // dosDelete removes a closed file from the writable guest drive.
 func (m *Machine) dosDelete(p params) int {
-    return m.Drive.changeFile(m.text(p[0]), "", false)
+    return m.Drive.changeFile(m.pathText(p[0]), "", false)
 }
 
 // dosForceDelete applies the same sandbox restrictions as DosDelete.
@@ -222,7 +222,7 @@ func (m *Machine) dosForceDelete(p params) int {
 
 // dosMove renames a closed virtual file.
 func (m *Machine) dosMove(p params) int {
-    return m.Drive.changeFile(m.text(p[0]), m.text(p[1]), true)
+    return m.Drive.changeFile(m.pathText(p[0]), m.pathText(p[1]), true)
 }
 
 // dosSetDefaultDisk selects a mounted guest drive for relative paths.
@@ -244,7 +244,7 @@ func (m *Machine) dosSetDefaultDisk(p params) int {
 
 // dosSetCurrentDir updates the working directory of a single guest drive.
 func (m *Machine) dosSetCurrentDir(p params) int {
-    name := m.text(p[0])
+    name := m.pathText(p[0])
 
     if diskettePath(name) {
         return rcNotReady
@@ -284,17 +284,17 @@ func (m *Machine) dosQueryCurrentDir(p params) int {
     }
 
     dir := strings.ReplaceAll(m.Drive.cwd[letter], "/", "\\")
-    limit := m.word(p[2])
+    size, rc := m.writePath(p[1], m.word(p[2]), dir)
 
-    if limit <= len(dir) {
-        m.words(p[2], len(dir) + 1)
+    switch rc {
+        case rcBufferOverflow:
+            m.words(p[2], size + singleUnit)
 
-        return rcBufferOverflow
+        case rcOK:
+            m.words(p[2], size)
     }
 
-    m.words(p[2], m.putText(p[1], dir, limit))
-
-    return rcOK
+    return rc
 }
 
 // dosSetMaxFH adjusts the process handle range up to the virtual file quota.
@@ -376,7 +376,7 @@ func (m *Machine) dosQueryFSAttach(p params) int {
         fsName     = "HPFS"
     )
 
-    name := m.text(p[0])
+    name := m.pathText(p[0])
 
     if diskettePath(name) {
         return rcNotReady

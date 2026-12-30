@@ -24,8 +24,8 @@ func (m *Machine) winAlarm(p params) int {
 // pcCodePage is the original IBM PC encoding used by US PM applications.
 const pcCodePage = 437
 
-// queueEncoding returns the PM keyboard and control code page. DOS file
-// names and the console continue to use the process encoding.
+// queueEncoding returns the PM keyboard and control code page. DOS files
+// use the process encoding. The VIO display has its own fixed OEM page.
 func (m *Machine) queueEncoding() int {
     if m.queuePage == pcCodePage {
         return pcCodePage

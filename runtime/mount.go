@@ -5,9 +5,8 @@ import (
     iofs "io/fs"
     "path"
     "strings"
-    "unicode"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/drivequota"
 )
 
 // Letters lists the mounted drive letters in OS/2 drive order, including C.
@@ -82,7 +81,7 @@ func (d *Drive) MountMode(letter string, entries map[string][]byte, writable boo
 // copy with renamed or deleted members. The current directory stays put.
 // It returns the absolute directory name only when the snapshot was added.
 func (d *Drive) AddFolder(name string, entries map[string][]byte) (string, error) {
-    folder, err := treeName(name, maxRelativePathBytes)
+    folder, err := volumeName(name, maxRelativePathUnits)
 
     if err != nil || strings.Contains(folder, "/") {
         return "", fmt.Errorf("invalid virtual directory %q", name)
@@ -107,15 +106,15 @@ func (d *Drive) AddFolder(name string, entries map[string][]byte) (string, error
 func (d *Drive) installApplication(name string, entries map[string][]byte) error {
     const volume = 'C' // Private volume for the application working copy.
 
-    upper := strings.ToUpper(name)
+    upper := drivequota.PathKey(name)
     folder := strings.TrimSuffix(upper, path.Ext(upper))
 
     if !validTreePath(name) || strings.Contains(name, "/") || !validTreePath(folder) ||
-        len(upper) + len("/") + len(folder) > maxRelativePathBytes {
+        drivequota.PathUnits(upper) + len("/") + drivequota.PathUnits(folder) > maxRelativePathUnits {
         return fmt.Errorf("invalid application name %q", name)
     }
 
-    if _, err := charmap.CodePage850.NewEncoder().String(upper); err != nil {
+    if !guestPathFits(upper) {
         return fmt.Errorf("application name outside OS/2 code page 850: %q", name)
     }
 
@@ -138,20 +137,36 @@ func (d *Drive) installApplication(name string, entries map[string][]byte) error
 // wildcards, control characters, volume prefix or parent components.
 func validTreePath(name string) bool {
     return name != "." && iofs.ValidPath(name) &&
-        !strings.ContainsAny(name, "\\:*?\"<>|") && strings.IndexFunc(name, unicode.IsControl) < 0
+        !strings.ContainsAny(name, "\\:*?\"<>|") && drivequota.SafeText(name)
 }
 
-// treeName validates a relative OS/2 path at both host import and restore.
-// Return the same canonical name used to check for case-insensitive aliases.
+// treeName also requires byte-addressable names for process images and
+// named pipes. Their paths cross the guest ABI during initialization.
 func treeName(rel string, limit int) (string, error) {
+    key, err := volumeName(rel, limit)
+
+    if err != nil {
+        return "", err
+    }
+
+    if !guestPathFits(key) {
+        return "", fmt.Errorf("path outside OS/2 code page 850: %q", rel)
+    }
+
+    return key, nil
+}
+
+// volumeName validates a relative Unicode path at import and restore.
+// Host snapshots and guest lookups must agree on case-insensitive aliases.
+func volumeName(rel string, limit int) (string, error) {
     if !validTreePath(rel) {
         return "", fmt.Errorf("invalid OS/2 name %q", rel)
     }
 
-    upper := strings.ToUpper(rel)
+    upper := drivequota.PathKey(rel)
 
-    if _, err := charmap.CodePage850.NewEncoder().String(upper); err != nil || len(upper) > limit {
-        return "", fmt.Errorf("path too long or outside OS/2 code page 850: %q", rel)
+    if drivequota.PathUnits(upper) > limit {
+        return "", fmt.Errorf("path too long for the virtual drive: %q", rel)
     }
 
     return upper, nil
@@ -165,7 +180,7 @@ func (d *Drive) installTree(root string, entries map[string][]byte, attributes i
     }
 
     prefix := strings.TrimSuffix(root, "\\") + "\\"
-    maxRelative := maxRelativePathBytes - (len(prefix) - len("C:\\"))
+    maxRelative := maxRelativePathUnits - (drivequota.PathUnits(prefix) - len("C:\\"))
     files := make(map[string][]byte)
     dirs := map[string]string{root: ""}
     total := 0
@@ -177,7 +192,7 @@ func (d *Drive) installTree(root string, entries map[string][]byte, attributes i
     for name, data := range entries {
         rel := strings.TrimSuffix(name, "/")
 
-        upper, err := treeName(rel, maxRelative)
+        upper, err := volumeName(rel, maxRelative)
 
         if err != nil {
             return err
@@ -207,7 +222,7 @@ func (d *Drive) installTree(root string, entries map[string][]byte, attributes i
         }
 
         for {
-            dir := prefix + strings.ToUpper(strings.ReplaceAll(rel, "/", "\\"))
+            dir := prefix + drivequota.PathKey(strings.ReplaceAll(rel, "/", "\\"))
 
             if _, exists := files[dir]; exists || dirs[dir] != "" && dirs[dir] != rel {
                 return fmt.Errorf("duplicate OS/2 path %q", rel)
@@ -261,11 +276,11 @@ func (d *Drive) disk(number int) byte {
 // resolve handles drive-relative paths and per-drive working directories.
 // Only mounted letters are valid. Never clean away a parent traversal.
 func (d *Drive) resolve(name string) string {
-    if name == "" {
+    if name == "" || !drivequota.SafeText(name) {
         return ""
     }
 
-    s := strings.ToUpper(strings.ReplaceAll(name, "\\", "/"))
+    s := drivequota.PathKey(strings.ReplaceAll(name, "\\", "/"))
     letter := d.current
 
     if len(s) >= 2 && s[1] == ':' {

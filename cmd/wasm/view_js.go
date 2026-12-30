@@ -786,7 +786,13 @@ func view(first bool) map[string]any {
         result["alarm"] = alarm
     }
 
-    for _, path := range guest.Documents() {
+    documents := guest.Documents
+
+    if guest.FileRequest() != "" {
+        documents = guest.GuestDocuments
+    }
+
+    for _, path := range documents() {
         files = append(files, path)
     }
 

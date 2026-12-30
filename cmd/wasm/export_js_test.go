@@ -15,6 +15,7 @@ import (
 // distinct copies of a file with the same name in two guest directories.
 func TestExportSelection(t *testing.T) {
     const (
+        unicode   = "C:\\文書\\東京.TXT"
         original  = "C:\\NOTES.TXT"
         backup    = "C:\\BACKUP\\NOTES.TXT"
         script    = "C:\\START.CMD"
@@ -26,6 +27,7 @@ func TestExportSelection(t *testing.T) {
 
     m := &pm.Machine{Drive: pm.NewDrive()}
     inputs := map[string]string{
+        unicode:   binary,
         original:  text,
         backup:    binary,
         script:    "echo test",
@@ -57,7 +59,13 @@ func TestExportSelection(t *testing.T) {
         t.Fatalf("script %q, contents %q, error %v", name, data, err)
     }
 
-    name, data, err = exportSelection(m, js.ValueOf([]any{backup, emptyFile, original}))
+    name, data, err = exportSelection(m, js.ValueOf([]any{unicode}))
+
+    if err != nil || name != "東京.TXT" || string(data) != binary {
+        t.Fatalf("Unicode document %q, contents %q, error %v", name, data, err)
+    }
+
+    name, data, err = exportSelection(m, js.ValueOf([]any{backup, emptyFile, original, unicode}))
 
     if err != nil || name != "PMAnywhere.zip" {
         t.Fatalf("archive %q, error %v", name, err)
@@ -70,6 +78,7 @@ func TestExportSelection(t *testing.T) {
     }
 
     expected := map[string]string{
+        "文書/東京.TXT":        binary,
         "BACKUP/NOTES.TXT": binary,
         "EMPTY.BIN":        "",
         "NOTES.TXT":        text,
@@ -110,8 +119,7 @@ func TestInvalidExport(t *testing.T) {
 
     m := &pm.Machine{Drive: pm.NewDrive(), Name: program}
 
-    //CP850 rejects the name before it can enter the drive. The download
-    //filter must independently reject the same control in a stale request.
+    //the volume and download filter must independently reject this control
     if _, err := m.Drive.Put(hidden, []byte(hidden)); err == nil {
         t.Fatal("imported a right-to-left override in a guest filename")
     }

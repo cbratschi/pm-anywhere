@@ -338,7 +338,7 @@ func TestManagerRelink(t *testing.T) {
 func TestWorkspaceImportNames(t *testing.T) {
     dir, folder := t.TempDir(), t.TempDir()
 
-    requireStep(t, os.WriteFile(filepath.Join(folder, "東京.txt"), []byte("test"), fixtureFileMode))
+    requireStep(t, os.WriteFile(filepath.Join(folder, "file\u202etxt.bin"), []byte("test"), fixtureFileMode))
 
     prepared, err := OpenPrepared(dir)
 
@@ -361,8 +361,8 @@ func TestWorkspaceImportNames(t *testing.T) {
     requireStep(t, err)
     requireStep(t, p.Checkpoint(d, true))
 
-    if err = p.ImportFile("C:\\IMPORT\\東京.txt", []byte("unsupported")); err == nil {
-        t.Fatal("accepted a filename outside CP850")
+    if err = p.ImportFile("C:\\IMPORT\\file\u202etxt.bin", []byte("unsupported")); err == nil {
+        t.Fatal("accepted a name that disguises its extension")
     }
 
     p.Close()

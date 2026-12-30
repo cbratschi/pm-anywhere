@@ -4,8 +4,6 @@ import (
     "path"
     "sort"
     "strings"
-
-    "golang.org/x/text/encoding/charmap"
 )
 
 // directoryEntry contains only the metadata exposed by the private drive.
@@ -29,7 +27,7 @@ func (d *Drive) directoryEntry(key, name string) directoryEntry {
 
 // pathInfo supports standard file status, EA values and canonical name queries.
 func (m *Machine) pathInfo(p params) int {
-    name := m.text(p[0])
+    name := m.pathText(p[0])
 
     if diskettePath(name) {
         return rcNotReady
@@ -45,13 +43,9 @@ func (m *Machine) fileInfo(k string, p params) int {
     }
 
     if p[1] == filQueryFullName {
-        if p[3] <= len(k) {
-            return rcBufferOverflow
-        }
+        _, rc := m.writePath(p[2], p[3], k)
 
-        m.putText(p[2], k, p[3])
-
-        return 0
+        return rc
     }
 
     if _, ok := m.Drive.files[k]; !ok && !m.Drive.dirs[k] {
@@ -188,7 +182,7 @@ func (m *Machine) findFirst(p params) int {
         return rcTooManyOpenFiles
     }
 
-    name := m.text(p[0])
+    name := m.pathText(p[0])
 
     if diskettePath(name) {
         return rcNotReady
@@ -301,37 +295,52 @@ func (m *Machine) findNext(handle, out, capacity, count int) int {
 
     m.words(count, 0)
 
-    if len(s.remaining) == 0 {
-        return rcNoMoreFiles
+    //a process may change its code page between DosFindFirst and DosFindNext
+    codec := m.fileEncoding()
+
+    for len(s.remaining) != 0 {
+        entry := s.remaining[0]
+        name, available := codec.encode(entry.name)
+
+        if available {
+            return m.writeFindEntry(s, entry, name, out, capacity, count)
+        }
+
+        s.remaining = s.remaining[1:]
     }
 
-    e := s.remaining[0]
-    name, err := charmap.CodePage850.NewEncoder().Bytes([]byte(e.name))
+    return rcNoMoreFiles
+}
 
-    if err != nil {
-        return rcInvalidName
-    }
+// writeFindEntry consumes one matching entry only after the full record
+// fits in the caller's buffer. The length prefix excludes the ASCIIZ NUL.
+func (m *Machine) writeFindEntry(s *search, e directoryEntry, name []byte, out, capacity, count int) int {
+    const (
+        nameOverhead = 2 // UCHAR cchName and the trailing NUL.
+        oneEntry     = 1 // Each result terminates the chain in this buffer.
+        lastEntry    = 0 // No following oNextEntryOffset.
+    )
 
     offset := findStatus + fileStatusSize(s.level)
 
-    if capacity < offset + len(name) + 2 {
+    if capacity < offset + len(name) + nameOverhead {
         return rcBufferOverflow
     }
 
-    m.words(out, 0)
+    m.words(out, lastEntry)
     m.writeFileStatus(out + findStatus, s.level, e)
-    m.write(out + offset, append(append([]byte{byte(len(name))}, name...), 0))
-    m.words(count, 1)
+    m.write(out + offset, append(append([]byte{byte(len(name))}, name...), stringTerminator))
+    m.words(count, oneEntry)
 
     s.remaining = s.remaining[1:]
 
-    return 0
+    return rcOK
 }
 
 // searchPath implements DosSearchPath against the guest drive and the
 // PATH supplied in the process environment. Never consult the host PATH.
 func (m *Machine) searchPath(p params) int {
-    flags, dirs, name := p[0], m.text(p[1]), m.text(p[2])
+    flags, dirs, name := p[0], m.pathText(p[1]), m.pathText(p[2])
 
     if flags &^ 7 != 0 || name == "" {
         return rcInvalidParameter
@@ -342,7 +351,7 @@ func (m *Machine) searchPath(p params) int {
             return rcEnvVarNotFound
         }
 
-        dirs = m.text(env + len("PATH="))
+        dirs = m.pathText(env + len("PATH="))
     }
 
     if flags & 1 != 0 {
@@ -357,13 +366,9 @@ func (m *Machine) searchPath(p params) int {
         k := m.Drive.resolve(strings.TrimRight(dir, "\\/") + "\\" + name)
 
         if _, ok := m.Drive.files[k]; ok {
-            if len(k) >= p[4] {
-                return rcBufferOverflow
-            }
+            _, rc := m.writePath(p[3], p[4], k)
 
-            m.putText(p[3], k, p[4])
-
-            return 0
+            return rc
         }
     }
 

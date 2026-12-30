@@ -57,7 +57,7 @@ func localPipeName(name string) (string, bool) {
     }
 
     subpath := strings.ReplaceAll(name[len(pipePrefix):], "\\", "/")
-    relative, err := treeName(subpath, maxRelativePathBytes - len(pipePrefix))
+    relative, err := treeName(subpath, maxRelativePathUnits - len(pipePrefix))
 
     if err != nil {
         return "", true

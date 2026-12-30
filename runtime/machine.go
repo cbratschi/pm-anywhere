@@ -273,10 +273,19 @@ func newMachineInFolder(
 
     must(err)
 
+    //the PIB and module queries must return byte-addressable paths
+    if !guestPathFits(m.Name) {
+        return nil, fmt.Errorf("program path outside OS/2 code page 850: %q", name)
+    }
+
     for filename, b := range libraries {
-        _, err = m.Drive.Put(filename, b)
+        path, err := m.Drive.Put(filename, b)
 
         must(err)
+
+        if !guestPathFits(path) {
+            return nil, fmt.Errorf("library path outside OS/2 code page 850: %q", filename)
+        }
     }
 
     flags := m.bindImports(im.Imports)

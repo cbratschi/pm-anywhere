@@ -157,14 +157,14 @@ func (p *filePicker) populate(initial string) {
     folder := p.Drive.resolve(".")
     name := p.Drive.resolve(initial)
 
-    if name != "" && p.Drive.dirs[parentDir(name)] {
+    if name != "" && p.selectablePath(name) && p.Drive.dirs[parentDir(name)] {
         folder = parentDir(name)
-        name = fileLeaf(name)
+        name = p.pathLabel(fileLeaf(name))
     } else {
         name = ""
     }
 
-    if folder == "" || p.save && !p.Drive.writablePath(folder) {
+    if folder == "" || !p.selectablePath(folder) || p.save && !p.Drive.writablePath(folder) {
         folder = "C:\\"
     }
 
@@ -193,7 +193,7 @@ func (p *filePicker) scrollToName(name string) {
         return
     }
 
-    row, _ := slices.BinarySearch(p.files.items, strings.ToUpper(name))
+    row, _ := slices.BinarySearch(p.files.items, p.pathLabel(strings.ToUpper(name)))
 
     p.files.setListTop(min(row, len(p.files.items) - 1))
 }
@@ -201,6 +201,14 @@ func (p *filePicker) scrollToName(name string) {
 // fileLeaf returns a canonical virtual path's final component.
 func fileLeaf(name string) string {
     return name[strings.LastIndexByte(name, '\\') + 1:]
+}
+
+// pathLabel projects a validated filename into a reversible display spelling.
+// The picker keeps canonical keys for lookup and returns only process bytes.
+func (p *filePicker) pathLabel(name string) string {
+    text, _ := p.fileEncoding().spelling(name)
+
+    return text
 }
 
 // visit enumerates one guest directory. Parent navigation stops at the
@@ -231,7 +239,7 @@ func (p *filePicker) visit(folder string) {
     p.choices(p.drive, drives, string(folder[0]) + ":")
 
     for dir := range p.Drive.dirs {
-        if dir != folder && parentDir(dir) == folder {
+        if dir != folder && parentDir(dir) == folder && p.selectablePath(dir) {
             folders = append(folders, dir)
         }
     }
@@ -244,7 +252,7 @@ func (p *filePicker) visit(folder string) {
         mask = p.titles[p.filter.Handle]
     }
 
-    for _, name := range p.Documents() {
+    for _, name := range p.GuestDocuments() {
         if parentDir(name) != folder {
             continue
         }
@@ -253,14 +261,15 @@ func (p *filePicker) visit(folder string) {
         matched, _ := path.Match(mask, leaf)
 
         if (mask == all || matched) && p.fileRequest(fdmFilter, leaf, nullPointer) {
-            files = append(files, leaf)
+            files = append(files, p.pathLabel(leaf))
         }
     }
 
+    slices.Sort(files)
     p.directoryRows(folder, folders)
     p.choices(p.files, files, "")
 
-    p.showNotice(folder)
+    p.showNotice(p.pathLabel(folder))
 
     if !p.save && p.name != nil && !p.modal.done && p.controls[p.name.Handle] == p.name {
         if strings.ContainsAny(p.titles[p.name.Handle], "*?") {
@@ -306,7 +315,7 @@ func (p *filePicker) directoryRows(folder string, children []string) {
     labels[0] = paths[0]
 
     for i := 1; i < len(labels); i++ {
-        labels[i] = strings.Repeat(indent, min(i, active + 1)) + fileLeaf(p.directories[i])
+        labels[i] = strings.Repeat(indent, min(i, active + 1)) + p.pathLabel(fileLeaf(p.directories[i]))
     }
 
     p.choices(p.folders, labels, labels[active])
@@ -344,7 +353,8 @@ func (p *filePicker) path(name string) string {
 
     file := p.Drive.resolve(strings.TrimSuffix(folder, "\\") + "\\" + name)
 
-    if file == "" || !p.Drive.dirs[parentDir(file)] || p.save && !p.Drive.writablePath(file) ||
+    if file == "" || !p.selectablePath(file) || !p.Drive.dirs[parentDir(file)] ||
+        p.save && !p.Drive.writablePath(file) ||
         strings.HasPrefix(file[volume:], "\\DEV\\") || strings.HasPrefix(file[volume:], "\\PIPE\\") ||
         reservedFileDevice(fileLeaf(file)) {
         return ""
@@ -521,7 +531,7 @@ func (m *Machine) SelectImportedFile(name string) bool {
 
     name = m.Drive.resolve(name)
 
-    if name == "" || !slices.Contains(m.Documents(), name) {
+    if name == "" || !m.selectablePath(name) || !slices.Contains(m.Documents(), name) {
         return false
     }
 
@@ -540,7 +550,7 @@ func (p *filePicker) selectImport() {
     p.visit(parentDir(name))
 
     if !p.modal.done && p.controls[p.name.Handle] == p.name {
-        p.titles[p.name.Handle] = fileLeaf(name)
+        p.titles[p.name.Handle] = p.pathLabel(fileLeaf(name))
 
         p.scrollToName(fileLeaf(name))
     }

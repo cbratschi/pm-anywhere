@@ -69,7 +69,7 @@ func (m *Machine) dosLoadModule(p params) int {
         return rcInvalidParameter
     }
 
-    handle := m.moduleHandle(m.text(p[2]))
+    handle := m.moduleHandle(m.pathText(p[2]))
 
     if handle == nullHandle {
         return rcModuleNotFound
@@ -117,7 +117,7 @@ func (m *Machine) dosQueryModuleHandle(p params) int {
         return rcInvalidParameter
     }
 
-    handle := m.moduleHandle(m.text(p[0]))
+    handle := m.moduleHandle(m.pathText(p[0]))
 
     if !m.moduleLoaded(handle) {
         return rcInvalidName
@@ -142,9 +142,9 @@ func (m *Machine) dosQueryModuleName(p params) int {
         name = m.Image.libraries[p[0] - firstDLLHandle].name
     }
 
-    m.putText(p[2], name, p[1])
+    _, rc := m.writePath(p[2], p[1], name)
 
-    return rcOK
+    return rc
 }
 
 // dosFreeModule checks the handle and keeps prelinked modules pinned until exit.

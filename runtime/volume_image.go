@@ -5,6 +5,8 @@ import (
     "maps"
     "slices"
     "strings"
+
+    "pmanywhere/internal/drivequota"
 )
 
 // VolumeImage is a private, host-serializable guest filesystem snapshot.
@@ -44,7 +46,7 @@ func (d *Drive) SnapshotVolume(letter string) (VolumeImage, error) {
     }
 
     for name := range image.Entries {
-        if _, err := treeName(strings.TrimSuffix(name, "/"), maxRelativePathBytes); err != nil {
+        if _, err := volumeName(strings.TrimSuffix(name, "/"), maxRelativePathUnits); err != nil {
             return VolumeImage{}, err
         }
     }
@@ -134,7 +136,7 @@ func (d *Drive) RestoreWorkspace(image VolumeImage) error {
         rel := strings.TrimSuffix(name, "/")
         key := root + strings.ReplaceAll(rel, "/", "\\")
 
-        if _, ok := image.Entries[name]; !ok || key != strings.ToUpper(key) ||
+        if _, ok := image.Entries[name]; !ok || key != drivequota.PathKey(key) ||
             (strings.HasSuffix(name, "/") != candidate.dirs[key]) {
             return fmt.Errorf("invalid workspace entry %q", name)
         }
@@ -180,7 +182,7 @@ func (d *Drive) RestoreVolumeStatus(letter string, status map[string][]byte, roo
     for rel, record := range status {
         name := strings.TrimSuffix(rel, "/")
 
-        if !validTreePath(name) || name != strings.ToUpper(name) {
+        if !validTreePath(name) || name != drivequota.PathKey(name) {
             return fmt.Errorf("invalid mounted metadata path %q", rel)
         }
 

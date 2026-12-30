@@ -32,7 +32,7 @@ func (m *Machine) winLoadFileIcon(p params) int {
         return nullHandle
     }
 
-    key := m.Drive.resolve(m.text(p[0]))
+    key := m.Drive.resolve(m.pathText(p[0]))
 
     if !m.objectExists(key) {
         return nullHandle

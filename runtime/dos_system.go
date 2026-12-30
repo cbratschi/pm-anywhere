@@ -51,9 +51,8 @@ func (m *Machine) dosGetDateTime(p params) int {
     return rcOK
 }
 
-// dosQueryDBCSEnv writes an empty double-byte character range table for CP850.
+// dosQueryDBCSEnv writes the empty lead-byte table for either prepared OEM page.
 func (m *Machine) dosQueryDBCSEnv(p params) int {
-    //the virtual CP850 session has no double-byte lead ranges
     if p[0] < wordBytes {
         return rcBufferOverflow
     }
@@ -63,15 +62,46 @@ func (m *Machine) dosQueryDBCSEnv(p params) int {
     return rcOK
 }
 
-// dosQueryCP reports the active single-byte code page.
-func (m *Machine) dosQueryCP(p params) int {
-    // The current code page is the only one installed in the virtual session.
-    if p[0] < dwordBytes {
-        return rcCodePageListTooSmall
-    } // ERROR_CPLIST_TOO_SMALL
+// processCodePage returns the active DOS encoding, initially CP850.
+func (m *Machine) processCodePage() int {
+    const initialPage = 0 // No explicit DosSetProcessCp call yet.
 
-    m.words(p[1], guestCodePage)
-    m.words(p[2], dwordBytes)
+    if m.process.codePage == initialPage {
+        return guestCodePage
+    }
+
+    return m.process.codePage
+}
+
+// dosSetProcessCp selects a prepared page without changing the keyboard,
+// VIO display, PM message queue or names on the virtual volume.
+func (m *Machine) dosSetProcessCp(p params) int {
+    if _, installed := pathPages[p[0]]; !installed {
+        return rcInvalidCodePage
+    }
+
+    m.process.codePage = p[0]
+
+    return rcOK
+}
+
+// dosQueryCP returns the current page followed by the prepared pages.
+// Capacity and returned length are bytes. Write only complete ULONGs.
+func (m *Machine) dosQueryCP(p params) int {
+    pages := [...]int{m.processCodePage(), guestCodePage, pcCodePage}
+    count := min(len(pages), p[0] / dwordBytes)
+    size := count * dwordBytes
+
+    if count <= 0 {
+        return rcCodePageListTooSmall
+    }
+
+    if !m.guestBuffer(p[1], size, writeAccess) || !m.guestBuffer(p[2], dwordBytes, writeAccess) {
+        return rcCodePageNotMoved
+    }
+
+    m.words(p[1], pages[:count]...)
+    m.words(p[2], size)
 
     return rcOK
 }
@@ -214,7 +244,7 @@ func (m *Machine) dosMapCase(p params) int {
     const countryBytes = 2 * dwordBytes // COUNTRYCODE.country and .codepage.
 
     count, country, address := p[0], p[1], p[2]
-    cp := guestCodePage
+    cp := m.processCodePage()
 
     if country != nullPointer {
         if !m.guestBuffer(country, countryBytes, readAccess) {
@@ -224,7 +254,7 @@ func (m *Machine) dosMapCase(p params) int {
         cp = m.word(country + dwordBytes)
     }
 
-    table := upperPage(cp)
+    table := m.upperPage(cp)
 
     if table == nil {
         return rcCodePageNotFound
@@ -275,7 +305,7 @@ func (m *Machine) dosQueryCtryInfo(p params) int {
 
     n := min(p[0], countryBytes)
 
-    //COUNTRYINFO for the virtual US English CP850 session
+    //COUNTRYINFO for the virtual US English session
     data := [countryBytes]byte{
         currency:  '$',
         thousands: ',',
@@ -287,7 +317,7 @@ func (m *Machine) dosQueryCtryInfo(p params) int {
     }
 
     m.write(p[2], data[:n])
-    m.words(p[2], unitedStates, guestCodePage, monthFirst)
+    m.words(p[2], unitedStates, m.processCodePage(), monthFirst)
     m.words(p[3], n)
 
     return rcOK

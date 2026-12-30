@@ -14,7 +14,6 @@ import (
     "path/filepath"
     "slices"
     "sort"
-    "strings"
 
     "pmanywhere/internal/drivequota"
     pm "pmanywhere/runtime"
@@ -507,7 +506,7 @@ func canonicalTree(input map[string][]byte) map[string][]byte {
     result := make(map[string][]byte, len(input))
 
     for name, data := range input {
-        result[strings.ToUpper(name)] = data
+        result[drivequota.PathKey(name)] = data
     }
 
     return result

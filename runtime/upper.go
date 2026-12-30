@@ -4,16 +4,17 @@ package pm
 // the existing DOS and PM case functions. PM translation has its own CP1004.
 var westernCasePage = newPMBytePage(singleBytePages[windowsWestern], nil, nil)
 
+// defaultCodePage asks for the process default instead of an explicit table.
+const defaultCodePage = 0
+
 // upperPage selects the process default or an explicit single-byte table.
 // The Toolkit lists additional translation pages that do not need to be
 // installed as keyboard code pages. Their case mappings are independent
 // of the country on the supported Western and Central European pages.
-func upperPage(cp int) *pmBytePage {
-    const processPage = 0 // The current process code page, independent of WinSetCp.
-
+func (m *Machine) upperPage(cp int) *pmBytePage {
     switch cp {
-        case processPage:
-            return pmTextPages[guestCodePage]
+        case defaultCodePage:
+            return pmTextPages[m.processCodePage()]
 
         case windowsWestern:
             return westernCasePage
@@ -32,7 +33,7 @@ func upperBytes(data []byte, table *pmBytePage) {
 // winUpper translates a terminated string in place and returns its byte
 // length excluding the terminator. Validate all pages before changing any.
 func (m *Machine) winUpper(p params) int {
-    table := upperPage(p[1])
+    table := m.upperPage(p[1])
 
     if table == nil {
         return m.pmFailure(pmerrInvCodepage)
@@ -62,7 +63,7 @@ func (m *Machine) winUpper(p params) int {
 // winUpperChar translates one guest byte without accepting a truncated
 // multibyte character. A missing table sets PMERR_INV_CODEPAGE.
 func (m *Machine) winUpperChar(p params) int {
-    table := upperPage(p[1])
+    table := m.upperPage(p[1])
 
     if table == nil {
         return m.pmFailure(pmerrInvCodepage)

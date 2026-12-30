@@ -7,6 +7,8 @@ import (
     "slices"
     "strings"
     "unicode"
+
+    "pmanywhere/internal/drivequota"
 )
 
 // STARTDATA uses USHORT fields for the session type and inheritance mode.
@@ -27,7 +29,7 @@ func (m *Machine) SetSessionPrograms(images func() map[string][]byte) {
 
     source := m.process.source.Name
     folder := source[:strings.LastIndexByte(source, '\\') + 1]
-    nameLimit := maxRelativePathBytes - (len(folder) - len("C:\\"))
+    nameLimit := maxRelativePathUnits - (drivequota.PathUnits(folder) - len("C:\\"))
     programs := make(map[string][]byte)
     remaining := maxFile
 
@@ -74,7 +76,7 @@ func NewSessionImage(name string, image []byte, args string, libraries map[strin
     }
 
     relative := strings.ReplaceAll(strings.TrimPrefix(name, "C:\\"), "\\", "/")
-    canonical, err := treeName(relative, maxRelativePathBytes)
+    canonical, err := treeName(relative, maxRelativePathUnits)
 
     if err != nil {
         return nil, err

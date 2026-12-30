@@ -8,7 +8,7 @@ const maxMetafiles = 256
 
 // gpiLoadMetaFile loads a bounded private copy of an existing virtual file.
 func (m *Machine) gpiLoadMetaFile(p params) int {
-    key := m.Drive.resolve(m.text(p[1]))
+    key := m.Drive.resolve(m.pathText(p[1]))
     data, found := m.Drive.files[key]
 
     if !found {
@@ -196,7 +196,7 @@ func (m *Machine) gpiSaveMetaFile(p params) int {
         return m.pmFailure(pmerrInvHMF)
     }
 
-    key := m.Drive.resolve(m.text(p[1]))
+    key := m.Drive.resolve(m.pathText(p[1]))
     _, exists := m.Drive.files[key]
 
     if exists || !m.Drive.writablePath(key) || m.Drive.dirs[key] || !m.Drive.dirs[parentDir(key)] {

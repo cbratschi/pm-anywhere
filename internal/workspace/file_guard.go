@@ -10,7 +10,8 @@ import (
     "maps"
     "os"
     "slices"
-    "strings"
+
+    "pmanywhere/internal/drivequota"
 )
 
 // fileGuards binds a writable snapshot to the exact entries read at mount
@@ -61,7 +62,7 @@ func (files fileGuards) record(name string, file *os.File, info os.FileInfo) err
         metadata = replacementMetadata{access: "unsupported"}
     }
 
-    key := strings.ToUpper(name)
+    key := drivequota.PathKey(name)
 
     if _, duplicate := files[key]; duplicate {
         return fmt.Errorf("conflicting host entry %q", name)
@@ -161,7 +162,7 @@ func (p *Profile) readFileGuards(guards map[string]volumeGuard) error {
 
         guard, ok := guards[volume]
 
-        if !ok || guard.baseHash == nil || name == "" || strings.ToUpper(name) != name ||
+        if !ok || guard.baseHash == nil || name == "" || drivequota.PathKey(name) != name ||
             len(signature) != hex.EncodedLen(sha256.Size) {
             return fmt.Errorf("invalid recovery entry guard")
         }

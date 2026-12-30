@@ -43,7 +43,9 @@ const (
     rcMessageTooLong       = 316  // ERROR_MR_MSG_TOO_LONG
     rcMessageUnavailable   = 318  // ERROR_MR_UN_ACC_MSGF
     rcInvalidInsertCount   = 320  // ERROR_MR_INV_IVCOUNT
+    rcInvalidCodePage      = 472  // ERROR_INVALID_CODE_PAGE
     rcCodePageListTooSmall = 473  // ERROR_CPLIST_TOO_SMALL
+    rcCodePageNotMoved     = 474  // ERROR_CP_NOT_MOVED
     rcCodePageNotFound     = 476  // ERROR_CODE_PAGE_NOT_FOUND
     rcInvalidAddress       = 487  // ERROR_INVALID_ADDRESS
     rcTimeout              = 640  // ERROR_TIMEOUT

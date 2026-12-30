@@ -1,10 +1,6 @@
 package pm
 
-import (
-    "slices"
-
-    "golang.org/x/text/encoding/charmap"
-)
+import "slices"
 
 // The packed FILEDLG fields after szFullFile contain a 32-bit PAPSZ and a
 // 32-bit item count. PMSTDDLG.H leaves the optional coordinates after them.
@@ -55,12 +51,12 @@ func (m *Machine) fileDialogList(paths []string) (int, int) {
     const terminator = 1 // Final NULL pointer in a PAPSZ table.
 
     table := make([]byte, (len(paths) + terminator) * dwordBytes)
-    encoder := charmap.CodePage850.NewEncoder()
+    codec := m.fileEncoding()
 
     for i, path := range paths {
-        name, err := encoder.String(path)
+        name, ok := codec.encode(path)
 
-        if err != nil {
+        if !ok {
             return nullPointer, fdsErrInvalidPathFile
         }
 
@@ -120,11 +116,23 @@ func (m *Machine) finishFileDialog(dialog, result int, multiple bool, path strin
         m.words(dialog + fileListOffset, address, len(files))
     }
 
-    m.words(dialog + fileResultOffset, result, fdsNoError)
-
     if result == didOK {
-        m.putText(dialog + filePathOffset, path, guestPathBytes)
+        _, rc := m.writePath(dialog + filePathOffset, guestPathBytes, path)
+
+        if rc != rcOK {
+            reason := fdsErrInvalidPathFile
+
+            if rc == rcBufferOverflow {
+                reason = fdsErrPathTooLong
+            }
+
+            m.words(dialog + fileResultOffset, dialogError, reason)
+
+            return false
+        }
     }
+
+    m.words(dialog + fileResultOffset, result, fdsNoError)
 
     return true
 }

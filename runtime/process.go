@@ -12,6 +12,7 @@ type processState struct {
     starts       []*SessionStart   // Validated requests in DosStartSession order.
 
     environment    []string     // Explicit CP850-compatible overrides retained across VIO selection.
+    codePage       int          // DOS filename and NLS encoding. Zero selects the initial OEM page.
     signalFocus    int          // Nested SIG_SETFOCUS requests for this virtual screen group.
     exitReason     int          // OS/2 TC_EXIT unless a guest signal terminates the process.
     loadedModules  map[int]bool // System modules pinned by DosLoadModule in this process.

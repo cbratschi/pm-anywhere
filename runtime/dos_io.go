@@ -277,7 +277,7 @@ func (m *Machine) dosSetFileSize(p params) int {
 // dosOpen opens a virtual device, named pipe or regular file and writes the handle
 // and open action.
 func (m *Machine) dosOpen(p params) int {
-    name := m.text(p[0])
+    name := m.pathText(p[0])
 
     if device := configDeviceName(name); device != "" {
         return m.openConfigDevice(device, p)
