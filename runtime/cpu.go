@@ -27,14 +27,21 @@ const (
     ds     = 17
     es     = 28
     fs     = 32
-    gdt    = 0x2000000
-    gis    = 0x2080000 // Global information segment in a tiled, read-only page.
-    tib    = gdt + 2 * page
-    pib    = tib + page
-    cmd    = pib + page
-    env    = cmd + page
-    traps  = 0x2100000
-    heap   = 0x3000000
+)
+
+// imageLimit bounds the combined executable, zero-filled objects and
+// relocated DLLs. Leave room for a 32 MiB arena plus code and stacks.
+// The process regions move together and consume memory only when mapped.
+const (
+    imageLimit = 64 << 20 // Exclusive upper address for LX objects.
+    gdt        = imageLimit
+    gis        = gdt + (512 << 10) // Tiled, read-only global information segment.
+    tib        = gdt + 2 * page
+    pib        = tib + page
+    cmd        = pib + page
+    env        = cmd + page
+    traps      = gdt + (1 << 20)  // Leave a separate tile for the process data.
+    heap       = gdt + (16 << 20) // Above the import thunks, command ring and VIO.
 )
 
 // ucArchX86 and the associated control and error codes follow Unicorn 2.

@@ -228,7 +228,7 @@ const glWorkerFrameInterval = time.Second / 60
 // workerBase leaves room for the heap and the virtual terminal. Each slot
 // holds a bounded stack, thread state and an unmapped gap.
 const (
-    workerBase           = 0x7000000                    // First worker slot in the guest address space.
+    workerBase           = diveBase + (12 << 20)        // Leave the full DIVE aperture below the worker slots.
     maxWorkerStack       = 8 << 20                      // IBM GLUT requests an 8 MiB event worker.
     maxTotalWorkerStacks = maxWorkerThreads * (1 << 20) // Preserve the prior 16 MiB aggregate stack limit.
     workerSlotBytes      = maxWorkerStack + (64 << 10)  // Reserve 64 KiB for state and separation.

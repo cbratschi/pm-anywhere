@@ -91,8 +91,8 @@ func (m *Machine) debugDetached(addr int) int {
     return rcOK
 }
 
-// video is the guest linear address of the shared VIO screen buffer.
-const video = 0x2800000
+// video reserves a 64 KiB VIO tile midway between process data and the heap.
+const video = gdt + (heap - gdt) / 2
 
 // EnableTerminal provides an 80 by 25 text buffer for an interactive VIO
 // application. Other programs retain the redirected stream console.

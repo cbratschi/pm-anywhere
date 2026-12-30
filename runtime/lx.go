@@ -213,7 +213,7 @@ func (l *linker) decode(data []byte, dll bool) *Image {
 
         check(size > 0 && count * page <= size, "invalid LX object size")
         //the application image must end before the reserved descriptor table
-        check(base >= tileBytes && base % page == 0 && base + size <= gdt, "invalid LX object base")
+        check(base >= tileBytes && base % page == 0 && size <= imageLimit - base, "invalid LX object base")
 
         for _, o := range im.objects {
             check(base + size <= o.addr || base >= o.addr + len(o.data), "overlapping objects")
@@ -518,7 +518,7 @@ func (im *Image) internalFixupBase(index, displacement, mode, flags int) (int, i
         base := im.obj(index, 0).addr
         adjusted := int(int32(displacement))
 
-        check(base + adjusted >= tileBytes && base + adjusted < gdt, "invalid biased internal fixup")
+        check(base + adjusted >= tileBytes && base + adjusted < imageLimit, "invalid biased internal fixup")
 
         return base, adjusted
     }

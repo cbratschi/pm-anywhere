@@ -10,7 +10,7 @@ import (
 // diveBase reserves the gap between the DOS heap and the worker stacks.
 // BGR4 is the OS/2 FOURCC for blue, green, red and a padding byte.
 const (
-    diveBase = 0x6400000
+    diveBase = heap + heapBytes + (4 << 20) // Guard space above private allocations.
     diveBGR4 = 0x34524742
 )
 
