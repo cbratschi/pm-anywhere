@@ -30,6 +30,7 @@ const (
 // share this state. The receiver stores message lengths independently of
 // the unframed data so byte-mode reads may span several messages.
 type pipeEnd struct {
+    watch    pipeWatch // Optional DosSetNPipeSem registration for this endpoint.
     peer     *pipe
     owner    *Machine // Names are private even when a standard handle is inherited.
     refs     int      // Open handles, including duplicates and inherited redirections.
@@ -151,7 +152,12 @@ func (m *Machine) dosCreateNPipe(p params) int {
         return rcNotEnoughMemory
     }
 
-    id := m.next()
+    id := m.availableHandle(firstFileHandle)
+
+    if id == nullHandle {
+        return rcTooManyOpenFiles
+    }
+
     end := &pipeEnd{
         owner:    m,
         refs:     pipeInitialRef,
@@ -209,7 +215,12 @@ func (m *Machine) openNamedPipe(name string, p params) int {
         return rcTooManyOpenFiles
     }
 
-    id := m.next()
+    id := m.availableHandle(firstFileHandle)
+
+    if id == nullHandle {
+        return rcTooManyOpenFiles
+    }
+
     client := &pipeEnd{
         owner:    m,
         refs:     pipeInitialRef,

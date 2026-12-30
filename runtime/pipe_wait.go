@@ -55,9 +55,11 @@ func (m *Machine) blockPipe(request pipeRequest) int {
 // an endpoint changes. A suspended worker waits for DosResumeThread.
 func (m *Machine) notifyPipes() {
     if m.parent != nil {
+        m.parent.postPipeEvents()
         m.parent.wakePipeWorkers()
     }
 
+    m.postPipeEvents()
     m.wakePipeWorkers()
     m.resumePipeChild()
 }

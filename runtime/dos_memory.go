@@ -175,6 +175,7 @@ func (m *Machine) freePages(address int) int {
 
     uc(memUnmap(m.handle, uint64(address), uintptr(size)))
     delete(m.alloc, address)
+    delete(m.process.pools, address)
     m.opengl.forgetVisuals(address)
 
     for _, thread := range m.network.threads {

@@ -7,6 +7,8 @@ import "time"
 func (m *Machine) dosClose(p params) int {
     handle := p[0]
 
+    delete(m.process.fileModes, handle)
+
     if _, ok := m.services.configFiles[handle]; ok {
         delete(m.services.configFiles, handle)
 

@@ -32,7 +32,13 @@ func (m *Machine) dosCreatePipe(p params) int {
         return rcTooManyOpenFiles
     }
 
-    reader, writer := m.next(), m.next()
+    reader := m.availableHandle(firstFileHandle)
+    writer := m.availableHandle(reader + 1)
+
+    if reader == nullHandle || writer == nullHandle {
+        return rcTooManyOpenFiles
+    }
+
     stream := &pipe{name: "anonymous"}
     table := m.pipeTable()
     table[reader], table[writer] = stream, stream
@@ -60,7 +66,11 @@ func (m *Machine) dosDupHandle(p params) int {
             return rcTooManyOpenFiles
         }
 
-        target = m.next()
+        target = m.availableHandle(firstFileHandle)
+
+        if target == nullHandle {
+            return rcTooManyOpenFiles
+        }
     } else if target != stdoutHandle && target != stderrHandle {
         return rcInvalidHandle
     }
@@ -87,6 +97,12 @@ func (m *Machine) dosDupHandle(p params) int {
         delete(m.pipes, target)
     } else {
         m.pipeTable()[target] = stream
+    }
+
+    if mode, set := m.process.fileModes[h]; set {
+        m.process.fileModes[target] = mode
+    } else {
+        delete(m.process.fileModes, target)
     }
 
     m.words(p[1], target)

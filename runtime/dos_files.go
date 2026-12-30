@@ -120,31 +120,17 @@ func (m *Machine) dosSetRelMaxFH(p params) int {
 // dosQueryFHState reports the virtual read and write mode for a valid handle.
 // Driver and named pipe handles preserve access from the original open.
 func (m *Machine) dosQueryFHState(p params) int {
-    if file, ok := m.services.configFiles[p[0]]; ok {
-        if !m.guestBuffer(p[1], dwordBytes, writeAccess) {
-            return rcInvalidAddress
-        }
+    state, valid := m.fileState(p[0])
 
-        m.words(p[1], file.mode)
-
-        return rcOK
-    }
-
-    if s := m.pipes[p[0]]; s != nil && s.named != nil {
-        if !m.guestBuffer(p[1], dwordBytes, writeAccess) {
-            return rcInvalidAddress
-        }
-
-        m.words(p[1], s.named.access & openAccessMask)
-
-        return rcOK
-    }
-
-    if p[0] >= firstFileHandle && m.Drive.handles[p[0]] == nil {
+    if !valid {
         return rcInvalidHandle
     }
 
-    m.words(p[1], openAccessReadWrite)
+    if !m.guestBuffer(p[1], dwordBytes, writeAccess) {
+        return rcInvalidAddress
+    }
+
+    m.words(p[1], m.handleMode(p[0], state))
 
     return rcOK
 }
@@ -185,6 +171,22 @@ func (m *Machine) dosQueryHType(p params) int {
         m.words(p[2], noDeviceAttributes)
 
         return rcOK
+    }
+
+    if m.term != nil && p[0] < firstFileHandle {
+        const (
+            consoleInput  = 0x01 // Device supports standard input.
+            consoleOutput = 0x02 // Device supports standard output.
+        )
+
+        m.words(p[1], characterDevice)
+        m.words(p[2], characterAttribute | consoleInput | consoleOutput)
+
+        return rcOK
+    }
+
+    if p[0] >= firstFileHandle && m.Drive.handles[p[0]] == nil && !m.opticalHandle(p[0]) {
+        return rcInvalidHandle
     }
 
     m.words(p[1], diskFile)
@@ -295,8 +297,10 @@ func (m *Machine) dosQueryCurrentDir(p params) int {
     return rcOK
 }
 
-// dosSetMaxFH acknowledges the request without expanding the sandbox file quota.
-func (m *Machine) dosSetMaxFH(_ params) int {
+// dosSetMaxFH adjusts the process handle range up to the virtual file quota.
+func (m *Machine) dosSetMaxFH(p params) int {
+    m.fileLimit = min(maxOpenFiles, max(firstFileHandle, p[0]))
+
     return rcOK
 }
 

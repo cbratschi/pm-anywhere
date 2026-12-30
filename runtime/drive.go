@@ -46,6 +46,7 @@ type file struct {
     key   string
     pos   int
     mode  int
+    state int        // DosQueryFHState mode and sharing flags, independent of access checks.
     locks []fileLock // Closing the handle also releases these guest byte ranges.
 }
 
@@ -369,7 +370,21 @@ func (m *Machine) openRegularFile(name string, p params) int {
         return rcInvalidAccess
     }
 
+    slot := m.availableHandle(firstFileHandle)
+
+    if slot == nullHandle {
+        return rcTooManyOpenFiles
+    }
+
     rc, handle, action := m.Drive.openSized(name, p[5], mode, p[3])
+
+    if rc == rcOK && slot != handle {
+        m.Drive.handles[slot] = m.Drive.handles[handle]
+
+        delete(m.Drive.handles, handle)
+
+        handle = slot
+    }
 
     if rc == rcOK && (action == fileCreated || action == fileTruncated) {
         key := m.Drive.handles[handle].key
@@ -457,7 +472,7 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
         h++
     }
 
-    d.handles[h] = &file{key: k, mode: mode & fileAccessBits}
+    d.handles[h] = &file{key: k, mode: mode & fileAccessBits, state: mode}
 
     return 0, h, action
 }
