@@ -17,6 +17,9 @@ type terminal struct {
     savedCursor  int
     cursor       int
     hidden       bool
+    display      textDisplay // Guest VIO palette, intensity and ANSI parser state.
+    line         []byte      // Incomplete KbdStringIn edit buffer.
+    keys         []int       // Queued keystrokes after the current one, preserved across idle polls.
     key          int
     reading      bool // A blocking KbdCharIn has yielded for input.
     polls        int
@@ -101,7 +104,21 @@ func (m *Machine) EnableTerminal() (err error) {
 
     check(m.term == nil && !m.initialized && !m.stopped, "terminal must be selected before startup")
 
+    //the guest owns the entire text screen with no shared PM input queue
+    const (
+        sessionOffset = 6 * dwordBytes // PIB.pib_ultype after status.
+        fullScreenVIO = 0              // LIS_PT_FULLSCRN
+    )
+
     m.term = m.consoleDevice()
+
+    if err := m.SetEnvironment(m.process.environment); err != nil {
+        m.term = nil
+
+        return err
+    }
+
+    m.words(pib + sessionOffset, fullScreenVIO)
 
     return nil
 }
@@ -115,10 +132,26 @@ func (m *Machine) TerminalKey(key int) error {
         return fmt.Errorf("terminal unavailable")
     }
 
-    m.term.key = key
     m.term.polls = pollsPerTurn
 
+    const controlC = 0x03 // ASCII ETX. Binary keyboard mode passes the byte to the caller.
+
+    if byte(key) == controlC && m.term.keyStatus[maskOffset] & binaryInput == 0 &&
+        (m.process.signalFocus != 0 || m.process.signals[signalInterrupt].action != signalDefault) {
+        m.queueSignal(signalInterrupt, unusedParam, false)
+
+        return m.RunBatch()
+    }
+
     if key != noQueuedKey {
+        const maxQueuedKeys = 64 // Bound type-ahead during a pending network request.
+
+        if m.term.key == noQueuedKey {
+            m.term.key = key
+        } else if len(m.term.keys) < maxQueuedKeys {
+            m.term.keys = append(m.term.keys, key)
+        }
+
         packet := keyInfo(key)
 
         m.term.monitor.notifyMonitor("KBD$", packet[:])
@@ -208,5 +241,9 @@ func (m *Machine) TerminalScreen() (cells []byte, cursor int, err error) {
         cursor = m.term.cursor
     }
 
-    return m.read(video, textBytes), cursor, nil
+    cells = m.read(video, textBytes)
+
+    m.term.display.applyColors(cells)
+
+    return cells, cursor, nil
 }

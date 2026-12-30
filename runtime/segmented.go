@@ -19,8 +19,10 @@ var segmented = map[string]farImport{
     "DOSCALLS.791": {"VioSetMode", 6, (*Machine).vioSetMode},
     "DOSCALLS.814": {"VioGetConfig", 8, (*Machine).vioGetConfig},
     "KBDCALLS.4":   {"KbdCharIn", 8, (*Machine).kbdCharIn},
+    "KBDCALLS.9":   {"KbdStringIn", 12, (*Machine).kbdStringIn},
     "KBDCALLS.10":  {"KbdGetStatus", 6, (*Machine).kbdGetStatus},
     "KBDCALLS.11":  {"KbdSetStatus", 6, (*Machine).kbdSetStatus},
+    "KBDCALLS.13":  {"KbdFlushBuffer", 2, (*Machine).kbdFlushBuffer},
     "KBDCALLS.22":  {"KbdPeek", 6, (*Machine).kbdPeek},
     "MONCALLS.2":   {"DosMonRead", 14, (*Machine).dosMonRead},
     "MONCALLS.3":   {"DosMonClose", 2, (*Machine).dosMonClose},
@@ -37,6 +39,8 @@ var segmented = map[string]farImport{
     "MOUCALLS.20":  {"MouReadEventQue", 10, (*Machine).mouReadEventQue},
     "MOUCALLS.26":  {"MouDrawPtr", 2, (*Machine).mouDrawPtr},
     "VIOCALLS.1":   {"VioEndPopUp", 2, (*Machine).vioEndPopUp},
+    "VIOCALLS.3":   {"VioGetAnsi", 6, (*Machine).vioGetAnsi},
+    "VIOCALLS.5":   {"VioSetAnsi", 4, (*Machine).vioSetAnsi},
     "VIOCALLS.7":   {"VioScrollUp", 16, (*Machine).vioScrollUp},
     "VIOCALLS.9":   {"VioGetCurPos", 10, (*Machine).vioGetCurPos},
     "VIOCALLS.11":  {"VioPopUp", 6, (*Machine).vioPopUp},
@@ -53,6 +57,8 @@ var segmented = map[string]farImport{
     "VIOCALLS.43":  {"VioShowBuf", 6, (*Machine).vioShowBuf},
     "VIOCALLS.46":  {"VioGetConfig", 8, (*Machine).vioGetConfig},
     "VIOCALLS.48":  {"VioWrtCharStrAtt", 16, (*Machine).vioWrtCharStrAtt},
+    "VIOCALLS.49":  {"VioGetState", 6, (*Machine).vioGetState},
+    "VIOCALLS.51":  {"VioSetState", 6, (*Machine).vioSetState},
 }
 
 // farBinding records a Pascal method and its original LX slot. Use the
@@ -115,6 +121,7 @@ func (m *Machine) consoleDevice() *terminal {
             },
         }
 
+        m.console.display.initialize()
         m.resetVideo()
     }
 

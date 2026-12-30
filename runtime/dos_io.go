@@ -181,7 +181,12 @@ func (m *Machine) dosWrite(p params) int {
     buffer, count, actual := p[1], p[2], p[3]
 
     if handle == stdoutHandle || handle == stderrHandle {
-        m.output(m.read(buffer, count))
+        if m.term != nil {
+            m.videoTTY(m.read(buffer, count))
+        } else {
+            m.output(m.read(buffer, count))
+        }
+
         m.words(actual, count)
 
         return rcOK

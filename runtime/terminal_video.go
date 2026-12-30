@@ -131,6 +131,7 @@ func (m *Machine) vioSetCurPos(a farArgs) int {
     }
 
     m.console.cursor = row * textColumns + col
+    m.console.display.pendingWrap = false
 
     return rcOK
 }
@@ -583,44 +584,14 @@ func (m *Machine) vioScrollUp(a farArgs) int {
 // the original byte stream when console output has been redirected.
 func (m *Machine) videoTTY(data []byte) {
     page := m.read(video, textBytes)
-    pos := max(0, m.console.cursor)
+    pos := max(firstCell, m.console.cursor)
 
     if m.term == nil {
         m.output(data)
     }
 
     for _, ch := range data {
-        switch ch {
-            case 7:
-                continue
-
-            case 8:
-                pos = max(0, pos - 1)
-
-            case 9:
-                pos = (pos + 8) &^ 7
-
-            case 10:
-                pos += textColumns
-
-            case 13:
-                pos -= pos % textColumns
-
-            default:
-                page[pos * 2] = ch
-
-                pos++
-        }
-
-        if pos >= textCells {
-            copy(page, page[2 * textColumns:])
-
-            for i := textBytes - 2 * textColumns; i < textBytes; i += 2 {
-                page[i], page[i + 1] = ' ', 7
-            }
-
-            pos -= textColumns
-        }
+        m.console.writeTTYByte(page, &pos, ch)
     }
 
     m.console.cursor = pos

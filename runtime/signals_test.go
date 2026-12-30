@@ -106,3 +106,47 @@ func TestSignalException(t *testing.T) {
         t.Fatal("wrong exception report or acknowledgment")
     }
 }
+
+// TestSignalFocus exercises nested focus requests and compares a masked
+// signal to the default disposition. Neither path may signal the host.
+func TestSignalFocus(t *testing.T) {
+    const (
+        setFocus   = 1               // SIG_SETFOCUS
+        unsetFocus = 0               // SIG_UNSETFOCUS
+        counter    = rasterPage + 64 // Guest ULONG after the flat entry point.
+        controlC   = 0x2e03          // Scan 2Eh, ASCII ETX.
+    )
+
+    m := newCallbackMachine(t, []byte{nearReturn})
+
+    if err := m.EnableTerminal(); err != nil {
+        t.Fatal(err)
+    }
+
+    m.set(ip, rasterPage)
+
+    if callOrdinal(t, m, "DOSCALLS.378", unsetFocus, counter) != rcAlreadyReset {
+        t.Fatal("focus underflow")
+    }
+
+    want := []int{1, 2, 1} // Nested focus depth after each call.
+
+    for i, flag := range []int{setFocus, setFocus, unsetFocus} {
+        if callOrdinal(t, m, "DOSCALLS.378", flag, counter) != rcOK || m.word(counter) != want[i] {
+            t.Fatal("incorrect signal focus depth", i)
+        }
+    }
+
+    m.process.signals[signalInterrupt].action = signalIgnore
+
+    if m.queueSignal(signalInterrupt, unusedParam, false) != rcOK || m.process.queuedSignals != 0 {
+        t.Fatal("ignored signal reached the queue")
+    }
+
+    m.process.signals[signalInterrupt].action = signalDefault
+
+    if err := m.TerminalKey(controlC); err != nil || !m.Stopped() ||
+        m.process.exitReason != tcKillProcess || m.ExitCode != rcInterrupt {
+        t.Fatal("unhandled Ctrl+C did not terminate just the guest", err)
+    }
+}

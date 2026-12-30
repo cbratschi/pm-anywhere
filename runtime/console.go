@@ -61,6 +61,11 @@ func (m *Machine) flatToSel(addr int) int {
 func (m *Machine) tilePointer(addr int) int {
     base := addr & -tileBytes
 
+    //preserve the loader's executable selector for a tiled code object
+    if selector := m.Image.aliases[base]; selector != nullHandle {
+        return selector << wordBits | addr & wordMask
+    }
+
     if m.segments[base] == 0 {
         slot := aliasSelector(len(m.Image.aliases) + len(m.segments))
 
@@ -89,6 +94,10 @@ func (m *Machine) segment(s int) int {
         if slot == s {
             return base
         }
+    }
+
+    if s & localTableBit != 0 && s > descriptorBytes && s < ldtBytes {
+        return s / descriptorBytes * tileBytes
     }
 
     panic(fmt.Errorf("unknown selector %#x", s))

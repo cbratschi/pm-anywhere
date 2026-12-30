@@ -109,13 +109,14 @@ func (m *Machine) kbdCharIn(a farArgs) int {
     key := m.console.key
 
     if key == noQueuedKey && mode == kbdWait {
-        m.console.reading = true
-
-        return wait
+        return m.waitForInput(keyboardWait)
     }
 
-    m.console.reading = false
-    m.console.key = noQueuedKey
+    if m.workerID == mainThreadID {
+        m.console.reading = false
+    }
+
+    m.console.consumeKey()
 
     m.writeKeyInfo(out, key)
 
@@ -315,7 +316,7 @@ func (m *Machine) mouReadEventQue(a farArgs) int {
 
     if !m.console.queued {
         if block == mouseWait && m.term != nil {
-            return wait
+            return m.waitForInput(pointerWait)
         }
 
         return rcMouseNoData
@@ -434,7 +435,7 @@ func (m *Machine) dosMonRead(a farArgs) int {
 
     if len(mon.packet) == 0 {
         if mode == monitorWait && m.term != nil {
-            return wait
+            return m.waitForInput(inputMonitorWait)
         }
 
         m.putShort(length, len(mon.packet))

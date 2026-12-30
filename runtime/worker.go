@@ -88,6 +88,7 @@ type worker struct {
     serialAt              int           // Resume this thread on the process CPU at a known conflicting instruction.
     queue                 *Presentation // PM queue whose next message resumes this thread.
     suspended             bool
+    input                 terminalWait // Far keyboard, mouse or monitor read awaiting input.
     pipe                  *pipeRequest // Private pipe request to resume after a state change.
     pipeRetry             *pipeRequest // Recheck the original peer before retrying I/O.
     event                 int          // Nonzero while waiting for an event or mutex semaphore.
@@ -324,7 +325,7 @@ func (m *Machine) resumeWorker(id int) int {
 
     for i, w := range m.blocked {
         if w.id == id && w.suspended {
-            if w.queue != nil || w.event != 0 || w.pipe != nil || !w.wake.IsZero() {
+            if w.queue != nil || w.event != 0 || w.input != noInputWait || w.pipe != nil || !w.wake.IsZero() {
                 m.blocked[i].suspended = false
 
                 return 0
@@ -709,10 +710,11 @@ func (m *Machine) runWorker() {
         return
     }
 
-    if m.network.pending[w.id] != nil {
+    if m.pendingInput != noInputWait {
+        w.input, m.pendingInput = m.pendingInput, noInputWait
+    } else if m.network.waiting(w.id) {
         //retry at the original instruction with the same thread and arguments
         w.wake = time.Now().Add(socketPollInterval)
-        yielded = true
     } else if m.pendingPipe != nil {
         w.pipe, m.pendingPipe = m.pendingPipe, nil
 

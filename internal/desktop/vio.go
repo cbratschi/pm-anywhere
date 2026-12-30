@@ -3,6 +3,7 @@ package desktop
 import (
     _ "embed"
     "fmt"
+    "strconv"
     "strings"
 
     "pmanywhere/internal/vio"
@@ -79,6 +80,8 @@ func pollTerminal() {
 // RunTerminal sends keyboard and mouse events to a guest with an enabled VIO screen.
 // The caller retains the drive and can explicitly export a file after close.
 func RunTerminal(m *pm.Machine) (err error) {
+    const noKey = 0 // A timer resumes the guest without injecting a keystroke.
+
     defer func() {
         if v := recover(); v != nil {
             err = fmt.Errorf("VIO: %v", v)
@@ -124,10 +127,18 @@ func RunTerminal(m *pm.Machine) (err error) {
         }
 
         for {
-            mods, name, ok := strings.Cut(call("vioWait"), " ")
+            mods, name, ok := strings.Cut(call("vioWait", strconv.Itoa(m.WakeDelay())), " ")
 
             if !ok {
                 return nil
+            }
+
+            if mods == "timer" {
+                if err := m.TerminalKey(noKey); err != nil {
+                    return err
+                }
+
+                break
             }
 
             if mods == "mouse" {

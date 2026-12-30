@@ -37,11 +37,14 @@ type options struct {
     zipFolder                       bool   // Include the selected EXE's complete ZIP subtree.
     imports, mounts                 []string
     rwMounts                        []string
+    environment                     []string // Explicit guest-only environment entries.
+    libraryDir                      string   // Explicit private OS/2 dependency store.
     workspaceDir                    string
     initialSize                     image.Point // Requested client extent in PM pels. The zero point preserves the guest's request.
     starterFiles                    bool        // Populate missing examples without replacing saved documents.
     headless, inspect, apis, trace  bool
     fileBrowser, stdin              bool
+    terminal                        bool // Use the shared interactive OS/2 text display.
     internet                        bool // Per-process public IPv4 access for an explicitly selected guest.
     audit                           *assessment
     commands, example               string
@@ -66,6 +69,7 @@ func main() {
     flag.StringVar(&o.example, "example", "", "get and run a verified example (doom, pmview or sysbench)")
     flag.StringVar(&o.member, "member", "", "EXE member in a ZIP with multiple programs")
     flag.BoolVar(&o.zipFolder, "zip-folder", false, "load the selected program's ZIP folder into its private working directory")
+    flag.StringVar(&o.libraryDir, "libpath", "", "search one private directory for imported OS/2 DLLs after application DLLs")
     flag.StringVar(&o.guestArgs, "args", "", "command line passed to the OS/2 program")
     flag.BoolVar(&o.starterFiles, "starter-files", false, "supply missing sample documents and a private copy of the ZIP folder under C:\\Apps")
     flag.Func("client-size", "initial drawing area of a resizable window, WIDTHxHEIGHT in PM pels", func(value string) error {
@@ -126,6 +130,7 @@ func main() {
         "list static host imports of the EXE and supplied guest DLLs",
     )
     flag.BoolVar(&o.trace, "trace", false, "write OS/2 calls to stderr")
+    flag.BoolVar(&o.terminal, "vio", false, "use the OS/2 text display and keyboard, or print the screen with -headless")
     flag.BoolVar(&o.stdin, "stdin", false, "answer blocking console prompts from UTF-8 standard input")
     flag.BoolVar(&o.internet, "internet", false, "allow this guest to use DNS and outgoing public IPv4 TCP and UDP")
 
@@ -153,6 +158,11 @@ func main() {
 
     flag.Func("mount", "mount a read-only folder snapshot, e.g. D=folder (repeatable, D-Z)", func(value string) error { return parseMount(value, false) })
     flag.Func("mount-rw", "mount a writable folder snapshot and synchronize on clean exit (requires -workspace)", func(value string) error { return parseMount(value, true) })
+    flag.Func("env", "set a guest variable NAME=value without inheriting the host environment (repeatable)", func(entry string) error {
+        o.environment = append(o.environment, entry)
+
+        return nil
+    })
     flag.Func("import", "copy one file into the virtual C: drive (repeatable)", func(path string) error {
         o.imports = append(o.imports, path)
 
@@ -244,9 +254,9 @@ func main() {
 
     if *launcher {
         if flag.NArg() != 0 || o.example != "" || o.zipFolder || o.starterFiles || o.initialSize != (image.Point{}) ||
-            len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 ||
-            o.headless || o.apis || o.inspect || o.fileBrowser || o.stdin || o.internet || o.trace || *audit ||
-            o.member != "" || o.guestArgs != "" || o.export != "" || o.importDir != "" || o.commands != "" {
+            len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 || len(o.environment) != 0 ||
+            o.headless || o.apis || o.inspect || o.fileBrowser || o.stdin || o.terminal || o.internet || o.trace || *audit ||
+            o.libraryDir != "" || o.member != "" || o.guestArgs != "" || o.export != "" || o.importDir != "" || o.commands != "" {
             fmt.Fprintln(os.Stderr, "choose a program in the launcher and omit guest arguments")
             os.Exit(launchFailure)
         }
@@ -437,6 +447,10 @@ func start(o options) (int, error) {
         return launchFailure, fmt.Errorf("-zip-folder requires an explicit ZIP file")
     }
 
+    if o.terminal && o.stdin {
+        return launchFailure, fmt.Errorf("-vio and -stdin require different keyboard devices")
+    }
+
     if o.commands != "" && (o.audit == nil || !o.headless) {
         return 1, fmt.Errorf("-commands requires -audit -headless")
     }
@@ -577,6 +591,14 @@ func start(o options) (int, error) {
     }
 
     o.imports = documents
+
+    if o.libraryDir != "" {
+        inputs.Libraries, err = program.SharedLibraries(o.libraryDir, data, inputs.Libraries, pm.LibraryImports)
+
+        if err != nil {
+            return launchFailure, err
+        }
+    }
 
     if o.audit != nil {
         o.audit.Program = name
@@ -793,6 +815,18 @@ func start(o options) (int, error) {
     m.StandardDialogs = !o.headless && o.Theme != "native"
     m.SystemLanguage = o.Language
 
+    if o.terminal {
+        if err := m.EnableTerminal(); err != nil {
+            return launchFailure, err
+        }
+    }
+
+    if len(o.environment) != 0 {
+        if err := m.SetEnvironment(o.environment); err != nil {
+            return launchFailure, err
+        }
+    }
+
     if o.internet {
         m.EnableInternet()
     }
@@ -835,7 +869,17 @@ func start(o options) (int, error) {
 
     interactive := m.ExitCode < 0
 
-    if interactive {
+    if interactive && o.terminal {
+        if o.headless {
+            err = printTerminal(m, os.Stdout)
+        } else {
+            err = desktop.RunTerminal(m)
+        }
+
+        if err != nil {
+            return launchFailure, err
+        }
+    } else if interactive {
         if o.headless {
             if note := diagnostic.Notice(m, o.Language); note != "" {
                 fmt.Fprintln(os.Stderr, note)

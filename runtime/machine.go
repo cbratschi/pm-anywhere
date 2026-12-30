@@ -156,6 +156,7 @@ type Machine struct {
     mutexNames      map[string]int        // Named mutexes are private to this guest.
     semRefs         map[int]int           // Additional open references to a semaphore.
     muxes           map[int]*muxSemaphore // Process-local sets of event or mutex handles.
+    pendingInput    terminalWait          // Device requested by the currently executing worker.
     mainMux         *muxWait              // Main thread request retried after yielding.
     muxOutput       int                   // Guest key address while suspending a worker.
     fileLimit       int                   // Advertised number of file slots, including standard streams.
@@ -770,7 +771,8 @@ func (m *Machine) runSlice() (err error) {
     m.display.pending = false
     m.display.clockWake = time.Time{}
 
-    m.expireSemaphoreWaits(time.Now())
+    m.pollTimers(time.Now())
+    m.wakeInputReaders()
     m.completeAudio(time.Now())
     m.playElement(time.Now())
     m.playMusic(time.Now())

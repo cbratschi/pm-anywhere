@@ -6,13 +6,14 @@ import (
     "io"
     "time"
 
+    "pmanywhere/internal/vio"
     pm "pmanywhere/runtime"
 )
 
 // resumeNetwork services blocking socket calls before a console or desktop
 // event loop is running. Worker calls use the ordinary PM wake timer.
 func resumeNetwork(m *pm.Machine) error {
-    for m.NetworkWaiting() {
+    for m.ConsoleIOWaiting() {
         time.Sleep(time.Duration(m.WakeDelay()) * time.Millisecond)
 
         if err := m.Run(); err != nil {
@@ -63,4 +64,24 @@ func answerPrompts(m *pm.Machine, in io.Reader, out io.Writer) (int, error) {
     }
 
     return printed, nil
+}
+
+// printTerminal writes the same decoded cells shown by the native text
+// display. The shell receives no guest control sequences.
+func printTerminal(m *pm.Machine, out io.Writer) error {
+    cells, cursor, err := m.TerminalScreen()
+
+    if err != nil {
+        return err
+    }
+
+    for _, run := range vio.Render(cells, cursor) {
+        if _, err := io.WriteString(out, run.Text); err != nil {
+            return err
+        }
+    }
+
+    _, err = fmt.Fprintln(out)
+
+    return err
 }
