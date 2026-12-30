@@ -14,9 +14,11 @@ type processState struct {
     loadedModules  map[int]bool // System modules pinned by DosLoadModule in this process.
     extPath        [3]string    // BEGINLIBPATH, ENDLIBPATH and LIBPATHSTRICT.
     pages          map[int]memoryPages
-    gettable       map[int]bool // OBJ_GETTABLE blocks available to this guest's children.
-    pendingSignals int          // Bits indexed by the OS/2 signal numbers.
-    mustComplete   map[int]int  // Nesting by guest thread, with ID zero for the main thread.
+    exits          []exitRoutine // Ordered process termination callbacks.
+    exiting        bool          // EXLST_EXIT transfers control only during termination.
+    gettable       map[int]bool  // OBJ_GETTABLE blocks available to this guest's children.
+    pendingSignals int           // Bits indexed by the OS/2 signal numbers.
+    mustComplete   map[int]int   // Nesting by guest thread, with ID zero for the main thread.
     mainSuspended  bool
     activeStack    int // Byte length of the active worker mapping, including its TIB.
 }

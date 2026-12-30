@@ -428,7 +428,10 @@ func (m *Machine) waitThread(addr, option int) int {
 // and stack mapping.
 func (m *Machine) releaseWorker(w worker) {
     delete(m.workerStacks, w.id)
-    m.abandonMutexes(w.id)
+
+    if !m.process.exiting {
+        m.abandonMutexes(w.id)
+    }
 
     delete(m.storage.saved, w.id)
     delete(m.pmErrors.pending, w.id)

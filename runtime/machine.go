@@ -729,6 +729,9 @@ func (m *Machine) runSlice() (err error) {
         }
     }()
 
+    //unwind worker and callback contexts before running thread one's exit list
+    defer m.finishProcessExit()
+
     if !m.initialized {
         m.initialized = true
 
@@ -771,8 +774,7 @@ func (m *Machine) runSlice() (err error) {
     for m.toolUntil.IsZero() || time.Now().Before(m.toolUntil) {
         if !m.process.mainSuspended && !m.waitingForMessage() {
             if m.execute() {
-                m.ExitCode = 0
-                m.stopped = true
+                m.endProcess(rcOK)
 
                 break
             }
@@ -935,7 +937,7 @@ func (m *Machine) execute() bool {
         owner = m.parent
     }
 
-    cooperative := owner.Profile.TimedJobs &&
+    cooperative := !m.process.exiting && owner.Profile.TimedJobs &&
         owner.yieldUI != nil &&
         (m.parent != nil || m.workerID != mainThreadID)
     limit := m.instructions
@@ -1183,7 +1185,7 @@ func (m *Machine) execute() bool {
         }
 
         //a translation block may end before the next PM call
-        if rc == ucSuccess && pc != nullPointer &&
+        if rc == ucSuccess && pc != nullPointer && !m.process.exiting &&
             (cooperative || interactive || crossedImport || m.extendVideo(limit) ||
                 m.extendRaster(limit, filterInstructions) || m.extendAdapterScan(size)) {
             if interactive && limit > encodingInstructions {

@@ -32,6 +32,7 @@ const (
 // rcNotEnoughMemory and related common APIRET values report validation or resource failures.
 const (
     rcNotEnoughMemory      = 8    // ERROR_NOT_ENOUGH_MEMORY
+    rcInvalidData          = 13   // ERROR_INVALID_DATA
     rcInvalidParameter     = 87   // ERROR_INVALID_PARAMETER
     rcInterrupt            = 95   // ERROR_INTERRUPT
     rcBufferOverflow       = 111  // ERROR_BUFFER_OVERFLOW

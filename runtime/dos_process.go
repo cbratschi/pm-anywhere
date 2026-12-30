@@ -122,13 +122,7 @@ func (m *Machine) dosExitMustComplete(p params) int {
     return m.mustComplete(false, p[0])
 }
 
-// dosExitList reports that termination callbacks are unavailable after the virtual
-// process is released.
-func (m *Machine) dosExitList(_ params) int {
-    return rcInvalidFunction
-}
-
-// dosExit terminates the current worker or exits the guest with the supplied code.
+// dosExit terminates a worker or requests normal termination on thread one.
 func (m *Machine) dosExit(p params) int {
     const exitThread = 0 // EXIT_THREAD
 
@@ -136,9 +130,14 @@ func (m *Machine) dosExit(p params) int {
         panic(workerExit{})
     }
 
-    m.ExitCode = p[1]
+    if m.process.exiting {
+        panic(exited{})
+    }
 
-    panic(exited{})
+    //a worker requesting process exit must not abandon its owned mutexes
+    m.process.exiting = true
+
+    panic(processExit{code: p[1]})
 }
 
 // dosSleep yields a worker or polls the terminal without blocking the host event
@@ -229,6 +228,10 @@ func (m *Machine) dosResumeThread(p params) int {
 
 // dosCreateThread schedules a new guest worker with its own stack.
 func (m *Machine) dosCreateThread(p params) int {
+    if m.process.exiting {
+        return rcAccessDenied
+    }
+
     return m.enqueueWorker(p)
 }
 
@@ -248,11 +251,19 @@ func (m *Machine) dosDebug(p params) int {
 
 // dosStartSession starts a child from explicitly available virtual session data.
 func (m *Machine) dosStartSession(p params) int {
+    if m.process.exiting {
+        return rcAccessDenied
+    }
+
     return m.startSession(p)
 }
 
 // dosExecPgm invokes an available guest tool inside its own process.
 func (m *Machine) dosExecPgm(p params) int {
+    if m.process.exiting {
+        return rcAccessDenied
+    }
+
     return m.execGuest(p)
 }
 

@@ -137,7 +137,10 @@ func (m *Machine) attachFrame(handle, data int) {
         m.jobEnd = end
     }
 
-    m.budget = max(m.budget, frameCalls)
+    if !m.process.exiting {
+        m.budget = max(m.budget, frameCalls)
+    }
+
     m.deadline = now.Add(limits.action)
     m.readAllowance = limits.read
     m.outputWait = limits.progress

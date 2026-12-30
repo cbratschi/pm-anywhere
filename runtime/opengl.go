@@ -740,7 +740,7 @@ func (m *Machine) glStartupBudget() {
         modelTime  = 20 * time.Second
     )
 
-    if m.opengl.startupBudgetGranted || m.deadline.IsZero() {
+    if m.process.exiting || m.opengl.startupBudgetGranted || m.deadline.IsZero() {
         return
     }
 
