@@ -26,9 +26,9 @@ func (m *Machine) pmCollation(country int) *collate.Collator {
         return m.windows.collation
     }
 
-    name, ok := countryLocales[country]
+    name := m.countryName(country)
 
-    if !ok {
+    if name == "" {
         return nil
     }
 

@@ -4,6 +4,7 @@ import (
     "os"
     "strings"
     "testing"
+    "time"
 
     "pmanywhere/internal/vio"
 )
@@ -47,6 +48,17 @@ func TestOriginal4OS2(t *testing.T) {
     if _, err := m.Drive.Put("4OS2.INI", settings); err != nil {
         t.Fatal(err)
     }
+
+    //use an unambiguous date so a US date order cannot pass as Swiss
+    stamp, err := time.Parse(time.DateTime, "2023-11-27 14:35:00")
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    m.nls.fallback = regionalLocale("de_CH")
+
+    m.Drive.SetModified("4OS2H.MSG", stamp)
 
     if err := m.EnableWindowedTerminal(); err != nil {
         t.Fatal(err)
@@ -103,6 +115,10 @@ func TestOriginal4OS2(t *testing.T) {
 
     if err != nil {
         t.Fatal(err)
+    }
+
+    if screen := shellScreen(t, m); !strings.Contains(screen, "27.11.23 14:35") {
+        t.Fatal("incorrect regional directory date", screen)
     }
 
     colors := map[string]string{"4OS2.EXE": "#ffff55", "4OS2.INI": "#ff55ff"}

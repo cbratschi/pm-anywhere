@@ -622,7 +622,7 @@ func TestPMViewSecondaryFrames(t *testing.T) {
 
             case 1027:
                 requireDialogLabel(t, m, "SPIRAL.BMP")
-                requireDialogLabel(t, m, "806,454 bytes")
+                requireDialogLabel(t, m, "806" + m.localeFor(nullHandle).thousands + "454 bytes")
 
                 run := requireDialogLabel(t, m, "640 x 420 pixels")
 

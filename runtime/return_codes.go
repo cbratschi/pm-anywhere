@@ -45,6 +45,7 @@ const (
     rcMessageUnavailable   = 318  // ERROR_MR_UN_ACC_MSGF
     rcMessageFormat        = 319  // ERROR_MR_INV_MSGF_FORMAT
     rcInvalidInsertCount   = 320  // ERROR_MR_INV_IVCOUNT
+    rcNLSNoCtryCode        = 398  // ERROR_NLS_NO_CTRY_CODE
     rcInvalidCodePage      = 472  // ERROR_INVALID_CODE_PAGE
     rcCodePageListTooSmall = 473  // ERROR_CPLIST_TOO_SMALL
     rcCodePageNotMoved     = 474  // ERROR_CP_NOT_MOVED

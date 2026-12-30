@@ -281,47 +281,6 @@ func upperCP850(data []byte) {
     upperBytes(data, pmTextPages[guestCodePage])
 }
 
-// dosQueryCtryInfo returns a bounded prefix of the virtual US country record.
-func (m *Machine) dosQueryCtryInfo(p params) int {
-    const (
-        prefix       = 3 * dwordBytes // COUNTRYINFO country, code page and date format.
-        countryBytes = 44             // Packed COUNTRYINFO for the virtual US session.
-        unitedStates = 1              // COUNTRY_USA
-        monthFirst   = 0              // Date format MM/DD/YY.
-        currency     = prefix         // szCurrency, five bytes including NUL.
-        thousands    = 17             // szThousandsSeparator.
-        decimal      = 19             // szDecimal.
-        date         = 21             // szDateSeparator.
-        clock        = 23             // szTimeSeparator.
-        precision    = 26             // cDecimalPlace.
-        list         = 28             // szDataSeparator.
-        cents        = 2              // Two fractional digits in US currency.
-    )
-
-    if p[0] < prefix {
-        return rcBufferOverflow
-    }
-
-    n := min(p[0], countryBytes)
-
-    //COUNTRYINFO for the virtual US English session
-    data := [countryBytes]byte{
-        currency:  '$',
-        thousands: ',',
-        decimal:   '.',
-        date:      '/',
-        clock:     ':',
-        precision: cents,
-        list:      ',',
-    }
-
-    m.write(p[2], data[:n])
-    m.words(p[2], unitedStates, m.processCodePage(), monthFirst)
-    m.words(p[3], n)
-
-    return rcOK
-}
-
 // dosPerfSysCall reads virtual CPU counters for either DOSCALLS module name.
 func (m *Machine) dosPerfSysCall(p params) int {
     return m.cpuCounters(p)

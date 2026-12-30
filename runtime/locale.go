@@ -23,16 +23,15 @@ type guestLocale struct {
 
 // countryLocales maps supported OS/2 country codes to locale identifiers.
 var countryLocales = map[int]string{
-    0:  "en_US",
-    1:  "en_US",
-    41: "de_CH",
-    43: "de_AT",
-    44: "en_GB",
-    49: "de_DE",
+    countryUS: "en_US",
+    countryCH: "de_CH",
+    countryAT: "de_AT",
+    countryGB: "en_GB",
+    countryDE: "de_DE",
 }
 
 // makeGuestLocale recognizes OS/2 locale names with an optional codeset
-// suffix. A missing name selects the virtual machine's US English default.
+// suffix. An empty identifier uses the US English fallback table.
 func makeGuestLocale(name string) *guestLocale {
     name, _, _ = strings.Cut(name, ".")
     name = strings.ReplaceAll(name, "-", "_")
@@ -53,7 +52,7 @@ func makeGuestLocale(name string) *guestLocale {
     }
 
     for country, code := range countryLocales {
-        if country != 0 && strings.EqualFold(name, code) {
+        if strings.EqualFold(name, code) {
             loc.name = code
             loc.country = country
 
@@ -65,15 +64,15 @@ func makeGuestLocale(name string) *guestLocale {
         case 0:
             return nil
 
-        case 44:
+        case countryGB:
             loc.currency, loc.symbol = "GBP", "£"
 
-        case 41:
+        case countryCH:
             loc.german = true
             loc.currency, loc.symbol = "CHF", "CHF"
             loc.thousands = "'"
 
-        case 43, 49:
+        case countryAT, countryDE:
             loc.german = true
             loc.currency, loc.symbol = "EUR", "€"
             loc.decimal, loc.thousands = ",", "."
@@ -94,7 +93,7 @@ func (m *Machine) createLocale(p params) int {
     if p[1] != 0 {
         switch p[0] {
             case 1:
-                name = countryLocales[m.word(p[1])]
+                name = m.countryName(m.word(p[1]))
 
                 if name == "" {
                     return ulsNoMatch
@@ -109,6 +108,10 @@ func (m *Machine) createLocale(p params) int {
             default:
                 return ulsInvalid
         }
+    }
+
+    if name == "" {
+        name = m.countryName(defaultPMCountry)
     }
 
     locale := makeGuestLocale(name)
@@ -135,7 +138,7 @@ func (m *Machine) createLocale(p params) int {
 
 // uniMapCtryToLocale writes a terminated locale name for the given country code.
 func (m *Machine) uniMapCtryToLocale(p params) int {
-    name := countryLocales[p[0]]
+    name := m.countryName(p[0])
 
     if name == "" {
         return ulsNoMatch
@@ -198,7 +201,7 @@ func (m *Machine) localeFor(handle int) *guestLocale {
     }
 
     if m.nls.fallback == nil {
-        m.nls.fallback = makeGuestLocale("")
+        m.nls.fallback = regionalLocale(hostLocaleName())
     }
 
     return m.nls.fallback
@@ -310,7 +313,7 @@ func (loc *guestLocale) conventions() []byte {
     data[40], data[42] = 2, 2
     data[52], data[54] = 1, 1
 
-    if loc.german && loc.country != 41 {
+    if loc.german && loc.country != countryCH {
         data[46], data[50] = 1, 1
     } else {
         data[44], data[48] = 1, 1
@@ -360,6 +363,16 @@ func (m *Machine) collation(loc *guestLocale, compare bool, p params) int {
     return len(key)
 }
 
+// localeShortDate and the other UniQueryLocaleItem selectors describe
+// regional date and time conventions.
+const (
+    localeShortDate     = 2
+    localeTime          = 3
+    localeAM            = 4
+    localePM            = 5
+    localeDateSeparator = 63
+)
+
 // item returns the locale strings requested through the OS/2 LOCI constants.
 // Day numbering begins on Sunday in both languages.
 func (loc *guestLocale) item(id int) (string, bool) {
@@ -408,6 +421,9 @@ func (loc *guestLocale) item(id int) (string, bool) {
         case 49:
             return "IBM-850", true
 
+        case localeDateSeparator:
+            return loc.dateSeparator(), true
+
         case 64:
             return ":", true
 
@@ -439,19 +455,31 @@ func (loc *guestLocale) item(id int) (string, bool) {
             return loc.name[3:], true
     }
 
+    if loc.country == countryGB {
+        switch id {
+            case localeShortDate:
+                return "%d/%m/%Y", true
+
+            case localeTime:
+                return "%H:%M:%S", true
+
+            case localeAM, localePM:
+                return "", true
+        }
+    }
+
     localized := map[int][2]string{
-        1:   {"%a %b %d %H:%M:%S %Y", "%a %d %b %Y %H:%M:%S"},
-        2:   {"%m/%d/%Y", "%d.%m.%Y"},
-        3:   {"%I:%M:%S %p", "%H:%M:%S"},
-        4:   {"AM", ""},
-        5:   {"PM", ""},
-        46:  {"yes", "ja"},
-        47:  {"no", "nein"},
-        63:  {"/", "."},
-        65:  {",", ";"},
-        88:  {"ENU", "DEU"},
-        103: {"English", "German"},
-        104: {"English", "Deutsch"},
+        1:               {"%a %b %d %H:%M:%S %Y", "%a %d %b %Y %H:%M:%S"},
+        localeShortDate: {"%m/%d/%Y", "%d.%m.%Y"},
+        localeTime:      {"%I:%M:%S %p", "%H:%M:%S"},
+        localeAM:        {"AM", ""},
+        localePM:        {"PM", ""},
+        46:              {"yes", "ja"},
+        47:              {"no", "nein"},
+        65:              {",", ";"},
+        88:              {"ENU", "DEU"},
+        103:             {"English", "German"},
+        104:             {"English", "Deutsch"},
     }
     values, ok := localized[id]
 

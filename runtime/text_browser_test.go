@@ -221,6 +221,9 @@ func checkTextBrowser(t *testing.T, name string) {
 
     m := textBrowser(t, name)
 
+    //keep the English startup and exit prompts stable on localized hosts
+    m.nls.fallback = makeGuestLocale("en_US")
+
     if err := m.Run(); err != nil {
         t.Fatal(err)
     }
