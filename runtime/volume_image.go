@@ -43,6 +43,12 @@ func (d *Drive) SnapshotVolume(letter string) (VolumeImage, error) {
         }
     }
 
+    for name := range image.Entries {
+        if _, err := treeName(strings.TrimSuffix(name, "/"), maxRelativePathBytes); err != nil {
+            return VolumeImage{}, err
+        }
+    }
+
     return image, nil
 }
 
@@ -196,4 +202,48 @@ func (d *Drive) RestoreVolumeStatus(letter string, status map[string][]byte, roo
     d.metadata, d.ea = candidate.metadata, candidate.ea
 
     return nil
+}
+
+// RestoreWorkspaceFiles reconstructs C: from a host-owned filesystem tree.
+// Persisted packed status is applied only to matching entries. New host
+// files receive regular guest metadata; the caller supplies no host paths.
+func (d *Drive) RestoreWorkspaceFiles(entries map[string][]byte, status map[string][]byte, rootStatus []byte) error {
+    candidate := NewDrive()
+
+    const root = "C:\\"
+
+    delete(candidate.dirs, root)
+    delete(candidate.metadata, root)
+
+    if err := candidate.installTree(root, entries, fileArchived); err != nil {
+        return err
+    }
+
+    image, err := candidate.SnapshotVolume("C")
+
+    if err != nil {
+        return err
+    }
+
+    if len(rootStatus) != 0 {
+        image.RootStatus = rootStatus
+    }
+
+    for name, record := range status {
+        if _, exists := image.Entries[name]; exists {
+            image.Status[name] = record
+        }
+    }
+
+    return d.RestoreWorkspace(image)
+}
+
+// SplitWorkspaceStatus separates the fixed packed OS/2 file status from
+// its raw FEA2 list for storage in independent database BLOB columns.
+func SplitWorkspaceStatus(record []byte) (header, eas []byte, err error) {
+    if len(record) < sessionEA || len(record) > sessionEA + eaListLimit {
+        return nil, nil, fmt.Errorf("invalid saved OS/2 status length")
+    }
+
+    return record[:sessionEA], record[sessionEA:], nil
 }

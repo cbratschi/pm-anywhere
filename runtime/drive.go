@@ -19,7 +19,7 @@ const (
     fixedCapacity        = 2 * maxFile      // Base virtual capacity before optional scratch space.
 )
 
-// Drive is a writable, in-memory C: and optional read-only snapshots. Paths never
+// Drive is an in-memory C: and optional host-authorized snapshots. Paths never
 // reach os.Open. A drive belongs to a single machine and is not concurrent.
 type Drive struct {
     // OutputClosed optionally observes the virtual path when a writable
@@ -142,6 +142,14 @@ func (m *Machine) setFileLocks(p params) int {
     return 0
 }
 
+// HasPath reports whether a guest file or directory already occupies a path.
+func (d *Drive) HasPath(name string) bool {
+    key := d.resolve(name)
+    _, file := d.files[key]
+
+    return file || d.dirs[key]
+}
+
 // NewDrive creates an empty, volatile C: drive with no host mounts.
 func NewDrive() *Drive {
     return &Drive{
@@ -216,6 +224,20 @@ func parentDir(k string) string {
     return k[:i]
 }
 
+// writableAllocationExcept sums the rounded file allocations charged to
+// the common writable capacity. An empty name includes all writable files.
+func (d *Drive) writableAllocationExcept(name string) int {
+    used := 0
+
+    for key, data := range d.files {
+        if key != name && d.writablePath(key) {
+            used += allocatedBytes(len(data))
+        }
+    }
+
+    return used
+}
+
 // fits checks both the individual file limit and the whole-drive quota.
 // Replacing a file must only charge its new size once.
 func (d *Drive) fits(name string, n int) bool {
@@ -227,15 +249,7 @@ func (d *Drive) fits(name string, n int) bool {
         return false
     }
 
-    n = allocatedBytes(n)
-
-    for k, b := range d.files {
-        if k != name && d.writablePath(k) {
-            n += allocatedBytes(len(b))
-        }
-    }
-
-    return n <= fixedCapacity + d.scratch
+    return allocatedBytes(n) + d.writableAllocationExcept(name) <= fixedCapacity + d.scratch
 }
 
 // Put copies b into the drive and returns its canonical OS/2 path.
@@ -247,13 +261,27 @@ func (d *Drive) Put(name string, b []byte) (string, error) {
         return "", fmt.Errorf("invalid virtual path or drive limit exceeded")
     }
 
+    rel := strings.ReplaceAll(k[len("C:\\"):], "\\", "/")
+
+    if _, err := treeName(rel, maxRelativePathBytes); err != nil {
+        return "", err
+    }
+
     for _, f := range d.handles {
         if f.key == k {
             return "", fmt.Errorf("guest file busy")
         }
     }
 
+    count := len(d.dirs)
+
     for p := parentDir(k); !d.dirs[p]; p = parentDir(p) {
+        count++
+
+        if count > maxDriveDirectories {
+            return "", fmt.Errorf("too many directories in this session")
+        }
+
         if _, exists := d.files[p]; exists {
             return "", fmt.Errorf("file already occupies %s", p)
         }
@@ -283,6 +311,31 @@ func (d *Drive) CopyFile(name string) ([]byte, error) {
     }
 
     return append([]byte{}, data...), nil
+}
+
+// CopyVolumeFile returns a read-only copy from C: or any explicitly
+// mounted virtual drive. It never accesses a host pathname.
+func (d *Drive) CopyVolumeFile(name string) ([]byte, error) {
+    key := d.resolve(name)
+    data, ok := d.files[key]
+
+    if !ok {
+        return nil, fmt.Errorf("virtual file unavailable: %q", name)
+    }
+
+    return append([]byte{}, data...), nil
+}
+
+// FileSizes returns named virtual files with byte counts for the host
+// workspace browser. It does not copy or expose host files.
+func (d *Drive) FileSizes() map[string]int64 {
+    sizes := make(map[string]int64, len(d.files))
+
+    for name, data := range d.files {
+        sizes[name] = int64(len(data))
+    }
+
+    return sizes
 }
 
 // Names returns a sorted snapshot of canonical paths for the virtual picker.

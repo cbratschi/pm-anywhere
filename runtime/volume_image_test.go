@@ -2,6 +2,7 @@ package pm
 
 import (
     "bytes"
+    "slices"
     "testing"
 )
 
@@ -99,6 +100,78 @@ func TestWritableMountVirtualOperations(t *testing.T) {
 
     if _, exists := image.Entries["EXISTING.TXT"]; exists {
         t.Fatal("old file retained")
+    }
+}
+
+// TestWritableDriveSelection compares the Save As list with direct path
+// acceptance. Open still includes the read-only mount and removable drives.
+func TestWritableDriveSelection(t *testing.T) {
+    m := &Machine{Drive: NewDrive(), Presentation: newPresentation()}
+    m.modal = &modalDialog{}
+
+    if err := m.Drive.Mount("D", nil); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := m.Drive.MountMode("E", nil, true); err != nil {
+        t.Fatal(err)
+    }
+
+    control := &standardControl{}
+    control.Handle = didDriveCB
+    control.Class = wcComboBox
+    m.controls[control.Handle] = control
+    picker := filePicker{Machine: m, save: true, drive: control}
+
+    picker.visit("C:\\")
+
+    if !slices.Equal(control.items, []string{"C:", "E:"}) ||
+        picker.path("D:\\TEST") != "" || picker.path("E:\\TEST") != "E:\\TEST" {
+        t.Fatal("Save As drives disagree with guest write access", control.items)
+    }
+
+    picker.save = false
+
+    picker.visit("D:\\")
+
+    if !slices.Equal(control.items, []string{"A:", "B:", "C:", "D:", "E:"}) {
+        t.Fatal("Open hides available drives", control.items)
+    }
+}
+
+// TestWritableVolumeSpace checks DosQueryFSInfo against actual quota charges.
+// Two writable files round to three allocation units. The snapshot is separate.
+func TestWritableVolumeSpace(t *testing.T) {
+    const (
+        allocationLevel = 1              // FSIL_ALLOC
+        freeOffset      = 3 * dwordBytes // FSALLOCATE.cUnitAvail
+        recordSize      = 4 * dwordBytes + wordBytes
+        usedUnits       = 3
+        firstDisk       = 1 // OS/2 numbers drive A as one.
+    )
+
+    m := newAPIMachine(t)
+
+    if _, err := m.Drive.Put("C:\\ONE", []byte("c")); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := m.Drive.Mount("D", map[string][]byte{"RO": []byte("snapshot")}); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := m.Drive.MountMode("E", map[string][]byte{"TWO": make([]byte, diskBlockBytes + 1)}, true); err != nil {
+        t.Fatal(err)
+    }
+
+    for _, drive := range "CE" {
+        number := int(drive - 'A') + firstDisk
+        rc := m.dosQueryFSInfo(params{number, allocationLevel, rasterPage, recordSize})
+        units := m.word(rasterPage + freeOffset)
+
+        if rc != rcOK || units != fixedCapacity / diskBlockBytes - usedUnits {
+            t.Fatalf("%c returned %d free units, rc %d", drive, units, rc)
+        }
     }
 }
 

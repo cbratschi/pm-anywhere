@@ -51,13 +51,7 @@ func (d *Drive) MountMode(letter string, entries map[string][]byte, writable boo
 
     if writable {
         attributes = fileArchived
-        allocated := 0
-
-        for name, data := range d.files {
-            if d.writablePath(name) {
-                allocated += allocatedBytes(len(data))
-            }
-        }
+        allocated := d.writableAllocationExcept("")
 
         for name, data := range entries {
             if !strings.HasSuffix(name, "/") {
@@ -83,11 +77,35 @@ func (d *Drive) MountMode(letter string, entries map[string][]byte, writable boo
     return nil
 }
 
+// AddFolder installs a snapshot under a new top-level directory on C:.
+// A file or folder already using the name wins, including a saved working
+// copy with renamed or deleted members. The current directory stays put.
+// It returns the absolute directory name only when the snapshot was added.
+func (d *Drive) AddFolder(name string, entries map[string][]byte) (string, error) {
+    folder, err := treeName(name, maxRelativePathBytes)
+
+    if err != nil || strings.Contains(folder, "/") {
+        return "", fmt.Errorf("invalid virtual directory %q", name)
+    }
+
+    root := "C:\\" + folder
+
+    if _, exists := d.files[root]; exists || d.dirs[root] {
+        return "", nil
+    }
+
+    if err := d.installTree(root, entries, fileArchived); err != nil {
+        return "", err
+    }
+
+    return root, nil
+}
+
 // installApplication creates a writable, process-private C: directory named
 // after the selected executable. A working copy can change its own settings
 // without writing back to the source ZIP or to a cached download.
 func (d *Drive) installApplication(name string, entries map[string][]byte) error {
-    const volume = 'C' // The only writable guest volume.
+    const volume = 'C' // Private volume for the application working copy.
 
     upper := strings.ToUpper(name)
     folder := strings.TrimSuffix(upper, path.Ext(upper))
@@ -123,6 +141,22 @@ func validTreePath(name string) bool {
         !strings.ContainsAny(name, "\\:*?\"<>|") && strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
+// treeName validates a relative OS/2 path at both host import and restore.
+// Return the same canonical name used to check for case-insensitive aliases.
+func treeName(rel string, limit int) (string, error) {
+    if !validTreePath(rel) {
+        return "", fmt.Errorf("invalid OS/2 name %q", rel)
+    }
+
+    upper := strings.ToUpper(rel)
+
+    if _, err := charmap.CodePage850.NewEncoder().String(upper); err != nil || len(upper) > limit {
+        return "", fmt.Errorf("path too long or outside OS/2 code page 850: %q", rel)
+    }
+
+    return upper, nil
+}
+
 // installTree validates an entire snapshot before adding either files or
 // directories. Root is a fresh volume or a private application directory.
 func (d *Drive) installTree(root string, entries map[string][]byte, attributes int) error {
@@ -143,15 +177,10 @@ func (d *Drive) installTree(root string, entries map[string][]byte, attributes i
     for name, data := range entries {
         rel := strings.TrimSuffix(name, "/")
 
-        if !validTreePath(rel) {
-            return fmt.Errorf("invalid OS/2 name %q", name)
-        }
+        upper, err := treeName(rel, maxRelative)
 
-        upper := strings.ToUpper(rel)
-
-        if _, err := charmap.CodePage850.NewEncoder().String(upper); err != nil ||
-            len(upper) > maxRelative {
-            return fmt.Errorf("path too long or outside OS/2 code page 850: %q", name)
+        if err != nil {
+            return err
         }
 
         k := prefix + strings.ReplaceAll(upper, "/", "\\")

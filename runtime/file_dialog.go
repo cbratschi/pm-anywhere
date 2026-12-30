@@ -204,7 +204,7 @@ func fileLeaf(name string) string {
 }
 
 // visit enumerates one guest directory. Parent navigation stops at the
-// mounted root. Save As only exposes the writable session drive.
+// mounted root. Save As exposes every drive with guest write access.
 func (p *filePicker) visit(folder string) {
     const all = "*.*" // OS/2 also matches names without extensions.
 
@@ -221,7 +221,7 @@ func (p *filePicker) visit(folder string) {
     var drives, folders, files []string
 
     for _, letter := range disketteLetters + p.Drive.Letters() {
-        if !p.save || letter == 'C' {
+        if !p.save || p.Drive.Writable(string(letter)) {
             drives = append(drives, string(letter) + ":")
         }
     }
