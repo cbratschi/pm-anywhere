@@ -177,3 +177,180 @@ function bindVIOMouse(screen, submit) {
                 }
             };
 }
+
+/**
+ * Attaches a PM scrollbar to a windowed VIO console. The IDE uses paintVIO
+ * directly and retains ownership of all its rows and pointer events.
+ * @param {HTMLElement} screen Visible terminal cells.
+ * @param {HTMLCanvasElement} bar Separate, fixed-width scrollbar surface.
+ * @param {Function} send Synchronous action on this private guest.
+ * @returns {{refresh: Function, close: Function}} View and cleanup callbacks.
+ */
+function bindVIOHistory(screen, bar, send) {
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    const primaryButton = 0;
+    const noRepeat = 0; // A zero PM delay disarms automatic repeat.
+    const minLinePixels = 1; // Prevent division by zero during a resize.
+    const gestureGap = 160; // Milliseconds between trackpad gestures, as on Tk.
+    const context = bar.getContext('2d');
+
+    let repeat;
+    let active;
+    let previous;
+    let direction;
+    let remainder = 0;
+
+    /**
+     * Updates the raster and visible text without injecting guest input.
+     * @param {string} action PM scrollbar action.
+     * @param {number} x Horizontal hit position or signed wheel rows.
+     * @param {number} y Vertical hit position in logical pels.
+     */
+    function update(action, x = 0, y = 0) {
+        const height = bar.clientHeight;
+
+        if (!height) {
+            return;
+        }
+
+        const view = send(height, action, x, y);
+
+        if (typeof view === 'string') {
+            throw new Error(view);
+        }
+
+        if (view.bar) {
+            const { data, width, height } = view.bar;
+
+            if (bar.width !== width || bar.height !== height) {
+                bar.width = width;
+                bar.height = height;
+            }
+
+            context.putImageData(new ImageData(data, width, height), 0, 0);
+        }
+
+        if (action !== 'paint') {
+            paintVIO(screen, view.runs);
+        }
+
+        if (active !== undefined && view.delay > noRepeat && repeat === undefined) {
+            repeat = setTimeout(repeatScroll, view.delay);
+        }
+    }
+
+    /** Advances a held arrow or track with the PM repeat delay. */
+    function repeatScroll() {
+        repeat = undefined;
+
+        update('repeat');
+    }
+
+    /**
+     * Accumulates pixel deltas by the actual line height. A direction change
+     * or a new gesture advances one row even on a fine trackpad.
+     * @param {WheelEvent} event Host wheel or trackpad input.
+     */
+    function wheel(event) {
+        if (!event.deltaY || event.ctrlKey) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+
+        const sign = Math.sign(event.deltaY);
+        const distance = Math.abs(event.deltaY);
+
+        let rows;
+
+        if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL) {
+            const line = Math.max(minLinePixels, screen.clientHeight / vioRows);
+            const first = direction !== sign || event.timeStamp - previous > gestureGap;
+
+            direction = sign;
+            previous = event.timeStamp;
+            remainder = (first ? 0 : remainder) + distance;
+            rows = Math.max(Number(first), Math.floor(remainder / line));
+            remainder %= line;
+        } else {
+            rows =
+                Math.ceil(distance) * (event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? vioRows : 1);
+        }
+
+        if (rows) {
+            update('wheel', sign * rows);
+        }
+    }
+
+    /**
+     * Tracks drags outside the shaft until release or capture loss.
+     * @param {PointerEvent} event Position relative to the browser viewport.
+     */
+    function pointer(event) {
+        let action;
+
+        if (event.type === 'pointerdown') {
+            if (event.button !== primaryButton || active !== undefined) {
+                return;
+            }
+
+            event.preventDefault();
+            bar.setPointerCapture(event.pointerId);
+
+            active = event.pointerId;
+            action = 'press';
+        } else if (active !== event.pointerId) {
+            return;
+        } else if (event.type === 'pointermove') {
+            action = 'drag';
+        } else {
+            clearTimeout(repeat);
+
+            repeat = undefined;
+            active = undefined;
+            action = 'release';
+        }
+
+        const bounds = bar.getBoundingClientRect();
+
+        update(
+            action,
+            Math.floor(event.clientX - bounds.left),
+            Math.floor(event.clientY - bounds.top),
+        );
+    }
+
+    /** Repaints the thumb after a new screen or a change of size. */
+    function refresh() {
+        update('paint');
+    }
+
+    /** Ends repeat and detaches all listeners when the session exits. */
+    function close() {
+        clearTimeout(repeat);
+        observer.disconnect();
+        events.abort();
+    }
+
+    const observer = new ResizeObserver(refresh);
+
+    observer.observe(bar);
+
+    for (const target of [screen, bar]) {
+        target.addEventListener('wheel', wheel, { ...options, passive: false });
+    }
+
+    for (const name of [
+        'pointerdown',
+        'pointermove',
+        'pointerup',
+        'pointercancel',
+        'lostpointercapture',
+    ]) {
+        bar.addEventListener(name, pointer, options);
+    }
+
+    return { refresh, close };
+}

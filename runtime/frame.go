@@ -447,7 +447,7 @@ func (m *Machine) setWindowPosition(p params) {
 // can adjust those entries and append SWPs for its own frame controls.
 // Keep the array separate from the process environment and guest stack.
 const (
-    frameSWP           = env + page
+    frameSWP           = env + envBytes
     frameRect          = frameSWP + 4000
     formatFrame        = 0x41
     updateFrame        = 0x42

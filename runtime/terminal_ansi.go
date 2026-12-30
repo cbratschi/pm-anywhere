@@ -53,7 +53,7 @@ func (t *terminal) writeTTYByte(cells []byte, pos *int, ch byte) {
                 *pos += textColumns
                 d.pendingWrap = false
 
-                d.scrollTTY(cells, pos)
+                t.scrollTTY(cells, pos)
 
                 return
 
@@ -68,7 +68,7 @@ func (t *terminal) writeTTYByte(cells []byte, pos *int, ch byte) {
     if d.pendingWrap && d.wrap {
         *pos++
 
-        d.scrollTTY(cells, pos)
+        t.scrollTTY(cells, pos)
     }
 
     offset := *pos * cellBytes
@@ -80,11 +80,14 @@ func (t *terminal) writeTTYByte(cells []byte, pos *int, ch byte) {
     }
 }
 
-// scrollTTY discards one row and clears the newly exposed line.
-func (d *textDisplay) scrollTTY(cells []byte, pos *int) {
+// scrollTTY saves the displaced row and clears the newly exposed line.
+func (t *terminal) scrollTTY(cells []byte, pos *int) {
     if *pos >= textCells {
-        copy(cells, cells[cellBytes * textColumns:])
-        d.clearCells(cells, textCells - textColumns, textCells)
+        const lineFeedRows = 1 // One row per LF or wrap.
+
+        t.saveRows(cells, lineFeedRows)
+        copy(cells, cells[terminalRowBytes:])
+        t.display.clearCells(cells, textCells - textColumns, textCells)
 
         *pos -= textColumns
     }

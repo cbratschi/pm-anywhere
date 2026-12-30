@@ -3,6 +3,7 @@ package desktop
 import (
     _ "embed"
     "fmt"
+    "image"
     "strconv"
     "strings"
 
@@ -16,10 +17,33 @@ import (
 //go:embed vio.tcl
 var terminalScript string
 
-// paintTerminal displays the current VIO runs and flushes pending drawing
-// before the synchronous compiler call. It returns any screen read error.
-func paintTerminal(m *pm.Machine) error {
-    cells, cursor, err := m.TerminalScreen()
+// terminalBarImage is private to the single interactive VIO toplevel.
+const terminalBarImage = "pmTerminalBar"
+
+// paintTerminal displays the selected VIO rows and flushes pending drawing
+// before a synchronous compiler call. Scrolling never runs guest code.
+func paintTerminal(m *pm.Machine, cache *rasterCache, action string, x, y int) error {
+    if m.WindowedTerminal() {
+        height := number(call("winfo", "height", ".terminal.scroll"))
+        dpi := rasterDPIFor(".terminal", logicalDPI)
+        bar, delay := m.TerminalBar(height, dpi, action, x, y)
+
+        if bar != nil {
+            size := image.Pt(pm.ChoiceBarWidth, height)
+
+            if !cache.upload(terminalBarImage, bar, size) {
+                frame := resample(bar, size.X, size.Y)
+
+                call("image", "create", "photo", terminalBarImage, "-data", photo(frame), "-format", "png")
+            }
+
+            call("vioShowBar", terminalBarImage, num(delay))
+        }
+
+        call("vioCaption", m.Title())
+    }
+
+    cells, cursor, err := m.TerminalViewport()
 
     if err != nil {
         return err
@@ -92,6 +116,18 @@ func RunTerminal(m *pm.Machine) (err error) {
         return err
     }
 
+    var cache rasterCache
+
+    defer cache.close()
+
+    call("set", "::vioBarWidth", "0")
+
+    if m.WindowedTerminal() {
+        call("set", "::vioBarWidth", num(pm.ChoiceBarWidth))
+
+        defer call("vioReleaseBar", terminalBarImage)
+    }
+
     if _, err := evalScript(terminalScript); err != nil {
         return err
     }
@@ -102,7 +138,7 @@ func RunTerminal(m *pm.Machine) (err error) {
     previous := m.TerminalRefresh
 
     m.TerminalRefresh = func() {
-        _ = paintTerminal(m)
+        _ = paintTerminal(m, &cache, "paint", 0, 0)
 
         call("vioStartBuild")
     }
@@ -121,16 +157,29 @@ func RunTerminal(m *pm.Machine) (err error) {
         }()
     }
 
+    action := "open"
+
+    var x, y int
+
     for !m.Stopped() {
-        if err := paintTerminal(m); err != nil {
+        if err := paintTerminal(m, &cache, action, x, y); err != nil {
             return err
         }
+
+        action = "paint"
 
         for {
             mods, name, ok := strings.Cut(call("vioWait", strconv.Itoa(m.WakeDelay())), " ")
 
             if !ok {
                 return nil
+            }
+
+            if mods == "scroll" {
+                fields := strings.Fields(name)
+                action, x, y = fields[0], number(fields[1]), number(fields[2])
+
+                break
             }
 
             if mods == "timer" {

@@ -38,7 +38,17 @@ func TestOriginal4OS2(t *testing.T) {
         t.Fatal(err)
     }
 
-    if err := m.EnableTerminal(); err != nil {
+    settings, err := os.ReadFile("../examples/text/4OS2.INI")
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    if _, err := m.Drive.Put("4OS2.INI", settings); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := m.EnableWindowedTerminal(); err != nil {
         t.Fatal(err)
     }
 
@@ -66,10 +76,47 @@ func TestOriginal4OS2(t *testing.T) {
 
     screen := shellScreen(t, m)
 
-    if !strings.Contains(screen, "4OS2 5.00.0") ||
+    if !strings.Contains(screen, "4OS2 5.00.0 OS/2 Version is 4.50") ||
         !strings.HasSuffix(screen, `[c:\]`) ||
         strings.Contains(screen, "Warning:") {
         t.Fatal(screen)
+    }
+
+    submit("md test")
+    submit("cd test")
+
+    if !strings.EqualFold(m.Title(), "C:\\TEST") {
+        t.Fatal("directory title", m.Title())
+    }
+
+    submit("title live")
+    submit("history /?")
+
+    if m.Title() != "live" || !strings.Contains(shellScreen(t, m), "Usage: HISTORY") {
+        t.Fatal(m.Title(), shellScreen(t, m))
+    }
+
+    submit("cd ..")
+    submit("dir")
+
+    cells, cursor, err := m.TerminalScreen()
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    colors := map[string]string{"4OS2.EXE": "#ffff55", "4OS2.INI": "#ff55ff"}
+
+    for _, run := range vio.Render(cells, cursor) {
+        for name, color := range colors {
+            if strings.Contains(strings.ToUpper(run.Text), name) && run.Fore == color {
+                delete(colors, name)
+            }
+        }
+    }
+
+    if len(colors) != 0 {
+        t.Fatal("missing DIR colors", colors)
     }
 
     submit("echo works > shell.txz")

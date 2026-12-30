@@ -190,6 +190,58 @@ function gallery() {
 }
 
 /**
+ * Compiles both socket examples against the real OS/2 import tables. The
+ * VIO check returns a ULONG with the same bits as the signed wait sentinel.
+ * The PM client must handle denied network access without a host request.
+ * @param {Uint8Array} kit Prepared Virtual Pascal toolkit.
+ * @returns {Promise<void>} Resolves when both offline guests pass.
+ */
+async function socketSamples(kit) {
+    const success = 0;
+    const resumeLimit = 32; // Bound the background thread's final PM message.
+    const textInsetX = 2; // Pels inside the painted Go label.
+    const textInsetY = 4;
+
+    for (const sample of ['NETCHECK', 'PMHTTP']) {
+        globalThis.pmCPU = await cpu();
+
+        const result = run('compile', kit, read('examples/pascal/' + sample + '.PAS'));
+
+        assert.equal(result.code, success, result.log);
+
+        let view = run('load', sample + '.EXE', result.exe, '');
+
+        if (sample === 'NETCHECK') {
+            assert.equal(view.code, success);
+            assert.match(
+                view.output,
+                /IPv4 and byte order OK\nService lookup OK\nSocket lifetime OK/,
+            );
+        } else {
+            assert.equal(view.title, 'PM HTTP 1.0');
+
+            const go = view.canvas.runs.find(([, , , text]) => text === 'Go');
+
+            assert.ok(go);
+
+            const [x, y] = go;
+
+            view = run('click', x + textInsetX, y + textInsetY);
+
+            for (let turn = 0; turn < resumeLimit && view.busy; turn++) {
+                view = run('resume');
+            }
+
+            assert.ok(view.canvas.runs.some(([, , , text]) => text.includes('Access denied')));
+            assert.equal(run('quit').code, success);
+        }
+
+        run('release');
+        console.log('Compiled and ran', sample + '.PAS offline');
+    }
+}
+
+/**
  * Builds PMApp from the shipped archive and checks the compiler and VIO input.
  * The guest compiler builds each sample before a fresh LX process runs it.
  * @returns {Promise<void>} Resolves once the available Pascal tests complete.
@@ -258,6 +310,8 @@ async function pascal() {
         run('release');
         console.log('Compiled and ran', sample + '.PAS');
     }
+
+    await socketSamples(kit);
 
     globalThis.pmCPU = await cpu();
 

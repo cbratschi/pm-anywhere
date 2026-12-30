@@ -835,7 +835,7 @@ func start(o options) (int, error) {
     m.SystemLanguage = o.Language
 
     if o.terminal {
-        if err := m.EnableTerminal(); err != nil {
+        if err := m.EnableWindowedTerminal(); err != nil {
             return launchFailure, err
         }
     }

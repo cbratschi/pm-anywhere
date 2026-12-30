@@ -57,9 +57,9 @@ func bytesFrom(value js.Value) []byte {
     return b
 }
 
-// terminalView collects the original VIO runs, cursor and exit status for the worker.
+// terminalView collects the visible VIO runs, cursor and exit status for the worker.
 func terminalView() (map[string]any, error) {
-    cells, cursor, err := guest.TerminalScreen()
+    cells, cursor, err := guest.TerminalViewport()
 
     if err != nil {
         return nil, err
@@ -71,7 +71,14 @@ func terminalView() (map[string]any, error) {
         runs = append(runs, []any{r.Text, r.Fore, r.Back})
     }
 
-    return map[string]any{"code": guest.ExitCode, "runs": runs, "cursor": cursor}, nil
+    result := map[string]any{"code": guest.ExitCode, "runs": runs, "cursor": cursor}
+
+    if guest.WindowedTerminal() {
+        result["title"] = guest.Title()
+        result["barWidth"] = pm.ChoiceBarWidth
+    }
+
+    return result, nil
 }
 
 // showCompilerScreen publishes VP2's message window before VPC takes over the CPU.
@@ -144,7 +151,10 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "decode":
             return vp.DecodeSource(bytesFrom(args[1]))
 
-        case "ide", "ide-key", "ide-mouse":
+        case "vio-scroll":
+            return terminalScroll(args)
+
+        case "vio", "vio-key", "ide", "ide-key", "ide-mouse":
             if args[0].String() == "ide" {
                 if guest != nil {
                     guest.Close()
@@ -165,9 +175,11 @@ func action(_ js.Value, args []js.Value) (result any) {
                 if err == nil && js.Global().Get("pmProgress").Type() == js.TypeFunction {
                     guest.TerminalRefresh = showCompilerScreen
                 }
+            } else if args[0].String() == "vio" {
+                err = openTerminalArchive(args)
             } else {
                 if guest == nil {
-                    return "IDE unavailable"
+                    return "Terminal unavailable"
                 }
 
                 if args[0].String() == "ide-mouse" {

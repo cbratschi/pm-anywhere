@@ -8,6 +8,8 @@ import (
 // terminal owns VIO keyboard, mouse and cursor state plus the 16-bit stub table.
 type terminal struct {
     calls        []farBinding
+    windowed     bool // A windowed VIO session has a PM task and host scrollback.
+    history      terminalHistory
     mouseOpen    bool
     mouseHidden  bool
     keyStatus    [kbdStatusBytes]byte  // KBDINFO, preserved across KbdGetStatus and KbdSetStatus.
@@ -97,20 +99,23 @@ func (m *Machine) debugDetached(addr int) int {
 // video reserves a 64 KiB VIO tile midway between process data and the heap.
 const video = gdt + (heap - gdt) / 2
 
-// EnableTerminal provides an 80 by 25 text buffer for an interactive VIO
-// application. Other programs retain the redirected stream console.
-func (m *Machine) EnableTerminal() (err error) {
+// EnableTerminal provides a full-screen VIO application with exclusive
+// control of the text display and mouse. It has no PM console frame.
+func (m *Machine) EnableTerminal() error {
+    const fullScreenVIO = 0 // LIS_PT_FULLSCRN
+
+    return m.enableTerminal(fullScreenVIO)
+}
+
+// enableTerminal configures the guest device and startup environment for
+// the selected PIB session type before any keyboard or video operation.
+func (m *Machine) enableTerminal(sessionType int) (err error) {
     defer fault(&err)
 
     check(m.term == nil && !m.initialized && !m.stopped, "terminal must be selected before startup")
 
-    //the guest owns the entire text screen with no shared PM input queue
-    const (
-        sessionOffset = 6 * dwordBytes // PIB.pib_ultype after status.
-        fullScreenVIO = 0              // LIS_PT_FULLSCRN
-    )
-
     m.term = m.consoleDevice()
+    m.term.windowed = sessionType == windowedType
 
     if err := m.SetEnvironment(m.process.environment); err != nil {
         m.term = nil
@@ -118,7 +123,7 @@ func (m *Machine) EnableTerminal() (err error) {
         return err
     }
 
-    m.words(pib + sessionOffset, fullScreenVIO)
+    m.words(pib + sessionTypeOffset, sessionType)
 
     return nil
 }
@@ -133,6 +138,11 @@ func (m *Machine) TerminalKey(key int) error {
     }
 
     m.term.polls = pollsPerTurn
+
+    if key != noQueuedKey {
+        m.term.history.above = liveTerminal
+        m.term.history.drag = nil
+    }
 
     const controlC = 0x03 // ASCII ETX. Binary keyboard mode passes the byte to the caller.
 

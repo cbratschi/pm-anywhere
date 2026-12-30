@@ -6,6 +6,46 @@ set ::vioBusy 0
 set ::vioClosing 0
 set ::vioColumns 80
 set ::vioRows 25
+set ::vioRepeat {}
+
+# Titles are guest data. A compiler temporarily appends its own status.
+proc vioCaption {title} {
+    if {$title eq $::vioTitle} {return}
+    set ::vioTitle $title
+    if {!$::vioBusy} {wm title .terminal $title}
+}
+
+proc vioBarEvent {action {x 0} {y 0}} {
+    if {$::vioBusy || $::vioClosing} {return}
+    if {$action in {press release}} {
+        after cancel $::vioRepeat
+        set ::vioRepeat {}
+    }
+    set ::vioKey [list scroll $action $x $y]
+}
+
+proc vioShowBar {name delay} {
+    .terminal.scroll itemconfigure all -image $name
+    if {$delay > 0 && $::vioRepeat eq {}} {
+        set ::vioRepeat [after $delay {
+            set ::vioRepeat {}
+            vioBarEvent repeat
+        }]
+    }
+}
+
+proc vioReleaseBar {name} {
+    after cancel $::vioRepeat
+    unset -nocomplain ::choiceGesture(.terminal.scroll)
+    if {$name in [image names]} {image delete $name}
+}
+
+proc vioTouchpad {packed} {
+    lassign [tk::PreciseScrollDeltas $packed] dx dy
+    if {!$dy} {return}
+    set rows [choiceFlickRows .terminal.scroll $dy [font metrics vioFace -linespace]]
+    if {$rows} {vioBarEvent wheel $rows}
+}
 
 wm title .terminal $::vioTitle
 .terminal configure -background #0000aa
@@ -15,6 +55,29 @@ font create vioMeasure {*}[font actual vioFace]
 text .terminal.vio -font vioFace -width $::vioColumns -height $::vioRows \
     -wrap none -padx 0 -pady 0 -bd 0 -highlightthickness 0 \
     -background #0000aa -state disabled -cursor arrow
+if {$::vioBarWidth} {
+    canvas .terminal.scroll -width $::vioBarWidth -height 1 \
+        -highlightthickness 0 -borderwidth 0 -takefocus 0
+    .terminal.scroll create image 0 0 -anchor nw
+    pack .terminal.scroll -side right -fill y
+    bind .terminal.scroll <Configure> {vioBarEvent paint}
+    bind .terminal.scroll <ButtonPress-1> {vioBarEvent press %x %y}
+    bind .terminal.scroll <B1-Motion> {vioBarEvent drag %x %y}
+    bind .terminal.scroll <ButtonRelease-1> {vioBarEvent release %x %y}
+    # X11 reports wheel detents as buttons without a signed delta.
+    set vioRowUp -1
+    set vioRowDown 1
+    foreach widget {.terminal.vio .terminal.scroll} {
+        bind $widget <MouseWheel> {vioBarEvent wheel [choiceWheelRows %D]; break}
+        if {[tk windowingsystem] eq "x11"} {
+            bind $widget <Button-4> {vioBarEvent wheel $::vioRowUp; break}
+            bind $widget <Button-5> {vioBarEvent wheel $::vioRowDown; break}
+        }
+        if {[llength [info commands ::tk::PreciseScrollDeltas]]} {
+            bind $widget <TouchpadScroll> {vioTouchpad %D; break}
+        }
+    }
+}
 pack .terminal.vio -expand 1
 
 # Use the largest whole-pixel font that leaves every cell visible. Measure a
@@ -48,7 +111,7 @@ update idletasks
 wm geometry .terminal [winfo reqwidth .terminal]x[winfo reqheight .terminal]
 wm minsize .terminal [expr {[winfo reqwidth .terminal] / 2}] [expr {[winfo reqheight .terminal] / 2}]
 bind .terminal <Configure> {
-    if {"%W" eq ".terminal"} {fitVio %w %h}
+    if {"%W" eq ".terminal"} {fitVio [expr {%w - $::vioBarWidth}] %h}
 }
 wm protocol .terminal WM_DELETE_WINDOW {
     set ::vioClosing 1
@@ -125,7 +188,7 @@ proc vioSpan {fore back value} {
     .terminal.vio insert end $value $tag
 }
 
-proc vioWait {} {
+proc vioWait {{delay 0}} {
     if {$::vioClosing} {return close}
 
     .terminal.vio configure -state disabled
@@ -137,6 +200,13 @@ proc vioWait {} {
     } else {
         focus .terminal.vio
     }
-    tkwait variable ::vioKey
+    if {$delay > 0} {
+        set wake [after $delay {set ::vioKey {timer wake}}]
+    }
+    try {
+        tkwait variable ::vioKey
+    } finally {
+        if {$delay > 0} {after cancel $wake}
+    }
     return $::vioKey
 }

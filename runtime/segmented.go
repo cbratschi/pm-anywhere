@@ -39,6 +39,8 @@ var segmented = map[string]farImport{
     "MOUCALLS.19":  {"MouGetPtrPos", 6, (*Machine).mouGetPtrPos},
     "MOUCALLS.20":  {"MouReadEventQue", 10, (*Machine).mouReadEventQue},
     "MOUCALLS.26":  {"MouDrawPtr", 2, (*Machine).mouDrawPtr},
+    "PMSHAPI.93":   {"WinSetTitle", dwordBytes, (*Machine).winSetTitle},
+    "PMSHAPI.97":   {"WinSetTitleAndIcon", 2 * dwordBytes, (*Machine).winSetTitleAndIcon},
     "VIOCALLS.1":   {"VioEndPopUp", 2, (*Machine).vioEndPopUp},
     "VIOCALLS.3":   {"VioGetAnsi", 6, (*Machine).vioGetAnsi},
     "VIOCALLS.5":   {"VioSetAnsi", 4, (*Machine).vioSetAnsi},

@@ -88,7 +88,7 @@ func configurePrompt(p *pm.Machine, o options, tools, files []string) error {
         }
     }
 
-    if err := p.EnableTerminal(); err != nil {
+    if err := p.EnableWindowedTerminal(); err != nil {
         return err
     }
 

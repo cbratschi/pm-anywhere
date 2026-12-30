@@ -59,6 +59,7 @@ proc checkVioStep {step} {
 
     switch $step {
         open {
+            if {[winfo exists .terminal.scroll]} {error "full-screen IDE has a host scrollbar"}
             if {[winfo ismapped .terminal.vio] && [llength [.terminal.vio bbox 1.8]]} {
                 set ::vioOriginal [wm geometry .terminal]
                 set ::vioHeight [winfo height .terminal.vio]

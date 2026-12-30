@@ -53,7 +53,7 @@ func TestPascalPrompt(t *testing.T) {
 
     defer m.Close()
 
-    if err := m.EnableTerminal(); err != nil {
+    if err := m.EnableWindowedTerminal(); err != nil {
         t.Fatal(err)
     }
 
@@ -96,6 +96,7 @@ func TestPascalPrompt(t *testing.T) {
     }
 
     enterCommand(t, m, "cd ..")
+    checkPromptListing(t, m)
     enterCommand(t, m, "echo edited > history.txx")
 
     for _, key := range []string{"ArrowUp", "Home", "End", "Backspace", "t", "Enter"} {
@@ -113,6 +114,34 @@ func TestPascalPrompt(t *testing.T) {
 
     if !m.Stopped() || m.ExitCode != success {
         t.Fatal("interpreter did not exit cleanly", m.ExitCode)
+    }
+}
+
+// checkPromptListing verifies the US OS/2 command layout in redirected
+// output so a host text renderer cannot mask missing spaces or line ends.
+func checkPromptListing(t *testing.T, m *pm.Machine) {
+    t.Helper()
+
+    enterCommand(t, m, "ver > version.txt")
+    enterCommand(t, m, "dir work > listing.txt")
+
+    version, err := m.Drive.CopyFile("C:\\VERSION.TXT")
+
+    if err != nil || string(version) != "\r\nThe Operating System/2 Version is 4.50\r\n\r\n" {
+        t.Fatalf("VER %q: %v", version, err)
+    }
+
+    data, err := m.Drive.CopyFile("C:\\LISTING.TXT")
+    listing := string(data)
+
+    if err != nil ||
+        !strings.HasPrefix(listing, "\r\n The volume label in drive C is PMANYWRE.\r\n The Volume Serial Number is ") ||
+        !strings.Contains(listing, ".\r\n Directory of C:\\WORK\r\n\r\n") ||
+        !strings.Contains(listing, "     <DIR>           0  ..\r\n") ||
+        !strings.Contains(listing, "        18           0  THIRD.TXT\r\n") ||
+        !strings.Contains(listing, "        3 file(s)         18 bytes used\r\n") ||
+        !strings.HasSuffix(listing, " bytes free\r\n\r\n") {
+        t.Fatalf("DIR %q: %v", listing, err)
     }
 }
 

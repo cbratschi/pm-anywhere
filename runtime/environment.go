@@ -26,6 +26,11 @@ func (m *Machine) SetEnvironment(entries []string) (err error) {
         variables = append(variables, "TERM=ansi", "TERMCAP=C:\\TERMCAP.DAT")
     }
 
+    //keep the program's message catalogs reachable after a change of directory
+    if separator := strings.LastIndexByte(m.Name, '\\'); m.WindowedTerminal() && separator >= 0 {
+        variables = append(variables, "DPATH=" + m.Name[:separator + 1])
+    }
+
     positions := make(map[string]int)
 
     for i, entry := range variables {

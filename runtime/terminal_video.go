@@ -562,6 +562,10 @@ func (m *Machine) vioScrollUp(a farArgs) int {
     fill := m.read(fillAddress, cellBytes)
     page := m.read(video, textBytes)
 
+    if top == firstCell && left == firstCell && bottom == textRows - 1 && right == textColumns - 1 {
+        m.console.saveRows(page, lines)
+    }
+
     for row := top; row <= bottom; row++ {
         for col := left; col <= right; col++ {
             index := cellBytes * (row * textColumns + col)
