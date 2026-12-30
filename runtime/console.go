@@ -82,8 +82,12 @@ func (m *Machine) tilePointer(addr int) int {
     return m.segments[base] << wordBits | addr & wordMask
 }
 
-// segment resolves a selector allocated by DosFlatToSel to its 64 KiB tile.
+// segment resolves a system selector or a static or dynamic guest alias.
 func (m *Machine) segment(s int) int {
+    if s == gis >> tileSelectorShift {
+        return gis
+    }
+
     for base, slot := range m.segments {
         if slot == s {
             return base

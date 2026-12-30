@@ -95,7 +95,10 @@ func (m *Machine) handleMode(handle, state int) int {
 // An explicit destination replaces that slot only after validation. Aliases
 // share the file position and retain independent DosSetFHState overrides.
 func (m *Machine) dosDupHandle(p params) int {
-    const newHandle = 0xffffffff // Request a previously unused handle.
+    const (
+        newHandle   = 0xffffffff // Full HFILE request for a previously unused handle.
+        newHandle16 = wordMask   // Zero-extended legacy OS/2 HFILE sentinel.
+    )
 
     source, address := p[0], p[1]
     file := m.Drive.handles[source]
@@ -116,7 +119,7 @@ func (m *Machine) dosDupHandle(p params) int {
 
     target := m.word(address)
 
-    if target == newHandle {
+    if target == newHandle || target == newHandle16 {
         target = m.availableHandle(firstFileHandle)
 
         if target == nullHandle {

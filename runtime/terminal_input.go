@@ -136,6 +136,8 @@ func keyInfo(key int) [kbdKeyBytes]byte {
     const (
         statusOffset   = 2    // KBDKEYINFO.fbStatus follows chChar and chScan.
         stateOffset    = 4    // KBDKEYINFO.fsState, low byte.
+        extendedCode   = 0x02 // KBDTRF_EXTENDED_CODE
+        noScanCode     = 0    // KBDKEYINFO.chScan when no PC make code is available.
         finalCharacter = 0x40 // FINAL_CHAR_IN
     )
 
@@ -146,6 +148,10 @@ func keyInfo(key int) [kbdKeyBytes]byte {
 
         packet[statusOffset] = finalCharacter
         packet[stateOffset] = byte(key >> wordBits)
+
+        if byte(key) == noCharacter && byte(key >> byteBits) != noScanCode {
+            packet[statusOffset] |= extendedCode
+        }
     }
 
     return packet

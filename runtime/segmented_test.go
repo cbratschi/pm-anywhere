@@ -91,6 +91,66 @@ func (f farFixture) success(t *testing.T, key string, args ...int) {
     }
 }
 
+// TestSegmentedInfo checks the two Pascal output selectors, their field
+// order, stable aliases and validation before writing either result.
+func TestSegmentedInfo(t *testing.T) {
+    const (
+        globalOut  = 0 // Offset of the first selector in the fixture's data tile.
+        localOut   = globalOut + wordBytes
+        threadID   = 7      // Deliberately distinct from PID and priority.
+        priorityAt = 4      // LINFOSEG.prtyCurrent in the packed OS/2 ABI.
+        threadAt   = 6      // LINFOSEG.tidCurrent.
+        marker     = 0xace0 // Detect a partial write on a rejected call.
+    )
+
+    f := newFarFixture(t)
+    m := f.m
+
+    m.words(tib + tib2Offset, threadID, normalPriority)
+    m.putShort(rasterPage + globalOut, marker)
+
+    rc := f.call(t, "DOSCALLS.8", nullPointer, nullHandle, globalOut, farDataSelector)
+
+    if rc != rcInvalidAddress || m.word(rasterPage) & wordMask != marker {
+        t.Fatal("invalid local output changed the global selector", rc)
+    }
+
+    f.success(t, "DOSCALLS.8", localOut, farDataSelector, globalOut, farDataSelector)
+
+    selectors := m.word(rasterPage)
+    local := m.segment(selectors >> wordBits)
+
+    if m.segment(selectors & wordMask) != gis || m.word(local) & wordMask != m.word(pib) ||
+        m.word(local + priorityAt) & wordMask != normalPriority ||
+        m.word(local + threadAt) & wordMask != threadID {
+        t.Fatal("unexpected information segments", selectors)
+    }
+
+    f.success(t, "DOSCALLS.8", localOut, farDataSelector, globalOut, farDataSelector)
+
+    if m.word(rasterPage) != selectors {
+        t.Fatal("information selectors changed on a repeated query")
+    }
+}
+
+// TestExtendedKeyStatus distinguishes scan-only keys from ordinary
+// characters and empty nonblocking keyboard packets.
+func TestExtendedKeyStatus(t *testing.T) {
+    const (
+        up       = 0x4800 // Arrow Up, scan code 48h and no character byte.
+        plain    = 0x1e61 // Lowercase a and its scan code.
+        status   = 2      // KBDKEYINFO.fbStatus.
+        final    = 0x40   // KBDTRF_FINAL_CHAR_IN.
+        extended = 0x02   // KBDTRF_EXTENDED_CODE.
+        empty    = 0      // No pending input.
+    )
+
+    if keyInfo(up)[status] != final | extended ||
+        keyInfo(plain)[status] != final || keyInfo(noQueuedKey)[status] != empty {
+        t.Fatal("unexpected keyboard status")
+    }
+}
+
 // TestSegmentedVideo covers text, attributes, scrolling, saved popup
 // contents, cursor state, display queries and redirected stream output.
 func TestSegmentedVideo(t *testing.T) {

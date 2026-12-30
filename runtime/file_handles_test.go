@@ -6,17 +6,18 @@ import "testing"
 // current flags but subsequent changes belong to the individual handle.
 func TestFileHandleModes(t *testing.T) {
     const (
-        duplicate = 0xffffffff // DosDupHandle chooses the next free slot.
-        original  = rasterPage
-        copySlot  = original + dwordBytes
-        state     = copySlot + dwordBytes
-        selected  = pipeNoInherit | openNoCache
-        changed   = openFailOnError
+        duplicate     = 0xffffffff // DosDupHandle chooses the next free slot.
+        legacyRequest = 0x0000ffff // Zero-extended 16-bit HFILE requests a free slot too.
+        original      = rasterPage
+        copySlot      = original + dwordBytes
+        state         = copySlot + dwordBytes
+        selected      = pipeNoInherit | openNoCache
+        changed       = openFailOnError
     )
 
     m := newAPIMachine(t)
 
-    m.words(original, duplicate, duplicate)
+    m.words(original, legacyRequest, duplicate)
 
     if m.dosDupHandle(params{stdoutHandle, original}) != rcOK {
         t.Fatal("could not save standard output")

@@ -13,6 +13,7 @@ type farImport struct {
 // segmented lists APIs entered through 16-bit selectors. Keep these keys
 // distinct from the flat handlers selected by the LX import traps.
 var segmented = map[string]farImport{
+    "DOSCALLS.8":   {"DosGetInfoSeg", 2 * dwordBytes, (*Machine).dosGetInfoSeg},
     "DOSCALLS.14":  {"DosSetSigHandler", 16, (*Machine).dosSetSigHandler},
     "DOSCALLS.15":  {"DosFlagProcess", 8, (*Machine).dosFlagProcess},
     "DOSCALLS.790": {"VioGetMode", 6, (*Machine).vioGetMode},
