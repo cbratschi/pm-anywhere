@@ -141,7 +141,8 @@ func TestGuestExceptions(t *testing.T) {
 const (
     testPipeInbound   = 0 // NP_ACCESS_INBOUND
     testPipeInstances = 1
-    testPipeMode      = pipeNoWait | pipeReadMessage | testPipeInstances
+    testPipeMode      = pipeNoWait | testPipeInstances
+    testPipeOpen      = openShareDenyNone | openAccessWriteOnly
 )
 
 // TestFileAndPipeServices checks reuse of a disconnected virtual pipe,
@@ -162,15 +163,24 @@ func TestFileAndPipeServices(t *testing.T) {
     m.putText(name, "\\PIPE\\LOCAL", 64)
 
     if m.dosCreateNPipe(params{name, out, testPipeInbound, testPipeMode}) != rcOK ||
+        callOrdinal(t, m, "DOSCALLS.241", m.word(out)) != rcPipeNotConnected ||
         callOrdinal(t, m, "DOSCALLS.253", name, waitMS) != rcOK {
         t.Fatal("private pipe missing")
     }
 
     server := m.word(out)
 
-    if m.dosOpen(params{name, clientHandle, action}) != rcOK ||
-        callOrdinal(t, m, "DOSCALLS.253", name, waitMS) != rcSemTimeout ||
+    if m.dosOpen(params{name, clientHandle, action, 0, 0, openActionOpenIfExists, testPipeOpen}) != rcOK ||
+        callOrdinal(t, m, "DOSCALLS.253", name, waitMS) != wait {
+        t.Fatal("busy instance did not wait")
+    }
+
+    //expire the simulated owner wait without sleeping on the test host
+    m.mainPipe.deadline = time.Now().Add(-time.Millisecond)
+
+    if callOrdinal(t, m, "DOSCALLS.253", name, waitMS) != rcSemTimeout ||
         callOrdinal(t, m, "DOSCALLS.242", server) != rcOK ||
+        callOrdinal(t, m, "DOSCALLS.241", server) != rcPipeNotConnected ||
         callOrdinal(t, m, "DOSCALLS.253", name, waitMS) != rcOK ||
         m.pipes[m.word(clientHandle)] != nil {
         t.Fatal("disconnected pipe kept a client")

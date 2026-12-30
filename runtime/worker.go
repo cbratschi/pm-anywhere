@@ -13,12 +13,23 @@ type eventTimer struct {
     interval time.Duration // Zero for DosAsyncTimer.
 }
 
-// expireSemaphoreWaits ends finite waits before a later post or release can
-// acquire the same waiter. An explicitly suspended thread stays suspended.
+// expireSemaphoreWaits completes timed semaphore and named pipe waits before
+// a later signal can acquire the same waiter. Suspended workers stay suspended.
 func (m *Machine) expireSemaphoreWaits(now time.Time) {
     pending := m.blocked[:0]
 
     for _, w := range m.blocked {
+        if w.pipe != nil && !w.pipe.deadline.IsZero() && !now.Before(w.pipe.deadline) {
+            w.pipe = nil
+            w.waitCode = rcSemTimeout
+
+            if !w.suspended {
+                m.workers = append(m.workers, w)
+
+                continue
+            }
+        }
+
         if w.event != 0 && !w.until.IsZero() && !now.Before(w.until) {
             w.event = nullHandle
             w.until = time.Time{}
@@ -77,17 +88,19 @@ type worker struct {
     serialAt              int           // Resume this thread on the process CPU at a known conflicting instruction.
     queue                 *Presentation // PM queue whose next message resumes this thread.
     suspended             bool
-    event                 int       // Nonzero while waiting for an event or mutex semaphore.
-    until                 time.Time // Semaphore deadline, cleared on wakeup.
-    waitCode              int       // Deferred APIRET for a timeout or abandoned mutex.
-    wake                  time.Time // DosSleep deadline. Resumption returns NO_ERROR.
+    pipe                  *pipeRequest // Private pipe request to resume after a state change.
+    pipeRetry             *pipeRequest // Recheck the original peer before retrying I/O.
+    event                 int          // Nonzero while waiting for an event or mutex semaphore.
+    until                 time.Time    // Semaphore deadline, cleared on wakeup.
+    waitCode              int          // Deferred APIRET for a timeout, pipe transition or abandoned mutex.
+    wake                  time.Time    // DosSleep deadline. Resumption returns NO_ERROR.
 }
 
 // noWake indicates that the host needs no timer for the next guest turn.
 const noWake = 0
 
 // WakeDelay returns the delay in milliseconds until the next worker turn,
-// PM timer, video poll, audio refill or MIDI event. Zero means
+// PM timer, video or raster poll, audio refill or MIDI event. Zero means
 // no timer is needed. A modal loop keeps its own PM timers and queued
 // audio active while its owner's message loop is suspended.
 func (m *Machine) WakeDelay() int {
@@ -132,13 +145,23 @@ func (m *Machine) WakeDelay() int {
         next = m.audio.waiting[0].due
     }
 
+    if m.mainPipe != nil && !m.mainPipe.deadline.IsZero() &&
+        (next.IsZero() || m.mainPipe.deadline.Before(next)) {
+        next = m.mainPipe.deadline
+    }
+
     for _, w := range m.blocked {
+        if !w.suspended && w.pipe != nil && !w.pipe.deadline.IsZero() &&
+            (next.IsZero() || w.pipe.deadline.Before(next)) {
+            next = w.pipe.deadline
+        }
+
         if !w.suspended && !w.wake.IsZero() && (next.IsZero() || w.wake.Before(next)) {
             next = w.wake
         }
 
-        //event posts run on the existing polling path, only a timed mutex
-        //request needs a new host turn while its owner remains idle
+        //event posts use the existing polling path. A timed mutex can
+        //require a separate host turn while its owner remains idle
         if !w.suspended && m.mutex[w.event] != nil && !w.until.IsZero() &&
             (next.IsZero() || w.until.Before(next)) {
             next = w.until
@@ -275,7 +298,7 @@ func (m *Machine) resumeWorker(id int) int {
 
     for i, w := range m.blocked {
         if w.id == id && w.suspended {
-            if w.queue != nil || w.event != 0 || !w.wake.IsZero() {
+            if w.queue != nil || w.event != 0 || w.pipe != nil || !w.wake.IsZero() {
                 m.blocked[i].suspended = false
 
                 return 0
@@ -531,6 +554,15 @@ func (m *Machine) runWorker() {
     if w.ctx != 0 {
         uc(ctxRestore(m.handle, w.ctx))
 
+        if w.pipeRetry != nil {
+            if code, done := m.interruptedPipeTransfer(w.pipeRetry); done {
+                m.set(ip, m.reg(ip) + breakpointBytes)
+                m.set(ax, code)
+            }
+
+            w.pipeRetry = nil
+        }
+
         if w.waitCode != rcOK {
             m.set(ax, w.waitCode)
 
@@ -567,7 +599,7 @@ func (m *Machine) runWorker() {
 
         m.descriptor(threadInfoSelector, tib, writableData, flatMode)
 
-        if !yielded && w.event == 0 && w.queue == nil {
+        if !yielded && w.event == 0 && w.queue == nil && w.pipe == nil {
             m.releaseWorker(w)
         }
 
@@ -631,7 +663,14 @@ func (m *Machine) runWorker() {
         return
     }
 
-    if m.waitEvent != 0 {
+    if m.pendingPipe != nil {
+        w.pipe, m.pendingPipe = m.pendingPipe, nil
+
+        if w.pipe.operation != pipeRead && w.pipe.operation != pipeWrite {
+            m.set(ip, m.reg(ip) + breakpointBytes)
+            m.set(ax, rcOK)
+        }
+    } else if m.waitEvent != 0 {
         //the semaphore wakeup completes this import with NO_ERROR
         m.set(ip, m.reg(ip) + breakpointBytes)
         m.set(ax, 0)

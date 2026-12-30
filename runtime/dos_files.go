@@ -7,9 +7,22 @@ func (m *Machine) dosEnumAttribute(p params) int {
     return m.enumAttributes(p)
 }
 
-// dosResetBuffer validates the requested handle for the coherent in-memory drive.
+// dosResetBuffer waits for a pipe peer to read previously written bytes.
+// Ordinary files are coherent immediately on the in-memory drive.
 func (m *Machine) dosResetBuffer(p params) int {
     const allFiles = 0xffffffff // Flush all open files for this process.
+
+    if result, retry := m.resumePipeControl(pipeFlush); retry {
+        return result
+    }
+
+    if s := m.pipes[p[0]]; s != nil && s.named != nil {
+        if peer := s.named.peer; peer != nil && len(peer.data) != 0 {
+            return m.blockPipe(pipeRequest{operation: pipeFlush, endpoint: s, handle: p[0]})
+        }
+
+        return rcOK
+    }
 
     //virtual files are immediately coherent within the sandbox
     if p[0] != allFiles && p[0] >= firstFileHandle && m.Drive.handles[p[0]] == nil {
@@ -105,7 +118,7 @@ func (m *Machine) dosSetRelMaxFH(p params) int {
 }
 
 // dosQueryFHState reports the virtual read and write mode for a valid handle.
-// Driver handles preserve the mode specified at open time.
+// Driver and named pipe handles preserve access from the original open.
 func (m *Machine) dosQueryFHState(p params) int {
     if file, ok := m.services.configFiles[p[0]]; ok {
         if !m.guestBuffer(p[1], dwordBytes, writeAccess) {
@@ -113,6 +126,16 @@ func (m *Machine) dosQueryFHState(p params) int {
         }
 
         m.words(p[1], file.mode)
+
+        return rcOK
+    }
+
+    if s := m.pipes[p[0]]; s != nil && s.named != nil {
+        if !m.guestBuffer(p[1], dwordBytes, writeAccess) {
+            return rcInvalidAddress
+        }
+
+        m.words(p[1], s.named.access & openAccessMask)
 
         return rcOK
     }
@@ -126,11 +149,12 @@ func (m *Machine) dosQueryFHState(p params) int {
     return rcOK
 }
 
-// dosQueryHType distinguishes local configuration devices from regular files.
+// dosQueryHType distinguishes local devices, pipes and regular files.
 func (m *Machine) dosQueryHType(p params) int {
     const (
         diskFile           = 0      // HANDTYPE_FILE
         characterDevice    = 1      // HANDTYPE_DEVICE
+        pipeHandle         = 2      // HANDTYPE_PIPE
         characterAttribute = 0x8000 // Character device bit in the driver attribute word.
         noDeviceAttributes = 0      // Regular file, no device-driver flags.
     )
@@ -146,6 +170,19 @@ func (m *Machine) dosQueryHType(p params) int {
 
         m.words(p[1], characterDevice)
         m.words(p[2], characterAttribute)
+
+        return rcOK
+    }
+
+    if s, exists := m.pipes[p[0]]; exists && s == nil {
+        return rcInvalidHandle
+    } else if s != nil && s.name != "" {
+        if !m.guestBuffer(p[1], dwordBytes, writeAccess) || !m.guestBuffer(p[2], dwordBytes, writeAccess) {
+            return rcInvalidAddress
+        }
+
+        m.words(p[1], pipeHandle)
+        m.words(p[2], noDeviceAttributes)
 
         return rcOK
     }
@@ -299,9 +336,13 @@ func (m *Machine) dosQueryFSInfo(p params) int {
         case p[1] == allocationLevel && p[3] >= allocationBytes:
             used := 0
 
-            for key, data := range m.Drive.files {
-                if key[0] == drive {
-                    used += allocatedBytes(len(data)) / diskBlockBytes
+            if m.Drive.Writable(string(drive)) {
+                used = m.Drive.writableAllocationExcept("") / diskBlockBytes
+            } else {
+                for key, data := range m.Drive.files {
+                    if key[0] == drive {
+                        used += allocatedBytes(len(data)) / diskBlockBytes
+                    }
                 }
             }
 

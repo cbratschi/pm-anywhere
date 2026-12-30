@@ -1,14 +1,11 @@
 package pm
 
-import "strings"
-
-// pipe is a session-only byte stream between guest handles.
+// pipe holds one incoming byte stream. Named endpoints have separate
+// buffers, so a duplex client can never consume its own request.
 type pipe struct {
-    name      string
-    data      []byte
-    connected bool
-    server    int // Owner of the named pipe's server end.
-    mode      int // Creation flags returned to the server by DosQueryNPHState.
+    name  string
+    data  []byte
+    named *pipeEnd // Nil for anonymous redirections and saved standard handles.
 }
 
 // maxPipeHandles bounds active redirections in one guest session.
@@ -36,7 +33,7 @@ func (m *Machine) dosCreatePipe(p params) int {
     }
 
     reader, writer := m.next(), m.next()
-    stream := &pipe{name: "anonymous", connected: true}
+    stream := &pipe{name: "anonymous"}
     table := m.pipeTable()
     table[reader], table[writer] = stream, stream
 
@@ -46,112 +43,15 @@ func (m *Machine) dosCreatePipe(p params) int {
     return rcOK
 }
 
-// dosCreateNPipe creates the server end of a named guest pipe for an assigned child.
-func (m *Machine) dosCreateNPipe(p params) int {
-    //only sessions with an explicitly assigned child can create named pipes
-    if m.Child == nil {
-        return rcAccessDenied
-    }
-
-    return m.openNamedPipe(m.text(p[0]), p, true)
-}
-
-// pipeInstanceMask and the other NP_* masks separate the instance count,
-// transfer mode and blocking behavior in an OS/2 named pipe state word.
-const (
-    pipeInstanceMask = 0x00ff // NP_ICOUNT
-    pipeReadMessage  = 0x0100 // NP_READMODE_MESSAGE
-    pipeTypeMessage  = 0x0400 // NP_TYPE_MESSAGE
-    pipeNoWait       = 0x8000 // NP_NOWAIT
-)
-
-// openNamedPipe connects to a session pipe or reserves its server handle. An existing
-// server can have only one connected client.
-func (m *Machine) openNamedPipe(path string, p params, create bool) int {
-    const serverMode = pipeNoWait | pipeReadMessage | pipeTypeMessage | pipeInstanceMask
-
-    name := strings.ToUpper(path)
-
-    if !strings.HasPrefix(name, "\\PIPE\\") || len(m.pipes) >= maxPipeHandles {
-        return rcAccessDenied
-    }
-
-    var found *pipe
-
-    for _, s := range m.pipes {
-        if s.name == name {
-            found = s
-
-            break
-        }
-    }
-
-    if !create {
-        if found == nil {
-            return rcFileNotFound
-        }
-
-        if found.connected {
-            return rcPipeBusy
-        }
-
-        found.connected = true
-
-        m.words(p[2], fileExisted)
-    } else {
-        if found != nil {
-            return rcPipeBusy
-        }
-
-        found = &pipe{name: name, mode: p[3] & serverMode}
-    }
-
-    id := m.next()
-    m.pipeTable()[id] = found
-
-    if create {
-        found.server = id
-    }
-
-    m.words(p[1], id)
-
-    return rcOK
-}
-
-// dosQueryNPHState writes the mode visible to this end of a named pipe.
-func (m *Machine) dosQueryNPHState(p params) int {
-    const (
-        clientMode = pipeTypeMessage | pipeInstanceMask // The client inherits the type and instance count.
-        serverEnd  = 0x4000                             // NP_END_SERVER
-    )
-
-    h := p[0]
-    stream := m.pipes[h]
-
-    if stream == nil || stream.server == nullHandle {
-        return rcInvalidHandle
-    }
-
-    state := stream.mode & clientMode
-
-    if h == stream.server {
-        state = stream.mode | serverEnd
-    }
-
-    m.words(p[1], state)
-
-    return rcOK
-}
-
 // dosDupHandle duplicates a stream or restores a guest standard output handle.
 func (m *Machine) dosDupHandle(p params) int {
     const newHandle = 0xffffffff // Request a previously unused handle.
 
     h := p[0]
-    stream := m.pipes[h]
+    stream, reserved := m.pipes[h]
     target := m.word(p[1])
 
-    if stream == nil && (h != stdoutHandle && h != stderrHandle) {
+    if stream == nil && (reserved || h != stdoutHandle && h != stderrHandle) {
         return rcInvalidHandle
     }
 
@@ -169,6 +69,20 @@ func (m *Machine) dosDupHandle(p params) int {
         stream = &pipe{}
     }
 
+    if _, exists := m.pipes[target]; !exists && len(m.pipes) >= maxPipeHandles && stream.name != "" {
+        return rcTooManyOpenFiles
+    }
+
+    if old := m.pipes[target]; old != stream {
+        if old != nil {
+            m.closePipe(target, old)
+        }
+
+        if stream.named != nil {
+            stream.named.refs++
+        }
+    }
+
     if stream.name == "" && target < firstFileHandle {
         delete(m.pipes, target)
     } else {
@@ -180,86 +94,28 @@ func (m *Machine) dosDupHandle(p params) int {
     return rcOK
 }
 
-// dosWaitNPipe reports whether the requested local server is ready to connect.
-func (m *Machine) dosWaitNPipe(p params) int {
-    name := strings.ToUpper(m.text(p[0]))
-
-    for _, candidate := range m.pipes {
-        if candidate.server != nullHandle && candidate.name == name {
-            if candidate.connected {
-                return rcSemTimeout
-            }
-
-            return rcOK
-        }
-    }
-
-    return rcFileNotFound
-}
-
-// dosDisconnectNPipe removes peers and drops buffered data on the server end.
-func (m *Machine) dosDisconnectNPipe(p params) int {
-    h := p[0]
-    stream := m.pipes[h]
-
-    if stream == nil || stream.server != h {
-        return rcInvalidHandle
-    }
-
-    if !stream.connected {
-        return rcPipeNotConnected
-    }
-
-    for fd, peer := range m.pipes {
-        if peer == stream && fd != h {
-            delete(m.pipes, fd)
-        }
-    }
-
-    stream.connected = false
-    stream.data = nil
-
-    return rcOK
-}
-
-// dosConnectNPipe checks whether the peer has opened a private pipe.
-func (m *Machine) dosConnectNPipe(p params) int {
-    stream := m.pipes[p[0]]
-
-    if stream == nil {
-        return rcInvalidHandle
-    }
-
-    if !stream.connected {
-        return rcPipeNotConnected
-    }
-
-    return rcOK
-}
-
 // dosPeekNPipe copies available bytes and reports the peer state without consuming
 // data.
 func (m *Machine) dosPeekNPipe(p params) int {
-    const (
-        connected = 3 // NP_STATE_CONNECTED
-        closing   = 4 // NP_STATE_CLOSING
-    )
-
     h := p[0]
     stream := m.pipes[h]
 
     if stream == nil {
-        return rcInvalidHandle
+        return rcBadPipe
+    }
+
+    if stream.named != nil {
+        return m.peekNamedPipe(stream, p)
     }
 
     m.copyPipeData(stream, p)
     m.words(p[4], min(wordMask, len(stream.data)))
 
-    state := closing
+    state := pipeClosing
 
     for fd, peer := range m.pipes {
         if fd != h && peer == stream {
-            state = connected
+            state = pipeConnected
 
             break
         }

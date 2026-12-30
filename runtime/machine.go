@@ -145,6 +145,8 @@ type Machine struct {
     eventTimers     map[int]eventTimer // DOS timers keyed by process-local handle.
     preempted       bool               // The worker yielded between imports to a timer waiter.
     atoms           atomTables
+    pendingPipe     *pipeRequest         // Worker pipe wait, transferred to its saved context on yield.
+    mainPipe        *pipeRequest         // Main-thread pipe import to retry on the next turn.
     waitEvent       int                  // Semaphore that stopped the current worker.
     waitUntil       time.Time            // Current worker's semaphore timeout or DosSleep deadline.
     shortYields     int                  // Remaining one-millisecond worker yields in this turn.
@@ -320,6 +322,12 @@ func (m *Machine) Close() {
             child.Close()
 
             m.toolsRunning[i] = nil
+        }
+    }
+
+    for handle, s := range m.pipes {
+        if s != nil && s.named != nil {
+            m.closePipe(handle, s)
         }
     }
 
@@ -558,7 +566,7 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
         }
 
         m.sliceEnd = now.Add(hostSlice)
-    } else if !m.computing {
+    } else if !m.computing && (m.mainPipe == nil || m.parent == nil) {
         m.extended = false
         jobLimit, _ := m.Profile.jobLimits()
 
@@ -1246,6 +1254,10 @@ func (m *Machine) execute() bool {
             m.set(ip, addr)
 
             return false
+        }
+
+        if m.mainPipe != nil && m.atMainRoot() {
+            m.mainPipe = nil
         }
 
         m.set(ax, result)

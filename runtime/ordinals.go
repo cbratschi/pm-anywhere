@@ -49,6 +49,8 @@ func (c exportCatalog) registerDOS() {
     doscalls.add(243, "DosCreateNPipe", (*Machine).dosCreateNPipe)
     doscalls.add(244, "DosPeekNPipe", (*Machine).dosPeekNPipe)
     doscalls.add(245, "DosQueryNPHState", (*Machine).dosQueryNPHState)
+    doscalls.add(248, "DosQueryNPipeInfo", (*Machine).dosQueryNPipeInfo)
+    doscalls.add(250, "DosSetNPHState", (*Machine).dosSetNPHState)
     doscalls.add(253, "DosWaitNPipe", (*Machine).dosWaitNPipe)
     doscalls.add(254, "DosResetBuffer", (*Machine).dosResetBuffer)
     doscalls.add(255, "DosSetCurrentDir", (*Machine).dosSetCurrentDir)

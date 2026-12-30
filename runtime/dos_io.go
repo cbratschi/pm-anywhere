@@ -1,9 +1,6 @@
 package pm
 
-import (
-    "strings"
-    "time"
-)
+import "time"
 
 // dosClose releases a stream, disc or file, notifying the session when an output file
 // is ready.
@@ -22,8 +19,8 @@ func (m *Machine) dosClose(p params) int {
         return rcOK
     }
 
-    if stream := m.pipes[handle]; stream != nil {
-        delete(m.pipes, handle)
+    if stream, ok := m.pipes[handle]; ok {
+        m.closePipe(handle, stream)
 
         return rcOK
     }
@@ -96,7 +93,21 @@ func (m *Machine) dosSetFilePtr(p params) int {
 func (m *Machine) dosRead(p params) int {
     handle := p[0]
 
-    if stream := m.pipes[handle]; stream != nil {
+    if r := m.mainPipe; r != nil && r.operation == pipeRead && m.atMainRoot() {
+        if code, done := m.interruptedPipeTransfer(r); done {
+            return code
+        }
+    }
+
+    if stream, exists := m.pipes[handle]; exists {
+        if stream == nil {
+            return rcInvalidHandle
+        }
+
+        if stream.named != nil {
+            return m.readNamedPipe(stream, p)
+        }
+
         count := m.copyPipeData(stream, p)
         stream.data = stream.data[count:]
 
@@ -143,7 +154,21 @@ func (m *Machine) dosRead(p params) int {
 func (m *Machine) dosWrite(p params) int {
     handle := p[0]
 
-    if stream := m.pipes[handle]; stream != nil {
+    if r := m.mainPipe; r != nil && r.operation == pipeWrite && m.atMainRoot() {
+        if code, done := m.interruptedPipeTransfer(r); done {
+            return code
+        }
+    }
+
+    if stream, exists := m.pipes[handle]; exists {
+        if stream == nil {
+            return rcInvalidHandle
+        }
+
+        if stream.named != nil {
+            return m.writeNamedPipe(stream, p)
+        }
+
         return m.writePipe(stream, p)
     }
 
@@ -258,8 +283,8 @@ func (m *Machine) dosOpen(p params) int {
         return rcOK
     }
 
-    if strings.HasPrefix(strings.ToUpper(name), "\\PIPE\\") {
-        return m.openNamedPipe(name, p, false)
+    if pipeName, named := localPipeName(name); named {
+        return m.openNamedPipe(pipeName, p)
     }
 
     return m.openRegularFile(name, p)

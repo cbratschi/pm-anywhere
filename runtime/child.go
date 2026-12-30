@@ -28,10 +28,14 @@ func (m *Machine) prepareChild(tool *ChildProgram) error {
     return tool.Prepare(m.Drive)
 }
 
+// prelinkedSlot reserves the first process slot for the single explicit
+// child. Its virtual PID is terminalPID throughout its lifetime.
+const prelinkedSlot = 0
+
 // execGuest starts an explicitly supplied LX tool and returns an OS/2 status.
 // EXEC_SYNC waits for this child and writes its result before returning.
-// EXEC_ASYNCRESULT leaves the result for DosWaitChild. The prelinked compiler
-// finishes early so the IDE can read its shared output when it resumes.
+// EXEC_ASYNCRESULT leaves the result for DosWaitChild. A prelinked tool
+// runs until exit or a blocked pipe transfer that needs its parent's CPU.
 // Only the explicitly supplied child can request one-time host preparation.
 // If setup fails, DosExecPgm reports an error and the caller can try again.
 func (m *Machine) execGuest(p params) int {
@@ -54,7 +58,7 @@ func (m *Machine) execGuest(p params) int {
     if tool == nil ||
         (!synchronous && p[2] != execAsyncResult) ||
         p[5] == 0 ||
-        m.childPending ||
+        m.childPending || m.Child != nil && m.toolsRunning[prelinkedSlot] != nil ||
         m.Drive.resolve(m.text(p[6])) != m.Drive.resolve(tool.Name) {
         return rcAccessDenied
     }
@@ -103,8 +107,16 @@ func (m *Machine) execGuest(p params) int {
 
     child.Trace = m.Trace
 
-    for _, fd := range []int{1, 2} {
+    for _, fd := range []int{stdoutHandle, stderrHandle} {
         if stream := m.pipes[fd]; stream != nil {
+            if stream.named != nil {
+                if stream.named.access & pipeNoInherit != 0 {
+                    continue
+                }
+
+                stream.named.refs++
+            }
+
             if child.pipes == nil {
                 child.pipes = map[int]*pipe{}
             }
@@ -124,26 +136,62 @@ func (m *Machine) execGuest(p params) int {
         return m.waitTool(params{0, 0, p[5], 0, m.word(p[5])})
     }
 
-    defer child.Close()
+    child.words(pib, terminalPID, pmProcessID)
 
-    child.words(pib, 2, 1)
+    m.toolsRunning[prelinkedSlot] = child
 
-    err = child.RunBatchWithEvents(tool.Poll)
+    if m.runPipeChild() != rcOK {
+        return rcInterrupt
+    }
+
+    m.childPending = true
+
+    m.words(p[5], terminalPID, rcOK)
+
+    return rcOK
+}
+
+// runPipeChild runs a prelinked child until exit or a blocked pipe call.
+// Retain its CPU and original limits while its output queue is full.
+// Failed launches and failed continuations report ERROR_INTERRUPT.
+func (m *Machine) runPipeChild() int {
+    child := m.toolsRunning[prelinkedSlot]
+    err := child.RunBatchWithEvents(m.Child.Poll)
 
     if m.stopped {
         panic(exited{})
     }
 
-    if err != nil || child.ExitCode < 0 {
+    if err == nil && !child.stopped && child.mainPipe != nil {
+        return rcOK
+    }
+
+    m.toolsRunning[prelinkedSlot] = nil
+    m.childCode = child.ExitCode
+
+    child.Close()
+
+    if err != nil || m.childCode < 0 {
+        m.childCode = exitPending
+
         return rcInterrupt
     }
 
-    m.childCode = child.ExitCode
-    m.childPending = true
+    return rcOK
+}
 
-    m.words(p[5], 2, 0)
+// resumePipeChild lets a prelinked asynchronous process continue after
+// its parent has made space, supplied data or closed the other endpoint.
+func (m *Machine) resumePipeChild() {
+    child := m.toolsRunning[prelinkedSlot]
 
-    return 0
+    if m.stopped || m.Child == nil || child == nil || child.mainPipe == nil {
+        return
+    }
+
+    if child.pipeResult(child.mainPipe, time.Now()) != wait {
+        m.runPipeChild()
+    }
 }
 
 // queueTool assigns a process ID and the parent's bounded resource profile.
@@ -198,19 +246,29 @@ func (m *Machine) waitChild(p params) int {
         return m.waitTool(p)
     }
 
-    if !m.childPending || (p[4] != 0 && p[4] != 2) {
+    if !m.childPending || (p[4] != nullHandle && p[4] != terminalPID) {
         return rcNoChildren
     }
 
-    m.words(p[2], 0, m.childCode)
+    m.resumePipeChild()
 
-    if p[3] != 0 {
-        m.words(p[3], 2)
+    if m.toolsRunning[prelinkedSlot] != nil {
+        return rcChildNotComplete
     }
 
     m.childPending = false
 
-    return 0
+    if m.childCode == exitPending {
+        return rcInterrupt
+    }
+
+    m.words(p[2], rcOK, m.childCode)
+
+    if p[3] != nullPointer {
+        m.words(p[3], terminalPID)
+    }
+
+    return rcOK
 }
 
 // mainReadReady reports when a helper's pending device read completes.
@@ -279,9 +337,19 @@ func (m *Machine) waitTool(p params) int {
         var wake time.Time
 
         runnable := false
+        waitingForPipe := false
 
         for i, child := range m.toolsRunning {
             if child == nil {
+                continue
+            }
+
+            //a parent must drain an inherited pipe before its child can
+            //continue. Retrying the same pending trap here would spin
+            if !child.stopped && child.mainPipe != nil && len(child.workers) == 0 &&
+                child.pipeResult(child.mainPipe, time.Now()) == wait {
+                waitingForPipe = true
+
                 continue
             }
 
@@ -320,6 +388,10 @@ func (m *Machine) waitTool(p params) int {
         }
 
         if !runnable && wake.IsZero() {
+            if waitingForPipe {
+                return rcChildNotComplete
+            }
+
             return rcNoChildren
         }
 
