@@ -13,30 +13,52 @@ type privateClipboard struct {
     opened    bool
     thread    int
     owner     int
+    viewer    int  // The single viewer HWND is independent of the data owner.
+    changed   bool // Pending WM_DRAWCLIPBOARD for this open interval.
     order     []int
     formats   map[int]clipboardItem
-    rendering bool
+    rendering int // Requested format during WM_RENDERFMT, otherwise noClipFormat.
+}
+
+// sendClipboardMessage dispatches synchronously to a live window in its own
+// presentation, including an inactive document or a suspended dialog.
+func (m *Machine) sendClipboardMessage(hwnd, message, value int) {
+    if hwnd != nullHandle && m.messageFrame(hwnd).liveWindow(hwnd) {
+        m.sendWindowMessage(params{hwnd, message, value, unusedParam})
+    }
 }
 
 // emptyClipboard notifies the previous owner and releases guest-owned
 // buffers transferred with CFI_POINTER unless CFI_OWNERFREE was set.
 func (m *Machine) emptyClipboard() {
     old := m.clipboard
-    m.clipboard.owner = 0
+    m.clipboard.owner = nullHandle
     m.clipboard.formats = nil
     m.clipboard.order = nil
+    m.clipboard.changed = old.changed || len(old.formats) != 0
 
-    if old.owner != 0 && !m.destroying[old.owner] {
-        m.send(old.owner, wmDestroyClipboard, 0, 0)
-    }
+    m.sendClipboardMessage(old.owner, wmDestroyClipboard, unusedParam)
 
     for _, entry := range old.formats {
-        if entry.flags & (cfiPointer | cfiOwnerFree) == cfiPointer &&
-            entry.data != nullPointer &&
-            m.alloc[entry.data] != 0 {
-            m.freePages(entry.data)
+        m.releaseClipboardPointer(entry)
+    }
+}
+
+// releaseClipboardPointer frees a transferred pointer after its last
+// clipboard reference disappears. The application owns CFI_OWNERFREE data.
+func (m *Machine) releaseClipboardPointer(entry clipboardItem) {
+    if entry.flags & (cfiPointer | cfiOwnerFree) != cfiPointer ||
+        entry.data == nullPointer || m.alloc[entry.data] == 0 {
+        return
+    }
+
+    for _, retained := range m.clipboard.formats {
+        if retained.flags & cfiPointer != 0 && retained.data == entry.data {
+            return
         }
     }
+
+    m.freePages(entry.data)
 }
 
 // cfiOwnerFree and related CFI_* flags describe format data ownership.
@@ -62,6 +84,36 @@ func (m *Machine) winQueryClipbrdOwner(_ params) int {
     board := &m.clipboard
 
     return board.owner
+}
+
+// winQueryClipbrdViewer returns the current viewer without opening the clipboard.
+func (m *Machine) winQueryClipbrdViewer(_ params) int {
+    hwnd := m.clipboard.viewer
+
+    if hwnd != nullHandle && !m.messageFrame(hwnd).liveWindow(hwnd) {
+        return nullHandle
+    }
+
+    return hwnd
+}
+
+// winSetClipbrdViewer replaces the viewer while the calling thread holds
+// the clipboard. Releasing it with NULLHANDLE establishes no new viewer.
+func (m *Machine) winSetClipbrdViewer(p params) int {
+    board := &m.clipboard
+    hwnd := p[1]
+
+    if !board.accessible(m.workerID) {
+        return pmFalse
+    }
+
+    if hwnd != nullHandle && !m.messageFrame(hwnd).liveWindow(hwnd) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    board.viewer = hwnd
+
+    return guestBool(hwnd != nullHandle)
 }
 
 // winOpenClipbrd opens the virtual clipboard exclusively for the current thread.
@@ -112,7 +164,9 @@ func (m *Machine) winEnumClipbrdFmts(p params) int {
     return noClipFormat
 }
 
-// winCloseClipbrd releases the opening thread's exclusive access.
+// winCloseClipbrd releases the opening thread's exclusive access before
+// notifying the viewer once about any changes. Its procedure may reopen
+// the clipboard synchronously to retrieve and display the new contents.
 func (m *Machine) winCloseClipbrd(_ params) int {
     board := &m.clipboard
 
@@ -121,6 +175,12 @@ func (m *Machine) winCloseClipbrd(_ params) int {
     }
 
     board.opened = false
+
+    if board.changed {
+        board.changed = false
+
+        m.sendClipboardMessage(board.viewer, wmDrawClipboard, unusedParam)
+    }
 
     return pmTrue
 }
@@ -158,15 +218,27 @@ func (m *Machine) winSetClipbrdOwner(p params) int {
 }
 
 // winSetClipbrdData registers a guest pointer, handle or delayed format.
+// A NULL handle advertises the format but returns FALSE because no data
+// has been transferred yet (PM programming reference, ulh and rc).
 func (m *Machine) winSetClipbrdData(p params) int {
     board := &m.clipboard
+    previous, exists := board.formats[p[2]]
+    rendering := board.rendering != noClipFormat && board.rendering == p[2] && exists && previous.data == nullHandle
 
-    if !board.accessible(m.workerID) {
+    //a worker may be reading while its PM owner supplies the requested format
+    if !board.accessible(m.workerID) && !(rendering && board.opened && m.workerID == mainThreadID) {
         return pmFalse
     }
 
-    if p[2] == noClipFormat || p[3] &^ cfiAllowed != 0 || p[3] & cfiStorage == cfiStorage ||
-        p[1] == nullHandle && board.owner == nullHandle {
+    if p[2] == noClipFormat {
+        return m.pmFailure(pmerrInvalidIntegerAtom)
+    }
+
+    if p[3] &^ cfiAllowed != 0 || p[3] & cfiStorage == cfiStorage {
+        return m.pmFailure(pmerrInvalidFlag)
+    }
+
+    if p[1] == nullHandle && board.owner == nullHandle {
         return pmFalse
     }
 
@@ -174,7 +246,7 @@ func (m *Machine) winSetClipbrdData(p params) int {
         board.formats = make(map[int]clipboardItem)
     }
 
-    if _, exists := board.formats[p[2]]; !exists {
+    if !exists {
         if len(board.order) >= maxClipFormats {
             return pmFalse
         }
@@ -184,7 +256,16 @@ func (m *Machine) winSetClipbrdData(p params) int {
 
     board.formats[p[2]] = clipboardItem{data: p[1], flags: p[3]}
 
-    return pmTrue
+    if exists {
+        m.releaseClipboardPointer(previous)
+    }
+
+    //materializing an advertised format during a read is not a fresh copy
+    if !rendering {
+        board.changed = true
+    }
+
+    return guestBool(p[1] != nullHandle)
 }
 
 // winQueryClipbrdData requests delayed rendering once and returns the resulting guest
@@ -198,12 +279,12 @@ func (m *Machine) winQueryClipbrdData(p params) int {
 
     entry, exists := board.formats[p[1]]
 
-    if exists && entry.data == nullHandle && board.owner != nullHandle && !board.rendering {
-        board.rendering = true
+    if exists && entry.data == nullHandle && board.owner != nullHandle && board.rendering == noClipFormat {
+        board.rendering = p[1]
 
-        m.send(board.owner, wmRenderFmt, p[1], 0)
+        m.sendClipboardMessage(board.owner, wmRenderFmt, p[1])
 
-        board.rendering = false
+        board.rendering = noClipFormat
     }
 
     return board.formats[p[1]].data
