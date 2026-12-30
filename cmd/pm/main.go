@@ -134,6 +134,16 @@ func main() {
     flag.BoolVar(&o.stdin, "stdin", false, "answer blocking console prompts from UTF-8 standard input")
     flag.BoolVar(&o.internet, "internet", false, "allow this guest to use DNS and outgoing public IPv4 TCP and UDP")
 
+    prompt := flag.String("prompt", "", "run the selected OS/2 command interpreter EXE offline on a temporary C: drive")
+
+    var tools []string
+
+    flag.Func("tool", "allow one imported prompt tool to start a helper, e.g. CC.EXE=AS.EXE", func(value string) error {
+        tools = append(tools, value)
+
+        return nil
+    })
+
     launcher := flag.Bool("launcher", false, "open the native PM Anywhere workplace")
     launcherCatalog := flag.String("launcher-catalog", "", "optional local guest catalog JSON for -launcher")
 
@@ -185,6 +195,15 @@ func main() {
     license := flag.Bool("font-license", false, "print the bundled Workplace Sans notice and exit")
 
     flag.Parse()
+
+    if *prompt != "" || len(tools) != 0 {
+        if err := runPrompt(*prompt, o, tools); err != nil {
+            fmt.Fprintln(os.Stderr, err)
+            os.Exit(launchFailure)
+        }
+
+        return
+    }
 
     if *migrateWorkspace != "" {
         const migrationOnly = 1

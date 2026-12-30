@@ -52,6 +52,10 @@ func (m *Machine) execGuest(p params) int {
     tool := m.Child
     synchronous := tool == nil && p[2] == execSync
 
+    if synchronous && m.command != nil {
+        tool = m.sessionProgram(m.text(p[6]))
+    }
+
     if tool == nil && len(m.Tools) > 0 {
         path := m.Drive.resolve(m.text(p[6]))
 
@@ -106,17 +110,25 @@ func (m *Machine) execGuest(p params) int {
             return rc
         }
 
-        //only the named tool receives this list, grandchildren cannot delegate again
-        child.Tools = m.ToolChildren[tool.Name]
+        //an interpreter launches a root with its own explicit helper set
+        if m.command != nil {
+            if child.Image.kind == windowAPI {
+                child.Close()
+
+                return rcBadEXEFormat
+            }
+
+            m.grantSessionTools(child, tool.Name)
+        } else {
+            child.Tools = m.ToolChildren[tool.Name]
+        }
 
         if len(child.Tools) != 0 {
             child.ToolLibraries = m.ToolLibraries
         }
     }
 
-    drive := *m.Drive
-    drive.handles = make(map[int]*file)
-    child.Drive = &drive
+    child.Drive = m.Drive.processDrive()
 
     //child processes share CPU accounting but never guest mappings or engines
     if m.parallel == nil {
@@ -131,7 +143,17 @@ func (m *Machine) execGuest(p params) int {
 
     child.Trace = m.Trace
 
-    for _, fd := range []int{stdoutHandle, stderrHandle} {
+    for fd := range firstFileHandle {
+        if f := m.Drive.handles[fd]; f != nil {
+            state := m.handleMode(fd, f.state)
+
+            if state & pipeNoInherit == 0 {
+                child.Drive.handles[fd] = f
+            }
+
+            continue
+        }
+
         if stream := m.pipes[fd]; stream != nil {
             state, _ := m.fileState(fd)
 
@@ -355,7 +377,8 @@ func (m *Machine) advanceTool() time.Time {
 
     m.toolUntil = now.Add(10 * time.Millisecond)
 
-    if err := m.runSlice(); err != nil {
+    //a queued tool has no keyboard event source for a blocking read
+    if err := m.runSlice(); err != nil || m.ConsoleWaiting() {
         m.stopped = true
     }
 

@@ -252,6 +252,11 @@ func (m *Machine) dosSetCurrentDir(p params) int {
 
     dir := m.Drive.resolve(name)
 
+    if name == ".." {
+        //navigate one virtual parent without allowing traversal in host imports
+        dir = parentDir(m.Drive.resolve("."))
+    }
+
     if !m.Drive.dirs[dir] {
         return rcPathNotFound
     }

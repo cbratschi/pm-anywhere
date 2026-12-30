@@ -102,7 +102,8 @@ func (m *Machine) dosDupHandle(p params) int {
     stream, reserved := m.pipes[source]
 
     if file == nil && stream == nil {
-        if reserved || source != stdoutHandle && source != stderrHandle {
+        if reserved || source != stdoutHandle && source != stderrHandle &&
+            (source != stdinHandle || m.term == nil) {
             return rcInvalidHandle
         }
 

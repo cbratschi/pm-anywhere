@@ -47,6 +47,7 @@ type Machine struct {
     ToolLibraries   map[string][]byte            // Explicit guest DLLs for this tool set, including its authorized helpers.
     ToolChildren    map[string]map[string][]byte // Direct tool path to the only helper images it may launch.
     Profile         LaunchProfile                // Optional limits and virtual devices. Set before first execution.
+    command         *commandSession              // Only an explicitly selected command interpreter may execute virtual files.
     parent          *Machine
     giveable        map[int]bool
     toolsRunning    [maxChildProcesses]*Machine // Slots stay reserved until DosWaitChild collects their results.
@@ -1341,8 +1342,20 @@ func (m *Machine) execute() bool {
     }
 }
 
-// output appends redirected DOS or VIO bytes subject to the session quota.
+// output sends unredirected tool diagnostics to the owning session. Pipes
+// and files are handled before this point. A prelinked IDE child retains its
+// independent transcript. The root console enforces the session quota.
 func (m *Machine) output(b []byte) {
+    if m.parent != nil && m.parent.Child == nil {
+        if m.parent.term != nil {
+            m.parent.videoTTY(b)
+        } else {
+            m.parent.output(b)
+        }
+
+        return
+    }
+
     const maxConsoleBytes = 1 << 20 // Cap redirected guest output retained in memory.
 
     check(len(m.outputBytes) + len(b) <= maxConsoleBytes, "console output limit")

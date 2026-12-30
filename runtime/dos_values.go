@@ -70,9 +70,10 @@ const (
 // diskBlockBytes is one physical sector per HPFS allocation unit.
 const diskBlockBytes = sectorBytes
 
-// stdoutHandle and stderrHandle are the two guest streams accepting
-// redirected console output. The file table follows the standard handles.
+// stdinHandle and the two output streams occupy the first OS/2 HFILE
+// slots. The file table follows the standard handles.
 const (
+    stdinHandle         = 0
     stdoutHandle        = 1
     stderrHandle        = 2
     seekFromStart       = 0   // FILE_BEGIN, offset from the first byte.
