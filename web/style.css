@@ -42,8 +42,10 @@ body > .menu[hidden] {display:none}
 #frame {
     width: min(var(--pm-frame-width), 100%);
     height: min(var(--pm-frame-height), 100%);
-    min-width: min(max(var(--pm-min-width), var(--toolbar-width, 0px)), 100%);
-    min-height: min(var(--pm-min-height), 100%);
+    /* An explicit PM size can be smaller than the host's default tracking limits. */
+    --document-minimum: min(var(--pm-min-width), var(--requested-width, 100%));
+    min-width: min(max(var(--document-minimum), var(--toolbar-width, 0px)), 100%);
+    min-height: min(var(--pm-min-height), var(--requested-height, 100%), 100%);
     max-height: 100%;
     max-width: 100%;
     position: absolute;
@@ -76,7 +78,9 @@ body > .menu[hidden] {display:none}
 #caption #appIcon {width:16px;height:16px}
 #caption #system:hover,.pmTool .toolSystem:hover {box-shadow:inset 1px 1px white,inset -1px -1px #555}
 #caption #system:is(:active,[aria-expanded=true]),.pmTool .toolSystem:is(:active,[aria-expanded=true]) {box-shadow:inset 1px 1px #555,inset -1px -1px white}
-#system:has(canvas[hidden])::before {content:'◆';color:#210890}
+/* Leave the hover and pressed bevels visible around the opaque PM control. */
+#caption .systemGlyph {clip-path:inset(1px)}
+#appIcon:not([hidden]) + .systemGlyph {display:none}
 #title {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;line-height:calc(var(--pm-control) - 1px);padding-left:6px;margin:0 1px;touch-action:none}
 .candybarz #title {text-align:center;background:repeating-linear-gradient(transparent 0 2px,#ffb74666 2px 3px),linear-gradient(90deg,#e67248,#6831a1);text-shadow:0 1px 2px #211035}
 #frame.ecs,.popup.ecs {font-weight:400}

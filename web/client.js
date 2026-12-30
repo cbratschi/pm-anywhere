@@ -123,6 +123,7 @@ function appendScrollbars(parent, view) {
         paint(layer, bar.image);
 
         layer.className = 'gpi controls pmScroll';
+
         Object.assign(layer.style, {
             left: bar.x + 'px',
             top: bar.y + 'px',
@@ -176,7 +177,7 @@ let fittedDialog;
  * Fits the frame around the guest's logical client, including the current
  * theme's caption and borders. A theme change must not recenter a moved window.
  * @param {HTMLElement} root Live frame or a suspended owner's copy.
- * @param {object} view Fixed client as reported by PM.
+ * @param {object} view Dialog or explicit document client size reported by PM.
  * @param {boolean} center Whether this is the dialog's first appearance.
  * @param {number} [depth] Suspended owner level, or zero for the live frame.
  */
@@ -189,10 +190,29 @@ function fitDialog(root, view, center, depth = 0) {
 
     const width = view.width + root.offsetWidth - area.clientWidth;
     const height = view.height + root.offsetHeight - area.clientHeight;
+    const requested = view === guest?.clientRequest;
+
+    if (requested) {
+        // The guest already laid out this surface. Only echo a different
+        // size when the host must constrain it to the available workspace.
+        currentSize = clientSizeKey(view.width, view.height);
+    }
 
     if (desktop) {
-        notifyDesktop('fit', { width, height, center, depth });
+        const details = { width, height, center, depth, requested };
+
+        if (requested) {
+            pendingFit = ++fitSequence;
+            details.fitID = pendingFit;
+        }
+
+        notifyDesktop('fit', details);
     } else if (!root.classList.contains('full')) {
+        if (requested) {
+            root.style.setProperty('--requested-width', width + 'px');
+            root.style.setProperty('--requested-height', height + 'px');
+        }
+
         root.style.width = width + 'px';
         root.style.height = height + 'px';
     }
@@ -347,7 +367,6 @@ function renderClient(first, restoring = false, keepFields = false) {
     pane.classList.toggle('pmTextClient', !!v && !v.dialog);
     pane.classList.toggle('pmEditable', !!v?.textInput);
 
-
     const surface = v ?? guest.browser;
 
     pane.hidden = !surface;
@@ -356,7 +375,11 @@ function renderClient(first, restoring = false, keepFields = false) {
 
     if (!surface?.dialog) {
         fittedDialog = undefined;
-    } else if (first || fittedDialog?.width !== surface.width || fittedDialog?.height !== surface.height) {
+    } else if (
+        first ||
+        fittedDialog?.width !== surface.width ||
+        fittedDialog?.height !== surface.height
+    ) {
         fitDialog(frame, surface, first && !restoring);
 
         fittedDialog = { width: surface.width, height: surface.height };
@@ -902,7 +925,7 @@ function prepareControlPress(event, button) {
     if (button?.noPointerFocus) {
         event.preventDefault();
 
-        const view = editor?.closest('#toolbar') ? guest.strip : guest.canvas ?? guest.browser;
+        const view = editor?.closest('#toolbar') ? guest.strip : (guest.canvas ?? guest.browser);
         const field = view?.fields?.find((item) => item.handle === Number(editor?.dataset.handle));
 
         if (field && editor.matches('input, textarea')) {

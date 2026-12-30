@@ -7,7 +7,7 @@
             http-equiv="Content-Security-Policy"
             content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' https://archive.org/cors/hobbes-archive-2020-02/os2/util/benchmark/sysb095d.zip https://archive.org/cors/hobbes-archive-2020-02/os2/games/action/doom/dmos219s.zip https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
         />
-        <title>PM Anywhere 1.2</title>
+        <title>PM Anywhere 1.3</title>
         <link rel="icon" href="logo.svg" />
         <link rel="stylesheet" href="desktop.css" />
     </head>
@@ -72,6 +72,10 @@
                 <i class="openIcon"></i>
                 <span data-de="Programm öffnen…">Open program…</span>
             </button>
+            <button id="openZipFolder">
+                <i class="openIcon"></i>
+                <span data-de="ZIP als Ordner öffnen…">Open ZIP as folder…</span>
+            </button>
             <button id="openHelp">
                 <i class="openIcon"></i>
                 <span data-de="Hilfedatei öffnen…">Open help file…</span>
@@ -92,6 +96,7 @@
             multiple
             accept=".zip,.exe,.dll,.hlp,.inf,.wav,.mid,.midi,.ttf,.otf,.ttc,.otc,.fnt"
         />
+        <input id="zipFolder" type="file" accept=".zip" hidden />
         <input id="helpFiles" type="file" accept=".hlp,.inf" hidden multiple />
         <input id="vpArchive" type="file" accept=".zip" hidden />
         <dialog

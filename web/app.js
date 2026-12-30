@@ -19,8 +19,15 @@ const playback = new PMPlayback();
 
 globalThis.pmMixer = desktop ? (parent.pmMixer ??= {}) : {};
 
-document.addEventListener('pointerdown', () => playback.enable(), true);
-document.addEventListener('keydown', () => playback.enable(), true);
+/** A background player's permission dialog alone decides whether to start it. */
+function enableOnGesture() {
+    if (!guest?.audioOnly) {
+        playback.enable();
+    }
+}
+
+document.addEventListener('pointerdown', enableOnGesture, true);
+document.addEventListener('keydown', enableOnGesture, true);
 
 /**
  * Plays a brief PM alarm when the browser has enabled audio for this frame.
@@ -121,6 +128,12 @@ let guest,
 let menuSignature = '',
     resizeFrame = 0,
     pendingResize = false;
+
+// A guest size request crosses the iframe boundary asynchronously. Only the
+// reply to the most recent fit can authorize another host measurement.
+let fitSequence = 0,
+    pendingFit,
+    presentAfterFit = false;
 
 /**
  * Shows an application error without discarding the session.
@@ -814,49 +827,89 @@ function playBackground(result) {
     }
 
     const prompt = el('message');
+    const accept = prompt.querySelector('.pmBody button');
+    const label = accept.textContent;
 
-    let delivered = false;
+    let asked = false;
+    let waiting = false;
+    let finished = false;
 
-    /** A user gesture can resume a suspended context without losing the first note. */
-    function resume() {
-        if (delivered || context.state !== 'running' || guest !== result) {
-            return;
-        }
-
-        delivered = true;
+    /** Release the permission dialog before reusing it for another session. */
+    function finish() {
+        finished = true;
 
         context.removeEventListener('statechange', resume);
 
         prompt.onclose = null;
+        prompt.onsubmit = null;
+        accept.textContent = label;
 
         if (prompt.open) {
             prompt.close();
         }
-
-        deliver();
     }
 
-    /** Asks for a user gesture only if the context is still suspended on the next frame. */
-    function requestPlayback() {
-        if (guest !== result || context.state === 'running') {
+    /** A gesture can resume a suspended context without losing the first note. */
+    function resume() {
+        if (
+            finished ||
+            context.state !== 'running' ||
+            guest !== result ||
+            (asked && !prompt.open)
+        ) {
             return;
         }
 
+        finish();
+        deliver();
+    }
+
+    /** Closing the dialog or pressing Escape abandons the pending player. */
+    function cancel() {
+        finish();
+
+        if (guest === result) {
+            endSession();
+        }
+    }
+
+    /**
+     * Keep the dialog available until playback really starts. The browser can
+     * leave resume() pending indefinitely when there is no output device.
+     * @param {SubmitEvent} event OK or the caption's close button.
+     */
+    function submit(event) {
+        if (waiting || event.submitter?.value === 'cancel') {
+            return;
+        }
+
+        event.preventDefault();
+
+        waiting = true;
+        accept.textContent = local('Cancel', 'Abbrechen');
+        el('body').textContent = local('Waiting for audio output.', 'Warte auf Audioausgabe.');
+
+        context.resume().then(resume, (error) => {
+            if (!finished && prompt.open && guest === result) {
+                finish();
+                failed(error);
+            }
+        });
+    }
+
+    /** Ask only if automatic playback is still suspended on the next frame. */
+    function requestPlayback() {
+        if (finished || guest !== result || context.state === 'running') {
+            return;
+        }
+
+        asked = true;
         prompt.returnValue = '';
 
         message(programName, local('Press OK to play audio.', 'Mit OK die Wiedergabe starten.'));
 
-        /** Cancel abandons the object window without starting the host audio device. */
-        prompt.onclose = () => {
-            if (prompt.returnValue === 'cancel') {
-                context.removeEventListener('statechange', resume);
-                endSession();
-
-                return;
-            }
-
-            context.resume().then(resume).catch(failed);
-        };
+        prompt.onsubmit = submit;
+        prompt.onclose = cancel;
     }
 
     context.addEventListener('statechange', resume);
@@ -901,7 +954,10 @@ function send(...args) {
     let result;
 
     try {
-        result = pmAction(...args);
+        result =
+            desktop && args[0] === 'entryKey'
+                ? pmAction('desktopEntryKey', ...args.slice(1))
+                : pmAction(...args);
     } catch (err) {
         return failed(err);
     }
@@ -965,12 +1021,16 @@ function send(...args) {
         scheduleSize();
     }
 
-    const entry =
-        args[0] === 'entryKey' || args[0] === 'field'
-            ? { source: document.activeElement, handle: args[1], text: args[2] }
-            : args[0] === 'resume'
-              ? pendingEntry
-              : null;
+    const entry = ['entryKey', 'field', 'entryEdit'].includes(args[0])
+        ? {
+              source: document.activeElement,
+              handle: args[1],
+              text: args[0] === 'entryEdit' ? args[2].text : args[2],
+              edit: args[0] === 'entryEdit',
+          }
+        : args[0] === 'resume'
+          ? pendingEntry
+          : null;
 
     if (result.paused) {
         //a synchronous callback still owns the guest frame
@@ -1170,6 +1230,7 @@ function send(...args) {
                 const next = document.activeElement;
 
                 if (
+                    !entry.edit &&
                     client.focus === entry.handle &&
                     next !== active &&
                     (next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement) &&
@@ -1263,9 +1324,15 @@ function loadImage(action, name, data, member, input) {
 
     el('restore').hidden = true;
     el('empty').hidden = true;
+
+    frame.style.removeProperty('--requested-width');
+    frame.style.removeProperty('--requested-height');
+
     frame.hidden = false;
     currentSize = '';
     pendingResize = false;
+    pendingFit = undefined;
+    presentAfterFit = false;
     graphical = false;
     pendingEntry = null;
 
@@ -1298,13 +1365,25 @@ function finishLoad() {
         send('theme', el('stylePicker').value, el('language').value);
     }
 
-    //finish the initial layout before accepting the first menu or image command
+    presentClient();
+}
+
+/**
+ * Keeps the first layout hidden until the desktop has sized the iframe.
+ * Measuring its placeholder first would send a second WM_SIZE to the guest.
+ */
+function presentClient() {
     if (resizeFrame) {
         cancelAnimationFrame(resizeFrame);
     }
 
     applyClientSize();
-    notifyDesktop('present');
+
+    presentAfterFit = pendingFit !== undefined;
+
+    if (!presentAfterFit) {
+        notifyDesktop('present');
+    }
 }
 
 // Asset names are fixed by the launcher. Private programs use the loopback server.
@@ -1334,7 +1413,6 @@ async function demo() {
                 asset('demos/bitmap-viewer/' + file),
             ),
         );
-
         const options = { example: 'bitmap', arguments: 'C:\\GALLERY.BMP' };
 
         await load('bitmap.zip', program, options, 'SPIRAL.BMP', spiral, 'JULIA.BMP', julia);
@@ -1357,6 +1435,16 @@ function scheduleSize() {
 }
 
 /**
+ * Identifies the surface currently laid out by the guest.
+ * @param {number} width Logical surface width including frame scrollbars.
+ * @param {number} height Logical surface height including frame scrollbars.
+ * @returns {string} Extent and current display density.
+ */
+function clientSizeKey(width, height) {
+    return width + 'x' + height + '@' + devicePixelRatio;
+}
+
+/**
  * Sends the current bounds on first display and after pending layout changes.
  */
 function applyClientSize() {
@@ -1364,9 +1452,9 @@ function applyClientSize() {
 
     const w = client.clientWidth,
         h = client.clientHeight;
-    const size = w + 'x' + h + '@' + devicePixelRatio;
+    const size = clientSizeKey(w, h);
 
-    if (!running || !w || !h) {
+    if (!running || !w || !h || pendingFit !== undefined) {
         return;
     }
 
@@ -1503,7 +1591,7 @@ function chooseMember(name, members) {
  * @param {File} file Program, archive or document.
  * @param {boolean} [asInput=false] Supply a document to the running guest.
  * @param {File[]} [inputs=[]] DLLs and documents selected alongside the program.
- * @param {object} [options] Archive member, arguments and import directory from a local launcher.
+ * @param {object} [options] Archive member, folder mode, arguments and virtual import directory.
  */
 async function openFile(file, asInput = false, inputs = [], options) {
     if (!file || el('launch').disabled) {
@@ -1594,7 +1682,12 @@ async function openFile(file, asInput = false, inputs = [], options) {
         }
 
         const selection = options
-            ? { member, directory: options.directory, arguments: options.arguments }
+            ? {
+                  member,
+                  directory: options.directory,
+                  arguments: options.arguments,
+                  zipFolder: options.zipFolder === true,
+              }
             : member;
 
         load(file.name, data, selection, ...companions);
@@ -2289,8 +2382,7 @@ async function startProgram(data) {
         frame.hidden = false;
 
         send('snapshot');
-        scheduleSize();
-        notifyDesktop('present');
+        presentClient();
 
         return;
     }
@@ -2300,9 +2392,9 @@ async function startProgram(data) {
     }
 
     if (data.start) {
-        const { name, image, input, document = '' } = data.start;
+        const { name, image, input, arguments: line } = data.start;
 
-        return loadImage('loadSession', name, image, document, input);
+        return loadImage('loadSession', name, image, line, input);
     }
 
     if (data.file) {
@@ -2373,11 +2465,10 @@ async function startProgram(data) {
             return load('dmos219s.zip', data.kit, 'DOOM.EXE');
 
         case 'sysbench':
-            return load(
-                'sysb095d.zip',
-                data.kit || (await asset('demos/launcher/sysb095d.zip')),
-                { member: 'SYSBENCH.EXE', example: 'sysbench' },
-            );
+            return load('sysb095d.zip', data.kit || (await asset('demos/launcher/sysb095d.zip')), {
+                member: 'SYSBENCH.EXE',
+                example: 'sysbench',
+            });
 
         case 'mixomat':
             return load('mixom200.zip', await asset('demos/launcher/mixom200.zip'), 'MIXOMAT.EXE');
@@ -2409,6 +2500,20 @@ function onDesktopMessage(event) {
             break;
 
         case 'measureClient':
+            if (data.fitID !== undefined) {
+                if (data.fitID !== pendingFit) {
+                    break;
+                }
+
+                pendingFit = undefined;
+
+                if (presentAfterFit) {
+                    presentClient();
+
+                    break;
+                }
+            }
+
             scheduleSize();
 
             break;

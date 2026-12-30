@@ -2,8 +2,7 @@
 package main
 
 import (
-    "archive/zip"
-    "bytes"
+    "errors"
     "fmt"
     "strings"
     "syscall/js"
@@ -439,23 +438,16 @@ func action(_ js.Value, args []js.Value) (result any) {
             return art
 
         case "members":
-            data := bytesFrom(args[1])
-            archive, e := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+            names, err := program.ArchivePrograms(bytesFrom(args[1]))
 
-            if e != nil {
-                return e.Error()
+            if err != nil {
+                return err.Error()
             }
 
-            var members []any
+            members := make([]any, len(names))
 
-            for _, entry := range archive.File {
-                if strings.HasSuffix(strings.ToUpper(entry.Name), ".EXE") {
-                    members = append(members, entry.Name)
-
-                    if len(members) > 128 {
-                        return "too many ZIP members"
-                    }
-                }
+            for i, name := range names {
+                members[i] = name
             }
 
             return members
@@ -464,20 +456,25 @@ func action(_ js.Value, args []js.Value) (result any) {
             independent := args[0].String() == "loadSession"
             selection := args[3]
             member := selection.String()
-            start := pm.SessionStart{}
             stride := loadPair
 
             var line, directory, example string
+
+            loadInputs := program.ArchiveInputs
 
             if !independent && selection.Type() == js.TypeObject {
                 member = launchOption(selection, "member")
                 line = launchOption(selection, "arguments")
                 directory = launchOption(selection, "directory")
                 example = launchOption(selection, "example")
+
+                if selection.Get("zipFolder").Equal(js.ValueOf(true)) {
+                    loadInputs = program.ArchiveFolder
+                }
             }
 
             if independent {
-                start.Document, member = member, ""
+                line, member = member, ""
                 stride = sessionStride
 
                 if (len(args) - loadInputStart) % sessionStride != 0 {
@@ -485,7 +482,6 @@ func action(_ js.Value, args []js.Value) (result any) {
                 }
             }
 
-            lastBitmap, lastPreview = nil, nil
             archive := bytesFrom(args[2])
 
             if !independent && program.IsHelpFile(args[1].String()) {
@@ -500,24 +496,26 @@ func action(_ js.Value, args []js.Value) (result any) {
                 }
 
                 guest = reader
+                lastBitmap, lastPreview = nil, nil
 
                 return startupView()
             }
 
-            name, data, e := program.Decode(args[1].String(), archive, member)
+            name, data := args[1].String(), archive
+            inputs := program.Companions{Libraries: program.Libraries{}}
 
-            if e != nil {
-                return e.Error()
-            }
+            if !independent {
+                name, data, err = program.Decode(name, archive, member)
 
-            if guest != nil {
-                guest.Close()
-            }
+                if err != nil {
+                    return err.Error()
+                }
 
-            inputs, e := program.ArchiveInputs(archive, member)
+                inputs, err = loadInputs(archive, member)
 
-            if e != nil {
-                return e.Error()
+                if err != nil {
+                    return err.Error()
+                }
             }
 
             for i := loadInputStart; i + 1 < len(args); i += stride {
@@ -527,8 +525,6 @@ func action(_ js.Value, args []js.Value) (result any) {
                     if err := inputs.Libraries.Add(file, bytesFrom(args[i + 1])); err != nil {
                         return err.Error()
                     }
-                } else if independent && file == start.Document {
-                    line = start.Arguments()
                 } else if !independent && line == "" {
                     first, err := program.ImportPath(directory, file)
 
@@ -540,19 +536,34 @@ func action(_ js.Value, args []js.Value) (result any) {
                 }
             }
 
-            guest, err = pm.NewWithDirectory(name, data, line, inputs.Libraries, inputs.Directory)
+            //validate the package and its attachments before retiring the current process
+            if guest != nil {
+                guest.Close()
+
+                guest = nil
+            }
+
+            lastBitmap, lastPreview = nil, nil
+
+            if independent {
+                //the parent supplied an authorized LX image and virtual path
+                guest, err = pm.NewSessionImage(name, data, line, inputs.Libraries)
+            } else {
+                guest, err = pm.NewWithDirectory(name, data, line, inputs.Libraries, inputs.Directory)
+            }
 
             if err != nil {
                 return err.Error()
             }
 
             readMixer()
+            guest.SetSessionPrograms(inputs.SessionImages)
             inputs.Times.Apply(guest.Drive)
 
             guest.AsyncFiles = true
             guest.StandardDialogs = true
 
-            if strings.EqualFold(args[1].String(), program.PMViewInstaller) {
+            if !independent && strings.EqualFold(args[1].String(), program.PMViewInstaller) {
                 if err := program.PMViewFiles(guest.Drive, archive); err != nil {
                     return err.Error()
                 }
@@ -668,11 +679,9 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "desktopCommand", "desktopToolbarButton", "desktopToolbarKey", "desktopToolbarPointer":
             var starts []*pm.SessionStart
 
-            const slots = pm.MaxSessions - 1 // The calling process occupies a session.
-
             switch args[0].String() {
                 case "desktopCommand":
-                    starts, err = guest.SessionStarts(args[1].Int(), nextSessionID, slots)
+                    starts, err = guest.SessionStarts(args[1].Int(), nextSessionID, desktopSessionSlots)
 
                 case "desktopToolbarPointer":
                     starts, err = guest.ToolbarPointerStarts(
@@ -681,13 +690,13 @@ func action(_ js.Value, args []js.Value) (result any) {
                         args[3].Int(),
                         args[4].Int(),
                         nextSessionID,
-                        slots,
+                        desktopSessionSlots,
                     )
 
                 default:
                     pointer := args[0].String() == "desktopToolbarButton"
 
-                    starts, err = guest.ToolbarStarts(args[1].Int(), pointer, nextSessionID, slots)
+                    starts, err = guest.ToolbarStarts(args[1].Int(), pointer, nextSessionID, desktopSessionSlots)
             }
 
             if err != nil {
@@ -699,12 +708,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                 break
             }
 
-            nextSessionID += len(starts)
-
-            result := view(false)
-            result["newSession"] = sessionView(starts)
-
-            return result
+            return sessionResult(starts)
 
         case "command":
             if len(args) > 2 {
@@ -778,17 +782,37 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "editDone":
             err = guest.FinishEdit(args[1].Int(), args[2].String(), args[3].Bool())
 
+        case "listPan":
+            err = guest.PanList(args[1].Int(), args[2].Int())
+
         case "listRow":
             const modifiers = 4 // PM KC_* flags follow the handle, row and virtual key.
 
             err = guest.SelectListRow(args[1].Int(), args[2].Int(), args[3].Int(), args[modifiers].Int())
 
-        case "entryKey":
+        case "entryKey", "desktopEntryKey":
             const modifiers = 4 // KC_* flags follow the HWND, entry text and PM virtual key.
 
             var ran bool
 
-            ran, err = guest.EntryKey(args[1].Int(), args[2].String(), args[3].Int(), args[modifiers].Int())
+            if args[0].String() == "desktopEntryKey" {
+                var starts []*pm.SessionStart
+
+                ran, starts, err = guest.EntryKeyStarts(
+                    args[1].Int(),
+                    args[2].String(),
+                    args[3].Int(),
+                    args[modifiers].Int(),
+                    nextSessionID,
+                    desktopSessionSlots,
+                )
+
+                if err == nil && len(starts) != 0 {
+                    return sessionResult(starts)
+                }
+            } else {
+                ran, err = guest.EntryKey(args[1].Int(), args[2].String(), args[3].Int(), args[modifiers].Int())
+            }
 
             if err != nil && !guest.Stopped() {
                 return map[string]any{"warning": err.Error()}
@@ -805,6 +829,18 @@ func action(_ js.Value, args []js.Value) (result any) {
 
             if err == nil && !changed {
                 return map[string]any{"unchanged": true}
+            }
+
+        case "entryEdit":
+            err = guest.TryEntryEdit(args[1].Int(), readDraft(args[3]), readDraft(args[2]))
+
+            //the PM owner decides whether a complete replacement fits
+            if errors.Is(err, pm.ErrEntryOverflow) {
+                err = nil
+            }
+
+            if err != nil && !guest.Stopped() {
+                return map[string]any{"warning": err.Error()}
             }
 
         case "field":

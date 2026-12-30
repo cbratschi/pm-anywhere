@@ -69,6 +69,8 @@ function deferInput(args) {
 
         case 'focusField':
 
+        case 'entryEdit':
+
         case 'entryKey':
 
         case 'field':
@@ -206,7 +208,10 @@ function bindToolbarButton(b, handle) {
     b.onpointerdown = (event) => {
         if (event.isPrimary && event.button === primaryButton && !b.disabled) {
             b.setPointerCapture(event.pointerId);
-            prepareControlPress(event, guest.buttons.find((button) => button.handle === handle));
+            prepareControlPress(
+                event,
+                guest.buttons.find((button) => button.handle === handle),
+            );
             point('down', event);
         }
     };
@@ -365,9 +370,13 @@ function dismiss(cancel = true) {
         closeSubmenu(menu);
     }
 
-    menu.remove();
+    const root = menu;
+
+    root.remove();
 
     menu = null;
+
+    endTrackedLayer(root, root);
 
     if (cancel && context && context === guest?.context?.handle) {
         send('dismissContext');
@@ -396,10 +405,14 @@ function popup(anchor, items, context) {
     menu.anchor = anchor;
     menu.layers = [menu];
     menu.context = context?.handle;
+    menu.frameID = guest?.frameID;
+    menu.dialogID = guest?.dialogID;
 
     anchor.setAttribute('aria-expanded', 'true');
 
     if (anchor.parentElement === el('menus')) {
+        menu.submenuID = anchor.submenuID;
+
         requestMenuLayer(menu, items);
 
         return;
@@ -448,9 +461,10 @@ function requestMenuLayer(layer, items) {
         layer.pending = false;
 
         const box = anchor.getBoundingClientRect();
-        const entries = layer.parentButton
-            ? (trackSubmenu(layer.submenuID, true) ?? items)
-            : (anchor.menuItems ?? items);
+        const branch = trackSubmenu(layer.submenuID, true);
+        const entries = branch ?? anchor.menuItems ?? items;
+
+        layer.tracking = branch !== undefined;
 
         if (layer.parentButton) {
             menuLayer(layer, entries, box.right, box.top);
@@ -508,22 +522,40 @@ function closeSubmenu(root) {
     parent.setAttribute('aria-expanded', 'false');
     child.remove();
 
-    if (!child.pending && child.submenuID != null) {
-        /** Pair WM_MENUEND only with an initialized menu of this owner. */
-        function end() {
-            if (root.context === guest?.context?.handle) {
-                trackSubmenu(child.submenuID, false);
-            }
-        }
+    endTrackedLayer(root, child);
 
-        if (guest?.busy) {
-            pendingInput.push(end);
-        } else {
-            end();
+    return parent;
+}
+
+/**
+ * Pairs each successful WM_INITMENU with WM_MENUEND for the same owner.
+ * A busy guest must finish before it can process the notification.
+ * @param {HTMLElement} root Original tracked menu.
+ * @param {HTMLElement} layer Dismissed heading or nested cascade.
+ */
+function endTrackedLayer(root, layer) {
+    if (!layer.tracking) {
+        return;
+    }
+
+    layer.tracking = false;
+
+    /** Avoid delivering a delayed notification to a replacement frame. */
+    function end() {
+        if (
+            root.context === guest?.context?.handle &&
+            root.frameID === guest?.frameID &&
+            root.dialogID === guest?.dialogID
+        ) {
+            trackSubmenu(layer.submenuID, false);
         }
     }
 
-    return parent;
+    if (guest?.busy) {
+        pendingInput.push(end);
+    } else {
+        end();
+    }
 }
 
 /**
@@ -794,6 +826,7 @@ function menus() {
         const b = button('', () => (menu?.anchor === b ? dismiss() : popup(b, b.menuItems)));
 
         b.menuItems = item.children;
+        b.submenuID = item.id;
 
         caption(b, item.label, labels[index]);
         b.setAttribute('role', 'menuitem');

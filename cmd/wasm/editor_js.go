@@ -12,6 +12,15 @@ import (
 // comes from the active client, independent of suspended owner snapshots.
 var editorLayout pm.EditorLayout
 
+// readDraft copies one text and selection snapshot from a live host editor.
+func readDraft(request js.Value) pm.EditorDraft {
+    return pm.EditorDraft{
+        Text:   request.Get("text").String(),
+        Anchor: request.Get("anchor").Int(),
+        Cursor: request.Get("cursor").Int(),
+    }
+}
+
 // editLayer converts the DOM widget selection into PM insertion positions.
 // The action is local to the host. It never dispatches a guest message,
 // advances a suspended worker or changes the current guest clipboard.
@@ -26,17 +35,13 @@ func editLayer(request js.Value) any {
 
     dpi := displayDPI()
     scale := float64(dpi) / baseDPI
-    draft := pm.EditorDraft{
-        Text:   request.Get("text").String(),
-        Anchor: request.Get("anchor").Int(),
-        Cursor: request.Get("cursor").Int(),
-        Action: action,
-        Extend: request.Get("extend").Bool(),
-        Point: image.Pt(
-            int(math.Round(request.Get("x").Float() * scale)),
-            int(math.Round(request.Get("y").Float() * scale)),
-        ),
-    }
+    draft := readDraft(request)
+    draft.Action = action
+    draft.Extend = request.Get("extend").Bool()
+    draft.Point = image.Pt(
+        int(math.Round(request.Get("x").Float() * scale)),
+        int(math.Round(request.Get("y").Float() * scale)),
+    )
 
     field := pm.FieldView{
         ControlBox: pm.ControlBox{

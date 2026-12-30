@@ -300,7 +300,12 @@ func icons(src []pm.IconRun) []any {
 // popup serializes one desktop child, including its PM stacking rank.
 func (b *paintBatch) popup(p *pm.PopupView) map[string]any {
     data := box(p.ControlBox)
-    data["marks"], data["runs"], data["icons"] = marks(p.Marks), b.textRuns(p.Runs), icons(p.Icons)
+    content := &pm.ClientView{Width: p.W, Height: p.H, Marks: p.Marks, Icons: p.Icons}
+
+    //dense GPI bitmaps cannot be represented by solid-color rectangles
+    b.clientControls(data, content)
+
+    data["runs"] = b.textRuns(p.Runs)
     data["handle"], data["serial"], data["delay"] = p.Handle, p.Serial, p.Delay
     data["order"] = p.Order
 
@@ -404,6 +409,7 @@ func fields(src []pm.FieldView) []any {
                 data["disabled"] = f.ListDisabled
                 data["rows"] = box(f.ListAreas.Rows)
                 data["bar"] = box(f.ListAreas.Bar)
+                data["horizontal"] = f.ListAreas.Horizontal
             }
 
             data["editable"] = f.Editable

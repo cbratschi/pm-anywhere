@@ -156,8 +156,10 @@ button img[src="logo.svg"] {
     position: absolute;
     width: min(var(--pm-frame-width), 100%);
     height: min(var(--pm-frame-height), 100%);
-    min-width: min(max(var(--pm-min-width), var(--toolbar-width, 0px)), 100%);
-    min-height: min(var(--pm-min-height), 100%);
+    /* An explicit PM size can be smaller than the host's default tracking limits. */
+    --document-minimum: min(var(--pm-min-width), var(--requested-width, 100%));
+    min-width: min(max(var(--document-minimum), var(--toolbar-width, 0px)), 100%);
+    min-height: min(var(--pm-min-height), var(--requested-height, 100%), 100%);
     max-width: 100%;
     max-height: 100%;
     overflow: hidden;

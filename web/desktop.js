@@ -281,7 +281,11 @@ function fitWorkspace(node) {
         const natural = 1;
         const width = Math.max(natural, Number(node.dataset.clientWidth));
         const height = Math.max(natural, Number(node.dataset.clientHeight));
-        const scale = Math.min(natural, workspace.clientWidth / width, workspace.clientHeight / height);
+        const scale = Math.min(
+            natural,
+            workspace.clientWidth / width,
+            workspace.clientHeight / height,
+        );
 
         node.style.setProperty('--surface-scale', String(scale || natural));
 
@@ -389,7 +393,7 @@ function rememberDrag(node, start) {
 }
 
 /**
- * Applies a measured PM dialog size. Keep the same bounds on the frozen
+ * Applies a PM frame or dialog size. Keep the same bounds on the frozen
  * owner and the live frame that replaces it when the modal loop returns.
  * @param {object} task Desktop session.
  * @param {object} data Outer size, optional owner depth and centering policy.
@@ -400,6 +404,11 @@ function fitWindow(task, data) {
 
     if (!node || !(data.width > 0 && data.height > 0)) {
         return;
+    }
+
+    if (data.requested && !state) {
+        node.style.setProperty('--requested-width', data.width + 'px');
+        node.style.setProperty('--requested-height', data.height + 'px');
     }
 
     node.style.width = data.width + 'px';
@@ -719,7 +728,7 @@ function launch(key, { file, inputs, options, owner, handle, kit, start, family,
  * its drive. A standalone IPF book opens in a separate reader, even while
  * another program has focus.
  * @param {FileList|File[]} files Files explicitly selected or dropped by the user.
- * @param {object} [options] Archive member, private launcher arguments and virtual directory.
+ * @param {object} [options] Archive member, folder mode, private launcher arguments and virtual directory.
  */
 function openFiles(files, options) {
     const selected = Array.from(files);
@@ -990,10 +999,10 @@ function onSessionMessage(event) {
             break;
 
         case 'newSession': {
-            const { documents, ...start } = data.start;
+            const { input, launches } = data.start;
 
-            for (const name of documents) {
-                launch(task.key, { start: { ...start, document: name }, family: task.family });
+            for (const program of launches) {
+                launch(task.key, { start: { ...program, input }, family: task.family });
             }
 
             break;
@@ -1071,6 +1080,7 @@ function onSessionMessage(event) {
             if (data.placement) {
                 node.dataset.clientWidth = String(data.placement.width);
                 node.dataset.clientHeight = String(data.placement.height);
+
                 node.classList.remove('compact');
             }
 
@@ -1097,6 +1107,10 @@ function onSessionMessage(event) {
 
         case 'fit':
             fitWindow(task, data);
+
+            if (data.fitID !== undefined) {
+                sendTo(task, 'measureClient', { fitID: data.fitID });
+            }
 
             break;
 
@@ -1297,6 +1311,29 @@ function fitDesktop() {
     }
 }
 
+/**
+ * Opens the selected ZIP as a folder. The picker can return unrelated files
+ * despite its accept filter. Keep the current desktop intact on cancellation.
+ * @param {Event} event Change event from the archive picker.
+ */
+function selectZipFolder(event) {
+    const [archive] = event.target.files;
+
+    event.target.value = '';
+
+    if (!archive) {
+        return;
+    }
+
+    if (!/\.zip$/i.test(archive.name)) {
+        report(local('Choose a ZIP file.', 'Eine ZIP-Datei auswählen.'));
+
+        return;
+    }
+
+    openFiles([archive], { zipFolder: true });
+}
+
 new ResizeObserver(fitDesktop).observe(workspace);
 
 window.ondragover = (event) => event.preventDefault();
@@ -1308,6 +1345,11 @@ byId('launch').onclick = () => {
     closeMenus();
     byId('file').click();
 };
+byId('openZipFolder').onclick = () => {
+    closeMenus();
+    byId('zipFolder').click();
+};
+byId('zipFolder').onchange = selectZipFolder;
 byId('openHelp').onclick = () => {
     closeMenus();
     byId('helpFiles').click();

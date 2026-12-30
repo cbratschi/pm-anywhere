@@ -32,7 +32,6 @@ async function fileDemo() {
                 asset('demos/file-browser/' + name),
             ),
         );
-
         const options = { member: 'FBROWSER.EXE', example: 'files', arguments: 'C:\\' };
 
         await load('fbrowser.zip', zip, options, 'NOTES.TXT', notes, 'HELLO.XML', xml);
@@ -216,6 +215,70 @@ function textOrigin(value, scale, origin = 0) {
     return Math.round((origin + value) * scale) / scale - origin;
 }
 
+// A title drag can change the compositor origin without a PM repaint.
+let glyphFrameObserver;
+
+/**
+ * Track the CSS pixel origin used to composite an embedded session. A frame
+ * can move while its guest continues displaying the same glyph canvases.
+ * Standalone sessions use the default origin at the document's top left.
+ */
+function trackGlyphFrame() {
+    const session = window.frameElement;
+
+    if (glyphFrameObserver || !session?.parentElement) {
+        return;
+    }
+
+    /** Publish the iframe's rounded CSS origin before device scaling. */
+    function updateOrigin() {
+        const box = session.getBoundingClientRect();
+        const style = document.documentElement.style;
+
+        style.setProperty('--pm-frame-x', String(Math.round(box.left)));
+        style.setProperty('--pm-frame-y', String(Math.round(box.top)));
+    }
+
+    glyphFrameObserver = new MutationObserver(updateOrigin);
+
+    glyphFrameObserver.observe(session.parentElement, { attributeFilter: ['style', 'class'] });
+    updateOrigin();
+}
+
+/**
+ * Preserve one physical pixel per guest sample. A fractional CSS canvas
+ * width can round before device scaling and filter the original ink twice.
+ * Keep the canvas at its intrinsic size and the parent at the logical size
+ * for hit testing. Translate the canvas to the nearest physical pixel.
+ * @param {HTMLElement} run Label or command containing the canvas.
+ * @param {HTMLCanvasElement} canvas Guest rasterized at the display scale.
+ * @param {number} scale Number of physical pixels per CSS pixel.
+ * @param {number} x Horizontal CSS coordinate inside the iframe.
+ * @param {number} y Vertical CSS coordinate inside the iframe.
+ */
+function placeGlyphCanvas(run, canvas, scale, x, y) {
+    run.style.width = canvas.style.width;
+    run.style.height = canvas.style.height;
+
+    canvas.style.width = '';
+    canvas.style.height = '';
+    canvas.style.transformOrigin = 'top left';
+
+    /**
+     * Compute the fractional correction for one axis in CSS pixels.
+     * @param {string} axis Coordinate name.
+     * @param {number} coordinate Absolute position in the session document.
+     * @returns {string} CSS length tracking future desktop moves.
+     */
+    function correction(axis, coordinate) {
+        const point = `(var(--pm-frame-${axis}, 0) + ${Math.round(coordinate)})`;
+
+        return `calc((round(nearest, ${point} * ${scale}, 1) / ${scale} - ${point}) * 1px)`;
+    }
+
+    canvas.style.transform = `translate(${correction('x', x)}, ${correction('y', y)}) scale(${1 / scale})`;
+}
+
 /**
  * Places guest text runs at physical pixel boundaries.
  * @param {HTMLElement|DocumentFragment} parent Destination for PM text.
@@ -225,11 +288,22 @@ function textOrigin(value, scale, origin = 0) {
  */
 function textLayer(parent, runs, action, pane) {
     const scale = Math.max(1, Math.min(devicePixelRatio, 4));
+    const container = pane ?? parent;
+    const fractional =
+        !Number.isInteger(scale) &&
+        container.isConnected &&
+        CSS.supports('left', 'round(nearest, 1px, 1px)');
+
+    if (fractional) {
+        trackGlyphFrame();
+    }
 
     let bounds;
 
     for (const [x, y, ink, text, rgb, art] of runs) {
         const owner = art?.editorOwner;
+        //editor glyphs share the origin used by the caret and draft surface
+        const alignCanvas = fractional && art && !owner;
         const click = action?.(x, y, ink);
         const run = click ? button('', click) : document.createElement('span');
 
@@ -243,14 +317,22 @@ function textLayer(parent, runs, action, pane) {
         }
 
         if (art) {
-            run.append(glyphCanvas(art, text));
+            const canvas = glyphCanvas(art, text);
+
+            if (alignCanvas) {
+                bounds ??= container.getBoundingClientRect();
+
+                placeGlyphCanvas(run, canvas, scale, bounds.left + x, bounds.top + y);
+            }
+
+            run.append(canvas);
         } else {
             run.textContent = text;
         }
 
         Object.assign(run.style, {
-            left: textOrigin(x, scale, owner ? bounds?.left : undefined) + 'px',
-            top: textOrigin(y, scale, owner ? bounds?.top : undefined) + 'px',
+            left: (alignCanvas ? x : textOrigin(x, scale, owner ? bounds?.left : undefined)) + 'px',
+            top: (alignCanvas ? y : textOrigin(y, scale, owner ? bounds?.top : undefined)) + 'px',
             color: '#' + rgb.toString(16).padStart(6, '0'),
         });
         parent.append(run);
@@ -427,7 +509,7 @@ function paintPopup(layer, view, offsets) {
         width: view.width + 'px',
         height: `min(${view.height}px, 100%)`,
     });
-    layer.replaceChildren(marksLayer(layer, view.marks, view.height));
+    layer.replaceChildren(controlLayer(layer, view));
     iconLayer(layer, view.icons);
     textLayer(layer, view.runs);
 
@@ -640,7 +722,6 @@ const comboListHandle = 0; // NULLHANDLE identifies an expanded combo.
 const listBorder = 2; // One logical pixel at each edge of the list.
 const minListRows = 2; // HTML selects enter list mode only above one visible row.
 
-
 /**
  * Uses the same PM row painter and scrollbar as the native host.
  * The select retains keyboard, pointer and accessibility behavior.
@@ -672,6 +753,7 @@ function choiceScroll(list, field) {
     let timer;
     let origin = field.listTop;
     let applied;
+    let horizontalRemainder = 0;
 
     bar.className = listHandle ? 'pmListBar' : 'pmChoiceBar';
     rows.className = listHandle ? 'pmChoiceRows' : 'pmChoiceRows pmPopupRows';
@@ -740,8 +822,12 @@ function choiceScroll(list, field) {
      * @param {KeyboardEvent} event Key for the expanded drop-down.
      */
     function navigate(event) {
-        if (listHandle || event.isComposing || event.defaultPrevented ||
-            !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) {
+        if (
+            listHandle ||
+            event.isComposing ||
+            event.defaultPrevented ||
+            !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)
+        ) {
             return;
         }
 
@@ -880,11 +966,26 @@ function choiceScroll(list, field) {
         }
     };
 
-    /** Wheel motion over the bar belongs to this list and never its owner. */
-    bar.onwheel = (event) => {
+    /**
+     * Direct horizontal gestures to the PM list under the pointer. Native
+     * vertical scrolling still owns ordinary wheel events over the rows.
+     * @param {WheelEvent} event Wheel or high-resolution trackpad motion.
+     */
+    function listWheel(event) {
+        if (event.ctrlKey || list.disabled) {
+            return;
+        }
+
+        scrollList();
+
+        const pan = field.horizontal && event.deltaX !== 0;
+
+        if (!pan && event.currentTarget !== bar) {
+            return;
+        }
+
         event.preventDefault();
         event.stopPropagation();
-        scrollList();
 
         const unit =
             event.deltaMode === WheelEvent.DOM_DELTA_LINE
@@ -893,8 +994,37 @@ function choiceScroll(list, field) {
                   ? height
                   : 1;
 
-        list.scrollTop += event.deltaY * unit;
-    };
+        if (event.deltaY) {
+            list.scrollTop += event.deltaY * unit;
+
+            if (pan) {
+                // Commit both axes before a guest notification can rebuild the list.
+                update('scroll');
+            }
+        }
+
+        if (pan) {
+            const box = list.getBoundingClientRect();
+            const step =
+                event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+                    ? field.rows.width
+                    : event.deltaMode === WheelEvent.DOM_DELTA_LINE
+                      ? rowHeight
+                      : field.rows.width / box.width;
+
+            horizontalRemainder += event.deltaX * step;
+
+            const pels = Math.trunc(horizontalRemainder);
+
+            if (pels && Number.isFinite(pels)) {
+                horizontalRemainder -= pels;
+
+                send('listPan', listHandle, pels);
+            }
+        }
+    }
+
+    bar.onwheel = listWheel;
     bar.oncontextmenu = (event) => event.preventDefault();
 
     /** The first selected item and LIT_CURSOR can be many pages apart. */
@@ -917,7 +1047,7 @@ function choiceScroll(list, field) {
     }
 
     list.addEventListener('pointerdown', scrollList);
-    list.addEventListener('wheel', scrollList);
+    list.addEventListener('wheel', listWheel, { passive: false });
     list.addEventListener('keydown', navigate);
     list.addEventListener('input', paintRows);
     list.addEventListener('focus', paintRows);
@@ -930,7 +1060,7 @@ function choiceScroll(list, field) {
         clearTimeout(timer);
 
         list.removeEventListener('pointerdown', scrollList);
-        list.removeEventListener('wheel', scrollList);
+        list.removeEventListener('wheel', listWheel);
         list.removeEventListener('keydown', navigate);
         list.removeEventListener('input', paintRows);
         list.removeEventListener('focus', paintRows);
@@ -965,8 +1095,10 @@ function bindCombo(node, field) {
         const bottom = field.y + field.height;
         const parent = node.parentElement;
         const strip = parent.closest('#toolbar');
-        const below = (strip ? frame.getBoundingClientRect().bottom - parent.getBoundingClientRect().top :
-            parent.clientHeight) - bottom;
+        const below =
+            (strip
+                ? frame.getBoundingClientRect().bottom - parent.getBoundingClientRect().top
+                : parent.clientHeight) - bottom;
         const room = Math.max(below, field.y);
         const rows = Math.min(maxComboRows, node.options.length);
         const height = Math.min(rows * field.rowHeight + listBorder, room);
@@ -1068,14 +1200,92 @@ function bindCombo(node, field) {
 }
 
 /**
+ * Reads text and the directional selection as a single editor state.
+ * @param {HTMLTextAreaElement|HTMLInputElement} input The active host editor.
+ * @returns {{text:string,anchor:number,cursor:number}} Offsets in the current text.
+ */
+function readEditorDraft(input) {
+    const backward = input.selectionDirection === 'backward';
+
+    return {
+        text: input.value,
+        anchor: backward ? input.selectionEnd : input.selectionStart,
+        cursor: backward ? input.selectionStart : input.selectionEnd,
+    };
+}
+
+/**
+ * Sends one complete user edit to WC_ENTRYFIELD. The owner can increase
+ * the limit and request a retry in EN_OVERFLOW. A DOM length restriction
+ * would discard the attempted character or part of a paste too early.
+ * @param {HTMLInputElement} input The single-line text editor.
+ * @param {object} field Current PM control description.
+ */
+function bindEntryChanges(input, field) {
+    let pending;
+    let composing = false;
+
+    /** Save the original selection even when a paste replaces several characters. */
+    function remember() {
+        if (!composing) {
+            pending = readEditorDraft(input);
+        }
+    }
+
+    /** Submit a completed edit once, excluding temporary IME text. */
+    function changed() {
+        if (composing || input.readOnly || !input.isConnected) {
+            return;
+        }
+
+        const before = pending ?? field;
+        const after = readEditorDraft(input);
+
+        pending = undefined;
+
+        if (
+            before.text === after.text &&
+            before.anchor === after.anchor &&
+            before.cursor === after.cursor
+        ) {
+            return;
+        }
+
+        if (after.text.length > field.limit && after.text.length >= before.text.length) {
+            // Until the owner accepts the change, keep the whole old selection.
+            input.value = before.text;
+
+            input.setSelectionRange(
+                Math.min(before.anchor, before.cursor),
+                Math.max(before.anchor, before.cursor),
+                before.cursor < before.anchor ? 'backward' : 'forward',
+            );
+        }
+
+        send('entryEdit', field.handle, after, before);
+    }
+
+    input.addEventListener('beforeinput', remember);
+    input.addEventListener('input', changed);
+    input.addEventListener('compositionstart', () => {
+        remember();
+
+        composing = true;
+    });
+    input.addEventListener('compositionend', () => {
+        composing = false;
+
+        changed();
+    });
+}
+
+/**
  * Sends the live selection before PM inspects an entry or multiline editor.
  * @param {HTMLTextAreaElement|HTMLInputElement} input Host editor with LF line breaks.
  * @param {object} field Snapshot from the last visible PM page.
  */
 function commitEditor(input, field) {
-    const backward = input.selectionDirection === 'backward';
-    const anchor = backward ? input.selectionEnd : input.selectionStart;
-    const cursor = backward ? input.selectionStart : input.selectionEnd;
+    const { anchor, cursor } = readEditorDraft(input);
 
     if (
         input.value === field.text &&
@@ -1206,9 +1416,7 @@ function attachEditorSurface(input, field) {
             return false;
         }
 
-        const backward = input.selectionDirection === 'backward';
-        const anchor = focused ? (backward ? input.selectionEnd : input.selectionStart) : 0;
-        const cursor = focused ? (backward ? input.selectionStart : input.selectionEnd) : 0;
+        const { anchor, cursor } = readEditorDraft(input);
 
         if (
             action === 'type' &&
@@ -1424,7 +1632,6 @@ function attachEditorSurface(input, field) {
     input.addEventListener('selectionchange', () => update('type'));
     input.addEventListener('select', () => update('type'));
     input.addEventListener('keyup', () => update('type'));
-
 }
 
 /**
@@ -1466,7 +1673,13 @@ function addFieldEditor(parent, field, before) {
     input.dataset.handle = field.handle;
     input.dataset.selectSerial = field.selectSerial ?? '';
     input.defaultValue = field.text;
-    input.maxLength = field.limit;
+
+    if (field.multiline || field.inPlace || field.choices) {
+        input.maxLength = field.limit;
+    } else {
+        bindEntryChanges(input, field);
+    }
+
     input.readOnly = Boolean(field.readOnly);
     input.autocomplete = 'off';
     input.spellcheck = false;
@@ -1646,7 +1859,7 @@ function bindList(node, field) {
         event.stopPropagation();
 
         const box = node.getBoundingClientRect();
-        const y = (event.clientY - box.top) * field.rows.height / box.height;
+        const y = ((event.clientY - box.top) * field.rows.height) / box.height;
         const row = field.listTop + Math.floor(y / field.rowHeight);
 
         if (y < 0 || y >= field.rows.height || row >= node.options.length) {
@@ -1665,8 +1878,12 @@ function bindList(node, field) {
 
     /** Leave dialog traversal and shortcuts to the enclosing PM window. */
     node.onkeydown = (event) => {
-        if (event.isComposing ||
-            ![' ', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Enter'].includes(event.key)) {
+        if (
+            event.isComposing ||
+            ![' ', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Enter'].includes(
+                event.key,
+            )
+        ) {
             return;
         }
 
@@ -1734,6 +1951,7 @@ function clipField(node, field) {
  */
 function fieldLayer(parent, fields, anchors = new Map()) {
     const retained = anchors.values();
+
     let before = retained.next().value ?? null;
 
     for (const f of fields || []) {
@@ -1877,6 +2095,7 @@ function drivePicker() {
     const free = [...'DEFGHIJKLMNOPQRSTUVWXYZ'].filter((l) => !letters.includes(l));
 
     el('roots').textContent = [...letters].map((letter) => letter + ':\\').join('  ');
+
     el('letter').replaceChildren(...free.map((l) => new Option(l + ':', l)));
 
     el('mountControls').hidden = !free.length;
@@ -2015,22 +2234,16 @@ function bindFrameScroll(pane) {
 
         const view = guest?.canvas ?? guest?.browser;
 
-        if (
-            (!view?.scrollWidth && !view?.scrollControls) ||
-            guest.busy ||
-            menu
-        ) {
+        if ((!view?.scrollWidth && !view?.scrollControls) || guest.busy || menu) {
             return;
         }
 
         const bounds = pane.getBoundingClientRect();
         const x = Math.floor(event.clientX - bounds.left);
         const y = Math.floor(event.clientY - bounds.top);
-        const child =
-            view.scrollControls?.find(
-                (box) =>
-                    x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height,
-            );
+        const child = view.scrollControls?.find(
+            (box) => x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height,
+        );
 
         if (!child && !view.scrollWidth) {
             return;
@@ -2216,7 +2429,10 @@ function bindFileBrowser() {
         if (event.currentTarget === bar) {
             const strip = bar.getBoundingClientRect();
 
-            return [Math.round(event.clientX - strip.left), Math.round(event.clientY - strip.bottom)];
+            return [
+                Math.round(event.clientX - strip.left),
+                Math.round(event.clientY - strip.bottom),
+            ];
         }
 
         //fractional host coordinates can land just short of a logical pixel
@@ -2534,7 +2750,8 @@ function bindFileBrowser() {
          */
         (e) => {
             const bars = (guest?.canvas ?? guest?.browser)?.scrollControls;
-            const horizontal = bars?.some((bar) => bar.width > bar.height) &&
+            const horizontal =
+                bars?.some((bar) => bar.width > bar.height) &&
                 Math.abs(e.deltaX) > Math.abs(e.deltaY);
             const delta = horizontal ? e.deltaX : e.deltaY;
 

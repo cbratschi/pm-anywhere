@@ -4,6 +4,7 @@ import (
     "archive/zip"
     "bytes"
     "io"
+    "strings"
     "syscall/js"
     "testing"
 
@@ -109,7 +110,17 @@ func TestInvalidExport(t *testing.T) {
 
     m := &pm.Machine{Drive: pm.NewDrive(), Name: program}
 
-    for _, path := range []string{program, valid, other, hidden} {
+    //CP850 rejects the name before it can enter the drive. The download
+    //filter must independently reject the same control in a stale request.
+    if _, err := m.Drive.Put(hidden, []byte(hidden)); err == nil {
+        t.Fatal("imported a right-to-left override in a guest filename")
+    }
+
+    if strings.IndexFunc(hidden, unsafeExportCharacter) < 0 {
+        t.Fatal("export filter accepted a hidden extension")
+    }
+
+    for _, path := range []string{program, valid, other} {
         if _, err := m.Drive.Put(path, []byte(path)); err != nil {
             t.Fatal(err)
         }
