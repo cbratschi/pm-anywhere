@@ -156,6 +156,10 @@ func TestSoundBlasterProbe(t *testing.T) {
     seen := map[string]bool{}
 
     for _, r := range v.Runs {
+        if r.Text == "220" && !r.clip.Empty() {
+            t.Fatalf("the adjacent port caption clipped the detected address to %v", r.clip)
+        }
+
         seen[r.Text] = true
     }
 

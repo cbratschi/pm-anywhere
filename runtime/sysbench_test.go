@@ -193,10 +193,7 @@ func TestSysbenchDialogRedraw(t *testing.T) {
     m := loadSysbench(t)
 
     confirmSysbench(t, m)
-
-    if size := m.sizes[m.frameHWND]; size != (pair{640, 420}) {
-        t.Fatal("results inherited the splash window size", size)
-    }
+    checkSysbenchResultSize(t, m)
 
     if err := m.Command(sysbenchExpandAll); err != nil {
         t.Fatal(err)
@@ -233,6 +230,47 @@ func TestSysbenchDialogRedraw(t *testing.T) {
             t.Fatal("Machine data changed the results", size)
         }
     }
+}
+
+// checkSysbenchResultSize verifies the frame requested by the original
+// program before its configuration notebook opens. Closing the notebook
+// must restore that surface and leave the pending host request intact.
+func checkSysbenchResultSize(t *testing.T, m *Machine) {
+    t.Helper()
+
+    //SysBench 0.9.5d requests these outer dimensions with WinSetWindowPos
+    //after querying the default 1280 by 800 PM desktop
+    const (
+        frameWidth  = 636
+        frameHeight = 795
+    )
+
+    surface := pair{
+        frameWidth - 2 * systemValue(svCxSizeBorder),
+        frameHeight - 2 * systemValue(svCySizeBorder) - systemValue(svCyTitleBar) -
+            systemValue(svCyMenu) - systemValue(svCyBorder),
+    }
+    client := pair{surface[0] - systemValue(svCxVScroll), surface[1]}
+    width, height := m.TakeClientSize()
+
+    if outer, _ := m.frameBounds(); outer != (pair{frameWidth, frameHeight}) {
+        t.Fatalf("unexpected results frame %v, want %dx%d", outer, frameWidth, frameHeight)
+    }
+
+    if (pair{width, height}) != surface || m.sizes[m.frameHWND] != surface ||
+        m.sizes[m.clientHWND] != client {
+        t.Fatalf(
+            "results request %dx%d, surface %v, client %v, want surface %v and client %v",
+            width,
+            height,
+            m.sizes[m.frameHWND],
+            m.sizes[m.clientHWND],
+            surface,
+            client,
+        )
+    }
+
+    sysbenchPixels(t, m, surface)
 }
 
 // sysbenchPixels renders the entire result tree at 96 DPI and checks that

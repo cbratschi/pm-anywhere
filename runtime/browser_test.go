@@ -190,7 +190,6 @@ func TestFileBrowserNavigation(t *testing.T) {
         t.Fatalf("host replaced the typed entry with %q", m.Browser().Address)
     }
 
-
     browserLine(t, m, "Line 0")
     ok(m.Scroll(true, true))
 
@@ -216,6 +215,7 @@ func TestFileBrowserNavigation(t *testing.T) {
     )
 
     var trace strings.Builder
+
     m.Trace = &trace
 
     ok(m.Click(row.X + insideName, row.Y + insideLine))
@@ -851,9 +851,9 @@ func TestFileBrowserCapture(t *testing.T) {
     }
 
     const (
-        pastIcon = 29 // End just beyond the folder pane's icon column.
-        aboveName = 10 // Most of a line above the name, in PM pels.
-        lastMotion = 1 // Final diagonal step between motion and button up.
+        pastIcon   = 29 // End just beyond the folder pane's icon column.
+        aboveName  = 10 // Most of a line above the name, in PM pels.
+        lastMotion = 1  // Final diagonal step between motion and button up.
     )
 
     endX, endY := row.X - pastIcon, row.Y - aboveName

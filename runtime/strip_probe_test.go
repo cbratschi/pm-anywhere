@@ -132,13 +132,14 @@ func editStripField(t *testing.T, m *Machine, f FieldView, value string) {
 // Set PMANYWHERE_TEST_PMSTRIP to the same private EXE used on OS/2.
 func TestStripProbe(t *testing.T) {
     const (
-        bodyHeight = 312 // Initial height of FID_CLIENT in PM pels.
-        topHeight  = 58  // Height reserved by WM_FORMATFRAME inside the frame.
-        perBand    = 2   // PMSTRIP places A and B above C and D.
-        rail       = 112 // RailWidth reserved at the left of FID_CLIENT.
-        travel     = 52  // GroupAltX minus GroupX in local PM pels.
-        bodyB      = 199 // GroupBodyY plus GroupFieldY, from the client's bottom.
-        success    = 0   // Normal application exit.
+        bodyHeight  = 312 // Initial height of FID_CLIENT in PM pels.
+        topHeight   = 58  // Height reserved by WM_FORMATFRAME inside the frame.
+        perBand     = 2   // PMSTRIP places A and B above C and D.
+        rail        = 112 // RailWidth reserved at the left of FID_CLIENT.
+        travel      = 52  // GroupAltX minus GroupX in local PM pels.
+        groupHeight = 42  // GroupH in PMSTRIP.PAS. B is centered vertically inside it.
+        groupBottom = 190 // GroupBodyY places the group in FID_CLIENT.
+        success     = 0   // Normal application exit.
     )
 
     m := runControlSample(t, "PMANYWHERE_TEST_PMSTRIP")
@@ -198,8 +199,12 @@ func TestStripProbe(t *testing.T) {
     client := stripEntries(t, m, docked.body, perBand + 1)
     nested := client[stripFieldB]
 
+    //the group centers B including its equal top and bottom margins
+    bottom := groupBottom + (groupHeight - b.H) / 2
+
     if top[stripFieldA].Handle != a.Handle || nested.Handle != b.Handle ||
-        nested.X != b.X + travel + rail || nested.Y != docked.body.Height - bodyB - b.H ||
+        nested.W != b.W || nested.H != b.H ||
+        nested.X != b.X + travel + rail || nested.Y != docked.body.Height - bottom - b.H ||
         nested.Text != "second" {
         t.Fatal("PMSTRIP failed to move the same nested field into FID_CLIENT")
     }

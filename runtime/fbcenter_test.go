@@ -49,6 +49,7 @@ func centerSession(t *testing.T) *Machine {
     }
 
     t.Cleanup(m.Close)
+    m.SetSessionPrograms(inputs.SessionImages)
     inputs.Times.Apply(m.Drive)
 
     if err := m.Run(); err != nil {
