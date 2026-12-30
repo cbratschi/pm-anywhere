@@ -174,6 +174,7 @@ func (c exportCatalog) registerDOS() {
 
     msg := c.module("MSG")
 
+    msg.add(4, "DosInsertMessage", (*Machine).dosInsertMessage)
     msg.add(6, "DosTrueGetMessage", (*Machine).dosTrueGetMessage)
 }
 
@@ -192,6 +193,8 @@ func (c exportCatalog) registerPM() {
     pmwin.add(708, "WinCompareStrings", (*Machine).winCompareStrings)
     pmwin.add(709, "WinCopyAccelTable", (*Machine).winCopyAccelTable)
     pmwin.add(710, "WinCopyRect", (*Machine).winCopyRect)
+    pmwin.add(711, "WinCpTranslateChar", (*Machine).winCpTranslateChar)
+    pmwin.add(712, "WinCpTranslateString", (*Machine).winCpTranslateString)
     pmwin.add(713, "WinCreateAccelTable", (*Machine).winCreateAccelTable)
     pmwin.add(714, "WinCreateAtomTable", (*Machine).winCreateAtomTable)
     pmwin.add(715, "WinCreateCursor", (*Machine).winCreateCursor)
@@ -259,9 +262,11 @@ func (c exportCatalog) registerPM() {
     pmwin.add(787, "WinMapDlgPoints", (*Machine).winMapDlgPoints)
     pmwin.add(788, "WinMapWindowPoints", (*Machine).winMapWindowPoints)
     pmwin.add(789, "WinMessageBox", (*Machine).winMessageBox, mayOpenModal)
+    pmwin.add(791, "WinNextChar", (*Machine).winNextChar)
     pmwin.add(792, "WinOffsetRect", (*Machine).winOffsetRect)
     pmwin.add(793, "WinOpenClipbrd", (*Machine).winOpenClipbrd)
     pmwin.add(794, "WinOpenWindowDC", (*Machine).winOpenWindowDC)
+    pmwin.add(795, "WinPrevChar", (*Machine).winPrevChar)
     pmwin.add(796, "WinProcessDlg", (*Machine).winProcessDlg, mayOpenModal)
     pmwin.add(797, "WinPtInRect", (*Machine).winPtInRect)
     pmwin.add(798, "WinQueryAccelTable", (*Machine).winQueryAccelTable)
@@ -336,11 +341,14 @@ func (c exportCatalog) registerPM() {
     pmwin.add(883, "WinShowWindow", (*Machine).winShowWindow)
     pmwin.add(884, "WinStartTimer", (*Machine).winStartTimer)
     pmwin.add(885, "WinStopTimer", (*Machine).winStopTimer)
+    pmwin.add(886, "WinSubstituteStrings", (*Machine).winSubstituteStrings)
     pmwin.add(887, "WinSubtractRect", (*Machine).winSubtractRect)
     pmwin.add(888, "WinTerminate", (*Machine).winTerminate)
     pmwin.add(890, "WinTrackRect", (*Machine).winTrackRect, mayOpenModal)
     pmwin.add(891, "WinUnionRect", (*Machine).winUnionRect)
     pmwin.add(892, "WinUpdateWindow", (*Machine).winUpdateWindow)
+    pmwin.add(893, "WinUpper", (*Machine).winUpper)
+    pmwin.add(894, "WinUpperChar", (*Machine).winUpperChar)
     pmwin.add(895, "WinValidateRect", (*Machine).winValidateRect)
     pmwin.add(897, "WinWaitMsg", (*Machine).winWaitMsg, mayOpenModal)
     pmwin.add(899, "WinWindowFromID", (*Machine).winWindowFromID)

@@ -3,9 +3,6 @@ package pm
 import (
     "strings"
     "time"
-    "unicode"
-
-    "golang.org/x/text/encoding/charmap"
 )
 
 // dosGetDateTime writes a packed local timestamp and minutes west of UTC.
@@ -206,16 +203,41 @@ func (m *Machine) dosQueryCollate(p params) int {
     return rcOK
 }
 
-// dosMapCase uppercases a bounded CP850 byte sequence in place.
+// dosMapCase translates exactly cb bytes, including embedded NULs. The
+// optional COUNTRYCODE contains two guest ULONGs. The supported tables
+// have the same one-byte uppercase mappings for all supported countries.
 func (m *Machine) dosMapCase(p params) int {
-    if p[0] > maxFile {
+    const countryBytes = 2 * dwordBytes // COUNTRYCODE.country and .codepage.
+
+    count, country, address := p[0], p[1], p[2]
+    cp := guestCodePage
+
+    if country != nullPointer {
+        if !m.guestBuffer(country, countryBytes, readAccess) {
+            return rcInvalidParameter
+        }
+
+        cp = m.word(country + dwordBytes)
+    }
+
+    table := upperPage(cp)
+
+    if table == nil {
+        return rcCodePageNotFound
+    }
+
+    if count == 0 {
+        return rcOK
+    }
+
+    if count < 0 || count > maxFile || !m.guestBuffer(address, count, readAccess | writeAccess) {
         return rcInvalidParameter
     }
 
-    data := m.read(p[2], p[0])
+    data := m.read(address, count)
 
-    upperCP850(data)
-    m.write(p[2], data)
+    upperBytes(data, table)
+    m.write(address, data)
 
     return rcOK
 }
@@ -223,13 +245,7 @@ func (m *Machine) dosMapCase(p params) int {
 // upperCP850 preserves character positions by replacing only encoded
 // single-byte uppercase equivalents in the virtual desktop code page.
 func upperCP850(data []byte) {
-    cp := charmap.CodePage850
-
-    for i, b := range data {
-        if upper, ok := cp.EncodeRune(unicode.ToUpper(cp.DecodeByte(b))); ok {
-            data[i] = upper
-        }
-    }
+    upperBytes(data, pmTextPages[guestCodePage])
 }
 
 // dosQueryCtryInfo returns a bounded prefix of the virtual US country record.
