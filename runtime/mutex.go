@@ -223,6 +223,10 @@ func (m *Machine) dosReleaseMutExSem(p params) int {
         *sem = mutexSemaphore{}
 
         m.passMutex(handle, sem)
+
+        if !sem.owned() {
+            m.signalWorkers(handle)
+        }
     }
 
     return rcOK

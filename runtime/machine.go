@@ -147,23 +147,26 @@ type Machine struct {
     eventTimers     map[int]eventTimer // DOS timers keyed by process-local handle.
     preempted       bool               // The worker yielded between imports to a timer waiter.
     atoms           atomTables
-    pendingPipe     *pipeRequest         // Worker pipe wait, transferred to its saved context on yield.
-    mainPipe        *pipeRequest         // Main-thread pipe import to retry on the next turn.
-    waitEvent       int                  // Semaphore that stopped the current worker.
-    waitUntil       time.Time            // Current worker's semaphore timeout or DosSleep deadline.
-    shortYields     int                  // Remaining one-millisecond worker yields in this turn.
-    mutexNames      map[string]int       // Named mutexes are private to this guest.
-    semRefs         map[int]int          // Additional open references to a semaphore.
-    fileLimit       int                  // Advertised number of file slots, including standard streams.
-    jobEnd          time.Time            // Hard deadline for a batch of workers or an interactive export.
-    extended        bool                 // A single worker extension is allowed per interactive request.
-    computing       bool                 // A CPU-intensive job yielded without reaching a message wait.
-    sliceEnd        time.Time            // Next cooperative refresh for an explicit tool session.
-    streams         map[int]*mediaStream // Bounded MMIO views of guest data.
-    sequence        sequencer            // MMPM/2 playlist, independent of the DART mixer.
-    element         mediaElement         // File-backed MCI device on the virtual drive.
-    audio           audioMixer           // Per-process MMPM/2 playback state.
-    display         diveDisplay          // Private direct video mapping for this guest.
+    pendingPipe     *pipeRequest          // Worker pipe wait, transferred to its saved context on yield.
+    mainPipe        *pipeRequest          // Main-thread pipe import to retry on the next turn.
+    waitEvent       int                   // Semaphore that stopped the current worker.
+    waitUntil       time.Time             // Current worker's semaphore timeout or DosSleep deadline.
+    shortYields     int                   // Remaining one-millisecond worker yields in this turn.
+    mutexNames      map[string]int        // Named mutexes are private to this guest.
+    semRefs         map[int]int           // Additional open references to a semaphore.
+    muxes           map[int]*muxSemaphore // Process-local sets of event or mutex handles.
+    mainMux         *muxWait              // Main thread request retried after yielding.
+    muxOutput       int                   // Guest key address while suspending a worker.
+    fileLimit       int                   // Advertised number of file slots, including standard streams.
+    jobEnd          time.Time             // Hard deadline for a batch of workers or an interactive export.
+    extended        bool                  // A single worker extension is allowed per interactive request.
+    computing       bool                  // A CPU-intensive job yielded without reaching a message wait.
+    sliceEnd        time.Time             // Next cooperative refresh for an explicit tool session.
+    streams         map[int]*mediaStream  // Bounded MMIO views of guest data.
+    sequence        sequencer             // MMPM/2 playlist, independent of the DART mixer.
+    element         mediaElement          // File-backed MCI device on the virtual drive.
+    audio           audioMixer            // Per-process MMPM/2 playback state.
+    display         diveDisplay           // Private direct video mapping for this guest.
     workerID        int
     nextTID         int
     workerCtx       uintptr

@@ -92,6 +92,7 @@ type worker struct {
     pipeRetry             *pipeRequest // Recheck the original peer before retrying I/O.
     event                 int          // Nonzero while waiting for an event or mutex semaphore.
     until                 time.Time    // Semaphore deadline, cleared on wakeup.
+    muxOutput             int          // User key destination while blocked on a muxwait.
     waitCode              int          // Deferred APIRET for a timeout, pipe transition or abandoned mutex.
     wake                  time.Time    // DosSleep deadline. Resumption returns NO_ERROR.
 }
@@ -115,6 +116,22 @@ func (m *Machine) WakeDelay() int {
 
         if next.IsZero() || poll.Before(next) {
             next = poll
+        }
+    }
+
+    if r := m.mainMux; r != nil {
+        if r.result != wait {
+            return nextTurn
+        }
+
+        if !r.until.IsZero() && (next.IsZero() || r.until.Before(next)) {
+            next = r.until
+        }
+    }
+
+    for _, timer := range m.eventTimers {
+        if next.IsZero() || timer.next.Before(next) {
+            next = timer.next
         }
     }
 
@@ -168,9 +185,10 @@ func (m *Machine) WakeDelay() int {
             next = w.wake
         }
 
-        //event posts use the existing polling path. A timed mutex can
-        //require a separate host turn while its owner remains idle
-        if !w.suspended && m.mutex[w.event] != nil && !w.until.IsZero() &&
+        //ordinary events use the poll path. Timed mutexes and muxwaits
+        //need a host turn even while all of their peers are idle
+        if !w.suspended && (m.mutex[w.event] != nil || m.muxes[w.event] != nil) &&
+            !w.until.IsZero() &&
             (next.IsZero() || w.until.Before(next)) {
             next = w.until
         }
@@ -326,10 +344,22 @@ func (m *Machine) resumeWorker(id int) int {
 // signalWorkers wakes every thread waiting on event, even if another
 // thread resets it before the next dispatch.
 func (m *Machine) signalWorkers(event int) {
+    m.notifyMainMux(event)
+
     pending := m.blocked[:0]
 
     for _, w := range m.blocked {
-        if w.event != event {
+        if mux := m.muxes[w.event]; mux != nil && mux.contains(event) {
+            rc := m.acquireMux(mux, w.id, w.muxOutput)
+
+            if rc == rcTimeout {
+                pending = append(pending, w)
+
+                continue
+            }
+
+            w.waitCode = rc
+        } else if w.event != event {
             pending = append(pending, w)
 
             continue
@@ -615,7 +645,7 @@ func (m *Machine) runWorker() {
 
         m.descriptor(threadInfoSelector, tib, writableData, flatMode)
 
-        if !yielded && w.event == 0 && w.queue == nil && w.pipe == nil {
+        if !yielded {
             m.releaseWorker(w)
         }
 
@@ -695,6 +725,7 @@ func (m *Machine) runWorker() {
         m.set(ip, m.reg(ip) + breakpointBytes)
         m.set(ax, 0)
 
+        w.muxOutput, m.muxOutput = m.muxOutput, nullPointer
         w.event, w.until = m.waitEvent, m.waitUntil
         m.waitEvent, m.waitUntil = 0, time.Time{}
     } else {
@@ -707,6 +738,7 @@ func (m *Machine) runWorker() {
     uc(ctxSave(m.handle, w.ctx))
 
     m.blocked = append(m.blocked, w)
+    yielded = true
 }
 
 // waitingForMessage gives the owning worker first access to its frame queue.
