@@ -4,6 +4,8 @@ package workspace
 
 import (
     "bytes"
+    "crypto/sha256"
+    "database/sql"
     "encoding/json"
     "errors"
     "fmt"
@@ -15,50 +17,70 @@ import (
     "strings"
 
     "pmanywhere/internal/drivequota"
-    "pmanywhere/program"
     pm "pmanywhere/runtime"
 )
 
+// Workspace versions identify the storage layout. Only the legacy formats
+// use profileFile and the corresponding JSON read limit.
 const (
-    profileVersion  = 1 // Initial native workspace storage format.
-    profileFile     = "workspace.json"
-    profileLock     = "workspace.lock"
-    maxProfileBytes = 16 * drivequota.FileBytes // Bounded JSON, including base64 data, EAs and pending mount recovery.
+    legacyProfileVersion = 1 // Original JSON image format.
+    nativeJSONVersion    = 2 // Former native directory and JSON metadata format.
+    profileVersion       = 3 // Real C files and a binary SQLite metadata database.
+    profileFile          = "workspace.json"
+    profileLock          = "workspace.lock"
+    maxProfileBytes      = 16 * drivequota.FileBytes // Bounded JSON, including base64 data, EAs and pending mount recovery.
 )
 
-// Mount describes one explicitly selected host folder. ReadOnly is the
-// safe zero value; writable copies are synchronized only by the owner.
+// Workspace storage and staged guest writes use owner-only access on
+// creation. A replacement receives the original file's verified mode.
+const (
+    privateFile      = 0600 // Only the staging owner can open new payloads.
+    privateDirectory = 0700 // Hide the final mode until the rename.
+)
+
+// Mount describes one explicitly selected host folder. Access is read-only
+// unless the owner explicitly enables ReadWrite for this mapping.
 type Mount struct {
-    Folder     string            `json:"folder"`
-    ReadWrite  bool              `json:"readWrite,omitempty"`
-    Pending    *Pending          `json:"pending,omitempty"`
-    Metadata   map[string][]byte `json:"metadata,omitempty"` // Private per-path FEA2 lists and guest status.
-    RootStatus []byte            `json:"rootStatus,omitempty"`
+    Folder      string            `json:"folder"`
+    DirectoryID string            `json:"directoryID,omitempty"` // Identity of the folder selected by the user.
+    ReadWrite   bool              `json:"readWrite,omitempty"`
+    Pending     *Pending          `json:"pending,omitempty"`
+    Metadata    map[string][]byte `json:"metadata,omitempty"` // Private per-path FEA2 lists and guest status.
+    RootStatus  []byte            `json:"rootStatus,omitempty"`
+    sources     fileGuards        // Opened entries in this session's writable snapshot.
 }
 
 // Pending preserves both the original host copy and the guest's intended
 // tree before any write-back, so a conflict never loses guest changes.
 type Pending struct {
-    Base    map[string][]byte `json:"base"`
-    Desired map[string][]byte `json:"desired"`
+    Base     map[string][]byte `json:"base"`
+    Desired  map[string][]byte `json:"desired"`
+    Guards   fileGuards        `json:"guards,omitempty"` // Opaque hex proofs for the old text journal. SQLite uses file_guard.
+    verified bool              // Both journal trees were verified against the saved transaction.
 }
 
 // state is the versioned on-disk representation of one application profile.
 type state struct {
-    Version     int              `json:"version"`
-    Application string           `json:"application"`
-    Drive       *pm.VolumeImage  `json:"drive,omitempty"`
-    Mounts      map[string]Mount `json:"mounts"`
+    Version     int               `json:"version"`
+    Application string            `json:"application"`
+    Drive       *pm.VolumeImage   `json:"drive,omitempty"`
+    Native      *nativeDriveState `json:"native,omitempty"`
+    Mounts      map[string]Mount  `json:"mounts"`
 }
 
 // Profile holds an exclusive host lock for one private drive across a launch.
 type Profile struct {
-    dir      string
-    root     *os.Root
-    lock     *os.File
-    state    state
-    baseline map[string]map[string][]byte
-    identity map[string]os.FileInfo // Host directory identity for the current launch.
+    dir            string
+    root           *os.Root
+    lock           *os.File
+    state          state
+    database       *sql.DB
+    recovery       map[string]string
+    legacyDigest   [32]byte
+    baseline       map[string]map[string][]byte
+    nativeBaseline map[string][]byte
+    nativeIdentity os.FileInfo
+    identity       map[string]os.FileInfo // Host directory identity for the current launch.
 }
 
 // Open creates or opens a user-selected profile directory. A different
@@ -68,13 +90,49 @@ func Open(dir, application string) (p *Profile, err error) {
         return nil, fmt.Errorf("workspace directory and application required")
     }
 
+    return openProfile(dir, application, false)
+}
+
+// OpenSaved opens only a previously initialized profile, under the same
+// exclusive lock as the guest. The application identity remains unchanged.
+func OpenSaved(dir string) (*Profile, error) {
+    return openProfile(dir, "", true)
+}
+
+// OpenPrepared opens a new launcher-selected profile for configuring mounts
+// even before the original application has been loaded. Its real identity
+// will be bound by the first ordinary guest launch.
+func OpenPrepared(dir string) (*Profile, error) {
+    if dir == "" {
+        return nil, fmt.Errorf("workspace directory required")
+    }
+
+    if ProfileExists(dir) {
+        return OpenSaved(dir)
+    }
+
+    return openProfile(dir, "", false)
+}
+
+// Prepared reports that no original guest identity or saved C drive exists.
+func (p *Profile) Prepared() bool {
+    return p.state.Application == "" && p.state.Native == nil && p.state.Drive == nil
+}
+
+// openProfile opens and validates saved state under an exclusive lock.
+// It refuses competing storage formats before opening either set of files.
+func openProfile(dir, application string, existing bool) (p *Profile, err error) {
     abs, err := filepath.Abs(dir)
 
     if err != nil {
         return nil, err
     }
 
-    if err = os.MkdirAll(abs, 0700); err != nil {
+    if !existing {
+        err = os.MkdirAll(abs, privateDirectory)
+    }
+
+    if err != nil {
         return nil, err
     }
 
@@ -84,7 +142,17 @@ func Open(dir, application string) (p *Profile, err error) {
         return nil, err
     }
 
-    p = &Profile{dir: abs, root: root, state: state{Version: profileVersion, Application: application, Mounts: make(map[string]Mount)}, baseline: make(map[string]map[string][]byte), identity: make(map[string]os.FileInfo)}
+    p = &Profile{
+        dir:  abs,
+        root: root,
+        state: state{
+            Version:     profileVersion,
+            Application: application,
+            Mounts:      make(map[string]Mount),
+        },
+        baseline: make(map[string]map[string][]byte),
+        identity: make(map[string]os.FileInfo),
+    }
 
     defer func() {
         if err != nil {
@@ -100,7 +168,7 @@ func Open(dir, application string) (p *Profile, err error) {
         return p, e
     }
 
-    p.lock, err = root.OpenFile(profileLock, os.O_CREATE | os.O_RDWR, 0600)
+    p.lock, err = root.OpenFile(profileLock, os.O_CREATE | os.O_RDWR, privateFile)
 
     if err != nil {
         return p, err
@@ -110,9 +178,34 @@ func Open(dir, application string) (p *Profile, err error) {
         return p, fmt.Errorf("workspace already in use: %w", err)
     }
 
+    if info, e := root.Lstat(databaseFile); e == nil {
+        if !info.Mode().IsRegular() {
+            return p, fmt.Errorf("invalid workspace database")
+        }
+
+        //a legacy launcher can create a second save after migration
+        if _, e := root.Lstat(profileFile); e == nil {
+            return p, fmt.Errorf(
+                "workspace contains both %s and %s. Back up the closed profile and read \"Save and recover changes\" in the user guide",
+                databaseFile,
+                profileFile,
+            )
+        } else if !os.IsNotExist(e) {
+            return p, e
+        }
+
+        if err = p.readDatabase(application, existing); err != nil {
+            return p, err
+        }
+
+        return p, nil
+    } else if !os.IsNotExist(e) {
+        return p, e
+    }
+
     info, e := root.Lstat(profileFile)
 
-    if os.IsNotExist(e) {
+    if os.IsNotExist(e) && !existing {
         return p, nil
     }
 
@@ -148,7 +241,9 @@ func Open(dir, application string) (p *Profile, err error) {
         return p, e
     }
 
-    if loaded.Version != profileVersion || loaded.Application != application || loaded.Mounts == nil {
+    if (loaded.Version != nativeJSONVersion && loaded.Version != legacyProfileVersion) ||
+        loaded.Application == "" || (!existing && loaded.Application != application) ||
+        loaded.Mounts == nil {
         return p, fmt.Errorf("workspace belongs to a different application or format")
     }
 
@@ -158,13 +253,25 @@ func Open(dir, application string) (p *Profile, err error) {
         }
     }
 
+    if loaded.Version == nativeJSONVersion && loaded.Drive != nil ||
+        loaded.Version == legacyProfileVersion && loaded.Native != nil {
+        return p, fmt.Errorf("invalid workspace storage format")
+    }
+
     p.state = loaded
+    p.legacyDigest = sha256.Sum256(raw)
 
     return p, nil
 }
 
 // Close releases the profile lock; caller decides whether to checkpoint.
 func (p *Profile) Close() {
+    if p.database != nil {
+        p.database.Close()
+
+        p.database = nil
+    }
+
     if p.lock != nil {
         p.lock.Close()
 
@@ -180,6 +287,10 @@ func (p *Profile) Close() {
 
 // Restore restores C: only, before any host drive mapping.
 func (p *Profile) Restore(d *pm.Drive) error {
+    if p.state.Native != nil {
+        return p.restoreNative(d, true)
+    }
+
     if p.state.Drive == nil {
         return nil
     }
@@ -188,32 +299,10 @@ func (p *Profile) Restore(d *pm.Drive) error {
 }
 
 // Existing reports whether the profile contains saved guest files.
-func (p *Profile) Existing() bool { return p.state.Drive != nil }
+func (p *Profile) Existing() bool { return p.state.Drive != nil || p.state.Native != nil }
 
 // validLetter accepts only the supported upper-case external drive letters.
 func validLetter(letter string) bool { return len(letter) == 1 && letter[0] >= 'D' && letter[0] <= 'Z' }
-
-// snapshotFolder captures both the tree and the selected directory identity
-// while the same confined host directory remains open.
-func snapshotFolder(folder string) (map[string][]byte, os.FileInfo, error) {
-    root, err := os.OpenRoot(folder)
-
-    if err != nil {
-        return nil, nil, err
-    }
-
-    defer root.Close()
-
-    info, err := root.Stat(".")
-
-    if err != nil {
-        return nil, nil, err
-    }
-
-    entries, err := program.SnapshotRoot(root)
-
-    return entries, info, err
-}
 
 // MountFolder installs an explicitly chosen folder and remembers permission.
 // A pre-existing unresolved RW delta must be recovered before relinking.
@@ -226,13 +315,7 @@ func (p *Profile) MountFolder(d *pm.Drive, letter, folder string, rw bool) error
         return fmt.Errorf("mount %s: has unsynchronized guest changes", letter)
     }
 
-    abs, err := filepath.Abs(folder)
-
-    if err != nil {
-        return err
-    }
-
-    data, identity, err := snapshotFolder(abs)
+    mount, data, identity, err := p.selectMount(folder, rw)
 
     if err != nil {
         return err
@@ -243,9 +326,8 @@ func (p *Profile) MountFolder(d *pm.Drive, letter, folder string, rw bool) error
     }
 
     saved := p.state.Mounts[letter]
-    mount := Mount{Folder: abs, ReadWrite: rw}
 
-    if saved.Folder == abs {
+    if saved.DirectoryID == mount.DirectoryID {
         mount.Metadata, mount.RootStatus = saved.Metadata, saved.RootStatus
 
         if rw {
@@ -285,17 +367,21 @@ func (p *Profile) RestoreMounts(d *pm.Drive, skip ...string) []error {
         }
 
         mount := p.state.Mounts[letter]
-        data, identity, err := snapshotFolder(mount.Folder)
+        data, identity, err := snapshotMount(&mount, false)
 
         if err == nil && mount.Pending != nil {
             // A prior failed sync stays in the virtual copy until explicitly
             // committed. Never replace its desired bytes with host contents.
-            if !sameTree(data, mount.Pending.Base) && !sameTree(data, mount.Pending.Desired) {
+            if mount.Pending.accepts(data, mount.sources) {
+                p.baseline[letter] = data
+            } else {
                 failed = append(failed, fmt.Errorf("mount %s: host changed; pending guest changes retained", letter))
+
+                p.baseline[letter] = mount.Pending.Base
+                mount.sources = mount.Pending.Guards
             }
 
             data = mount.Pending.Desired
-            p.baseline[letter] = mount.Pending.Base
         } else if err == nil && mount.ReadWrite {
             p.baseline[letter] = data
         }
@@ -303,6 +389,7 @@ func (p *Profile) RestoreMounts(d *pm.Drive, skip ...string) []error {
         if err == nil {
             if mount.ReadWrite {
                 p.identity[letter] = identity
+                p.state.Mounts[letter] = mount
             }
 
             err = d.MountMode(letter, data, mount.ReadWrite)
@@ -330,11 +417,19 @@ func (p *Profile) Checkpoint(d *pm.Drive, syncMounts bool) error {
         return err
     }
 
-    p.state.Drive = &image
+    if p.state.Version == legacyProfileVersion {
+        p.state.Drive = &image
+    } else if err = p.prepareNative(image); err != nil {
+        return err
+    }
 
     for letter, mount := range p.state.Mounts {
         if !mount.ReadWrite || !d.Writable(letter) {
             continue
+        }
+
+        if p.identity[letter] == nil || p.baseline[letter] == nil || mount.DirectoryID == "" {
+            return fmt.Errorf("mount %s requires a verified folder before saving", letter)
         }
 
         volume, e := d.SnapshotVolume(letter)
@@ -349,7 +444,7 @@ func (p *Profile) Checkpoint(d *pm.Drive, syncMounts bool) error {
         if sameTree(base, volume.Entries) {
             mount.Pending = nil
         } else {
-            mount.Pending = &Pending{Base: base, Desired: volume.Entries}
+            mount.Pending = &Pending{Base: base, Desired: volume.Entries, Guards: mount.sources}
         }
 
         p.state.Mounts[letter] = mount
@@ -357,6 +452,12 @@ func (p *Profile) Checkpoint(d *pm.Drive, syncMounts bool) error {
 
     if err = p.save(); err != nil {
         return err
+    }
+
+    if p.state.Native != nil {
+        if err = p.flushNative(true); err != nil {
+            return err
+        }
     }
 
     if !syncMounts {
@@ -370,8 +471,16 @@ func (p *Profile) Checkpoint(d *pm.Drive, syncMounts bool) error {
             continue
         }
 
-        if e := syncTree(mount.Folder, mount.Pending, p.identity[letter]); e != nil {
+        if e := syncMount(mount, p.identity[letter]); e != nil {
             failures = append(failures, fmt.Errorf("mount %s: guest changes retained in workspace: %w", letter, e))
+
+            continue
+        }
+
+        actual, _, e := snapshotMount(&mount, false)
+
+        if e != nil || !sameTree(actual, mount.Pending.Desired) {
+            failures = append(failures, fmt.Errorf("mount %s changed during save, recovery retained", letter))
 
             continue
         }
@@ -427,6 +536,10 @@ func sameTree(a, b map[string][]byte) bool {
 // only after the bytes reach the filesystem. No host pathname is derived
 // from a guest file name.
 func (p *Profile) save() error {
+    if p.state.Version == profileVersion {
+        return p.saveDatabase()
+    }
+
     raw, err := json.Marshal(p.state)
 
     if err != nil {
@@ -469,6 +582,8 @@ func (p *Profile) save() error {
 
         folder.Close()
     }
+
+    p.legacyDigest = sha256.Sum256(raw)
 
     return nil
 }

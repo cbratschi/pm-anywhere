@@ -18,7 +18,7 @@ func TestWorkspaceRestart(t *testing.T) {
     dir := t.TempDir()
     host := filepath.Join(folder, "ReadMe.txt")
 
-    if err := os.WriteFile(host, []byte("first"), 0600); err != nil {
+    if err := os.WriteFile(host, []byte("first"), fixtureFileMode); err != nil {
         t.Fatal(err)
     }
 
@@ -48,7 +48,7 @@ func TestWorkspaceRestart(t *testing.T) {
 
     p.Close()
 
-    if err = os.WriteFile(host, []byte("second"), 0600); err != nil {
+    if err = os.WriteFile(host, []byte("second"), fixtureFileMode); err != nil {
         t.Fatal(err)
     }
 
@@ -83,18 +83,48 @@ func TestWorkspaceRestart(t *testing.T) {
     }
 }
 
+// syncTree exercises writeback on a temporary folder selected for this test.
+func syncTree(folder string, pending *Pending) error {
+    return syncTreeUsing(folder, pending, snapshotFiles)
+}
+
+// syncTreeUsing binds a disposable test root before invoking a snapshot
+// callback that can deliberately change the host between checks.
+func syncTreeUsing(
+    folder string,
+    pending *Pending,
+    snapshot func(*os.Root, fileGuards) (map[string][]byte, error),
+) error {
+    root, _, err := openMount(&Mount{Folder: folder, ReadWrite: true}, true)
+
+    if err != nil {
+        return err
+    }
+
+    defer root.Close()
+
+    return syncRoot(root, pending, snapshot)
+}
+
 // TestWorkspaceWriteback uses only disposable data and independently checks
 // file creation, replacement, deletion, nested directories and conflicts.
 func TestWorkspaceWriteback(t *testing.T) {
     folder := t.TempDir()
 
     for name, data := range map[string]string{"Mixed.txt": "one", "Remove.txt": "obsolete"} {
-        if err := os.WriteFile(filepath.Join(folder, name), []byte(data), 0600); err != nil {
+        if err := os.WriteFile(filepath.Join(folder, name), []byte(data), fixtureFileMode); err != nil {
             t.Fatal(err)
         }
     }
 
+    root, err := os.OpenRoot(folder)
+
+    requireStep(t, err)
+
+    defer root.Close()
+
     delta := &Pending{
+        Guards:  fixtureGuards(t, root),
         Base:    map[string][]byte{"Mixed.txt": []byte("one"), "Remove.txt": []byte("obsolete")},
         Desired: map[string][]byte{"MIXED.TXT": []byte("two"), "FOLDER/": nil, "FOLDER/NEW.TXT": []byte("new")},
     }
@@ -119,7 +149,7 @@ func TestWorkspaceWriteback(t *testing.T) {
         t.Fatal("repeat after completed writeback", err)
     }
 
-    if err := os.WriteFile(filepath.Join(folder, "Mixed.txt"), []byte("host edit"), 0600); err != nil {
+    if err := os.WriteFile(filepath.Join(folder, "Mixed.txt"), []byte("host edit"), fixtureFileMode); err != nil {
         t.Fatal(err)
     }
 
@@ -140,7 +170,7 @@ func TestWorkspaceMountSymlink(t *testing.T) {
     folder := t.TempDir()
     target := filepath.Join(t.TempDir(), "target")
 
-    if err := os.WriteFile(target, []byte("original"), 0600); err != nil {
+    if err := os.WriteFile(target, []byte("original"), fixtureFileMode); err != nil {
         t.Fatal(err)
     }
 
@@ -293,7 +323,7 @@ func TestWorkspaceMountMetadata(t *testing.T) {
     folder, dir := t.TempDir(), t.TempDir()
     host := filepath.Join(folder, "DOC.TXT")
 
-    if err := os.WriteFile(host, []byte("old"), 0600); err != nil {
+    if err := os.WriteFile(host, []byte("old"), fixtureFileMode); err != nil {
         t.Fatal(err)
     }
 
@@ -335,7 +365,7 @@ func TestWorkspaceMountMetadata(t *testing.T) {
 
     p.Close()
 
-    if err = os.WriteFile(host, []byte("host edit"), 0600); err != nil {
+    if err = os.WriteFile(host, []byte("host edit"), fixtureFileMode); err != nil {
         t.Fatal(err)
     }
 
@@ -370,31 +400,129 @@ func TestWorkspaceMountIdentity(t *testing.T) {
     parent := t.TempDir()
     folder := filepath.Join(parent, "selected")
 
-    if err := os.Mkdir(folder, 0700); err != nil {
+    if err := os.Mkdir(folder, fixtureFolderMode); err != nil {
         t.Fatal(err)
     }
 
-    info, err := os.Stat(folder)
+    mount := Mount{Folder: folder, ReadWrite: true}
+    root, info, err := openMount(&mount, true)
 
-    if err != nil {
-        t.Fatal(err)
-    }
+    requireStep(t, err)
+    requireStep(t, root.Close())
 
     if err = os.Rename(folder, filepath.Join(parent, "original")); err != nil {
         t.Fatal(err)
     }
 
-    if err = os.Mkdir(folder, 0700); err != nil {
+    if err = os.Mkdir(folder, fixtureFolderMode); err != nil {
         t.Fatal(err)
     }
 
-    delta := &Pending{Base: map[string][]byte{}, Desired: map[string][]byte{"NEW.TXT": []byte("guest")}}
+    mount.Pending = &Pending{
+        Base:    map[string][]byte{},
+        Desired: map[string][]byte{"NEW.TXT": []byte("guest")},
+    }
 
-    if err = syncTree(folder, delta, info); err == nil {
+    if err = syncMount(mount, info); err == nil {
         t.Fatal("replaced host folder accepted")
     }
 
     if _, err = os.Stat(filepath.Join(folder, "NEW.TXT")); !os.IsNotExist(err) {
         t.Fatal("wrote into replacement folder")
+    }
+}
+
+// TestWorkspaceManager exercises the launcher without a running guest and
+// verifies that host folder changes are never applied by the manager.
+func TestWorkspaceManager(t *testing.T) {
+    dir, folder := t.TempDir(), t.TempDir()
+    host := filepath.Join(folder, "host.txt")
+
+    if err := os.WriteFile(host, []byte("host"), fixtureFileMode); err != nil {
+        t.Fatal(err)
+    }
+
+    p, err := Open(dir, "original")
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    d := pm.NewDrive()
+
+    if _, err = d.Put("C:\\ORIGINAL.TXT", []byte("original")); err != nil {
+        t.Fatal(err)
+    }
+
+    if err = p.Checkpoint(d, false); err != nil {
+        t.Fatal(err)
+    }
+
+    if _, err = OpenSaved(dir); err == nil {
+        t.Fatal("manager admitted while guest was active")
+    }
+
+    p.Close()
+
+    p, err = OpenSaved(dir)
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    if err = p.ImportFile("C:\\IMPORT\\NEW.TXT", []byte("new")); err != nil {
+        t.Fatal(err)
+    }
+
+    if err = p.ImportFile("C:\\ORIGINAL.TXT", []byte("replace")); err == nil {
+        t.Fatal("existing guest file overwritten")
+    }
+
+    if err = p.RememberMount("E", folder, true); err != nil {
+        t.Fatal(err)
+    }
+
+    mounts := p.MountDescriptions()
+
+    if len(mounts) != 1 || mounts[0].Letter != "E" || !mounts[0].ReadWrite || mounts[0].Pending {
+        t.Fatal(mounts)
+    }
+
+    p.Close()
+
+    p, err = Open(dir, "original")
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    defer p.Close()
+
+    d = pm.NewDrive()
+
+    if err = p.Restore(d); err != nil {
+        t.Fatal(err)
+    }
+
+    if errs := p.RestoreMounts(d); len(errs) != 0 || !d.Writable("E") {
+        t.Fatal(errs)
+    }
+
+    for path, want := range map[string]string{"C:\\ORIGINAL.TXT": "original", "C:\\IMPORT\\NEW.TXT": "new"} {
+        data, err := d.CopyFile(path)
+
+        if err != nil || string(data) != want {
+            t.Fatal(path, string(data), err)
+        }
+    }
+
+    if err = p.ForgetMount("E"); err != nil {
+        t.Fatal(err)
+    }
+
+    data, err := os.ReadFile(host)
+
+    if err != nil || string(data) != "host" || len(p.MountDescriptions()) != 0 {
+        t.Fatal("forget changed host files", err)
     }
 }
