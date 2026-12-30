@@ -1,0 +1,1350 @@
+# Initial window sizes and the transfer bar use logical PM pels. The monitor
+# bounds and the page minimum determine the final geometry at each scale.
+array set ::launcherSize {
+    .launcher {900 650}
+    .archive {600 360}
+    .workspace {900 640}
+    .filePreview {760 520}
+}
+set ::launcherProgressWidth 180
+set ::launcherProgressHeight 13
+set ::launcherFullPercent 100
+
+# Field order supplied to launcherAdd by the desktop bridge. Derive the
+# indexes used for partial updates from the same list used to unpack rows.
+set ::launcherFields {
+    name img detail features updated size status favorite lastStarted usage
+    starts sizeBytes lastUnix usageSeconds download percent category tags
+    recommended showcase
+}
+apply {{} {
+    foreach field $::launcherFields {
+        set ::launcherField($field) [lsearch -exact $::launcherFields $field]
+    }
+}}
+
+# The workplace shares the guest control, scrollbar and menu renderers.
+# Match the PM scale used for the notebook and button hit targets.
+# Tk draws its own text at screen resolution using the point size here.
+proc launcherPoints {pels} {
+    return [expr {round($pels*$::launcherScale)}]
+}
+# A readonly combo keeps its Tk value and selection event, while PM
+# supplies the frame, arrow and popup in the same units as the caption.
+proc launcherCombo {field role args} {
+    set entry $field.value
+    if {$::launcherNative} {
+        frame $field -background $::launcherFace
+        ttk::combobox $entry -font LauncherBody -state readonly {*}$args
+        pack $entry
+        return
+    }
+    lassign $::launcherCombo($role) name x y width height
+    label $field -image $name -borderwidth 0 -padx 0 -pady 0 -highlightthickness 0 -takefocus 0
+    ttk::combobox $entry -font LauncherBody -state readonly {*}$args
+    comboPaper $entry $::launcherBlue
+    place $entry -x $x -y $y -width $width -height $height
+    bindtags $entry [list $entry [winfo toplevel $entry] all]
+    foreach target [list $field $entry] {
+        bind $target <ButtonPress-1> "launcherChoices $entry; break"
+    }
+    foreach key {Down Up F4 Return space} {
+        bind $entry <$key> {launcherChoices %W; break}
+    }
+    bind $entry <FocusIn> {%W selection range 0 end}
+    bind $entry <FocusOut> {%W selection clear}
+    bind $entry <Unmap> {if {[info exists ::choiceField] && $::choiceField eq "%W"} {closeChoices}}
+}
+
+proc launcherChoices {field} {
+    pmMenu::close
+    set box [winfo parent $field]
+    set owner [winfo toplevel $field]
+    set left [expr {[winfo rootx $box]-[winfo rootx $owner]}]
+    set top [expr {[winfo rooty $box]-[winfo rooty $owner]}]
+    set font [$field cget -font]
+    set line [expr {[font metrics $font -linespace]+1}]
+    showChoices $field $owner $left $top [winfo width $box] [winfo height $box] $font $line $::launcherBlue
+}
+
+proc launcherStyle {theme} {
+    set ::launcherNative [expr {$theme eq "native"}]
+    set ::launcherEvents {}
+    if {![info exists ::pmFrame($theme)]} {set theme warp4}
+    lassign $::pmFrame($theme) face blue inactive cell
+    set ::launcherFace $face
+    set ::launcherBlue $blue
+    set ::launcherDesk #007f80
+    foreach {name size weight} {LauncherBody 14 normal LauncherHeading 17 bold LauncherCaption 14 bold LauncherSmall 12 normal} {
+        if {$name ni [font names]} {font create $name}
+        font configure $name -family $::pmFamily -size [expr {-[launcherPoints $size]}] -weight $weight
+    }
+    if {![info exists ::hostAppearance]} {set ::hostAppearance [ttk::style theme use]}
+    ttk::style theme use [expr {$::launcherNative ? $::hostAppearance : "clam"}]
+    ttk::style layout Launcher.PMButton {Button.label -sticky nswe}
+    ttk::style configure Launcher.PMButton -padding 0 -borderwidth 0 -background $face
+    ttk::style configure Launcher.TFrame -background $face
+    ttk::style configure Launcher.TLabel -background $face -foreground black -font LauncherBody
+    ttk::style configure Launcher.TButton -background $face -foreground black -font LauncherBody -padding {10 4} -borderwidth 2 -relief raised
+    ttk::style configure Launcher.Treeview -background white -fieldbackground white -foreground black -rowheight [launcherPoints 25] -font LauncherBody
+    ttk::style configure Launcher.Treeview.Heading -font LauncherCaption
+    ttk::style configure Launcher.TCheckbutton -font LauncherBody -background $face
+    ttk::style map Launcher.Treeview -background [list selected $blue] -foreground {selected white}
+}
+
+# Apply the same close/minimize art as the guest window. Aqua keeps its
+# managed, resizable window but drops the duplicate host title bar.
+proc launcherChrome {window title minIcon closeIcon maxIcon restoreIcon systemIcon {closeCommand {set ::applicationChoice cancel}}} {
+    set custom 0
+    if {[tk windowingsystem] eq "aqua" && ![catch {wm attributes $window -stylemask} flags]} {
+        if {"titled" in $flags} {
+            set flags [lsearch -all -inline -not -exact $flags titled]
+            if {![catch {wm attributes $window -stylemask $flags}]} {set custom 1}
+        }
+    }
+    if {!$custom} {return}
+    frame $window.caption -background $::launcherFace -relief raised -borderwidth 1
+    label $window.caption.title -text "  $title" -font LauncherCaption -background $::launcherBlue -foreground white -anchor w -relief sunken -borderwidth 1
+    set zoom [list launcherZoom $window]
+    foreach {key glyph command} [list close $closeIcon $closeCommand min $minIcon [list wm iconify $window] max $maxIcon $zoom] {
+        ttk::button $window.caption.$key -takefocus 0 -style Launcher.PMButton \
+            -image [list $glyph pressed ${glyph}Down] -command $command
+    }
+    set edge 1
+    set side [expr {[image width $systemIcon]-2*$edge}]
+    label $window.caption.system -image $systemIcon -width $side -height $side \
+        -background $::launcherFace -borderwidth $edge -relief flat
+    bind $window.caption.system <Enter> {iconHover raised %W}
+    bind $window.caption.system <Leave> {iconHover flat %W}
+    pack $window.caption.system -side left
+    pack $window.caption.close $window.caption.max $window.caption.min -side right
+    pack $window.caption.title -fill both -expand 1 -side left
+    pack $window.caption -fill x -padx 3 -pady 3
+    bind $window.caption.title <ButtonPress-1> [format {set ::launcherDrag [list %%X %%Y [winfo x %s] [winfo y %s]]} $window $window]
+    bind $window.caption.title <B1-Motion> [format {lassign $::launcherDrag x y wx wy; wm geometry %s +[expr {$wx+%%X-$x}]+[expr {$wy+%%Y-$y}]} $window]
+    bind $window.caption.title <Double-Button-1> $zoom
+    menu $window.system -tearoff 0
+    $window.system add command -label Restore -underline 0 -command $zoom
+    $window.system add command -label Minimize -underline 2 -command [list wm iconify $window]
+    $window.system add command -label Maximize -underline 2 -command $zoom
+    $window.system add separator
+    $window.system add command -label Close -underline 0 -command $closeCommand
+    bind $window.caption.system <Button-1> [list launcherSystem $window]
+    bind $window.caption.system <<PMSystemClose>> [list $window.caption.close invoke]
+    bind $window.caption.system <Double-Button-1> [list $window.caption.close invoke]
+    bind $window <Alt-space> [list launcherSystem $window]
+    bind $window <Unmap> {if {[winfo toplevel %W] eq "%W"} {pmMenu::close}}
+    bind $window <Configure> [list launcherFrameSize $window %W %w %h $maxIcon $restoreIcon]
+}
+
+# Keep the caption popup inside the PM owner, with the same pointer,
+# keyboard and dismissal handling used by guest system menus.
+proc launcherSystem {window} {
+    closeChoices
+    set icon $window.caption.system
+    set menu $window.system
+    if {$::pmMenu::system eq $menu} {
+        pmMenu::close
+        return
+    }
+    # A palette can lack keyboard focus after switching applications.
+    # Route Escape to this owner without taking focus away from its fields.
+    if {[focus] eq "" || [winfo toplevel [focus]] ne $window} {focus $icon}
+    set maximized [info exists ::launcherNormalGeometry($window)]
+    $menu entryconfigure Restore -state [expr {$maximized ? "normal" : "disabled"}]
+    $menu entryconfigure Maximize -state [expr {$maximized ? "disabled" : "normal"}]
+    set x [winfo rootx $icon]
+    set y [expr {[winfo rooty $icon]+[winfo height $icon]}]
+    if {$::launcherNative} {
+        tk_popup $menu $x $y
+    } else {
+        pmMenu::systemAt $x $y $icon $menu [list LauncherBody $::launcherFace $::launcherBlue $::launcherScale]
+    }
+}
+
+proc workspaceReleaseArtwork {} {
+    foreach img $::launcherImages {image delete $img}
+    set ::launcherImages {}
+}
+# Artwork is owned by the Go raster cache for the lifetime of this window.
+proc launcherButtonArt {text normal down disabled} {
+    set ::launcherButtonArt($text) [list $normal $down $disabled]
+}
+proc launcherSetButton {button text} {
+    $button configure -text $text
+    if {[info exists ::launcherButtonArt($text)]} {
+        lassign $::launcherButtonArt($text) normal down disabled
+        $button configure -style Launcher.PMButton -compound none -image [list $normal disabled $disabled pressed $down]
+    }
+}
+proc launcherApplyButtons {} {
+    ttk::style layout Launcher.PMButton {Button.label -sticky nswe}
+    ttk::style configure Launcher.PMButton -padding 0 -borderwidth 0 -background $::launcherFace
+    foreach page $::launcherPages {
+        foreach widget {buttons.open buttons.file buttons.favorite buttons.mount buttons.finder save form.view.body.showBase form.view.body.showCache} {
+            set button $page.$widget
+            if {[winfo exists $button]} {launcherSetButton $button [$button cget -text]}
+        }
+    }
+}
+
+# Fit the logical minimum on small displays, keeping one common scale
+# for PM geometry, hit targets, notebook content and action buttons.
+proc launcherDensity {dpi base minWidth minHeight} {
+    lassign [monitorArea] x y width height
+    set dpi [expr {max($base,min($dpi,$width*$base/$minWidth,$height*$base/$minHeight))}]
+    set ::launcherScale [expr {double($dpi)/$base}]
+    set ::launcherMinimum [list [expr {round($minWidth*$::launcherScale)}] [expr {round($minHeight*$::launcherScale)}]]
+    return $dpi
+}
+# Center the final size. Tk applying a larger minimum after placement
+# would push the bottom of a high-scale window past the work area.
+proc launcherGeometry {window {contentHeight 0}} {
+    lassign $::launcherSize($window) width height
+    lassign [monitorArea] x y availableWidth availableHeight
+    lassign $::launcherMinimum minWidth minHeight
+    set minWidth [expr {min($availableWidth,$minWidth)}]
+    set minHeight [expr {min($availableHeight,max($minHeight,$contentHeight))}]
+    wm minsize $window $minWidth $minHeight
+    set w [expr {min($availableWidth,max($minWidth,round($width*$::launcherScale)))}]
+    set h [expr {min($availableHeight,max($minHeight,round($height*$::launcherScale)))}]
+    set left [expr {$x+($availableWidth-$w)/2}]
+    set top [expr {$y+($availableHeight-$h)/2}]
+    wm geometry $window ${w}x${h}+$left+$top
+}
+
+# A maximized window can also be restored by dragging its resize corner.
+# Keep the glyph and system menu synchronized with the actual work area.
+proc launcherFrameSize {window widget w h maxIcon restoreIcon} {
+    if {$window ne $widget || ![winfo exists $window.caption.max]} {return}
+    # Wake a modal wait on a move between monitors, including equal sizes.
+    if {$window ne ".launcher"} {set ::launcherEvents $::launcherEvents}
+    lassign [monitorArea] x y width height
+    if {$w >= $width && $h >= $height} {
+        if {![info exists ::launcherNormalGeometry($window)]} {
+            lassign [wm minsize $window] minW minH
+            set left [expr {$x+($width-$minW)/2}]
+            set top [expr {$y+($height-$minH)/2}]
+            set ::launcherNormalGeometry($window) ${minW}x${minH}+$left+$top
+        }
+        set glyph $restoreIcon
+    } else {
+        unset -nocomplain ::launcherNormalGeometry($window)
+        set glyph $maxIcon
+    }
+    if {[lindex [$window.caption.max cget -image] 0] ne $glyph} {
+        $window.caption.max configure -image [list $glyph pressed ${glyph}Down]
+    }
+}
+
+# Separate managed host bounds from the PM maximize toggle.
+proc launcherZoom {window} {
+    if {[info exists ::launcherNormalGeometry($window)]} {
+        wm geometry $window $::launcherNormalGeometry($window)
+        unset ::launcherNormalGeometry($window)
+    } else {
+        set ::launcherNormalGeometry($window) [wm geometry $window]
+        lassign [monitorArea] x y width height
+        wm geometry $window ${width}x${height}+$x+$y
+    }
+}
+
+# Display a notebook backing produced by the PM renderer, not ttk tabs.
+proc launcherBookState {} {
+    return [list [winfo width .launcher.tabs] [winfo height .launcher.tabs] $::launcherPageIndex]
+}
+proc launcherNotebookClick {} {
+    set click $::launcherClick
+    set ::launcherClick ""
+    return $click
+}
+
+# Use the same page titles and order as the PM notebook. Button 2 is the
+# OS/2 context button. Aqua and X11 number secondary clicks differently.
+proc launcherPageMenu {args} {
+    set book .launcher.tabs
+    set menu [menu $book.pages -tearoff 0]
+    set index 0
+    foreach title $args {
+        $menu add radiobutton -label $title -variable ::launcherPageIndex \
+            -value $index -command [list launcherBookSelect $index]
+        incr index
+    }
+    bind $book <Button-3> {launcherBookPopup %X %Y; break}
+    if {[tk windowingsystem] eq "aqua"} {
+        bind $book <Button-2> {launcherBookPopup %X %Y; break}
+        bind $book <Control-Button-1> {launcherBookPopup %X %Y; break}
+    }
+}
+
+proc launcherBookPopup {x y} {
+    closeChoices
+    focus .launcher.tabs
+    if {$::launcherNative} {
+        tk_popup .launcher.tabs.pages $x $y
+    } else {
+        pmMenu::systemAt $x $y .launcher.tabs .launcher.tabs.pages \
+            [list LauncherBody $::launcherFace $::launcherBlue $::launcherScale]
+    }
+}
+
+proc launcherBookSelect {index} {
+    if {$index>=0 && $index<[llength $::launcherPages]} {
+        set ::launcherPageIndex $index
+        if {[info exists ::launcherBookBounds]} {
+            launcherPlacePage
+        }
+    }
+}
+proc launcherPlacePage {} {
+    lassign $::launcherBookBounds x y w h
+    foreach page $::launcherPages {place forget $page}
+    place [lindex $::launcherPages $::launcherPageIndex] -x $x -y $y -width $w -height $h
+}
+proc launcherBookPaint {name x y w h} {
+    .launcher.tabs delete launcherBook
+    .launcher.tabs create image 0 0 -anchor nw -image $name -tags launcherBook
+    set ::launcherBookBounds [list $x $y $w $h]
+    launcherPlacePage
+}
+proc launcherSelectPage {page} {
+    launcherBookSelect [lsearch -exact $::launcherPages $page]
+}
+
+# Use the existing widget and its bindings for the native theme. Otherwise
+# only the PM control owns pointer tracking. The content owns its yview.
+proc launcherScrollbar {bar target} {
+    if {$::launcherNative} {
+        ttk::scrollbar $bar -orient vertical -command [list $target yview]
+        $target configure -yscrollcommand [list $bar set]
+        return
+    }
+    set ::launcherOwner($bar) $target
+    canvas $bar -width $::launcherBarWidth -height $::launcherBarHeight -background $::launcherFace \
+        -highlightthickness 0 -borderwidth 0 -takefocus 0
+    $bar create image 0 0 -anchor nw
+    $target configure -yscrollcommand [list launcherScrolled $bar]
+    bind $bar <Configure> [list launcherRequest $bar paint]
+    bind $bar <Map> [list launcherRequest $bar open]
+    bind $bar <ButtonPress-1> [list launcherRequest $bar press %x %y]
+    bind $bar <B1-Motion> [list launcherRequest $bar drag %x %y]
+    bind $bar <ButtonRelease-1> [list launcherRequest $bar release %x %y]
+    bind $bar <Unmap> [list launcherStopRepeat $bar]
+    bind $bar <Destroy> [list launcherRemoveBar $bar]
+    bind $target <Destroy> +[list launcherRemoveBar $bar]
+    foreach widget [list $bar $target] {
+        bind $widget <MouseWheel> "launcherRequest $bar wheel \[choiceWheelRows %D\]; break"
+        if {[tk windowingsystem] eq "x11"} {
+            bind $widget <Button-4> "launcherRequest $bar wheel -1; break"
+            bind $widget <Button-5> "launcherRequest $bar wheel 1; break"
+        }
+        if {[llength [info commands ::tk::PreciseScrollDeltas]]} {
+            bind $widget <TouchpadScroll> "launcherFlick $bar %D; break"
+        }
+    }
+}
+
+# Gallery steps, tree rows and wrapped text lines have distinct heights.
+proc launcherFlick {bar packed} {
+    if {![info exists ::launcherOwner($bar)]} {return}
+    set target $::launcherOwner($bar)
+    lassign [tk::PreciseScrollDeltas $packed] dx dy
+    if {$dx} {$target xview scroll [expr {$dx>0 ? -1 : 1}] units}
+    if {!$dy} {return}
+    switch [winfo class $target] {
+        Canvas {set line [$target cget -yscrollincrement]}
+        Treeview {set line [ttk::style lookup Launcher.Treeview -rowheight]}
+        default {set line [font metrics [$target cget -font] -linespace]}
+    }
+    set rows [choiceFlickRows $bar $dy [expr {max(1,$line)}]]
+    if {$rows} {launcherRequest $bar wheel $rows}
+}
+
+proc launcherStopRepeat {bar} {
+    if {[info exists ::launcherRepeat($bar)]} {
+        after cancel $::launcherRepeat($bar)
+        unset ::launcherRepeat($bar)
+    }
+}
+proc launcherRemoveBar {bar} {
+    launcherStopRepeat $bar
+    unset -nocomplain ::choiceGesture($bar) ::launcherOwner($bar)
+    set ::launcherEvents [lsearch -all -inline -not -index 0 -exact $::launcherEvents $bar]
+}
+
+# Include bars already visible when a window moves to another monitor.
+proc launcherRefreshBars {window} {
+    foreach bar [array names ::launcherOwner] {
+        if {[winfo exists $bar] && [winfo toplevel $bar] eq $window && [winfo ismapped $bar]} {
+            launcherRequest $bar paint
+        }
+    }
+}
+
+# Read the live yview just before each PM action. Queue only numeric input
+# and trusted widget paths. A paint never moves the underlying selection.
+proc launcherScrolled {bar first last} {launcherRequest $bar paint}
+proc launcherRequest {bar action {x 0} {y 0}} {
+    if {![info exists ::launcherOwner($bar)]} {return}
+    if {$action eq "repeat"} {unset -nocomplain ::launcherRepeat($bar)}
+    set event [list $bar $action $x $y]
+    if {$action eq "paint" && $event in $::launcherEvents} {return}
+    lappend ::launcherEvents $event
+}
+proc launcherNextScroll {} {
+    while {[llength $::launcherEvents]} {
+        lassign [lindex $::launcherEvents 0] bar action x y
+        set ::launcherEvents [lrange $::launcherEvents 1 end]
+        if {![info exists ::launcherOwner($bar)] || ![winfo ismapped $bar]} {continue}
+        set target $::launcherOwner($bar)
+        return [list $bar $action $x $y [winfo width $bar] [winfo height $bar] {*}[$target yview]]
+    }
+}
+proc launcherPaintScroll {bar name delay args} {
+    $bar itemconfigure all -image $name
+    if {[llength $args]} {$::launcherOwner($bar) yview {*}$args}
+    if {!$delay} {
+        launcherStopRepeat $bar
+    } elseif {![info exists ::launcherRepeat($bar)]} {
+        set ::launcherRepeat($bar) [after $delay [list launcherRequest $bar repeat]]
+    }
+}
+
+# A modal dialog can wake for input or for its final answer. Avoid polling
+# an idle interpreter and remove the answer trace before returning to Go.
+proc launcherAnswer {args} {set ::launcherEvents {}}
+proc launcherWait {variable} {
+    if {[set $variable] eq "" && ![llength $::launcherEvents]} {
+        trace add variable $variable write launcherAnswer
+        try {vwait ::launcherEvents} finally {trace remove variable $variable write launcherAnswer}
+    }
+    return [set $variable]
+}
+proc launcherCloseDialog {window} {
+    closeChoices
+    pmMenu::close
+    unset -nocomplain ::launcherNormalGeometry($window)
+    destroy $window
+    workspaceReleaseArtwork
+}
+
+# Precise device scrolls move artwork or file rows directly.
+proc launcherScroll {tree packed} {
+    lassign [tk::PreciseScrollDeltas $packed] dx dy
+    if {$dy} {$tree yview scroll [expr {$dy>0 ? -1 : 1}] units}
+    if {$dx} {$tree xview scroll [expr {$dx>0 ? -1 : 1}] units}
+}
+
+proc launcherTree {parent columns} {
+    ttk::treeview $parent.rows -style Launcher.Treeview -columns $columns -show {tree headings} -selectmode browse
+    launcherScrollbar $parent.scroll $parent.rows
+    pack $parent.scroll -side right -fill y
+    pack $parent.rows -side left -fill both -expand 1
+    if {!$::launcherNative} {return $parent.rows}
+    if {[llength [info commands ::tk::PreciseScrollDeltas]]} {
+        bind $parent.rows <TouchpadScroll> [format {launcherScroll %s %%D; break} $parent.rows]
+    }
+    bind $parent.rows <MouseWheel> [format {%s yview scroll [expr {%%D>0 ? -1 : 1}] units; break} $parent.rows]
+    return $parent.rows
+}
+
+# Each program has an identical icon cell and a two-line label area. The
+# canvas gives proper keyboard navigation and a scrollable icon folder.
+proc launcherGallery {page action} {
+    frame $page.gallery -background $::launcherFace -relief sunken -borderwidth 2
+    canvas $page.gallery.icons -background $::launcherDesk -borderwidth 0 -highlightthickness 0 -yscrollincrement [launcherPoints 16] -takefocus 1
+    set c $page.gallery.icons
+    launcherScrollbar $page.gallery.scroll $c
+    pack $page.gallery.scroll -side right -fill y
+    pack $c -fill both -expand 1 -side left
+    set ::launcherIDs($c) {}
+    set ::launcherVisible($c) {}
+    set ::launcherAction($c) $action
+    set ::launcherSelection($c) ""
+    bind $c <Configure> [list launcherLayout $c]
+    if {$::launcherNative} {
+        bind $c <MouseWheel> [format {%s yview scroll [expr {%%D>0 ? -2 : 2}] units; break} $c]
+        if {[llength [info commands ::tk::PreciseScrollDeltas]]} {
+            bind $c <TouchpadScroll> [format {launcherScroll %s %%D; break} $c]
+        }
+        if {[tk windowingsystem] eq "x11"} {
+            bind $c <Button-4> [list $c yview scroll -2 units]
+            bind $c <Button-5> [list $c yview scroll 2 units]
+        }
+    }
+    foreach {key delta} {Left -1 Right 1 Up up Down down Home home End end} {
+        bind $c <Key-$key> [list launcherNavigate $c $delta]
+    }
+    bind $c <Return> [list launcherActivate $c]
+    bind $c <space> [list launcherActivate $c]
+    return $c
+}
+
+proc launcherAdd {c id name img detail features updated size status favorite lastStarted usage starts sizeBytes lastUnix usageSeconds download percent category tags recommended showcase} {
+    lappend ::launcherIDs($c) $id
+    set ::launcherInfo($c,$id) [lmap field $::launcherFields {set $field}]
+    $c create rectangle 0 0 1 1 -fill $::launcherDesk -outline $::launcherDesk -tags [list cell$id entry$id]
+    $c create rectangle 0 0 1 1 -fill $::launcherFace -outline #9f9f9f -tags [list iconbase$id entry$id]
+    $c create image 0 0 -image $img -anchor n -tags [list icon$id entry$id]
+    $c create rectangle 0 0 1 1 -fill $::launcherDesk -outline $::launcherDesk -tags [list labelbg$id entry$id]
+    if {$favorite} {
+        $c create text 0 0 -text "*" -font LauncherCaption -fill #ffdf52 -anchor n -tags [list favorite$id entry$id]
+    }
+    # Both labels wrap inside the same icon cell at every display density.
+    set labelWidth [launcherPoints 140]
+    set caption $category
+    set ink white
+    if {$showcase} {
+        set caption "Not verified"
+        set ink $::launcherFace
+    }
+    $c create text 0 0 -text $caption -font LauncherSmall -fill $ink -anchor n -justify center -width $labelWidth -tags [list category$id entry$id]
+    $c create text 0 0 -text $name -font LauncherBody -fill $ink -anchor n -justify center -width $labelWidth -tags [list name$id entry$id]
+    if {$showcase} {return}
+    $c bind entry$id <Button-1> [list launcherSelect $c $id]
+    $c bind entry$id <Double-Button-1> [list launcherOpen $c $id]
+}
+
+# Only offer categories present on this page. A selection can disappear
+# after removing a favorite or opening a different set of local programs.
+proc launcherCategories {c} {
+    set page [winfo parent [winfo parent $c]]
+    set categories {}
+    foreach id $::launcherIDs($c) {
+        set value [lindex $::launcherInfo($c,$id) $::launcherField(category)]
+        if {$value ne ""} {lappend categories $value}
+    }
+    set options [linsert [lsort -unique -dictionary $categories] 0 All]
+    $page.filter.category.value configure -values $options
+    if {![info exists ::launcherCategory($page)] || $::launcherCategory($page) ni $options} {
+        set ::launcherCategory($page) All
+    }
+}
+
+# Rebuild the visible ordering without losing the original, trusted row IDs.
+# Search is a literal case-insensitive substring, not a Tcl pattern.
+proc launcherFilter {c {preserve 0}} {
+    set top [expr {$preserve ? [lindex [$c yview] 0] : 0}]
+    set page [winfo parent [winfo parent $c]]
+    set body $page.info.view.body
+    set query [string tolower [string trim [$page.filter.search get]]]
+    set sort [$page.filter.sort.value get]
+    set selectedCategory [$page.filter.category.value get]
+    set keys {}
+    foreach id $::launcherIDs($c) {
+        lassign $::launcherInfo($c,$id) {*}$::launcherFields
+        if {$selectedCategory ne "" && $selectedCategory ne "All" && $selectedCategory ne $category} {continue}
+        if {$query ne "" && [string first $query [string tolower "$name $detail $features $category $tags"]] < 0} {continue}
+        switch $sort {
+            "Last update" {set key [expr {[string is digit [string index $updated 0]] ? [string range $updated 0 9] : ""}]}
+            "Size" {set key $sizeBytes}
+            "Recently started" {set key $lastUnix}
+            "Most used" {set key $usageSeconds}
+            "Launch count" {set key $starts}
+            "Recommended" {set key [expr {$recommended ? 1 : 0}]}
+            default {set key $name}
+        }
+        lappend keys [list $key $id]
+    }
+    switch $sort {
+        "Name Z–A" {set keys [lsort -dictionary -decreasing -index 0 $keys]}
+        "Last update" {set keys [lsort -dictionary -decreasing -index 0 $keys]}
+        "Size" - "Recently started" - "Most used" - "Launch count" - "Recommended" {set keys [lsort -integer -decreasing -index 0 $keys]}
+        default {set keys [lsort -dictionary -index 0 $keys]}
+    }
+    if {$page eq ".launcher.tabs.discover"} {
+        set recommendedRows {}
+        set classicRows {}
+        foreach item $keys {
+            if {[lindex $::launcherInfo($c,[lindex $item 1]) $::launcherField(showcase)]} {lappend classicRows $item} else {lappend recommendedRows $item}
+        }
+        set keys [concat $recommendedRows $classicRows]
+    }
+    set visible {}
+    set enabled {}
+    $c itemconfigure all -state hidden
+    $c delete emptyNotice
+    foreach item $keys {
+        set id [lindex $item 1]
+        lappend visible $id
+        if {[lindex $::launcherInfo($c,$id) $::launcherField(showcase)]} {
+            $c itemconfigure entry$id -state disabled
+        } else {
+            lappend enabled $id
+            $c itemconfigure entry$id -state normal
+        }
+    }
+    set ::launcherVisible($c) $visible
+    set ::launcherEnabled($c) $enabled
+    if {$::launcherSelection($c) ni $enabled} {
+        if {[llength $enabled]} {
+            launcherSelect $c [lindex $enabled 0] 0
+        } else {
+            set ::launcherSelection($c) ""
+            $page.buttons.open configure -state disabled
+            $page.buttons.favorite configure -state disabled
+            $page.info.view yview moveto 0
+            $body.icon configure -image ""
+            $body.title configure -text [expr {$page eq ".launcher.tabs.favorites" ? "Your favorites" : "No matching programs"}]
+            foreach w {features date size status usage download} {$body.$w configure -text ""}
+            grid remove $body.progress $body.download
+            if {[llength $visible]} {
+                $body.title configure -text "Compatibility not yet verified"
+                launcherLayout $c
+                $c yview moveto $top
+                return
+            }
+            $c create text [expr {[winfo width $c]/2}] 30 -anchor n -font LauncherBody -fill white -text [expr {$page eq ".launcher.tabs.favorites" && $query eq "" ? "Select an app and choose Add to favorites." : "No matching programs."}] -tags emptyNotice
+        }
+    }
+    launcherLayout $c
+    $c yview moveto $top
+}
+
+proc launcherLayout {c} {
+    if {![winfo exists $c] || ![info exists ::launcherIDs($c)]} {return}
+    # Fixed square program images, equal cell dimensions and aligned labels.
+    set cellW [launcherPoints 155]
+    set cellH [launcherPoints 112]
+    set edge [launcherPoints 3]
+    set gap [launcherPoints 4]
+    set inset [launcherPoints 5]
+    set padding [launcherPoints 8]
+    set tile [launcherPoints 25]
+    set nameY [launcherPoints 58]
+    set categoryY [launcherPoints 89]
+    set headingH [launcherPoints 30]
+
+    # Keep the tallest wrapped name and category within every cell.
+    set categoryHeight [font metrics LauncherSmall -linespace]
+    foreach id $::launcherVisible($c) {
+        lassign [$c bbox name$id] l t r b
+        set categoryY [expr {max($categoryY,$nameY+$b-$t+$gap)}]
+        lassign [$c bbox category$id] l t r b
+        if {$b ne ""} {set categoryHeight [expr {max($categoryHeight,$b-$t)}]}
+    }
+    set cellH [expr {max($cellH,$categoryY+$categoryHeight+2*$gap)}]
+    set width [winfo width $c]
+    set cols [expr {max(1,$width/$cellW)}]
+    set ::launcherCols($c) $cols
+    set offset [expr {max(0,($width-$cols*$cellW)/2)}]
+    set i 0
+    set baseY $padding
+    set group ""
+    $c delete groupHeading
+    set discover [expr {[winfo parent [winfo parent $c]] eq ".launcher.tabs.discover"}]
+    foreach id $::launcherVisible($c) {
+        if {$discover} {
+            set nextGroup [expr {[lindex $::launcherInfo($c,$id) $::launcherField(showcase)] ? "OS/2 classics — compatibility not yet verified" : "Recommended — verified useful workflows"}]
+            if {$nextGroup ne $group} {
+                if {$i>0} {incr baseY [expr {(($i+$cols-1)/$cols)*$cellH}]}
+                set group $nextGroup
+                $c create text [expr {$offset+$padding}] [expr {$baseY+$gap}] -text $group -font LauncherCaption -fill white -anchor nw -tags groupHeading
+                incr baseY $headingH
+                set i 0
+            }
+        }
+        set x [expr {$offset+($i%$cols)*$cellW}]
+        set y [expr {$baseY+($i/$cols)*$cellH}]
+        set center [expr {$x+$cellW/2}]
+        $c coords cell$id [expr {$x+$edge}] $y [expr {$x+$cellW-$edge}] [expr {$y+$cellH-$gap}]
+        $c coords iconbase$id [expr {$center-$tile}] [expr {$y+$inset}] [expr {$center+$tile}] [expr {$y+$inset+2*$tile}]
+        $c coords icon$id $center [expr {$y+[launcherPoints 6]}]
+        $c coords name$id $center [expr {$y+$nameY}]
+        lassign [$c bbox name$id] l t r b
+        $c coords labelbg$id [expr {$l-$edge}] [expr {$t-1}] [expr {$r+$edge}] [expr {$b+1}]
+        $c coords favorite$id [expr {$center+$tile+$gap}] [expr {$y+$inset}]
+        $c coords category$id $center [expr {$y+$categoryY}]
+        incr i
+    }
+    if {![llength $::launcherVisible($c)]} {$c coords emptyNotice [expr {$width/2}] $headingH}
+    set height [expr {$baseY+$padding+(($i+$cols-1)/$cols)*$cellH}]
+    $c configure -scrollregion [list 0 0 $width [expr {max($height,[winfo height $c])}]]
+}
+
+proc launcherNavigate {c delta} {
+    set ids $::launcherEnabled($c)
+    if {![llength $ids]} {return}
+    set i [lsearch -exact $ids $::launcherSelection($c)]
+    switch $delta {
+        up {set delta [expr {-$::launcherCols($c)}]}
+        down {set delta $::launcherCols($c)}
+        home {set i 0; set delta 0}
+        end {set i [expr {[llength $ids]-1}]; set delta 0}
+    }
+    set i [expr {max(0,min([llength $ids]-1,$i+$delta))}]
+    set id [lindex $ids $i]
+    launcherSelect $c $id
+    lassign [$c bbox cell$id] left top right bottom
+    if {$top < [$c canvasy 0] || $bottom > [$c canvasy [winfo height $c]]} {
+        lassign [$c cget -scrollregion] a b w h
+        if {$h>0} {$c yview moveto [expr {double($top)/$h}]}
+    }
+}
+
+# Join only present metadata, both on selection and on live status updates.
+proc launcherStatusText {category tags status} {
+    set headings {}
+    foreach field [list $category $tags] {
+        if {$field ne ""} {lappend headings $field}
+    }
+    if {![llength $headings]} {return $status}
+    set text [join $headings "  |  "]
+    if {$status ne ""} {append text "\n" $status}
+    return $text
+}
+
+# Filtering and restoring a selection must leave focus on the active widget.
+proc launcherSelect {c id {takeFocus 1}} {
+    if {$id ni $::launcherEnabled($c)} {return}
+    set old $::launcherSelection($c)
+    if {$old ne ""} {$c itemconfigure cell$old -outline $::launcherDesk; $c itemconfigure labelbg$old -fill $::launcherDesk -outline $::launcherDesk}
+    set ::launcherSelection($c) $id
+    $c itemconfigure cell$id -outline white -dash {2 2}
+    $c itemconfigure labelbg$id -fill $::launcherBlue -outline $::launcherBlue
+    if {$takeFocus} {focus $c}
+    lassign $::launcherInfo($c,$id) {*}$::launcherFields
+    set page [winfo parent [winfo parent $c]]
+    set body $page.info.view.body
+    if {$old ne $id} {$page.info.view yview moveto 0}
+    $body.icon configure -image $img
+    $body.title configure -text $name
+    if {$features eq ""} {set features $detail}
+    if {$features ne ""} {set features "Features: $features"}
+    $body.features configure -text $features
+    $body.date configure -text "Last update: $updated"
+    $body.size configure -text "Size: $size"
+    $body.status configure -text [launcherStatusText $category $tags $status]
+    $body.usage configure -text "Starts: $starts   |   Last started: $lastStarted   |   Run time: $usage"
+    launcherDownloadStatus $page $download $percent
+    launcherSetButton $page.buttons.open [expr {$::launcherAction($c) eq "manage" ? "View / Export files…" : "Launch"}]
+    $page.buttons.open configure -state normal
+    launcherSetButton $page.buttons.favorite [expr {$favorite ? "Remove favorite" : "Add to favorites"}]
+    $page.buttons.favorite configure -state normal
+}
+
+proc launcherActivate {c} {
+    set id $::launcherSelection($c)
+    if {$id in $::launcherEnabled($c)} {set ::applicationChoice "$::launcherAction($c) $id"}
+}
+proc launcherOpen {c id} {
+    if {$id ni $::launcherEnabled($c)} {return}
+    launcherSelect $c $id
+    launcherActivate $c
+}
+proc launcherShowWorkspace {c} {
+    set id $::launcherSelection($c)
+    if {$id ne ""} {set ::applicationChoice "show-workspace $id"}
+}
+proc launcherMountWorkspace {c} {
+    set id $::launcherSelection($c)
+    if {$id ne ""} {set ::applicationChoice "mount-workspace $id"}
+}
+proc launcherFavorite {c} {
+    set id $::launcherSelection($c)
+    if {$id ne ""} {set ::applicationChoice "favorite $id"}
+}
+proc launcherOpenFile {} {
+    set file [tk_getOpenFile -parent .launcher -filetypes {{{OS/2 programs and archives} {.exe .zip .hlp .inf}} {{All files} *}}]
+    if {$file ne ""} {set ::applicationChoice "file $file"}
+}
+
+# Retain the full gallery row and the action buttons at small window sizes.
+# Only the extra lines of the details or settings form need to scroll.
+proc launcherSection {panel} {
+    frame $panel -background $::launcherFace -relief groove -borderwidth 2
+    canvas $panel.view -background $::launcherFace -highlightthickness 0 -borderwidth 0 \
+        -yscrollincrement [launcherPoints 12] -width 1 -height 1 -takefocus 0
+    set body $panel.view.body
+    frame $body -background $::launcherFace -padx 10 -pady 8
+    $panel.view create window 0 0 -anchor nw -window $body -tags contents
+    launcherScrollbar $panel.scroll $panel.view
+    pack $panel.view -fill both -expand 1 -side left
+    bind $panel.view <Configure> [list launcherSectionSize $panel]
+    bind $body <Configure> [list launcherSectionSize $panel]
+    return $body
+}
+
+# Form controls retain their own key bindings and scroll into view on Tab.
+proc launcherSectionFocus {canvas widget} {
+    lassign [$canvas bbox contents] left top right bottom
+    if {$bottom <= 0} {return}
+    set y [winfo y $widget]
+    set h [winfo height $canvas]
+    set end [expr {$y+[winfo height $widget]}]
+    if {$y < [$canvas canvasy 0]} {
+        $canvas yview moveto [expr {double($y)/$bottom}]
+    } elseif {$end > [$canvas canvasy $h]} {
+        $canvas yview moveto [expr {double($end-$h+[$canvas cget -yscrollincrement])/$bottom}]
+    }
+}
+
+proc launcherSectionBindings {panel} {
+    set body $panel.view.body
+    foreach widget [linsert [winfo children $body] 0 $body] {
+        foreach event {<MouseWheel> <Button-4> <Button-5> <TouchpadScroll>} {
+            if {$event eq "<TouchpadScroll>" && ![llength [info commands ::tk::PreciseScrollDeltas]]} {continue}
+            if {[set code [bind $panel.view $event]] ne ""} {bind $widget $event $code}
+        }
+        if {[winfo exists $widget.value]} {
+            bind $widget.value <FocusIn> +[list launcherSectionFocus $panel.view $widget]
+        } else {
+            bind $widget <FocusIn> [list launcherSectionFocus $panel.view $widget]
+        }
+    }
+}
+
+proc launcherSectionSize {panel} {
+    set view $panel.view
+    set body $view.body
+    set width [winfo width $view]
+    if {$width <= 1} {return}
+    set height [winfo reqheight $body]
+    if {[winfo exists $body.features]} {
+        set page [winfo parent $panel]
+        # Account for the packed header, filters, actions and gallery borders.
+        set reserve [expr {[launcherPoints 150]+[winfo reqheight $page.hint]+[winfo reqheight $page.filter]+[winfo reqheight $page.buttons]+48}]
+        set limit [expr {max([launcherPoints 48],[winfo height $page]-$reserve)}]
+        $view configure -height [expr {min($height,$limit)}]
+        set wrap [expr {max(1,$width-[winfo reqwidth $body.icon]-32)}]
+        foreach column {features title usage status} {$body.$column configure -wraplength $wrap}
+    } else {
+        set wrap [expr {max(1,$width-[winfo reqwidth $body.storageLabel]-56)}]
+        foreach column {storage cache} {$body.$column configure -wraplength $wrap}
+    }
+    $view itemconfigure contents -width $width
+    $view configure -scrollregion [list 0 0 $width $height]
+    if {$height > [winfo height $view]} {
+        pack $panel.scroll -side right -fill y -before $view
+    } else {
+        pack forget $panel.scroll
+        $view yview moveto 0
+    }
+}
+
+proc launcherPage {page title hint action} {
+    ttk::frame $page -style Launcher.TFrame -padding 8
+    label $page.hint -background $::launcherFace -foreground black -font LauncherSmall -text $hint -anchor w -justify left -wraplength [launcherPoints 760]
+    pack $page.hint -fill x -pady {1 5}
+    ttk::frame $page.filter -style Launcher.TFrame
+    label $page.filter.searchLabel -text "Search:" -background $::launcherFace -font LauncherBody
+    ttk::entry $page.filter.search -font LauncherBody -textvariable ::launcherQuery($page)
+    label $page.filter.sortLabel -text "Sort:" -background $::launcherFace -font LauncherBody
+    launcherCombo $page.filter.category category -width 13 -textvariable ::launcherCategory($page)
+    launcherCombo $page.filter.sort sort -width 16 -values {Recommended {Name A–Z} {Name Z–A} {Last update} Size {Recently started} {Most used} {Launch count}} -textvariable ::launcherSort($page)
+    if {![info exists ::launcherQuery($page)]} {set ::launcherQuery($page) ""}
+    if {![info exists ::launcherSort($page)] || $::launcherSort($page) eq ""} {set ::launcherSort($page) [expr {$page eq ".launcher.tabs.discover" ? "Recommended" : "Name A–Z"}]}
+    pack $page.filter.searchLabel -side left -padx {0 5}
+    pack $page.filter.search -side left -fill x -expand 1
+    pack $page.filter.category -side left -padx {8 0}
+    pack $page.filter.sortLabel $page.filter.sort -side left -padx {8 0}
+    pack $page.filter -fill x -pady {0 6}
+    ttk::frame $page.buttons -style Launcher.TFrame
+    pack $page.buttons -side bottom -fill x -pady {6 0}
+    set c [launcherGallery $page $action]
+    bind $page.filter.search <KeyRelease> [list launcherFilter $c]
+    bind $page.filter.sort.value <<ComboboxSelected>> [list launcherFilter $c]
+    bind $page.filter.category.value <<ComboboxSelected>> [list launcherFilter $c]
+    set body [launcherSection $page.info]
+    label $body.icon -background $::launcherFace
+    label $body.title -background $::launcherFace -foreground black -font LauncherHeading -anchor w
+    label $body.features -background $::launcherFace -foreground black -font LauncherBody -wraplength [launcherPoints 650] -justify left -anchor w
+    label $body.date -background $::launcherFace -foreground black -font LauncherSmall -anchor w
+    label $body.size -background $::launcherFace -foreground black -font LauncherSmall -anchor w
+    label $body.status -background $::launcherFace -foreground black -font LauncherSmall -justify left -anchor w
+    label $body.usage -background $::launcherFace -foreground black -font LauncherSmall -anchor w
+    label $body.download -background $::launcherFace -foreground black -font LauncherSmall -anchor w
+    canvas $body.progress -width [launcherPoints $::launcherProgressWidth] -height [launcherPoints $::launcherProgressHeight] -highlightthickness 0 -borderwidth 1 -relief sunken -background white
+    $body.progress create rectangle 0 0 0 [launcherPoints $::launcherProgressHeight] -fill $::launcherBlue -outline "" -tags fill
+    grid $body.icon -row 0 -column 0 -rowspan 3 -padx {0 12} -sticky n
+    grid $body.title -row 0 -column 1 -columnspan 2 -sticky w
+    grid $body.features -row 1 -column 1 -columnspan 2 -sticky ew -pady {3 6}
+    grid $body.date -row 2 -column 1 -sticky w -padx {0 16}
+    grid $body.size -row 2 -column 2 -sticky w
+    grid $body.status -row 3 -column 1 -columnspan 2 -sticky w -pady {2 0}
+    grid $body.usage -row 4 -column 1 -columnspan 2 -sticky w -pady {2 0}
+    grid $body.download -row 5 -column 1 -sticky w -pady {2 0}
+    grid $body.progress -row 5 -column 2 -sticky w
+    grid remove $body.progress
+    grid columnconfigure $body 1 -weight 1
+    grid columnconfigure $body 2 -weight 1
+    launcherSectionBindings $page.info
+    bind $page <Configure> [list launcherSectionSize $page.info]
+    pack $page.info -side bottom -fill x -pady {8 0}
+    pack $page.gallery -fill both -expand 1
+    ttk::button $page.buttons.open -style Launcher.TButton -text [expr {$action eq "manage" ? "View / Export files…" : "Launch"}] -command [list launcherActivate $c] -state disabled
+    pack $page.buttons.open -side right
+    ttk::button $page.buttons.favorite -style Launcher.TButton -text "Add to favorites" -command [list launcherFavorite $c] -state disabled
+    pack $page.buttons.favorite -side right -padx {0 8}
+    if {$action ne "manage"} {
+        ttk::button $page.buttons.file -style Launcher.TButton -text "Open program…" -command launcherOpenFile
+        pack $page.buttons.file -side left
+    } else {
+        ttk::button $page.buttons.finder -style Launcher.TButton -text $::launcherFolderLabel -command [list launcherShowWorkspace $c]
+        ttk::button $page.buttons.mount -style Launcher.TButton -text "Mount folder…" -command [list launcherMountWorkspace $c]
+        pack $page.buttons.finder $page.buttons.mount -side left -padx {0 8}
+    }
+    return $c
+}
+
+# Display labels can change without changing the stored theme key.
+proc launcherSavePreferences {form} {
+    set index [$form.theme.value current]
+    if {$index eq "" || $index < 0} {return}
+    set theme [lindex [dict keys [themeChoices "Host window"]] $index]
+    set language [expr {[$form.lang.value get] eq "Deutsch" ? "de" : "en"}]
+    set ::applicationChoice "settings $theme $language"
+}
+
+proc applicationPicker {theme lang base cache args} {
+    set ::applicationChoice ""
+    launcherStyle $theme
+    array unset ::launcherButtonArt
+    array unset ::launcherIDs
+    array unset ::launcherVisible
+    array unset ::launcherEnabled
+    array unset ::launcherInfo
+    array unset ::launcherSelection
+    array unset ::launcherAction
+    array unset ::launcherCols
+    toplevel .launcher
+    .launcher configure -background $::launcherFace -borderwidth 2 -relief raised
+    wm title .launcher "PM Anywhere — Workplace"
+    wm protocol .launcher WM_DELETE_WINDOW {set ::applicationChoice cancel}
+    unset -nocomplain ::launcherNormalGeometry ::launcherBookBounds
+    launcherChrome .launcher "PM Anywhere — Workplace" {*}$::workspaceCaption
+    canvas .launcher.tabs -background $::launcherFace -highlightthickness 0 -borderwidth 0 -takefocus 1
+    set ::launcherClick ""
+    bind .launcher.tabs <ButtonRelease-1> {set ::launcherClick [list %x %y]}
+    bind .launcher.tabs <Left> {launcherBookSelect [expr {$::launcherPageIndex-1}]}
+    bind .launcher.tabs <Right> {launcherBookSelect [expr {$::launcherPageIndex+1}]}
+    set t .launcher.tabs
+    set discover [launcherPage $t.discover "Discover" "Choose a recommended program. Untested OS/2 classics are disabled." launch]
+    set apps [launcherPage $t.apps "Programs" "Double-click an application to launch it. Each saved program has its own virtual C: drive." launch]
+    set favorites [launcherPage $t.favorites "Favorites" "Your favorite programs and tests, kept on this computer." launch]
+    set demos [launcherPage $t.demos "Tests" "Select a test to see which OS/2 features it exercises." launch]
+    set files [launcherPage $t.files "Files and drives" "Select an application to manage saved C: files and host folder mappings. Close the running guest first." manage]
+    set ::launcherPages [list $t.discover $t.apps $t.favorites $t.demos $t.files $t.settings $t.help]
+    set n 0
+    foreach {key name detail demo persistent icon features updated size status favorite lastStarted usage starts sizeBytes lastUnix usageSeconds download percent category tags recommended showcase} $args {
+        set img $icon
+        set c [expr {$demo ? $demos : $apps}]
+        if {!$showcase} {launcherAdd $c $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
+        if {$showcase || $recommended} {launcherAdd $discover $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
+        if {$persistent} {launcherAdd $files $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
+        if {$favorite} {launcherAdd $favorites $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
+        incr n
+    }
+    foreach c [list $discover $apps $favorites $demos $files] {
+        launcherCategories $c
+        launcherFilter $c
+        if {[info exists ::launcherPrevious($c)] && $::launcherPrevious($c) in $::launcherVisible($c)} {
+            launcherSelect $c $::launcherPrevious($c) 0
+        }
+    }
+
+    ttk::frame $t.settings -style Launcher.TFrame -padding 16
+    label $t.settings.title -background $::launcherFace -font LauncherHeading -text "Application settings" -anchor w
+    label $t.settings.subtitle -background $::launcherFace -font LauncherBody -text "Preferences for new guest windows. Saved across launches." -anchor w
+    pack $t.settings.title $t.settings.subtitle -fill x -pady {0 7}
+    set form [launcherSection $t.settings.form]
+    label $form.themeLabel -background $::launcherFace -font LauncherBody -text "OS/2 window theme:" -anchor w
+    set themes [themeChoices "Host window"]
+    launcherCombo $form.theme setting -values [dict values $themes] -width 22
+    $form.theme.value set [dict get $themes $theme]
+    label $form.langLabel -background $::launcherFace -font LauncherBody -text "Interface language:" -anchor w
+    launcherCombo $form.lang setting -values {English Deutsch} -width 22
+    $form.lang.value set [expr {$lang eq "de" ? "Deutsch" : "English"}]
+    label $form.storageLabel -background $::launcherFace -font LauncherBody -text "Workspace storage:" -anchor w
+    label $form.storage -background white -foreground black -font LauncherSmall -relief sunken -borderwidth 2 -padx 5 -pady 5 -text $base -wraplength [launcherPoints 480] -justify left -anchor w
+    grid $form.themeLabel $form.theme -sticky w -pady 7
+    grid $form.langLabel $form.lang -sticky w -pady 7
+    grid $form.storageLabel $form.storage -sticky nw -pady 7
+    ttk::button $form.showBase -style Launcher.TButton -text $::launcherFolderLabel -command {set ::applicationChoice show-base}
+    grid $form.showBase -column 1 -sticky w
+    label $form.cacheLabel -background $::launcherFace -font LauncherBody -text "Archive cache:" -anchor w
+    label $form.cache -background white -foreground black -font LauncherSmall -relief sunken -borderwidth 2 -padx 5 -pady 5 -text $cache -wraplength [launcherPoints 480] -justify left -anchor w
+    grid $form.cacheLabel $form.cache -sticky nw -pady 7
+    ttk::button $form.showCache -style Launcher.TButton -text $::launcherFolderLabel -command {set ::applicationChoice show-cache}
+    grid $form.showCache -column 1 -sticky w
+    grid columnconfigure $form 1 -weight 1 -pad 14
+    launcherSectionBindings $t.settings.form
+    ttk::button $t.settings.save -style Launcher.TButton -text "Save preferences" -command [list launcherSavePreferences $form]
+    pack $t.settings.save -side bottom -anchor e -pady 8
+    pack $t.settings.form -fill both -expand 1
+
+
+    ttk::frame $t.help -style Launcher.TFrame -padding 12
+    text $t.help.body -wrap word -height 16 -width 62 -background white -foreground black -font LauncherBody -relief sunken -borderwidth 2 -padx 14 -pady 12
+    launcherScrollbar $t.help.scroll $t.help.body
+    $t.help.body tag configure heading -font LauncherHeading -foreground $::launcherBlue -spacing1 8 -spacing3 5
+    $t.help.body tag configure paragraph -spacing3 8
+    foreach {heading paragraph} {
+        {How PM Anywhere works} {PM Anywhere runs original OS/2 Presentation Manager programs without booting OS/2. The x86 CPU runs in an emulator; PM Anywhere implements OS/2 services and displays each program in a native host window.}
+        Programs {Launch original executables and archives. Every persistent program has a separate saved virtual C: drive. Local programs added with Open program are remembered here.}
+        Tests {Select a diagnostic program to read its purpose. Transient tests start fresh.}
+        {Favorites & usage} {Use Search and Sort to browse the local catalog. Favorite any program to keep it in Favorites. Starts, last started time and completed guest process runtime are recorded only on this computer. No keyboard or mouse activity or telemetry is collected. Forced exits may not record their elapsed time.}
+        {Files & Drives} {Import and export saved virtual files while the guest is closed. Drives D: through Z: may be mapped to explicitly chosen host folders. Read-only is the default; read-write mappings synchronize on normal exit or on request from the Drives menu. Conflicts retain pending guest changes.}
+        {Extended attributes} {OS/2 extended attributes are stored privately with guest files, not converted into host metadata. Mounted-volume metadata is currently application-specific.}
+        Settings {Choose the OS/2 theme and interface language. Settings and saved workspaces survive restart. Compatibility is developing; not every OS/2 API or program is supported.}
+    } {
+        $t.help.body insert end "$heading\n" heading "$paragraph\n\n" paragraph
+    }
+    $t.help.body configure -state disabled
+    pack $t.help.scroll -side right -fill y
+    pack $t.help.body -fill both -expand 1
+
+    pack $t -fill both -expand 1 -padx 5 -pady 5
+    label .launcher.status -background $::launcherFace -foreground black -font LauncherSmall -relief sunken -borderwidth 1 -anchor w -padx 5 -text "Native PM runtime    |    [llength $::launcherIDs($apps)] programs    |    [llength $::launcherIDs($demos)] tests"
+    pack .launcher.status -fill x -padx 5 -pady {0 4}
+    set ::launcherPageIndex 0
+    if {[info exists ::launcherTab] && $::launcherTab < [llength $::launcherPages]} {set ::launcherPageIndex $::launcherTab}
+    bind .launcher <Escape> {set ::applicationChoice cancel}
+    launcherGeometry .launcher
+    raise .launcher
+    return
+}
+
+# Display a real bounded-byte transfer in the selected app's details.
+proc launcherDownloadStatus {page text percent} {
+    set body $page.info.view.body
+    $body.download configure -text $text
+    if {$text ne ""} {grid $body.download} else {grid remove $body.download}
+    if {$percent>=0} {
+        grid $body.progress
+        set width [launcherPoints $::launcherProgressWidth]
+        set full $::launcherFullPercent
+        set fill [expr {$width*min($full,$percent)/$full}]
+        $body.progress coords fill 0 0 $fill [launcherPoints $::launcherProgressHeight]
+    } else {
+        grid remove $body.progress
+    }
+}
+
+# Update the selected details in place when a child starts or finishes.
+proc launcherUpdate {id status lastStarted usage starts lastUnix usageSeconds download percent} {
+    foreach c [array names ::launcherIDs] {
+        if {$id ni $::launcherIDs($c)} {continue}
+        set info $::launcherInfo($c,$id)
+        lset info $::launcherField(status) $status
+        lset info $::launcherField(lastStarted) $lastStarted
+        lset info $::launcherField(usage) $usage
+        lset info $::launcherField(starts) $starts
+        lset info $::launcherField(lastUnix) $lastUnix
+        lset info $::launcherField(usageSeconds) $usageSeconds
+        lset info $::launcherField(download) $download
+        lset info $::launcherField(percent) $percent
+        set ::launcherInfo($c,$id) $info
+        set page [winfo parent [winfo parent $c]]
+        set body $page.info.view.body
+        if {$::launcherSelection($c) eq $id} {
+            set category [lindex $info $::launcherField(category)]
+            set tags [lindex $info $::launcherField(tags)]
+            $body.status configure -text [launcherStatusText $category $tags $status]
+            $body.usage configure -text "Starts: $starts   |   Last started: $lastStarted   |   Run time: $usage"
+            launcherDownloadStatus $page $download $percent
+        }
+        if {[$page.filter.sort.value get] in {{Recently started} {Most used} {Launch count}}} {launcherFilter $c 1}
+    }
+}
+
+# Retain tab, sort, search and selected program across user-initiated actions.
+proc applicationClose {} {
+    if {![winfo exists .launcher]} {return}
+    set t .launcher.tabs
+    set ::launcherTab $::launcherPageIndex
+    foreach c [array names ::launcherIDs] {set ::launcherPrevious($c) $::launcherSelection($c)}
+    closeChoices
+    pmMenu::close
+    destroy .launcher
+}
+
+# Return an index into the original archive list. A heading, a blank
+# area or a canceled choice must never activate a previously selected row.
+proc archiveSelect {mode {x {}} {y {}}} {
+    set tree .archive.list.rows
+    if {$x eq ""} {
+        set row [lindex [$tree selection] 0]
+    } else {
+        if {[$tree identify region $x $y] ni {tree cell}} {return}
+        set row [$tree identify row $x $y]
+    }
+    if {$row ne ""} {set ::archiveChoice [list $mode $row]}
+}
+
+# Share caption, PM button artwork and the scrolling tree with Files & Drives.
+proc archivePicker {theme name args} {
+    set ::archiveChoice ""
+    launcherStyle $theme
+    unset -nocomplain ::launcherNormalGeometry
+    toplevel .archive
+    wm withdraw .archive
+    set title "Open OS/2 program — $name"
+    .archive configure -background $::launcherFace
+    wm title .archive $title
+    wm protocol .archive WM_DELETE_WINDOW {set ::archiveChoice cancel}
+    launcherChrome .archive $title {*}$::workspaceCaption {set ::archiveChoice cancel}
+
+    ttk::frame .archive.commands -style Launcher.TFrame
+    foreach {id caption command} {
+        open "Open program" {archiveSelect open}
+        folder "Open as folder" {archiveSelect folder}
+        cancel "Cancel" {set ::archiveChoice cancel}
+    } {
+        set button .archive.commands.$id
+        ttk::button $button -text $caption -style Launcher.TButton -command $command
+        launcherSetButton $button $caption
+        pack $button -side left -padx 4
+    }
+    pack .archive.commands -side bottom -anchor e -padx 8 -pady 10
+    ttk::label .archive.hint -style Launcher.TLabel -justify left -text \
+        "Open as folder also copies the selected program's data to its virtual drive.\nThe ZIP stays unchanged."
+    pack .archive.hint -side bottom -anchor w -padx 12
+
+    ttk::frame .archive.list -style Launcher.TFrame
+    set tree [launcherTree .archive.list {}]
+    $tree heading #0 -text "Program in ZIP"
+    set row 0
+    foreach member $args {
+        $tree insert {} end -id $row -text $member
+        incr row
+    }
+    $tree selection set 0
+    $tree focus 0
+    bind $tree <Double-1> {archiveSelect open %x %y}
+    bind $tree <Return> {archiveSelect open; break}
+    bind .archive <Escape> {set ::archiveChoice cancel}
+    pack .archive.list -fill both -expand 1 -padx 12 -pady 10
+
+    launcherGeometry .archive
+    wm deiconify .archive
+    focus $tree
+}
+
+# The workspace dialog is opened under the exclusive profile lock. It only
+# returns explicit selections; the Go manager validates and executes them.
+proc workspacePicker {theme name legacy prepared mountFirst warnings count args} {
+    set ::workspaceChoice ""
+    launcherStyle $theme
+    unset -nocomplain ::launcherNormalGeometry
+    toplevel .workspace
+    if {!$::launcherNative} {wm withdraw .workspace}
+    .workspace configure -background $::launcherFace
+    wm title .workspace "$name — Workspace"
+    wm protocol .workspace WM_DELETE_WINDOW {set ::workspaceChoice cancel}
+    launcherChrome .workspace "$name — Workspace" {*}$::workspaceCaption {set ::workspaceChoice cancel}
+    ttk::label .workspace.title -style Launcher.TLabel -text "$name — Saved workspace" -font LauncherHeading
+    pack .workspace.title -anchor w -padx 12 -pady 10
+    ttk::frame .workspace.tabs -style Launcher.TFrame
+    if {$prepared} {label .workspace.note -background $::launcherFace -text "Mount folders before first launch. C: files are created when the program runs." -font LauncherSmall -anchor w; pack .workspace.note -fill x -padx 12}
+    if {$warnings ne ""} {
+        # Bound notices to two visible lines so even a full set of
+        # unresolved drives leaves the relinking actions reachable.
+        set notice .workspace.warning
+        ttk::frame $notice -style Launcher.TFrame
+        text $notice.text -height 2 -wrap word -font LauncherBody -background $::launcherFace \
+            -foreground #800000 -borderwidth 0 -highlightthickness 0
+        launcherScrollbar $notice.scroll $notice.text
+        $notice.text insert end $warnings
+        $notice.text configure -state disabled
+        pack $notice.scroll -side right -fill y
+        pack $notice.text -fill x -expand 1
+        pack $notice -fill x -padx 12
+    }
+    set t .workspace.tabs
+    ttk::frame $t.files -style Launcher.TFrame -padding 10
+    ttk::frame $t.files.table -style Launcher.TFrame
+    label $t.files.heading -background $::launcherFace -font LauncherHeading -text "Virtual files" -anchor w
+    pack $t.files.heading -anchor w
+    ttk::frame $t.files.filter -style Launcher.TFrame
+    label $t.files.filter.label -background $::launcherFace -font LauncherBody -text "Drive:"
+    launcherCombo $t.files.filter.drive drive -width 5 -values {All C: D: E: F: G: H: I: J: K: L: M: N: O: P: Q: R: S: T: U: V: W: X: Y: Z:}
+    $t.files.filter.drive.value current 0
+    label $t.files.filter.searchLabel -background $::launcherFace -font LauncherBody -text "Find file:"
+    ttk::entry $t.files.filter.search -font LauncherBody
+    pack $t.files.filter.label $t.files.filter.drive $t.files.filter.searchLabel -side left -padx {0 8}
+    pack $t.files.filter.search -side left -fill x -expand 1
+    pack $t.files.filter -fill x -pady 4
+    set tree [launcherTree $t.files.table {size}]
+    # Reserve two rows and let pack assign the remaining height after
+    # the drive controls and footer have received their requested space.
+    $tree configure -height 2
+    $tree heading #0 -text "Name and virtual path"
+    $tree heading size -text "Bytes"
+    $tree column #0 -width 550
+    $tree column size -width 100 -anchor e
+    set ::workspaceRows {}
+    for {set i 0} {$i<$count} {incr i} {
+        lassign [lrange $args [expr {$i*2}] [expr {$i*2+1}]] path size
+        $tree insert {} end -id $i -text $path -values [list $size]
+        lappend ::workspaceRows $i
+    }
+    bind $t.files.filter.drive.value <<ComboboxSelected>> workspaceFilterFiles
+    bind $t.files.filter.search <KeyRelease> workspaceFilterFiles
+    bind $tree <Double-1> {workspaceViewFile %x %y}
+    bind $tree <Return> workspaceViewFile
+    ttk::frame $t.files.buttons -style Launcher.TFrame
+    ttk::button $t.files.buttons.import -style Launcher.TButton -text "Import into C:\\IMPORT…" -command {
+        set path [tk_getOpenFile -parent .workspace]
+        if {$path ne ""} {set ::workspaceChoice "import $path"}
+    }
+    ttk::button $t.files.buttons.view -style Launcher.TButton -text "View file…" -command workspaceViewFile
+    ttk::button $t.files.buttons.export -style Launcher.TButton -text "Export selected file…" -command {
+        set tree .workspace.tabs.files.table.rows
+        set row [lindex [$tree selection] 0]
+        if {$row ne ""} {
+            set name [lindex [split [$tree item $row -text] "\\"] end]
+            set path [tk_getSaveFile -parent .workspace -initialfile $name]
+            if {$path ne ""} {set ::workspaceChoice "export $row $path"}
+        }
+    }
+    ttk::button $t.files.buttons.finder -style Launcher.TButton -text $::launcherFolderLabel -command {
+        if {$::workspaceLegacy} {
+            if {[tk_messageBox -parent .workspace -type yesno -icon question -message "Convert this legacy workspace to real C: files and SQLite metadata? The complete original image is retained in a verified compressed backup."] eq "yes"} {set ::workspaceChoice migrate}
+        } else {
+            set ::workspaceChoice show
+        }
+    }
+    set ::workspaceLegacy $legacy
+    if {$prepared} {$t.files.buttons.import configure -state disabled}
+    pack $t.files.buttons.view $t.files.buttons.import $t.files.buttons.export $t.files.buttons.finder -side left -padx {0 8}
+    pack $t.files.buttons -side bottom -fill x -pady 8
+    pack $t.files.table -fill both -expand 1
+    pack $t.files -fill both -expand 1 -pady {0 4}
+    ttk::frame $t.drives -style Launcher.TFrame -padding 10
+    label $t.drives.heading -background $::launcherFace -font LauncherHeading -text "Host directory mounts" -anchor w
+    pack $t.drives.heading -anchor w
+    ttk::label $t.drives.hint -style Launcher.TLabel -text "Read-only by default. Read-write changes sync from the guest explicitly or on normal exit." -wraplength 800
+    pack $t.drives.hint -anchor w -pady {0 8}
+    ttk::frame $t.drives.table -style Launcher.TFrame
+    set tree [launcherTree $t.drives.table {mode folder}]
+    $tree configure -height 4
+    $tree heading #0 -text Drive
+    $tree heading mode -text Access
+    $tree heading folder -text "Host folder"
+    $tree column #0 -width 65
+    $tree column mode -width 130
+    $tree column folder -width 475
+    foreach {letter folder rw pending} [lrange $args [expr {$count*2}] end] {
+        set mode [expr {$rw ? "Read-write" : "Read-only"}]
+        if {$pending} {append mode " (pending)"}
+        $tree insert {} end -id $letter -text "$letter:" -values [list $mode $folder]
+    }
+    ttk::frame $t.drives.buttons -style Launcher.TFrame
+    launcherCombo $t.drives.buttons.letter letter -width 4 -values {D E F G H I J K L M N O P Q R S T U V W X Y Z}
+    $t.drives.buttons.letter.value current 0
+    set ::workspaceRW 0
+    ttk::checkbutton $t.drives.buttons.rw -style Launcher.TCheckbutton -text "Read-write" -variable ::workspaceRW
+    ttk::button $t.drives.buttons.mount -style Launcher.TButton -text "Choose folder…" -command {
+        set letter [.workspace.tabs.drives.buttons.letter.value get]
+        set folder [tk_chooseDirectory -parent .workspace -mustexist 1]
+        if {$folder ne ""} {
+            set tree .workspace.tabs.drives.table.rows
+            if {[$tree exists $letter] && [tk_messageBox -parent .workspace -type yesno -message "Replace the saved mapping for drive $letter:?"] ne "yes"} {return}
+            set ::workspaceChoice "mount $letter [expr {$::workspaceRW ? "rw" : "ro"}] $folder"
+        }
+    }
+    ttk::button $t.drives.buttons.forget -style Launcher.TButton -text "Forget mapping" -command {
+        set row [lindex [.workspace.tabs.drives.table.rows selection] 0]
+        if {$row ne "" && [tk_messageBox -parent .workspace -type yesno -message "Forget drive $row:? Host files are not deleted."] eq "yes"} {set ::workspaceChoice "forget $row"}
+    }
+    ttk::button $t.drives.buttons.finder -style Launcher.TButton -text $::launcherFolderLabel -command {
+        set row [lindex [.workspace.tabs.drives.table.rows selection] 0]
+        if {$row ne ""} {set ::workspaceChoice "showMount $row"}
+    }
+    pack $t.drives.buttons.letter $t.drives.buttons.rw $t.drives.buttons.mount $t.drives.buttons.forget $t.drives.buttons.finder -side left -padx {0 8}
+    pack $t.drives.buttons -side bottom -fill x -pady 8
+    pack $t.drives.table -fill both -expand 1
+    pack $t.drives -fill x -expand 0
+    pack $t -fill both -expand 1 -padx 10 -pady 5
+    ttk::button .workspace.close -style Launcher.TButton -text "Back to center" -command {set ::workspaceChoice cancel}
+    pack .workspace.close -side bottom -before $t -anchor e -padx 12 -pady 9
+    foreach button [concat [winfo children $t.files.buttons] [winfo children $t.drives.buttons] [list .workspace.close]] {
+        if {[winfo class $button] eq "TButton"} {launcherSetButton $button [$button cget -text]}
+    }
+    # A narrow warning strip still needs room for both PM arrows and the
+    # thumb. Measure the packed minimum before exposing the manager.
+    set contentHeight 0
+    if {!$::launcherNative} {
+        update idletasks
+        set contentHeight [winfo reqheight .workspace]
+    }
+    launcherGeometry .workspace $contentHeight
+    if {!$::launcherNative} {wm deiconify .workspace}
+    if {$mountFirst} {focus $t.drives.buttons.letter}
+    bind .workspace <Escape> {set ::workspaceChoice cancel}
+}
+
+# Direct file search remains independent of immutable source row numbering.
+proc workspaceFilterFiles {} {
+    set t .workspace.tabs.files
+    set tree $t.table.rows
+    set drive [$t.filter.drive.value get]
+    set query [string tolower [$t.filter.search get]]
+    foreach id $::workspaceRows {
+        set name [$tree item $id -text]
+        if {($drive eq "All" || [string match "$drive*" $name]) && [string first $query [string tolower $name]]>=0} {
+            $tree move $id {} end
+        } else {
+            $tree detach $id
+        }
+    }
+}
+# A double-click must hit a data row. Return and View file use the
+# current selection even when the pointer is elsewhere.
+proc workspaceViewFile {{x ""} {y ""}} {
+    set tree .workspace.tabs.files.table.rows
+    if {$x eq ""} {
+        set row [lindex [$tree selection] 0]
+    } else {
+        if {[$tree identify region $x $y] ni {tree cell}} {return}
+        set row [$tree identify row $x $y]
+    }
+    if {$row ne ""} {set ::workspaceChoice "view $row"}
+}
+
+# Display text, decoded image or hexadecimal data inside the native host.
+# This never opens or executes the selected file on the host filesystem.
+proc workspaceFileViewer {theme name size mode contents artwork} {
+    set ::previewChoice ""
+    launcherStyle $theme
+    unset -nocomplain ::launcherNormalGeometry
+    toplevel .filePreview
+    wm withdraw .filePreview
+    .filePreview configure -background $::launcherFace
+    wm title .filePreview "$name — $mode"
+    wm protocol .filePreview WM_DELETE_WINDOW {set ::previewChoice 1}
+    launcherChrome .filePreview "$name — $mode" {*}$::workspaceCaption {set ::previewChoice 1}
+    label .filePreview.title -background $::launcherFace -foreground black -font LauncherHeading -text $name -anchor w
+    label .filePreview.info -background $::launcherFace -foreground black -font LauncherSmall -text "$mode   |   $size" -anchor w
+    pack .filePreview.title .filePreview.info -fill x -padx 12 -pady 5
+    ttk::button .filePreview.close -style Launcher.TButton -text "Close" -command {set ::previewChoice 1}
+    launcherSetButton .filePreview.close "Close"
+    pack .filePreview.close -side bottom -anchor e -padx 12 -pady 10
+    if {$artwork ne ""} {
+        set img [image create photo -data $artwork -format png]
+        lappend ::launcherImages $img
+        label .filePreview.image -image $img -background $::launcherFace -relief sunken -bd 2
+        pack .filePreview.image -fill both -expand 1 -padx 12 -pady 8
+    } else {
+        frame .filePreview.body -background $::launcherFace
+        set font [expr {$mode eq "Hexadecimal" ? "TkFixedFont" : "LauncherBody"}]
+        text .filePreview.body.text -font $font -wrap word -background white -relief sunken -bd 2 -padx 8 -pady 8
+        launcherScrollbar .filePreview.body.scroll .filePreview.body.text
+        .filePreview.body.text insert end $contents
+        .filePreview.body.text configure -state disabled
+        pack .filePreview.body.scroll -fill y -side right
+        pack .filePreview.body.text -fill both -expand 1
+        pack .filePreview.body -fill both -expand 1 -padx 12 -pady 8
+    }
+    # A natural-size image must fit above the footer even at the minimum
+    # setting. Measure it after Tk has computed the host font metrics.
+    set contentHeight 0
+    if {$artwork ne ""} {
+        update idletasks
+        set contentHeight [winfo reqheight .filePreview]
+    }
+    launcherGeometry .filePreview $contentHeight
+    wm deiconify .filePreview
+    bind .filePreview <Escape> {set ::previewChoice 1}
+}
