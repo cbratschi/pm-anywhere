@@ -86,7 +86,7 @@ func TestWorkerComputeYield(t *testing.T) {
         return err == nil && m.Busy() && m.reg(ip) == rasterPage + quantum
     }
 
-    rc := m.emulateWorker(rasterPage, instructions, quantum)
+    rc := m.emulateSlices(rasterPage, instructions, quantum)
 
     if rc != ucSuccess || !yielded || m.Busy() || m.reg(ip) != rasterPage + instructions ||
         !m.deadline.Equal(deadline) || m.budget != budget {

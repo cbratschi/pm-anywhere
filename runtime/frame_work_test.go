@@ -5,12 +5,54 @@ import (
     "time"
 )
 
+// TestDialogWorkerStartup runs two short setup callbacks after the PM owner
+// used the entire input slice. Neither kind of dialog may accept a close
+// between allocating a worker's stack and executing its first instruction.
+func TestDialogWorkerStartup(t *testing.T) {
+    const (
+        workers = 2                              // A second setup thread must still run after its sibling exits.
+        result  = rasterPage + page - dwordBytes // Keep the thread ID outside the callback.
+    )
+
+    for _, manual := range []bool{false, true} {
+        m := newCallbackMachine(t, []byte{nearReturn})
+        m.manualFrame = manual
+        m.pump = framePump{driving: true, work: activeFrame}
+        m.sliceEnd = time.Now().Add(-hostSlice)
+        m.yieldUI = func(error) bool {
+            t.Fatal("setup yielded inside the callback")
+
+            return false
+        }
+
+        for index := range workers {
+            request := params{result, rasterPage, index, createStackCommitted, minWorkerStack}
+
+            if rc := m.enqueueWorker(request); rc != rcOK {
+                t.Fatalf("create worker %d: %d", index, rc)
+            }
+        }
+
+        for index := range workers {
+            if m.frameTurnDone() {
+                t.Fatalf("manual=%v allowed input before worker %d ran", manual, index)
+            }
+
+            m.runFrameWorker()
+
+            if len(m.workers) != workers - index - 1 {
+                t.Fatalf("manual=%v did not execute worker %d", manual, index)
+            }
+        }
+    }
+}
+
 // TestFrameWorkerTurn verifies that a pending PM message takes priority and
 // exiting or suspending a guest cancels further background dispatch.
 func TestFrameWorkerTurn(t *testing.T) {
     m := &Machine{
         Presentation: newPresentation(),
-        workers:      []worker{{}},
+        workers:      []worker{{base: workerBase}},
         sliceEnd:     time.Now().Add(-hostSlice),
         pump:         framePump{work: activeFrame},
     }
@@ -92,7 +134,7 @@ func TestFrameWorkerBudget(t *testing.T) {
 func TestFrameWorkerDismissal(t *testing.T) {
     m := &Machine{
         Presentation: newPresentation(),
-        workers:      []worker{{}},
+        workers:      []worker{{base: workerBase}},
         sliceEnd:     time.Now().Add(-hostSlice),
         pump:         framePump{work: activeFrame},
     }

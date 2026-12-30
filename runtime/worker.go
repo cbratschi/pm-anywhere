@@ -114,7 +114,7 @@ func (m *Machine) WakeDelay() int {
         return wakeMilliseconds(next)
     }
 
-    if m.parallel != nil && m.parallel.pending {
+    if m.rasterPending || m.parallel != nil && m.parallel.pending {
         return nextTurn
     }
 
@@ -473,10 +473,10 @@ func (m *Machine) atThreadRoot() bool {
     return m.depth == m.workerDepth
 }
 
-// emulateWorker splits a serial compute turn in backend counter units.
+// emulateSlices splits worker or raster computation in backend counter units.
 // A host repaint does not restart the instruction counter, the API budget or
 // the request deadline. A guest trap or fault ends the turn immediately.
-func (m *Machine) emulateWorker(pc int, remaining, quantum uintptr) int32 {
+func (m *Machine) emulateSlices(pc int, remaining, quantum uintptr) int32 {
     const noTimeout = 0 // Use only the backend instruction or translation block counter.
 
     for {

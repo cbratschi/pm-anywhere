@@ -93,7 +93,7 @@ type Machine struct {
     ChooseSave   func() string
     AsyncFiles   bool // Yield WinFileDlg to a host that cannot block while picking a path.
     AsyncStartup bool // Yield between startup calls until the host can display the first view.
-    AsyncFrames  bool // Keep manual PM frames interactive while their workers run.
+    AsyncFrames  bool // Let a host poll during worker jobs and software frame rendering.
     AsyncWorkers bool // Host accepts input between parallel turns after startup.
     pump         framePump
     fileRequest  string // Pending virtual picker mode, empty when idle.
@@ -111,7 +111,9 @@ type Machine struct {
     outputWait         time.Duration // Additional time after a growing file write, zero for ordinary input.
     budget             int
     instructions       uintptr
-    workerInstructions uintptr // Per-turn allowance at a background PM thread's root.
+    workerInstructions uintptr       // Per-turn allowance at a background PM thread's root.
+    rasterFrame        *Presentation // Full client image posted in this message loop turn.
+    rasterPending      bool          // A polling GPI client has handed a completed image to the host.
     resume             func() (error, bool)
     stopModal          func()
     yieldUI            func(error) bool
@@ -424,6 +426,11 @@ func (m *Machine) runStep() error {
         limits.action = frameTime
     }
 
+    //a software client polling between complete copies also builds a whole frame
+    if m.rasterPending && m.rasterClient() {
+        limits.action = frameTime
+    }
+
     //the first WM_CREATE and WM_PAINT can include an entire directory tree
     if m.parent == nil && !m.Profile.TimedJobs && m.Image != nil && m.Image.kind == windowAPI {
         //compute threads can compress a whole image between two calls
@@ -579,7 +586,7 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
         }
     }
 
-    workerFrames := runtime.GOOS == "js" && m.parallel != nil && m.AsyncFrames
+    workerFrames := runtime.GOOS == "js" && m.AsyncFrames && (m.parallel != nil || m.rasterClient())
     mediaWaits := runtime.GOOS == "js" && m.Profile.VirtualMedia
 
     if !m.canOpenModal && !m.AsyncStartup && !workerFrames && !mediaWaits && !m.Profile.TimedJobs {
@@ -719,6 +726,8 @@ func (m *Machine) runSlice() (err error) {
 
     m.deliverInputFocus()
 
+    m.rasterFrame = nil
+    m.rasterPending = false
     m.display.pending = false
     m.display.clockWake = time.Time{}
 
@@ -749,7 +758,7 @@ func (m *Machine) runSlice() (err error) {
             }
         }
 
-        if m.display.pending {
+        if m.display.pending || m.rasterPending {
             if len(m.workers) > 0 {
                 m.runFrameWorker()
             }
@@ -852,6 +861,29 @@ func (m *Machine) atMainRoot() bool {
     return m.workerID == mainThreadID && m.depth == rootDepth
 }
 
+// rasterClient identifies the main PM loop of a client with a persistent
+// display DC. Popup callbacks, workers and video have independent schedules.
+func (m *Machine) rasterClient() bool {
+    return m.atMainRoot() && m.parent == nil && !m.Profile.TimedJobs && !m.manualFrame &&
+        m.Image != nil && m.Image.kind == windowAPI && m.Presentation != nil &&
+        !m.workerFrame && m.modal == nil && m.liveWindow(m.clientHWND) &&
+        m.windowDCs[m.clientHWND] && m.parents[m.clientHWND] == m.frameHWND &&
+        !m.renderingVideo()
+}
+
+// extendRaster lets a PM main loop build the next frame from its own pixels.
+// Count each completed CPU slice against the same finite filter allowance.
+// Only a guest import resets the count. The job deadline stays unchanged.
+func (m *Machine) extendRaster(limit, maximum uintptr) bool {
+    if limit != interactiveInstructions || maximum < limit || !m.rasterClient() {
+        return false
+    }
+
+    m.display.uninterrupted += limit
+
+    return m.display.uninterrupted <= maximum - limit
+}
+
 // execute runs the current thread until a return or wait. Interactive frames
 // and bounded workers can resume across multiple instruction slices without
 // losing registers or extending the enclosing execution deadline.
@@ -940,14 +972,17 @@ func (m *Machine) execute() bool {
     pc := m.reg(ip)
     started := time.Now()
     ran := false
-    parallel := m.parallel != nil && m.workerID != mainThreadID && m.atThreadRoot()
+    workerRoot := m.workerID != mainThreadID && m.atThreadRoot()
+    parallel := m.parallel != nil && workerRoot
+    frameWorker := m.pump.dispatch && workerRoot
 
     for {
         now := time.Now()
 
-        //yield between control notifications without charging an extra guest call
-        if (polling || m.AsyncStartup && m.yieldUI != nil) && now.After(m.sliceEnd) {
-            if m.pump.dispatch && m.workerID != mainThreadID && m.atThreadRoot() {
+        //a frame worker must run a bounded guest step before it can yield
+        if (polling || m.AsyncStartup && m.yieldUI != nil) &&
+            (!frameWorker || ran) && now.After(m.sliceEnd) {
+            if frameWorker {
                 m.pump.work = activeFrame
                 m.preempted = true
 
@@ -1062,8 +1097,15 @@ func (m *Machine) execute() bool {
         }
 
         if !batched {
-            if computing && size > quantum && m.yieldUI != nil {
-                rc = m.emulateWorker(pc, size, quantum)
+            chunk := quantum
+
+            if runtime.GOOS == "js" && m.AsyncFrames && m.yieldUI != nil && m.rasterClient() {
+                //use the same polling granularity for a GPI client as for DIVE
+                _, chunk = cpuSlice(frameInstructions, false)
+            }
+
+            if size > chunk && m.yieldUI != nil {
+                rc = m.emulateSlices(pc, size, chunk)
                 pc = m.reg(ip)
             } else if m.nativeBridgeEnabled() {
                 rc, apiFrame = nativeAPITurn(m, pc, timeout, size)
@@ -1116,7 +1158,8 @@ func (m *Machine) execute() bool {
 
         //a translation block may end before the next PM call
         if rc == ucSuccess && pc != nullPointer &&
-            (cooperative || interactive || m.extendVideo(limit) || m.extendAdapterScan(size)) {
+            (cooperative || interactive || crossedImport || m.extendVideo(limit) ||
+                m.extendRaster(limit, filterInstructions) || m.extendAdapterScan(size)) {
             if interactive && limit > encodingInstructions {
                 //subsequent chunks bound host latency during a long encoding pass
                 limit = encodingInstructions
@@ -1206,6 +1249,10 @@ func (m *Machine) execute() bool {
         }
 
         m.set(ax, result)
+
+        if m.rasterPending && m.atMainRoot() {
+            return false
+        }
 
         if m.opengl.workerPause {
             m.preempted = true

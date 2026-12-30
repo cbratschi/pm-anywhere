@@ -147,6 +147,18 @@ func (m *Machine) turnSize(count uintptr) (uintptr, bool) {
     return count, false
 }
 
+// hasUnstartedWorker checks the runnable queue for a thread that has not
+// entered the guest. Blocked and suspended threads cannot take a turn.
+func (m *Machine) hasUnstartedWorker() bool {
+    for i := range m.workers {
+        if m.workers[i].base == nullPointer {
+            return true
+        }
+    }
+
+    return false
+}
+
 // yieldWorkers lets the host service input between compute groups.
 // Only an empty owner queue can yield. A synchronous sender or a modal
 // callback must return to its caller before a host event can run.
@@ -162,14 +174,8 @@ func (m *Machine) yieldWorkers() {
         return
     }
 
-    if !time.Now().After(m.sliceEnd) {
+    if !time.Now().After(m.sliceEnd) || m.hasUnstartedWorker() {
         return
-    }
-
-    for i := range m.workers {
-        if m.workers[i].base == nullPointer {
-            return
-        }
     }
 
     m.parallel.pending = true

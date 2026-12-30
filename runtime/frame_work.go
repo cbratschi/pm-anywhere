@@ -131,8 +131,9 @@ func (m *Machine) runFrameWorker() {
 }
 
 // frameTurnDone lets the open dialog handle input at its next message wait.
-// Never expose a worker context or an unfinished notification to the host.
+// Let each runnable setup thread enter the guest before a close can destroy
+// its dialog. Longer work still yields at the next empty message queue.
 func (m *Machine) frameTurnDone() bool {
     return m.pump.work == activeFrame && len(m.workers) > 0 &&
-        len(m.queue) == 0 && time.Now().After(m.sliceEnd)
+        len(m.queue) == 0 && time.Now().After(m.sliceEnd) && !m.hasUnstartedWorker()
 }

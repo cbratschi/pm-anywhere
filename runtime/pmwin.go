@@ -500,6 +500,14 @@ func (m *Machine) nextMessage(p params, blocking bool) int {
     index, result := m.selectMessage(filter, blocking)
 
     if result != pmTrue {
+        //hand a completed raster to the host only on an unfiltered empty poll
+        if !blocking && result == pmFalse && filter == (messageFilter{}) &&
+            m.rasterFrame != nil && m.rasterFrame == m.Presentation && m.rasterClient() &&
+            m.process.mustComplete[mainThreadID] == 0 {
+            m.rasterFrame = nil
+            m.rasterPending = true
+        }
+
         return result
     }
 
