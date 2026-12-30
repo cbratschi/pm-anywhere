@@ -75,6 +75,60 @@ class ReleaseChecks(unittest.TestCase):
             for actual, data in headers.items():
                 with self.subTest(target=target, actual=actual):
                     self.assertEqual(native_cpu.matches_host(target, data), target == actual)
+                    self.assertEqual(native_cpu.matches_host(target, data, executable=True), target == actual)
+
+    def test_native_launchers(self):
+        """Verify each launcher header before creating an Apple silicon tarball."""
+        target = 'darwin-arm64'
+        apple = bytes.fromhex('cffaedfe 0c000001')
+        intel = bytes.fromhex('cffaedfe 07000001')
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            host = root / 'hosts' / target
+            host.mkdir(parents=True)
+            tools = [host / name for name in ('pm', 'pmweb', 'vpc')]
+
+            for tool in tools:
+                tool.write_bytes(apple)
+
+            with (
+                patch.multiple(package, BUILD=root, PACKAGES=root),
+                patch.object(package, 'native_cpu', return_value={}),
+                patch.object(package, 'runtime_files', return_value={}),
+            ):
+                self.assertTrue(package.make_unix(target, {}).is_file())
+
+                for tool in tools:
+                    tool.write_bytes(intel)
+
+                    with self.subTest(name=tool.name), self.assertRaises(ValueError):
+                        package.make_unix(target, {})
+
+                    tool.write_bytes(apple)
+
+                # Windows runners may lack permission to create a symlink.
+                original = Path.is_symlink
+
+                def linked(path):
+                    """Simulate a symlink to a matching binary omitted from the tarball."""
+                    return path == tools[0] or original(path)
+
+                with patch.object(Path, 'is_symlink', linked), self.assertRaises(ValueError):
+                    package.make_unix(target, {})
+
+    def test_linux_launcher_headers(self):
+        """Accept both Go ELF executable formats without relaxing library checks."""
+        # Linux Go builds emit ET_EXEC or ET_DYN for position-independent code.
+        ident = bytes.fromhex('7f454c46 02010100 00000000 00000000')
+        fixed = ident + bytes.fromhex('02003e00')
+        position_independent = ident + bytes.fromhex('03003e00')
+
+        self.assertFalse(native_cpu.matches_host('linux-amd64', fixed))
+
+        for header in (fixed, position_independent):
+            self.assertTrue(native_cpu.matches_host('linux-amd64', header, executable=True))
+            self.assertFalse(native_cpu.matches_host('linux-arm64', header, executable=True))
 
     def test_unix_libraries(self):
         """Keep stock CPU wheels out of the Tcl/Tk dependency set."""
@@ -136,6 +190,22 @@ class ReleaseChecks(unittest.TestCase):
         ):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 check_source_name(name)
+
+    def test_private_workspace_files(self):
+        """Block native profile data even when it has an ordinary file extension."""
+        for name in (
+            'workspace.db', 'workspace.db-journal', 'workspace.db-wal', 'workspace.db-shm',
+            'workspace.lock', 'workspace.json', 'legacy-workspace.backup.gz',
+            'launcher-activity.json', 'launcher-activity.lock', 'launcher-settings.json',
+            'launcher-programs.json', '.workspace-123', '.launcher-123',
+            '.recovery-EXAMPLE/base/note.txt', '.recovery-EXAMPLE/desired/note.txt',
+            'workspaces/editor/C/letter.txt',
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                check_source_name('my-folder/' + name)
+
+        for name in ('internal/workspace/database.go', 'cmd/pm/launcher_settings.go', 'docs/workspace.md'):
+            check_source_name(name)
 
     def test_originals(self):
         """Require every published archive and reject a one-byte change to any ZIP."""

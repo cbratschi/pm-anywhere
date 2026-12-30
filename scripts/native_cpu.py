@@ -1,4 +1,4 @@
-"""Verify native Unicorn artifacts before combining builds from multiple hosts."""
+"""Verify native launchers and Unicorn artifacts before combining host builds."""
 
 import hashlib
 import json
@@ -20,11 +20,13 @@ LIBRARIES = {
     'darwin': 'libunicorn.2.dylib',
 }
 
-# Little-endian ELF64 e_type (ET_DYN) and e_machine, and thin Mach-O
+# Little-endian ELF64 e_type (ET_EXEC or ET_DYN) and e_machine, and thin Mach-O
 # MH_MAGIC_64 and cputype. The release workflow emits one CPU per archive.
 ELF_ID = b'\x7fELF\x02\x01'
 ELF_IDENT_SIZE = 16
-ELF_MACHINE = {'amd64': b'\x03\x00\x3e\x00', 'arm64': b'\x03\x00\xb7\x00'}
+ELF_EXEC = b'\x02\x00'
+ELF_DYN = b'\x03\x00'
+ELF_MACHINE = {'amd64': b'\x3e\x00', 'arm64': b'\xb7\x00'}
 MACH_MAGIC = b'\xcf\xfa\xed\xfe'
 MACH_CPU = {'amd64': b'\x07\x00\x00\x01', 'arm64': b'\x0c\x00\x00\x01'}
 
@@ -33,12 +35,16 @@ PE_OFFSET = slice(0x3c, 0x40)
 PE_AMD64 = b'PE\0\0\x64\x86'
 
 
-def matches_host(target, data):
-    """Check the library header independently of the selected compiler and filename."""
+def matches_host(target, data, *, executable=False):
+    """Check the host header independently of the selected compiler and filename."""
     system, cpu = target.split('-')
 
     if system == 'linux':
-        return data.startswith(ELF_ID) and data.startswith(ELF_MACHINE[cpu], ELF_IDENT_SIZE)
+        formats = (ELF_EXEC, ELF_DYN) if executable else (ELF_DYN,)
+
+        return data.startswith(ELF_ID) and any(
+            data.startswith(kind + ELF_MACHINE[cpu], ELF_IDENT_SIZE) for kind in formats
+        )
 
     if system == 'darwin':
         return data.startswith(MACH_MAGIC + MACH_CPU[cpu])
@@ -46,6 +52,21 @@ def matches_host(target, data):
     offset = int.from_bytes(data[PE_OFFSET], 'little')
 
     return target == 'windows-amd64' and data.startswith(b'MZ') and data.startswith(PE_AMD64, offset)
+
+
+def check_launcher(target, binary):
+    """Reject linked, mislabeled or machine-specific launcher artifacts."""
+    name = f'{target}/{binary.name}'
+
+    if binary.is_symlink() or not binary.is_file():
+        raise ValueError(f'Expected a regular launcher file for {name}')
+
+    data = binary.read_bytes()
+
+    if not matches_host(target, data, executable=True):
+        raise ValueError(f'Unexpected launcher architecture for {name}')
+
+    check_binary(name, data)
 
 
 def native_cpu(target, folder):

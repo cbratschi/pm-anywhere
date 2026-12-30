@@ -18,7 +18,16 @@ DESKTOP_APPS = {
 }
 PUBLIC_MANIFEST = {key: True for key in DESKTOP_APPS}
 
-PRIVATE_DIRS = {'.git', '.ssh', '.codex', 'local', 'private', 'release', 'node_modules'}
+PRIVATE_DIRS = {'.git', '.ssh', '.codex', 'local', 'private', 'release', 'node_modules', 'workspaces'}
+# Native workspaces may be placed anywhere by -workspace. Keep database
+# sidecars, migration backups, preferences and recovery trees out of source.
+WORKSPACE_FILES = {
+    'workspace.db', 'workspace.db-journal', 'workspace.db-wal', 'workspace.db-shm',
+    'workspace.lock', 'workspace.json', 'legacy-workspace.backup.gz',
+    'launcher-activity.json', 'launcher-activity.lock', 'launcher-settings.json',
+    'launcher-programs.json',
+}
+WORKSPACE_PREFIXES = ('.recovery-', '.workspace-', '.launcher-')
 PRIVATE_SUFFIXES = {'.fnt', '.iso', '.key', '.pem', '.pfx', '.vdi', '.vhd', '.vhdx', '.vmdk', '.wad'}
 PUBLIC_BINARIES = {'web/demos/pascal/COAST.EXE', 'web/pascal/vp21b279.zip'}
 OFFLINE_PREFIX = 'globalThis.pmOffline = '
@@ -49,6 +58,9 @@ def check_source_name(name):
 
     if parts & PRIVATE_DIRS or suffix in PRIVATE_SUFFIXES or path.name.lower().startswith('.env'):
         raise ValueError(f'Private source entry {name}')
+
+    if parts & WORKSPACE_FILES or any(part.startswith(WORKSPACE_PREFIXES) for part in parts):
+        raise ValueError('Private native workspace in source archive')
 
     if 'apps' in parts and name not in SAMPLES and name not in ARCHIVES:
         raise ValueError(f'Unexpected local guest file {name}')

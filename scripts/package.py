@@ -11,7 +11,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from native_cpu import SOURCE, VERSION, native_cpu
+from native_cpu import SOURCE, VERSION, check_launcher, native_cpu
 from offline import offline_files
 from release_checks import (
     ARCHIVES, DESKTOP_APPS, PUBLIC_MANIFEST, SAMPLES, VP_SHA256,
@@ -218,8 +218,8 @@ def make_unix(target, files):
     tools = {name: host / name for name in ('pm', 'pmweb', 'vpc')}
     engine = {PREFIX + name: file for name, file in native_cpu(target, host).items()}
 
-    for name, binary in tools.items():
-        check_binary(f'{target}/{name}', binary.read_bytes())
+    for binary in tools.values():
+        check_launcher(target, binary)
 
     with tempfile.TemporaryDirectory() as temp, tarfile.open(path, 'w:gz', compresslevel=5) as archive:
         libraries = runtime_files(target, BUILD / 'sources' / 'unix', Path(temp))
@@ -275,6 +275,11 @@ def main():
     if not args.web_only:
         common = {'web/' + name: file for name, file in public.items()}
         common['LICENSE'] = ROOT / 'LICENSE'
+        # SQLite is linked only into the native PM host. Include the pinned
+        # driver's complete transitive notices in all native distributions.
+        for name in ('LICENSE', 'LICENSE-3RD-PARTY.md', 'LICENSE-SQLITE', 'LICENSE-SQLITE_VEC'):
+            key = f'third_party/sqlite/{name}'
+            common[key] = ROOT / key
         common['README.md'] = ROOT / 'docs/desktop-package.md'
         common['scripts/assess.py'] = ROOT / 'scripts/assess.py'
 
@@ -290,7 +295,7 @@ def main():
 
         for name, binary in windows.items():
             if name.endswith('.exe'):
-                check_binary(name, binary.read_bytes())
+                check_launcher('windows-amd64', binary)
 
         windows.update(native_cpu('windows-amd64', BUILD))
 

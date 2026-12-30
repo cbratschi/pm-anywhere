@@ -28,6 +28,21 @@ func read(path string) []byte {
     return data
 }
 
+// goLicense locates the license for the Go SDK used to build the browser
+// runtime. MacPorts places versioned SDKs under lib and their documentation
+// under share/doc in the same prefix. Missing or unreadable files still fail
+// the build through read.
+func goLicense(root string) string {
+    license := filepath.Join(root, "LICENSE")
+    parent := filepath.Dir(root)
+
+    if _, err := os.Stat(license); os.IsNotExist(err) && filepath.Base(parent) == "lib" {
+        return filepath.Join(filepath.Dir(parent), "share", "doc", filepath.Base(root), "LICENSE")
+    }
+
+    return license
+}
+
 // write creates the parent directory and writes one generated asset.
 func write(path string, data []byte) {
     if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -200,7 +215,7 @@ func main() {
     write("web/vendor/pm-anywhere.txt", read("LICENSE"))
     write("web/vendor/unicorn-gpl.txt", read("third_party/unicorn/COPYING"))
     write("web/vendor/go-fonts.txt", read("third_party/go-fonts.txt"))
-    write("web/vendor/go-license.txt", read(filepath.Join(runtime.GOROOT(), "LICENSE")))
+    write("web/vendor/go-license.txt", read(goLicense(runtime.GOROOT())))
     write("web/vendor/workplace-sans.txt", read("internal/pmfont/workplace/wpsu.txt"))
 
     engine := read("web/vendor/unicorn_x86.js")
