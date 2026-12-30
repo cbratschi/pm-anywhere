@@ -289,7 +289,7 @@ A [native workspace](#native-persistent-profiles) preserves OS/2 metadata across
 
 ### File Browser system information
 
-`about:system` reads [virtual system values](../runtime/dos_system.go). The memory totals describe 64 MiB of virtual RAM with a 48 MiB allocation arena. Free memory and the largest allocation depend on the remaining gaps. `QSV_VIRTUALADDRESSLIMIT` uses MiB, so a value of 512 represents 512 MiB even if the guest labels it as bytes. `QSV_MS_COUNT` counts milliseconds since virtual boot. The two wall-clock fields hold seconds since the Unix epoch.
+`about:system` reads [virtual system values](../runtime/dos_system.go). The guest reports 64 MiB of RAM, including 16 MiB reserved for the system. Free physical memory bottoms out at zero after 48 MiB of allocations. The largest available private or shared block also takes the remaining virtual address gaps into account. `QSV_VIRTUALADDRESSLIMIT` uses MiB, so a value of 512 represents 512 MiB even if the guest labels it as bytes. `QSV_MS_COUNT` counts milliseconds since virtual boot. The two wall-clock fields hold seconds since the Unix epoch.
 
 `about:pm` reads [PM system values](../runtime/metrics.go). Timer availability, cursor and pointer visibility and insert mode reflect session state. Input assignments describe the supported virtual mouse and keyboard. Unsupported settings can read as zero. These pages report the virtual environment independently of the host hardware.
 
@@ -598,7 +598,7 @@ Context menus track the clicked child. File information can open above the selec
 
 The [graphics state](../runtime/graphics_space.go) separates draw controls and path brackets from the stack saved by GpiSavePS. Each snapshot includes the model transform, page viewport, primitive attributes, local IDs, clip and selected palette. Bitmap readback supports bottom-up 1-, 4-, 8-, 16-, 24- and 32-bit rows. The [shared font painter](../internal/pmfont/font.go) applies character shear at the requested DPI while preserving the baseline advance.
 
-The OS/2 C runtime uses absolute TIB and global information selectors, CP850 conversion and the Unicode character predicates. The sandbox provides a partial system environment. It supports up to 16 worker stacks, a 48 MiB heap with a 32 MiB limit per allocation, and bounded execution for manually assembled frames. A worker waiting indefinitely for an event keeps its own stack and registers. Posting the semaphore makes it runnable at the next idle point. Synchronous window messages use the receiving main thread's stack and information block. Full thread preemption and persistent OS/2 system profiles remain outside this implementation.
+The OS/2 C runtime uses absolute TIB and global information selectors, CP850 conversion and the Unicode character predicates. The sandbox provides a partial system environment. It supports up to 16 worker stacks, an 80 MiB virtual heap with a 32 MiB limit per allocation, and bounded execution for manually assembled frames. A worker waiting indefinitely for an event keeps its own stack and registers. Posting the semaphore makes it runnable at the next idle point. Synchronous window messages use the receiving main thread's stack and information block. Full thread preemption and persistent OS/2 system profiles remain outside this implementation.
 
 [GpiErase](../runtime/graphics_erase.go) resolves CLR_BACKGROUND through the current color table. The default follows SYSCLR_WINDOW. A loaded palette uses index zero and RGB mode uses literal black. The device clip limits the affected area. An explicit erase takes effect immediately, even during segment recording. DCTL_ERASE controls clearing before retained playback. An erase during a recording does not become a retained order. [GpiQueryPel](../runtime/graphics_pel.go) samples painted bitmap layers before underlying marks. See GP13 through GP18 in the [eCS comparison log](os2-checks-1.3.md#graphics-and-system-interfaces) for the outstanding palette, metafile, text and error checks.
 
@@ -814,7 +814,23 @@ The host presents intermediate updates during long computations. On the web desk
 
 [DIVE](../runtime/dive.go) exposes a virtual 1280 × 800 BGR4 framebuffer with open, close, query, acquire, release and bank operations. The initial pixels come from the guest client. The mapping grants guest read and write access only. The runtime never reads the host screen.
 
-Guests can [allocate or associate image buffers](../runtime/dive_buffer.go), load RGB2 palettes and [blit](../runtime/dive_blit.go) indexed LUT8 or BGR4 data to BGR4. Scaling uses nearest-neighbor samples. The blitter handles clipped rectangles and reflection, updates the guest framebuffer and publishes a separate snapshot for the host. The macOS host can position an input-transparent Core Animation layer over the Tk client. The browser uploads opaque frames directly to the canvas. [Video input](../runtime/video_input.go) forwards keyboard make and break events and releases held keys when the client loses focus. Other video formats and physical display access remain unsupported.
+Guests can [allocate or associate image buffers](../runtime/dive_buffer.go), load RGB2 palettes and [blit](../runtime/dive_blit.go) LUT8, BGR4 or RGB4 input to BGR4 or RGB4 buffers. The physical layout of the virtual screen stays BGR4. The fourth byte of a direct-color pixel is reserved. Scaling uses nearest-neighbor samples. The blitter handles clipped rectangles and reflection, updates the guest framebuffer and publishes a separate snapshot for the host. The macOS host can position an input-transparent Core Animation layer over the Tk client. The browser uploads opaque frames directly to the canvas. [Video input](../runtime/video_input.go) forwards keyboard make and break events and releases held keys when the client loses focus. Other video formats and physical display access remain unsupported.
+
+A direct-color DIVE client can spend several host turns preparing a
+software-rendered scene. Its main thread gets a cumulative limit of four
+billion instructions between imports. The normal turn size, callback,
+worker and indexed-display limits still apply to their respective paths.
+The original 2012 BillardGL build used about 63 MiB during startup and
+ran for up to 3.23 billion emulated instructions between imports in a
+local test. Selecting **Yes** in the acceleration prompt exercises this
+path. DIVE presents the frames while the bundled renderer draws them.
+
+Set `PMANYWHERE_TEST_BILLARDGL` to a private copy of `bgl_120131.zip` and
+run `go test -count=1 -run '^TestOriginalBillardGL$' ./runtime` to verify
+that the scene reaches two live frames. The [test](../runtime/billardgl_test.go)
+checks the archive digest. On OS/2, compare the orientation and colors
+of the loading screen, table and text. Check both single-axis values of
+`SETUP_BLITTER.fInvert` against a four-color square.
 
 ## Benchmark scope
 
@@ -829,7 +845,7 @@ The [LX loader](../runtime/lx.go) places executable objects, zero-filled
 sections and relocated DLLs below 64 MiB. The former descriptor table at
 32 MiB overlapped large fixed-address images. The [process map](../runtime/cpu.go)
 places descriptors, import traps and the other reserved areas above those
-objects. The 48 MiB heap now starts at 80 MiB. The [Lynx and Links examples](text-browsers.md)
+objects. The 80 MiB heap starts at 80 MiB. The [Lynx and Links examples](text-browsers.md)
 exercise this layout with the original EMX runtime. Their 16-bit thunks
 can form local selectors for stack tiles. The [suballocator](../runtime/suballoc.go)
 supports aligned blocks, sparse pages, growth and coalescing within an
@@ -861,6 +877,19 @@ on its original stack. [Muxwait semaphores](../runtime/mux.go) can combine
 event notifications from keyboard workers and [named pipes](../runtime/pipe_event.go).
 [Signals](../runtime/signals.go) are delivered on the recipient's first
 guest thread. A virtual PID never selects a host process.
+
+The [virtual VIEW command](../runtime/terminal_help.go) is visible to
+windowed VIO applications as a system entry at `C:\VIEW.EXE`. An existing
+guest file takes precedence. The runtime leaves the drive image untouched.
+`WinStartApp` and `DosStartSession` can request the shared IPF reader, with
+the first available INF or HLP volume in a plus-separated list. Bare book
+names use the current directory, then guest `BOOKSHELF`, `HELP` and `DPATH`.
+An optional search term selects a named panel, index term or heading. The
+reader owns a copy of the book. Closing it returns to the same terminal.
+The browser VIO response carries the book's name, bytes and keyword in
+`help` so a separate PM session can load it with the keyword in `arguments`.
+This service cannot start a host executable. Combined indexes and cross-book
+navigation still need verification against the OS/2 viewer.
 
 [Console programs](../runtime/console.go) pause on a blocking `KbdCharIn` with no key queued. A host can query `Machine.ConsoleWaiting()` and resume one character at a time with `Machine.ConsoleKey`. The native CLI requires `-stdin` before it forwards any input. Auditing stops at the prompt and records `waitingForKey` without reading standard input.
 
