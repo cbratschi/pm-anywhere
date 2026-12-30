@@ -103,7 +103,6 @@ function checkPMView() {
     const bytesPerPixel = 4; // Canvas stores one byte for each RGBA channel.
     const maxChannel = 255;
     const alpha = bytesPerPixel - 1;
-
     // A resized destination can reuse the image already painted by the host.
     const source = large.pixels ?? view.pixels;
 

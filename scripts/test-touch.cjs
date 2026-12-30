@@ -72,6 +72,54 @@ async function keys(scope, names) {
 }
 
 /**
+ * Checks the rendered guest row in the browser until the caret and the
+ * text runs describe the same line.
+ * @param {string} text Expected contents, including blank cells.
+ * @returns {boolean} Whether every run fits at its expected column.
+ */
+function matchesEditorRow(text) {
+    const view = guest.canvas;
+
+    if (guest.busy || !view?.caret) {
+        return false;
+    }
+
+    const [, top, cellWidth] = view.caret;
+    const runs = view.runs.filter((row) => row[1] === top).sort(([a], [b]) => a - b);
+
+    if (!runs.length || cellWidth <= 0) {
+        return false;
+    }
+
+    const [origin] = runs[0];
+
+    let line = '';
+
+    for (const [x, , , word] of runs) {
+        const column = (x - origin) / cellWidth;
+
+        if (!Number.isInteger(column) || column < line.length || column > text.length) {
+            return false;
+        }
+
+        line = line.padEnd(column) + word;
+    }
+
+    return line === text;
+}
+
+/**
+ * Compares the entire fixed-pitch editor row, including any erased cells.
+ * A repaint can split one line into separate glyph runs on either side of
+ * the caret. A gap is a space only when it spans a whole character cell.
+ * @param {import('playwright').Frame} frame Editor+ client.
+ * @param {string} expected Visible text of the first document line.
+ */
+async function editorRow(frame, expected) {
+    await frame.waitForFunction(matchesEditorRow, expected);
+}
+
+/**
  * Opens Editor+ input, switches layouts and types into the actual PM caret.
  * @param {import('playwright').Frame} frame Editor+ client.
  * @param {string} locale Browser region selected independently of the PM language.
@@ -79,7 +127,7 @@ async function keys(scope, names) {
 async function edit(frame, locale) {
     await frame.locator('#filePane').tap({ position: { x: 12, y: 6 } });
     await keys(frame, ['Shift', 'A', 'b', 'c', ' ', 'numbers', '4', '2', 'move']);
-    await frame.waitForFunction(() => guest.canvas.runs.some((row) => row[3].startsWith('Abc 42')));
+    await editorRow(frame, 'Abc 42where');
     await frame.locator('.pmKeyboard.atTop').waitFor();
     await keys(frame, ['close']);
     await frame.locator('.pmKeyboard').waitFor({ state: 'hidden' });
@@ -104,12 +152,9 @@ async function edit(frame, locale) {
 
     //Editor+ opens NOTES.TXT in overwrite mode and preserves the rest of the line
     await backspace.tap();
-    await frame.waitForFunction(() => guest.canvas.runs.some((row) => row[3] === 'Abc 4 where'));
+    await editorRow(frame, 'Abc 4 where');
     await keys(frame, ['ä', 'Shift', 'Ö', swiss ? '-' : 'ß']);
-    await frame.waitForFunction(
-        (expected) => guest.canvas.runs.some((row) => row[3] === expected),
-        swiss ? 'Abc 4äÖ-ere' : 'Abc 4äÖßere',
-    );
+    await editorRow(frame, swiss ? 'Abc 4äÖ-ere' : 'Abc 4äÖßere');
     await keys(frame, ['close']);
 }
 
@@ -323,7 +368,9 @@ async function checkTouch(page, frame, name, locale) {
             }
 
             await frame.locator('#toolbar input.pmField').tap();
-            await frame.waitForFunction(() => document.activeElement.matches('#toolbar input.pmField'));
+            await frame.waitForFunction(() =>
+                document.activeElement.matches('#toolbar input.pmField'),
+            );
 
             break;
 

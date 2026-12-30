@@ -339,7 +339,9 @@ async function checkFileListActivation(frame, file, action) {
     // A host list may resolve an empty point to its nearest option. Only
     // populated PM rows can select or activate a file.
     const blank = await list.evaluate((node) => {
-        const field = guest.canvas.fields.find((item) => String(item.handle) === node.dataset.handle);
+        const field = guest.canvas.fields.find(
+            (item) => String(item.handle) === node.dataset.handle,
+        );
         const height = node.options.length * field.rowHeight;
 
         if (height >= field.rows.height) {
@@ -655,7 +657,6 @@ async function checkEntryFocus(field) {
     );
 
     const start = 0; // First insertion point in a browser entry.
-
     const end = (await field.inputValue()).length;
 
     /** Return both selection endpoints even for a collapsed caret. */
@@ -742,6 +743,7 @@ async function checkBrowserSettings(frame) {
     const word = 'Élan';
 
     assert.equal(await home.inputValue(), 'about:help');
+
     const address = frame.locator('#toolbar input.pmField');
     const idleAddress = frame.locator('#toolbar [data-editor-owner] canvas.pmGlyphs');
 
@@ -895,9 +897,7 @@ async function goBack(frame) {
 async function checkPopupFocus(frame, field) {
     const caption = frame.locator('#toolbar .pmText[aria-label^="Address"]').first();
     const popup = frame.locator('#pmPopup');
-    const handle = await field.evaluate((input) =>
-        Number(input.dataset.handle),
-    );
+    const handle = await field.evaluate((input) => Number(input.dataset.handle));
 
     await field.focus();
     await frame.waitForFunction((id) => guest.browser.focus === id, handle);
@@ -1236,6 +1236,7 @@ async function checkBrowserPointer(frame) {
         const image = new Image();
 
         image.src = getComputedStyle(node).cursor.split('"')[1];
+
         await image.decode();
 
         return [image.width, image.height];
@@ -1420,6 +1421,7 @@ async function checkEditorSearch(frame) {
 
     await choose(frame, 'Search', /^Replace/);
     assert.equal(await fields.first().inputValue(), 'virtual');
+
     const destination = await fields.last().elementHandle();
 
     await fields.first().fill('HELLO');
@@ -1554,7 +1556,6 @@ async function checkCalculator(page, frame) {
  */
 async function openNarrowFind(frame) {
     const findButtonID = 0x7f06; // Editor+ creates the Find button with its own WC_BUTTON ID.
-
     const owner = frame.page().locator('.ownerView');
     const handle = await frame.evaluate(
         (id) => guest.buttons.find((b) => b.id === id)?.handle,
@@ -1802,9 +1803,12 @@ async function mixomat(page, frame) {
 
     assert.equal(grip, 0, 'A fixed Mixomat dialog must hide the desktop grip');
 
-    const owner = await page.locator('.ownerView #client').boundingBox();
+    const mixer = page.locator('.ownerView #client');
+    const owner = await mixer.boundingBox();
+    //verify integer CSS layout separately from the fractional screen position used on restore
+    const dimensions = await mixer.evaluate((node) => [node.offsetWidth, node.offsetHeight]);
 
-    assert.deepEqual([owner.width, owner.height], [602, 344]);
+    assert.deepEqual(dimensions, [602, 344]);
 
     await frame.locator('#system').click();
     await frame.locator('.popup button:disabled').filter({ hasText: 'Maximize' }).waitFor();
@@ -4312,7 +4316,11 @@ async function pmCheck(page) {
 
     await panel.locator('select.pmField[size]').press('End');
     await feedback('List box: Item 24');
-    assert.ok(await panel.locator('select.pmField[size]').evaluate((node) => node === document.activeElement));
+    assert.ok(
+        await panel
+            .locator('select.pmField[size]')
+            .evaluate((node) => node === document.activeElement),
+    );
 
     await clickLabel(frame, 'Check values');
     await feedback(initial);

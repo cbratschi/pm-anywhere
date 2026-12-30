@@ -866,3 +866,108 @@ function pendingCascade() {
 }
 
 test('A busy submenu waits for its owner and cancels stale openings', pendingCascade);
+
+/**
+ * Exercises the background player's drain without a speaker or wall-clock waits.
+ * Browsers can report a running state even when the output clock never advances.
+ */
+async function audioDrain() {
+    const timers = new Set();
+    const waiting = 1; // One clock check for the session, shared by both tracks.
+    const idle = 0; // No timer can survive the drain.
+    const duration = 2; // Seconds of queued sound, spanning a clock check.
+    const startTime = 0; // AudioContext starts at zero seconds.
+    const device = { currentTime: startTime, state: 'running' };
+    const host = script('audio.js', {
+        /** Exposes clock checks to the test without advancing device time. */
+        setInterval(callback) {
+            timers.add(callback);
+
+            return callback;
+        },
+
+        /** Removes a completed check from the pending timer set. */
+        clearInterval(callback) {
+            timers.delete(callback);
+        },
+    });
+    const player = vm.runInContext('new PMPlayback()', host);
+
+    player.context = device;
+
+    await player.drain();
+
+    assert.equal(timers.size, idle);
+
+    /** Mimics the browser's event after playing the last buffer of one track. */
+    function queue(track, length = duration) {
+        const source = new EventTarget();
+
+        track.next = device.currentTime + length;
+
+        track.sources.add(source);
+        source.addEventListener('ended', () => track.sources.delete(source));
+
+        return source;
+    }
+
+    const effect = queue(player.effects, duration / 2);
+    const music = queue(player.music);
+    const normal = player.drain();
+    const [progress] = timers;
+
+    assert.equal(timers.size, waiting);
+
+    device.currentTime += duration / 2;
+
+    progress();
+    effect.dispatchEvent(new Event('ended'));
+
+    assert.equal(timers.size, waiting);
+
+    device.currentTime += duration / 2;
+
+    music.dispatchEvent(new Event('ended'));
+
+    assert.equal(timers.size, idle);
+
+    await normal;
+
+    const stalled = queue(player.effects);
+    const drain = player.drain();
+    const [noProgress] = timers;
+
+    assert.equal(timers.size, waiting);
+
+    noProgress();
+
+    assert.equal(timers.size, idle);
+
+    await drain;
+
+    assert.ok(player.effects.sources.has(stalled), 'a stalled clock must not fake completion');
+
+    stalled.dispatchEvent(new Event('ended'));
+
+    const late = queue(player.music);
+    const missingEvent = player.drain();
+    const [pastEnd] = timers;
+
+    device.currentTime += duration;
+
+    pastEnd();
+
+    assert.equal(timers.size, waiting);
+
+    device.currentTime += duration;
+
+    pastEnd();
+
+    assert.equal(timers.size, idle);
+
+    await missingEvent;
+
+    late.dispatchEvent(new Event('ended'));
+}
+
+test('Web Audio waits for both tracks but releases stalled output', audioDrain);

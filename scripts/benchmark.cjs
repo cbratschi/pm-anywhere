@@ -336,6 +336,32 @@ async function openBrowser() {
 }
 
 /**
+ * Exposes the checkout's private Unix libraries at the relative path used by
+ * hostlib.Directory. An unpackaged checkout keeps the normal system search.
+ * @param {string} checkout PM Anywhere source directory.
+ * @param {string} directory Private directory for one benchmark executable.
+ * @returns {string|undefined} Temporary link to remove on exit, if created.
+ */
+function linkBenchmarkLibraries(checkout, directory) {
+    if (process.platform === 'win32') {
+        return;
+    }
+
+    const source = path.join(checkout, 'release', 'lib');
+    const bundle = path.join(source, 'pm-anywhere');
+
+    if (!fs.statSync(bundle, { throwIfNoEntry: false })) {
+        return;
+    }
+
+    const link = path.join(directory, 'lib');
+
+    fs.symlinkSync(source, link, 'dir');
+
+    return link;
+}
+
+/**
  * Initializes one host at a time and runs workloads serially.
  * @param {string} host Native or web adapter.
  * @param {object} options Validated command-line options.
@@ -345,11 +371,14 @@ async function runHost(host, options, report) {
     let executable;
     let browser;
     let directory;
+    let libraries;
 
     try {
         if (host === 'native') {
             directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-bench-'));
             executable = path.join(directory, process.platform === 'win32' ? 'bench.exe' : 'bench');
+
+            libraries = linkBenchmarkLibraries(project, directory);
 
             execFileSync('go', ['test', '-c', '-o', executable, './internal/desktop'], {
                 cwd: project,
@@ -386,6 +415,10 @@ async function runHost(host, options, report) {
 
         if (executable && fs.existsSync(executable)) {
             fs.unlinkSync(executable);
+        }
+
+        if (libraries) {
+            fs.unlinkSync(libraries);
         }
 
         if (directory) {
@@ -557,7 +590,14 @@ async function main(args) {
     }
 }
 
-module.exports = { distribution, settings, summarize, sysbenchScores, validate };
+module.exports = {
+    distribution,
+    linkBenchmarkLibraries,
+    settings,
+    summarize,
+    sysbenchScores,
+    validate,
+};
 
 if (require.main === module) {
     main(process.argv.slice(2)).catch((error) => {

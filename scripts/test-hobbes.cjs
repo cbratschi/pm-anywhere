@@ -43,7 +43,9 @@ async function launch(page, app) {
  */
 async function label(frame, suffix) {
     await frame.waitForFunction(
-        (text) => !guest.busy && (guest.canvas ?? guest.browser)?.runs.some((run) => run[3].endsWith(text)),
+        (text) =>
+            !guest.busy &&
+            (guest.canvas ?? guest.browser)?.runs.some((run) => run[3].endsWith(text)),
         suffix,
     );
 }
@@ -60,7 +62,8 @@ async function click(frame, text, double = false) {
     await label(frame, text);
 
     const point = await frame.evaluate(
-        (caption) => (guest.canvas ?? guest.browser).runs.find((run) => run[3] === caption)?.slice(0, 2),
+        (caption) =>
+            (guest.canvas ?? guest.browser).runs.find((run) => run[3] === caption)?.slice(0, 2),
         text,
     );
 
@@ -230,7 +233,6 @@ async function editor(page) {
     const text = 'First line\nSecond line';
     const cutWord = 'Second';
     const search = 'line';
-
     // A modeless PM tool is a separate window. Its placement must never
     // override the lower-left origin of a toolbar button.
     const toolbar = await frame.evaluate(() => {
@@ -243,8 +245,11 @@ async function editor(page) {
 
             return {
                 handle,
-                visible: bounds.top >= bar.top && bounds.bottom <= bar.bottom &&
-                    bounds.left >= bar.left && bounds.right <= bar.right,
+                visible:
+                    bounds.top >= bar.top &&
+                    bounds.bottom <= bar.bottom &&
+                    bounds.left >= bar.left &&
+                    bounds.right <= bar.right,
                 painted: !!face?.width && !!face.height,
             };
         });
@@ -307,6 +312,16 @@ async function editor(page) {
 
     await command('File', 'New');
     await label(frame, '(Untitled)');
+
+    const windows = frame.locator('#menus').getByRole('menuitem', { name: 'Window', exact: true });
+    const active = frame.locator('.popup').getByRole('menuitemcheckbox');
+
+    await windows.click();
+    await active.waitFor();
+
+    assert.match(await active.innerText(), /\(Untitled\)/);
+    await page.keyboard.press('Escape');
+    await frame.locator('.popup').waitFor({ state: 'detached' });
 
     const titleInset = 9; // Center of the 18-pel title bar above the editor.
     const edgeInset = 2; // Center of the four-pel sizing border.
@@ -445,12 +460,23 @@ async function editor(page) {
     await label(frame, file);
     await command('File', 'Open');
     await choose('Open');
+    await windows.click();
+    await active.waitFor();
+
+    const documentsInMenu = frame.locator('.popup button').filter({ hasText: 'MDITEST.TXT' });
+    const expectedDocuments = 2; // The same document was saved and then opened again.
+
+    assert.equal(await documentsInMenu.count(), expectedDocuments);
+    assert.match(await active.innerText(), /MDITEST\.TXT/);
+    await page.keyboard.press('Escape');
+    await frame.locator('.popup').waitFor({ state: 'detached' });
     await command('Window', 'Tile');
     await fields.nth(1).waitFor();
 
-    // Capture both rectangles in one paint, before another host refresh.
-    const documents = await fields.evaluateAll((nodes) =>
-        nodes.map((node) => ({
+    // Query and measure in one turn. A host repaint can replace the
+    // editors between Playwright's locator lookup and its callback.
+    const documents = await frame.evaluate(() =>
+        Array.from(document.querySelectorAll('#filePane textarea.pmField'), (node) => ({
             text: node.value,
             bounds: node.getBoundingClientRect().toJSON(),
         })),
@@ -805,6 +831,71 @@ function observeAudio(silent) {
 
         return start.apply(this, args);
     };
+}
+
+/**
+ * Keeps the output device suspended even after a gesture. A pending
+ * AudioContext.resume() promise is a valid result on a device with no clock.
+ */
+function suspendOutput() {
+    window.AudioContext = class SuspendedContext extends EventTarget {
+        state = 'suspended';
+
+        /** Count explicit attempts and hold this context pending indefinitely. */
+        resume() {
+            console.debug('pending-resume');
+
+            return new Promise(() => {});
+        }
+    };
+}
+
+/**
+ * Checks that a windowless program can still be canceled before and after OK.
+ * @param {import('playwright').Page} page Private QPlay page.
+ */
+async function soundPermission(page) {
+    let attempts = 0;
+
+    page.on('console', (message) => {
+        if (message.text() === 'pending-resume') {
+            attempts++;
+        }
+    });
+
+    await page.addInitScript(suspendOutput);
+
+    for (const action of ['escape', 'close', 'pending']) {
+        await page.goto(pathToFileURL(path.join(target, 'qplay.html')).href);
+        await page.locator('iframe').first().waitFor({ state: 'attached' });
+
+        const frame = page.frames()[1];
+        const prompt = frame.locator('#message');
+        const accept = prompt.locator('.pmBody button');
+
+        await accept.waitFor();
+
+        const before = attempts;
+
+        if (action === 'escape') {
+            await accept.press('Escape');
+        } else if (action === 'close') {
+            await prompt.locator('button[value="cancel"]').click();
+        } else {
+            await accept.click();
+
+            assert.ok(await prompt.isVisible(), 'Audio permission left a blank session');
+            assert.equal(await accept.textContent(), 'Cancel');
+
+            await accept.click();
+        }
+
+        await page.waitForFunction(() => !document.querySelector('iframe'));
+
+        const requested = action === 'pending' ? 1 : 0; // Only OK may resume the player.
+
+        assert.equal(attempts, before + requested, action + ' resumed a canceled player');
+    }
 }
 
 /**
@@ -1374,7 +1465,11 @@ async function psProbe(page) {
 
     await click(frame, 'Clear');
 
-    assert.ok(await frame.evaluate(() => !guest.canvas.runs.some((run) => run[3].startsWith('Top to bottom '))));
+    assert.ok(
+        await frame.evaluate(
+            () => !guest.canvas.runs.some((run) => run[3].startsWith('Top to bottom ')),
+        ),
+    );
 
     await close(frame);
 }
@@ -1394,7 +1489,6 @@ async function orderProbe(page) {
 
     const before = 'Before QW_TOP / QW_NEXT ';
     const after = 'After QW_TOP / QW_NEXT ';
-
     const original = (await probeLine(frame, before)).slice(before.length);
     const moved = (await probeLine(frame, after)).slice(after.length);
 
@@ -1441,7 +1535,10 @@ async function orderProbe(page) {
     await click(frame, 'Radio B');
     await click(frame, 'Read');
 
-    assert.equal(await probeLine(frame, focus), focus + 'B checks A/B/C 1 1 0 group indices A/B/C 0 1 1');
+    assert.equal(
+        await probeLine(frame, focus),
+        focus + 'B checks A/B/C 1 1 0 group indices A/B/C 0 1 1',
+    );
 
     await capture(page, 'pmorder-moved');
     await close(frame);
@@ -1454,14 +1551,12 @@ async function orderProbe(page) {
  */
 async function keysProbe(page) {
     const frame = await launch(page, 'pmkeys');
-
     // PMWIN.H messages printed by the probe as ULONG values.
     const wmNull = '00000000';
     const wmCommand = '00000020';
     const wmSysCommand = '00000021';
     const wmHelp = '00000022';
     const wmChar = '0000007A';
-
     const trials = [
         ['Explicit', 'F5 table ', [wmCommand, wmChar, wmHelp, wmCommand]],
         ['Current', 'Both q Q ', [wmCommand, wmChar, wmChar, wmCommand]],
@@ -1474,7 +1569,9 @@ async function keysProbe(page) {
         const messages = [];
 
         for (const run of guest.canvas.runs) {
-            const match = /^Out H [\dA-F]+ M ([\dA-F]+) /u.exec(run[3].trim().replace(/\s+/gu, ' '));
+            const match = /^Out H [\dA-F]+ M ([\dA-F]+) /u.exec(
+                run[3].trim().replace(/\s+/gu, ' '),
+            );
 
             if (match) {
                 messages.push(match[1]);
@@ -1920,8 +2017,8 @@ async function clipFocusProbe(page) {
 async function listPixel(rows, point) {
     return rows.evaluate((layer, pos) => {
         const sample = 1; // Sample a single device pixel inside the solid brush.
-        const x = Math.floor(pos.x * layer.width / layer.clientWidth);
-        const y = Math.floor(pos.y * layer.height / layer.clientHeight);
+        const x = Math.floor((pos.x * layer.width) / layer.clientWidth);
+        const y = Math.floor((pos.y * layer.height) / layer.clientHeight);
         const [red, green, blue] = layer.getContext('2d').getImageData(x, y, sample, sample).data;
 
         return [red, green, blue];
@@ -1980,6 +2077,7 @@ async function listProbe(page) {
 
     await click(frame, 'List off');
     assert.ok(await fields.nth(1).isDisabled());
+
     const area = await pane.boundingBox();
 
     await page.mouse.click(area.x + echo.x, area.y + echo.y);
@@ -1994,6 +2092,17 @@ async function listProbe(page) {
     await click(frame, 'Read');
     assert.equal(await probeLine(frame, 'LM_SETITEMWIDTH '), 'LM_SETITEMWIDTH 480 rc 101/103 1 1');
     assert.match(await probeLine(frame, 'WM_MEASUREITEM '), /^WM_MEASUREITEM 19 index 17 /u);
+
+    // Only the owner-drawn list should receive these two LN_SCROLL notices.
+    const horizontalPels = 18; // Pan past the marker and back without hitting the far end.
+
+    for (const deltaX of [horizontalPels, -horizontalPels]) {
+        await fields.last().dispatchEvent('wheel', { deltaX, cancelable: true });
+    }
+
+    await click(frame, 'Read');
+    assert.match(await probeLine(frame, 'Select 101/'), /Scroll 1 0 2 /u);
+    assert.match(await probeLine(frame, '103 top '), /sel 1 tag 702 Baker$/u);
     await click(frame, 'Batch A-Z');
     assert.match(await probeLine(frame, '101 top '), /tag 701 Kilo first Able last Zulu$/u);
 
@@ -2061,6 +2170,22 @@ async function bookProbe(page) {
     await label(frame, 'Deferred dialog');
 
     assert.equal(await probeLine(frame, 'Pending '), 'Pending 2 Selected 2');
+
+    await moveToTab('Shared');
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.up({ button: 'right' });
+
+    const pageList = frame.locator('.popup[role="menu"]');
+
+    await pageList.waitFor();
+    assert.deepEqual(await pageList.locator('button').allTextContents(), [
+        'Now',
+        'Later',
+        'Shared',
+    ]);
+    await pageList.getByRole('menuitem', { name: 'Now' }).click();
+    await label(frame, 'Immediate dialog');
+    assert.match(await probeLine(frame, 'Top '), /^Top 1 HWND /u);
 
     await capture(page, 'pmbook');
     await close(frame);
@@ -2178,7 +2303,6 @@ async function stripProbe(page) {
 async function pageProbe(page) {
     const frame = await launch(page, 'pmpage');
     const pane = frame.locator('#filePane');
-
     // PMPAGE places Target at (317, 131), 96 by 28 pels. Edge bisects it.
     const left = 317;
     const top = 131;
@@ -2213,7 +2337,10 @@ async function pageProbe(page) {
 
     assert.match(await probeLine(frame, 'Top '), /^Top Manual /u);
     assert.match(await probeLine(frame, 'Order '), /^Order \[NA\]/u);
-    assert.equal(await frame.evaluate(() => guest.canvas.runs.some((run) => run[3] === 'Target')), false);
+    assert.equal(
+        await frame.evaluate(() => guest.canvas.runs.some((run) => run[3] === 'Target')),
+        false,
+    );
 
     await click(frame, 'Fit manual');
 
@@ -2233,7 +2360,6 @@ async function pageProbe(page) {
  */
 async function bandProbe(page) {
     const frame = await launch(page, 'pmband');
-
     // Centers, spin triangles, list row and slider end in PMBAND's top-left pels.
     const check = { x: 191, y: 22 };
     const radio = { x: 399, y: 22 };
@@ -2299,34 +2425,52 @@ async function bandProbe(page) {
 
         await drag(check, radio);
         await drag(up, down);
-        await read('1 Check 0 A 1 B 0 Choice Red List Mercury', 'Spin 5 Slider 5 Entry [' + text + '] Focus Other');
+        await read(
+            '1 Check 0 A 1 B 0 Choice Red List Mercury',
+            'Spin 5 Slider 5 Entry [' + text + '] Focus Other',
+        );
 
         for (const position of [check, radio, up]) {
             await pane.click({ position });
         }
 
         await drag(arm, beyond);
-        await read('2 Check 1 A 0 B 1 Choice Red List Mercury', 'Spin 6 Slider 10 Entry [' + text + '] Focus Spin');
+        await read(
+            '2 Check 1 A 0 B 1 Choice Red List Mercury',
+            'Spin 6 Slider 10 Entry [' + text + '] Focus Spin',
+        );
 
         await pane.locator('select.pmField:not([size])').click();
         await page.keyboard.press('ArrowDown');
         await page.keyboard.press('Enter');
         await pane.click({ position: earth });
-        await read('3 Check 1 A 0 B 1 Choice Green List Earth', 'Spin 6 Slider 10 Entry [' + text + '] Focus List');
+        await read(
+            '3 Check 1 A 0 B 1 Choice Green List Earth',
+            'Spin 6 Slider 10 Entry [' + text + '] Focus List',
+        );
 
         await entry.click();
         await entry.selectText();
         await page.keyboard.type('plans');
-        await read('4 Check 1 A 0 B 1 Choice Green List Earth', 'Spin 6 Slider 10 Entry [plans] Focus Entry');
+        await read(
+            '4 Check 1 A 0 B 1 Choice Green List Earth',
+            'Spin 6 Slider 10 Entry [plans] Focus Entry',
+        );
 
         assert.ok(await entry.evaluate((field) => field === document.activeElement));
 
         await page.keyboard.press('Shift+ArrowLeft');
         await page.keyboard.type('t');
-        await read('5 Check 1 A 0 B 1 Choice Green List Earth', 'Spin 6 Slider 10 Entry [plant] Focus Entry');
+        await read(
+            '5 Check 1 A 0 B 1 Choice Green List Earth',
+            'Spin 6 Slider 10 Entry [plant] Focus Entry',
+        );
 
         await pane.click({ position: radio });
-        await read('6 Check 1 A 0 B 1 Choice Green List Earth', 'Spin 6 Slider 10 Entry [plant] Focus B');
+        await read(
+            '6 Check 1 A 0 B 1 Choice Green List Earth',
+            'Spin 6 Slider 10 Entry [plant] Focus B',
+        );
     }
 
     await close(frame);
@@ -2342,7 +2486,6 @@ async function coverProbe(page) {
     const top = frame.locator('#toolbar .pmFrameStrip');
     const body = frame.locator('#filePane');
     const labels = ['Upper frame Read ', 'Client Read '];
-
     // PMBAND uses read buttons at x=500..599 with a cover at x=532..567.
     const middle = 550;
     const left = 515;
@@ -2495,6 +2638,93 @@ async function deskProbe(page) {
 }
 
 /**
+ * Uses the desktop folder command on an original bundled archive. An unexpected
+ * file must leave the desktop alone. A valid ZIP exposes its sibling documents
+ * in the guest directory without a custom adapter.
+ * @param {import('playwright').Page} page A fresh offline desktop.
+ */
+async function zipFolder(page) {
+    const sample = path.resolve(__dirname, '../apps/bitmap.zip');
+    const original = fs.readFileSync(sample);
+    const documentPath = 'C:\\BITMAP\\LICENSE.HTM';
+    const picker = page.locator('#zipFolder');
+    const frames = page.locator('iframe');
+
+    await page.goto(pathToFileURL(path.join(target, 'index.html')).href);
+    await frames.first().waitFor({ state: 'attached' });
+
+    const before = await frames.count();
+
+    await picker.setInputFiles({
+        name: 'other.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('No archive'),
+    });
+    await page.locator('#notice:visible').waitFor();
+
+    assert.match(await page.locator('#notice').textContent(), /ZIP/);
+    assert.equal(await frames.count(), before);
+    assert.equal(await picker.inputValue(), '');
+
+    await page.locator('#start').click();
+
+    const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        page.locator('#openZipFolder').click(),
+    ]);
+
+    assert.ok(!chooser.isMultiple());
+
+    await chooser.setFiles(sample);
+
+    const window = await frames.last().elementHandle();
+    const client = await window.contentFrame();
+
+    await client.waitForFunction(
+        (name) => typeof guest !== 'undefined' && !guest?.busy && guest?.files?.includes(name),
+        documentPath,
+    );
+
+    assert.equal(await picker.inputValue(), '');
+    assert.deepEqual(fs.readFileSync(sample), original);
+
+    await close(client);
+}
+
+/**
+ * Exercises DosStartSession through the original guest's address field.
+ * A second machine must start the requested ZIP companion and leave its
+ * caller's editor alive. No network or host file access is involved.
+ * @param {import('playwright').Page} page Fresh private offline desktop.
+ */
+async function packagedProgram(page) {
+    const parent = await launch(page, 'fbcenter');
+    const entry = parent.locator('#filePane input.pmField');
+    const location = 'about:settings(directory)';
+    const second = 1; // The companion is the second iframe on a fresh desktop.
+    const windows = page.locator('iframe');
+
+    await entry.click();
+    await entry.fill(location);
+    await entry.press('Enter');
+    await windows.nth(second).waitFor({ state: 'attached' });
+
+    const frame = await windows.nth(second).elementHandle();
+    const browser = await frame.contentFrame();
+
+    await browser.waitForFunction(
+        (address) =>
+            typeof guest !== 'undefined' && !guest?.busy && guest?.browser?.address === address,
+        location,
+    );
+
+    assert.match(await browser.evaluate(() => guest.title), /File Browser/);
+    assert.equal(await windows.count(), second + 1);
+    assert.ok(await entry.isVisible());
+    await label(parent, 'Start');
+}
+
+/**
  * Changes all four desktop edges using the guest's own Settings dialog.
  * This unframed window has a separate Start popup larger than the owner.
  * @param {import('playwright').Page} page A fresh private desktop.
@@ -2523,7 +2753,9 @@ async function desktopBar(page) {
             };
         });
 
-        await page.mouse.click(box.x + box.width * point.x, box.y + box.height * point.y, { button });
+        await page.mouse.click(box.x + box.width * point.x, box.y + box.height * point.y, {
+            button,
+        });
     }
 
     /**
@@ -2534,10 +2766,11 @@ async function desktopBar(page) {
     async function checkEdge(side) {
         await label(frame, 'Start');
         await page.locator('.window.desktopClient:not(.ownerView)').waitFor();
-        await frame.waitForFunction(() =>
-            frameElement.style.clipPath &&
-            client.offsetWidth <= innerWidth &&
-            client.offsetHeight <= innerHeight,
+        await frame.waitForFunction(
+            () =>
+                frameElement.style.clipPath &&
+                client.offsetWidth <= innerWidth &&
+                client.offsetHeight <= innerHeight,
         );
 
         const box = await pane.boundingBox();
@@ -2550,7 +2783,12 @@ async function desktopBar(page) {
 
         assert.ok(Math.abs(gaps[side]) < tolerance, `${side} gap ${gaps[side]}`);
         assert.ok(await frame.locator('#caption').isHidden());
-        assert.ok(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName !== 'IFRAME', center));
+        assert.ok(
+            await page.evaluate(
+                ({ x, y }) => document.elementFromPoint(x, y)?.tagName !== 'IFRAME',
+                center,
+            ),
+        );
 
         await press('left');
         await popup.waitFor();
@@ -2591,7 +2829,10 @@ async function desktopBar(page) {
         await choice.click();
         await page.keyboard.press(side === 'Bottom' ? 'Home' : 'ArrowDown');
         await page.keyboard.press('Enter');
-        await frame.waitForFunction((name) => guest.canvas.fields.some((field) => field.text === name), side);
+        await frame.waitForFunction(
+            (name) => guest.canvas.fields.some((field) => field.text === name),
+            side,
+        );
         await click(frame, 'Ok');
         await checkEdge(side);
     }
@@ -2618,7 +2859,10 @@ async function driveMenu(frame) {
      */
     async function checkVolumes(mounted, free) {
         await frame.locator('#system').click();
-        await frame.locator('.popup button').filter({ hasText: /^Drives…$/u }).click();
+        await frame
+            .locator('.popup button')
+            .filter({ hasText: /^Drives…$/u })
+            .click();
         await dialog.waitFor();
 
         assert.equal(await roots.textContent(), mounted);
@@ -2636,6 +2880,7 @@ async function driveMenu(frame) {
         Object.defineProperty(file, 'webkitRelativePath', { value: 'Folder/Notes.txt' });
 
         selection.items.add(file);
+
         picker.files = selection.files;
 
         picker.dispatchEvent(new Event('change'));
@@ -2691,7 +2936,6 @@ async function templateProbe(page) {
     const entries = 8; // Four plain fields and four with ES_MARGIN.
     const initial = 3; // DLGTEMPLATE.iItemFocus identifies the fourth field.
     const typed = 'z'; // Absent from the initial text.
-
     const actions = [
         ['OK', '1'],
         ['Cancel', '2'],
@@ -2721,7 +2965,9 @@ async function templateProbe(page) {
 
             await page.keyboard.press('Tab');
 
-            assert.ok(await fields.nth(initial + 1).evaluate((input) => document.activeElement === input));
+            assert.ok(
+                await fields.nth(initial + 1).evaluate((input) => document.activeElement === input),
+            );
 
             await page.keyboard.press('Shift+Tab');
 
@@ -2734,8 +2980,14 @@ async function templateProbe(page) {
 
         await frame.waitForFunction(() => !guest.modal && !guest.busy);
 
-        assert.equal(await probeLine(frame, 'Init '), 'Init 1 Focus 104 Self 1 Desktop 1 Owner frame');
-        assert.equal(await probeLine(frame, 'Before '), 'Before Live 1 Visible 0 Dismissed 0 Result 0');
+        assert.equal(
+            await probeLine(frame, 'Init '),
+            'Init 1 Focus 104 Self 1 Desktop 1 Owner frame',
+        );
+        assert.equal(
+            await probeLine(frame, 'Before '),
+            'Before Live 1 Visible 0 Dismissed 0 Result 0',
+        );
         assert.equal(
             await probeLine(frame, 'Return '),
             'Return ' + expected + ' Live 1 Visible 0 Dismissed 1 Result ' + expected,
@@ -2778,12 +3030,609 @@ async function templateProbe(page) {
 
     await click(frame, 'Early');
 
-    assert.equal(await probeLine(frame, 'Return '), 'Return 73 Live 1 Visible 0 Dismissed 1 Result 73');
+    assert.equal(
+        await probeLine(frame, 'Return '),
+        'Return 73 Live 1 Visible 0 Dismissed 1 Result 73',
+    );
 
     await click(frame, 'Owner');
 
-    assert.equal(await probeLine(frame, 'After owner'), 'After owner Owner 0 Dialog 0 Field 0 Final Live 0');
+    assert.equal(
+        await probeLine(frame, 'After owner'),
+        'After owner Owner 0 Dialog 0 Field 0 Final Live 0',
+    );
 
+    await close(frame);
+}
+
+/**
+ * Confirms that the application sees each edit, including a refused key
+ * and a whole selection replacement before the owner increases the limit.
+ * @param {import('playwright').Page} page Private PMLIMIT page.
+ */
+async function entryLimitProbe(page) {
+    const frame = await launch(page, 'pmlimit');
+    const fields = frame.locator('#filePane input.pmField');
+    const field = fields.nth(1);
+    const original = 'projects.xls';
+    const extra = 'x';
+
+    /** Return the visible text, selection and keyboard owner together. */
+    async function selection() {
+        return field.evaluate((input) => [
+            input.value,
+            input.value.slice(input.selectionStart, input.selectionEnd),
+            document.activeElement === input,
+        ]);
+    }
+
+    await click(frame, 'Select all');
+
+    assert.deepEqual(await selection(), [original, original, true]);
+
+    await click(frame, 'Select');
+
+    assert.deepEqual(await selection(), [original, 'roj', true]);
+
+    await capture(page, 'pmlimit-selection');
+    await click(frame, 'Clear log');
+    await page.keyboard.insertText('ABCD');
+
+    assert.deepEqual(await selection(), [original, 'roj', true]);
+    assert.equal(
+        await probeLine(frame, '1 102'),
+        '1 102 EN_OVERFLOW HWND 1 Length 12 Sel 1..4 [projects.xls]',
+    );
+
+    await page.keyboard.press('End');
+    await page.keyboard.type(extra);
+
+    assert.deepEqual(await selection(), [original, '', true]);
+    assert.equal(
+        await probeLine(frame, '2 102'),
+        '2 102 EN_OVERFLOW HWND 1 Length 12 Sel 12..12 [projects.xls]',
+    );
+
+    await click(frame, 'Retry');
+    await page.keyboard.type(extra);
+
+    assert.deepEqual(await selection(), [original + extra, '', true]);
+    assert.equal(
+        await probeLine(frame, '3 102'),
+        '3 102 EN_OVERFLOW HWND 1 Length 12 Sel 12..12 [projects.xls]',
+    );
+    assert.equal(await probeLine(frame, '4 102'), '4 102 SetTextLimit 64 rc 1 Overflow reply 1');
+    assert.equal(
+        await probeLine(frame, '5 102'),
+        '5 102 EN_CHANGE HWND 1 Length 13 Sel 13..13 [projects.xlsx]',
+    );
+
+    await page.keyboard.press('Backspace');
+    await page.keyboard.insertText('ü');
+
+    assert.deepEqual(await selection(), [original + 'ü', '', true]);
+    assert.equal(
+        await probeLine(frame, '7 102'),
+        '7 102 EN_CHANGE HWND 1 Length 13 Sel 13..13 [projects.xlsü]',
+    );
+
+    await capture(page, 'pmlimit-retry');
+    await close(frame);
+}
+
+/**
+ * Checks that independent copies still render after a system bitmap refresh.
+ * @param {import('playwright').Page} page Private PMSBMP page.
+ */
+async function systemBitmapProbe(page) {
+    const frame = await launch(page, 'pmsbmp');
+
+    for (const name of ['SBMP_CHECKBOXES', 'SBMP_TREEPLUS', 'SBMP_TREEMINUS', 'SBMP_COMBODOWN']) {
+        await probeLine(frame, name);
+    }
+
+    await click(frame, 'Refresh');
+    await probeLine(frame, 'SBMP_COMBODOWN');
+    await capture(page, 'pmsbmp-refreshed');
+    await close(frame);
+}
+
+/**
+ * Checks GP13 using the guest's own readouts in screen order. Both
+ * plates have the same four sample positions, including the clip hole.
+ * @param {import('playwright').Page} page Private PMERASE page.
+ */
+async function eraseProbe(page) {
+    const frame = await launch(page, 'pmerase');
+    const original = '2 2 2 2';
+    const cleared = '2 0 2 0';
+    const replayed = '2 0 2 4';
+    const rgb = 'FF0000 FF0000 FF0000 FF0000';
+    const rgbCleared = 'FF0000 000000 FF0000 000000';
+    const trials = [
+        ['Erase', 'GpiErase', original, cleared],
+        ['RGB', 'GpiErase RGB', rgb, rgbCleared],
+        ['Replay', 'GpiDrawSegment', original, replayed],
+        ['Repeat', 'GpiDrawSegment', original, replayed],
+        ['Window', 'WinGetPS GpiErase', original, cleared],
+        ['Paint', 'WinBeginPaint GpiErase', original, cleared],
+    ];
+
+    await probeLine(frame, 'GP13 Run 0 Reset');
+
+    for (const [index, [action, operation, before, after]] of trials.entries()) {
+        await click(frame, action);
+        await probeLine(
+            frame,
+            'GP13 Run ' + (index + 1) + ' ' + operation + ' Result 1 PM error 00000000',
+        );
+
+        const readings = await frame.evaluate(() =>
+            (guest.canvas ?? guest.browser).runs
+                .filter((run) => /^(?:\d|[A-F\d]{6})$/u.test(run[3].trim()))
+                .sort((left, right) => left[0] - right[0])
+                .map((run) => run[3].trim())
+                .join(' '),
+        );
+
+        assert.equal(readings, before + ' ' + after, action);
+
+        if (action === 'Window' || action === 'Paint') {
+            assert.ok((await probeLine(frame, 'DCTL_DISPLAY')).endsWith('Child -1 / 000220EF'));
+        }
+    }
+
+    await capture(page, 'pmerase-paint');
+    await click(frame, 'Reset');
+    await probeLine(frame, 'GP13 Run 0 Reset');
+    await close(frame);
+}
+
+/**
+ * Checks GP42 to GP44. World clip endpoints include the last pel.
+ * The detached device region ends one pel beyond it on both axes.
+ * @param {import('playwright').Page} page Private PMRGN page.
+ */
+async function regionProbe(page) {
+    const frame = await launch(page, 'pmrgn');
+    const solid = '16,32 to 144,128';
+    const moved = '64,16 to 192,112';
+    const fresh = 'GP44 Released box 3 ' + moved + ' Equal to ring 1 PM error 00000000';
+
+    await probeLine(frame, 'GP43 Solid Run 1');
+    await probeLine(frame, 'Ring box 3 ' + solid + ' Equal to strips 2 Equal to solid 1');
+    await probeLine(frame, 'PtVisible 2 2 2 2 2 1');
+    await click(frame, 'Exclude');
+    await probeLine(frame, 'GP43 Exclude Run 2');
+    await probeLine(frame, 'RectVisible Hole 1 Edge 2 Right 3');
+    await probeLine(frame, 'GP44 Released box 3 ' + solid + ' Equal to ring 2 PM error 00000000');
+    await click(frame, 'Offset');
+    await probeLine(frame, 'GP43 Offset Run 3');
+    await probeLine(frame, 'Set clip 2 Exclude 3 Offset 3');
+    await probeLine(frame, 'PtVisible 1 1 2 1 1 2');
+    await probeLine(frame, 'Clip box 3 64,16 to 191,111');
+    await probeLine(frame, fresh);
+    await capture(page, 'pmrgn-offset');
+    await click(frame, 'Repeat');
+    await probeLine(frame, 'GP43 Offset Run 4');
+    await probeLine(frame, fresh);
+    await click(frame, 'Solid');
+    await probeLine(frame, 'GP43 Solid Run 5');
+    await probeLine(frame, 'RectVisible Hole 3 Edge 3 Right 3');
+    await close(frame);
+}
+
+/**
+ * Checks GP19 end to end. The caller splits a request, sends a reply,
+ * closes both endpoints and reuses its local name on the next exchange.
+ * @param {import('playwright').Page} page Private PMPIPE page.
+ */
+async function pipeProbe(page) {
+    const frame = await launch(page, 'pmpipe');
+
+    await probeLine(frame, 'GP19 Run 1');
+    await probeLine(frame, 'Arg 5 512 Arg 6 2048');
+    await probeLine(frame, 'Out 512 In 2048 Name 23 Inst 1/1');
+    await probeLine(frame, 'Ready 0000C501');
+    await probeLine(frame, 'Initial 00000401');
+    await probeLine(frame, 'Ready 00008501');
+    await capture(page, 'pmpipe-connections');
+    await click(frame, 'Messages');
+    await probeLine(frame, 'State 3 Pipe 9 Msg 7 REQUEST');
+    await probeLine(frame, 'Limit 3 REQ');
+    await probeLine(frame, 'State 3 Pipe 6 Msg 4 UEST');
+    await probeLine(frame, 'State 3 Pipe 7 Msg 5 REPLY');
+    await probeLine(frame, 'State 4 Pipe 0 Msg 0');
+    await probeLine(frame, 'State 1 Pipe 0 Msg 0');
+    await capture(page, 'pmpipe-messages');
+    await click(frame, 'Repeat');
+    await probeLine(frame, 'GP19 Run 2');
+    await probeLine(frame, 'State 3 Pipe 7 Msg 5 REPLY');
+    await click(frame, 'Connections');
+    await probeLine(frame, 'Listen again');
+    await probeLine(frame, 'Limit 10 ms');
+    await close(frame);
+}
+
+/**
+ * Follows the PMTEXT guest tables through each page. GP11 preserves the
+ * embedded NUL for the counted DOS call. GP12 shows output guards as CC.
+ * @param {import('playwright').Page} page Private PMTEXT page.
+ */
+async function textProbe(page) {
+    const frame = await launch(page, 'pmtext');
+
+    await probeLine(frame, '9D9A8E99 00610067');
+    await probeLine(frame, '9D9A8E99 00410067');
+    await capture(page, 'pmtext-bytes');
+    await click(frame, 'Insertions');
+    await probeLine(frame, '4F532F32 25324F53 2F32CC');
+    await probeLine(frame, '41004F53 2F320D0A CCCCCC');
+    await capture(page, 'pmtext-insertions');
+    await click(frame, 'Diagnostic');
+    await probeLine(frame, 'SYS0320:');
+    await capture(page, 'pmtext-diagnostic');
+    await click(frame, 'Translate');
+    await probeLine(frame, 'GP23 WinCpTranslateChar');
+    await probeLine(frame, '9B > BD');
+    await probeLine(frame, '9B > FF');
+    await probeLine(frame, 'F4 > 05');
+    await probeLine(frame, '5B > BA');
+    await probeLine(frame, '5B > 4A');
+    await probeLine(frame, '00021003');
+    await probeLine(frame, 'CCCCCCCC CCCCCCCC CCCCCCCC');
+    await probeLine(frame, 'CC545241 4E534C41 544500CC');
+    await capture(page, 'pmtext-translate');
+    await click(frame, 'Pointers');
+    await probeLine(frame, 'GP24 WinNextChar');
+    await probeLine(frame, '0 > 0');
+    await probeLine(frame, '1 > 2');
+    await probeLine(frame, '3 > 3');
+    await probeLine(frame, '3 > 2');
+    await probeLine(frame, 'CC418142 00CC');
+    await capture(page, 'pmtext-pointers');
+    await click(frame, 'Substitutions');
+    await probeLine(frame, 'GP38 WinSubstituteStrings');
+    await probeLine(frame, '3/0,9,0');
+    await probeLine(frame, 'CC253294 253200CC CCCCCCCC');
+    await probeLine(frame, 'CC819400 CCCCCCCC CCCCCCCC');
+    await probeLine(frame, 'CC4F532F 00CC');
+    await capture(page, 'pmtext-substitutions');
+    await click(frame, 'Case mapping');
+    await probeLine(frame, '9D9A8E99 00410067');
+    await close(frame);
+}
+
+/**
+ * Tracks the Help button in the PM client from the very first paint.
+ * A transient placeholder resize can put the label outside its new frame.
+ */
+function observeHelpButton() {
+    if (window === window.top) {
+        return;
+    }
+
+    const positions = [];
+
+    globalThis.helpPositions = positions;
+
+    /** Measure the caption relative to the pane, independent of frame moves. */
+    function rememberPosition() {
+        const pane = document.getElementById('filePane');
+        const label = pane?.querySelector('.pmText[aria-label="Help"]');
+
+        if (label) {
+            const top = label.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+
+            if (top !== positions.at(-1)) {
+                positions.push(top);
+            }
+        }
+    }
+
+    /** Observe the final session document after the offline iframe loads. */
+    function observePaints() {
+        const pane = document.getElementById('filePane');
+
+        if (pane) {
+            new MutationObserver(rememberPosition).observe(pane, {
+                childList: true,
+                subtree: true,
+            });
+        }
+    }
+
+    window.addEventListener('DOMContentLoaded', observePaints, { once: true });
+}
+
+/**
+ * Check both copies of the same guest label at different subpixel positions.
+ * A comparison of the source canvases alone misses compositor resampling.
+ * @param {import('playwright').Frame} frame Live PM Frame Size session.
+ */
+async function checkSizeGlyphs(frame) {
+    const screenshot = await frame.page().screenshot({ scale: 'device' });
+    const tables = 2; // PMSIZE draws "Fit client" in both the size and message tables.
+
+    /** Compare the visible label to a one-to-one draw over its plain PM background. */
+    async function matchingLabels(encoded) {
+        const bytes = Uint8Array.from(atob(encoded), (value) => value.charCodeAt(0));
+        const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        const host = window.frameElement.getBoundingClientRect();
+        const copy = document.createElement('canvas');
+        const context = copy.getContext('2d', { willReadFrequently: true });
+        const selector = '#filePane .pmText[aria-label="Fit client"] .pmGlyphs';
+        const tolerance = 1; // Eight-bit alpha compositing may round one channel level.
+
+        let matches = 0;
+
+        for (const canvas of document.querySelectorAll(selector)) {
+            const box = canvas.getBoundingClientRect();
+            const x = Math.round((Math.round(host.left) + box.left) * devicePixelRatio);
+            const y = Math.round((Math.round(host.top) + box.top) * devicePixelRatio);
+            const { width, height } = canvas;
+
+            copy.width = width;
+            copy.height = height;
+
+            context.drawImage(image, -x, -y);
+
+            const actual = context.getImageData(0, 0, width, height).data;
+            //the top left pixel is inside the label's transparent margin
+            const [red, green, blue] = actual;
+
+            context.fillStyle = `rgb(${red} ${green} ${blue})`;
+
+            context.fillRect(0, 0, width, height);
+            context.drawImage(canvas, 0, 0);
+
+            const original = context.getImageData(0, 0, width, height).data;
+
+            if (original.every((value, index) => Math.abs(value - actual[index]) <= tolerance)) {
+                matches++;
+            }
+        }
+
+        image.close();
+
+        return matches;
+    }
+
+    const matched = await frame.evaluate(matchingLabels, screenshot.toString('base64'));
+
+    assert.equal(matched, tables, 'PM glyphs changed during browser composition');
+}
+
+/**
+ * Checks the report after the guest requests outer, fitted and repeated
+ * sizes, then restores its own frame. No host resize is involved.
+ * @param {import('playwright').Page} page Local PM Frame Size launcher.
+ */
+async function sizeProbe(page) {
+    await page.addInitScript(observeHelpButton);
+
+    const frame = await launch(page, 'pmsize');
+    const target = '300x300'; // The sample uses this square for both requests.
+
+    await probeLine(frame, 'Run 1 Target client ' + target);
+    await probeLine(frame, 'Measured trim ');
+    await probeLine(frame, 'Fit client');
+    await probeLine(frame, 'Yes 0/0');
+    await probeLine(frame, 'Yes 1/1');
+
+    const initial = await frame.evaluate(() => [guest.canvas.width, guest.canvas.height]);
+
+    await click(frame, 'Repeat');
+    await probeLine(frame, 'Run 2 Target client ' + target);
+    await probeLine(frame, 'Yes 0/0');
+    assert.deepEqual(
+        await frame.evaluate(() => [guest.canvas.width, guest.canvas.height]),
+        initial,
+    );
+
+    const positions = await frame.evaluate(() => globalThis.helpPositions);
+    const snap = 1 / display.deviceScaleFactor; // At most one device pixel of rounding.
+
+    assert.ok(positions.length > 0, 'Missing painted Help caption');
+    assert.ok(Math.max(...positions) - Math.min(...positions) <= snap, positions.join(', '));
+    await checkSizeGlyphs(frame);
+    await capture(page, 'pmsize-repeat');
+    await page.keyboard.press('F1');
+    await frame.waitForFunction(() => guest.modal && !guest.busy);
+    await label(frame, 'OK');
+    await page.keyboard.press('Enter');
+    await frame.waitForFunction(() => !guest.modal && !guest.busy);
+    await probeLine(frame, 'Run 2 Target client ' + target);
+    await close(frame);
+}
+
+/**
+ * Opens the guest instructions by clicking the painted Help button. Load the
+ * next file only after the dialog has dismissed and returned to the client.
+ * @param {import('playwright').Page} page Offline desktop for the Pascal examples.
+ */
+async function probeInstructions(page) {
+    const examples = [
+        'controls',
+        'pmcheck',
+        'pmtrace',
+        'pmkeys',
+        'pmlist',
+        'pmentry',
+        'pmlimit',
+        'pmbound',
+        'pmdlg',
+        'pmbook',
+        'pmpage',
+        'pmband',
+        'pmstrip',
+        'pmorder',
+        'pmstack',
+        'pmclip',
+        'pmpane',
+        'pmdesk',
+        'pmps',
+        'pmsbmp',
+        'pmsize',
+        'pmerase',
+        'pmrgn',
+        'pmpipe',
+        'pmtext',
+        'pmthread',
+    ];
+
+    for (const example of examples) {
+        const frame = await launch(page, example);
+
+        await click(frame, 'Help');
+        await frame.waitForFunction(() => guest.modal && !guest.busy);
+        await label(frame, 'OK');
+        await page.keyboard.press('Enter');
+        await frame.waitForFunction(() => !guest.modal && !guest.busy);
+        await label(frame, 'Help');
+        await close(frame);
+    }
+}
+
+/**
+ * Checks both the PM client size and the physical GL canvas in the guest frame.
+ * @param {{w: number, h: number}} size Expected client size in PM pels.
+ * @returns {boolean} Whether both surfaces match at the current pixel ratio.
+ */
+function readyGLViewport({ w, h }) {
+    const layer = document.querySelector('#filePane canvas.gpi');
+
+    return (
+        guest.canvas?.width === w &&
+        guest.canvas.height === h &&
+        layer?.width === Math.round(w * devicePixelRatio) &&
+        layer.height === Math.round(h * devicePixelRatio)
+    );
+}
+
+/**
+ * Waits for the real PM client and its GL presentation to agree on the first
+ * viewport. Later frames can replace the canvas while a key is in flight.
+ * @param {import('playwright').Frame} frame Guest session.
+ * @param {number} width Client width requested by the program in PM pels.
+ * @param {number} height Client height requested by the program in PM pels.
+ */
+async function glViewport(frame, width, height) {
+    await frame.waitForFunction(readyGLViewport, { w: width, h: height });
+}
+
+/**
+ * Reads a changed GL raster only after the guest finishes its current turn.
+ * @param {string} before Previously displayed raster.
+ * @returns {string|false} New PNG data URL or false while waiting.
+ */
+function changedGLRaster(before) {
+    const layer = document.querySelector('#filePane canvas.gpi');
+
+    if (!layer || guest.busy) {
+        return false;
+    }
+
+    const current = layer.toDataURL();
+
+    return current !== before && current;
+}
+
+/**
+ * Reads the current raster after a guest paint. The encoded pixels stay in
+ * memory so a failed assertion never prints the contents of a private model.
+ * @param {import('playwright').Frame} frame Session with a GL client.
+ * @param {string} previous Raster that must be replaced, if any.
+ * @returns {Promise<string>} A PNG data URL for comparison in this browser.
+ */
+async function glRaster(frame, previous = '') {
+    const result = await frame.waitForFunction(changedGLRaster, previous);
+
+    return result.jsonValue();
+}
+
+/**
+ * Pauses the IBM Wave sample before the first click and cycles both texture
+ * coordinate modes. The untextured frame must be restored exactly.
+ * @param {import('playwright').Page} page Local Wave launcher.
+ */
+async function waveDemo(page) {
+    const side = 300; // The sample requests a square client at startup.
+    const frame = await launch(page, 'wave');
+
+    await glViewport(frame, side, side);
+    await page.keyboard.press('Space');
+    await frame.waitForFunction(() => !guest.workerDelay && !guest.busy);
+
+    const lit = await glRaster(frame);
+
+    await page.keyboard.press('l');
+
+    const unlit = await glRaster(frame, lit);
+
+    await page.keyboard.press('c');
+
+    const object = await glRaster(frame, unlit);
+
+    await page.keyboard.press('c');
+
+    const eye = await glRaster(frame, object);
+
+    assert.ok(eye !== unlit, 'Missing eye-linear contours');
+    await capture(page, 'wave-contours');
+    await page.keyboard.press('c');
+    assert.ok((await glRaster(frame, eye)) === unlit, 'Contours did not switch off');
+    await page.keyboard.press('Space');
+    await frame.waitForFunction(() => guest.workerDelay > 0);
+    await close(frame);
+}
+
+/**
+ * Drags the GLUT logo through an actual browser pointer sequence.
+ * @param {import('playwright').Page} page Local 3D Logo launcher.
+ */
+async function glLogo(page) {
+    const client = { width: 392, height: 374 }; // Original GLUT client in a 400-pel frame.
+    const drag = { x: 80, y: 60, steps: 6 }; // Interior diagonal drag in CSS pixels.
+    const frame = await launch(page, 'gllogo');
+
+    await glViewport(frame, client.width, client.height);
+
+    const initial = await glRaster(frame);
+    // The guest can replace the canvas after any paint. The PM client keeps its bounds.
+    const bounds = await frame.locator('#filePane').boundingBox();
+
+    assert.ok(bounds, 'The GL client must be visible');
+
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + drag.x, y + drag.y, { steps: drag.steps });
+    await page.mouse.up();
+    await glRaster(frame, initial);
+    await capture(page, 'logo-rotated');
+    await close(frame);
+}
+
+/**
+ * Opens a relative model from a ZIP folder and orbits without clicking the
+ * small client. A host minimum width would silently resize the GL viewport.
+ * @param {import('playwright').Page} page Local Mesh Tool launcher.
+ */
+async function meshTool(page) {
+    const client = { width: 92, height: 74 }; // The guest requests a 100-pel outer frame.
+    const frame = await launch(page, 'mesh');
+
+    await glViewport(frame, client.width, client.height);
+    assert.match(await frame.evaluate(() => guest.title), /\[2101\.3DS\]/i);
+
+    const initial = await glRaster(frame);
+
+    await page.keyboard.press('ArrowRight');
+    await glRaster(frame, initial);
+    await capture(page, 'mesh-orbit');
     await close(frame);
 }
 
@@ -2807,8 +3656,17 @@ async function main() {
             thumbnails,
             tree,
             reader,
+            soundPermission,
             sound,
             controls,
+            probeInstructions,
+            entryLimitProbe,
+            systemBitmapProbe,
+            eraseProbe,
+            regionProbe,
+            pipeProbe,
+            textProbe,
+            sizeProbe,
             focusTrace,
             entryProbe,
             paneProbe,
@@ -2824,10 +3682,15 @@ async function main() {
             templateProbe,
             boundsProbe,
             desktopBar,
+            packagedProgram,
+            zipFolder,
             deskProbe,
             coverProbe,
             pageProbe,
             bandProbe,
+            ...(fs.existsSync(path.join(target, 'wave.html')) ? [waveDemo] : []),
+            ...(fs.existsSync(path.join(target, 'gllogo.html')) ? [glLogo] : []),
+            ...(fs.existsSync(path.join(target, 'mesh.html')) ? [meshTool] : []),
         ]) {
             const page = await browser.newPage({ ...display, offline: true });
             const failures = [];

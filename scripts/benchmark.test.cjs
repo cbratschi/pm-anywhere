@@ -4,9 +4,57 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
 
-const { distribution, settings, summarize, sysbenchScores, validate } = require('./benchmark.cjs');
+const {
+    distribution,
+    linkBenchmarkLibraries,
+    settings,
+    summarize,
+    sysbenchScores,
+    validate,
+} = require('./benchmark.cjs');
+
+/**
+ * Exercises relative lookup from an isolated benchmark process. Removing
+ * the temporary link must preserve the checkout and its bundled files.
+ * @param {import('node:test').TestContext} context Current test context.
+ */
+function nativeLibraries(context) {
+    const checkout = fs.mkdtempSync(path.join(os.tmpdir(), 'pm benchmark '));
+    const directory = path.join(checkout, 'process');
+    const bundle = path.join(checkout, 'release', 'lib', 'pm-anywhere');
+    const marker = path.join(bundle, 'sample');
+
+    /** Remove only the private test tree. */
+    function cleanTestDirectory() {
+        fs.rmSync(checkout, { recursive: true, force: true });
+    }
+
+    context.after(cleanTestDirectory);
+    fs.mkdirSync(directory);
+
+    assert.equal(linkBenchmarkLibraries(checkout, directory), undefined);
+    fs.mkdirSync(bundle, { recursive: true });
+    fs.writeFileSync(marker, 'local');
+
+    const link = linkBenchmarkLibraries(checkout, directory);
+
+    if (process.platform === 'win32') {
+        assert.equal(link, undefined);
+    } else {
+        assert.equal(link, path.join(directory, 'lib'));
+        assert.ok(fs.lstatSync(link).isSymbolicLink());
+        assert.equal(fs.readFileSync(path.join(link, 'pm-anywhere', 'sample'), 'utf8'), 'local');
+        fs.unlinkSync(link);
+    }
+
+    assert.deepEqual(fs.readdirSync(directory), []);
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'local');
+}
 
 /** Checks that the quick run only needs programs included with the demo. */
 function bundledDefaults() {
@@ -190,6 +238,7 @@ function originalScores() {
     );
 }
 
+test('share the private Unix library directory with the temporary native host', nativeLibraries);
 test('defaults use the four bundled guests and the offline desktop', bundledDefaults);
 test('explicit longer runs include SysBench exactly once', extendedWorkload);
 test('reject invalid workloads before any launch', rejectBadSettings);
