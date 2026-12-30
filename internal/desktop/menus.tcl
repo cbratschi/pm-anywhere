@@ -7,6 +7,8 @@ namespace eval pmMenu {
     variable context ""
     variable intercepted {}
     variable target ""
+    variable system ""
+    variable palette {}
     variable pointerTimer ""
     variable lastPointer {}
     variable separate {}
@@ -148,6 +150,44 @@ proc pmMenu::shortcut {key} {
     return 0
 }
 
+# Headings and nested menus both notify their PM owner on open and dismissal.
+proc pmMenu::register {menu id} {
+    variable cascade
+    variable popupID
+
+    if {[string match ".pmContext*" $menu]} {
+        set popupID($menu) $id
+    } else {
+        set cascade($menu) $id
+    }
+
+    if {$::native} {
+        $menu configure -postcommand [list pmMenu::notify $menu 1]
+        bind $menu <Unmap> [list pmMenu::notify $menu 0]
+    }
+}
+
+# Forget bindings only for rows that are being replaced. The heading and
+# its open surface keep their identity and receive the updated rows at idle.
+proc pmMenu::resetActionBranch {menu} {
+    variable cascade
+    variable glyphs
+
+    if {![resetContextBranch $menu]} {return 0}
+    foreach id [array names ::item] {
+        set parent [lindex $::item($id) 0]
+        if {$parent eq $menu || [string match "$menu.*" $parent]} {
+            unset -nocomplain ::item($id) ::itemState($id) ::checked($id)
+        }
+    }
+    array unset cascade "$menu.*"
+    array unset glyphs "$menu,*"
+    array unset glyphs "$menu.*"
+    unset -nocomplain ::menuDefault($menu)
+    array unset ::menuDefault "$menu.*"
+    return 1
+}
+
 # A context cascade belongs to the popup's owner, even in a modal frame.
 proc pmMenu::notify {menu opening} {
     variable cascade
@@ -195,10 +235,11 @@ proc pmMenu::reflow {depth menu} {
 # second transient here can become the key window as the first one resigns
 # focus, leaving no visible window to receive the next click or Escape.
 proc pmMenu::panel {depth} {
-    variable source
+    variable target
 
-    if {[tk windowingsystem] eq "aqua" && $source($depth) eq ".toolSystem"} {
-        return .pmTool.pmMenu$depth
+    if {[tk windowingsystem] eq "aqua" && $target ne "" && [winfo exists $target]} {
+        set owner [winfo toplevel $target]
+        if {$owner ne "."} {return $owner.pmMenu$depth}
     }
     return .pmMenu$depth
 }
@@ -234,6 +275,8 @@ proc pmMenu::close {} {
     variable intercepted
     variable target
     variable pointerTimer
+    variable system
+    variable palette
 
     after cancel $pointerTimer
     set pointerTimer ""
@@ -241,7 +284,7 @@ proc pmMenu::close {} {
     headingState $heading 0
     set heading ""
     if {$target ne "" && [grab current .] eq $target} {grab release $target}
-    if {$target in {".caption.icon" ".pmTool.bar.icon"} && [winfo exists $target]} {
+    if {$system ne "" && $target ne "" && [winfo exists $target] && [winfo class $target] eq "Label"} {
         $target configure -relief flat
     }
     if {$target eq ".pmTool.bar.name" && [winfo exists $target]} {
@@ -254,6 +297,8 @@ proc pmMenu::close {} {
         }
     }
     set target ""
+    set system ""
+    set palette {}
     set intercepted {}
     if {$context ne ""} {
         unmapContext $context
@@ -291,8 +336,10 @@ proc pmMenu::returnPointer {widget} {
 proc pmMenu::trackFrame {widget} {
     intercept $widget PmTrack
     intercept $widget PmMenuKeys
+    set owner [winfo toplevel $widget]
     foreach child [winfo children $widget] {
-        if {[winfo toplevel $child] in {. .pmTool} && [winfo ismapped $child]} {
+        set frame [winfo toplevel $child]
+        if {($owner eq $frame || ($owner eq "." && $frame eq ".pmTool")) && [winfo ismapped $child]} {
             trackFrame $child
         }
     }
@@ -335,7 +382,8 @@ proc pmMenu::track {{anchor ""}} {
         set target [expr {[winfo ismapped .bar] ? ".bar" : ".paper.view"}]
     }
     if {[tk windowingsystem] eq "aqua"} {
-        trackFrame .
+        set owner [winfo toplevel $target]
+        trackFrame [expr {$owner eq ".pmTool" ? "." : $owner}]
     } else {
         set keyboard [focus]
         if {$keyboard eq ""} {set keyboard .}
@@ -360,11 +408,18 @@ proc pmMenu::open {button} {
 }
 
 # Use the same nonblocking popup as guest menus, including keyboard access.
-proc pmMenu::systemAt {x y {anchor ""} {menu .system}} {
+proc pmMenu::systemAt {x y {anchor ""} {menu .system} {appearance {}}} {
+    variable system
+    variable palette
+
     close
+    set system $menu
+    set palette $appearance
     track $anchor
     show 0 $menu $x $y
-    if {$anchor ne ""} {$anchor configure -relief sunken}
+    if {$anchor ne "" && $::pmMenu::count && [winfo class $anchor] eq "Label"} {
+        $anchor configure -relief sunken
+    }
 }
 
 proc pmMenu::contextAt {handle x y} {
@@ -435,7 +490,7 @@ proc pmMenu::surface {depth x y width height} {
     variable popupOutline
 
     set w [panel $depth]
-    set inline [string match .pmTool.* $w]
+    set inline [expr {[string last . $w] > 0}]
     if {![winfo exists $w]} {
         set type [expr {$inline ? "frame" : "toplevel"}]
         $type $w -relief raised -borderwidth $popupBevel -takefocus 0 \
@@ -455,8 +510,9 @@ proc pmMenu::surface {depth x y width height} {
         pack $w.rows -fill both -expand 1
     }
     if {$inline} {
-        set left [expr {max(0,min($x-[winfo rootx .pmTool],[winfo width .pmTool]-$width))}]
-        set top [expr {max(0,min($y-[winfo rooty .pmTool],[winfo height .pmTool]-$height))}]
+        set owner [winfo parent $w]
+        set left [expr {max(0,min($x-[winfo rootx $owner],[winfo width $owner]-$width))}]
+        set top [expr {max(0,min($y-[winfo rooty $owner],[winfo height $owner]-$height))}]
         place $w -x $left -y $top -width $width -height $height -bordermode outside
     } else {
         wm geometry $w "${width}x${height}+$x+$y"
@@ -465,10 +521,25 @@ proc pmMenu::surface {depth x y width height} {
     raise $w
 }
 
+# A standalone owner provides its own PM colors, typeface and scale. Keep
+# the guest's font and global geometry untouched while the menu is active.
+proc pmMenu::appearance {} {
+    variable palette
+    if {[llength $palette]} {return $palette}
+    return [list warpFont $::face $::blue $::scale]
+}
+proc pmMenu::popupPx {pels} {
+    variable palette
+    if {![llength $palette]} {return [px $pels]}
+    return [expr {round($pels*[lindex $palette end])}]
+}
+
 # Measure each column in physical pixels. Checkmarks always have their own
 # gutter, separate from the caption, mnemonic and accelerator. Preserve the
 # anchor, highlight, grab and scroll offset when a live menu changes size.
 proc pmMenu::layout {depth opening} {
+    lassign [appearance] captionFont paper selection
+
     variable glyphs
     variable source
     variable anchor
@@ -485,8 +556,8 @@ proc pmMenu::layout {depth opening} {
     if {$end eq "none"} {return}
 
     lassign $anchor($depth) x y
-    set gutter [px 20]
-    set rowHeight [expr {[font metrics warpFont -linespace] + [px 4]}]
+    set gutter [popupPx 20]
+    set rowHeight [expr {[font metrics $captionFont -linespace] + [popupPx 4]}]
     if {[llength [array names glyphs "$menu,*"]]} {
         # The PM popup rows are one conditional cascade cell high.
         set rowHeight [image height pm-cascade-1]
@@ -498,7 +569,7 @@ proc pmMenu::layout {depth opening} {
     for {set i 0} {$i <= $end} {incr i} {
         lappend bounds($depth) $height
         if {[$menu type $i] eq "separator"} {
-            incr height [px 7]
+            incr height [popupPx 7]
             continue
         }
         incr height $rowHeight
@@ -510,13 +581,13 @@ proc pmMenu::layout {depth opening} {
                 set key [image width $art-key-normal]
             }
         } else {
-            set text [font measure warpFont [$menu entrycget $i -label]]
-            set key [font measure warpFont [$menu entrycget $i -accelerator]]
+            set text [font measure $captionFont [$menu entrycget $i -label]]
+            set key [font measure $captionFont [$menu entrycget $i -accelerator]]
         }
         set label [expr {max($label, $text)}]
         set shortcut [expr {max($shortcut, $key)}]
     }
-    set width($depth) [expr {$gutter*2 + $label + ($shortcut ? $shortcut+[px 20] : 0)}]
+    set width($depth) [expr {$gutter*2 + $label + ($shortcut ? $shortcut+[popupPx 20] : 0)}]
     set w [panel $depth]
     set c $w.rows
     set sw [winfo screenwidth .]
@@ -530,8 +601,8 @@ proc pmMenu::layout {depth opening} {
     set x [expr {max(0, min($x,$sw-$dw))}]
     set y [expr {max(0, min($y,$sh-$dh))}]
     surface $depth $x $y $dw $dh
-    $w configure -background $::face
-    $c configure -background $::face -yscrollincrement [px 6] -scrollregion [list 0 0 $width($depth) $height]
+    $w configure -background $paper
+    $c configure -background $paper -yscrollincrement [popupPx 6] -scrollregion [list 0 0 $width($depth) $height]
     $c delete all
 
     if {$opening} {$c yview moveto 0}
@@ -542,6 +613,8 @@ proc pmMenu::layout {depth opening} {
 }
 
 proc pmMenu::drawRow {depth i} {
+    lassign [appearance] captionFont paper selection
+
     variable glyphs
     variable mnemonicGap
     variable mnemonicStroke
@@ -560,7 +633,7 @@ proc pmMenu::drawRow {depth i} {
     set type [$m type $i]
     $c delete $tag
     if {$type eq "separator"} {
-        set y [expr {$top+[px 3]}]
+        set y [expr {$top+[popupPx 3]}]
         $c create line 1 $y $right $y -fill #777777 -tags $tag
         incr y
         $c create line 1 $y $right $y -fill white -tags $tag
@@ -573,7 +646,7 @@ proc pmMenu::drawRow {depth i} {
     set ink [expr {$active ? "white" : "black"}]
     if {[$m entrycget $i -state] eq "disabled"} {set ink #777777}
     if {$active} {
-        $c create rectangle 0 $top $right $bottom -outline {} -fill $::blue -tags $tag
+        $c create rectangle 0 $top $right $bottom -outline {} -fill $selection -tags $tag
     }
     if {[info exists glyphs($m,$i)] && $glyphs($m,$i) ne ""} {
         set art $glyphs($m,$i)
@@ -585,17 +658,17 @@ proc pmMenu::drawRow {depth i} {
         }
     } else {
         set text [$m entrycget $i -label]
-        $c create text $gutter $y -text $text -font warpFont -anchor w -fill $ink -tags $tag
+        $c create text $gutter $y -text $text -font $captionFont -anchor w -fill $ink -tags $tag
         set key [$m entrycget $i -underline]
         if {$key >= 0} {
-            set x [expr {$gutter+[font measure warpFont [string range $text 0 $key-1]]}]
-            set end [expr {$x+[font measure warpFont [string index $text $key]]}]
-            set baseline [expr {$y-[font metrics warpFont -linespace]/2+[font metrics warpFont -ascent]}]
-            set line [expr {$baseline+[px $mnemonicGap]}]
+            set x [expr {$gutter+[font measure $captionFont [string range $text 0 $key-1]]}]
+            set end [expr {$x+[font measure $captionFont [string index $text $key]]}]
+            set baseline [expr {$y-[font metrics $captionFont -linespace]/2+[font metrics $captionFont -ascent]}]
+            set line [expr {$baseline+[popupPx $mnemonicGap]}]
             $c create line $x $line $end $line -width $mnemonicStroke -fill $ink -tags $tag
         }
         set x [expr {$right-$gutter}]
-        $c create text $x $y -text [$m entrycget $i -accelerator] -font warpFont -anchor e -fill $ink -tags $tag
+        $c create text $x $y -text [$m entrycget $i -accelerator] -font $captionFont -anchor e -fill $ink -tags $tag
     }
     if {$type eq "cascade"} {
         set child [$m entrycget $i -menu]
@@ -607,9 +680,9 @@ proc pmMenu::drawRow {depth i} {
         } else {
             # A standalone Tk frame can initialize before the host has supplied its artwork.
             # Fallback triangle dimensions and right inset in logical PM pixels.
-            set arrowInset [px 13]
-            set halfHeight [px 4]
-            set arrowWidth [px 7]
+            set arrowInset [popupPx 13]
+            set halfHeight [popupPx 4]
+            set arrowWidth [popupPx 7]
             set x [expr {$right-$arrowInset}]
             $c create polygon $x [expr {$y-$halfHeight}] [expr {$x+$arrowWidth}] $y \
                 $x [expr {$y+$halfHeight}] -fill $ink -tags $tag
@@ -618,8 +691,8 @@ proc pmMenu::drawRow {depth i} {
         set var [$m entrycget $i -variable]
         if {[info exists $var] &&
             ($type eq "radiobutton" ? [set $var] eq [$m entrycget $i -value] : [set $var])} {
-            $c create line [px 4] $y [px 8] [expr {$y+[px 4]}] [px 15] [expr {$y-[px 5]}] \
-                -fill $ink -width [px 2] -tags [list $tag check$i]
+            $c create line [popupPx 4] $y [popupPx 8] [expr {$y+[popupPx 4]}] [popupPx 15] [expr {$y-[popupPx 5]}] \
+                -fill $ink -width [popupPx 2] -tags [list $tag check$i]
         }
     }
     if {[info exists ::menuDefault($m)] && $::menuDefault($m) == $i} {
@@ -695,7 +768,7 @@ proc pmMenu::invoke {depth arrow} {
         if {[info exists ::pmMenu::cascade($m)]} {
             close
             $m invoke $i
-        } elseif {$m in {.system .toolSystem}} {
+        } elseif {$m eq $::pmMenu::system} {
             # Hide the popup before a move, minimize or close can change focus.
             close
             $m invoke $i
@@ -719,6 +792,7 @@ proc pmMenu::hitAt {x y} {
         set rows [panel $depth].rows
         if {[contains $rows $x $y]} {return $rows}
     }
+    if {$::pmMenu::system ne "" || ![winfo exists .bar]} {return ""}
     foreach button [winfo children .bar] {
         if {[contains $button $x $y]} {return $button}
     }
@@ -749,7 +823,7 @@ proc pmMenu::pointer {action x y} {
         return
     }
     set hit [hitAt $x $y]
-    if {$count == 1 && $source(0) in {.system .toolSystem} && $hit ne "[panel 0].rows"} {
+    if {$count == 1 && $source(0) eq $::pmMenu::system && $hit ne "[panel 0].rows"} {
         if {$action eq "move"} {highlight 0 -1}
         if {$action eq "press"} {close}
         return
@@ -762,7 +836,7 @@ proc pmMenu::pointer {action x y} {
         }
         return
     }
-    if {![regexp {^(?:\.pmTool)?\.pmMenu([0-9]+)\.rows$} $hit -> depth] || $depth >= $count} {
+    if {![regexp {\.pmMenu([0-9]+)\.rows$} $hit -> depth] || $depth >= $count} {
         if {$action eq "press"} {close}
         return
     }
@@ -852,7 +926,7 @@ proc pmMenu::key {key} {
 
 proc pmMenu::wheel {x y delta} {
     set hit [hitAt $x $y]
-    if {[regexp {^(?:\.pmTool)?\.pmMenu([0-9]+)\.rows$} $hit -> depth]} {
+    if {[regexp {\.pmMenu([0-9]+)\.rows$} $hit -> depth]} {
         trim [expr {$depth+1}]
         $hit yview scroll [expr {$delta < 0 ? 3 : -3}] units
         pointer move $x $y
@@ -863,6 +937,13 @@ bind PmTrack <ButtonPress-1> {pmMenu::pointer press %X %Y; break}
 bind PmTrack <Double-Button-1> {
     if {$::pmMenu::target in {.caption.icon .pmTool.bar.icon} && [pmMenu::contains $::pmMenu::target %X %Y]} {
         iconClose $::pmMenu::target
+    } elseif {$::pmMenu::target ne "" && [winfo exists $::pmMenu::target] &&
+              [bind $::pmMenu::target <<PMSystemClose>>] ne "" &&
+              [pmMenu::contains $::pmMenu::target %X %Y]} {
+        set systemAnchor $::pmMenu::target
+        pmMenu::close
+        event generate $systemAnchor <<PMSystemClose>>
+        unset systemAnchor
     } else {
         pmMenu::pointer press %X %Y
     }

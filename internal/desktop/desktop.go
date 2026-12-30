@@ -76,12 +76,14 @@ type window struct {
     cursor        clientCursor // Current PM artwork for this interpreter.
     popups        []popupImage // Retained guest pixels at each visible menu depth.
     glKeyMonitor  uintptr      // Optional native input route for this plain GL window.
-    glFrame       *image.RGBA  // Last immutable plain GL raster uploaded to Tk.
-    glSize        image.Point  // Point extent of the retained GL canvas image.
+    glPlanes      glPlanes
+    glFrame       *image.RGBA // Last immutable plain GL raster uploaded to Tk.
+    glSize        image.Point // Point extent of the retained GL canvas image.
     surface       surface
     owners        []ownerFrame // Suspended parents in bottom-to-top order.
     dialogID      int          // Current guest dialog client, even for shared frames.
     menuIDs       []int
+    menuBranches  map[int]menuBranch  // Last rows installed under each action bar heading and cascade.
     menuLabels    map[int]menuLabel   // Installed captions, separate from the menu's check and enable bits.
     menuImages    menuImages          // Per-interpreter action-bar and popup text.
     menuRevision  uint64              // Last guest caption revision installed in the native menu.
@@ -105,17 +107,31 @@ type window struct {
 // dockIconActive indicates that AppKit owns the process icon instead of Tk.
 var dockIconActive bool
 
-// initialize starts Tcl/Tk once and loads the embedded host scripts.
+// initialize provides a Dock icon for host windows that have no PM frame.
+// Keep the current document icon when an alert opens over a running guest.
+func initialize() error {
+    if err := initializeToolkit(); err != nil {
+        return err
+    }
+
+    if !dockIconActive {
+        dockIconActive = installDockIcon(nil)
+    }
+
+    return nil
+}
+
+// initializeToolkit starts Tcl/Tk once and loads the embedded host scripts.
+// A document sets its own Dock icon or the fallback in updateIcon before
+// the first mapped frame. Avoid installing both icons on guest startup.
 // Normalize CRLF so Tcl continuation lines work with Windows checkouts.
-var initialize = sync.OnceValue(func() error {
+var initializeToolkit = sync.OnceValue(func() error {
     enableDPI()
     registerDisplayFonts()
 
     if err := initTk(); err != nil {
         return err
     }
-
-    dockIconActive = installDockIcon(nil)
 
     return loadWindowScripts()
 })
@@ -207,7 +223,7 @@ func Run(m *pm.Machine, opts Options) (err error) {
         }
     }
 
-    if err := initialize(); err != nil {
+    if err := initializeToolkit(); err != nil {
         return err
     }
 
@@ -243,6 +259,40 @@ func (w *window) commitMultiline() error {
     return w.guest.SetMultiline(number(field[0]), text, number(field[1]), number(field[2]))
 }
 
+// dispatchEntryKey reads the live Tk editor only while the source owns
+// focus. Return can start guest sessions using this event's reservations.
+// Report recoverable errors without replacing the user's draft.
+func (w *window) dispatchEntryKey(event []string, firstID, slots int) ([]*pm.SessionStart, error) {
+    const modifiers = 4 // KC_* flags follow the HWND, widget name and PM virtual key.
+
+    path := event[2]
+
+    if call("winfo", "exists", path) == "0" || call("focus") != path {
+        return nil, nil
+    }
+
+    ran, starts, err := w.guest.EntryKeyStarts(
+        number(event[1]),
+        call("editorText", path),
+        number(event[3]),
+        number(event[modifiers]),
+        firstID,
+        slots,
+    )
+
+    if err != nil && !w.guest.Stopped() {
+        Alert(err.Error())
+
+        return nil, nil
+    }
+
+    if ran && err == nil && w.frameID == w.guest.FrameHandle() && w.dialogID == w.guest.DialogHandle() {
+        w.entrySource = path
+    }
+
+    return starts, err
+}
+
 // dispatch forwards application events to PM and applies host preferences
 // without restarting the guest or discarding its drive. Submenu tracking
 // requests the guest's current command state before a cascade is used.
@@ -261,7 +311,12 @@ func (w *window) dispatch(event []string) error {
                 }
             }
 
-            _, err := w.guest.TrackSubmenu(number(event[1]), event[2] == "1")
+            id := number(event[1])
+            items, err := w.guest.TrackSubmenu(id, event[2] == "1")
+
+            if err == nil && items != nil {
+                w.refreshActionBranch(id, items)
+            }
 
             return err
 
@@ -333,36 +388,19 @@ func (w *window) dispatch(event []string) error {
 
             return nil
 
+        case "listPan":
+            return w.guest.PanList(number(event[1]), number(event[2]))
+
         case "listRow":
             const modifiers = 4 // PM KC_* flags follow the handle, row and virtual key.
 
             return w.guest.SelectListRow(number(event[1]), number(event[2]), number(event[3]), number(event[modifiers]))
 
+        case "entryEdit":
+            return w.dispatchEntryEdit(event[1], event[2])
+
         case "entryKey":
-            const modifiers = 4 // KC_* flags follow the HWND, widget name and PM virtual key.
-
-            path := event[2]
-
-            if call("winfo", "exists", path) == "0" || call("focus") != path {
-                return nil
-            }
-
-            ran, err := w.guest.EntryKey(
-                number(event[1]),
-                call("editorText", path),
-                number(event[3]),
-                number(event[modifiers]),
-            )
-
-            if err != nil && !w.guest.Stopped() {
-                Alert(err.Error())
-
-                return nil
-            }
-
-            if ran && err == nil && w.frameID == w.guest.FrameHandle() && w.dialogID == w.guest.DialogHandle() {
-                w.entrySource = path
-            }
+            _, err := w.dispatchEntryKey(event, noSession, noSessionSlots)
 
             return err
 
@@ -563,6 +601,7 @@ func (w *window) closeSurfaces() {
     w.releaseNativeGLKeys()
     w.cursor.close()
     w.surface.layer.close()
+    w.glPlanes.close()
     w.rasters.close()
 
     w.glFrame = nil
@@ -610,7 +649,13 @@ func (w *window) updateIcon() {
     }
 
     if im == nil {
-        call(".caption.icon", "configure", "-image", "")
+        symbol := "pm-system-0"
+
+        if w.Theme == "native" {
+            symbol = ""
+        }
+
+        call("captionIcon", symbol)
 
         return
     }
@@ -618,7 +663,7 @@ func (w *window) updateIcon() {
     side := pixels(16, w.dpi)
 
     call("smallIcon", "configure", "-data", photo(resample(im, side, side)), "-format", "png")
-    call(".caption.icon", "configure", "-image", "smallIcon")
+    call("captionIcon", "smallIcon")
 }
 
 // bindGuest directs file requests and presentation preferences to the
@@ -638,6 +683,8 @@ func (w *window) bindGuest() {
 
 // controls selects system captions and rebuilds the guest's menu and toolbar.
 func (w *window) controls() {
+    w.glPlanes.close()
+
     w.glFrame = nil
     w.frameID = w.guest.FrameHandle()
     w.dialogID = w.guest.DialogHandle()
@@ -645,6 +692,7 @@ func (w *window) controls() {
     w.menuHandle = w.guest.MenuHandle()
     w.menuIDs = w.menuIDs[:0]
     w.menuLabels = make(map[int]menuLabel)
+    w.menuBranches = make(map[int]menuBranch)
     w.popups = nil
     w.combined = w.guest.InBrowser()
     w.toolHeight = w.guest.ToolbarHeight()
@@ -686,12 +734,12 @@ func (w *window) controls() {
 
     call("frameMode", strconv.FormatBool(w.fixed), strconv.FormatBool(w.screen), num(w.dialogID), bounds)
     call("set", "::choiceBarWidth", num(pm.ChoiceBarWidth))
-    w.updateIcon()
 
     if w.Theme != "native" {
         prepareCaption(w.Theme, w.dpi)
     }
 
+    w.updateIcon()
     call(
         "setTheme",
         w.Theme,
@@ -719,13 +767,14 @@ func (w *window) controls() {
         name := call(
             "topMenu",
             num(i),
+            num(menu.ID),
             title.Text,
             num(title.Key),
             strconv.FormatBool(menu.RightAligned()),
             art,
         )
 
-        w.fillMenu(name, menu.Children, label)
+        w.fillActionBranch(name, menu, label)
     }
 
     w.toolbar()
@@ -887,11 +936,7 @@ func (w *window) fillMenu(parent string, items []pm.Menu, label func(string) str
         )
 
         if len(item.Children) > 0 {
-            w.fillMenu(name, item.Children, label)
-
-            if item.DefaultID != 0 {
-                call("defaultMenuItem", name, num(item.DefaultID))
-            }
+            w.fillActionBranch(name, item, label)
         }
 
         w.menuIDs = append(w.menuIDs, item.ID)

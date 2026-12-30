@@ -14,8 +14,13 @@ lassign $pmDocument clientWidth clientHeight minimumWidth minimumHeight
 set currentSize [list $clientWidth $clientHeight]
 set scale 1.0
 set densityTimer ""
-set warpOutlines [expr {[tk windowingsystem] eq "aqua" && "PM WarpSans" in [font families] && "PM WarpSans Large" in [font families]}]
-set pmOutlines [expr {$warpOutlines || ([tk windowingsystem] eq "aqua" && "Workplace Sans" in [font families])}]
+if {[tk windowingsystem] eq "aqua" && [info exists pmDisplayFamily]} {
+    set warpOutlines [expr {$pmDisplayFamily eq "PM WarpSans"}]
+    set pmOutlines 1
+} else {
+    set warpOutlines [expr {[tk windowingsystem] eq "aqua" && "PM WarpSans" in [font families] && "PM WarpSans Large" in [font families]}]
+    set pmOutlines [expr {$warpOutlines || ([tk windowingsystem] eq "aqua" && "Workplace Sans" in [font families])}]
+}
 # Mac windows start at 150% in logical points. Retina then scales to pixels.
 set pmPercent 150
 # The default 9-point PM face has a 12-pel em on a 96 dpi display.
@@ -25,10 +30,18 @@ if {$warpOutlines} {set pmFamily "PM WarpSans"}
 
 proc px {value} {return [expr {round($value*$::scale)}]}
 
-# Document dimensions and the toolbar reserve use logical PM pels.
+# Keep the host's normal tracking limits unless PM requested a smaller
+# document. A toolbar can still require extra space for its controls.
 proc documentMinimum {{toolbar 0}} {
-    set width [expr {max($::minimumWidth,$toolbar)}]
-    wm minsize . [px $width] [px $::minimumHeight]
+    set ::toolbarMinimum $toolbar
+    set width $::minimumWidth
+    set height $::minimumHeight
+    if {[info exists ::requestedMinimum]} {
+        lassign $::requestedMinimum requestedWidth requestedHeight
+        set width [expr {min($width,$requestedWidth)}]
+        set height [expr {min($height,$requestedHeight)}]
+    }
+    wm minsize . [px [expr {max($width,$toolbar)}]] [px $height]
 }
 
 # Preserve the visible PM client dimensions on a user-requested scale change.
@@ -70,6 +83,16 @@ proc iconHover {relief {icon .caption.icon}} {
     if {$::pmMenu::target ne $icon} {
         $icon configure -relief $relief
     }
+}
+
+# The system button already includes its outside face. Reserve room for
+# Tk's hover border inside that cell without shrinking guest icon images.
+proc captionIcon {name} {
+    set size 0
+    if {$name eq "pm-system-0"} {
+        set size [expr {[image width $name] - 2 * [.caption.icon cget -borderwidth]}]
+    }
+    .caption.icon configure -image $name -width $size -height $size
 }
 
 # Anchor the menu to the icon so a second press can close the frame.
@@ -170,6 +193,7 @@ proc buildWindow {} {
     set ::zoomed 0
     wm resizable . 1 1
     wm geometry . ""
+    unset -nocomplain ::requestedMinimum
     unset -nocomplain ::workerGeometry ::home ::ownerBounds ::ownerOrigin ::restoreDialog ::minimizedBounds ::resumeBounds
     set ::ownerLevel 0
     set ::dialogID 0
@@ -203,7 +227,6 @@ proc buildWindow {} {
     label .caption.icon -background $face -borderwidth 1 -padx 0 -pady 0 -highlightthickness 0
     image create photo appIcon
     image create photo smallIcon
-    .caption.icon configure -text "\u25c6" -font warpFont -foreground $blue
     pack .caption.icon -side left
     bind .caption.icon <Enter> {iconHover raised}
     bind .caption.icon <Leave> {iconHover flat}
@@ -332,6 +355,11 @@ proc endRestyle {} {
     unset ::restyleFocus ::restylePosition
 }
 
+# The launcher and guest menu display the same labels for persisted keys.
+proc themeChoices {host} {
+    return [list warp4 "OS/2 Warp 4" warp3 "OS/2 Warp 3" candybarz CandyBarZ ecs eComStation native $host]
+}
+
 proc setTheme {theme lang host minimize maximize restore close windowLabel} {
     pmMenu::close
     closeChoices
@@ -363,6 +391,7 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel} {
     array unset ::itemState
     set ::pmMenu::separate {}
     array unset ::pmMenu::glyphs
+    array unset ::pmMenu::cascade
     menu .system -tearoff 0
     .system add command -label $restore -command restoreWindow
     .system add command -label $minimize -command minimize
@@ -379,7 +408,7 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel} {
         .menubar add cascade -label "PM Anywhere" -menu $::hostMenu
     }
     set ::themeCheck $theme
-    foreach {id caption} [list warp4 "OS/2 Warp 4" warp3 "OS/2 Warp 3" candybarz CandyBarZ ecs eComStation native $host] {
+    foreach {id caption} [themeChoices $host] {
         $::hostMenu add radiobutton -label $caption -variable ::themeCheck -value $id -command [list post theme $id]
     }
     $::hostMenu add separator
@@ -632,7 +661,14 @@ proc sizeDocument {width height} {
     }
     set ::pending [lsearch -all -inline -not -index 0 -exact $::pending size]
     set ::currentSize [list $width $height]
-    resizeDialog $width $height
+
+    # Measure the current theme and menu trim in the same units as the PM bounds.
+    .paper.view configure -width [px $width] -height [px $height]
+    update idletasks
+    set ::requestedMinimum [list [expr {[winfo reqwidth .]/$::scale}] \
+        [expr {[winfo reqheight .]/$::scale}]]
+    documentMinimum $::toolbarMinimum
+    wm geometry . [winfo reqwidth .]x[winfo reqheight .]
 }
 
 # WinSetWindowPos can resize the client after WM_INITDLG has returned.
@@ -959,7 +995,7 @@ proc showTool {handle title data left top} {
 
 proc positionPicture {x y} { .paper.view coords bitmap $x $y }
 
-proc topMenu {index text key right art} {
+proc topMenu {index id text key right art} {
     if {$::native} {
         set m .menubar.m$index
         menu $m -tearoff 0
@@ -985,6 +1021,7 @@ proc topMenu {index text key right art} {
         }
         if {$right} {lappend ::pmMenu::separate $b}
     }
+    pmMenu::register $m $id
     return $m
 }
 
@@ -993,22 +1030,7 @@ proc menuItem {m id text key shortcut submenu art} {
         set sub $m.sub$id
         menu $sub -tearoff 0
 
-        if {[string match ".pmContext*" $m]} {
-            set ::pmMenu::popupID($sub) $id
-
-            if {$::native} {
-                $sub configure -postcommand [list pmMenu::notify $sub 1]
-                bind $sub <Unmap> [list pmMenu::notify $sub 0]
-            }
-        } else {
-            set ::pmMenu::cascade($sub) $id
-
-            if {$::native} {
-                $sub configure -postcommand [list post submenu $id 1]
-                bind $sub <Unmap> [list post submenu $id 0]
-            }
-        }
-
+        pmMenu::register $sub $id
         $m add cascade -label $text -underline $key -menu $sub -accelerator $shortcut
     } else {
         $m add checkbutton -label $text -underline $key -accelerator $shortcut \
@@ -1263,7 +1285,7 @@ proc clientTools {dialog width height status scrollWidth} {
         font configure browserFont -size -[px $::pmFontEm]
         bind . <KeyPress> {dialogKey %K %A %s}
         bind . <Escape> {post key 0 15 0}
-        bind . <Return> {post key 0 8 0}
+        bind . <Return> {clientKey %K %A %s}
         if {![llength [winfo children .bar]]} {pack forget .bar}
         .paper.view configure -width [px $width] -height [px $height] -background $::face
     } else {
@@ -1425,6 +1447,34 @@ set ::pmVirtualKeys {
     Insert 26 Delete 27 KP_Enter 30
 }
 
+# TkWinGetModifierState uses Mod1 and Mod3 for Num Lock and Scroll Lock.
+# Tk's GetState adds EXTENDED_MASK for keys such as keypad Enter. Keep
+# that bit separate from the modifiers reported to the PM application.
+namespace eval pmInput {
+    # Windows Tk reports Alt as 0x20000 and X11 uses Mod1 (0x08).
+    variable altMask 0x20000
+    variable lockMask 0x02
+    variable extendedMask 0
+    set mod1Mask 0x08
+
+    if {[tk windowingsystem] eq "win32"} {
+        set mod3Mask 0x20
+        set lockMask [expr {$lockMask | $mod1Mask | $mod3Mask}]
+        set extendedMask 0x40000
+    } else {
+        set altMask [expr {$altMask | $mod1Mask}]
+    }
+}
+
+# Both Windows Enter keys arrive as Return. Other Tk ports already
+# distinguish KP_Enter in the keysym. Preserve the same WM_CHAR on each.
+proc pmInput::virtualKey {key state} {
+    variable extendedMask
+
+    if {$key eq "Return" && ($state & $extendedMask)} {set key KP_Enter}
+    return [dict get $::pmVirtualKeys $key]
+}
+
 # DIVE surfaces need input even without an ordinary PM control canvas.
 # Keep menu bindings and the host's own keyboard shortcuts in place.
 set ::videoInput 0
@@ -1478,7 +1528,7 @@ proc clientKey {key text state {transition key}} {
             set text $key
         }
     }
-    if {[dict exists $::pmVirtualKeys $key]} {set vk [dict get $::pmVirtualKeys $key]}
+    if {[dict exists $::pmVirtualKeys $key]} {set vk [pmInput::virtualKey $key $state]}
     if {[regexp {^F([1-9]|1[0-2])$} $key _ n]} {set vk [expr {31+$n}]}
     set ch 0
     if {$text ne "" && ($vk == 0 || $key eq "space")} {scan $text %c ch}

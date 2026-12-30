@@ -2,19 +2,20 @@ package desktop
 
 import "pmanywhere/internal/chrome"
 
-// prepareCaption caches caption controls and menu arrows at monitor DPI.
-func prepareCaption(theme string, dpi int) {
-    cell := chrome.CaptionCell
-
+// captionCell gives guest and host frames the theme's logical button size.
+func captionCell(theme string) int {
     for _, style := range chrome.FrameStyles() {
         if style.Theme == theme {
-            cell = style.Cell
-
-            break
+            return style.Cell
         }
     }
 
-    size := pixels(cell, dpi)
+    return chrome.CaptionCell
+}
+
+// prepareCaption caches caption controls and menu arrows at monitor DPI.
+func prepareCaption(theme string, dpi int) {
+    size := pixels(captionCell(theme), dpi)
 
     if call("setControlSize", theme, num(size)) == "cached" {
         return

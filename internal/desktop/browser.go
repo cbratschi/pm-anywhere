@@ -308,6 +308,8 @@ func (w *window) paintGLClient(client *pm.ClientView) bool {
     frame := w.guest.OpenGLClientFrame(client)
 
     if frame == nil {
+        w.glPlanes.close()
+
         w.glFrame = nil
 
         w.releaseNativeGLKeys()
@@ -321,6 +323,20 @@ func (w *window) paintGLClient(client *pm.ClientView) bool {
     w.installNativeGLKeys()
 
     size := image.Pt(pixels(client.Width, w.dpi), pixels(client.Height, w.dpi))
+
+    layered := w.glPlanes.active
+
+    if w.glPlanes.present(w, client, frame, size) {
+        w.glFrame, w.glSize = frame, size
+
+        return true
+    }
+
+    if layered {
+        w.glPlanes.close()
+
+        w.glFrame = nil
+    }
 
     if w.glFrame != frame || w.glSize != size {
         w.drawRaster(".paper.view", name, frame, 0, 0, client.Width, client.Height, "controls")
@@ -403,6 +419,8 @@ func (w *window) renderClient() {
     bindControlTargets(client, strip)
 
     if client == nil && strip == nil {
+        w.glPlanes.close()
+
         w.glFrame = nil
 
         w.releaseNativeGLKeys()
@@ -492,6 +510,8 @@ func (w *window) renderClient() {
     }
 
     if client == nil {
+        w.glPlanes.close()
+
         w.glFrame = nil
 
         w.releaseNativeGLKeys()
@@ -536,8 +556,10 @@ func (w *window) renderClient() {
         call("browserIcon", ".paper.view", num(picture.X), num(picture.Y), "clientPicture", "picture")
     }
 
-    icons(".paper.view", client.Icons)
-    stringsAt(".paper.view", client.Runs)
+    if !w.glPlanes.active {
+        icons(".paper.view", client.Icons)
+        stringsAt(".paper.view", client.Runs)
+    }
 
     w.paintInversions(client, dpi)
 
@@ -570,8 +592,10 @@ func (w *window) renderClient() {
             )
 
             if !w.paintPopup(depth, name, layer) {
+                content := &pm.ClientView{Width: layer.W, Height: layer.H, Marks: layer.Marks}
+
                 call(name, "delete", "all")
-                paintMarks(name, layer.Marks)
+                w.paintControlImages(name, "popup" + num(depth), content, dpi)
                 icons(name, layer.Icons)
                 stringsAt(name, layer.Runs)
             }
@@ -756,12 +780,15 @@ func (w *window) importDocument() error {
     return nil
 }
 
-// chooseDrive lists the mounted volumes and offers a new read-only snapshot.
+// chooseDrive lists the mounted volumes and offers a read-only snapshot by
+// default. Profiles remember the selected folder and access mode.
 // The guest owns navigation and never receives the source folder's host path.
 func (w *window) chooseDrive() error {
+    hint := w.label("Read-only copy for this session")
     rwLabel, syncLabel := "", ""
 
     if w.Options.Workspace != nil && w.Options.Workspace.MountFolder != nil {
+        hint = w.label("Remember this folder for future sessions (read-only by default)")
         rwLabel = w.label("Read-write (changes synchronize on exit)")
         syncLabel = w.label("Save workspace and sync writable drives")
     }
@@ -771,7 +798,7 @@ func (w *window) chooseDrive() error {
         w.guest.Drive.Letters(),
         w.label("Virtual drives"),
         w.label("Mount folder…"),
-        w.label("Read-only copy for this session"),
+        hint,
         w.label("Cancel"),
         rwLabel,
         syncLabel,

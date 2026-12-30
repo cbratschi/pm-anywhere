@@ -1,6 +1,7 @@
 package desktop
 
 import (
+    "errors"
     "fmt"
     "image"
     "image/draw"
@@ -55,7 +56,7 @@ func (w *window) syncEditors(client, strip *pm.ClientView) {
 // Painted fields also share the same layout, IME and selection handling.
 func (w *window) attachEditor(path string, field pm.FieldView) {
     if !field.Multiline {
-        call("pmEditor::limit", path, num(field.Limit))
+        call("pmEditor::limit", path, num(field.Handle), num(field.Limit))
         call(
             "pmEditor::applySelection",
             path,
@@ -104,6 +105,52 @@ func (w *window) forgetEditor(surface *editorSurface) {
 
         surface.painted = false
     }
+}
+
+// dispatchEntryEdit gives the focused single-line owner the complete draft
+// and proposed edit. A refusal is a normal PM outcome. Painting reads the
+// actual result of EN_OVERFLOW, including any owner changes or retry.
+func (w *window) dispatchEntryEdit(id, sequence string) error {
+    //pmEditor::takeEntry returns two consecutive editor drafts
+    const (
+        text = iota
+        anchor
+        cursor
+        draftWidth
+    )
+
+    path := call("fieldPath", id)
+    edit := call("pmEditor::takeEntry", path, sequence)
+
+    if edit == "" {
+        return nil
+    }
+
+    draft := func(offset int) pm.EditorDraft {
+        return pm.EditorDraft{
+            Text:   call("lindex", edit, num(offset + text)),
+            Anchor: number(call("lindex", edit, num(offset + anchor))),
+            Cursor: number(call("lindex", edit, num(offset + cursor))),
+        }
+    }
+
+    err := w.guest.TryEntryEdit(number(id), draft(0), draft(draftWidth))
+
+    if errors.Is(err, pm.ErrEntryOverflow) {
+        err = nil
+    }
+
+    if err != nil && !w.guest.Stopped() {
+        Alert(err.Error())
+
+        return nil
+    }
+
+    if err == nil && w.frameID == w.guest.FrameHandle() && w.dialogID == w.guest.DialogHandle() {
+        w.entrySource = path
+    }
+
+    return err
 }
 
 // editorEvent handles only numeric host state, never a guest callback.

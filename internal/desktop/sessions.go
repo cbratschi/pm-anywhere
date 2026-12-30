@@ -21,6 +21,7 @@ const (
 // Only the active document receives guest events, including modal dialog input.
 type nativeSession struct {
     documentWindow
+    input        busyInput        // PM actions received during a yielded guest job.
     audio        audioOutput      // Shared by all frames of the same guest.
     others       []documentWindow // Other live frames in this same PM process.
     listed       []pm.FrameInfo   // Last document captions and handles shown in the menus.
@@ -97,6 +98,10 @@ func (g *sessionGroup) next() (int, []string) {
     count := len(g.sessions)
 
     if count == 1 && len(g.sessions[0].others) == 0 {
+        if event := g.sessions[0].nextInput(); event != nil {
+            return 0, event
+        }
+
         selectInterpreter(g.sessions[0].interp)
 
         return 0, strings.Fields(call("nextEvent"))
@@ -106,6 +111,10 @@ func (g *sessionGroup) next() (int, []string) {
         for range count {
             index := g.cursor % count
             g.cursor = index + 1
+
+            if event := g.sessions[index].nextInput(); event != nil {
+                return index, event
+            }
 
             if event := g.sessions[index].nextDocumentEvent(); event != "" {
                 return index, strings.Fields(event)
@@ -132,27 +141,17 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
         w.focusNativeGLWindow()
     }
 
-    if w.glFrame != nil && event[0] == "key" {
-        if os.Getenv("PMANYWHERE_GL_INPUT_TRACE") != "" {
-            started := time.Now()
-            prior := w.glFrame
-            calls := m.Calls
+    if w.glFrame != nil && event[0] == "key" && os.Getenv("PMANYWHERE_GL_INPUT_TRACE") != "" {
+        started := time.Now()
+        prior := w.glFrame
+        calls := m.Calls
 
-            defer func() {
-                stats := m.OpenGLRasterStats()
+        defer func() {
+            stats := m.OpenGLRasterStats()
 
-                fmt.Fprintf(os.Stderr, "GL key completed: %v calls=%d changed=%t metal=%d batches=%d\n",
-                    time.Since(started), m.Calls - calls, w.glFrame != prior, stats.MetalSubmissions, stats.NativeBatches)
-            }()
-        }
-
-        if err := m.FocusOpenGLClient(); err != nil {
-            return nil, false, err
-        }
-
-        if os.Getenv("PMANYWHERE_GL_INPUT_TRACE") != "" {
-            fmt.Fprintln(os.Stderr, "GL PM key dispatched to active client")
-        }
+            fmt.Fprintf(os.Stderr, "GL key completed: %v calls=%d changed=%t metal=%d batches=%d\n",
+                time.Since(started), m.Calls - calls, w.glFrame != prior, stats.MetalSubmissions, stats.NativeBatches)
+        }()
     }
 
     s.audio.mixer.sync(m)
@@ -170,6 +169,18 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
     }
 
     if m.Busy() && event[0] != "resume" {
+        if event[0] == "close" {
+            s.discardInput()
+
+            return nil, true, nil
+        }
+
+        if s.deferInput(event) {
+            return nil, false, nil
+        }
+
+        releaseDraft(event)
+
         if event[0] == "size" {
             //Tk has already coalesced the event and will not repeat the final size
             w.pendingSize = true
@@ -177,13 +188,14 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
 
         //the runtime retains only the release of an accepted gesture
         if event[0] == "click" || event[0] == "doubleClick" ||
+            cancelPress(event) ||
             event[0] == "drag" && number(event[3]) != 0 ||
             event[0] == "videoButton" && event[5] == "up" ||
             event[0] == "keyUp" || event[0] == "releaseKeys" {
             return nil, false, w.dispatch(event)
         }
 
-        return nil, event[0] == "close", nil
+        return nil, false, nil
     }
 
     if event[0] == "choiceBar" || event[0] == "editor" {
@@ -207,6 +219,8 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
         } else {
             changed, err = m.MovePointer(number(event[1]), number(event[2]))
         }
+
+        s.checkInput()
 
         switch {
             case err != nil:
@@ -246,6 +260,9 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
 
                 return nil, false, nil
             }
+
+        case "entryKey":
+            requests, err = w.dispatchEntryKey(event, id, slots)
 
         case "toolbarPointer":
             phase := event[2]
@@ -290,6 +307,8 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
         return nil, true, nil
     }
 
+    s.checkInput()
+
     if m.ExitCode < 0 {
         setting := event[0]
 
@@ -324,6 +343,11 @@ func (g *sessionGroup) start(request *pm.SessionStart, opts Options) error {
     }
 
     InitializeMixer(m)
+
+    m.StandardDialogs = opts.Theme != "native"
+    m.SystemLanguage = opts.Language
+
+    m.SetControlTheme(opts.Theme)
 
     if err := m.Run(); err != nil {
         m.Close()

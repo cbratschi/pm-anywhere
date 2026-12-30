@@ -100,7 +100,9 @@ bind .terminal.vio <KeyPress> {
     set key [regsub {^KP_(Left|Right|Up|Down)$} %K {\1}]
     set ch %A
     # Windows Tk reports Alt as 0x20000 and X11 uses Mod1.
-    set mods [expr {(%s & 5) | (%s & 0x20008 ? 8 : 0)}]
+    set shiftControlMask 0x05
+    set vioAlt 0x08
+    set mods [expr {(%s & $shiftControlMask) | (%s & $::pmInput::altMask ? $vioAlt : 0)}]
     switch -- $key {
         Return - KP_Enter {set key Enter}
         BackSpace {set key Backspace}

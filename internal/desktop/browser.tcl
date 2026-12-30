@@ -15,14 +15,13 @@ proc bindEntryKeys {field id {combo 0}} {
     set keys {Return KP_Enter Escape}
     if {!$combo} {lappend keys Up Down Prior Next}
     foreach key $keys {
-        set vk [dict get $::pmVirtualKeys $key]
-        bind $field <$key> "if {\[postEntryKey %W $id $vk %s\]} {break}"
+        bind $field <$key> "if {\[postEntryKey %W $id $key %s\]} {break}"
     }
 }
 
-proc postEntryKey {field id vk state} {
+proc postEntryKey {field id key state} {
     if {[info exists ::pmEditor::composing($field)]} {return 0}
-    post entryKey $id $field $vk [pointerFlags $state]
+    post entryKey $id $field [pmInput::virtualKey $key $state] [pointerFlags $state]
     return 1
 }
 
@@ -228,8 +227,6 @@ proc finishClientPress {} {
 proc pointerFlags {state} {
     set tkShift 1
     set tkControl 4
-    # Windows Tk reports Alt as 0x20000 and X11 uses Mod1 (0x08).
-    set tkAlt 0x20008
     set kcShift 8
     set kcCtrl 16
     set kcAlt 32
@@ -237,7 +234,7 @@ proc pointerFlags {state} {
 
     if {$state & $tkShift} {set flags [expr {$flags | $kcShift}]}
     if {$state & $tkControl} {set flags [expr {$flags | $kcCtrl}]}
-    if {$state & $tkAlt} {set flags [expr {$flags | $kcAlt}]}
+    if {$state & $::pmInput::altMask} {set flags [expr {$flags | $kcAlt}]}
     return $flags
 }
 
@@ -266,6 +263,12 @@ proc prepareButtonPress {preserve} {
 # The press target chooses the focus policy, even when the release is
 # outside its rectangle. PM decides whether to send the command.
 proc releaseClient {action fallback x y screenX screenY state} {
+    # Tk counts an outside dismissal in its double-click sequence even
+    # though PM never saw that press. Start a new sequence on the client.
+    if {[info exists ::dismissedClientPress]} {
+        unset ::dismissedClientPress
+        if {$action eq "doubleClick"} {set action click}
+    }
     set keep [expr {[info exists ::controlPress] && $::controlPress}]
     if {[browserDrag $screenX $screenY 1]} {return}
     if {!$keep} {
@@ -620,6 +623,13 @@ proc comboStyle {field} {
         return
     }
 
+    comboPaper $field $::blue
+    bindtags $field [list $field TEntry . all]
+    foreach key {Down F4} {bind $field <$key> {openChoices %W; break}}
+}
+
+# The painted frame reserves the exact field area for Tk selection text.
+proc comboPaper {field selection} {
     if {"PM.field" ni [ttk::style element names]} {
         ttk::style element create PM.field from default field
         ttk::style layout PM.TCombobox {
@@ -627,10 +637,9 @@ proc comboStyle {field} {
         }
     }
     ttk::style configure PM.TCombobox -fieldbackground white -foreground black \
-        -borderwidth 0 -selectbackground $::blue -selectforeground white
+        -borderwidth 0 -selectbackground $selection -selectforeground white
+    ttk::style map PM.TCombobox -fieldbackground {readonly white}
     $field configure -style PM.TCombobox
-    bindtags $field [list $field TEntry . all]
-    foreach key {Down F4} {bind $field <$key> {openChoices %W; break}}
 }
 
 # Intercept presses before widget and class bindings. An Aqua grab can
@@ -639,8 +648,8 @@ proc watchDropDown {widget} {
     set tags [bindtags $widget]
     if {"PmDropDown" ni $tags} {bindtags $widget [linsert $tags 0 PmDropDown]}
     foreach child [winfo children $widget] {
-        if {[winfo toplevel $child] eq "." && [winfo ismapped $child] &&
-            ![string match .pmChoices* $child] && ![string match .pmParent* $child] &&
+        if {[winfo toplevel $child] eq [winfo toplevel $widget] && [winfo ismapped $child] &&
+            [winfo name $child] ne "pmChoices" && ![string match .pmParent* $child] &&
             $child ne ".pmPopup"} {
             watchDropDown $child
         }
@@ -661,10 +670,19 @@ proc dismissDropDown {} {
     return 0
 }
 
+# A client press consumed by a popup cannot start a PM double-click.
+proc recordDismissedPress {widget button} {
+    set primaryButton 1
+    if {$widget eq ".paper.view" && $button == $primaryButton} {
+        set ::dismissedClientPress 1
+    }
+    set ::dismissPress [list $widget $button]
+}
+
 bind PmDropDown <ButtonPress> {
     unset -nocomplain ::dismissPress
     if {[dismissDropDown]} {
-        set ::dismissPress [list %W %b]
+        recordDismissedPress %W %b
         break
     }
 }
@@ -679,31 +697,28 @@ bind PmDropDown <ButtonRelease> {
 proc closeChoices {{commit 0}} {
     if {![info exists ::choiceField]} {return}
     set field $::choiceField
-    unset ::choiceField
-    set row [.pmChoices.rows curselection]
-    destroy .pmChoices
+    set popup $::choicePopup
+    unset ::choiceField ::choicePopup
+    if {![winfo exists $popup]} {return}
+    set row [$popup.rows curselection]
+    destroy $popup
     if {![winfo exists $field]} {return}
 
     if {$commit && $row ne ""} {
         $field current $row
         event generate $field <<ComboboxSelected>>
-    } elseif {[winfo ismapped $field]} {
-        focus $field
-    } else {
-        focus .paper.view
+    }
+    if {![winfo exists $field]} {return}
+    if {[winfo toplevel $field] ne "."} {
+        if {[winfo ismapped $field]} {focus $field}
+    } elseif {!$commit || $row eq ""} {
+        if {[winfo ismapped $field]} {focus $field} else {focus .paper.view}
     }
 }
 
 # The guest owns the item order and selection. A list can open above its
 # field near the bottom of the client, including after a PM scale change.
 proc openChoices {field} {
-    closeChoices
-    set items [$field cget -values]
-    if {![llength $items]} {return}
-    # Tk can return either an empty string or -1 for an unmatched draft.
-    # Keep the list unselected until the user actually chooses a row.
-    set index [$field current]
-    set selected [expr {[string is integer -strict $index] && $index >= 0 && $index < [llength $items]}]
     lassign [dict get $::fieldRects $field] left top width height combo editable text cell
     set parent [winfo parent $field]
     set left [expr {$left+[winfo rootx $parent]-[winfo rootx .]}]
@@ -711,31 +726,49 @@ proc openChoices {field} {
     if {$cell eq "" || $cell <= 0} {
         set cell [expr {round(([font metrics browserFont -linespace]+1)/$::scale)}]
     }
-    set rowHeight [px $cell]
-    set below [expr {[winfo height .]-$top-$height}]
+    showChoices $field . $left $top $width $height [listTextFont $cell] [px $cell] $::blue $cell
+}
+
+# Guest rows use PM logical pels. Standalone fields take the line height
+# from the same Tk font that draws their text inside the PM frame.
+proc showChoices {field owner left top width height font rowHeight blue {cell ""}} {
+    closeChoices
+    set items [$field cget -values]
+    if {![llength $items]} {return}
+    # Tk can return either an empty string or -1 for an unmatched draft.
+    # Keep the list unselected until the user actually chooses a row.
+    set index [$field current]
+    set selected [expr {[string is integer -strict $index] && $index >= 0 && $index < [llength $items]}]
+    set below [expr {[winfo height $owner]-$top-$height}]
+    set popup [expr {$owner eq "." ? ".pmChoices" : "$owner.pmChoices"}]
+    set ::choicePopup $popup
     # A ten-row popup keeps long font lists scrollable within the owner.
     # Reserve two screen pixels per edge for the inset list border.
     set maxRows 10
     set edge 2
     set rows [expr {max(1,min($maxRows,[llength $items],(max($below,$top)-2*$edge)/$rowHeight))}]
     set ::choiceField $field
-    frame .pmChoices -background black -borderwidth 1 -relief flat
-    set list .pmChoices.rows
-    listbox $list -font [listTextFont $cell] -exportselection 0 -highlightthickness 0 \
+    frame $popup -background black -borderwidth 1 -relief flat
+    set list $popup.rows
+    listbox $list -font $font -exportselection 0 -highlightthickness 0 \
         -borderwidth 0 -height $rows -background white -foreground black \
-        -selectbackground $::blue -selectforeground white -selectborderwidth 0 -activestyle none
+        -selectbackground $blue -selectforeground white -selectborderwidth 0 -activestyle none
     $list insert end {*}$items
     # NULLHANDLE distinguishes a combo scrollbar from a standalone list.
     set comboListHandle 0
-    pmListScroll .pmChoices.bar $list $comboListHandle $cell
+    if {$cell eq ""} {
+        launcherScrollbar $popup.bar $list
+    } else {
+        pmListScroll $popup.bar $list $comboListHandle $cell
+    }
     if {$rows < [llength $items]} {
-        pack .pmChoices.bar -side right -fill y
+        pack $popup.bar -side right -fill y
     }
     pack $list -fill both -expand 1
-    set h [expr {[px [expr {$rows*$cell}]]+$edge}]
+    set h [expr {($cell eq "" ? $rowHeight*$rows : [px [expr {$rows*$cell}]])+$edge}]
     set y [expr {$h <= $below ? $top+$height : $top-$h}]
-    place .pmChoices -bordermode outside -x $left -y $y -width $width -height $h
-    raise .pmChoices
+    place $popup -bordermode outside -x $left -y $y -width $width -height $h
+    raise $popup
     update idletasks
 
     if {![winfo exists $list] || ![info exists ::choiceField] || $::choiceField ne $field} {return}
@@ -746,36 +779,40 @@ proc openChoices {field} {
     } else {
         $list activate 0
     }
-    bind .pmChoices <ButtonPress> {if {"%W" eq ".pmChoices"} {closeChoices; break}}
+    bind $popup <ButtonPress> {if {"%W" eq $::choicePopup} {closeChoices; break}}
     bind $list <Motion> {
         set row [%W nearest %y]
         if {[%W curselection] ne $row} {
             %W selection clear 0 end
             %W selection set $row
             %W activate $row
-            choiceInput $::choiceByList(%W) paint
+            if {[info exists ::choiceByList(%W)]} {choiceInput $::choiceByList(%W) paint}
         }
     }
     bind $list <ButtonRelease-1> {
         closeChoices [pmMenu::contains %W %X %Y]
         break
     }
-    # Keep both the key and confirmation ordered even if Tk batches
-    # multiple events before the next PM turn.
-    set serial $::choiceByList($list)
-    foreach key {Up Down Prior Next Home End} {
-        set vk [dict get $::pmVirtualKeys $key]
-        bind $list <KeyPress-$key> "post choiceBar $serial key $vk 0; break"
-    }
-    foreach key {Return KP_Enter} {
-        bind $list <$key> "post choiceBar $serial confirm 0 0; break"
+    if {$cell eq ""} {
+        foreach key {Return KP_Enter} {bind $list <$key> {closeChoices 1; break}}
+    } else {
+        # Keep both the key and confirmation ordered even if Tk batches
+        # multiple events before the next PM turn.
+        set serial $::choiceByList($list)
+        foreach key {Up Down Prior Next Home End} {
+            set vk [dict get $::pmVirtualKeys $key]
+            bind $list <KeyPress-$key> "post choiceBar $serial key $vk 0; break"
+        }
+        foreach key {Return KP_Enter} {
+            bind $list <$key> "post choiceBar $serial confirm 0 0; break"
+        }
     }
     foreach key {Escape F4 Tab} {bind $list <$key> {closeChoices; break}}
-    if {$::fixed && [regexp {^\.(?:paper\.view|tools)\.f([0-9]+)$} $field -> id]} {
+    if {$cell ne "" && $::fixed && [regexp {^\.(?:paper\.view|tools)\.f([0-9]+)$} $field -> id]} {
         bindDialogTab $list $id
     }
     bindtags $list [list $list Listbox]
-    watchDropDown .
+    watchDropDown $owner
     focus $list
 }
 
@@ -829,12 +866,11 @@ proc pmListScroll {bar list handle cell} {
     if {$handle} {
         bind $list.pmRows <Double-Button-1> "choicePoint $serial activate %x %y %s; break"
     }
-    foreach target [list $bar $list.pmRows] {
-        bind $target <MouseWheel> "event generate $list <MouseWheel> -delta %D; break"
+    foreach target [list $list $bar $list.pmRows] {
+        bind $target <MouseWheel> "choiceWheel $serial %D; break"
         if {[tk windowingsystem] eq "x11"} {
-            foreach button {4 5} {
-                bind $target <Button-$button> "event generate $list <Button-$button>; break"
-            }
+            bind $target <Button-4> "choiceWheel $serial 1; break"
+            bind $target <Button-5> "choiceWheel $serial -1; break"
         }
     }
     # Route precise input from the real list and its painted overlays
@@ -852,6 +888,24 @@ proc pmListScroll {bar list handle cell} {
     choiceInput $serial open
 }
 
+# A Mac device can report a conventional MouseWheel event rather than the
+# precise Tk event. Route both through the PM viewport, including the clipped
+# row canvas, rather than relying on a synthetic Listbox event.
+proc choiceWheel {serial delta} {
+    if {!$delta || ![info exists ::choiceLists($serial)]} {return}
+    lassign $::choiceLists($serial) bar list
+    if {[$list cget -state] eq "disabled"} {return}
+    choiceScrollRows $serial [choiceWheelRows $delta]
+}
+
+# A conventional wheel detent is 120 units. Aqua can send smaller deltas.
+proc choiceWheelRows {delta} {
+    if {!$delta} {return 0}
+    set detent 120
+    set rows [expr {max(1,abs($delta)/$detent)}]
+    return [expr {$delta>0 ? -$rows : $rows}]
+}
+
 # Use the same first-flick rule as the client, but keep each list's
 # accumulation separate and measure the actual PM row cell in device pels.
 proc choiceTouchpad {serial packed} {
@@ -859,13 +913,27 @@ proc choiceTouchpad {serial packed} {
     lassign [tk::PreciseScrollDeltas $packed] dx dy
     lassign $::choiceLists($serial) bar list photo handle owner cell
     if {[$list cget -state] eq "disabled"} {return}
-    # Retain existing native horizontal list motion.
-    if {$dx} {$list xview scroll [expr {-$dx}] units}
+    # The PM rows and horizontal thumb share a logical pel offset. Only
+    # host-owned lists use Tk's horizontal viewport.
+    if {$dx} {
+        if {$handle} {
+            set pels [expr {max(1,round(abs($dx)/double($::scale)))}]
+            post listPan $handle [expr {$dx>0 ? -$pels : $pels}]
+        } else {
+            $list xview scroll [expr {-$dx}] units
+        }
+    }
     if {!$dy} {return}
+    set rows [choiceFlickRows $serial $dy [expr {max(1,[px $cell])}]]
+    if {$rows} {choiceScrollRows $serial $rows}
+}
+
+# Share first-flick and accumulation rules with host lists. A serial is
+# a guest list number or the widget path of one host-owned scrollbar.
+proc choiceFlickRows {serial dy line} {
     set direction [expr {$dy>0 ? -1 : 1}]
     set now [clock milliseconds]
     set gestureGap 160
-    set line [expr {max(1,[px $cell])}]
     if {![info exists ::choiceGesture($serial)]} {
         set previous -1
         set priorDirection 0
@@ -883,7 +951,7 @@ proc choiceTouchpad {serial packed} {
         set remainder [expr {$remainder%$line}]
     }
     set ::choiceGesture($serial) [list $now $direction $remainder]
-    if {$steps>0} {choiceScrollRows $serial [expr {$direction*$steps}]}
+    return [expr {$direction*$steps}]
 }
 
 # This action carries a signed row count, not device coordinates. The same
@@ -1151,8 +1219,7 @@ proc bindListActivation {field id} {
 
     set noRow -1
     foreach key {space Up Down Prior Next Home End Return KP_Enter} {
-        set vk [dict get $::pmVirtualKeys $key]
-        bind $field <KeyPress-$key> "post listRow $id $noRow $vk \[pointerFlags %s\]; break"
+        bind $field <KeyPress-$key> "post listRow $id $noRow \[pmInput::virtualKey $key %s\] \[pointerFlags %s\]; break"
     }
 }
 

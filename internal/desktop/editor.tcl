@@ -115,20 +115,147 @@ namespace eval pmEditor {
     variable box
 }
 
-# Every representable character in a single-line CP850 field occupies
-# one byte. Let deletion shorten longer values supplied by the owner.
-proc pmEditor::limit {field capacity} {
+# Tk removes the selection before validating a replacement. Bracket the
+# class binding so PM sees one complete edit, including the old selection.
+proc pmEditor::limit {field handle capacity} {
     if {![winfo exists $field] || [winfo class $field] ni {Entry TCombobox}} {return}
-    set test [list pmEditor::accept $capacity %d %P]
+    set tags [bindtags $field]
+    if {"PMEntryBefore" ni $tags} {
+        set class [winfo class $field]
+        set at [lsearch -exact $tags $class]
+        if {$at >= 0} {
+            bindtags $field [lreplace $tags $at $at PMEntryBefore $class PMEntryAfter]
+        }
+    }
+    set test [list pmEditor::accept $field $handle $capacity %d %P %S]
     if {[$field cget -validatecommand] ne $test || [$field cget -validate] ne "key"} {
         $field configure -validate key -validatecommand $test
     }
 }
 
-proc pmEditor::accept {capacity operation text} {
-    # Tk substitutes 1 for insertion, 0 for deletion and -1 for a forced check.
-    return [expr {$operation != 1 || $capacity <= 0 || [string length $text] <= $capacity}]
+proc pmEditor::beginEntry {field} {
+    variable before
+    variable overflow
+    variable composing
+    unset -nocomplain before($field) overflow($field)
+    if {[focus] ne $field || [info exists composing($field)]} {return}
+    set before($field) [list [$field get] {*}[draftRange $field]]
 }
+
+proc pmEditor::accept {field handle capacity operation text insert} {
+    variable before
+    variable overflow
+    # Tk validation action 1 is insertion. Allow deletion to shorten a
+    # value loaded before the owner lowered EM_SETTEXTLIMIT.
+    set insertAction 1
+    if {$operation != $insertAction || $capacity <= 0 || [string length $text] <= $capacity} {return 1}
+    if {![info exists before($field)]} {return 0}
+    set overflow($field) [list $handle $insert]
+    return 1
+}
+
+# Do not call a guest procedure from a Tk validator. Restore the draft as
+# soon as the class binding returns and send only numeric event arguments.
+proc pmEditor::endEntry {field} {
+    variable before
+    variable overflow
+    variable edits
+    variable serial
+    if {![info exists before($field)]} {return}
+    set old $before($field)
+    unset before($field)
+    if {![info exists overflow($field)]} {return}
+    lassign $overflow($field) handle insert
+    unset overflow($field)
+    set next [$field get]
+    lassign $old text anchor cursor
+    if {$next eq $text} {return}
+    set sequence [incr serial]
+    set caret [$field index insert]
+    set edits($field,$sequence) [list $old [list $next $caret $caret] $insert]
+    setText $field $text
+    select $field $anchor $cursor
+    post entryEdit $handle $sequence
+}
+
+proc pmEditor::takeEntry {field sequence} {
+    variable edits
+    variable submitted
+    if {![info exists edits($field,$sequence)]} {return {}}
+    lassign $edits($field,$sequence) prior proposal insert
+    unset edits($field,$sequence)
+    set expected {}
+    if {[info exists submitted($field)]} {
+        lassign $submitted($field) original result
+        unset submitted($field)
+        if {$prior eq $original} {set expected $result}
+    }
+    if {[focus] ne $field} {return {}}
+    set current [list [$field get] {*}[draftRange $field]]
+    if {$current ne $prior} {
+        # A preceding queued key may just have succeeded on retry. Continue
+        # only at its exact caret. Any independent owner change cancels replay.
+        if {$current ne $expected} {return {}}
+        lassign $current text anchor cursor
+        set next [string cat [string range $text 0 $cursor-1] $insert [string range $text $cursor end]]
+        incr cursor [string length $insert]
+        set proposal [list $next $cursor $cursor]
+    }
+    if {[llength [array names edits "$field,*"]]} {
+        set submitted($field) [list $prior $proposal]
+    }
+    return [list {*}$current {*}$proposal]
+}
+
+# Unlink a deferred token while its original widget still belongs to this
+# interpreter. Never consume or replay stale text in the next dialog.
+proc pmEditor::cancelInput {action id index} {
+    variable edits
+    variable submitted
+    set field [fieldPath $id]
+    if {$action eq "entryEdit"} {
+        unset -nocomplain edits($field,$index)
+        if {![llength [array names edits "$field,*"]]} {
+            unset -nocomplain submitted($field)
+        }
+    } elseif {$index < 0} {
+        unset -nocomplain ::pendingText($field)
+    }
+}
+
+proc pmEditor::forgetEntry {field} {
+    variable before
+    variable overflow
+    variable edits
+    variable submitted
+    unset -nocomplain before($field) overflow($field) submitted($field)
+    array unset edits "$field,*"
+}
+
+# Tk's X11 paste inserts beside a selection. Use its regular replacement
+# operation on every platform, reading the clipboard before any deletion.
+proc pmEditor::pasteEntry {field} {
+    variable before
+    beginEntry $field
+    if {![info exists before($field)] || [winfo class $field] ne "Entry" ||
+        ![$field selection present]} {return 0}
+    try {
+        if {![catch {::tk::GetSelection $field CLIPBOARD} text]} {
+            ::tk::EntryInsert $field $text
+        }
+    } finally {
+        endEntry $field
+    }
+    return 1
+}
+
+foreach event {<KeyPress> <<PasteSelection>>} {
+    bind PMEntryBefore $event {pmEditor::beginEntry %W}
+    bind PMEntryAfter $event {pmEditor::endEntry %W}
+}
+bind PMEntryBefore <<Paste>> {if {[pmEditor::pasteEntry %W]} {break}}
+bind PMEntryAfter <<Paste>> {pmEditor::endEntry %W}
+bind PMEntryBefore <Destroy> {pmEditor::forgetEntry %W}
 
 # Apply a guest text or EM_SETSEL change once. An ordinary repaint must
 # preserve a local draft and a backward selection. A host commit echoes
@@ -257,8 +384,8 @@ proc pmEditor::key {field key state} {
     variable composing
     if {[info exists composing($field)]} {return 0}
     set shiftMask 1
-    set lockMask 2
-    if {[winfo ismapped $field.glyphs] && !($state & ~($shiftMask | $lockMask))} {
+    set navigationMask [expr {$shiftMask | $::pmInput::lockMask | $::pmInput::extendedMask}]
+    if {[winfo ismapped $field.glyphs] && !($state & ~$navigationMask)} {
         set moves {Home home End end}
         if {[winfo class $field] eq "Text"} {
             lappend moves Up up Down down Prior pageUp Next pageDown
