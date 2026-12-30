@@ -36,12 +36,12 @@ type diveDisplay struct {
     buttons             [mouseButtons]event // Button releases owed to the video client.
 }
 
-// divePixelBytes is the stride of one BGR4 pixel. The virtual display has
-// a single linear plane, LUT8 or BGR4 input and BGR4 output.
+// divePixelBytes is the stride of one true-color pixel. The linear screen
+// stores BGR4. Off-screen targets also support RGB4.
 const (
     divePixelBytes  = dwordBytes
-    diveInputs      = 2 // BGR4 and LUT8.
-    diveOutputs     = 1 // BGR4.
+    diveInputs      = 3 // BGR4, LUT8 and RGB4.
+    diveOutputs     = 2 // BGR4 and RGB4.
     diveFormatBytes = (diveInputs + diveOutputs) * dwordBytes
     diveScreen      = 1 // One directly accessible display plane.
 )
@@ -98,7 +98,7 @@ func (m *Machine) diveQueryCaps(p params) int {
             return diveBufferTooSmall
         }
 
-        m.words(formats, diveBGR4, diveLUT8, diveBGR4)
+        m.words(formats, diveBGR4, diveLUT8, diveRGB4, diveBGR4, diveRGB4)
     }
 
     return rcOK
@@ -345,9 +345,14 @@ func (m *Machine) VideoPending() bool {
     return m.display.pending && m.display.clockWake.IsZero() && !m.stopped && !m.Busy() && !m.Modal()
 }
 
+// sceneInstructions bounds direct-color scene setup between guest imports.
+// A 640 x 480 WarpMesa scene needs up to 3.23 billion x86 instructions.
+// The counter spans host turns and must also fit a 32-bit Wasm uintptr.
+const sceneInstructions = 4_000_000_000
+
 // extendVideo lets the root DIVE client prepare a frame or load a scene
-// across host turns. The batch allowance remains finite even if the guest
-// never calls another OS/2 API. Worker and callback budgets are unchanged.
+// across host turns. A direct-color software renderer may build an entire
+// scene between imports. Host polling, worker and callback limits stay fixed.
 func (m *Machine) extendVideo(limit uintptr) bool {
     d := &m.display
 
@@ -355,9 +360,19 @@ func (m *Machine) extendVideo(limit uintptr) bool {
         return false
     }
 
+    maximum := uintptr(batchInstructions)
+
+    if source := d.images[d.videoID]; source != nil && (source.format == diveRGB4 || source.format == diveBGR4) {
+        maximum = sceneInstructions
+    }
+
+    if limit >= maximum || d.uninterrupted >= maximum - limit {
+        return false
+    }
+
     d.uninterrupted += limit
 
-    return d.uninterrupted < batchInstructions
+    return true
 }
 
 // yieldVideo gives a polling DIVE application the same input and worker

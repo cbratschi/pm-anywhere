@@ -28,8 +28,8 @@ const (
     diveSetupBytes    = divePositionBytes + 2 * dwordBytes
     diveFullyVisible  = dwordMask // DIVE_FULLY_VISIBLE
     diveUpright       = 0         // No inversion of the source rectangle.
-    diveFlipX         = 1         // fInvert bit for left-to-right reflection.
-    diveFlipY         = 2         // fInvert bit for top-to-bottom reflection.
+    diveFlipY         = 1         // fInvert reflects about the horizontal axis, reversing rows.
+    diveFlipX         = 2         // Reflection about the vertical axis reverses columns.
 )
 
 // diveSetupBlitter copies visible rectangles before returning to the guest.
@@ -73,7 +73,7 @@ func (m *Machine) diveSetupBlitter(p params) int {
     if size >= diveSourceBytes {
         next.input = diveFormat(fields.u32())
 
-        if next.input != diveLUT8 && next.input != diveBGR4 {
+        if next.input != diveLUT8 && next.input != diveBGR4 && next.input != diveRGB4 {
             return diveSourceFormat
         }
 
@@ -92,7 +92,7 @@ func (m *Machine) diveSetupBlitter(p params) int {
 
         next.output = diveFormat(fields.u32())
 
-        if next.output != diveBGR4 {
+        if next.output != diveBGR4 && next.output != diveRGB4 {
             return diveDestinationFormat
         }
 
@@ -188,7 +188,7 @@ func (b *diveBlitter) intersects(bounds image.Rectangle) bool {
     return false
 }
 
-// diveBlitImage converts one image into a BGR4 target. Each source snapshot
+// diveBlitImage converts one image into a direct-color target. Each source snapshot
 // precedes any writes so overlapping guest buffers are safe. Off-screen
 // copies ignore the visible region and never replace the PM client image.
 func (m *Machine) diveBlitImage(p params) int {
@@ -219,15 +219,16 @@ func (m *Machine) diveBlitImage(p params) int {
         return diveSourceFormat
     }
 
-    if dst.format != b.output {
+    //the physical screen has a fixed byte order regardless of the requested output
+    screen := p[2] == diveScreenBuffer || p[2] == diveScreen
+
+    if !screen && dst.format != b.output {
         return diveDestinationFormat
     }
 
     if !b.source.In(image.Rectangle{Max: src.size}) {
         return diveOutOfRange
     }
-
-    screen := p[2] == diveScreenBuffer || p[2] == diveScreen
 
     d.preparing = nullHandle
 
@@ -336,7 +337,7 @@ func (m *Machine) diveBlitImage(p params) int {
                     } else if indexed {
                         diveScaledLine(row, client, data, span, &d.source, &opaque)
                     } else {
-                        diveBufferLine(row, data, span, src.format, &d.source)
+                        diveBufferLine(row, data, span, src.format, dst.format, &d.source)
 
                         if client != nil {
                             copyDiveLine(client, row)
@@ -441,16 +442,27 @@ func diveScaledLine(bgr, rgba, pixels []byte, columns []int, source, opaque *div
     }
 }
 
-// diveBufferLine writes a BGR4 row for off-screen or direct-color transfers.
-func diveBufferLine(line, pixels []byte, columns []int, format int, palette *divePalette) {
+// diveBufferLine converts a row to the target's byte order. Palette
+// entries are BGR4. The fourth byte of a direct-color pixel is reserved.
+func diveBufferLine(line, pixels []byte, columns []int, input, output int, palette *divePalette) {
+    swap := (input == diveRGB4) != (output == diveRGB4)
+
     for i, x := range columns {
         offset := i * divePixelBytes
 
-        if format == diveLUT8 {
-            le.PutUint32(line[offset:], palette[pixels[x]])
+        var pixel uint32
+
+        if input == diveLUT8 {
+            pixel = palette[pixels[x]]
         } else {
-            le.PutUint32(line[offset:], le.Uint32(pixels[x * divePixelBytes:]) & rgbMask)
+            pixel = le.Uint32(pixels[x * divePixelBytes:])
         }
+
+        if swap {
+            pixel = bits.ReverseBytes32(pixel) >> byteBits
+        }
+
+        le.PutUint32(line[offset:], pixel & rgbMask)
     }
 }
 

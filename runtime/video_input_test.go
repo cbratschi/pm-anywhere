@@ -270,8 +270,17 @@ func TestVideoRunLimits(t *testing.T) {
 
     m := newVideoMachine(t)
 
-    if !m.extendVideo(allowance) || m.extendVideo(allowance) {
-        t.Fatal("uninterrupted DIVE loop escaped the batch limit")
+    const sceneSlice = sceneInstructions / slicesPerBudget
+
+    if !m.extendVideo(sceneSlice) || m.extendVideo(sceneSlice) {
+        t.Fatal("direct-color DIVE loop escaped the scene limit")
+    }
+
+    m.display.uninterrupted = 0
+    m.display.images[m.display.videoID].format = diveLUT8
+
+    if !m.extendVideo(allowance) || m.extendVideo(allowance) || m.extendVideo(sceneInstructions) {
+        t.Fatal("indexed DIVE loop escaped the batch limit")
     }
 
     m.display.uninterrupted = 0

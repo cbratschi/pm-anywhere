@@ -8,6 +8,7 @@ const (
     diveScreenBuffer    = 0
     diveFirstImage      = 0x10
     diveLUT8            = 0x3854554c // FOURCC_LUT8, one palette index per pixel.
+    diveRGB4            = 0x34424752 // FOURCC_RGB4, red, green, blue, reserved in memory order.
     diveScreenFormat    = 0          // FOURCC_SCRN means the current display encoding.
     diveIndexBytes      = 1          // One byte per LUT8 pixel.
     diveAutomaticStride = 0          // Round the line size to a DWORD boundary.
@@ -131,7 +132,7 @@ func (m *Machine) diveAllocImageBuffer(p params) int {
         case diveLUT8:
             bytesPerPixel = diveIndexBytes
 
-        case diveBGR4:
+        case diveBGR4, diveRGB4:
 
         default:
             return diveSourceFormat

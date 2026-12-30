@@ -359,3 +359,88 @@ func benchmarkDiveScale(b *testing.B, scale int) {
         }
     }
 }
+
+// TestDiveRGB4 checks both directions of color conversion, the screen's
+// fixed byte order and the two distinct reflection axes.
+func TestDiveRGB4(t *testing.T) {
+    const (
+        edge        = clientDiveEdge
+        origin      = clientDiveOrigin
+        last        = edge - 1
+        noDither    = 0 // Direct-color transfer.
+        flipRows    = 1 // SETUP_BLITTER.fInvert horizontal axis.
+        flipColumns = 2 // SETUP_BLITTER.fInvert vertical axis.
+        source      = clientDiveRegion + rectBytes
+        redRGB      = 0xea0000ff // Nonzero reserved bytes must not leak to the target.
+        greenRGB    = 0xeb00ff00
+        blueRGB     = 0xecff0000
+        whiteRGB    = 0xedffffff
+        blueBGR     = 0x000000ff
+    )
+
+    m := newAPIMachine(t)
+    buffers := openClientImages(t, m)
+
+    m.words(clientDiveImage, nullHandle)
+    m.words(source, redRGB, greenRGB, blueRGB, whiteRGB)
+
+    if callOrdinal(
+        t,
+        m,
+        "DIVE.12",
+        buffers.handle,
+        clientDiveImage,
+        diveRGB4,
+        edge,
+        edge,
+        diveAutomaticStride,
+        source,
+    ) != rcOK {
+        t.Fatal("RGB4 source was not accepted")
+    }
+
+    rgb := m.word(clientDiveImage)
+
+    setup := func(input, output, invert int) {
+        t.Helper()
+
+        m.words(
+            clientDiveSetup,
+            diveTargetBytes, invert,
+            input, edge, edge, origin, origin, noDither,
+            output, edge, edge, origin, origin,
+        )
+
+        if m.diveSetupBlitter(params{buffers.handle, clientDiveSetup}) != rcOK {
+            t.Fatal("RGB4 configuration failed")
+        }
+    }
+
+    red := color.RGBA{R: byteMask, A: byteMask}
+    green := color.RGBA{G: byteMask, A: byteMask}
+    blue := color.RGBA{B: byteMask, A: byteMask}
+
+    setup(diveRGB4, diveRGB4, flipRows)
+
+    if m.diveBlitImage(params{buffers.handle, rgb, diveScreenBuffer}) != rcOK ||
+        m.Drawing == nil || m.Drawing.Image.At(origin, origin) != blue ||
+        m.Drawing.Image.At(origin, last) != red || m.Drawing.Image.At(last, last) != green {
+        t.Fatal("RGB4 screen conversion lost row order or color channels")
+    }
+
+    setup(diveRGB4, diveBGR4, flipRows)
+
+    if m.diveBlitImage(params{buffers.handle, rgb, buffers.from}) != rcOK ||
+        m.word(m.display.images[buffers.from].address) != blueBGR {
+        t.Fatal("RGB4 to BGR4 did not preserve blue or clear the reserved byte")
+    }
+
+    setup(diveBGR4, diveRGB4, flipColumns)
+
+    bottomLeft := source + edge * divePixelBytes
+
+    if m.diveBlitImage(params{buffers.handle, buffers.from, rgb}) != rcOK ||
+        m.word(bottomLeft) != greenRGB & rgbMask || m.word(bottomLeft + divePixelBytes) != redRGB & rgbMask {
+        t.Fatal("BGR4 to RGB4 did not reflect the columns")
+    }
+}
