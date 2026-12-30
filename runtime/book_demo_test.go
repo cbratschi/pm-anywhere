@@ -203,3 +203,82 @@ func TestNotebookDemo(t *testing.T) {
         t.Fatalf("PMBOOK exited with %d", m.ExitCode)
     }
 }
+
+// TestNotebookContextList selects PMBOOK pages via the PM secondary click.
+// The control must respect a pending veto and lazy creation just as it does
+// when the program sends BKM_TURNTOPAGE directly.
+func TestNotebookContextList(t *testing.T) {
+    const (
+        pageCount = 3 // Now, Later and Shared in PMBOOK.PAS.
+        later     = firstBookPage + 1
+        corner    = 1 // Just inside the upper left notebook border.
+    )
+
+    m := runControlSample(t, "PMANYWHERE_TEST_PMBOOK")
+
+    notebookReport(t, m)
+
+    var book *notebook
+
+    for _, entry := range m.books {
+        if len(entry.pages) == pageCount {
+            book = entry
+
+            break
+        }
+    }
+
+    if book == nil {
+        t.Fatal("missing probe notebook")
+    }
+
+    at := m.menuSurfacePoint(book.handle, corner, m.sizes[book.handle][1] - corner)
+    open := func() {
+        t.Helper()
+
+        if err := m.ContextAt(at.X, at.Y); err != nil {
+            t.Fatal(err)
+        }
+
+        menu := m.Context
+
+        if menu == nil || len(menu.Items) != pageCount || menu.pageBook != book ||
+            menu.X != at.X || menu.Y != at.Y || menu.Items[0].Label != "Now" ||
+            menu.Items[1].Label != "Later" || menu.Items[2].Label != "Shared" {
+            t.Fatalf("unexpected page list at %v: %+v", at, menu)
+        }
+
+        for _, item := range menu.Items {
+            if enabled, checked := m.MenuState(item.ID); !enabled || checked != (item.ID == book.active) {
+                t.Fatalf("wrong page state for %q", item.Label)
+            }
+        }
+    }
+
+    open()
+
+    if err := m.DismissContext(); err != nil || m.Context != nil || book.active != firstBookPage {
+        t.Fatalf("dismissing the page list changed the notebook: %v", err)
+    }
+
+    clickTrace(t, m, "Veto once")
+    open()
+
+    if err := m.Command(later); err != nil || m.Context != nil || book.active != firstBookPage ||
+        notebookReport(t, m)[bookDemoEvents] != "Pending 2 veto" {
+        t.Fatalf("page-list command ignored the guest veto: %v", err)
+    }
+
+    open()
+
+    if err := m.Command(later); err != nil || m.Context != nil || book.active != later ||
+        notebookReport(t, m)[bookDemoBody] != "Deferred dialog" {
+        t.Fatalf("page-list command missed the delayed dialog: %v", err)
+    }
+
+    open()
+
+    if err := m.DismissContext(); err != nil {
+        t.Fatal(err)
+    }
+}

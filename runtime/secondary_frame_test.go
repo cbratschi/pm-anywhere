@@ -2,6 +2,7 @@ package pm
 
 import (
     "bytes"
+    "image"
     "image/png"
     "os"
     "slices"
@@ -312,12 +313,30 @@ func checkSelectionInfo(t *testing.T, m *Machine, tool *ToolWindow) {
     var spins, handles, captions int
 
     for _, item := range items {
+        if item.Class == wcSpinButton {
+            //the original help illustration shows the outline stopping at all four spin faces
+            isolated := &ClientView{Width: view.Width, Height: view.Height, Dialog: true}
+            top := view.Height - item.Y - m.spinHeight(item)
+            face := image.Rect(item.X, top, item.X + item.W, view.Height - item.Y)
+            expected := image.NewRGBA(face)
+            actual := image.NewRGBA(face)
+
+            m.drawItem(isolated, item)
+            isolated.PaintAtDPI(expected, normalDPI)
+            view.PaintAtDPI(actual, normalDPI)
+
+            if !bytes.Equal(expected.Pix, actual.Pix) {
+                t.Fatalf("selection outline crossed the spin face at %v", face)
+            }
+        }
+
         if item.Class == wcStatic && item.Style & staticKindMask == ssText && m.titles[item.Handle] == "" {
             if got := packedRGB(client.At(item.X, view.Height - item.Y - item.H)); got != pmColor(clrBlack) {
                 t.Fatalf("missing black corner at %d,%d, got %#x", item.X, item.Y, got)
             }
 
             corner = item
+
             handles++
         }
 
