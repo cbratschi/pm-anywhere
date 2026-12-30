@@ -41,9 +41,12 @@ func TestClipRectangle(t *testing.T) {
 
     m.putGPIRect(rect, whole)
 
+    //after restoring the identity viewport the final pel is inclusive
+    query := image.Rect(originX + scale, originY + scale, originX + scale * edge, originY + scale * edge)
+
     if id == nullHandle || callOrdinal(t, m, "PMGPI.540", h, rect) != pmTrue ||
-        callOrdinal(t, m, "PMGPI.435", h, rect) != regionRectangle || m.gpiRect(rect) != want {
-        t.Fatalf("changing the viewport moved the clip to %v, want %v", m.gpiRect(rect), want)
+        callOrdinal(t, m, "PMGPI.435", h, rect) != regionRectangle || m.gpiRect(rect) != query || m.regions[id] != want {
+        t.Fatalf("changing the viewport moved the clip to %v, want %v", m.gpiRect(rect), query)
     }
 
     //keep only the top right corner of the previous region
@@ -120,7 +123,8 @@ func TestClipRectangleBands(t *testing.T) {
 
     if callOrdinal(t, m, "PMGPI.526", h, rect) != pmTrue ||
         callOrdinal(t, m, "PMGPI.435", h, rect) != regionComplex ||
-        m.gpiRect(rect) != parts[0].Union(parts[1]) {
+        m.gpiRect(rect) != image.Rect(left, left, right + edge - 1, edge - 1) ||
+        m.regions[id] != parts[0].Union(parts[1]) {
         t.Fatal("ending the paint operation lost part of the selected region")
     }
 
