@@ -222,7 +222,7 @@ func (e *EditorLayout) index(spec editorSpec, text string, limit int) bool {
     }
 
     metrics := spec.face.Metrics()
-    margin := image.Pt(entryRim(spec.style), (spec.size.Y - metrics.Height()) / 2)
+    margin := image.Pt(entryPadding(spec.style), (spec.size.Y - metrics.Height()) / 2)
     wrap := 0
 
     if spec.combo {
@@ -346,8 +346,8 @@ func (p *EditorLayout) px(value int) int {
     return textPixel(value, p.dpi)
 }
 
-// rowOrigin preserves the inactive run's exact PM alignment while it fits.
-func (p *EditorLayout) rowOrigin(row int) int {
+// rowStart returns the absolute logical origin before device rounding.
+func (p *EditorLayout) rowStart() int {
     x := p.margin.X
 
     if !p.multi && p.left == 0 && p.rows.widest <= p.visibleWidth() {
@@ -360,7 +360,12 @@ func (p *EditorLayout) rowOrigin(row int) int {
         }
     }
 
-    return p.px(p.origin.X + x - p.left) - p.px(p.origin.X)
+    return p.origin.X + x - p.left
+}
+
+// rowOrigin preserves the inactive run's exact PM alignment while it fits.
+func (p *EditorLayout) rowOrigin(row int) int {
+    return p.px(p.rowStart()) - p.px(p.origin.X)
 }
 
 // edge returns a device column relative to the whole field.
@@ -413,12 +418,17 @@ func (p *EditorLayout) Caret() image.Rectangle {
         return image.Rectangle{}
     }
 
-    x := p.edge(p.row, p.guestPosition(p.Cursor))
+    start := p.rowStart()
+    advance := p.advance(p.row, p.guestPosition(p.Cursor))
+    origin := p.px(p.origin.X)
+    x := p.px(start) - origin + p.px(advance)
     width := p.px(editorCaret)
     bounds := p.Interior()
 
-    if x == bounds.Max.X {
-        x -= width
+    //an exactly fitting line can round one pixel past the field when
+    //the glyph origin and advance are rounded separately
+    if x == bounds.Max.X || p.px(start + advance) - origin == bounds.Max.X {
+        x = bounds.Max.X - width
     }
 
     return image.Rect(x, p.lineY(p.row), x + width, p.lineY(p.row + 1)).Intersect(bounds)

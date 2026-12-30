@@ -28,5 +28,6 @@ func (c *standardControl) setEntrySelection(text string, packed int) {
     first = min(first, size)
     last = min(max(first, last), size)
     c.rangeMP = first | last << wordBits
+
     c.selectSerial++
 }

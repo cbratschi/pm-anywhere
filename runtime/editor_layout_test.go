@@ -452,3 +452,59 @@ func TestEditorLargeLine(t *testing.T) {
         t.Fatal("oversized editor was accepted")
     }
 }
+
+// TestEntryEndCaret checks the trailing insertion point in a borderless
+// field. The glyph advance and the distance between rounded field edges
+// can differ by one device pixel at fractional zoom.
+func TestEntryEndCaret(t *testing.T) {
+    const (
+        text       = "projects.xls" // The standard PM entry example has an odd advance.
+        overflow   = "folder/" + text
+        oddOrigin  = 7 // Test both phases of the half-device-pixel boundary.
+        fractional = logicalDPI * 3 / 2
+        retina     = logicalDPI * 2
+    )
+
+    width := pmfont.Default.Metrics().Width(text)
+
+    for _, dpi := range []int{logicalDPI, fractional, retina} {
+        for _, origin := range []int{oddOrigin, oddOrigin + 1} {
+            for _, alignment := range []int{entryAutoScroll, entryAutoScroll | entryRight} {
+                p, field := editorFixture(wcEntryField, alignment, pmfont.Default)
+                field.X, field.W = origin, width
+
+                if alignment & entryRight != 0 {
+                    //the first glyph starts one pel inside a wider field
+                    field.W++
+                }
+
+                var layout EditorLayout
+
+                hidden := EditorDraft{
+                    Text:   overflow,
+                    Anchor: len(overflow),
+                    Cursor: len(overflow),
+                    Action: "focus",
+                }
+
+                if !layout.Update(p, field, hidden, dpi) || !layout.Caret().Empty() {
+                    t.Fatal("an offscreen cursor appeared at the edge")
+                }
+
+                for _, value := range []string{text, overflow} {
+                    draft := EditorDraft{Text: value, Action: "end"}
+
+                    if !layout.Update(p, field, draft, dpi) {
+                        t.Fatal("missing editor")
+                    }
+
+                    area, caret := layout.Interior(), layout.Caret()
+
+                    if caret.Empty() || caret.Max.X != area.Max.X || caret.Dx() != textPixel(editorCaret, dpi) {
+                        t.Errorf("x=%d dpi=%d text=%q: caret %v in %v", origin, dpi, value, caret, area)
+                    }
+                }
+            }
+        }
+    }
+}
