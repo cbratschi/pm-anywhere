@@ -91,9 +91,10 @@ func (r *reader) offset(wide bool) int {
 // object holds a page-aligned LX segment before it is copied to the CPU.
 // Its low three flag bits describe read, write and execute permissions.
 type object struct {
-    addr  int
-    data  []byte
-    flags int
+    reserved int // Unbacked trailing OBJINVALID bytes, initially uncommitted.
+    addr     int
+    data     []byte
+    flags    int
 }
 
 // resourceID identifies an OS/2 resource by type and numeric ID.
@@ -141,6 +142,19 @@ func (im *Image) obj(index, offset int) object {
     return o
 }
 
+// stackBottom locates the object containing the first push. OS/2 reports
+// its low address in tib_pstack and the initial ESP in tib_pstacklimit.
+// The stack pointer can point exactly one byte beyond the object's end.
+func (im *Image) stackBottom() int {
+    for _, obj := range im.objects {
+        if im.stack > obj.addr && im.stack <= obj.addr + len(obj.data) {
+            return obj.addr
+        }
+    }
+
+    return im.stack
+}
+
 // mapping translates a page-table index into an object and byte offset.
 type mapping struct {
     obj    object
@@ -152,18 +166,25 @@ func Load(data []byte) (im *Image, err error) {
     return link(data, nil)
 }
 
-// decode maps one LX into the guest address space. The EXE keeps its
-// preferred base. Each DLL receives a distinct 64 KiB aligned bias.
-func (l *linker) decode(data []byte, dll bool) *Image {
+// lxHeader validates the common executable and DLL table dimensions
+// before either an import scan or the full linker reads any records.
+func lxHeader(data []byte) []byte {
+    const (
+        mzLXOffset     = 60 // e_lfanew DWORD in a DOS MZ stub.
+        mzHeaderBytes  = mzLXOffset + dwordBytes
+        minimumLXBytes = lxDataPages + dwordBytes
+        maxPageShift   = 16 // Largest supported LX page offset multiplier is 64 KiB.
+    )
+
     start := 0
 
     if bytes.HasPrefix(data, []byte("MZ")) {
-        check(len(data) >= 64, "short MZ header")
+        check(len(data) >= mzHeaderBytes, "short MZ header")
 
-        start = int(le.Uint32(data[60:]))
+        start = int(le.Uint32(data[mzLXOffset:]))
     }
 
-    check(start <= len(data) - 132, "short LX header")
+    check(start >= 0 && start <= len(data) - minimumLXBytes, "short LX header")
 
     hdr := data[start:]
     u := func(n int) int { return int(le.Uint32(hdr[n:])) }
@@ -171,7 +192,7 @@ func (l *linker) decode(data []byte, dll bool) *Image {
     check(
         u(lxSignature) == lxLittleEndian &&
             u(lxPageSize) == page &&
-            u(lxPageShift) <= 16,
+            u(lxPageShift) <= maxPageShift,
         "expected a little-endian OS/2 LX with 4K pages",
     )
     check(
@@ -181,6 +202,29 @@ func (l *linker) decode(data []byte, dll bool) *Image {
             u(lxImportCount) <= maxLXImports,
         "invalid LX dimensions",
     )
+
+    return hdr
+}
+
+// lxModules reads the counted names in the LX import module table.
+func lxModules(hdr []byte) []string {
+    u := func(n int) int { return int(le.Uint32(hdr[n:])) }
+    modules := make([]string, 0, u(lxImportCount))
+    mods := reader{hdr, u(lxImportModules)}
+
+    for range u(lxImportCount) {
+        modules = append(modules, strings.ToUpper(string(mods.take(mods.u8()))))
+    }
+
+    return modules
+}
+
+// decode maps one LX into the guest address space. The EXE keeps its
+// preferred base. Each DLL receives a distinct 64 KiB aligned bias.
+func (l *linker) decode(data []byte, dll bool) *Image {
+    hdr := lxHeader(data)
+    u := func(n int) int { return int(le.Uint32(hdr[n:])) }
+
     check(dll == (u(lxModuleFlags) & lxDLLFlag != 0), "expected LX executable or matching DLL type")
 
     bias := l.nextBase
@@ -219,7 +263,14 @@ func (l *linker) decode(data []byte, dll bool) *Image {
             check(base + size <= o.addr || base >= o.addr + len(o.data), "overlapping objects")
         }
 
-        o := object{base, make([]byte, size), flags}
+        const invalidPages = 0x80 // OBJINVALID leaves uncovered pages reserved instead of zero-filled.
+
+        o := object{addr: base, data: make([]byte, size), flags: flags}
+
+        if flags & invalidPages != 0 && flags & objectAccessMask == dataPermissions {
+            o.reserved = size - count * page
+        }
+
         im.objects = append(im.objects, o)
 
         for j := range count {
@@ -258,11 +309,7 @@ func (l *linker) decode(data []byte, dll bool) *Image {
         im.resourceAddr[resourceID{k, id}] = obj.addr + off
     }
 
-    mods := reader{hdr, u(lxImportModules)}
-
-    for range u(lxImportCount) {
-        im.Modules = append(im.Modules, strings.ToUpper(string(mods.take(mods.u8()))))
-    }
+    im.Modules = lxModules(hdr)
 
     if table := u(lxResidentNames); table != 0 {
         im.residentName = lxModuleName(reader{hdr, table})
