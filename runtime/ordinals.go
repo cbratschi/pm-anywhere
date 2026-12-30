@@ -82,6 +82,7 @@ func (c exportCatalog) registerDOS() {
     doscalls.add(287, "DosPhysicalDisk", (*Machine).dosPhysicalDisk)
     doscalls.add(290, "DosStopTimer", (*Machine).dosStopTimer)
     doscalls.add(291, "DosQueryCP", (*Machine).dosQueryCP)
+    doscalls.add(292, "DosSetDateTime", (*Machine).dosSetDateTime)
     doscalls.add(296, "DosExitList", (*Machine).dosExitList)
     doscalls.add(299, "DosAllocMem", (*Machine).dosAllocMem)
     doscalls.add(300, "DosAllocSharedMem", (*Machine).dosAllocSharedMem)

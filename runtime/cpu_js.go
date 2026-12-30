@@ -164,9 +164,9 @@ func regRead(handle uintptr, id int32, out unsafe.Pointer) int32 {
 }
 
 // regWrite writes a scalar or the packed Unicorn x86 memory management
-// register used by GDTR. The latter includes padding in the Unicorn ABI.
+// register used by GDTR and LDTR. Both include padding in the Unicorn ABI.
 func regWrite(handle uintptr, id int32, data unsafe.Pointer) int32 {
-    if id != gdtr {
+    if id != gdtr && id != ldtr {
         return writeGuestRegister(uint32(handle), id, *(*uint32)(data))
     }
 

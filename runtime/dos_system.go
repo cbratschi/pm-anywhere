@@ -1,6 +1,7 @@
 package pm
 
 import (
+    "bytes"
     "strings"
     "time"
 )
@@ -28,6 +29,7 @@ func (m *Machine) dosGetDateTime(p params) int {
         }
     }
 
+    now = m.wallClock.at(now)
     _, zone := now.Zone()
     year, month, day := now.Date()
     minutes := -zone / int(time.Minute / time.Second)
@@ -79,22 +81,24 @@ func (m *Machine) dosQueryCP(p params) int {
 func (m *Machine) dosScanEnv(p params) int {
     name := m.text(p[0])
 
-    for pos := env; pos < env + page; {
-        entry := m.text(pos)
+    const terminatorBytes = 1 // Each CP850 entry ends with one NUL.
 
-        if entry == "" {
+    for pos := env; pos < env + page; {
+        entry := m.stringBytes(pos, env + page - pos)
+
+        if len(entry) == 0 {
             break
         }
 
-        key, _, found := strings.Cut(entry, "=")
+        separator := bytes.IndexByte(entry, '=')
 
-        if found && strings.EqualFold(key, name) {
-            m.words(p[1], pos + len(key) + 1)
+        if separator >= 0 && strings.EqualFold(decode(entry[:separator]), name) {
+            m.words(p[1], pos + separator + 1)
 
             return rcOK
         }
 
-        pos += len(entry) + 1
+        pos += len(entry) + terminatorBytes
     }
 
     return rcEnvVarNotFound // ERROR_ENVVAR_NOT_FOUND
@@ -172,7 +176,7 @@ func (m *Machine) dosQuerySysInfo(p params) int {
     }
 
     now := time.Now()
-    seconds := now.Unix()
+    seconds := m.wallClock.at(now).Unix()
     info[qsvMSCount] = m.uptimeMS(now)
     info[qsvTimeLow] = int(uint32(seconds))
     info[qsvTimeHigh] = int(seconds >> dwordBits)

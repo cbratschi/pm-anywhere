@@ -49,58 +49,85 @@ func (m *Machine) setMemory(p params) int {
         return rcInvalidParameter
     }
 
+    if p[0] < 0 || p[1] < 0 || p[1] > virtualAddressLimit - p[0] {
+        return rcInvalidAddress
+    }
+
     first := p[0] & -page
     end := (p[0] + p[1] + page - 1) & -page
 
+    if m.Image != nil && first < imageLimit {
+        for _, obj := range m.Image.objects {
+            base := obj.addr + len(obj.data) - obj.reserved
+
+            if obj.reserved > 0 && first >= base && end <= base + obj.reserved {
+                if _, found := m.process.pages[base]; !found {
+                    m.recordAllocation(base, dataPermissions)
+                }
+
+                return m.changePages(base, obj.reserved, first, end, p[2])
+            }
+        }
+
+        return rcInvalidAddress
+    }
+
     for base, size := range m.alloc {
-        if first < base || end > base + size {
-            continue
+        if first >= base && end <= base + size {
+            return m.changePages(base, size, first, end, p[2])
         }
-
-        block := m.allocationPages(base)
-
-        if block.values == nil {
-            block.values = make([]uint16, size / page)
-
-            for i := range block.values {
-                block.values[i] = uint16(block.initial)
-            }
-
-            if m.process.pages == nil {
-                m.process.pages = make(map[int]memoryPages)
-            }
-
-            m.process.pages[base] = block
-        }
-
-        if p[2] & pagDecommit != 0 {
-            m.write(first, make([]byte, end - first))
-        }
-
-        for i := (first - base) / page; i < (end - base) / page; i++ {
-            flags := int(block.values[i])
-
-            switch {
-                case p[2] & pagDecommit != 0:
-                    flags &= pagShared
-
-                case p[2] & pagDefault != 0:
-                    flags = flags &^ 15 | block.initial & 15
-
-                case p[2] & 15 != 0:
-                    flags = flags &^ 15 | p[2] & 15
-
-                case p[2] & pagCommit != 0 && flags & 15 == 0:
-                    flags |= block.initial & 15
-            }
-
-            block.values[i] = uint16(flags | p[2] & pagCommit)
-        }
-
-        return 0
     }
 
     return rcInvalidAddress
+}
+
+// changePages applies a checked DosSetMem range to a heap allocation or
+// to the reserved tail of a writable LX object. Initial permissions are
+// restored by PAG_DEFAULT even when the previous state was decommitted.
+func (m *Machine) changePages(base, size, first, end, options int) int {
+    const protection = objectAccessMask | pagGuard // PAG_DEFAULT restores access and guard flags.
+
+    block := m.allocationPages(base)
+
+    if block.values == nil {
+        block.values = make([]uint16, size / page)
+
+        for i := range block.values {
+            block.values[i] = uint16(block.initial)
+        }
+
+        if m.process.pages == nil {
+            m.process.pages = make(map[int]memoryPages)
+        }
+
+        m.process.pages[base] = block
+    }
+
+    if options & pagDecommit != 0 {
+        m.write(first, make([]byte, end - first))
+    }
+
+    for i := (first - base) / page; i < (end - base) / page; i++ {
+        flags := int(block.values[i])
+
+        switch {
+            case options & pagDecommit != 0:
+                flags &= pagShared
+
+            case options & pagDefault != 0:
+                flags = flags &^ protection | block.initial & protection
+
+            case options & protection != 0:
+                flags = flags &^ protection | options & protection
+
+            case options & pagCommit != 0 && flags & protection == 0:
+                flags |= block.initial & protection
+        }
+
+        block.values[i] = uint16(flags | options & pagCommit)
+    }
+
+    return rcOK
 }
 
 // memoryRange describes one DosQueryMem request. The first following block
@@ -164,6 +191,7 @@ func (m *Machine) memorySpan(address, count int) memoryRange {
     }
 
     region.consider(gdt, processAreaBytes, pagCommit | dataPermissions)
+    region.consider(ldtBase, ldtBytes, pagCommit | readAccess)
     region.consider(gis, page, pagCommit | pagShared | readAccess)
     region.consider(traps, trapPageBytes, pagCommit | trapPermissions)
 
@@ -186,35 +214,49 @@ func (m *Machine) memorySpan(address, count int) memoryRange {
 
     if m.Image != nil {
         for _, obj := range m.Image.objects {
-            region.consider(obj.addr, len(obj.data), pagCommit | obj.flags & objectAccessMask)
+            initialized := len(obj.data) - obj.reserved
+
+            region.consider(obj.addr, initialized, pagCommit | obj.flags & objectAccessMask)
+
+            if obj.reserved > 0 {
+                base := obj.addr + initialized
+
+                region.considerPages(base, obj.reserved, m.process.pages[base])
+            }
         }
     }
 
     for base, size := range m.alloc {
-        block := m.allocationPages(base)
-        flags := block.initial
-
-        if block.values != nil && address >= base && address < base + size {
-            index := (address - base) / page
-            flags = int(block.values[index])
-
-            for i := index + 1; i < len(block.values); i++ {
-                if int(block.values[i]) != flags {
-                    size = i * page
-
-                    break
-                }
-            }
-        }
-
-        if flags & pagCommit == 0 {
-            flags &= pagShared
-        }
-
-        region.consider(base, size, flags)
+        region.considerPages(base, size, m.allocationPages(base))
     }
 
     return region
+}
+
+// considerPages limits a memory query to contiguous pages with the same
+// guest flags, hiding the default access bits on uncommitted pages.
+func (region *memoryRange) considerPages(base, size int, block memoryPages) {
+    address := region.start
+    flags := block.initial
+
+    if block.values != nil && address >= base && address < base + size {
+        index := (address - base) / page
+        flags = int(block.values[index])
+
+        for i := index + 1; i < len(block.values); i++ {
+            if int(block.values[i]) != flags {
+                size = i * page
+
+                break
+            }
+        }
+    }
+
+    if flags & pagCommit == 0 {
+        flags &= pagShared
+    }
+
+    region.consider(base, size, flags)
 }
 
 // guestBuffer checks guest page permissions and CPU backing before a packet

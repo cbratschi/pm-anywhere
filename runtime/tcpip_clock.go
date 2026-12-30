@@ -24,7 +24,7 @@ func (m *Machine) gettimeofday(p params) int {
         return failed
     }
 
-    now := time.Now()
+    now := m.wallClock.at(time.Now())
 
     m.words(p[0], int(now.Unix()), int(now.UnixMicro() % microsecondsPerSecond))
 

@@ -100,10 +100,11 @@ type Machine struct {
     fileRequest  string // Pending virtual picker mode, empty when idle.
     fileReply    string // Path passed back to the suspended WinFileDlg call.
 
-    media       *virtualMedia // Read-only disks available to an explicit benchmark tool session.
-    lastMessage messageSample // Last retrieved QMSG position and virtual millisecond count.
-    timerOrigin time.Time     // Monotonic boot time shared by the guest process tree.
-    usage       cpuUsage      // Guest CPU activity across host requests.
+    media       *virtualMedia  // Read-only disks available to an explicit benchmark tool session.
+    lastMessage messageSample  // Last retrieved QMSG position and virtual millisecond count.
+    wallClock   guestWallClock // Private date and zone, independent of scheduler deadlines.
+    timerOrigin time.Time      // Monotonic boot time shared by the guest process tree.
+    usage       cpuUsage       // Guest CPU activity across host requests.
 
     // Resource accounting spans all synchronous callbacks in a single Run.
     deadline           time.Time
@@ -1085,7 +1086,7 @@ func (m *Machine) execute() bool {
 
         if cooperative && m.budget & workerPollMask == 0 {
             //the global information segment exposes a live millisecond clock
-            m.words(gis, int(now.Unix()), m.uptimeMS(now))
+            m.words(gis, int(m.wallClock.at(now).Unix()), m.uptimeMS(now))
         }
 
         if cooperative && now.After(owner.sliceEnd) {

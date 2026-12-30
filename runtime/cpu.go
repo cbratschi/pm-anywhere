@@ -22,6 +22,7 @@ const (
     eflags = 25
     si     = 29
     gdtr   = 243
+    ldtr   = 244 // UC_X86_REG_LDTR, a packed uc_x86_mmr like GDTR.
     cs     = 11
     ss     = 49
     ds     = 17
@@ -210,9 +211,13 @@ func decode(b []byte) string {
     return string(text)
 }
 
+// guestTemp uses the existing private root even for restored C: drives
+// without a scratch directory. It never names a host directory.
+const guestTemp = `C:\`
+
 // initialEnvironment is the private OS/2 environment, including the
 // second NUL that terminates the list of strings.
-const initialEnvironment = "PATH=C:\\\x00\x00"
+const initialEnvironment = "PATH=C:\\\x00TMP=" + guestTemp + "\x00TEMP=" + guestTemp + "\x00\x00"
 
 // maxGuestText limits a scalar ASCIIZ argument in guest bytes.
 const maxGuestText = 1024
@@ -292,16 +297,15 @@ func segmentBytes(base, access, mode int) []byte {
 // module handle, reserved word, environment and command line pointers.
 func (c *cpu) setup(im *Image, name, args string) {
     const (
-        initialStackBytes = 16 << 10       // Guest stack extent initially reported in the TIB.
-        startupBytes      = 5 * dwordBytes // Return address and four LX entry arguments.
-        initialGISWord    = 310            // Preserve the original third GIS word after both clocks.
-        initialUptimeMS   = 0              // The private system starts with this process.
-        noParent          = 0              // The sandbox root has no parent PID.
-        noStatus          = 0              // Initial PIB status flags.
-        pmSession         = 3              // PIB application type for a Presentation Manager process.
-        reserved          = 0              // Reserved argument to the LX entry procedure.
-        flatBase          = 0              // All linear guest addresses use a zero segment base.
-        breakpoint        = 0xcc           // INT3 enters the runtime before the guest returns.
+        startupBytes    = 5 * dwordBytes // Return address and four LX entry arguments.
+        initialGISWord  = 310            // Preserve the original third GIS word after both clocks.
+        initialUptimeMS = 0              // The private system starts with this process.
+        noParent        = 0              // The sandbox root has no parent PID.
+        noStatus        = 0              // Initial PIB status flags.
+        pmSession       = 3              // PIB application type for a Presentation Manager process.
+        reserved        = 0              // Reserved argument to the LX entry procedure.
+        flatBase        = 0              // All linear guest addresses use a zero segment base.
+        breakpoint      = 0xcc           // INT3 enters the runtime before the guest returns.
     )
 
     bindCPU()
@@ -350,12 +354,13 @@ func (c *cpu) setup(im *Image, name, args string) {
     table := [...]uint64{nullHandle, gdt, gdtBytes - 1}
 
     uc(regWrite(c.handle, gdtr, unsafe.Pointer(&table)))
+    c.installTiles()
     c.set(cs, flatCodeSelector)
     c.set(ds, flatDataSelector)
     c.set(es, flatDataSelector)
     c.set(ss, flatDataSelector)
     c.set(fs, threadInfoSelector)
-    c.initializeThread(tib, im.stack - initialStackBytes, im.stack, pmThreadID)
+    c.initializeThread(tib, im.stackBottom(), im.stack, pmThreadID)
     c.words(pib, pmProcessID, noParent, mainModule, cmd, env, noStatus, pmSession)
     c.putText(cmd, name + "\x00" + args + "\x00", page)
     c.putText(env, initialEnvironment, page)

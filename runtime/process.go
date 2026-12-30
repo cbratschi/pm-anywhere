@@ -11,6 +11,7 @@ type processState struct {
     programs     map[string][]byte // Original PM candidates from the selected archive, separate from the drive.
     starts       []*SessionStart   // Validated requests in DosStartSession order.
 
+    environment    []string     // Explicit CP850-compatible overrides retained across VIO selection.
     loadedModules  map[int]bool // System modules pinned by DosLoadModule in this process.
     extPath        [3]string    // BEGINLIBPATH, ENDLIBPATH and LIBPATHSTRICT.
     pages          map[int]memoryPages

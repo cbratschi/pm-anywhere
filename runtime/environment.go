@@ -1,0 +1,68 @@
+package pm
+
+import (
+    "fmt"
+    "slices"
+    "strings"
+
+    "golang.org/x/text/encoding/charmap"
+)
+
+// SetEnvironment builds the initial CP850 variable block from the virtual
+// defaults and explicit NAME=value entries before the first guest call.
+// Names are case insensitive. Later entries supersede earlier ones.
+// Invalid, unrepresentable or oversized blocks leave guest memory intact.
+func (m *Machine) SetEnvironment(entries []string) (err error) {
+    defer fault(&err)
+
+    if m.initialized || m.stopped {
+        return fmt.Errorf("environment must be set before startup")
+    }
+
+    variables := strings.Split(strings.TrimSuffix(initialEnvironment, "\x00\x00"), "\x00")
+
+    if m.term != nil {
+        variables = append(variables, "TERM=ansi", "TERMCAP=C:\\TERMCAP.DAT")
+    }
+
+    positions := make(map[string]int)
+
+    for i, entry := range variables {
+        name, _, _ := strings.Cut(entry, "=")
+        positions[name] = i
+    }
+
+    for _, entry := range entries {
+        name, value, found := strings.Cut(entry, "=")
+
+        if !found || name == "" || strings.ContainsAny(entry, "\x00\r\n") {
+            return fmt.Errorf("expected a guest variable NAME=value")
+        }
+
+        name = strings.ToUpper(name)
+        item := name + "=" + value
+
+        if index, exists := positions[name]; exists {
+            variables[index] = item
+        } else {
+            positions[name] = len(variables)
+            variables = append(variables, item)
+        }
+    }
+
+    block := strings.Join(variables, "\x00") + "\x00\x00"
+    data, err := charmap.CodePage850.NewEncoder().Bytes([]byte(block))
+
+    if err != nil || len(data) > page {
+        return fmt.Errorf("guest environment must fit in one %d-byte CP850 page", page)
+    }
+
+    var blockPage [page]byte
+
+    copy(blockPage[:], data)
+    m.write(env, blockPage[:])
+
+    m.process.environment = slices.Clone(entries)
+
+    return nil
+}
