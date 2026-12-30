@@ -38,21 +38,21 @@ type Menu struct {
 // Button describes a guest toolbar control. Activate its Handle through
 // Machine.ToolbarButton or Machine.ToolbarKey so duplicate IDs remain valid.
 type Button struct {
-    Face        *image.RGBA     // Legacy logical bitmap. ToolbarSurface also replays scalable text.
-    OwnerDraw   bool            // BS_USERBUTTON requests owner-drawn presentation.
-    Highlighted bool            // Current pressed state from tracking or BM_SETHILITE.
-    Default     bool            // BS_DEFAULT reserves the outer rim for the default indicator.
-    NoPointerFocus bool         // BS_NOPOINTERFOCUS keeps the active editor on a pointer press.
-    Disabled    bool            // The button or an ancestor is disabled.
-    Handle      int             // Window handle used by WinEnableWindow.
-    Resource    int             // RT_BITMAP identifier in the guest image, zero for a text button.
-    Label       string          // Window text supplied by the guest for a text button.
-    Command     int             // QWS_ID of this control. A menu can use the same ID.
-    X, Y        int             // Lower-left corner in toolbar pixels.
-    W, H        int             // Size requested by the guest in WinCreateWindow.
-    Clip        image.Rectangle // Envelope of visible local pels. Zero spans the original face.
-    region      *buttonRegion   // Immutable revision when the envelope contains covered pels.
-    surface     *ClientView     // Immutable BN_PAINT revision, including retained runs and marks.
+    Face           *image.RGBA     // Legacy logical bitmap. ToolbarSurface also replays scalable text.
+    OwnerDraw      bool            // BS_USERBUTTON requests owner-drawn presentation.
+    Highlighted    bool            // Current pressed state from tracking or BM_SETHILITE.
+    Default        bool            // BS_DEFAULT reserves the outer rim for the default indicator.
+    NoPointerFocus bool            // BS_NOPOINTERFOCUS keeps the active editor on a pointer press.
+    Disabled       bool            // The button or an ancestor is disabled.
+    Handle         int             // Window handle used by WinEnableWindow.
+    Resource       int             // RT_BITMAP identifier in the guest image, zero for a text button.
+    Label          string          // Window text supplied by the guest for a text button.
+    Command        int             // QWS_ID of this control. A menu can use the same ID.
+    X, Y           int             // Lower-left corner in toolbar pixels.
+    W, H           int             // Size requested by the guest in WinCreateWindow.
+    Clip           image.Rectangle // Envelope of visible local pels. Zero spans the original face.
+    region         *buttonRegion   // Immutable revision when the envelope contains covered pels.
+    surface        *ClientView     // Immutable BN_PAINT revision, including retained runs and marks.
 }
 
 // Drawing describes the last WinDrawBitmap destination in client pixels.
@@ -95,34 +95,34 @@ type cursor struct {
 // Presentation stores the PM state of one guest frame. Hosts inspect its controls
 // after Run returns and send changes through the Machine event methods.
 type Presentation struct {
-    sliderLabels                    map[pair]string       // Scale text by slider handle and increment.
-    sliderTicks                     map[pair]int          // Tick length in pels, with SMA_SETALLTICKS as the default.
-    workerFrame                     bool                  // Temporary PM window owned by a cooperative worker.
-    entries                         map[int]*multiline    // Text buffers for WC_MLE controls.
-    surface                         *rasterSurface        // Active offscreen or full-window GPI target.
-    frameFlags                      int                   // Standard frame decorations outside the virtual client.
-    previous                        *Presentation         // Suspended frame in the same guest process.
-    sender                          *Presentation         // Active frame at the start of a synchronous cross-frame message.
-    bandSurface                     *image.RGBA           // Mutable only during the current execution slice.
-    paintClips                      []paintClip           // Application clips suspended by WinBeginPaint.
-    overlay                         pictureOverlay        // Reversible GPI operations above the guest's image child.
-    floating                        int                   // Modeless tool belonging to the active document.
-    bandTarget                      int                   // Child window receiving incremental WinDrawBitmap calls.
-    buttonPaint                     *buttonPaint          // Active owner-drawn control, scoped to its callback.
+    sliderLabels                    map[pair]string      // Scale text by slider handle and increment.
+    sliderTicks                     map[pair]int         // Tick length in pels, with SMA_SETALLTICKS as the default.
+    workerFrame                     bool                 // Temporary PM window owned by a cooperative worker.
+    entries                         map[int]*multiline   // Text buffers for WC_MLE controls.
+    surface                         *rasterSurface       // Active offscreen or full-window GPI target.
+    frameFlags                      int                  // Standard frame decorations outside the virtual client.
+    previous                        *Presentation        // Suspended frame in the same guest process.
+    sender                          *Presentation        // Active frame at the start of a synchronous cross-frame message.
+    bandSurface                     *image.RGBA          // Mutable only during the current execution slice.
+    paintClips                      []paintClip          // Application clips suspended by WinBeginPaint.
+    overlay                         pictureOverlay       // Reversible GPI operations above the guest's image child.
+    floating                        int                  // Modeless tool belonging to the active document.
+    bandTarget                      int                  // Child window receiving incremental WinDrawBitmap calls.
+    buttonPaint                     *buttonPaint         // Active owner-drawn control, scoped to its callback.
     buttonImages                    buttonBitmapCache    // Immutable BS_BITMAP surfaces by module and ID.
-    ecs                             bool                  // eComStation uses the lighter dialog surface of its frame.
-    warp3                           bool                  // Warp 3 uses bound notebooks even when an application requests Warp 4 tabs.
-    manualFrame                     bool                  // The application assembles a WC_FRAME and its children itself.
-    owners                          map[int]int           // Owners explicitly supplied to WinCreateWindow.
-    systemClasses                   map[int]int           // Numeric class atoms retained after subclassing.
-    pointers                        map[int]guestPointer  // Snapshots of caller-owned GPI bitmaps.
-    pointerCopies                   map[int]pointerCopy   // Process-wide resource copies indexed by slot and ID.
-    resourceShape                   int                   // Tagged source of the last decoded RT_POINTER.
-    resourceArtwork                 pointerArtwork        // Cached cursor in original PM pels.
-    frameHWND, clientHWND, menuHWND int                   // Unique PM handles for this frame.
-    desktopWindow                   int                   // Unframed HWND_DESKTOP child projected as the current client.
-    hotWindow                       int                   // Child that received the last WM_MOUSEMOVE.
-    paintSerial                     uint64                // Updated by guest paint calls to skip idle motion frames.
+    ecs                             bool                 // eComStation uses the lighter dialog surface of its frame.
+    warp3                           bool                 // Warp 3 uses bound notebooks even when an application requests Warp 4 tabs.
+    manualFrame                     bool                 // The application assembles a WC_FRAME and its children itself.
+    owners                          map[int]int          // Owners explicitly supplied to WinCreateWindow.
+    systemClasses                   map[int]int          // Numeric class atoms retained after subclassing.
+    pointers                        map[int]guestPointer // Snapshots of caller-owned GPI bitmaps.
+    pointerCopies                   map[int]pointerCopy  // Process-wide resource copies indexed by slot and ID.
+    resourceShape                   int                  // Tagged source of the last decoded RT_POINTER.
+    resourceArtwork                 pointerArtwork       // Cached cursor in original PM pels.
+    frameHWND, clientHWND, menuHWND int                  // Unique PM handles for this frame.
+    desktopWindow                   int                  // Unframed HWND_DESKTOP child projected as the current client.
+    hotWindow                       int                  // Child that received the last WM_MOUSEMOVE.
+    paintSerial                     uint64               // Updated by guest paint calls to skip idle motion frames.
 
     Context                  *ContextMenu // Most recent WinPopupMenu request, until selection or dismissal.
     loadedMenus              map[int][]Menu

@@ -146,6 +146,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
         }
 
         width := right - left
+
         //clip each field to its column without changing other records' fonts
         if titles {
             v.fillControl(left, y + 1, width, height + 2, p.controlFace())

@@ -46,8 +46,8 @@ func (p *Presentation) listCellHeight(handle int, c *standardControl) int {
 // the entire control, a second recessed edge around the rows, and a
 // fourteen-pel horizontal strip inside the outer frame.
 const (
-    listEdge = 1
-    listRim = 2 * listEdge
+    listEdge             = 1
+    listRim              = 2 * listEdge
     listHorizontalHeight = 14
 )
 
@@ -55,8 +55,9 @@ const (
 // painter owns the surrounding bevels and the horizontal scrollbar. All
 // boxes use top-left client coordinates in logical PM pels.
 type ListAreas struct {
-    Rows ControlBox
-    Bar ControlBox
+    Rows       ControlBox
+    Bar        ControlBox
+    Horizontal bool // LS_HORZSCROLL uses the guest's horizontal viewport.
 }
 
 // listAreas returns the interior and vertical scrollbar bounds for a PM

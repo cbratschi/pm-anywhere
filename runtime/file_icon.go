@@ -117,8 +117,14 @@ func (m *Machine) loadIconFile(key string) *image.RGBA {
 // drawPointer retains an icon at the requested PM coordinates. A file
 // pointer keeps its pixels even after WinFreeFileIcon releases the handle.
 func (m *Machine) drawPointer(p params) int {
+    const (
+        dpMini   = 0x0004 // DP_MINI requests the half-size resource.
+        dpInvert = 0x0002 // DP_INVERT reverses the visible colors.
+        miniSide = pointerSide / 2
+    )
+
     if len(m.icons) >= maxIconRuns {
-        return 0
+        return pmFalse
     }
 
     art := m.services.fileIcons[p[3]]
@@ -139,16 +145,28 @@ func (m *Machine) drawPointer(p params) int {
     }
 
     size := pointerSide
+    source := image.Rect(0, 0, pointerSide, pointerSide)
 
-    if p[4] & 4 != 0 {
-        size = 16
+    if p[4] & dpMini != 0 {
+        size = miniSide
+
+        //a pointer array may contain only miniatures for different screen densities
+        if art == nil {
+            file := m.Image.pointerData(id)
+            plane := sizedIconPlane(file, miniSide)
+
+            if plane.side == miniSide {
+                art = plane.decode(file)
+                source = art.Bounds()
+            }
+        }
     }
 
     m.icons = append(m.icons, IconRun{
-        Window:   p[0],
+        Window:   m.drawingWindow(p[0]),
         Resource: id,
-        Inverted: p[4] & 2 != 0,
-        Source:   image.Rect(0, 0, pointerSide, pointerSide),
+        Inverted: p[4] & dpInvert != 0,
+        Source:   source,
         X:        int(int32(p[1])),
         Y:        int(int32(p[2])),
         W:        size,
@@ -158,5 +176,5 @@ func (m *Machine) drawPointer(p params) int {
 
     m.paintSerial++
 
-    return 1
+    return pmTrue
 }

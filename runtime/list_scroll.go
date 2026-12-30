@@ -66,6 +66,29 @@ func (p *Presentation) listBar(item dialogItem, height int) scrollTarget {
     return p.controlBar(item.Handle, wmHScroll, box, state)
 }
 
+// PanList moves the addressed LS_HORZSCROLL list by signed logical pels.
+// Positive deltas move the thumb right. The scrollbar clamps the position
+// and sends LN_SCROLL only for actual movement.
+func (m *Machine) PanList(handle, delta int) error {
+    c := m.controls[handle]
+
+    if c == nil || !c.horizontalList() || m.windows.inputDisabled ||
+        !m.visibleField(c) || m.windowDisabled(handle) {
+        return nil
+    }
+
+    item, ok := m.activeDialogItem(handle)
+
+    if !ok {
+        return nil
+    }
+
+    target := m.listBar(item, m.scrollBaseline(handle))
+    position := target.bar.position + min(target.bar.last, max(-target.bar.last, delta))
+
+    return m.scrollList(target, scrollPosition, position)
+}
+
 // scrollList moves a list in pels without changing its selected items.
 // PM Reference, Volume II, LN_SCROLL applies to horizontal scrolling only.
 func (m *Machine) scrollList(target scrollTarget, code, position int) error {
@@ -84,6 +107,7 @@ func (m *Machine) scrollList(target scrollTarget, code, position int) error {
     }
 
     c.port.left = position
+
     m.paintSerial++
 
     if c.owner != nullHandle {

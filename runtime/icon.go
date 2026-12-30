@@ -4,6 +4,7 @@ import (
     "bytes"
     "image"
     "image/color"
+    "sort"
 
     "golang.org/x/image/bmp"
 )
@@ -31,6 +32,13 @@ func (p *Presentation) iconPointer(hwnd int) int {
     return pointer
 }
 
+// usesFrameIcon reports whether the frame can inherit a resource icon.
+// A standard frame loads the icon only with FCF_ICON. A dialog template
+// uses its own resource ID independently of frame creation flags.
+func (p *Presentation) usesFrameIcon() bool {
+    return p.templateWindow || p.systemClasses[p.frameHWND] != wcFrame || p.frameFlags & fcfIcon != 0
+}
+
 // frameIconMessage sets or queries a pointer for a single PM frame.
 // Clearing a pointer suppresses both the owner and resource fallbacks.
 func (m *Machine) frameIconMessage(hwnd, msg, pointer int) int {
@@ -55,6 +63,10 @@ func (m *Machine) frameIconMessage(hwnd, msg, pointer int) int {
         return current
     }
 
+    if !m.usesFrameIcon() {
+        return nullHandle
+    }
+
     return m.frameResourcePointer(m.resourceModule, m.ResourceID)
 }
 
@@ -63,8 +75,8 @@ func (m *Machine) frameIconMessage(hwnd, msg, pointer int) int {
 func (p *Presentation) IconID() int {
     pointer := p.iconPointer(p.iconWindow())
 
-    if pointer == clearedIcon {
-        return 0
+    if pointer == clearedIcon || pointer == nullHandle && !p.usesFrameIcon() {
+        return nullHandle
     }
 
     if pointerTag(pointer) != resourcePointerTag {
@@ -100,7 +112,7 @@ func (p *Presentation) FrameIconID() int {
         return systemFrameIcon
     }
 
-    if uint(p.ResourceID) > wordMask {
+    if pointer == nullHandle && !p.usesFrameIcon() || uint(p.ResourceID) > wordMask {
         return nullHandle
     }
 
@@ -116,6 +128,30 @@ func (source *Image) Icon(id int) image.Image {
     }
 
     return source.colorIcon(id, false)
+}
+
+// ApplicationIcon returns the first valid original application icon in
+// resource order, with the standard system program icon as fallback.
+func (source *Image) ApplicationIcon() image.Image {
+    if source != nil {
+        var ids []int
+
+        for key := range source.resources {
+            if key.kind == rtPointer {
+                ids = append(ids, key.id)
+            }
+        }
+
+        sort.Ints(ids)
+
+        for _, id := range ids {
+            if icon := source.Icon(id); icon != nil {
+                return icon
+            }
+        }
+    }
+
+    return source.Icon(systemFrameIcon)
 }
 
 // iconPlane describes a validated bottom-up OS/2 color icon or pointer.
@@ -190,34 +226,56 @@ func (source *Image) colorIcon(id int, pointer bool) image.Image {
 
 // decodeIconFile selects the best compatible color plane from one icon array.
 func decodeIconFile(file []byte, pointer bool) image.Image {
-    var best iconPlane
+    side := anyIconSide
 
-    for offset := 0; offset <= len(file) - 14; {
-        start, next := offset, 0
-
-        if string(file[offset:offset + 2]) == "BA" {
-            start += 14
-            next = int(le.Uint32(file[offset + 6:]))
-        }
-
-        candidate := readIconPlane(file, start)
-
-        if (!pointer || candidate.side == 32) && candidate.preferredTo(best) {
-            best = candidate
-        }
-
-        if next < offset + 14 {
-            break
-        }
-
-        offset = next
+    if pointer {
+        side = pointerSide
     }
+
+    best := sizedIconPlane(file, side)
 
     if best.side == 0 {
         return nil
     }
 
     return best.decode(file)
+}
+
+// anyIconSide allows application icons to use the richest available size.
+const anyIconSide = 0
+
+// sizedIconPlane finds the best color plane at the requested side length.
+// A missing size returns an empty plane so the caller can scale another one.
+func sizedIconPlane(file []byte, side int) iconPlane {
+    const (
+        arrayBytes = 14 // BITMAPARRAYFILEHEADER bytes preceding the mask.
+        nextOffset = 6  // Absolute offNext from the start of the resource.
+    )
+
+    var best iconPlane
+
+    for offset := 0; offset <= len(file) - arrayBytes; {
+        start, next := offset, 0
+
+        if string(file[offset:offset + wordBytes]) == "BA" {
+            start += arrayBytes
+            next = int(le.Uint32(file[offset + nextOffset:]))
+        }
+
+        candidate := readIconPlane(file, start)
+
+        if (side == anyIconSide || candidate.side == side) && candidate.preferredTo(best) {
+            best = candidate
+        }
+
+        if next < offset + arrayBytes {
+            break
+        }
+
+        offset = next
+    }
+
+    return best
 }
 
 // decode expands packed palette indices and applies the AND mask.

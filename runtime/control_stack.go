@@ -186,6 +186,8 @@ func (p *Presentation) controlPlane(item dialogItem, height int) clientPane {
 func (p *Presentation) controlClips(v *ClientView, items []dialogItem, custom []clientPane) [][]image.Rectangle {
     stock, panels := p.controlRegions(v.Height, items, custom)
 
+    p.staticPaintClips(v, items, custom, stock)
+
     if len(custom) != 0 {
         p.paintPanes(v, custom, panels)
     }

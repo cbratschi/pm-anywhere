@@ -80,15 +80,9 @@ func (m *Machine) usesCanvas() bool {
             m.bandTarget != nullHandle && m.isDescendant(m.bandTarget, m.clientHWND))
     }
 
-    marks := m.marks[m.clientHWND]
-
     //a solid background and a painted status window are a complete client
-    if status := m.statusHandle(); len(marks) != 0 && status != nullHandle &&
-        !m.destroying[status] && m.sizes[status][1] > 0 {
-        return true
-    }
-
-    if len(marks) > 1 || len(marks) == 1 && (marks[0].Disk || marks[0].pixels != nil) ||
+    //even one clipped primitive can be the entire output of a repaint
+    if len(m.marks[m.clientHWND]) != 0 ||
         m.verticalControl() != nullHandle || m.horizontalControl() != nullHandle {
         return true
     }
@@ -755,7 +749,9 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
             }
 
         case wcEntryField: // WC_ENTRYFIELD
-            fill(x, y, w, h, p.editorColors(c.Handle).paper)
+            paper := p.editorColors(c.Handle).paper
+
+            fill(x, y, w, h, paper)
 
             //ES_MARGIN requests the entry's own bevel, independent of any parent
             if c.Style & entryMargin != 0 {
@@ -763,9 +759,14 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
 
                 edge(x, y, w, h, p.systemColor(sysClrButtonDark), light)
                 edge(x + inset, y + inset, w - 2 * inset, h - 2 * inset, pmColor(clrBlack), face)
+
+                //cap rounded hairlines at the same absolute edges as the live editor
+                rim := entryRim(c.Style)
+
+                fill(x + rim, y + rim, w - 2 * rim, h - 2 * rim, paper)
             }
 
-            left += entryRim(c.Style)
+            left += entryPadding(c.Style)
 
         case wcComboBox:
             h = p.comboHeight(c.Handle, h)
@@ -832,7 +833,7 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                 limit -= spinArrowWidth + 2 * spinRim
 
             case wcEntryField:
-                limit -= entryRim(c.Style)
+                limit -= entryPadding(c.Style)
         }
 
         if metrics.Width(caption) > limit {
@@ -965,14 +966,18 @@ func (p *Presentation) drawPushButton(v *ClientView, c dialogItem, y int, presse
     light := p.buttonParameterColor(c.Handle, ppButtonBorderLightColor, p.systemColor(sysClrButtonLight))
     dark := p.buttonParameterColor(c.Handle, ppButtonBorderDarkColor, p.systemColor(sysClrButtonDark))
     outer, trailing := dark, light
+    defaultButton := c.Style & bsDefault != 0
+    borderLight := light
 
-    if c.Style & bsDefault != 0 {
-        v.controlEdge(x, y, w, h, p.systemColor(sysClrButtonDefault), light)
+    if defaultButton {
+        //back the full rim when a rounded hairline leaves a fractional gap
+        v.fillControl(x, y, w, h, middle)
 
         outer, trailing = middle, middle
+    } else {
+        v.fillControl(x + rim, y + rim, w - 2 * rim, h - 2 * rim, middle)
     }
 
-    v.fillControl(x + rim, y + rim, w - 2 * rim, h - 2 * rim, middle)
     v.controlEdge(x + rim, y + rim, w - 2 * rim, h - 2 * rim, outer, trailing)
 
     if pressed {
@@ -981,6 +986,18 @@ func (p *Presentation) drawPushButton(v *ClientView, c dialogItem, y int, presse
 
     for i := rim + 1; i <= rim + pushButtonBevel && 2 * i < min(w, h); i++ {
         v.controlEdge(x + i, y + i, w - 2 * i, h - 2 * i, light, dark)
+    }
+
+    if defaultButton {
+        //paint the default indicator last so rounded inner bevels cannot narrow it
+        start := len(v.Marks)
+
+        v.controlEdge(x, y, w, h, p.systemColor(sysClrButtonDefault), borderLight)
+
+        for i := start; i < len(v.Marks); i++ {
+            edge := &v.Marks[i]
+            edge.anchorEnd = edge.X > x || edge.Y > y
+        }
     }
 }
 

@@ -642,6 +642,7 @@ func (p *Presentation) addField(v *ClientView, item dialogItem) {
             f.ListDisabled = p.windowDisabled(f.Handle)
             f.H -= c.listBarHeight(f.H)
             areas := listAreas(f.ControlBox)
+            areas.Horizontal = c.horizontalList()
 
             if areas.Rows.W == 0 || areas.Rows.H == 0 {
                 return

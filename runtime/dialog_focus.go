@@ -204,10 +204,13 @@ func (v *ClientView) focusRect(item dialogItem) {
                 continue
             }
 
-            x = run.Left() - line
-            y = run.Y - line
-            w = min(run.Width() + 2 * line, item.X + item.W - x)
-            h = min(run.Font.Metrics().Height() + 2 * line, item.H)
+            //a short WC_BUTTON may have no room above or below its caption
+            bottom := v.Height - item.Y
+
+            x = max(run.Left() - line, item.X)
+            y = max(run.Y - line, bottom - item.H)
+            w = min(run.Left() + run.Width() + line, item.X + item.W) - x
+            h = min(run.Y + run.Font.Metrics().Height() + line, bottom) - y
             ink = choiceFocus
 
             break
@@ -237,8 +240,8 @@ func (v *ClientView) dottedRect(x, y, w, h, ink int) {
     v.Marks = append(
         v.Marks,
         Mark{X: x + topGap, Y: y, W: w - topGap, H: line, RGB: ink, Dotted: true},
-        Mark{X: x + bottomGap, Y: bottom, W: w - bottomGap, H: line, RGB: ink, Dotted: true},
+        Mark{X: x + bottomGap, Y: bottom, W: w - bottomGap, H: line, RGB: ink, Dotted: true, anchorEnd: true},
         Mark{X: x, Y: y + topGap, W: line, H: h - topGap, RGB: ink, Dotted: true},
-        Mark{X: right, Y: y + rightGap, W: line, H: h - rightGap, RGB: ink, Dotted: true},
+        Mark{X: right, Y: y + rightGap, W: line, H: h - rightGap, RGB: ink, Dotted: true, anchorEnd: true},
     )
 }
