@@ -13,16 +13,16 @@ import (
 // At 150% two rounded corners share a device pixel but invert it only once.
 func TestInversionLayers(t *testing.T) {
     const (
-        width = 79  // Client extent in pels.
-        height = 27
-        first = 5   // Left and top edges start on odd pels.
-        stroke = 1
-        second = first + stroke
-        extent = 15 // Height of the clipped vertical edge.
-        side = 14   // Retained icon extent.
-        labelLeft = 22
+        width      = 79 // Client extent in pels.
+        height     = 27
+        first      = 5 // Left and top edges start on odd pels.
+        stroke     = 1
+        second     = first + stroke
+        extent     = 15 // Height of the clipped vertical edge.
+        side       = 14 // Retained icon extent.
+        labelLeft  = 22
         background = 0x184b84
-        line = 0xe08010
+        line       = 0xe08010
     )
 
     icon := image.NewRGBA(image.Rect(0, 0, side, side))
@@ -35,14 +35,14 @@ func TestInversionLayers(t *testing.T) {
     label := CaptionRun("Inverting")
     label.X = labelLeft
     view := ClientView{
-        Width: width,
+        Width:  width,
         Height: height,
         Marks: []Mark{
             {W: width, H: height, RGB: background},
             {X: side, W: stroke, H: height, RGB: line},
         },
         Icons: []IconRun{{artwork: icon, Source: icon.Rect, W: side, H: side}},
-        Runs: []TextRun{label},
+        Runs:  []TextRun{label},
     }
 
     // Independent endpoint measurements at 100%, 150% and 150% Retina.
@@ -160,8 +160,8 @@ func TestInversionLimits(t *testing.T) {
     const shortfall = 1 // A single DPI step past either supported boundary.
 
     view := ClientView{
-        Width: maxSurfaceAxis,
-        Height: maxSurfaceAxis,
+        Width:   maxSurfaceAxis,
+        Height:  maxSurfaceAxis,
         Outline: []Mark{{W: maxSurfaceAxis, H: maxSurfaceAxis, RGB: rgbMask}},
     }
 

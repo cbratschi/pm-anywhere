@@ -840,7 +840,7 @@ func (w *window) checkFileListActivation() error {
         leaf        = "A.TXT" // Sorts near the top of the virtual drive.
         keyboard    = "Return"
         pointer     = "double-click"
-        blankPress  = 100  // Test event times in milliseconds. Isolate the earlier empty click.
+        blankPress  = 100 // Test event times in milliseconds. Isolate the earlier empty click.
         firstPress  = 1000
         secondPress = firstPress + 100
     )

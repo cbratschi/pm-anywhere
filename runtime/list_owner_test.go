@@ -23,7 +23,7 @@ const (
 // releasing its window during WM_DRAWITEM or declining a later paint.
 func reenterList(m *Machine, p params) int {
     const (
-        ownerRect = 6 * dwordBytes // RECTL after handles and state words in OWNERITEM.
+        ownerRect  = 6 * dwordBytes // RECTL after handles and state words in OWNERITEM.
         ownerIndex = ownerRect + 4 * dwordBytes
     )
 
@@ -71,9 +71,9 @@ func reentrantList(t *testing.T, id int) (*Machine, int) {
     t.Helper()
 
     const (
-        owner = 0 // First import, acting as the procedure of the list owner.
+        owner  = 0 // First import, acting as the procedure of the list owner.
         origin = 0
-        width = 104
+        width  = 104
         height = 66
     )
 
@@ -122,11 +122,11 @@ func TestListOwnerMutation(t *testing.T) {
 // owner declines its repaint, stock drawing must erase the old custom ink.
 func TestListOwnerDamage(t *testing.T) {
     const (
-        first = 0
-        second = 1
-        count = 2
-        damaged = 1 // Only the second row intersects the invalid rectangle.
-        rect = rasterPage // Reuse the initial string buffer after insertion.
+        first   = 0
+        second  = 1
+        count   = 2
+        damaged = 1          // Only the second row intersects the invalid rectangle.
+        rect    = rasterPage // Reuse the initial string buffer after insertion.
     )
 
     m, h := reentrantList(t, paintListID)

@@ -10,17 +10,17 @@ import (
 // the controls of a guest panel. Frame trim changes only the outer geometry.
 func TestDialogBorderChildren(t *testing.T) {
     const (
-        panelLeft = 4       // Positions and sizes are client pels from the lower left.
+        panelLeft = 4 // Positions and sizes are client pels from the lower left.
         panelBase = 6
         panelW    = 36
         panelH    = 26
-        inset     = 2       // Space between the panel and its button.
+        inset     = 2 // Space between the panel and its button.
         buttonW   = panelW - 2 * inset
         buttonH   = panelH - 2 * inset
-        directID  = 101     // Independent direct child at the top of the client.
-        nestedID  = 102     // Push button parented by a guest panel.
+        directID  = 101 // Independent direct child at the top of the client.
+        nestedID  = 102 // Push button parented by a guest panel.
         title     = "OK"
-        center    = 2       // Divisor to sample the center of the button.
+        center    = 2 // Divisor to sample the center of the button.
     )
 
     for _, border := range []int{fcfBorder, fcfDlgBorder} {

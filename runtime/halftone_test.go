@@ -13,16 +13,16 @@ import (
 // ROP yields either the source or the existing background in this fixture.
 func TestPatternTransfer(t *testing.T) {
     const (
-        width = 7 // Odd dimensions expose a shift in either checkerboard phase.
-        height = 5
-        source = 601 // Synthetic HBITMAPs and HPS values.
-        target = 602
-        h = 603
-        originX = 1 // Deliberately move the pattern off the device origin.
-        originY = 0
+        width     = 7 // Odd dimensions expose a shift in either checkerboard phase.
+        height    = 5
+        source    = 601 // Synthetic HBITMAPs and HPS values.
+        target    = 602
+        h         = 603
+        originX   = 1 // Deliberately move the pattern off the device origin.
+        originY   = 0
         sourceInk = 0x000080 // Subset of the background bits.
-        paper = 0xcccccc // Neutral gray in the test palette.
-        mixedROP = 0xde // P selects S OR NOT D, clear P selects S OR D.
+        paper     = 0xcccccc // Neutral gray in the test palette.
+        mixedROP  = 0xde     // P selects S OR NOT D, clear P selects S OR D.
     )
 
     m := newAPIMachine(t)
@@ -92,12 +92,12 @@ func TestPatternTransfer(t *testing.T) {
 // from the source table. An independent target must see the same pixels.
 func TestImageTransferPalette(t *testing.T) {
     const (
-        source = 610 // Synthetic bitmap, source PS, target PS and target bitmap.
-        input = 611
-        output = 612
-        target = 613
+        source  = 610 // Synthetic bitmap, source PS, target PS and target bitmap.
+        input   = 611
+        output  = 612
+        target  = 613
         columns = 2 // The two possible values in a monochrome scan.
-        rows = 1
+        rows    = 1
     )
 
     m := newAPIMachine(t)

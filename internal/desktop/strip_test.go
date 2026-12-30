@@ -44,14 +44,14 @@ func TestDevicePlacement(t *testing.T) {
 func TestPlaceStrip(t *testing.T) {
     const (
         retina = 2 // Device pixels in a Tk point.
-        first = 3  // Odd origins expose rounding at fractional zoom.
+        first  = 3 // Odd origins expose rounding at fractional zoom.
         second = 5
     )
 
     // The coordinates below come from a three-by-five pel displacement
     // in PM space at 100%, 125%, 150% and 200%. Half pixels round outward.
     cases := []struct {
-        dpi int
+        dpi      int
         expected image.Point
     }{
         {96, image.Pt(6, 10)},

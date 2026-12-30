@@ -12,8 +12,8 @@ func checkChildLayers(t *testing.T, v *ClientView, target scrollTarget) {
 
     const (
         fractional = logicalDPI * 3 / 2 // 150 percent on a single-density host.
-        retina = fractional * 2 // Same scale on a double-density display.
-        oneBar = 1 // The fixture exercises each orientation separately.
+        retina     = fractional * 2     // Same scale on a double-density display.
+        oneBar     = 1                  // The fixture exercises each orientation separately.
     )
 
     for _, dpi := range []int{logicalDPI, fractional, retina} {
@@ -53,22 +53,22 @@ func checkChildLayers(t *testing.T, v *ClientView, target scrollTarget) {
 // Both arrows and the thumb must retain their original location and size.
 func TestControlOverScrollbar(t *testing.T) {
     const (
-        barID  = 130 // Two ordinary controls share one PM client.
-        maskID = 131
-        length = 160 // PM pels along the active track.
-        width  = 16
-        left   = 5 // Odd origins avoid a shared whole point at fractional scales.
-        bottom = 7
-        cut    = 43 // Leave both arrow buttons exposed.
-        span   = 53
-        first  = 0   // Lowest slider position.
-        last   = 100 // Upper end of the range.
-        middle = (first + last) / 2
-        oneBar = 1 // Drawing remains one physical surface.
-        transparent = 0 // Alpha of a pixel owned by the covering button.
-        fragments = 2 // Two disjoint horizontal hit areas.
-        fractional = logicalDPI * 3 / 2 // 150 percent.
-        retina = fractional * 2 // 150 percent with double-density backing pixels.
+        barID       = 130 // Two ordinary controls share one PM client.
+        maskID      = 131
+        length      = 160 // PM pels along the active track.
+        width       = 16
+        left        = 5 // Odd origins avoid a shared whole point at fractional scales.
+        bottom      = 7
+        cut         = 43 // Leave both arrow buttons exposed.
+        span        = 53
+        first       = 0   // Lowest slider position.
+        last        = 100 // Upper end of the range.
+        middle      = (first + last) / 2
+        oneBar      = 1                  // Drawing remains one physical surface.
+        transparent = 0                  // Alpha of a pixel owned by the covering button.
+        fragments   = 2                  // Two disjoint horizontal hit areas.
+        fractional  = logicalDPI * 3 / 2 // 150 percent.
+        retina      = fractional * 2     // 150 percent with double-density backing pixels.
     )
 
     m := newAPIMachine(t)

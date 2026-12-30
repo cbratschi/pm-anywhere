@@ -48,7 +48,7 @@ type Metrics struct {
     positioning                        warpPairs   // Pair offsets in private font units at any character box size.
     outline                            *sfnt.Font
     horizontal                         int
-    vertical                           int // Fallback outline em in pels. Zero uses the requested character height.
+    vertical                           int  // Fallback outline em in pels. Zero uses the requested character height.
     fitAdvance                         bool // High-DPI substitution for a measured bitmap strike.
     underline, thickness               int
     Fixed, Bold, Italic                bool

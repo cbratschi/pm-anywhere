@@ -6,12 +6,12 @@ import "testing"
 // The frame's lower strip remains visible when an adjacent tree takes space.
 func TestFrameStripRole(t *testing.T) {
     const (
-        width = 480 // Frame width in logical pels.
-        height = 300
-        left = 105 // A full-height sibling to the left of the client.
+        width       = 480 // Frame width in logical pels.
+        height      = 300
+        left        = 105 // A full-height sibling to the left of the client.
         stripHeight = 20
-        unrelatedID = 11 // This ID was formerly assumed to name a status bar.
-        stripID = 0x417 // Arbitrary guest-defined control ID.
+        unrelatedID = 11    // This ID was formerly assumed to name a status bar.
+        stripID     = 0x417 // Arbitrary guest-defined control ID.
     )
 
     p := newPresentation()
@@ -48,14 +48,14 @@ func TestFrameStripRole(t *testing.T) {
 // One stale glyph run extends beyond the right edge of the visible window.
 func TestClippedTextReplacement(t *testing.T) {
     const (
-        width = 140 // Client width after the host has narrowed the frame.
-        height = 20
-        inset = 3 // Leave a margin inside each cell in logical pels.
-        divider = 90
-        first = "Files"
-        last = "31.544 MB free"
+        width       = 140 // Client width after the host has narrowed the frame.
+        height      = 20
+        inset       = 3 // Leave a margin inside each cell in logical pels.
+        divider     = 90
+        first       = "Files"
+        last        = "31.544 MB free"
         repetitions = maxWindowLabels + 1
-        wanted = 2 // Repeated caption, distinct cell.
+        wanted      = 2 // Repeated caption, distinct cell.
     )
 
     m := newRasterMachine(t, width, height)

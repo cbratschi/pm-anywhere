@@ -76,7 +76,7 @@ func TestPrimaryGesture(t *testing.T) {
     const (
         start = 3 | 7 << wordBits // Original press in PM child coordinates.
         moved = 44 | 33 << wordBits
-        end = 50 | 36 << wordBits
+        end   = 50 | 36 << wordBits
         flags = kcShift << wordBits
     )
 

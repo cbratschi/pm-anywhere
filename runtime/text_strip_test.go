@@ -12,7 +12,7 @@ import (
 func TestTextStripBudget(t *testing.T) {
     const (
         available = 11 // Visible pels before a pane clips the end of the first word.
-        retina = 2     // Backing pixels per logical pel at 100% on a Retina screen.
+        retina    = 2  // Backing pixels per logical pel at 100% on a Retina screen.
         shortfall = 1  // Miss the required area by a single pel.
     )
 

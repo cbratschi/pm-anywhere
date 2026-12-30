@@ -17,11 +17,11 @@ const (
     recordedFocus    = recordedWindow + dwordBytes
     recordedData     = recordedFocus + dwordBytes
     dialogBuffer     = recordedData + dwordBytes
-    createArgs       = 5 // WinCreateDlg arguments in PMWIN.H.
-    initReply        = 0x1234abcd // WinDismissDlg accepts the full ULONG.
-    untouchedReply   = 0          // No early dismissal in WM_INITDLG.
-    fieldOrdinal     = 1          // First packed child, following the root.
-    focusIndex       = 5 * wordBytes // DLGTEMPLATE.iItemFocus.
+    createArgs       = 5                            // WinCreateDlg arguments in PMWIN.H.
+    initReply        = 0x1234abcd                   // WinDismissDlg accepts the full ULONG.
+    untouchedReply   = 0                            // No early dismissal in WM_INITDLG.
+    fieldOrdinal     = 1                            // First packed child, following the root.
+    focusIndex       = 5 * wordBytes                // DLGTEMPLATE.iItemFocus.
     rootStyle        = templateHeader + 6 * wordBytes // DLGTITEM.flStyle on the first record.
 )
 
@@ -102,9 +102,9 @@ func TestCreateDialogParameters(t *testing.T) {
 // calls. Both the parent and its hidden child remain addressable.
 func TestProcessDialogAgain(t *testing.T) {
     const (
-        updated = "edited while hidden"
-        capacity = 64 // Bytes in the caller's query buffer, including NUL.
-        clear = 0 // Clear only FF_DLGDISMISSED before a second wait.
+        updated     = "edited while hidden"
+        capacity    = 64 // Bytes in the caller's query buffer, including NUL.
+        clear       = 0  // Clear only FF_DLGDISMISSED before a second wait.
         oneDocument = 1
     )
 
@@ -194,7 +194,7 @@ func TestCreateDialogRejectsBadInput(t *testing.T) {
     const (
         badWindow = 0xff11 // Unallocated window handle.
         truncated = rasterPage + page - wordBytes
-        badCode = rasterPage + 2 * page // Outside the mapped guest object.
+        badCode   = rasterPage + 2 * page // Outside the mapped guest object.
     )
 
     m, args := templateMachine(t, untouchedReply)

@@ -54,19 +54,19 @@ const (
 
 // fcfTitleBar and related FRAMECDATA flags request standard frame controls.
 const (
-    fcfTitleBar   = 1      // FCF_TITLEBAR
-    fcfSysMenu    = 2      // FCF_SYSMENU
-    fcfMenu       = 4      // FCF_MENU
-    fcfSizeBorder = 8      // FCF_SIZEBORDER
-    fcfMinButton  = 0x10   // FCF_MINBUTTON
-    fcfMaxButton  = 0x20   // FCF_MAXBUTTON
+    fcfTitleBar   = 1                           // FCF_TITLEBAR
+    fcfSysMenu    = 2                           // FCF_SYSMENU
+    fcfMenu       = 4                           // FCF_MENU
+    fcfSizeBorder = 8                           // FCF_SIZEBORDER
+    fcfMinButton  = 0x10                        // FCF_MINBUTTON
+    fcfMaxButton  = 0x20                        // FCF_MAXBUTTON
     fcfMinMax     = fcfMinButton | fcfMaxButton // FCF_MINMAX
-    fcfVertScroll = 0x40   // FCF_VERTSCROLL
-    fcfHorzScroll = 0x80   // FCF_HORZSCROLL
-    fcfDlgBorder  = 0x100  // FCF_DLGBORDER
-    fcfBorder     = 0x200  // FCF_BORDER
-    fcfIcon       = 0x4000 // FCF_ICON
-    fcfAccelTable = 0x8000 // FCF_ACCELTABLE
+    fcfVertScroll = 0x40                        // FCF_VERTSCROLL
+    fcfHorzScroll = 0x80                        // FCF_HORZSCROLL
+    fcfDlgBorder  = 0x100                       // FCF_DLGBORDER
+    fcfBorder     = 0x200                       // FCF_BORDER
+    fcfIcon       = 0x4000                      // FCF_ICON
+    fcfAccelTable = 0x8000                      // FCF_ACCELTABLE
 )
 
 // swpSize and the other SWP flags select which parts of a position request take effect.
@@ -192,12 +192,12 @@ const (
 
 // wsVisible and related high bits apply to every PM window class.
 const (
-    wsVisible  = 0x80000000 // WS_VISIBLE
-    wsDisabled = 0x40000000 // WS_DISABLED
+    wsVisible   = 0x80000000 // WS_VISIBLE
+    wsDisabled  = 0x40000000 // WS_DISABLED
     wsMinimized = 0x01000000 // WS_MINIMIZED
     wsMaximized = 0x00800000 // WS_MAXIMIZED
-    wsGroup    = 0x10000    // WS_GROUP
-    wsTabStop  = 0x20000    // WS_TABSTOP
+    wsGroup     = 0x10000    // WS_GROUP
+    wsTabStop   = 0x20000    // WS_TABSTOP
 )
 
 // fsTaskList and the other FS flags describe desktop frame behavior.

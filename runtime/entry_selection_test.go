@@ -6,15 +6,15 @@ import "testing"
 // offsets. A field with an existing title can have a smaller edit limit.
 func TestEntrySelection(t *testing.T) {
     const (
-        id          = 0x621 // Independent WC_ENTRYFIELD identifier.
-        origin      = 0     // Lower-left corner of the client.
-        text        = "Äpfel"
-        count       = 5   // The first character uses one CP850 byte.
-        limit       = 3   // Smaller than the existing title.
-        start       = 1   // Select the letters pf.
-        cursor      = 2   // Position between p and f.
-        throughEnd  = 0xffff // EM_SETSEL's high word is at least the edit limit.
-        oneField    = 1
+        id         = 0x621 // Independent WC_ENTRYFIELD identifier.
+        origin     = 0     // Lower-left corner of the client.
+        text       = "Äpfel"
+        count      = 5      // The first character uses one CP850 byte.
+        limit      = 3      // Smaller than the existing title.
+        start      = 1      // Select the letters pf.
+        cursor     = 2      // Position between p and f.
+        throughEnd = 0xffff // EM_SETSEL's high word is at least the edit limit.
+        oneField   = 1
     )
 
     m := newCallbackMachine(t, nil)

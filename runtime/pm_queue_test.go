@@ -21,19 +21,19 @@ func queuedEvents(queue []queuedMessage) []event {
 // the last retrieved time and point after both peeking and removing.
 func TestMessageSamples(t *testing.T) {
     const (
-        get = "PMWIN.915"
-        peek = "PMWIN.918"
-        position = "PMWIN.818"
-        timestamp = "PMWIN.819"
-        live = "PMWIN.823"
-        start = rasterPage // Writable scratch space for one QMSG and a separate POINTL.
-        qmsgTime = 16 // Byte offsets in the 32-bit toolkit QMSG.
-        qmsgX = 20
-        qmsgY = 24
-        reserved = 28
-        out = start + 32
-        keep = 0 // PM_NOREMOVE
-        firstTime = 145 // Synthetic input times in milliseconds from virtual boot.
+        get        = "PMWIN.915"
+        peek       = "PMWIN.918"
+        position   = "PMWIN.818"
+        timestamp  = "PMWIN.819"
+        live       = "PMWIN.823"
+        start      = rasterPage // Writable scratch space for one QMSG and a separate POINTL.
+        qmsgTime   = 16         // Byte offsets in the 32-bit toolkit QMSG.
+        qmsgX      = 20
+        qmsgY      = 24
+        reserved   = 28
+        out        = start + 32
+        keep       = 0   // PM_NOREMOVE
+        firstTime  = 145 // Synthetic input times in milliseconds from virtual boot.
         secondTime = 277
         systemOnly = 0 // Reserved QMSG value returned by the virtual queue.
     )

@@ -22,22 +22,22 @@ func TestListWarpEdges(t *testing.T) {
     )
 
     for _, sample := range []struct {
-        name string
-        size image.Point
-        rows image.Rectangle
-        count int
+        name     string
+        size     image.Point
+        rows     image.Rectangle
+        count    int
         checksum uint32
     }{{
-        name: "Open",
-        size: image.Pt(197, 146),
-        rows: image.Rect(2, 2, 181, 130),
-        count: 3,
+        name:     "Open",
+        size:     image.Pt(197, 146),
+        rows:     image.Rect(2, 2, 181, 130),
+        count:    3,
         checksum: 0xa955805b,
     }, {
-        name: "Display",
-        size: image.Pt(160, 74),
-        rows: image.Rect(2, 2, 144, 58),
-        count: 5, // Four visible rows and a thumb covering four fifths of the track.
+        name:     "Display",
+        size:     image.Pt(160, 74),
+        rows:     image.Rect(2, 2, 144, 58),
+        count:    5, // Four visible rows and a thumb covering four fifths of the track.
         checksum: 0x34b5dc55,
     }} {
         p := newPresentation()
@@ -65,9 +65,9 @@ func TestListWarpEdges(t *testing.T) {
         layer := view.ControlLayer(logicalDPI)
         bar := areas.Bar
         request := ChoiceViewport{
-            Height: bar.H,
-            Visible: sample.rows.Dy() / rowHeight,
-            Total: sample.count,
+            Height:     bar.H,
+            Visible:    sample.rows.Dy() / rowHeight,
+            Total:      sample.count,
             ListHandle: h,
         }
         vertical, _, _ := p.ChoiceBar(request, logicalDPI, "paint", origin, origin)

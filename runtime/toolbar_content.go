@@ -18,10 +18,10 @@ func (m *Machine) ToolbarContent() *ClientView {
 
     bounds := m.clientRect(strip)
     v := &ClientView{
-        Width:      bounds.Dx(),
-        Height:     bounds.Dy(),
-        Focus:      m.fieldFocus(),
-        face:       m.controlFace(),
+        Width:           bounds.Dx(),
+        Height:          bounds.Dy(),
+        Focus:           m.fieldFocus(),
+        face:            m.controlFace(),
         iconSource:      m.Image,
         separateButtons: true,
     }

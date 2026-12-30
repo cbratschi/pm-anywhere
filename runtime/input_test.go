@@ -71,7 +71,7 @@ func TestClientClickSequence(t *testing.T) {
         dialogID = 0x421
         otherID  = 0x424 // A different button in the owner.
         buttonID = 0x423
-        startX   = 17    // Interior point in the owner, in desktop pels.
+        startX   = 17 // Interior point in the owner, in desktop pels.
         startY   = 29
     )
 

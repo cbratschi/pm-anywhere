@@ -100,14 +100,14 @@ func listProbeField(t *testing.T, m *Machine, id int) FieldView {
 // output without asking the owner to paint again.
 func TestListProbeDraw(t *testing.T) {
     const (
-        id = 103 // IdDraw in PMLIST.PAS.
-        first = 0
+        id     = 103 // IdDraw in PMLIST.PAS.
+        first  = 0
         second = first + 1
-        height = 22 // ItemH in logical pels.
-        marker = 8  // Center of the eight-pel square following MarkGap.
-        cyan = 0x008080 // CLR_DARKCYAN in the default PM palette.
-        scaled = 144 // 150 percent.
-        retina = 288 // 150 percent at double density.
+        height = 22       // ItemH in logical pels.
+        marker = 8        // Center of the eight-pel square following MarkGap.
+        cyan   = 0x008080 // CLR_DARKCYAN in the default PM palette.
+        scaled = 144      // 150 percent.
+        retina = 288      // 150 percent at double density.
     )
 
     m := runControlSample(t, "PMANYWHERE_TEST_PMLIST")
@@ -119,7 +119,7 @@ func TestListProbeDraw(t *testing.T) {
 
     view := ChoiceRows{
         Handle: field.Handle,
-        Width: field.ListAreas.Rows.W,
+        Width:  field.ListAreas.Rows.W,
         Height: field.ListAreas.Rows.H,
     }
 
@@ -176,12 +176,12 @@ func TestListProbeDraw(t *testing.T) {
 // input preserves the other lists' origins, selection and owner callbacks.
 func TestListProbeScroll(t *testing.T) {
     const (
-        text = 101 // IdList, IdCombo and IdDraw in PMLIST.PAS.
-        combo = 102
-        drawn = 103
-        requested = 5 // ScrollIndex.
-        taller = 32 // Height requested by the first Height command.
-        downInset = 6 // Logical pels within the bottom arrow.
+        text      = 101 // IdList, IdCombo and IdDraw in PMLIST.PAS.
+        combo     = 102
+        drawn     = 103
+        requested = 5  // ScrollIndex.
+        taller    = 32 // Height requested by the first Height command.
+        downInset = 6  // Logical pels within the bottom arrow.
     )
 
     m := runControlSample(t, "PMANYWHERE_TEST_PMLIST")
@@ -198,9 +198,9 @@ func TestListProbeScroll(t *testing.T) {
 
     field := listProbeField(t, m, drawn)
     view := ChoiceViewport{
-        Visible: field.ListAreas.Rows.H / field.RowHeight,
-        Total: len(field.Choices),
-        Height: field.ListAreas.Bar.H,
+        Visible:    field.ListAreas.Rows.H / field.RowHeight,
+        Total:      len(field.Choices),
+        Height:     field.ListAreas.Bar.H,
         ListHandle: field.Handle,
     }
     x, y := ChoiceBarWidth / 2, view.Height - downInset

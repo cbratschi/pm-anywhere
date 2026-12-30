@@ -11,13 +11,13 @@ import (
 // across the split and compare every pel with one continuous rendering.
 func TestControlBands(t *testing.T) {
     const (
-        width = 800 // An ordinary PM document in guest pels.
-        height = 640
-        dpi = logicalDPI * 3
+        width     = 800 // An ordinary PM document in guest pels.
+        height    = 640
+        dpi       = logicalDPI * 3
         radioLeft = 12
         checkLeft = 45
-        penLeft = 80
-        penWidth = 1 // Single-pel vertical dotted rule.
+        penLeft   = 80
+        penWidth  = 1 // Single-pel vertical dotted rule.
     )
 
     view := ClientView{Width: width, Height: height, controls: true}

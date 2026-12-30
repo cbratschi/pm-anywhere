@@ -202,7 +202,7 @@ func (w *window) checkBandCovers() error {
         button   = "Read upper"
         cover    = "Cover"
         delay    = "After 2s"
-        timeout  = 5 * time.Second      // Allow PMBAND's 2-second timer and one redraw.
+        timeout  = 5 * time.Second       // Allow PMBAND's 2-second timer and one redraw.
         cycle    = 20 * time.Millisecond // Service the Tk and PM queues during capture.
     )
 

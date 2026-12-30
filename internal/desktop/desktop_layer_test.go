@@ -77,7 +77,7 @@ func (w *window) checkDeskWindow() error {
 
         layer := active.Layers()[len(active.Parents)]
 
-        if layer.Text != label || call("set", "::level("+front+")") != num(layer.Handle) ||
+        if layer.Text != label || call("set", "::level(" + front + ")") != num(layer.Handle) ||
             call(front, "find", "all") == "" {
             return fmt.Errorf("wrong top desktop child, expected %s", label)
         }

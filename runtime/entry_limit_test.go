@@ -322,10 +322,10 @@ func TestEntryPasteOverflow(t *testing.T) {
 // clipboard text matches the selected text and no EN_CHANGE is due.
 func TestEntryPasteSameText(t *testing.T) {
     const (
-        value = "projects.xls"
-        first = 1 // Select the three characters after p.
-        last = first + len("roj")
-        selected = first | last << wordBits
+        value     = "projects.xls"
+        first     = 1 // Select the three characters after p.
+        last      = first + len("roj")
+        selected  = first | last << wordBits
         collapsed = last | last << wordBits
     )
 
@@ -354,8 +354,8 @@ func TestEntryPasteSameText(t *testing.T) {
 // byte position by the two supported PM queue code pages.
 func TestEntryDraftCodePage(t *testing.T) {
     const (
-        lineTee = "╡" // CP437 byte B5 is a box drawing character.
-        accent = "Á" // CP850 byte B5 is a capital A with acute.
+        lineTee      = "╡" // CP437 byte B5 is a box drawing character.
+        accent       = "Á" // CP850 byte B5 is a capital A with acute.
         oneCharacter = 1
     )
 
@@ -363,7 +363,7 @@ func TestEntryDraftCodePage(t *testing.T) {
     h := o.field
 
     for _, trial := range []struct {
-        page int
+        page     int
         accepted string
         rejected string
     }{

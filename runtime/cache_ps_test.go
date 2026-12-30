@@ -10,7 +10,7 @@ import (
 // window's own attributes remain independent of every returned HPS.
 func TestIndependentWindowPS(t *testing.T) {
     const (
-        formatOnly = 1 // Query only QCD_LCT_FORMAT.
+        formatOnly = 1        // Query only QCD_LCT_FORMAT.
         sampleRGB  = 0x103050 // Arbitrary non-index color in LCOLF_RGB mode.
         paleGray   = 15       // OS/2 CLR_PALEGRAY.
         expected   = 0xcccccc // Default PM palette, not the RGB value 0x00000f.

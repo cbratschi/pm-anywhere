@@ -196,10 +196,10 @@ func (g choiceIndicator) draw(dst *image.RGBA, clip image.Rectangle, a, b image.
     }
 
     const (
-        edge = choiceOuter
-        end = choiceSide - edge
+        edge  = choiceOuter
+        end   = choiceSide - edge
         inner = edge + choiceBevel
-        far = choiceSide - inner
+        far   = choiceSide - inner
     )
 
     if dpi != logicalDPI || b.X - a.X != choiceSide {
@@ -229,9 +229,9 @@ func (g choiceIndicator) draw(dst *image.RGBA, clip image.Rectangle, a, b image.
 func (g choiceIndicator) round(dst *image.RGBA, clip image.Rectangle, x, y, unit float32) {
     const (
         center = choiceSide / 2.0
-        outer = choiceSide / 2.0
-        inner = outer - choiceOuter
-        hole = inner - choiceOuter
+        outer  = choiceSide / 2.0
+        inner  = outer - choiceOuter
+        hole   = inner - choiceOuter
     )
 
     pen := vector.NewRasterizer(clip.Dx(), clip.Dy())

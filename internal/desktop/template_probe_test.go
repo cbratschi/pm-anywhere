@@ -6,10 +6,10 @@ import "fmt"
 // the first pointer gesture and verifies a second, independent dialog.
 func (w *window) checkTemplateWindow() error {
     const (
-        entryCount  = 8 // PMDLG packs four pairs of entry fields.
-        focusIndex  = 3 // Its iItemFocus points to the fourth child.
-        original    = "projects.xls"
-        typed       = "z"
+        entryCount = 8 // PMDLG packs four pairs of entry fields.
+        focusIndex = 3 // Its iItemFocus points to the fourth child.
+        original   = "projects.xls"
+        typed      = "z"
     )
 
     for _, button := range []string{"OK", "Cancel"} {

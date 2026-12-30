@@ -9,8 +9,8 @@ import (
 // edits through the same PM rules used in dialogs and ordinary clients.
 func TestCompoundEntry(t *testing.T) {
     const (
-        root = "C:\\"
-        page = "about:settings(general)"
+        root    = "C:\\"
+        page    = "about:settings(general)"
         tooLong = 1 // Exceed the current entry limit by a single byte.
     )
 
@@ -51,12 +51,12 @@ func TestCompoundEntry(t *testing.T) {
 // intercepted by inspecting the filename, label geometry or file bytes.
 func TestFilePointerInput(t *testing.T) {
     const (
-        name = "C:\\RANGE.BIN"
-        root = "C:\\"
-        size = 512 * 1024 // Half a MiB, enough for several worker slices.
-        width = 740       // Original layout with all fixture rows visible.
-        height = 408
-        insideX = 3       // Interior of the first visible letter, in pels.
+        name    = "C:\\RANGE.BIN"
+        root    = "C:\\"
+        size    = 512 * 1024 // Half a MiB, enough for several worker slices.
+        width   = 740        // Original layout with all fixture rows visible.
+        height  = 408
+        insideX = 3 // Interior of the first visible letter, in pels.
         insideY = 6
     )
 
