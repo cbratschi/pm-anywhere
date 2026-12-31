@@ -39,8 +39,9 @@ func TestLauncherTerminals(t *testing.T) {
     prompt, shell := terminals[0], terminals[1]
     expected := []string{"-prompt", filepath.Join(bin, "guest", "pmcmd", "PMCMD.EXE")}
 
-    if args := prompt.arguments(root, options); prompt.category != "Development" || !slices.Equal(args, expected) {
-        t.Fatal("command prompt", args)
+    if args := prompt.arguments(root, options); prompt.name != "PM Cmd" ||
+        prompt.category != "Development" || !slices.Equal(args, expected) {
+        t.Fatal("command prompt", prompt.name, prompt.category, args)
     }
 
     expected = []string{

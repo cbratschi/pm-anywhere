@@ -2,14 +2,15 @@ program PMCmd;
 {$H-}
 {$M 131072} { 128 KiB stack for nested command frames and environment copies. }
 
-{ PMCmd 1.0. A small OS/2 command interpreter for testing the same LX
+{ PM Cmd 1.0. A small OS/2 command interpreter for testing the same LX
   program under PM Anywhere and OS/2. All paths and handles belong to OS/2. }
 
 uses
-    Strings, OS2Def, OS2Base;
+    Strings, OS2Def, OS2Base, OS2PMApi;
 
 const
-    Title = 'PMCmd 1.0   OS/2 command prompt';
+    AppName = 'PM Cmd';
+    Title = AppName + ' 1.0   OS/2 command prompt';
     CRLF = #13#10;
     Console = 0; { Default HKBD and HVIO. }
     StdOut = 1; { Standard output HFILE. }
@@ -940,6 +941,7 @@ var
     RC: ULong;
 begin
     LoadEnvironment;
+    WinSetTitle(AppName);
     Display(Title + CRLF);
     Display('Type HELP for commands. Use EXIT to close the session.' + CRLF + CRLF);
     repeat

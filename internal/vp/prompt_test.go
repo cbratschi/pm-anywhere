@@ -31,7 +31,7 @@ func enterCommand(t *testing.T, m *pm.Machine, line string) {
 // TestPascalPrompt builds the OS/2 interpreter from source and exercises
 // keyboard input, VIO, file handles, drive selection and batch processing.
 func TestPascalPrompt(t *testing.T) {
-    const success = 0 // Virtual Pascal and PMCmd normal exit code.
+    const success = 0 // Virtual Pascal and PM Cmd normal exit code.
 
     source, err := os.ReadFile("../../examples/pascal/PMCMD.PAS")
 
@@ -73,6 +73,10 @@ func TestPascalPrompt(t *testing.T) {
 
     if err := m.Run(); err != nil {
         t.Fatal(err)
+    }
+
+    if m.Title() != "PM Cmd" || !strings.HasPrefix(ideText(t, m), "PM Cmd 1.0") {
+        t.Fatal("command prompt caption or welcome line", m.Title(), ideText(t, m))
     }
 
     for _, line := range []string{

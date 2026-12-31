@@ -132,7 +132,7 @@ to copy a file into the session. The interpreter starts offline. Closing
 the window or typing `exit` discards all changes, including new executables.
 The original host files are never updated.
 
-The command-line example builds [PMCmd 1.0](../examples/pascal/PMCMD.PAS) with the
+The command-line example builds [PM Cmd 1.0](../examples/pascal/PMCMD.PAS) with the
 project's Virtual Pascal compiler. The resulting OS/2 LX program reads
 keys with `KbdCharIn`, edits the line through VIO, lists files with
 `DosFindFirst` and `DosFindNext` and starts programs with `DosExecPgm`.
@@ -148,15 +148,15 @@ live prompt. The guest still owns an 80 by 25 screen. A full-screen VIO
 editor such as Virtual Pascal keeps its own navigation. Check scrollback
 and the effect of clearing the screen against a real OS/2 window.
 
-PMCmd and 4OS2 read the country record with `DosQueryCtryInfo`. A new
+PM Cmd and 4OS2 read the country record with `DosQueryCtryInfo`. A new
 session follows the host region or the browser's date locale. For example,
 Swiss settings give `27.11.23` and a 24-hour clock. The US version of
-PMCmd keeps the original command interpreter's dashes and `a` or `p` suffix.
+PM Cmd keeps the original command interpreter's dashes and `a` or `p` suffix.
 The format tables cover Switzerland, Germany, Austria, the United Kingdom
 and the United States. Other regions fall back to US English. The guest
 code page and the launcher's display language are separate settings.
 
-For a **Development → PMCmd** entry under Programs, build the interpreter
+For a **Development → PM Cmd** entry under Programs, build the interpreter
 once from the checkout root. Rebuild it after editing the Pascal source.
 
 ```sh

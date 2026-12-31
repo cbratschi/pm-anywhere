@@ -14,7 +14,7 @@ func launcherTerminals(executable string) []launcherApp {
     guests := filepath.Join(filepath.Dir(executable), "guest")
     shells := []launcherApp{{
         key:       "pmcmd",
-        name:      "PMCmd",
+        name:      "PM Cmd",
         category:  "Development",
         tags:      "System · OS/2 commands · batch files · history",
         detail:    "Pascal command interpreter with a temporary drive",
