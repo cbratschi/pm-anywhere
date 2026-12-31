@@ -20,8 +20,12 @@ const (
     profileFields
 )
 
-// profileTestPath is the default private name on a disposable guest drive.
-const profileTestPath = "C:\\PRIVATE.INI"
+// The editor queries the two boot paths. The private name is typed by the user.
+const (
+    profileTestUser   = "C:\\OS2\\OS2.INI"
+    profileTestSystem = "C:\\OS2\\OS2SYS.INI"
+    profileTestPath   = "C:\\PRIVATE.INI"
+)
 
 // openProfileEditor starts the original LX image with an optional private INI
 // from an earlier guest. Each start gets an independent virtual drive.
@@ -113,6 +117,25 @@ func profileBytes(t *testing.T, m *pm.Machine) []byte {
     return data
 }
 
+// checkProfileView checks the path, both selectors and the rendered value
+// after choosing a boot profile or opening a private file.
+func checkProfileView(t *testing.T, m *pm.Machine, path, app, key, value string) {
+    t.Helper()
+
+    fields := m.Canvas().Fields
+
+    if fields[profilePathField].Text != path || fields[profileApplication].Text != app ||
+        fields[profileKey].Text != key || fields[profileValue].Text != value {
+        t.Fatalf(
+            "profile %q, application %q, key %q, value %q",
+            fields[profilePathField].Text,
+            fields[profileApplication].Text,
+            fields[profileKey].Text,
+            fields[profileValue].Text,
+        )
+    }
+}
+
 // TestPascalProfile compiles and runs the PMApp editor on native and Wasm.
 // A partial hex edit must neither truncate another row nor drop embedded zeros.
 func TestPascalProfile(t *testing.T) {
@@ -143,12 +166,21 @@ func TestPascalProfile(t *testing.T) {
     profileInput(t, m, profileApplications, "PM_SystemFonts")
     profileInput(t, m, profileKeys, "WindowTitles")
 
-    if got := m.Canvas().Fields[profileValue].Text; got != "9.WarpSans Bold" {
-        t.Fatalf("unexpected user profile selection %q", got)
-    }
+    checkProfileView(t, m, profileTestUser, "PM_SystemFonts", "WindowTitles", "9.WarpSans Bold")
 
     profileAction(t, m, "System")
+    checkProfileView(t, m, profileTestSystem, "PM_SPOOLER", "DIR", "C:\\SPOOL;")
+
+    profileAction(t, m, "User")
+    checkProfileView(t, m, profileTestUser, "PM_ControlPanel", "Beep", "1")
+
+    profileInput(t, m, profilePathField, profileTestSystem)
     profileAction(t, m, "Open / create")
+    checkProfileView(t, m, profileTestSystem, "PM_SPOOLER", "DIR", "C:\\SPOOL;")
+
+    profileInput(t, m, profilePathField, profileTestPath)
+    profileAction(t, m, "Open / create")
+    checkProfileView(t, m, profileTestPath, "", "", "")
 
     empty := profileBytes(t, m)
 
@@ -193,6 +225,7 @@ func TestPascalProfile(t *testing.T) {
 
     reopened := openProfileEditor(t, result.EXE, updated)
 
+    profileInput(t, reopened, profilePathField, profileTestPath)
     profileAction(t, reopened, "Open / create")
     profileAction(t, reopened, "Next")
 

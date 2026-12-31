@@ -296,11 +296,19 @@ then the system file. A combined write updates the user file. Sharing a
 virtual drive shares its profile bytes. A new private workspace has its
 own settings and cannot edit a different program's workspace implicitly.
 
-New sessions seed [five PM_SystemFonts entries](https://web-docs.gsi.de/~kraemer/COLLECTION/OS2/gg244201.pdf#page=194)
-from the configured PM desktop faces. The system database starts empty.
-Installed printer drivers and Workplace Shell objects are outside this
-virtual system. A profile write changes what other Prf calls read.
-It does not reconfigure already drawn windows.
+On a new drive the user profile contains [five desktop font entries](https://web-docs.gsi.de/~kraemer/COLLECTION/OS2/gg244201.pdf#page=194)
+and [control panel values](https://www.bitsavers.org/pdf/ibm/pc/os2/OS2_3.x/G25H-7191-00_OS2_WARP_V3_Presentation_Manager_Programming_Reference_Volume_2_Oct94.pdf#page=988)
+from the guest's initial system metrics. The system profile contains the
+spool directory, spool count and logical port settings from IBM's
+[INISYS.RC example](https://web-docs.gsi.de/~kraemer/COLLECTION/OS2/gg244201.pdf#page=108).
+These defaults describe a subset of an OS/2 installation. No printer driver,
+physical port or host spooler is connected. A profile write affects later
+Prf queries. It does not reconfigure already drawn windows.
+
+Run `sh examples/run.sh pmini` to inspect the profiles. User and System show
+the paths returned by [PrfQueryProfile](https://www.edm2.com/os2api/Prf/PrfQueryProfile.html).
+To inspect another database, enter its path and choose **Open / create**.
+Use **Revert** to return to the current path and discard pending edits.
 
 The [binary codec](../runtime/profile_disk.go) uses the
 [documented community layout](https://old-file-viewer.bobpritchett.com/docs/os2-ini-format).

@@ -13,7 +13,7 @@ const
     AppTitle = 'PM INI Editor 1.0';
     Purpose = 'Inspect OS/2 application settings. Choose a profile, application and key. ' +
         'Type a new name to add an entry. Save writes text with its final zero or hex bytes exactly. ' +
-        'Revert discards edits. Open / create can create a private INI file.';
+        'Revert discards edits. Enter a different path and use Open / create for a private file.';
     NoResource = 0;
     NoProfile = 0;
     Handled = 0;
@@ -114,6 +114,7 @@ type
         PrivateFile, Updating, Hex, Loaded, Readable: Boolean;
         DataSize, Offset: LongInt;
         Original, CurrentApp, CurrentKey: String;
+        UserPath, SystemPath, CurrentPath: String;
         Apps, Keys: PNames;
         AppName, KeyName, Data, Path: PField;
         CaptionLine, FormatLine, Status: PLine;
@@ -262,6 +263,8 @@ var
     Action: PAction;
     LabelLine: PLine;
     Help: PHelpButton;
+    Files: PrfProfile;
+    UserName, SystemName: TText;
 begin
     Updating := True;
     Profile := NoProfile;
@@ -288,7 +291,17 @@ begin
     New(Action, InitAction(@Self, IdRevert, LeftX + ButtonStep, ActionY, '~Revert'));
     New(Help, Init(@Self, IdHelp, '~Help', HelpX, ActionY, ButtonWidth, ButtonHeight));
     inherited SetupWindow;
-    Path^.Display('C:\PRIVATE.INI');
+    Files.cchUserName := SizeOf(UserName);
+    Files.pszUserName := @UserName;
+    Files.cchSysName := SizeOf(SystemName);
+    Files.pszSysName := @SystemName;
+    UserPath := '';
+    SystemPath := '';
+    if PrfQueryProfile(HAnchor, @Files) then
+    begin
+        UserPath := StrPas(@UserName);
+        SystemPath := StrPas(@SystemName);
+    end;
     Switch(HINI_UserProfile, 'User profile');
 end;
 
@@ -308,16 +321,33 @@ begin
     if PrivateFile then PrfCloseProfile(Profile);
     Profile := Handle;
     PrivateFile := (Profile <> HINI_UserProfile) and (Profile <> HINI_SystemProfile);
+    if Handle = HINI_UserProfile then CurrentPath := UserPath
+    else if Handle = HINI_SystemProfile then CurrentPath := SystemPath
+    else CurrentPath := Title;
+    Path^.Display(CurrentPath);
     CaptionLine^.Display(Title);
     Refresh('', '');
 end;
 
 procedure TEditor.OpenPrivate;
+const
+    PathsEqual = 0; { StrIComp returns zero for a case-insensitive match. }
 var
-    Buffer: TText;
+    Buffer, Known: TText;
     Handle: HINI;
 begin
-    Handle := PrfOpenProfile(HAnchor, StrPCopy(Buffer, Path^.Value));
+    StrPCopy(Buffer, Path^.Value);
+    if StrIComp(Buffer, StrPCopy(Known, UserPath)) = PathsEqual then
+    begin
+        Switch(HINI_UserProfile, 'User profile');
+        Exit;
+    end;
+    if StrIComp(Buffer, StrPCopy(Known, SystemPath)) = PathsEqual then
+    begin
+        Switch(HINI_SystemProfile, 'System profile');
+        Exit;
+    end;
+    Handle := PrfOpenProfile(HAnchor, Buffer);
     if Handle = NoProfile then Status^.Display('Cannot open this private profile. Check the path and INI format.')
     else Switch(Handle, Path^.Value);
 end;
@@ -497,6 +527,11 @@ var
     Same: Boolean;
 begin
     if not Readable then Exit;
+    if Path^.Value <> CurrentPath then
+    begin
+        Status^.Display('Open the new path before editing, or revert to the current profile.');
+        Exit;
+    end;
     Section := AppName^.Value;
     Key := KeyName^.Value;
     if (Section = '') or (Key = '') then
@@ -562,7 +597,11 @@ begin
                 Render;
             end;
         IdSave: Save;
-        IdRevert: Refresh(CurrentApp, CurrentKey);
+        IdRevert:
+            begin
+                Path^.Display(CurrentPath);
+                Refresh(CurrentApp, CurrentKey);
+            end;
     else
         inherited WMCommand(Msg);
     end;
