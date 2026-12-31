@@ -76,6 +76,26 @@ func (m *Machine) KeyUp(ch rune, vk, modifiers int) error {
     return nil
 }
 
+// queueVideoMotion keeps only the latest adjacent physical mouse sample
+// while the guest renders a frame. A peek, a button edge or a guest post
+// protects the earlier QMSG and its desktop position from replacement.
+func (m *Machine) queueVideoMotion(move event) {
+    if len(m.queue) != 0 {
+        last := &m.queue[len(m.queue) - 1]
+
+        if last.serial == m.display.motionSerial && last.serial > m.queueSeen &&
+            last.event[0] == move[0] && last.event[1] == wmMouseMove {
+            *last = stampMessage(move, m.pointer, last.serial)
+
+            return
+        }
+    }
+
+    m.post(move)
+
+    m.display.motionSerial = m.queueSerial
+}
+
 // VideoButton forwards a physical PM button edge in logical top-left
 // client coordinates. The adapter supplies the PM ordinal and KC_* flags.
 // A release can land outside the client after pointer capture.

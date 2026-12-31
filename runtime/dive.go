@@ -34,6 +34,7 @@ type diveDisplay struct {
     blitter             diveBlitter
     held                map[int]event       // WM_CHAR presses awaiting release, keyed by PC scan code.
     buttons             [mouseButtons]event // Button releases owed to the video client.
+    motionSerial        uint64              // Last physical WM_MOUSEMOVE queued during a render turn.
 }
 
 // divePixelBytes is the stride of one true-color pixel. The linear screen
@@ -332,6 +333,7 @@ func (m *Machine) stopVideo() {
 
     d.preparing = nullHandle
     d.videoID = nullHandle
+    d.motionSerial = 0
     d.presented = false
     d.polls = 0
     d.clockWake = time.Time{}

@@ -117,7 +117,16 @@ func (m *Machine) pointerMotion(target, hit int) (bool, error) {
             m.post(event{target, wmMouseEnter, pt, flags})
         }
 
-        m.post(event{target, wmMouseMove, pt, hit | flags})
+        move := event{target, wmMouseMove, pt, hit | flags}
+
+        if target == m.clientHWND && m.display.pending && m.VideoInput() {
+            m.queueVideoMotion(move)
+
+            //the scheduled render turn will drain the queue without running the guest from a hover
+            return false, nil
+        }
+
+        m.post(move)
     }
 
     if len(m.queue) != 0 {
@@ -165,10 +174,10 @@ func (m *Machine) controlPointer(h int) {
     }
 }
 
-// TracksClientPointer includes registered clients and program-built
-// frames whose children supply their own splitter and resize pointers.
+// TracksClientPointer includes full-client video, registered clients and
+// program-built frames whose children supply their own splitter pointers.
 func (m *Machine) TracksClientPointer() bool {
-    return m.TracksImagePointer() || m.registeredClient() || m.documentPane() != nullHandle ||
+    return m.VideoInput() || m.TracksImagePointer() || m.registeredClient() || m.documentPane() != nullHandle ||
         m.modal != nil && m.modal.frame != nullHandle || m.hasChildFrames() ||
         m.hasClientPanes() && !m.InBrowser()
 }
@@ -191,6 +200,12 @@ func (m *Machine) MovePointer(x, y int) (bool, error) {
 
     if m.popupWindow() != nullHandle {
         return false, nil
+    }
+
+    if m.VideoInput() {
+        m.clientPoint(x, y)
+
+        return m.pointerMotion(m.clientHWND, htNormal)
     }
 
     if m.InBrowser() || m.overStrip(y) {

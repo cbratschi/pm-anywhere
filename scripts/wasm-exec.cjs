@@ -27,7 +27,14 @@ require(path.join(sdk, 'lib', 'wasm', 'wasm_exec.js'));
  */
 async function runTests() {
     const cpu = path.join(__dirname, '../web/vendor/cpu.wasm');
-    const fixtures = ['PMANYWHERE_TEST_4OS2', 'PMANYWHERE_TEST_BROWSERS'];
+    const fixtures = [
+        'PMANYWHERE_TEST_4OS2',
+        'PMANYWHERE_TEST_BILLARDGL',
+        'PMANYWHERE_TEST_BROWSERS',
+        'PMANYWHERE_TEST_CONTROLS',
+        'PMANYWHERE_TEST_GLUT',
+        'PMANYWHERE_TEST_PMTREE',
+    ];
 
     if (existsSync(cpu)) {
         globalThis.pmCPU = await require('../web/vendor/cpu.js')({

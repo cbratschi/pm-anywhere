@@ -199,6 +199,75 @@ const (
     videoPrimaryButton = 1
 )
 
+// TestVideoMotion samples a full drag while the renderer is busy. A peek
+// freezes the previous sample. Guest posts and button edges retain order.
+func TestVideoMotion(t *testing.T) {
+    const (
+        y         = videoClientHeight / 2
+        left      = 0 // First client column.
+        right     = videoClientWidth - 1
+        center    = videoClientWidth / 2
+        row       = (videoClientHeight - 1 - y) << wordBits
+        firstPair = 2 // WM_MOUSEENTER and a single coalesced WM_MOUSEMOVE.
+        qmsg      = clientDiveClock
+    )
+
+    m := newVideoMachine(t)
+    m.display.pending = true
+    h := m.clientHWND
+
+    if !m.TracksClientPointer() {
+        t.Fatal("visible DIVE client did not request mouse motion")
+    }
+
+    move := func(x int) {
+        t.Helper()
+
+        if paint, err := m.MovePointer(x, y); err != nil || paint {
+            t.Fatal("motion re-entered the renderer", paint, err)
+        }
+    }
+
+    for x := range videoClientWidth {
+        move(x)
+    }
+
+    if len(m.queue) != firstPair || m.retrieveMessage(true)[1] != wmMouseEnter ||
+        callOrdinal(t, m, queuePeek, pmAnchor, qmsg, nullHandle, queueAny, queueAny, queueKeep) != pmTrue {
+        t.Fatal("motion flood or missing enter", queuedEvents(m.queue))
+    }
+
+    first := m.queue[0]
+
+    move(center)
+
+    if !m.postVideoButton(videoPrimaryButton, center, y, noModifiers, true) {
+        t.Fatal("button press rejected")
+    }
+
+    move(left)
+    m.post(event{h, wmMouseMove, right | row, htNormal})
+    move(center)
+
+    if !m.postVideoButton(videoPrimaryButton, center, y, noModifiers, false) {
+        t.Fatal("button release rejected")
+    }
+
+    want := []event{
+        {h, wmMouseMove, right | row, htNormal},
+        {h, wmMouseMove, center | row, htNormal},
+        {h, wmButton1Down, center | row, noModifiers},
+        {h, wmMouseMove, left | row, htNormal},
+        {h, wmMouseMove, right | row, htNormal},
+        {h, wmMouseMove, center | row, htNormal},
+        {h, wmButton1Up, center | row, noModifiers},
+    }
+
+    if !slices.Equal(queuedEvents(m.queue), want) || m.queue[0] != first {
+        t.Fatal("video input changed a peeked sample or crossed an edge", queuedEvents(m.queue))
+    }
+}
+
 // TestVideoButton checks one physical press and release, including a
 // captured pointer leaving the client before the button is released.
 func TestVideoButton(t *testing.T) {
