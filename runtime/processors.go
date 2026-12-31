@@ -52,13 +52,10 @@ type computeTurn struct {
 // processorGroup owns secondary CPU state. Only the machine's calling
 // goroutine publishes writes and invokes guest API handlers.
 type processorGroup struct {
-    critical  int  // DosEnterCritSec nesting while a guest thread has exclusive execution.
-    pending   bool // A native owner returned to the host with ready background threads.
-    ranWorker bool // At least one worker ran during this host turn.
-    current   computeTurn
-    extra     []cpuUsage
-    stats     ParallelStats
-    pool      processorPool
+    current computeTurn
+    extra   []cpuUsage
+    stats   ParallelStats
+    pool    processorPool
 }
 
 // DefaultProcessors returns the host's available parallelism, bounded by
@@ -104,7 +101,7 @@ const (
 // on the original processor. Other workers cannot enter the protected code
 // during a probe, even when an application holds a lock across an import.
 func (m *Machine) canShareCPU() bool {
-    if m.parallel.critical != 0 ||
+    if m.process.critical.depth != 0 ||
         m.nestedWorkers != 0 ||
         m.process.mustComplete[m.workerID] != 0 {
         return false
@@ -159,7 +156,8 @@ func (m *Machine) hasUnstartedWorker() bool {
     return false
 }
 
-// yieldWorkers lets the host service input between compute groups.
+// yieldWorkers lets the host service input between worker turns, even
+// on a single processor.
 // Only an empty owner queue can yield. A synchronous sender or a modal
 // callback must return to its caller before a host event can run.
 //
@@ -167,7 +165,7 @@ func (m *Machine) hasUnstartedWorker() bool {
 // the frame they are initializing. Even if the owner used the entire slice,
 // a wake must advance at least one worker.
 func (m *Machine) yieldWorkers() {
-    if len(m.workers) == 0 || !m.parallel.ranWorker ||
+    if len(m.workers) == 0 || !m.pump.ranWorker ||
         m.frameHWND == nullHandle || m.modal != nil || m.depth != rootDepth ||
         m.workerID != mainThreadID || m.workerTIB != nullPointer ||
         m.manualFrame && m.pump.driving {
@@ -178,5 +176,5 @@ func (m *Machine) yieldWorkers() {
         return
     }
 
-    m.parallel.pending = true
+    m.pump.workerPending = true
 }

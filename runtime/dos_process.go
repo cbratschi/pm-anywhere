@@ -1,6 +1,9 @@
 package pm
 
-import "time"
+import (
+    "math"
+    "time"
+)
 
 // mainThreadID is the runtime's internal ID for the initial thread.
 // OS/2-visible TIDs are stored separately in guest information blocks.
@@ -299,25 +302,52 @@ func (m *Machine) dosWaitChild(p params) int {
     return m.waitChild(p)
 }
 
-// dosEnterCritSec keeps an exclusive region on the process CPU until the
-// last matching exit. Serial sessions already execute one thread at a time.
-func (m *Machine) dosEnterCritSec(_ params) int {
-    m.glEnterWorkerCritical()
+// criticalSection stores the process-wide owner and the WORD nesting
+// count specified by DosEnterCritSec. Zero depth means there is no owner.
+type criticalSection struct {
+    owner int
+    depth uint16
+}
 
-    if m.parallel != nil {
-        m.parallel.critical++
+// dosEnterCritSec keeps an exclusive region on the process CPU until the
+// last matching exit. A serial worker must also retain its turn.
+func (m *Machine) dosEnterCritSec(_ params) int {
+    section := &m.process.critical
+
+    if section.depth != 0 && section.owner != m.workerID {
+        //thread one may be handling a signal while another thread owns the section
+        return rcInvalidTID
     }
+
+    if section.depth == math.MaxUint16 {
+        return rcCriticalOverflow
+    }
+
+    section.owner = m.workerID
+
+    section.depth++
 
     return rcOK
 }
 
-// dosExitCritSec restores parallel eligibility after the outermost exit.
+// dosExitCritSec restores worker rotation and parallel eligibility after
+// the outermost exit. An idle rendering worker can yield at this boundary.
 func (m *Machine) dosExitCritSec(_ params) int {
-    if m.parallel != nil && m.parallel.critical > 0 {
-        m.parallel.critical--
+    section := &m.process.critical
+
+    if section.depth == 0 {
+        return rcCriticalUnderflow
     }
 
-    m.glExitWorkerCritical()
+    if section.owner != m.workerID {
+        return rcInvalidTID
+    }
+
+    section.depth--
+
+    if section.depth == 0 && m.workerID != mainThreadID {
+        m.glPollWorker()
+    }
 
     return rcOK
 }

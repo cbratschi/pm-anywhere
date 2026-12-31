@@ -53,7 +53,14 @@ func (pool *processorPool) advance(m *Machine) bool {
         return false
     }
 
-    check(m.budget >= 0 && time.Now().Before(m.deadline), "execution budget exceeded")
+    check(m.budget >= 0, "execution budget exceeded")
+
+    if !time.Now().Before(m.deadline) {
+        check(m.interactiveTurn(), "execution budget exceeded")
+
+        //return to the owning CPU for a host yield before any speculative work
+        return false
+    }
 
     for len(pool.lanes) < count {
         pool.lanes = append(pool.lanes, &workerCPU{

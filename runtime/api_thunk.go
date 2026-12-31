@@ -4,7 +4,6 @@ import (
     "os"
     "runtime"
     "strings"
-    "time"
 )
 
 // The optional flat ABI uses space between the existing trap tile and heap.
@@ -432,7 +431,8 @@ func (m *Machine) drainAPIThunks() bool {
     m.apiThunk.calls += used
     m.budget -= used
 
-    check(m.budget >= 0 && time.Now().Before(m.deadline), "execution budget exceeded")
+    check(m.budget >= 0, "execution budget exceeded")
+    m.checkReplayDeadline()
 
     clear(m.glFast.spans[:])
 
@@ -446,7 +446,7 @@ func (m *Machine) drainAPIThunks() bool {
         const deadlinePoll = 64 // Bound host replay time between deadline checks.
 
         if i % deadlinePoll == 0 {
-            check(time.Now().Before(m.deadline), "execution budget exceeded")
+            m.checkReplayDeadline()
         }
 
         record := data[i * apiThunkEntryBytes:]
@@ -510,7 +510,7 @@ func (m *Machine) drainAPIThunks() bool {
         }
     }
 
-    check(time.Now().Before(m.deadline), "execution budget exceeded")
+    m.checkReplayDeadline()
 
     if m.atMainRoot() {
         m.display.uninterrupted = 0

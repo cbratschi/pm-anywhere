@@ -20,10 +20,12 @@ const (
 // framePump separates cooperative background work from a suspended callback.
 // Only a host driving the interactive iterator may yield its current stack.
 type framePump struct {
-    work       frameWork
-    driving    bool // Inside an interactive host turn with frame polling enabled.
-    dispatch   bool // Running a worker from a PM message wait.
-    incomplete bool // The CPU paused inside a synchronous call before the next stable frame.
+    work          frameWork
+    driving       bool // Inside an interactive host turn with frame polling enabled.
+    dispatch      bool // Running a worker from a PM message wait.
+    incomplete    bool // The CPU paused inside a synchronous call before the next stable frame.
+    ranWorker     bool // At least one resident worker ran during this host turn.
+    workerPending bool // An idle PM queue can process input before the next ready worker.
 }
 
 // FramePending reports whether a synchronous callback still owns the frame.
@@ -32,11 +34,11 @@ func (m *Machine) FramePending() bool {
     return m.computing && m.pump.incomplete
 }
 
-// BackgroundReady reports pending frame or parallel worker turns. Hosts can
+// BackgroundReady reports pending frame or compute worker turns. Hosts can
 // deliver input first. Either path resumes the existing execution budget.
 func (m *Machine) BackgroundReady() bool {
     return !m.stopped && !m.computing &&
-        (m.pump.work == waitingFrame || m.parallel != nil && m.parallel.pending)
+        (m.pump.work == waitingFrame || m.pump.workerPending)
 }
 
 // WakeWorker runs a ready PM job or expired sleep. It reports whether the
@@ -125,9 +127,7 @@ func (m *Machine) runFrameWorker() {
 
     m.runWorker()
 
-    if m.parallel != nil {
-        m.parallel.ranWorker = true
-    }
+    m.pump.ranWorker = true
 }
 
 // frameTurnDone lets the open dialog handle input at its next message wait.

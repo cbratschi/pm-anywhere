@@ -85,6 +85,7 @@ type worker struct {
     base                  int // Zero before the first dispatch.
     ctx                   uintptr
     turn                  computeTurn   // Remaining x86 allowance after an interrupted compute burst.
+    frameClock            glFrameClock  // GL rendering and idle time since the last frame wake.
     serialAt              int           // Resume this thread on the process CPU at a known conflicting instruction.
     queue                 *Presentation // PM queue whose next message resumes this thread.
     suspended             bool
@@ -153,7 +154,7 @@ func (m *Machine) WakeDelay() int {
         return wakeMilliseconds(next)
     }
 
-    if m.rasterPending || m.parallel != nil && m.parallel.pending {
+    if m.rasterPending || m.pump.workerPending {
         return nextTurn
     }
 
@@ -248,8 +249,7 @@ func (m *Machine) resumeSleepers(now time.Time, elapsed time.Duration) bool {
 // workerExit unwinds only the current thread for DosExit(EXIT_THREAD).
 type workerExit struct{}
 
-// glWorkerFrameInterval yields a completed GL animation frame to the host
-// before the render worker can draw another, at most 60 frames per second.
+// glWorkerFrameInterval targets 60 turns per second including rendering.
 const glWorkerFrameInterval = time.Second / 60
 
 // workerBase leaves room for the heap and the virtual terminal. Each slot
@@ -481,8 +481,12 @@ func (m *Machine) releaseWorker(w worker) {
     delete(m.pmErrors.pending, w.id)
     delete(m.opengl.current, w.id)
     delete(m.opengl.workerPresented, w.id)
-    delete(m.opengl.workerCritical, w.id)
     delete(m.opengl.workerUnbound, w.id)
+    delete(m.process.mustComplete, w.id)
+
+    if m.process.critical.owner == w.id {
+        m.process.critical = criticalSection{}
+    }
 
     if m.media != nil {
         delete(m.media.ready, w.id)
@@ -544,8 +548,8 @@ func (m *Machine) atThreadRoot() bool {
 }
 
 // emulateSlices splits worker or raster computation in backend counter units.
-// A host repaint does not restart the instruction counter, the API budget or
-// the request deadline. A guest trap or fault ends the turn immediately.
+// Interactive workers can rotate at a safe boundary. Bounded jobs retain the
+// remaining count across repaints. A trap or fault ends the turn immediately.
 func (m *Machine) emulateSlices(pc int, remaining, quantum uintptr) int32 {
     const noTimeout = 0 // Use only the backend instruction or translation block counter.
 
@@ -565,12 +569,21 @@ func (m *Machine) emulateSlices(pc int, remaining, quantum uintptr) int32 {
         }
 
         if time.Now().After(m.sliceEnd) {
+            if m.AsyncWorkers && m.canRotateWorker() {
+                //let the owner reach its next message wait before accepting input
+                return rc
+            }
+
             m.yieldJob()
 
             m.sliceEnd = time.Now().Add(hostSlice)
         }
 
-        check(time.Now().Before(m.deadline), "execution budget exceeded")
+        if !time.Now().Before(m.deadline) {
+            check(m.interactiveTurn(), "execution budget exceeded")
+
+            m.yieldJob()
+        }
     }
 }
 
@@ -657,6 +670,10 @@ func (m *Machine) runWorker() {
         }
     }()
 
+    if _, presented := m.opengl.workerPresented[w.id]; presented && w.frameClock.started.IsZero() {
+        w.frameClock.started = time.Now()
+    }
+
     if m.execute() {
         return
     }
@@ -680,8 +697,8 @@ func (m *Machine) runWorker() {
         uc(ctxSave(m.handle, w.ctx))
 
         if m.opengl.workerPause {
-            m.opengl.workerPause = false
-            w.wake = time.Now().Add(glWorkerFrameInterval)
+            w.wake = w.frameClock.nextWake(time.Now(), m.opengl.workerIdle)
+            m.opengl.workerPause, m.opengl.workerIdle = false, false
             m.blocked = append(m.blocked, w)
         } else {
             m.workers = append(m.workers, w)

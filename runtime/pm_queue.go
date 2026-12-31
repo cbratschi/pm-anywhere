@@ -147,7 +147,7 @@ func (m *Machine) selectMessage(filter messageFilter, blocking bool) (int, int) 
         if m.atThreadRoot() || m.yieldUI == nil {
             m.queueWait = filter
 
-            if m.parallel != nil && m.AsyncWorkers {
+            if m.AsyncWorkers && (m.parallel != nil || m.interactiveTurn()) {
                 m.yieldWorkers()
             }
 

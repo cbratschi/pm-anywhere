@@ -257,6 +257,55 @@ func TestOpenGLLegacyWorkerBinding(t *testing.T) {
     }
 }
 
+// TestOpenGLFrameClock checks the scheduler without sleeping. The worker
+// should pay for one display interval including any work already done.
+func TestOpenGLFrameClock(t *testing.T) {
+    const (
+        idle         = true
+        swap         = false
+        shortestWait = time.Millisecond          // The host timer rounds to whole milliseconds.
+        fastFrame    = glWorkerFrameInterval / 2 // Drawing consumed half the interval.
+    )
+
+    start := time.Now()
+    clock := glFrameClock{}
+
+    if first := clock.nextWake(start, swap); first.Sub(start) != glWorkerFrameInterval {
+        t.Fatal("first swap did not establish a complete interval")
+    }
+
+    clock.started = start
+    next := clock.nextWake(start, idle)
+
+    if next.Sub(start) != shortestWait {
+        t.Fatal("an idle poll added a full frame")
+    }
+
+    if wake := clock.nextWake(start.Add(fastFrame), swap); wake.Sub(start) != glWorkerFrameInterval ||
+        !clock.started.IsZero() || clock.backoff != 0 {
+        t.Fatal("work and idle time counted twice, or stale pacing state")
+    }
+
+    clock.started = start
+    previous := time.Duration(0)
+
+    for elapsed := time.Duration(0); elapsed < glWorkerFrameInterval; elapsed += shortestWait {
+        pause := clock.nextWake(start.Add(elapsed), idle).Sub(start.Add(elapsed))
+
+        if pause < previous || pause > glWorkerFrameInterval {
+            t.Fatalf("invalid idle backoff from %v to %v", previous, pause)
+        }
+
+        previous = pause
+    }
+
+    late := start.Add(glWorkerFrameInterval + shortestWait)
+
+    if previous != glWorkerFrameInterval || clock.nextWake(late, swap).Sub(late) != shortestWait {
+        t.Fatal("idle poll did not back off or a late swap stalled the next frame")
+    }
+}
+
 // TestOpenGLWorkerCriticalYield checks that the idle yield is limited to an
 // actual frame-producing worker and occurs only at the last matching exit.
 func TestOpenGLWorkerCriticalYield(t *testing.T) {

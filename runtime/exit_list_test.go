@@ -168,6 +168,20 @@ func TestExitListRepeatedRegistration(t *testing.T) {
 // application's full run budget. The host can also close without invoking
 // a registered callback or entering the termination dispatcher.
 func TestExitListLimits(t *testing.T) {
+    t.Run("bounded", func(t *testing.T) {
+        checkExitListLimits(t, false)
+    })
+
+    t.Run("interactive", func(t *testing.T) {
+        checkExitListLimits(t, true)
+    })
+}
+
+// checkExitListLimits runs the same hostile termination routine with and
+// without resumable UI turns. Neither host can renew the cleanup deadline.
+func checkExitListLimits(t *testing.T, interactive bool) {
+    t.Helper()
+
     const (
         normalStatus = 0
         handler      = rasterPage + 64 // Beyond the main routine.
@@ -176,6 +190,10 @@ func TestExitListLimits(t *testing.T) {
     )
 
     m := exitTestMachine(t, normalStatus)
+
+    if interactive {
+        m.EnableInteractiveScheduling()
+    }
 
     m.write(handler, []byte{0xeb, 0xfe}) // JMP to the same instruction.
 
@@ -194,6 +212,10 @@ func TestExitListLimits(t *testing.T) {
     }
 
     forced := exitTestMachine(t, normalStatus)
+
+    if interactive {
+        forced.EnableInteractiveScheduling()
+    }
 
     if callOrdinal(t, forced, "DOSCALLS.296", exlstAdd, handler) != rcOK {
         t.Fatal("registration failed")

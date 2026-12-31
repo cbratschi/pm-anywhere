@@ -5,7 +5,6 @@ import (
     "os"
     "runtime"
     "strings"
-    "time"
 )
 
 // glFastArrayFlag marks a scalar index plus sampled client array values.
@@ -218,7 +217,7 @@ func (m *Machine) glFastTurn(pc int, count uintptr) (rc int32, next int, capture
     }
 
     for i := range used {
-        check(time.Now().Before(m.deadline), "execution budget exceeded")
+        m.checkReplayDeadline()
 
         call := &m.glFast.calls[i]
         slot := &m.imports[call.slot]

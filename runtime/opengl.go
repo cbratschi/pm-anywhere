@@ -277,8 +277,8 @@ type glState struct {
     contexts             map[int]*glContext
     current              map[int]int  // Indexed by guest thread ID, not host goroutine.
     workerPause          bool         // The active GL worker will yield after the current import.
+    workerIdle           bool         // A poll needs an owner turn, without starting a new frame.
     workerPresented      map[int]int  // Last yield call number for a worker that has published a frame.
-    workerCritical       map[int]int  // Nested critical-section depth for GL workers.
     workerUnbound        map[int]bool // An explicit worker unbind suppresses legacy context fallback.
     startupBudgetGranted bool         // One bounded first-context model-loading allowance.
 }
@@ -765,7 +765,7 @@ func (m *Machine) presentGL(g *glContext) {
 
         m.opengl.workerPresented[m.workerID] = m.Calls
 
-        if m.opengl.workerCritical[m.workerID] == 0 {
+        if m.process.critical.depth == 0 {
             m.opengl.workerPause = true
         }
     }

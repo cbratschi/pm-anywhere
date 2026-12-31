@@ -99,8 +99,9 @@ type Machine struct {
     AsyncFiles   bool // Yield WinFileDlg to a host that cannot block while picking a path.
     AsyncStartup bool // Yield between startup calls until the host can display the first view.
     AsyncFrames  bool // Let a host poll during worker jobs and software frame rendering.
-    AsyncWorkers bool // Host accepts input between parallel turns after startup.
+    AsyncWorkers bool // Host accepts input between worker turns after startup.
     pump         framePump
+    interactive  interactiveQueue
     fileRequest  string // Pending virtual picker mode, empty when idle.
     fileReply    string // Path passed back to the suspended WinFileDlg call.
 
@@ -358,6 +359,7 @@ func (m *Machine) Close() {
     }
 
     m.stopped = true
+    m.interactive = interactiveQueue{}
 
     if m.stopModal != nil {
         m.stopModal()
@@ -577,8 +579,8 @@ func (m *Machine) RunBatchWithEvents(poll func()) error {
     }
 }
 
-// Busy reports whether an explicitly enabled guest job yielded for a repaint.
-// The host must resume it with Run or cancel the session with Close.
+// Busy reports whether a guest yielded to the host with its call still
+// active. Resume it with Run or cancel with Close before another PM event.
 func (m *Machine) Busy() bool {
     return m.computing
 }
@@ -637,11 +639,11 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
         m.sliceEnd = now.Add(hostSlice)
     }
 
-    if m.parallel != nil && m.pendingWindow == nil {
-        m.parallel.pending = false
-        m.parallel.ranWorker = false
+    if m.pendingWindow == nil {
+        m.pump.workerPending = false
+        m.pump.ranWorker = false
 
-        if m.AsyncWorkers && !m.computing {
+        if m.AsyncWorkers && !m.computing && (m.parallel != nil || m.interactive.enabled) {
             m.sliceEnd = now.Add(inputSlice)
         }
     }
@@ -649,7 +651,8 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
     workerFrames := runtime.GOOS == "js" && m.AsyncFrames && (m.parallel != nil || m.rasterClient())
     mediaWaits := runtime.GOOS == "js" && m.Profile.VirtualMedia
 
-    if !m.canOpenModal && !m.AsyncStartup && !workerFrames && !mediaWaits && !m.Profile.TimedJobs {
+    if !m.interactive.enabled && !m.canOpenModal && !m.AsyncStartup &&
+        !workerFrames && !mediaWaits && !m.Profile.TimedJobs {
         return m.runSlice()
     }
 
@@ -659,7 +662,11 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
 
     m.pump.driving = m.AsyncFrames && !m.AsyncStartup && !m.Profile.TimedJobs
 
+    m.beginInteractiveTurn(now, limits, calls)
+
     result, ok := m.resume()
+
+    m.endInteractiveTurn()
 
     m.pump.driving = false
 
@@ -831,7 +838,7 @@ func (m *Machine) runSlice() (err error) {
             break
         }
 
-        if m.parallel != nil && m.parallel.pending {
+        if m.pump.workerPending {
             break
         }
 
@@ -1093,6 +1100,14 @@ func (m *Machine) execute() bool {
             return false
         }
 
+        if m.interactiveTurn() && (m.budget <= 0 || !now.Before(m.deadline)) {
+            //yield instead of terminating a guest that used its per-action allowance
+            m.yieldJob()
+
+            now = time.Now()
+            started = now
+        }
+
         if !parallel || m.parallel.current.remaining == 0 {
             m.budget--
         }
@@ -1246,9 +1261,26 @@ func (m *Machine) execute() bool {
         }
 
         //a translation block may end before the next PM call
-        if rc == ucSuccess && pc != nullPointer && !m.process.exiting &&
-            (cooperative || interactive || crossedImport || m.extendVideo(limit) ||
-                m.extendRaster(limit, filterInstructions) || m.extendAdapterScan(size)) {
+        if rc == ucSuccess && pc != nullPointer && computing && m.canRotateWorker() {
+            //a runnable PM worker can rotate without blocking its input thread
+            m.preempted = true
+
+            return false
+        }
+
+        if rc == ucSuccess && pc != nullPointer && !m.process.exiting {
+            if !cooperative && !interactive && !crossedImport && !m.extendVideo(limit) &&
+                !m.extendRaster(limit, filterInstructions) && !m.extendAdapterScan(size) {
+                check(m.interactiveTurn(), "guest stopped or instruction budget reached at %#x", pc)
+
+                //keep normal event delivery atomic until a computation outlasts its CPU turn
+                if !time.Now().Before(m.sliceEnd) {
+                    m.yieldJob()
+
+                    started = time.Now()
+                }
+            }
+
             if interactive && limit > encodingInstructions {
                 //subsequent chunks bound host latency during a long encoding pass
                 limit = encodingInstructions

@@ -28,6 +28,7 @@ type processState struct {
     pendingSignals int                          // Bits indexed by the OS/2 signal numbers.
     signals        [signalFlagC + 1]guestSignal // Legacy dispositions and arguments by OS/2 signal number.
     mustComplete   map[int]int                  // Nesting by guest thread, with ID zero for the main thread.
+    critical       criticalSection              // Shared by serial and parallel execution.
     mainSuspended  bool
     activeStack    int // Byte length of the active worker mapping, including its TIB.
 }

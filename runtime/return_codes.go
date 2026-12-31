@@ -68,6 +68,8 @@ const (
     rcThreadNotTerminated = 294 // ERROR_THREAD_NOT_TERMINATED
     rcInvalidPID          = 303 // ERROR_INVALID_PROCID
     rcInvalidTID          = 309 // ERROR_INVALID_THREADID
+    rcCriticalOverflow    = 484 // ERROR_CRITSEC_OVERFLOW
+    rcCriticalUnderflow   = 485 // ERROR_CRITSEC_UNDERFLOW
     rcNestingTooDeep      = 650 // ERROR_NESTING_TOO_DEEP
 )
 
