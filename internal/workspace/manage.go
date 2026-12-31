@@ -4,6 +4,7 @@ import (
     "fmt"
     "sort"
 
+    "pmanywhere/program"
     pm "pmanywhere/runtime"
 )
 
@@ -194,6 +195,30 @@ func (p *Profile) ForgetMount(letter string) error {
 // existing file or displacing an available or pending drive. The checkpoint
 // uses the C: drive alone so it cannot synchronize the validation snapshots.
 func (p *Profile) ImportFile(name string, data []byte) error {
+    return p.importIntoDrive(func(d *pm.Drive) error {
+        if _, err := d.CopyFile(name); err == nil {
+            return fmt.Errorf("virtual file already exists: %s", name)
+        }
+
+        _, err := d.Put(name, data)
+
+        return err
+    })
+}
+
+// ImportZIP restores a complete folder and its OS/2 metadata to the private
+// guest volume. Collisions and malformed archives leave the profile intact.
+func (p *Profile) ImportZIP(name string, data []byte) error {
+    return p.importIntoDrive(func(d *pm.Drive) error {
+        _, err := program.ImportZIP(d, name, data)
+
+        return err
+    })
+}
+
+// importIntoDrive validates the saved drive and mount limits around one
+// explicit import, without writing to any remembered host directories.
+func (p *Profile) importIntoDrive(add func(*pm.Drive) error) error {
     if p.state.Native != nil && p.state.Native.Pending != nil {
         return fmt.Errorf("export or resolve the pending C drive changes before importing files")
     }
@@ -208,11 +233,7 @@ func (p *Profile) ImportFile(name string, data []byte) error {
         return err
     }
 
-    if _, err := d.CopyFile(name); err == nil {
-        return fmt.Errorf("virtual file already exists: %s", name)
-    }
-
-    if _, err := d.Put(name, data); err != nil {
+    if err := add(d); err != nil {
         return err
     }
 

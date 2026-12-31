@@ -36,23 +36,15 @@ func supplyStarterFiles(d *pm.Drive, base string, archive []byte, member string)
     )
 
     if !d.HasPath(root + folder) {
-        entries, times, err := program.ArchiveSnapshot(archive, member)
+        tree, err := program.ApplicationTree(archive, member)
 
         if err != nil {
             return err
         }
 
-        if entries != nil {
-            prefix, err := d.AddFolder(folder, entries)
-
-            if err != nil {
+        if tree.Entries != nil {
+            if _, err := tree.Install(d, folder); err != nil {
                 return err
-            }
-
-            if prefix != "" {
-                for name, modified := range times {
-                    d.SetModified(prefix + "\\" + strings.ReplaceAll(name, "/", "\\"), modified)
-                }
             }
         }
     }

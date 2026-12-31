@@ -34,6 +34,7 @@ type options struct {
     desktop.Options
     path, member, guestArgs, export string
     importDir                       string // Optional relative guest directory for the selected documents.
+    exportZIP                       bool   // Explicit ZIP export including OS/2 extended attributes.
     zipFolder                       bool   // Include the selected EXE's complete ZIP subtree.
     imports, mounts                 []string
     rwMounts                        []string
@@ -86,6 +87,7 @@ func main() {
         "",
         "copy C:\\guest-file=host-file after a successful exit (new host file only)",
     )
+    flag.BoolVar(&o.exportZIP, "export-zip", false, "include OS/2 extended attributes in a ZIP with -export")
     flag.StringVar(&o.Language, "lang", "en", "host interface language (en or de)")
     flag.StringVar(&o.Theme, "theme", "warp4", "warp4, warp3, candybarz, ecs or native")
 
@@ -195,6 +197,11 @@ func main() {
     license := flag.Bool("font-license", false, "print the bundled Workplace Sans notice and exit")
 
     flag.Parse()
+
+    if o.exportZIP && o.export == "" {
+        fmt.Fprintln(os.Stderr, "-export-zip requires -export")
+        os.Exit(launchFailure)
+    }
 
     if *prompt != "" || len(tools) != 0 {
         if err := runPrompt(*prompt, o, tools); err != nil {
@@ -668,7 +675,10 @@ func start(o options) (int, error) {
     defer m.Close()
 
     m.SetSessionPrograms(inputs.SessionImages)
-    inputs.Times.Apply(m.Drive)
+
+    if err := inputs.ApplyMetadata(m.Drive); err != nil {
+        return launchFailure, err
+    }
 
     if strings.EqualFold(filepath.Base(o.path), program.PMViewInstaller) {
         if err := program.PMViewFiles(m.Drive, archive); err != nil {
@@ -958,7 +968,7 @@ func start(o options) (int, error) {
     }
 
     if m.ExitCode == 0 && o.export != "" {
-        if err := exportCopy(m.Drive, o.export); err != nil {
+        if err := exportCopy(m.Drive, o.export, o.exportZIP); err != nil {
             return 1, err
         }
     }
@@ -967,8 +977,9 @@ func start(o options) (int, error) {
 }
 
 // exportCopy uses only the host-supplied destination. O_EXCL protects
-// existing files, including input documents and symbolic links.
-func exportCopy(d *pm.Drive, spec string) error {
+// existing files, including input documents and symbolic links. With asZIP,
+// the selected file and its original OS/2 EAs are saved in a ZIP archive.
+func exportCopy(d *pm.Drive, spec string, asZIP bool) error {
     name, path, ok := strings.Cut(spec, "=")
 
     if !ok || name == "" || path == "" {
@@ -981,18 +992,13 @@ func exportCopy(d *pm.Drive, spec string) error {
         return err
     }
 
-    f, err := os.OpenFile(path, os.O_WRONLY | os.O_CREATE | os.O_EXCL, 0600)
+    if asZIP {
+        data, err = exportArchive(d, name, data)
 
-    if err != nil {
-        return err
+        if err != nil {
+            return err
+        }
     }
 
-    _, writeErr := f.Write(data)
-    closeErr := f.Close()
-
-    if writeErr != nil {
-        return writeErr
-    }
-
-    return closeErr
+    return exportLauncherFile(path, data)
 }

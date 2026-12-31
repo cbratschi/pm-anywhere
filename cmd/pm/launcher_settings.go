@@ -171,7 +171,7 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
         kind, remainder, _ := strings.Cut(action, " ")
 
         switch kind {
-            case "import":
+            case "import", "importZIP":
                 var data []byte
 
                 basename := filepath.Base(remainder)
@@ -184,11 +184,17 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
 
                 data, err = program.ReadFile(remainder)
 
-                if err == nil {
+                if err != nil {
+                    break
+                }
+
+                if kind == "importZIP" {
+                    err = profile.ImportZIP(basename, data)
+                } else {
                     err = profile.ImportFile("C:\\IMPORT\\" + basename, data)
                 }
 
-            case "export":
+            case "export", "exportZIP":
                 index, dest, _ := strings.Cut(remainder, " ")
 
                 var row int
@@ -197,6 +203,10 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
                     var data []byte
 
                     data, err = drive.CopyVolumeFile(files[row])
+
+                    if err == nil && kind == "exportZIP" {
+                        data, err = exportArchive(drive, files[row], data)
+                    }
 
                     if err == nil {
                         err = exportLauncherFile(dest, data)

@@ -1184,20 +1184,17 @@ proc workspacePicker {theme name legacy prepared mountFirst warnings count args}
     bind $tree <Double-1> {workspaceViewFile %x %y}
     bind $tree <Return> workspaceViewFile
     ttk::frame $t.files.buttons -style Launcher.TFrame
-    ttk::button $t.files.buttons.import -style Launcher.TButton -text "Import into C:\\IMPORT…" -command {
+    ttk::button $t.files.buttons.import -style Launcher.TButton -text "Import file…" -command {
         set path [tk_getOpenFile -parent .workspace]
         if {$path ne ""} {set ::workspaceChoice "import $path"}
     }
     ttk::button $t.files.buttons.view -style Launcher.TButton -text "View file…" -command workspaceViewFile
-    ttk::button $t.files.buttons.export -style Launcher.TButton -text "Export selected file…" -command {
-        set tree .workspace.tabs.files.table.rows
-        set row [lindex [$tree selection] 0]
-        if {$row ne ""} {
-            set name [lindex [split [$tree item $row -text] "\\"] end]
-            set path [tk_getSaveFile -parent .workspace -initialfile $name]
-            if {$path ne ""} {set ::workspaceChoice "export $row $path"}
-        }
+    ttk::button $t.files.buttons.importZIP -style Launcher.TButton -text "Import ZIP…" -command {
+        set path [tk_getOpenFile -parent .workspace -filetypes {{{ZIP archives} {.zip .ZIP}}}]
+        if {$path ne ""} {set ::workspaceChoice "importZIP $path"}
     }
+    ttk::button $t.files.buttons.export -style Launcher.TButton -text "Export file…" -command {workspaceExport export}
+    ttk::button $t.files.buttons.exportZIP -style Launcher.TButton -text "ZIP + EAs…" -command {workspaceExport exportZIP}
     ttk::button $t.files.buttons.finder -style Launcher.TButton -text $::launcherFolderLabel -command {
         if {$::workspaceLegacy} {
             if {[tk_messageBox -parent .workspace -type yesno -icon question -message "Convert this legacy workspace to real C: files and SQLite metadata? The complete original image is retained in a verified compressed backup."] eq "yes"} {set ::workspaceChoice migrate}
@@ -1206,8 +1203,12 @@ proc workspacePicker {theme name legacy prepared mountFirst warnings count args}
         }
     }
     set ::workspaceLegacy $legacy
-    if {$prepared} {$t.files.buttons.import configure -state disabled}
-    pack $t.files.buttons.view $t.files.buttons.import $t.files.buttons.export $t.files.buttons.finder -side left -padx {0 8}
+    if {$prepared} {
+        $t.files.buttons.import configure -state disabled
+        $t.files.buttons.importZIP configure -state disabled
+    }
+    pack $t.files.buttons.view $t.files.buttons.import $t.files.buttons.importZIP \
+        $t.files.buttons.export $t.files.buttons.exportZIP $t.files.buttons.finder -side left -padx {0 8}
     pack $t.files.buttons -side bottom -fill x -pady 8
     pack $t.files.table -fill both -expand 1
     pack $t.files -fill both -expand 1 -pady {0 4}
@@ -1290,6 +1291,18 @@ proc workspaceFilterFiles {} {
         }
     }
 }
+
+# Export the same selected row in either raw or EA-preserving form.
+proc workspaceExport {action} {
+    set tree .workspace.tabs.files.table.rows
+    set row [lindex [$tree selection] 0]
+    if {$row eq ""} {return}
+    set name [lindex [split [$tree item $row -text] "\\"] end]
+    if {$action eq "exportZIP"} {append name .zip}
+    set path [tk_getSaveFile -parent .workspace -initialfile $name]
+    if {$path ne ""} {set ::workspaceChoice "$action $row $path"}
+}
+
 # A double-click must hit a data row. Return and View file use the
 # current selection even when the pointer is elsewhere.
 proc workspaceViewFile {{x ""} {y ""}} {
