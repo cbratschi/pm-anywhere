@@ -1022,3 +1022,77 @@ async function audioDrain() {
 }
 
 test('Web Audio waits for both tracks but releases stalled output', audioDrain);
+
+/** Exercises a scaled DIVE hover, captured drag and departure in event order. */
+function videoPointer() {
+    const primaryMask = 1; // Browser buttons bit for the left mouse button.
+    const primaryButton = 1; // OS/2 button ordinal.
+    const noButtons = 0; // All browser buttons released.
+    const noModifiers = 0; // No PM keyboard flags.
+    const pointerId = 7; // Stable browser pointer through the captured gesture.
+    const bounds = { left: 12, top: 30, width: 480, height: 300 }; // VGA at 150 percent.
+    const actions = [];
+    const listeners = new Map();
+    const captured = new Map();
+    const bitmap = {};
+    const client = {
+        clientWidth: 320,
+        clientHeight: 200,
+        getBoundingClientRect: () => bounds,
+        contains: (target) => target === bitmap || target === client,
+        setPointerCapture: (id) => assert.equal(id, pointerId),
+        addEventListener: (name, handler) => captured.set(name, handler),
+        removeEventListener: (name) => captured.delete(name),
+    };
+    const guest = { videoInput: true };
+    const context = script('client.js', {
+        guest,
+        client,
+        bitmap,
+        running: true,
+        document: { addEventListener: (name, handler) => listeners.set(name, handler) },
+        pointerFlags: () => noModifiers,
+        send: (...args) => actions.push(args),
+    });
+    const hover = {
+        pointerId,
+        isPrimary: true,
+        target: bitmap,
+        clientX: 42,
+        clientY: 60,
+        type: 'pointermove',
+    };
+    const drag = { ...hover, clientX: 27, clientY: 75, buttons: primaryMask };
+    const leave = { ...hover, type: 'pointerout', clientX: 9, relatedTarget: null };
+    const move = listeners.get('pointermove');
+    const out = listeners.get('pointerout');
+
+    move(hover);
+    context.pressVideo({
+        ...hover,
+        type: 'pointerdown',
+        buttons: primaryMask,
+        preventDefault() {},
+    });
+    captured.get('pointermove')(drag);
+    move(drag);
+    out({ ...leave, relatedTarget: client });
+    captured.get('pointerup')({ ...drag, type: 'pointerup', buttons: noButtons });
+    out(leave);
+    move({ ...hover, isPrimary: false });
+
+    guest.videoInput = false;
+
+    move(hover);
+
+    assert.equal(captured.size, 0);
+    assert.deepEqual(actions, [
+        ['move', 20, 20, 'move'],
+        ['videoButton', primaryButton, 20, 20, noModifiers, true],
+        ['move', 10, 30, 'move'],
+        ['videoButton', primaryButton, 10, 30, noModifiers, false],
+        ['move', -2, 20, 'leave'],
+    ]);
+}
+
+test('DIVE movement uses the same position and order as button edges', videoPointer);

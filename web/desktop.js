@@ -859,7 +859,7 @@ function presentTask(task) {
 
     if (task === active && !openMenu && !node.hidden) {
         frame.focus();
-        sendTo(task, 'active', { selected: true });
+        sendTo(task, 'active', { selected: true, firstPaint: true });
     }
 }
 
@@ -1002,7 +1002,14 @@ function onSessionMessage(event) {
             const { input, launches } = data.start;
 
             for (const program of launches) {
-                launch(task.key, { start: { ...program, input }, family: task.family });
+                if (program.find) {
+                    const name = local('Find Objects', 'Objekte suchen');
+
+                    //a shell window receives no program, document bytes or DLLs
+                    launch(null, { start: { name, find: program.find }, family: task.family });
+                } else {
+                    launch(task.key, { start: { ...program, input }, family: task.family });
+                }
             }
 
             break;

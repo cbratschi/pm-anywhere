@@ -1,9 +1,11 @@
 package main
 
 import (
+    "errors"
     "strings"
     "syscall/js"
 
+    "pmanywhere/internal/drivequota"
     pm "pmanywhere/runtime"
 )
 
@@ -57,15 +59,33 @@ func sessionResult(starts []*pm.SessionStart) map[string]any {
     return result
 }
 
-// sessionView copies each original image once. Documents and libraries
-// share one snapshot, even when the command started different programs.
+// sessionView copies each original image once. Only program launches
+// share the document and library inputs. A shell search has a separate
+// snapshot of visible virtual names, even in a mixed launch sequence.
 func sessionView(starts []*pm.SessionStart) map[string]any {
-    start := starts[0]
-    inputs := make([]any, 0, sessionStride * (len(start.Libraries) + len(start.Files)))
+    inputs := make([]any, 0)
     launches := make([]any, len(starts))
     images := make(map[string]js.Value)
 
+    var program *pm.SessionStart
+
     for i, session := range starts {
+        if find := session.Find; find != nil {
+            launches[i] = map[string]any{
+                "find": map[string]any{
+                    "folder":  find.Folder,
+                    "folders": searchNames(find.Folders),
+                    "files":   searchNames(find.Files),
+                },
+            }
+
+            continue
+        }
+
+        if program == nil {
+            program = session
+        }
+
         image, present := images[session.Name]
 
         if !present {
@@ -80,9 +100,11 @@ func sessionView(starts []*pm.SessionStart) map[string]any {
         }
     }
 
-    for _, group := range []map[string][]byte{start.Libraries, start.Files} {
-        for name, data := range group {
-            inputs = append(inputs, name, sessionBytes(data), sessionBytes(start.Status[name]))
+    if program != nil {
+        for _, group := range []map[string][]byte{program.Libraries, program.Files} {
+            for name, data := range group {
+                inputs = append(inputs, name, sessionBytes(data), sessionBytes(program.Status[name]))
+            }
         }
     }
 
@@ -90,4 +112,44 @@ func sessionView(starts []*pm.SessionStart) map[string]any {
         "input":    inputs,
         "launches": launches,
     }
+}
+
+// searchNames makes an ordinary structured-clone array of virtual paths.
+func searchNames(names []string) []any {
+    values := make([]any, len(names))
+
+    for i, name := range names {
+        values[i] = name
+    }
+
+    return values
+}
+
+// openObjectSearch checks the transfer bounds before allocating the list.
+// The runtime validates the names, folder membership and initial selection.
+func openObjectSearch(data js.Value) (*pm.Machine, error) {
+    var scope pm.ObjectSearch
+
+    folder := data.Get("folder")
+    folders := data.Get("folders")
+    files := data.Get("files")
+    array := js.Global().Get("Array")
+
+    if folder.Type() != js.TypeString || !array.Call("isArray", folders).Bool() ||
+        !array.Call("isArray", files).Bool() || folders.Length() > drivequota.Directories ||
+        files.Length() > drivequota.Files {
+        return nil, errors.New("invalid Find Objects request")
+    }
+
+    scope.Folder = folder.String()
+
+    for i := range folders.Length() {
+        scope.Folders = append(scope.Folders, folders.Index(i).String())
+    }
+
+    for i := range files.Length() {
+        scope.Files = append(scope.Files, files.Index(i).String())
+    }
+
+    return scope.Open()
 }

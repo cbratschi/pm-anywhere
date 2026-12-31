@@ -919,11 +919,29 @@ function playBackground(result) {
 }
 
 /**
+ * Transfers PM focus only when the requested control has a live DOM field.
+ * A painted client has no editor to focus.
+ */
+function focusRequestedField() {
+    const client = guest?.canvas ?? guest?.browser;
+    const view = [client, guest?.strip].find((surface) =>
+        surface?.fields?.some((field) => field.handle === surface.focus),
+    );
+
+    if (view) {
+        focusClientControl(view);
+    }
+}
+
+/**
  * Dispatches an input or command to the current guest session.
  */
 function send(...args) {
     //an object window takes no input or resize events while waiting for sound permission
-    if (guest?.audioOnly && !['workerWake', 'quit', 'load', 'loadSession'].includes(args[0])) {
+    if (
+        guest?.audioOnly &&
+        !['workerWake', 'quit', 'load', 'loadSession', 'loadFind'].includes(args[0])
+    ) {
         return;
     }
 
@@ -1217,7 +1235,7 @@ function send(...args) {
             render(
                 opened ||
                     transition ||
-                    ['load', 'loadSession', 'snapshot', 'theme'].includes(args[0]),
+                    ['load', 'loadSession', 'loadFind', 'snapshot', 'theme'].includes(args[0]),
                 desktop && (depth < previousDepth || (args[0] === 'theme' && !transition)),
                 keepFields,
             );
@@ -1262,13 +1280,7 @@ function send(...args) {
                 !document.querySelector('dialog[open]') &&
                 !document.body.classList.contains('inactive')
             ) {
-                const view = [client, guest.strip].find((surface) =>
-                    surface?.fields?.some((field) => field.handle === surface.focus),
-                );
-
-                if (view) {
-                    focusClientControl(view);
-                }
+                focusRequestedField();
             }
 
             if (depth < previousDepth) {
@@ -1306,11 +1318,10 @@ function load(name, data, member = '', ...input) {
 }
 
 /**
- * Presents the first frame for an explicit load or an independent session.
- * An independent session opens only the document selected by the guest.
- * @param {'load'|'loadSession'} action Runtime load operation.
- * @param {string} name Selected image or archive.
- * @param {Uint8Array} data Authorized executable or archive bytes.
+ * Presents the first frame of a program, reader or Workplace Shell search.
+ * @param {'load'|'loadSession'|'loadFind'} action Runtime load operation.
+ * @param {string} name Selected image, archive or system window title.
+ * @param {Uint8Array|object} data Authorized bytes or a snapshot of virtual names.
  * @param {string|object} member Archive entry, launcher settings or independent session document.
  * @param {Array<string|Uint8Array>} input Guest names and contents, each
  * followed by OS/2 file status for independent sessions.
@@ -2392,7 +2403,11 @@ async function startProgram(data) {
     }
 
     if (data.start) {
-        const { name, image, input, arguments: line } = data.start;
+        const { name, image, input, arguments: line, find } = data.start;
+
+        if (find) {
+            return loadImage('loadFind', name, find, '', []);
+        }
 
         return loadImage('loadSession', name, image, line, input);
     }
@@ -2543,6 +2558,19 @@ function onDesktopMessage(event) {
                     //hidden frames cannot measure a theme change until restored
                     fitDialog(frame, guest.canvas, false);
                     restyleOwners(el('stylePicker').value);
+                }
+
+                //the initial PM focus request can arrive while the iframe is hidden
+                if (
+                    data.firstPaint &&
+                    running &&
+                    document.hasFocus() &&
+                    document.activeElement === document.body &&
+                    !(guest?.canvas ?? guest?.browser)?.popup &&
+                    !menu &&
+                    !document.querySelector('dialog[open]')
+                ) {
+                    focusRequestedField();
                 }
 
                 vpWindow?.focus();

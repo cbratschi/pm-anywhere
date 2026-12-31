@@ -472,6 +472,22 @@ func action(_ js.Value, args []js.Value) (result any) {
 
             return members
 
+        case "loadFind":
+            search, err := openObjectSearch(args[2])
+
+            if err != nil {
+                return err.Error()
+            }
+
+            if guest != nil {
+                guest.Close()
+            }
+
+            guest = search
+            lastBitmap, lastPreview = nil, nil
+
+            return startupView()
+
         case "load", "loadSession":
             independent := args[0].String() == "loadSession"
             selection := args[3]
@@ -645,6 +661,8 @@ func action(_ js.Value, args []js.Value) (result any) {
                 }
             }
 
+            guest.EnableInteractiveScheduling()
+
             guest.AsyncFrames = true
             guest.AsyncStartup = true
 
@@ -696,12 +714,31 @@ func action(_ js.Value, args []js.Value) (result any) {
                 err = guest.ToolbarKey(args[1].Int())
             }
 
-        case "desktopCommand", "desktopToolbarButton", "desktopToolbarKey", "desktopToolbarPointer":
+        case "desktopCommand", "desktopToolbarButton", "desktopToolbarKey", "desktopToolbarPointer",
+            "desktopPopupClickAt", "desktopPopupKey":
             var starts []*pm.SessionStart
 
             switch args[0].String() {
                 case "desktopCommand":
                     starts, err = guest.SessionStarts(args[1].Int(), nextSessionID, desktopSessionSlots)
+
+                case "desktopPopupClickAt":
+                    starts, err = guest.PopupClickStarts(
+                        args[1].Int(),
+                        args[2].Int(),
+                        args[3].Int(),
+                        nextSessionID,
+                        desktopSessionSlots,
+                    )
+
+                case "desktopPopupKey":
+                    starts, err = guest.KeyStarts(
+                        rune(args[1].Int()),
+                        args[2].Int(),
+                        args[3].Int(),
+                        nextSessionID,
+                        desktopSessionSlots,
+                    )
 
                 case "desktopToolbarPointer":
                     starts, err = guest.ToolbarPointerStarts(
@@ -746,14 +783,15 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "workerWake":
             before := guest.Presentation
             drawing := guest.Drawing
+            title := guest.HostTitle()
             changed, err := guest.WakeWorker()
 
             if err != nil {
                 return err.Error()
             }
 
-            if !changed ||
-                guest.VideoPending() && guest.Presentation == before && guest.Drawing == drawing {
+            if guest.HostTitle() == title && (!changed ||
+                guest.VideoPending() && guest.Presentation == before && guest.Drawing == drawing) {
                 result := map[string]any{
                     "unchanged":  true,
                     "background": guest.BackgroundReady() || guest.VideoPending(),
@@ -777,7 +815,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                 return startupView()
             }
 
-            title := guest.Title()
+            title := guest.HostTitle()
             frame := guest.FrameHandle()
 
             err = guest.Run()
@@ -785,7 +823,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             //a worker can close its display while the parent job is still busy
             if err == nil && guest.Busy() && !guest.FramePending() &&
                 guest.Drawing == nil && lastBitmap == nil &&
-                guest.FrameHandle() == frame && guest.Title() == title {
+                guest.FrameHandle() == frame && guest.HostTitle() == title {
                 return map[string]any{
                     "busy":      true,
                     "unchanged": true,

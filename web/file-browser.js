@@ -465,7 +465,8 @@ function movePopup(e) {
 function pressPopup(event) {
     const layer = event.currentTarget;
     const handle = Number(layer.dataset.handle);
-    const action = event.type === 'contextmenu' ? 'popupContextAt' : 'popupClickAt';
+    const click = desktop ? 'desktopPopupClickAt' : 'popupClickAt';
+    const action = event.type === 'contextmenu' ? 'popupContextAt' : click;
     const x = Math.floor(event.offsetX);
     const y = Math.floor(event.offsetY + layer.scrollTop);
 

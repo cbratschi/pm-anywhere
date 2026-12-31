@@ -579,7 +579,7 @@ func ownerStyle(depth, dpi int) map[string]any {
 func view(first bool) map[string]any {
     audio := audioPackets()
     result := map[string]any{
-        "title":         guest.Title(),
+        "title":         guest.HostTitle(),
         "audioOnly":     guest.AudioOnly(),
         "code":          guest.ExitCode,
         "previousFrame": guest.HasPreviousFrame(),

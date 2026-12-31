@@ -997,6 +997,46 @@ document.addEventListener('pointerdown', pressClientButton);
 const videoButtons = [1, 2, 4];
 
 /**
+ * Maps a video event to logical PM client pixels, including captured positions
+ * outside the image. Both button edges and motion use this transform.
+ * @param {PointerEvent} event Pointer sample in viewport coordinates.
+ * @returns {number[]} Client coordinates measured from the top left.
+ */
+function videoPoint(event) {
+    const rect = client.getBoundingClientRect();
+
+    return [
+        Math.floor(((event.clientX - rect.left) * client.clientWidth) / rect.width),
+        Math.floor(((event.clientY - rect.top) * client.clientHeight) / rect.height),
+    ];
+}
+
+/**
+ * Forwards motion in the same order as physical button edges. The PM queue
+ * coalesces adjacent samples while the guest is rendering.
+ * @param {PointerEvent} event Hover, captured drag or departure from the client.
+ */
+function moveVideo(event) {
+    if (
+        !running ||
+        !guest?.videoInput ||
+        guest.busy ||
+        !event.isPrimary ||
+        ![client, bitmap].includes(event.target)
+    ) {
+        return;
+    }
+
+    const leaving = event.type === 'pointerout';
+
+    if (leaving && client.contains(event.relatedTarget)) {
+        return;
+    }
+
+    send('move', ...videoPoint(event), leaving ? 'leave' : 'move');
+}
+
+/**
  * Sends physical button transitions to a DIVE client. Pointer capture
  * keeps releases paired even outside the image or during a button chord.
  * @param {PointerEvent} event First press over the video client.
@@ -1042,9 +1082,7 @@ function pressVideo(event) {
             return;
         }
 
-        const rect = client.getBoundingClientRect();
-        const x = Math.floor(((pointer.clientX - rect.left) * client.clientWidth) / rect.width);
-        const y = Math.floor(((pointer.clientY - rect.top) * client.clientHeight) / rect.height);
+        const [x, y] = videoPoint(pointer);
 
         for (const [index, bit] of videoButtons.entries()) {
             if ((held ^ buttons) & bit) {
@@ -1082,6 +1120,8 @@ function videoContextMenu(event) {
 }
 
 document.addEventListener('pointerdown', pressVideo);
+document.addEventListener('pointermove', moveVideo);
+document.addEventListener('pointerout', moveVideo);
 document.addEventListener('contextmenu', videoContextMenu);
 
 /**
@@ -1191,8 +1231,9 @@ function clientKey(e) {
         e.target instanceof HTMLInputElement &&
         e.target.closest('#toolbar') &&
         (e.altKey || /^F([1-9]|1[0-2])$/.test(e.key));
+    //an expanded drop-down owns Escape before the enclosing PM dialog
     const cancelDialog =
-        guest?.modal &&
+        (guest?.modal || guest?.canvas?.dialog) &&
         e.key === 'Escape' &&
         e.target instanceof HTMLSelectElement &&
         e.target.matches('#filePane select.pmField:not(.pmChoices)');
@@ -1233,7 +1274,9 @@ function clientKey(e) {
 
     e.preventDefault();
 
-    send(release ? 'keyUp' : 'key', ch, vk, pointerFlags(e));
+    const press = desktop && focusedLayer ? 'desktopPopupKey' : 'key';
+
+    send(release ? 'keyUp' : press, ch, vk, pointerFlags(e));
 
     if (guest?.videoInput && !release && !e.isTrusted) {
         //the on-screen keyboard dispatches a complete tap as one keydown

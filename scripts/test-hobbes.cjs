@@ -2725,6 +2725,122 @@ async function packagedProgram(page) {
 }
 
 /**
+ * Converts a label position to fractions of its visible layer. The desktop
+ * fits a wide bar into the browser and its popups can scroll separately.
+ * @param {{caption:string,popup:boolean,selector:string}} target Label and client layer.
+ * @returns {{x:number,y:number}} Horizontal and vertical fractions of the layer.
+ */
+function barPosition({ caption, popup, selector }) {
+    const inset = 5; // Pels inside the first letter of the caption.
+    const layer = document.querySelector(selector);
+    const view = popup ? guest.canvas.popup : guest.canvas;
+    const [x, y] = view.runs.find((run) => run[3] === caption);
+
+    return {
+        x: (x + inset) / layer.clientWidth,
+        y: (y + inset - layer.scrollTop) / layer.clientHeight,
+    };
+}
+
+/**
+ * Targets a printed caption on the scaled desktop bar or its active popup.
+ * A submenu must open from motion alone before the next caption is visible.
+ * @param {import('playwright').Frame} frame Desktop bar session.
+ * @param {string} caption Exact guest text.
+ * @param {'left'|'right'|'hover'} action Pointer gesture.
+ */
+async function barItem(frame, caption, action) {
+    const popup = caption !== 'Start';
+    const selector = popup ? '#pmPopup' : '#filePane';
+
+    await frame.waitForFunction(
+        ({ caption, popup }) => {
+            const view = popup ? guest.canvas?.popup : guest.canvas;
+
+            return !guest.busy && view?.runs?.some((run) => run[3] === caption);
+        },
+        { caption, popup },
+    );
+
+    const box = await frame.locator(selector).boundingBox();
+
+    assert.ok(box, 'Missing desktop layer for ' + caption);
+
+    const point = await frame.evaluate(barPosition, { caption, popup, selector });
+    const mouse = frame.page().mouse;
+    const x = box.x + box.width * point.x;
+    const y = box.y + box.height * point.y;
+
+    if (action === 'hover') {
+        await mouse.move(x, y);
+    } else {
+        await mouse.click(x, y, { button: action });
+    }
+}
+
+/**
+ * Opens one command on a fresh bar and waits for a single independent session.
+ * @param {import('playwright').Page} page Private desktop.
+ * @param {string} group Top-level popup row.
+ * @param {string} command Submenu command.
+ * @returns {Promise<import('playwright').Frame>} Newly opened session.
+ */
+async function barSession(page, group, command) {
+    const second = 1; // The original bar occupies the first desktop iframe.
+    const frame = await launch(page, 'fbcenter');
+    const windows = page.locator('iframe');
+
+    await barItem(frame, 'Start', 'left');
+    await barItem(frame, group, 'hover');
+    await barItem(frame, command, 'left');
+    await windows.nth(second).waitFor({ state: 'attached' });
+
+    const window = await windows.nth(second).elementHandle();
+    const child = await window.contentFrame();
+
+    await child.waitForFunction(() => typeof guest !== 'undefined' && guest?.title && !guest.busy);
+    await frame.locator('#pmPopup').waitFor({ state: 'detached' });
+    await label(frame, 'Start');
+    assert.equal(await windows.count(), second + 1);
+
+    return child;
+}
+
+/**
+ * Launches a sibling program from the original guest's Programs menu.
+ * @param {import('playwright').Page} page Private desktop.
+ */
+async function barProgram(page) {
+    const browser = await barSession(page, 'Programs', 'FileBrowser');
+
+    await browser.waitForFunction(() => guest.browser?.address);
+    assert.match(await browser.evaluate(() => guest.title), /File Browser/);
+    await close(browser);
+}
+
+/**
+ * Types into Find before any focus click and checks the virtual file list.
+ * @param {import('playwright').Page} page Private desktop.
+ */
+async function barSearch(page) {
+    const mask = '*.ex?'; // Exercise both wildcards and case folding.
+    const find = await barSession(page, 'Search', 'Files...');
+
+    await find.waitForFunction(() => document.activeElement.matches('#filePane input.pmField'));
+    await page.keyboard.type(mask);
+    await page.keyboard.press('Enter');
+    await find.waitForFunction((query) => guest.title.endsWith(query), mask);
+
+    const results = await find.locator('#filePane select option').allTextContents();
+
+    assert.ok(results.includes('C:\\FBCENTER.EXE'));
+    await Promise.all([
+        page.waitForEvent('framedetached', (frame) => frame === find),
+        page.keyboard.press('Escape'),
+    ]);
+}
+
+/**
  * Changes all four desktop edges using the guest's own Settings dialog.
  * This unframed window has a separate Start popup larger than the owner.
  * @param {import('playwright').Page} page A fresh private desktop.
@@ -2736,27 +2852,6 @@ async function desktopBar(page) {
     const work = await page.locator('#workspace').boundingBox();
     const center = { x: work.x + work.width / 2, y: work.y + work.height / 2 };
     const tolerance = 1; // Less than one CSS pixel after fitting the guest desktop.
-
-    /**
-     * Targets the printed caption under the current uniform scale.
-     * @param {'left'|'right'} button Start button or guest context menu.
-     */
-    async function press(button) {
-        const box = await pane.boundingBox();
-        const point = await frame.evaluate(() => {
-            const inset = 5; // Pels inside the first letter of Start.
-            const [x, y] = guest.canvas.runs.find((run) => run[3] === 'Start');
-
-            return {
-                x: (x + inset) / client.clientWidth,
-                y: (y + inset) / client.clientHeight,
-            };
-        });
-
-        await page.mouse.click(box.x + box.width * point.x, box.y + box.height * point.y, {
-            button,
-        });
-    }
 
     /**
      * Compares the visible edge with the actual workspace, including desktop
@@ -2790,7 +2885,7 @@ async function desktopBar(page) {
             ),
         );
 
-        await press('left');
+        await barItem(frame, 'Start', 'left');
         await popup.waitFor();
 
         const menu = await popup.boundingBox();
@@ -2812,7 +2907,7 @@ async function desktopBar(page) {
     await checkEdge('Bottom');
 
     for (const side of ['Top', 'Right', 'Left', 'Bottom']) {
-        await press('right');
+        await barItem(frame, 'Start', 'right');
         await frame.locator('.popup button').first().click();
         await label(frame, 'Settings');
 
@@ -2837,7 +2932,7 @@ async function desktopBar(page) {
         await checkEdge(side);
     }
 
-    await press('right');
+    await barItem(frame, 'Start', 'right');
     await frame.locator('.popup button').last().click();
     await page.locator('iframe').waitFor({ state: 'detached' });
 }
@@ -3637,6 +3732,124 @@ async function meshTool(page) {
 }
 
 /**
+ * Looks for green felt in the center of the splash or below the rack in
+ * the overhead view. Ignore partial worker turns during texture loading.
+ * @param {number} row Sample row as a fraction of the client height.
+ * @returns {boolean} Whether the requested part of the table is visible.
+ */
+function visibleFelt(row) {
+    const sample = 1; // One physical pixel in each dimension.
+    const layer = document.querySelector('#filePane canvas.gpi');
+
+    if (!layer || guest.busy || guest.background) {
+        return false;
+    }
+
+    const context = layer.getContext('2d');
+    const [red, green, blue] = context.getImageData(
+        layer.width / 2,
+        layer.height * row,
+        sample,
+        sample,
+    ).data;
+
+    return green > red && green > blue;
+}
+
+/**
+ * Compares the same central rack region as the native input test. Keep
+ * pixel buffers in the frame and exclude the FPS counter and HUD.
+ * @param {Uint8ClampedArray|null} before Last settled region in this frame.
+ * @returns {Uint8ClampedArray|false} The next changed region when available.
+ */
+function changedRack(before) {
+    const layer = document.querySelector('#filePane canvas.gpi');
+
+    if (!layer || guest.busy || guest.background) {
+        return false;
+    }
+
+    const { width, height } = layer;
+    const context = layer.getContext('2d');
+    const pixels = context.getImageData(width / 4, height / 4, width / 2, height / 4).data;
+
+    return !before || pixels.some((byte, index) => byte !== before[index]) ? pixels : false;
+}
+
+/**
+ * Exercises the original IBM OpenGL build through the desktop. The guest's
+ * first shot can occupy its worker for several seconds on Wasm. Wait for
+ * completed frames instead of treating a fixed delay as proof of motion.
+ * @param {import('playwright').Page} page Private offline desktop.
+ */
+async function billardGL(page) {
+    const width = 632; // Default IBM OpenGL client size in PM pels.
+    const height = 454;
+    const startup = 90000; // Allow software texture generation on slower hosts, in milliseconds.
+    const settle = 1200; // Allow the same transition interval in milliseconds as TestBillardGLPGL.
+    const motionFrames = 4; // Require sustained motion beyond a single camera change.
+    const splashRow = 1 / 2;
+    const overheadRow = 1 / 4;
+    const dismiss = { x: width / 2, y: height / 2 };
+    const training = { x: 223, y: 210 }; // Original menu text at the default resolution.
+    const eightBall = { x: 253, y: 210 };
+    const frame = await launch(page, 'billardgl');
+
+    await glViewport(frame, width, height);
+    await frame.waitForFunction(visibleFelt, splashRow, { timeout: startup });
+
+    /** Wait for another completed guest turn after the menu or stance change. */
+    async function transition() {
+        const previous = await frame.evaluate(() => ({
+            calls: guest.calls,
+            time: performance.now(),
+        }));
+
+        await frame.waitForFunction(
+            ({ calls, time, delay }) =>
+                !guest.busy &&
+                !guest.background &&
+                guest.calls > calls &&
+                performance.now() - time >= delay,
+            { ...previous, delay: settle },
+        );
+    }
+
+    for (const point of [dismiss, training, eightBall]) {
+        const bounds = await frame.locator('#filePane').boundingBox();
+
+        assert.ok(bounds, 'The table must remain visible');
+        await page.mouse.click(
+            bounds.x + (point.x * bounds.width) / width,
+            bounds.y + (point.y * bounds.height) / height,
+        );
+        await transition();
+    }
+
+    await frame.waitForFunction(visibleFelt, overheadRow);
+
+    // The OS/2 readme specifies T to release the ball after placing, aiming and setting power.
+    for (const key of ['Space', 'Space', 'Space', 't']) {
+        await page.keyboard.press(key);
+        await transition();
+    }
+
+    let previous = await frame.waitForFunction(changedRack, null);
+
+    for (let index = 0; index < motionFrames; index++) {
+        const next = await frame.waitForFunction(changedRack, previous);
+
+        await previous.dispose();
+
+        previous = next;
+    }
+
+    await previous.dispose();
+    await capture(page, 'billardgl-shot');
+    await close(frame);
+}
+
+/**
  * Runs each group with separate desktop preferences, offline networking and
  * session lifetime. Never allow optional web downloads during these checks.
  */
@@ -3682,6 +3895,8 @@ async function main() {
             templateProbe,
             boundsProbe,
             desktopBar,
+            barProgram,
+            barSearch,
             packagedProgram,
             zipFolder,
             deskProbe,
@@ -3691,6 +3906,7 @@ async function main() {
             ...(fs.existsSync(path.join(target, 'wave.html')) ? [waveDemo] : []),
             ...(fs.existsSync(path.join(target, 'gllogo.html')) ? [glLogo] : []),
             ...(fs.existsSync(path.join(target, 'mesh.html')) ? [meshTool] : []),
+            ...(fs.existsSync(path.join(target, 'billardgl.html')) ? [billardGL] : []),
         ]) {
             const page = await browser.newPage({ ...display, offline: true });
             const failures = [];
