@@ -377,10 +377,11 @@ func (m *Machine) winSetWindowUShort(p params) int {
     return m.writeWindowField(p[0], p[1], wordBytes, p[2], wordMask)
 }
 
-// classProcedure returns a callable PM class procedure when dispatch
-// differs from the general WinDefWindowProc fallback.
-func (p *Presentation) classProcedure(h int) *flatExport {
-    switch p.systemClasses[h] {
+// systemClassProcedure returns the original callable PM procedure for a
+// predefined class, even before the first window of that class exists.
+// The other standard controls dispatch through WinDefWindowProc.
+func systemClassProcedure(class int) *flatExport {
+    switch class {
         case wcFrame:
             return frameWindowProc
 
@@ -394,6 +395,10 @@ func (p *Presentation) classProcedure(h int) *flatExport {
             return staticWindowProc
     }
 
+    if standardControlClass(class) || class == wcMenu || class == wcTitleBar {
+        return exports.resolve("PMWIN.WinDefWindowProc")
+    }
+
     return nil
 }
 
@@ -404,7 +409,7 @@ func (m *Machine) windowProcedure(view *Presentation, h int) int {
         return proc
     }
 
-    if original := view.classProcedure(h); original != nil {
+    if original := systemClassProcedure(view.systemClasses[h]); original != nil {
         return m.procedureAddress(original)
     }
 
@@ -414,7 +419,7 @@ func (m *Machine) windowProcedure(view *Presentation, h int) int {
 // replaceWindowProcedure restores native class dispatch when the caller
 // removes a subclass by reinstalling its original PM procedure.
 func (m *Machine) replaceWindowProcedure(view *Presentation, h, proc int) {
-    if original := view.classProcedure(h); original != nil && proc == m.procedures[original] {
+    if original := systemClassProcedure(view.systemClasses[h]); original != nil && proc == m.procedures[original] {
         proc = nullPointer
     }
 

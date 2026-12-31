@@ -153,8 +153,12 @@ func (m *Machine) creationClass(address int, optional bool) (classReference, int
     return class, rcOK
 }
 
-// winQueryClassInfo copies the registered CLASSINFO fields in guest order.
-// A built-in procedure alone does not supply its registration metadata.
+// csPublic is the PMWIN.H CS_PUBLIC class flag reserved for the shell.
+const csPublic = 0x00000010
+
+// winQueryClassInfo copies CLASSINFO for a registered guest or system class.
+// Built-in controls expose the same field extent and original procedure as
+// live instances. Querying a class never returns an instance's subclass.
 func (m *Machine) winQueryClassInfo(p params) int {
     const classInfoBytes = 3 * dwordBytes // flClassStyle, pfnWindowProc, cbWindowData.
 
@@ -164,22 +168,42 @@ func (m *Machine) winQueryClassInfo(p params) int {
         return m.pmFailure(problem)
     }
 
-    if ref.system != registeredClass {
-        return pmFalse
-    }
+    var class windowClass
 
-    if ref.name == "" {
-        return m.pmFailure(pmerrInvalidAtomName)
-    }
+    if ref.system == registeredClass {
+        if ref.name == "" {
+            return m.pmFailure(pmerrInvalidAtomName)
+        }
 
-    class, ok := m.classes[ref.name]
+        var ok bool
 
-    if !ok {
-        return m.pmFailure(pmerrAtomNameNotFound)
+        class, ok = m.classes[ref.name]
+
+        if !ok {
+            return m.pmFailure(pmerrAtomNameNotFound)
+        }
     }
 
     if !m.guestBuffer(p[2], classInfoBytes, writeAccess) {
         return pmFalse
+    }
+
+    if ref.system != registeredClass {
+        original := systemClassProcedure(ref.system)
+
+        if original == nil {
+            return pmFalse
+        }
+
+        class = windowClass{style: csPublic, proc: m.procedureAddress(original), dataBytes: systemFieldBytes}
+
+        if class.proc == nullPointer {
+            return pmFalse
+        }
+
+        if ref.system == wcStatic {
+            class.style |= csHitTest
+        }
     }
 
     m.words(p[2], class.style, class.proc, class.dataBytes)
@@ -265,8 +289,6 @@ func (m *Machine) winCreateWindow(p params) int {
 // application cannot register shell classes or shadow a system control.
 // Bound windows keep their original storage limit after a replacement.
 func (m *Machine) winRegisterClass(p params) int {
-    const csPublic = 0x00000010 // CS_PUBLIC in PMWIN.H is reserved for the shell.
-
     if p[3] & csPublic != 0 {
         return m.pmFailure(pmerrInvalidFlag)
     }

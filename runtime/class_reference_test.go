@@ -164,6 +164,44 @@ func TestWindowClassRegistration(t *testing.T) {
     }
 }
 
+// TestSystemClassInfo checks CLASSINFO before creation, including the
+// procedure identity shared by tagged and decimal class references.
+func TestSystemClassInfo(t *testing.T) {
+    const (
+        query    = "PMWIN.925" // WinQueryClassInfo.
+        info     = rasterPage
+        proc     = info + dwordBytes
+        extent   = proc + dwordBytes
+        name     = extent + dwordBytes
+        button   = "#3" // WC_BUTTON.
+        tooShort = rasterPage + page - dwordBytes
+    )
+
+    m := newAPIMachine(t)
+
+    if callOrdinal(t, m, query, pmAnchor, systemClassPrefix | wcFrame, tooShort) != pmFalse {
+        t.Fatal("accepted a partial CLASSINFO buffer")
+    }
+
+    for _, id := range []int{wcFrame, wcStatic, wcButton, wcMLE, wcContainer, wcEntryField, wcListBox} {
+        if callOrdinal(t, m, query, pmAnchor, systemClassPrefix | id, info) != pmTrue ||
+            m.word(info) & csPublic == 0 || m.word(proc) == nullPointer ||
+            m.word(extent) != systemFieldBytes || (m.word(info) & csHitTest != 0) != (id == wcStatic) {
+            t.Fatalf("invalid public class data for #%d", id)
+        }
+
+        if m.word(proc) != m.procedureAddress(systemClassProcedure(id)) {
+            t.Fatalf("class #%d did not return its original procedure", id)
+        }
+    }
+
+    m.putText(name, button, len(button) + singleUnit)
+
+    if callOrdinal(t, m, query, pmAnchor, name, info) != pmTrue || m.word(proc) != m.defaultProc {
+        t.Fatal("decimal button class returned a different default procedure")
+    }
+}
+
 // TestWindowClassPublic rejects shell-only flags before reserving an atom.
 func TestWindowClassPublic(t *testing.T) {
     const shellOnly = 0x00000010 // CS_PUBLIC in PMWIN.H.
