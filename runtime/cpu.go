@@ -219,7 +219,8 @@ const guestTemp = `C:\`
 
 // initialEnvironment is the private OS/2 environment, including the
 // second NUL that terminates the list of strings.
-const initialEnvironment = "PATH=C:\\\x00TMP=" + guestTemp + "\x00TEMP=" + guestTemp + "\x00\x00"
+const initialEnvironment = "PATH=C:\\\x00TMP=" + guestTemp + "\x00TEMP=" + guestTemp +
+    "\x00USER_INI=" + userProfilePath + "\x00SYSTEM_INI=" + systemProfilePath + "\x00\x00"
 
 // maxGuestText limits a scalar ASCIIZ argument in guest bytes.
 const maxGuestText = 1024

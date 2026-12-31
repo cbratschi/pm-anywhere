@@ -59,8 +59,8 @@ func TestPMViewPaletteFiles(t *testing.T) {
         if picker.field(didHelpPB, wcButton) == nil || picker.name == nil ||
             picker.files == nil || picker.files.Style & lsHorzScroll == 0 ||
             picker.folders == nil || picker.folders.Style & folderStyle != folderStyle ||
-            !slices.Equal(picker.directories, []string{"C:\\", "C:\\DOCUMENTS"}) {
-            t.Fatal("custom controls, list styles or virtual directory rows were replaced")
+            !slices.Equal(picker.directories, []string{"C:\\", "C:\\DOCUMENTS", "C:\\OS2"}) {
+            t.Fatal("custom controls, list styles or virtual directory rows were replaced", picker.directories)
         }
 
         if id == savePalette {
