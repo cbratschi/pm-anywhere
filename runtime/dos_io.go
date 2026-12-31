@@ -1,6 +1,9 @@
 package pm
 
-import "time"
+import (
+    "bytes"
+    "time"
+)
 
 // dosClose releases a stream, disc or file, notifying the session when an output file
 // is ready.
@@ -173,6 +176,51 @@ func (m *Machine) writeConsole(p params) int {
     return rcOK
 }
 
+// dosSetVerify changes the calling process's disk write verification mode.
+// An invalid BOOL leaves the previous setting in force.
+func (m *Machine) dosSetVerify(p params) int {
+    if p[0] != pmFalse && p[0] != pmTrue {
+        return rcInvalidVerifySwitch
+    }
+
+    m.process.verifyWrites = p[0] == pmTrue
+
+    return rcOK
+}
+
+// dosQueryVerify stores the process's current verification mode as a flat BOOL.
+func (m *Machine) dosQueryVerify(p params) int {
+    if !m.guestBuffer(p[0], dwordBytes, writeAccess) {
+        return rcInvalidAddress
+    }
+
+    m.words(p[0], guestBool(m.process.verifyWrites))
+
+    return rcOK
+}
+
+// verifyFileWrite compares a virtual file extent with its guest input before
+// DosWrite stores the transferred count, which may alias the input buffer.
+// Use a fixed scratch page even for large sequential writes.
+func (m *Machine) verifyFileWrite(address int, stored []byte) bool {
+    var scratch [page]byte
+
+    for len(stored) != 0 {
+        size := min(len(stored), len(scratch))
+
+        uc(memRead(m.handle, uint64(address), &scratch[0], uintptr(size)))
+
+        if !bytes.Equal(stored[:size], scratch[:size]) {
+            return false
+        }
+
+        address += size
+        stored = stored[size:]
+    }
+
+    return true
+}
+
 // dosWrite writes bytes to an open guest stream or file, extending the deadline only
 // for growing output.
 func (m *Machine) dosWrite(p params) int {
@@ -236,6 +284,16 @@ func (m *Machine) dosWrite(p params) int {
         uc(memRead(m.handle, uint64(buffer), &data[f.pos], uintptr(count)))
     }
 
+    drive.files[f.key] = data
+
+    if m.process.verifyWrites && !m.verifyFileWrite(buffer, drive.files[f.key][f.pos:f.pos + count]) {
+        const noBytesWritten = 0 // No bytes could be confirmed.
+
+        m.words(actual, noBytesWritten)
+
+        return rcWriteFault
+    }
+
     f.pos += count
 
     m.words(actual, count)
@@ -243,8 +301,6 @@ func (m *Machine) dosWrite(p params) int {
     if len(data) > previous && count > 0 && m.outputWait > 0 {
         m.extendOutputDeadline(time.Now())
     }
-
-    drive.files[f.key] = data
 
     if count > 0 || len(data) != previous {
         drive.touchFile(f.key, true)

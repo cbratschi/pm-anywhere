@@ -20,6 +20,7 @@ type processState struct {
     extPath        [3]string    // BEGINLIBPATH, ENDLIBPATH and LIBPATHSTRICT.
     pages          map[int]memoryPages
     fileModes      map[int]int                  // Mutable OPEN_FLAGS for live HFILE values.
+    verifyWrites   bool                         // DosSetVerify applies to file writes by this process.
     pools          map[int]*subPool             // Guest DosSubSetMem pools, keyed by allocation base.
     exits          []exitRoutine                // Ordered process termination callbacks.
     exiting        bool                         // EXLST_EXIT transfers control only during termination.

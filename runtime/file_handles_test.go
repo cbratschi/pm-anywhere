@@ -48,6 +48,55 @@ func TestFileHandleModes(t *testing.T) {
     }
 }
 
+// TestWriteVerification checks process isolation, invalid switches and the
+// readback of a binary write whose returned byte count overlaps its source.
+func TestWriteVerification(t *testing.T) {
+    const (
+        set     = "DOSCALLS.210" // DosSetVerify.
+        query   = "DOSCALLS.225" // DosQueryVerify.
+        invalid = 2              // Outside the two documented switch values.
+        path    = "VERIFY.DAT"
+        data    = "A\x00\xffB" // Exactly one ULONG, overwritten by the transfer count.
+        input   = rasterPage
+        output  = input + dwordBytes
+    )
+
+    m := newAPIMachine(t)
+    other := newAPIMachine(t)
+
+    if callOrdinal(t, m, set, pmTrue) != rcOK || callOrdinal(t, m, set, invalid) != rcInvalidVerifySwitch ||
+        callOrdinal(t, m, query, output) != rcOK || m.word(output) != pmTrue ||
+        callOrdinal(t, other, query, output) != rcOK || other.word(output) != pmFalse {
+        t.Fatal("invalid switch or another process changed write verification")
+    }
+
+    if callOrdinal(t, m, query, nullPointer) != rcInvalidAddress {
+        t.Fatal("accepted a null verification output")
+    }
+
+    rc, handle, _ := m.Drive.open(path, openActionCreateIfNew, openAccessReadWrite)
+
+    if rc != rcOK {
+        t.Fatal(rc)
+    }
+
+    m.write(input, []byte(data))
+
+    if m.dosWrite(params{handle, input, len(data), input}) != rcOK || m.word(input) != len(data) {
+        t.Fatal("failed to verify a write before returning its count")
+    }
+
+    stored, err := m.Drive.CopyFile(path)
+
+    if err != nil || string(stored) != data || m.verifyFileWrite(input, stored) {
+        t.Fatalf("readback failed to distinguish the saved data from the count: %x, %v", stored, err)
+    }
+
+    if callOrdinal(t, m, set, pmFalse) != rcOK || m.process.verifyWrites {
+        t.Fatal("could not disable verification")
+    }
+}
+
 // TestFileHandleAliases checks the position shared by two file handles,
 // separate descriptor flags and the final close of a writable file.
 func TestFileHandleAliases(t *testing.T) {

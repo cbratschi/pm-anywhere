@@ -17,11 +17,13 @@ const (
     rcCurrentDirectory      = 16  // ERROR_CURRENT_DIRECTORY
     rcNoMoreFiles           = 18  // ERROR_NO_MORE_FILES
     rcNotReady              = 21  // ERROR_NOT_READY
+    rcWriteFault            = 29  // ERROR_WRITE_FAULT
     rcSharingViolation      = 32  // ERROR_SHARING_VIOLATION
     rcLockViolation         = 33  // ERROR_LOCK_VIOLATION
     rcSharingBufferExceeded = 36  // ERROR_SHARING_BUFFER_EXCEEDED
     rcOpenFailed            = 110 // ERROR_OPEN_FAILED
     rcDiskFull              = 112 // ERROR_DISK_FULL
+    rcInvalidVerifySwitch   = 118 // ERROR_INVALID_VERIFY_SWITCH
     rcInvalidName           = 123 // ERROR_INVALID_NAME
     rcNotLocked             = 158 // ERROR_NOT_LOCKED
     rcNameTooLong           = 206 // ERROR_FILENAME_EXCED_RANGE
