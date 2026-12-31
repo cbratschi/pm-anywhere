@@ -594,7 +594,14 @@ func action(_ js.Value, args []js.Value) (result any) {
 
             readMixer()
             guest.SetSessionPrograms(inputs.SessionImages)
-            inputs.Times.Apply(guest.Drive)
+
+            if err := inputs.ApplyMetadata(guest.Drive); err != nil {
+                guest.Close()
+
+                guest = nil
+
+                return err.Error()
+            }
 
             guest.AsyncFiles = true
             guest.StandardDialogs = true
@@ -678,7 +685,10 @@ func action(_ js.Value, args []js.Value) (result any) {
             return browserBytes(b)
 
         case "exportFiles":
-            name, data, err := exportSelection(guest, args[1])
+            const formatIndex = 2 // Optional boolean after the selection array.
+
+            asZIP := len(args) > formatIndex && args[formatIndex].Truthy()
+            name, data, err := exportSelection(guest, args[1], asZIP)
 
             if err != nil {
                 return err.Error()
@@ -1129,6 +1139,15 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
             return map[string]any{"path": letter + ":\\"}
+
+        case "importZIP":
+            root, err := program.ImportZIP(guest.Drive, args[1].String(), bytesFrom(args[2]))
+
+            if err != nil {
+                return err.Error()
+            }
+
+            return map[string]any{"path": root}
 
         case "import":
             path, e := guest.Drive.Put(args[1].String(), bytesFrom(args[2]))

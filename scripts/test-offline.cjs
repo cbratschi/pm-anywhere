@@ -1250,7 +1250,7 @@ async function checkBrowserPointer(frame) {
 }
 
 /**
- * Checks cancellation, single-file downloads and a single ZIP for two files.
+ * Checks cancellation, direct downloads and ZIP round trips through the virtual drive.
  * @param {import('playwright').Page} page Desktop receiving browser downloads.
  * @param {import('playwright').Frame} frame File Browser with both example documents.
  */
@@ -1261,6 +1261,7 @@ async function checkFileDownloads(page, frame) {
     const picker = frame.locator('#picker');
     const files = picker.locator('#files');
     const accept = picker.locator('#exportFiles');
+    const zip = picker.locator('#exportZIP');
     const downloads = [];
 
     /** Opens the host picker through the actual system button. */
@@ -1301,7 +1302,38 @@ async function checkFileDownloads(page, frame) {
         assert.deepEqual(saved, fs.readFileSync(path.join(examples, 'NOTES.TXT')));
 
         await openExport();
+        await files.selectOption(notes);
+
+        const singleArchive = page.waitForEvent('download');
+
+        await zip.click();
+
+        const single = fs.readFileSync(await (await singleArchive).path());
+
+        //NOTES.TXT mentions HELLO.XML, so check the extracted paths independently of the text
+        assert.ok(single.includes(saved));
+        await frame.locator('#addArchive').setInputFiles({
+            name: 'SINGLE.ZIP',
+            mimeType: 'application/zip',
+            buffer: single,
+        });
+
+        const message = frame.locator('#message');
+
+        await message.waitFor();
+        assert.match(await message.locator('#body').innerText(), /C:\\SINGLE$/);
+        await message.getByRole('button', { name: 'OK' }).click();
+
+        await openExport();
+
+        const imported = await files.locator('option').allTextContents();
+
+        assert.deepEqual(
+            imported.filter((name) => name.startsWith('C:\\SINGLE\\')),
+            ['C:\\SINGLE\\NOTES.TXT'],
+        );
         await files.selectOption([notes, xml]);
+        assert.ok(await zip.isHidden());
 
         const multiple = page.waitForEvent('download');
 
@@ -1309,7 +1341,7 @@ async function checkFileDownloads(page, frame) {
 
         const archive = fs.readFileSync(await (await multiple).path());
 
-        assert.deepEqual(downloads, ['NOTES.TXT', 'PMAnywhere.zip']);
+        assert.deepEqual(downloads, ['NOTES.TXT', 'PMAnywhere.zip', 'PMAnywhere.zip']);
         assert.ok(archive.includes('NOTES.TXT') && archive.includes('HELLO.XML'));
         assert.ok(archive.includes(saved));
         assert.ok(archive.includes(fs.readFileSync(path.join(examples, 'hello.xml'))));

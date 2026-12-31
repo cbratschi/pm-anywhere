@@ -77,6 +77,7 @@
         </footer>
         <input hidden id="file" type="file" accept=".zip,.exe,.hlp,.inf,.ttf,.otf,.ttc,.otc,.fnt" />
         <input hidden id="addDocument" type="file" />
+        <input hidden id="addArchive" type="file" accept=".zip" />
         <input hidden id="folder" type="file" webkitdirectory multiple />
         <dialog id="drives" class="pmDialog" aria-labelledby="driveTitle">
             <form method="dialog" class="pmCaption">
@@ -115,15 +116,18 @@
                 <div
                     id="exportHint"
                     hidden
-                    data-de="Mehrere Dateien werden als ZIP heruntergeladen."
+                    data-de="ZIP bewahrt OS/2-Attribute (EAs). Mehrere Dateien ergeben ein ZIP."
                 >
-                    Multiple files download as a ZIP.
+                    ZIP preserves OS/2 attributes (EAs). Multiple files download as one ZIP.
                 </div>
                 <select autofocus size="7" id="files" aria-label="Virtual drive"></select>
                 <div class="pmActions">
                     <button value="import" data-de="Importieren…">Import…</button>
                     <button value="cancel" data-de="Abbrechen">Cancel</button>
                     <button value="open" data-de="Öffnen">Open</button>
+                    <button hidden id="exportZIP" value="exportZIP" data-de="ZIP mit EAs">
+                        ZIP with EAs
+                    </button>
                     <button hidden id="exportFiles" value="export" data-de="Exportieren">
                         Export
                     </button>

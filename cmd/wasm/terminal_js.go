@@ -49,7 +49,9 @@ func openTerminalArchive(args []js.Value) error {
         }
     }()
 
-    inputs.Times.Apply(next.Drive)
+    if err := inputs.ApplyMetadata(next.Drive); err != nil {
+        return err
+    }
 
     for i := loadInputStart; i < len(args); i += loadPair {
         path, err := program.ImportPath("", args[i].String())

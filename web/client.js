@@ -1297,16 +1297,18 @@ function exportableFile(path) {
 /**
  * Downloads one file or a ZIP of all chosen files as a single browser action.
  * @param {string[]} paths Selected documents on the active virtual drive.
+ * @param {boolean} [asZIP=false] Keep OS/2 EAs even for a single document.
  */
-function downloadFiles(paths) {
+function downloadFiles(paths, asZIP = false) {
     const singleFile = 1;
-    const result = pmAction('exportFiles', paths);
+    const result = pmAction('exportFiles', paths, asZIP);
 
     if (typeof result === 'string') {
         return message('PM Anywhere', result);
     }
 
-    const type = paths.length > singleFile ? 'application/zip' : 'application/octet-stream';
+    const type =
+        asZIP || paths.length > singleFile ? 'application/zip' : 'application/octet-stream';
 
     downloadDocument(result.name, result.bytes, type);
 }

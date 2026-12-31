@@ -10,12 +10,14 @@ import (
     "syscall/js"
     "unicode"
 
+    "pmanywhere/program"
     pm "pmanywhere/runtime"
 )
 
 // exportSelection reads a snapshot of the selected session files. Only
-// current documents on C: are eligible. Any error cancels the whole download.
-func exportSelection(m *pm.Machine, selection js.Value) (string, []byte, error) {
+// current documents on C: are eligible. With asZIP, even a single file
+// keeps its OS/2 EAs in a ZIP. Any error cancels the whole download.
+func exportSelection(m *pm.Machine, selection js.Value, asZIP bool) (string, []byte, error) {
     const (
         driveRoot   = "C:\\"
         singleFile  = 1
@@ -38,7 +40,7 @@ func exportSelection(m *pm.Machine, selection js.Value) (string, []byte, error) 
     var output bytes.Buffer
     var archive *zip.Writer
 
-    if count > singleFile {
+    if asZIP || count > singleFile {
         archive = zip.NewWriter(&output)
     }
 
@@ -61,18 +63,11 @@ func exportSelection(m *pm.Machine, selection js.Value) (string, []byte, error) 
             return "", nil, err
         }
 
-        if count == singleFile {
+        if archive == nil {
             return downloadName(path.Base(relative)), data, nil
         }
 
-        //keep relative folders and avoid running a compressor on the UI thread
-        member, err := archive.CreateHeader(&zip.FileHeader{Name: relative, Method: zip.Store})
-
-        if err != nil {
-            return "", nil, err
-        }
-
-        if _, err := member.Write(data); err != nil {
+        if err := program.WriteZIPFile(archive, relative, data, m.Drive.ExtendedAttributes(name)); err != nil {
             return "", nil, err
         }
     }

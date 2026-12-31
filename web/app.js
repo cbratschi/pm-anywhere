@@ -1319,6 +1319,7 @@ function load(name, data, member = '', ...input) {
 
 /**
  * Presents the first frame of a program, reader or Workplace Shell search.
+ * An independent session opens only the document selected by the guest.
  * @param {'load'|'loadSession'|'loadFind'} action Runtime load operation.
  * @param {string} name Selected image, archive or system window title.
  * @param {Uint8Array|object} data Authorized bytes or a snapshot of virtual names.
@@ -2013,8 +2014,8 @@ function finishFilePicker() {
 
         files.multiple = false;
 
-        if (action === 'export' && paths.length) {
-            downloadFiles(paths);
+        if ((action === 'export' || action === 'exportZIP') && paths.length) {
+            downloadFiles(paths, action === 'exportZIP');
         }
 
         return;
@@ -2037,7 +2038,12 @@ el('files').onkeydown = acceptExportKey;
 
 /** An empty selection must never start a download. */
 function updateExportButton() {
-    el('exportFiles').disabled = !el('files').selectedOptions.length;
+    const singleFile = 1;
+    const files = el('files');
+    const count = files.selectedOptions.length;
+
+    el('exportFiles').disabled = !count;
+    el('exportZIP').hidden = !files.multiple || count !== singleFile;
 }
 
 /** Accepts the entire highlighted range with Enter, leaving guest dialogs alone. */
@@ -2288,10 +2294,45 @@ async function boot() {
 }
 
 /**
+ * Imports a ZIP into a new guest folder without launching its contents.
+ * @param {Event} event Explicit archive selection from the host system menu.
+ */
+async function importArchive(event) {
+    const file = event.target.files[0];
+    const owner = session;
+
+    event.target.value = '';
+
+    if (!file || !running || !guest) {
+        return;
+    }
+
+    try {
+        const data = await readFile(file);
+
+        if (!running || session !== owner) {
+            return;
+        }
+
+        const result = pmAction('importZIP', file.name, data);
+
+        if (typeof result === 'string') {
+            return message('PM Anywhere', result);
+        }
+
+        send('snapshot');
+        message('PM Anywhere', local('Imported into ', 'Importiert nach ') + result.path);
+    } catch (error) {
+        message('PM Anywhere', String(error));
+    }
+}
+
+/**
  * Binds the session controls to the available demo programs.
  */
 function bindSession(demos) {
     el('launch').onclick = () => el('file').click();
+    el('addArchive').onchange = importArchive;
 
     for (const id of ['file', 'import']) {
         el(id).onchange = (e) => {

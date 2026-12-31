@@ -742,6 +742,10 @@ function systemMenu() {
                       label: local('~Import…', '~Importieren…'),
                       action: () => el('addDocument').click(),
                   },
+                  {
+                      label: local('Import ~ZIP as folder…', '~ZIP als Ordner importieren…'),
+                      action: () => el('addArchive').click(),
+                  },
                   {},
               ]
             : []),

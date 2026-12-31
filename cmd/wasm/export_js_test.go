@@ -8,6 +8,7 @@ import (
     "syscall/js"
     "testing"
 
+    "pmanywhere/program"
     pm "pmanywhere/runtime"
 )
 
@@ -41,31 +42,31 @@ func TestExportSelection(t *testing.T) {
         }
     }
 
-    name, data, err := exportSelection(m, js.ValueOf([]any{original}))
+    name, data, err := exportSelection(m, js.ValueOf([]any{original}), false)
 
     if err != nil || name != "NOTES.TXT" || string(data) != text {
         t.Fatalf("document %q, contents %q, error %v", name, data, err)
     }
 
-    name, data, err = exportSelection(m, js.ValueOf([]any{drawing}))
+    name, data, err = exportSelection(m, js.ValueOf([]any{drawing}), false)
 
     if err != nil || name != "TREE.MET" || string(data) != binary {
         t.Fatalf("metafile %q, contents %q, error %v", name, data, err)
     }
 
-    name, data, err = exportSelection(m, js.ValueOf([]any{script}))
+    name, data, err = exportSelection(m, js.ValueOf([]any{script}), false)
 
     if err != nil || name != "START.CMD.bin" || string(data) != inputs[script] {
         t.Fatalf("script %q, contents %q, error %v", name, data, err)
     }
 
-    name, data, err = exportSelection(m, js.ValueOf([]any{unicode}))
+    name, data, err = exportSelection(m, js.ValueOf([]any{unicode}), false)
 
     if err != nil || name != "東京.TXT" || string(data) != binary {
         t.Fatalf("Unicode document %q, contents %q, error %v", name, data, err)
     }
 
-    name, data, err = exportSelection(m, js.ValueOf([]any{backup, emptyFile, original, unicode}))
+    name, data, err = exportSelection(m, js.ValueOf([]any{backup, emptyFile, original, unicode}), false)
 
     if err != nil || name != "PMAnywhere.zip" {
         t.Fatalf("archive %q, error %v", name, err)
@@ -149,10 +150,58 @@ func TestInvalidExport(t *testing.T) {
     }
 
     for _, paths := range cases {
-        name, data, err := exportSelection(m, js.ValueOf(paths))
+        name, data, err := exportSelection(m, js.ValueOf(paths), false)
 
         if err == nil || name != "" || data != nil {
             t.Fatalf("exported %v as %q, error %v", paths, name, err)
+        }
+    }
+}
+
+// TestExportZIPAttributes checks the optional single-file archive and
+// automatic multi-file ZIP through the browser's virtual file selection.
+func TestExportZIPAttributes(t *testing.T) {
+    const (
+        singleFile = 1 // ZIP output is optional only for this selection size.
+        name       = "C:\\DOCS\\INFO.BIN"
+        other      = "C:\\OTHER.TXT"
+        relative   = "DOCS/INFO.BIN"
+        text       = "OS/2"
+        list       = "\x12\x00\x00\x00\x00\x00\x00\x00\x00\x01\x04\x00A\x00\x00\x00\x01\xff" // One binary attribute called A.
+    )
+
+    m := &pm.Machine{Drive: pm.NewDrive()}
+
+    for _, path := range []string{name, other} {
+        if _, err := m.Drive.Put(path, []byte(text)); err != nil {
+            t.Fatal(err)
+        }
+    }
+
+    if err := m.Drive.ApplyArchiveAttributes(map[string][]byte{relative: []byte(list)}); err != nil {
+        t.Fatal(err)
+    }
+
+    for _, selection := range [][]any{{name}, {other, name}} {
+        asZIP := len(selection) == singleFile
+        archive, data, err := exportSelection(m, js.ValueOf(selection), asZIP)
+
+        if err != nil || archive != "PMAnywhere.zip" {
+            t.Fatalf("archive %q: %v", archive, err)
+        }
+
+        target := pm.NewDrive()
+        root, err := program.ImportZIP(target, archive, data)
+
+        if err != nil {
+            t.Fatal(err)
+        }
+
+        document := root + "\\DOCS\\INFO.BIN"
+        saved, err := target.CopyFile(document)
+
+        if err != nil || string(saved) != text || string(target.ExtendedAttributes(document)) != list {
+            t.Fatalf("missing exported file or EA: %v", err)
         }
     }
 }
