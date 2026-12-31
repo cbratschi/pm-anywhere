@@ -36,6 +36,64 @@ type subPool struct {
     free   []subRange
 }
 
+// commitPoolPages commits only the uncommitted pages touched by a sparse
+// suballocation. DOSSUB_SPARSE_OBJ gives the allocator responsibility for
+// the first access. Use the reservation's access rights without installing
+// a guard on the storage it just made writable. Never replace a protection
+// or a guard the guest set on an already committed page.
+func (m *Machine) commitPoolPages(base, start, size int) int {
+    capacity := m.alloc[base]
+
+    if start < base || size <= 0 || size > capacity - (start - base) {
+        return rcInvalidAddress
+    }
+
+    block := m.allocationPages(base)
+    access := block.initial & objectAccessMask
+    first := (start - base) / page
+    limit := (start - base + size + page - 1) / page
+    committed := func(i int) int {
+        if block.values == nil {
+            return block.initial
+        }
+
+        return int(block.values[i])
+    }
+
+    //validate the whole extent before changing the first page
+    for i := first; i < limit; i++ {
+        flags := committed(i)
+
+        if flags & pagCommit == 0 {
+            if access & writeAccess == 0 {
+                return rcInvalidAddress
+            }
+        } else if flags & (pagGuard | writeAccess) != writeAccess {
+            return rcInvalidAddress
+        }
+    }
+
+    for i := first; i < limit; {
+        if committed(i) & pagCommit != 0 {
+            i++
+
+            continue
+        }
+
+        begin := base + i * page
+
+        for i < limit && committed(i) & pagCommit == 0 {
+            i++
+        }
+
+        if rc := m.changePages(base, capacity, begin, base + i * page, pagCommit | access); rc != rcOK {
+            return rc
+        }
+    }
+
+    return rcOK
+}
+
 // dosSubSetMem initializes or grows a pool in a reserved OS/2 allocation.
 // Sparse objects commit the header first and data pages on demand.
 func (m *Machine) dosSubSetMem(p params) int {
@@ -84,7 +142,7 @@ func (m *Machine) dosSubSetMem(p params) int {
     sparse := flags & subSparse != 0
 
     if sparse {
-        if code := m.setMemory(params{base, subHeader, pagCommit}); code != rcOK {
+        if code := m.commitPoolPages(base, base, subHeader); code != rcOK {
             return code
         }
     } else if !m.guestBuffer(base, size, writeAccess) {
@@ -130,7 +188,7 @@ func (m *Machine) dosSubAllocMem(p params) int {
         }
 
         if pool.sparse {
-            if rc := m.setMemory(params{block.start, size, pagCommit}); rc != rcOK {
+            if rc := m.commitPoolPages(base, block.start, size); rc != rcOK {
                 return rc
             }
         }

@@ -64,3 +64,40 @@ func TestSubAllocation(t *testing.T) {
         t.Fatal("recommitted memory retained bytes or released pool remained active")
     }
 }
+
+// TestSubAllocationGuards distinguishes a reservation's first-touch guard
+// from a committed guard that the suballocator must never consume.
+func TestSubAllocationGuards(t *testing.T) {
+    const (
+        size     = 3 * page // Header, uncommitted data and a protected final page.
+        slot     = rasterPage
+        reserved = dataPermissions | pagGuard
+        guarded  = reserved | pagCommit
+    )
+
+    m := newAPIMachine(t)
+
+    if callOrdinal(t, m, "DOSCALLS.299", slot, size, reserved) != rcOK {
+        t.Fatal("guarded reservation failed")
+    }
+
+    base := m.word(slot)
+    data := base + page
+    final := data + page
+
+    if m.dosSubSetMem(params{base, subInit | subSparse, size}) != rcOK ||
+        !m.guestBuffer(base, subHeader, writeAccess) || m.guestBuffer(data, page, writeAccess) {
+        t.Fatal("sparse setup must make only the header accessible")
+    }
+
+    if m.setMemory(params{final, page, guarded}) != rcOK ||
+        m.commitPoolPages(base, data, size - page) != rcInvalidAddress ||
+        m.guestBuffer(data, page, writeAccess) || m.guestBuffer(final, page, writeAccess) {
+        t.Fatal("a protected tail allowed a partial or unsafe commit")
+    }
+
+    if m.dosSubAllocMem(params{base, slot, page}) != rcOK || m.word(slot) != base + subHeader ||
+        !m.guestBuffer(data, page, writeAccess) || m.guestBuffer(final, page, writeAccess) {
+        t.Fatal("suballocation did not respect the two different guard states")
+    }
+}
