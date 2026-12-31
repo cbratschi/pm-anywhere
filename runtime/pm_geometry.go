@@ -102,6 +102,8 @@ func (m *Machine) winQueryWindowPos(p params) int {
 
 // windowPosition returns the complete WinQueryWindowPos state in the same
 // units and argument order as WinSetWindowPos, before filtering flags.
+// A frame reports one of three mutually exclusive placement states. The
+// restored state is a query result, not a request to move or resize it.
 func (m *Machine) windowPosition(h int) params {
     view := m.messageFrame(h)
     s := view.sizes[h]
@@ -132,6 +134,8 @@ func (m *Machine) windowPosition(h int) params {
         flags |= swpMinimize
     } else if style & wsMaximized != 0 {
         flags |= swpMaximize
+    } else if h == view.frameHWND || view.systemClasses[h] == wcFrame {
+        flags |= swpRestore
     }
 
     return params{h, behind, pos[0], pos[1], s[0], s[1], flags}

@@ -498,6 +498,46 @@ func TestWindowPositionVisibility(t *testing.T) {
     }
 }
 
+// TestWindowPositionStates queries the packed SWP before and after frame
+// transitions. A control inside the frame has no independent frame state.
+func TestWindowPositionStates(t *testing.T) {
+    const (
+        frameID   = 133 // Synthetic document in the main client.
+        stateMask = swpMaximize | swpMinimize | swpRestore
+        noState   = 0 // No frame state on the parent client.
+    )
+
+    m := newAPIMachine(t)
+    parent := m.clientHWND
+    frame := m.winCreateWindow(params{
+        parent, systemClassPrefix | wcFrame, nullPointer, wsVisible,
+        unusedParam, unusedParam, registryWidth, registryHeight, parent, hwndTop, frameID,
+    })
+
+    if frame == nullHandle {
+        t.Fatal("missing document frame")
+    }
+
+    check := func(h, want int) {
+        t.Helper()
+
+        state := queryPositionState(t, m, h)
+
+        if got := state[6] & stateMask; got != want {
+            t.Fatalf("frame state for %#x is %#x, want %#x", h, got, want)
+        }
+    }
+
+    check(m.frameHWND, swpRestore)
+    check(parent, noState)
+    check(frame, swpRestore)
+
+    for _, state := range []int{swpMaximize, swpRestore, swpMinimize, swpRestore} {
+        requestPosition(t, m, frame, unusedParam, unusedParam, unusedParam, unusedParam, state)
+        check(frame, state)
+    }
+}
+
 // TestWindowPositionRedundantFrame reasserts a maximized state from
 // inside the restore callback. An unchanged child cannot recursively
 // enter adjustment. A real nested move is covered by TestWindowPositionPair.

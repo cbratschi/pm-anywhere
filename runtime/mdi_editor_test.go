@@ -1,9 +1,61 @@
 package pm
 
 import (
+    "image"
     "strings"
     "testing"
 )
+
+// TestMDIEditorNewWindows checks the guest's automatic cascade before any
+// Window menu command. Each new document advances by the system menu width.
+func TestMDIEditorNewWindows(t *testing.T) {
+    const (
+        newFile   = 24331 // File > New in the original RT_MENU.
+        documents = 3     // Two consecutive offsets fit the initial parent.
+    )
+
+    m := loadTest(t, "mdiedit.zip", "mdiedit.exe", "")
+
+    if err := m.Run(); err != nil {
+        t.Fatal(err)
+    }
+
+    step := systemValue(svCxMinMaxButton)
+    children := make(map[int]image.Rectangle)
+
+    var first image.Rectangle
+
+    for i := range documents {
+        if err := m.Command(newFile); err != nil {
+            t.Fatal(err)
+        }
+
+        frame := m.parents[m.focus]
+        bounds := m.windowRect(frame)
+
+        if m.childFrame(frame) == nil || bounds.Empty() || !children[frame].Empty() {
+            t.Fatalf("New did not focus a fresh document frame, got %#x at %v", frame, bounds)
+        }
+
+        if i == 0 {
+            first = bounds
+        }
+
+        want := first.Add(image.Pt(i * step, -i * step))
+
+        if bounds != want {
+            t.Fatalf("document %d at %v, want %v", i, bounds, want)
+        }
+
+        children[frame] = bounds
+    }
+
+    for frame, want := range children {
+        if got := m.windowRect(frame); got != want {
+            t.Fatalf("subsequent New moved frame %#x from %v to %v", frame, want, got)
+        }
+    }
+}
 
 // TestMDIEditorTracking uses the guest's subclassed frame procedure,
 // including the suspended WinTrackRect loop and an Escape cancellation.
