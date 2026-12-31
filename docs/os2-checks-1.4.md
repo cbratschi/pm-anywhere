@@ -27,6 +27,8 @@ The [1.3 checklist](os2-checks-1.3.md) covers the original control matrix.
 | MD01 | Create four documents in MDIEditor and record each WinQueryWindowPos call on normal, maximized, minimized and restored frames. | Determine whether normal frames report SWP_RESTORE. The PM reference describes a narrower flag set, but MDIEditor tests this bit before offsetting its next child. Confirm both step and direction at 96 dpi. |
 | FB21 | Open FBCenter About and compare its original text, group and URL. | Check whether any icon is drawn outside the original dialog resource. |
 | WM01 | Compare Warp 3 and Warp 4 minimize, maximize, restore and close title buttons on a standard frame. | Record left-to-right order, availability, pressed image, hit rectangles and state after restore. Check the native launcher against the same reference. |
+| CL01 | Query WC_FRAME, WC_CONTAINER, WC_BUTTON, WC_STATIC and WC_MLE by name and class atom. Subclass an instance of each and restore its previous procedure. | Compare CLASSINFO.flClassStyle, cbWindowData and the relationship between pfnWindowProc, QWP_PFNWP and the previous procedure within the same process. |
+| FM01 | In FM/2 3.02, select Utilities, Open Directory Container, then accept an existing directory with a known file. Open the INI Viewer separately. | Record which frame receives focus after dismissal, when the file appears and which profile sections and keys the viewer lists. |
 
 ## Sessions, command line and rendering
 
@@ -35,8 +37,39 @@ The [1.3 checklist](os2-checks-1.3.md) covers the original control matrix.
 | IN01 | Use OS/2 PrfOpenProfile and an independent editor to read a newly exported private INI. Add text, an embedded NUL value and an empty application. Reopen it in PM INI Editor. | Compare exact key case, byte counts, name enumeration, empty profile headers, binary values and the PM_SystemFonts defaults. Use disposable copies only. |
 | IN02 | Query both profile paths with zero, short and full capacities. In PM INI Editor alternate User and System, then open a private copy. | Compare returned sizes and terminators, active paths and selected values. Record PM_ControlPanel, PM_SPOOLER and PM_SPOOLER_PORT defaults on a fresh installation without changing the live profiles. |
 | EA01 | Extract a PM Anywhere ZIP on HPFS or JFS using OS/2 Info-ZIP. Repack the files there, then use Import ZIP as folder. | Compare DosEnumAttribute results, flags, .TYPE, .LONGNAME, icon data and directory EAs. Confirm compressed and stored fields, including an EA with embedded zeros. |
+| FS01 | Query the initial write verification switch. Set it to 1, then 2, then 0, and query it after each call. Write through a duplicate handle and check the shared file offset. | Record return codes and the switch in a second process. Check whether the invalid value changes the previous setting. |
+| WI01 | In a disposable OS/2 VM, install the 4OS/2 5.00.0 WPI once with a fresh target and once with an existing 4OS2.INI and 4START.CMD. Uninstall in each case. | Compare installed files, EAs, preserved user settings, CONFIG.SYS paths, program objects, shadows and the WarpIN database before and after each step. |
 | SH01 | Run the same 4OS2 version with and without its demo INI. Try `DIR`, `MD TEST`, `HISTORY /?` and `HELP`. Set a title, change drives and return to the original prompt. | System version, locale, date order, spacing, filename colors, command recall, title and the viewer executable and topic. Compare `CLS` with scrollback. A full-screen VIO editor should keep control of its own viewport. |
 | SH02 | Compare CMD.EXE and PM Cmd in a directory with a long name, times before and after noon, hidden files, zero-byte files and a subdirectory. | Capture all 80 columns, blank lines, separators, totals, wildcard behavior and free space. Use the same locale and drive type. |
 | PM01 | Run an ordinary worker and a PM owner. Repeat during a nested `DosEnterCritSec`, matching exits and termination of the worker. | Record ordering, return codes, ownership and whether another thread gets a turn after the last exit. Keep any intentionally blocked program in a disposable VM. |
 | GL01 | On each supported display driver, try both 2012 BillardGL executables with identical data and settings. Enter Training → 8-Ball. Place the white ball, aim and take a shot. | Record the executable, OpenGL library, driver and client size. Compare time to the first controllable frame, font textures, table colors, mouse selection, keyboard input and motion after the shot. Keep the WarpMesa DIVE and IBM PGL timings separate. |
 | GL02 | Use IBM OpenGL 1.1 to submit signed integer colors and normals, vertex arrays, immediate vectors and a display list with a modified source buffer. | Compare current attribute values, vector widths, driver errors, edge coverage, wrapping and bilinear sampling. The emulated renderer has a finite texture pool. |
+
+## WarpIN comparison
+
+A read-only archive probe checked both local installers against their known
+SHA-256 digests and decoded all members in memory. The sizes below are sums
+of the unpacked file lengths. These are reference measurements for the VM
+test, not a claim that PM Anywhere can install arbitrary WarpIN packages.
+
+| Original archive | Package index | Stored files | bzip2 files | Unpacked bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 4OS/2 5.00.0 WPI | 1 | 0 | 16 | 1,185,868 |
+| PMView Pro 3.23 English trial EXE | 1 | 49 | 14 | 4,832,136 |
+| PMView Pro 3.23 English trial EXE | 30000 | 0 | 4 | 843,496 |
+
+Use the [WarpIN command-line utility](https://trac.netlabs.org/warpin/wiki/WarpIn%20Project%20Information)
+to inspect the script and extract a reference tree before installing.
+Compare member names, file contents, timestamps and extended attributes.
+Verify which packages the original installer selects. The presence of a
+member in an archive does not establish that it belongs in the target.
+
+- For WI01, check PATH, DPATH, HELP, BOOKSHELF and LIBPATH after a restart.
+  Confirm each path occurs once after reinstallation. Check that the
+  original program and manual shortcuts open the intended targets.
+- For PMView, record profile writes, migration results, object targets and
+  which helper files remain. Compare a clean profile with an existing
+  profile. Keep the trial files and all profile exports private.
+- Test cancellation and an unavailable target in a disposable copy.
+  Record which files and installer database entries survive. Restore the
+  VM snapshot before comparing another installation.
