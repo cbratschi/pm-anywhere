@@ -133,3 +133,60 @@ func TestStaticFrameCrossing(t *testing.T) {
         }
     }
 }
+
+// TestGroupBoxCheckbox compares a checkbox in a group caption with the same
+// checkbox in isolation. The dialog puts the empty group above it in Z order.
+func TestGroupBoxCheckbox(t *testing.T) {
+    const (
+        frameID = 513 // Sibling windows in a dialog template.
+        checkID = 514
+        inset   = 2 // The group sits just inside the test surface, in PM pels.
+        side    = apiSurfaceExtent - 2 * inset
+        margin  = 10 // Room for an exposed rule on each side of the checkbox.
+        height  = 18 // Checkbox height in PM pels.
+        width   = side - 2 * margin
+        x       = inset + margin
+        y       = inset + side - height
+        scaled  = logicalDPI * 3 / 2 // 150 percent display scale.
+        retina  = logicalDPI * 2     // Double-density display.
+    )
+
+    m := newAPIMachine(t)
+    frame := m.addSystemControl(frameID, wcStatic, ssGroupBox, "", inset, inset, side, side)
+    check := m.addSystemControl(checkID, wcButton, bsAutoCheckbox, "On", x, y, width, height)
+    view := m.Canvas()
+
+    if m.winQueryWindow(params{m.clientHWND, qwTop}) != frame {
+        t.Fatal("group moved behind its caption in the guest")
+    }
+
+    if item, _ := m.pickControl(m.clientHWND, m.clientItems(), x, y + height / 2); item.Handle != check {
+        t.Fatal("group intercepted the checkbox")
+    }
+
+    m.showWindow(frame, false)
+
+    reference := m.Canvas()
+
+    for _, dpi := range []int{logicalDPI, scaled, retina} {
+        top := view.Height - y - height
+        unchanged := func(sample image.Rectangle) bool {
+            actual := image.NewRGBA(sample)
+            isolated := image.NewRGBA(sample)
+
+            view.PaintAtDPI(actual, dpi)
+            reference.PaintAtDPI(isolated, dpi)
+
+            return bytes.Equal(actual.Pix, isolated.Pix)
+        }
+
+        if !unchanged(scaledImage(x, top, width, height, dpi)) {
+            t.Fatalf("group rule crossed the checkbox at %d dpi", dpi)
+        }
+
+        //sample the horizontal rule without including the right edge
+        if unchanged(scaledImage(x + width, top, margin / 2, height, dpi)) {
+            t.Fatalf("missing exposed group rule at %d dpi", dpi)
+        }
+    }
+}

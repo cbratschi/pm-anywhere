@@ -41,9 +41,11 @@ func runControlSample(t *testing.T, variable string) *Machine {
     return m
 }
 
-// TestControlGallery checks the twelve client classes created by CONTROLS.PAS
-// plus the standard PM frame, caption and menu supplied by the application.
+// TestControlGallery checks the twelve client classes created by CONTROLS.PAS,
+// the entry field's outer margin and the standard PM frame, caption and menu.
 func TestControlGallery(t *testing.T) {
+    const entryID = 110 // IdEntry in the gallery's Text and lists panel.
+
     m := runControlSample(t, "PMANYWHERE_TEST_CONTROLS")
 
     if m.FrameHandle() == nullHandle || m.frameFlags & fcfTitleBar == 0 ||
@@ -72,6 +74,18 @@ func TestControlGallery(t *testing.T) {
             t.Errorf("CONTROLS.PAS did not create a live PM class #%d", class)
         }
     }
+
+    for _, field := range m.Canvas().Fields {
+        if m.windowID(field.Handle) == entryID {
+            if field.Clips != nil {
+                t.Fatalf("entry field %v clipped by neighboring controls to %v", field.bounds(), field.Clips)
+            }
+
+            return
+        }
+    }
+
+    t.Fatal("missing entry field")
 }
 
 // TestControlChecks uses PMCHECK.PAS to read both SHORT limits through

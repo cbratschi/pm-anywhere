@@ -211,6 +211,10 @@ func (p *Presentation) SetControlTheme(theme string) {
         p.viewer.translate()
     }
 
+    if p.find != nil {
+        p.find.translate()
+    }
+
     for current := p; current != nil; current = current.themeOwner() {
         current.ecs = theme == "ecs"
 

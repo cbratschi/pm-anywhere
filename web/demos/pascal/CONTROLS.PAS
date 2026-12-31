@@ -86,6 +86,11 @@ const
     FieldHeight = 20;
     ButtonHeight = 24;
     LabelHeight = 16;
+    { PMApp selects ES_MARGIN. Reserve half a cell horizontally and a
+      quarter vertically around one line of text in the 8 by 16 grid. }
+    EntryMargin = 4;
+    EntryWidth = InnerWidth - 2 * EntryMargin;
+    EntryHeight = LabelHeight;
     ButtonGap = 8;
     ActionCount = 5;
     ButtonWidth = (ClientWidth - 2 * Margin - (ActionCount - 1) * ButtonGap) div ActionCount;
@@ -302,7 +307,8 @@ begin
     Panel('Text and lists', MidPanel, PanelY, PanelHeight);
     LabelAt('Entry field', SecondX, FirstRow);
     Entry := New(PEntryField, Init(@Self, IdEntry, 'Edit this text',
-        SecondX, FirstRow - FieldHeight, InnerWidth, FieldHeight, MaxCaption));
+        SecondX + EntryMargin, FirstRow - EntryHeight - EntryMargin,
+        EntryWidth, EntryHeight, MaxCaption));
     LabelAt('Drop-down list', SecondX, FirstRow - FieldStep);
     Planets := New(PComboBox, Init(@Self, IdCombo,
         SecondX, FirstRow - FieldStep - DropHeight,

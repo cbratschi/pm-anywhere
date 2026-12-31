@@ -56,7 +56,7 @@ func (p *Presentation) staticPaintClips(
         }
 
         kind := item.Style & staticKindMask
-        frame := kind >= ssFgndFrame && kind <= ssBkgndFrame
+        frame := kind == ssGroupBox || kind >= ssFgndFrame && kind <= ssBkgndFrame
 
         if !frame && (visible[i] == nil || !p.plainCaption(item)) {
             continue
