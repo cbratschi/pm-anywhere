@@ -35,8 +35,16 @@ func (p *Presentation) captionCover(view *ClientView, item dialogItem, bounds im
     return bounds.Intersect(sample.Runs[0].glyphCell())
 }
 
+// entryMarginOverlap reports a label touching only the extra space that
+// WC_ENTRYFIELD reserves outside the requested editing rectangle. Preserve
+// the original stacking if the two requested rectangles actually overlap.
+func entryMarginOverlap(label, entry clientPane, field dialogItem) bool {
+    return field.Class == wcEntryField && field.Style & (entryMargin | wsClipSiblings) == entryMargin &&
+        !label.clip.Overlaps(entry.box.Inset(entryOutset))
+}
+
 // staticPaintClips keeps decorative outlines behind stock control faces
-// and prevents unpainted label margins from erasing sibling text. Ordinary
+// and prevents unpainted label margins from erasing sibling faces. Ordinary
 // windows allow sibling overpainting (PM Reference III, Window Styles).
 // The original geometric clips still govern hosted controls and hit tests.
 func (p *Presentation) staticPaintClips(
@@ -50,15 +58,22 @@ func (p *Presentation) staticPaintClips(
     var planes []clientPane
     var cells map[int]image.Rectangle
 
+    haveEntry := false
+
     for i, item := range items {
-        if item.Class != wcStatic || visible[i] != nil && len(visible[i]) == 0 {
+        if visible[i] != nil && len(visible[i]) == 0 {
             continue
         }
 
         kind := item.Style & staticKindMask
-        frame := kind == ssGroupBox || kind >= ssFgndFrame && kind <= ssBkgndFrame
+        frame := item.Class == wcStatic && (kind == ssGroupBox || kind >= ssFgndFrame && kind <= ssBkgndFrame)
 
-        if !frame && (visible[i] == nil || !p.plainCaption(item)) {
+        caption := (visible[i] != nil || haveEntry) && p.plainCaption(item)
+        expanded := item.Class == wcEntryField && item.Style & entryMargin != 0
+        entry := expanded && visible[i] != nil
+        haveEntry = haveEntry || expanded
+
+        if !frame && !caption && !entry {
             continue
         }
 
@@ -89,7 +104,7 @@ func (p *Presentation) staticPaintClips(
         var cuts []image.Rectangle
 
         for j, peer := range planes {
-            if frame && j >= i || !frame && j <= i ||
+            if i == j || frame && j > i || entry && j < i ||
                 peer.transparent || !plane.clip.Overlaps(peer.clip) {
                 continue
             }
@@ -109,7 +124,19 @@ func (p *Presentation) staticPaintClips(
                 }
 
                 changed = true
-            } else if sibling && other.Class == wcStatic {
+            } else if j < i {
+                if !sibling || !entryMarginOverlap(plane, peer, other) {
+                    continue
+                }
+
+                //clip the label to the edge of the expanded sibling
+                changed = true
+            } else if entry && sibling && p.plainCaption(other) && entryMarginOverlap(peer, plane, item) {
+                //retain the matching part of the entry's own bevel
+                changed = true
+
+                continue
+            } else if caption && sibling && other.Class == wcStatic {
                 cell, ok := cells[peer.handle]
 
                 if !ok {

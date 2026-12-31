@@ -78,6 +78,69 @@ func TestStaticLabelMargins(t *testing.T) {
     check(true)
 }
 
+// TestLabelOverEntry compares an entry under the unused bottom of a plain
+// caption with the same field in isolation. A real background or an explicit
+// sibling clip must still occlude the entry in the overlapping strip.
+func TestLabelOverEntry(t *testing.T) {
+    const (
+        labelID     = 604 // Synthetic siblings in dialog declaration order.
+        entryID     = 605
+        inset       = 6 // Logical pels from the left and lower edges of the client.
+        width       = apiSurfaceExtent - 2 * inset
+        height      = 24 // A system cell plus both ES_MARGIN insets.
+        labelHeight = 16
+        overlap     = pixelsPerDialogUnit // One dialog unit of the outer bevel.
+        scaled      = logicalDPI * 3 / 2  // 150 percent zoom.
+        retina      = logicalDPI * 2
+        clearBits   = 0 // Allow sibling overpainting again.
+    )
+
+    m := newAPIMachine(t)
+    label := m.addSystemControl(
+        labelID,
+        wcStatic,
+        ssText,
+        "Name",
+        inset,
+        inset + height - overlap,
+        width / 2,
+        labelHeight,
+    )
+    field := m.addSystemControl(entryID, wcEntryField, entryMargin, "ABC", inset, inset, width, height)
+
+    m.showWindow(label, false)
+
+    reference := m.Canvas()
+
+    m.showWindow(label, true)
+
+    check := func(occluded bool) {
+        t.Helper()
+
+        view := m.Canvas()
+
+        for _, dpi := range []int{logicalDPI, scaled, retina} {
+            area := scaledImage(inset, view.Height - inset - height, width, overlap, dpi)
+            actual := image.NewRGBA(area)
+            expected := image.NewRGBA(area)
+
+            view.PaintAtDPI(actual, dpi)
+            reference.PaintAtDPI(expected, dpi)
+
+            if bytes.Equal(actual.Pix, expected.Pix) == occluded {
+                t.Fatalf("entry bevel at %d dpi, expected occlusion %t", dpi, occluded)
+            }
+        }
+    }
+
+    check(false)
+    m.setWindowStyle(field, wsClipSiblings, wsClipSiblings)
+    check(true)
+    m.setWindowStyle(field, clearBits, wsClipSiblings)
+    m.storeParameter(pair{label, ppBackgroundColorIndex}, le.AppendUint32(nil, clrBlue))
+    check(true)
+}
+
 // TestStaticFrameCrossing compares a control with an isolated reference
 // wherever a decorative outline intersects the face. Its exposed ends remain.
 func TestStaticFrameCrossing(t *testing.T) {

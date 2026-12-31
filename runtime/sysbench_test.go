@@ -125,6 +125,7 @@ func TestSysbench(t *testing.T) {
         t.Fatal("configuration dialog lost its parent")
     }
 
+    checkSettingsFields(t, view)
     confirmSysbench(t, m)
 
     menu, index := findMenuItem(&m.Menu, 5209, true)
@@ -184,6 +185,49 @@ func TestSysbench(t *testing.T) {
 
     if !m.Stopped() || m.ExitCode != 0 {
         t.Fatal("WinDefWindowProc did not close Sysbench", m.ExitCode)
+    }
+}
+
+// checkSettingsFields compares the recessed edge under each machine label
+// with its exposed end. The guest leaves one dialog unit of overlap.
+func checkSettingsFields(t *testing.T, view *ClientView) {
+    t.Helper()
+
+    const (
+        machineFields = 7                  // Entry fields on the original Machine Info page.
+        corner        = 2                  // Skip the intersections with the outer and inner vertical edges.
+        scaled        = logicalDPI * 3 / 2 // Fractional host zoom.
+        retina        = logicalDPI * 2
+    )
+
+    if len(view.Fields) != machineFields {
+        t.Fatalf("Machine Info has %d entries, want %d", len(view.Fields), machineFields)
+    }
+
+    for _, dpi := range []int{logicalDPI, scaled, retina} {
+        screen := image.NewRGBA(view.deviceClient(dpi))
+
+        view.PaintAtDPI(screen, dpi)
+
+        for _, field := range view.Fields {
+            top := scaledImage(field.X + corner, field.Y, field.W - 2 * corner, corner, dpi)
+
+            for y := top.Min.Y; y < top.Max.Y; y++ {
+                want := screen.RGBAAt(top.Max.X - 1, y)
+
+                for x := top.Min.X; x < top.Max.X; x++ {
+                    if got := screen.RGBAAt(x, y); got != want {
+                        t.Fatalf(
+                            "Machine Info field %#x at %d dpi has a broken edge at %d,%d",
+                            field.Handle,
+                            dpi,
+                            x,
+                            y,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
