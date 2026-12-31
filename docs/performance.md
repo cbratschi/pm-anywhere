@@ -405,6 +405,188 @@ Two more 120-frame runs per presentation path measured 50.5–50.8 frames/s thro
 
 One engine contract check remains open. In both the prior library and the optimized test library, a warmed translation could survive an execute-permission change made through `uc_mem_protect` with the stop address set to zero. Restoring permission after rewriting the page could then return the earlier value. The same check with an explicit nonzero stop passed. The current PM runtime does not change permissions through this API. Recheck revocation, writes and subsequent instruction fetches before using that path or widening the optimization.
 
+## BillardGL and x87 arithmetic
+
+Use the same original OS/2 release for both paths. The 2012 archive
+contains a WarpMesa application that renders in the guest and presents
+through DIVE, and an IBM OpenGL beta that sends drawing commands through
+PGL. They exercise different parts of the emulator. All of the following
+figures are local measurements on one M3 Max.
+
+### Where the time goes
+
+With the 640 × 480 WarpMesa build, 45–52% of the sampled CPU stacks during
+loading and play included an x87 helper. The named block-count check
+appeared in roughly 6%. These are sample shares. Inlined work and
+unidentified JIT code prevent an exact accounting of the total cost.
+[Unicorn 2.1.4's x86 floating-point helpers](https://github.com/unicorn-engine/unicorn/blob/2.1.4/qemu/target/i386/fpu_helper.c#L415-L423)
+use `floatx80_add` and `floatx80_mul`. Caching a translated loop saves
+translation work. Each iteration still performs the extended-precision
+arithmetic, conversion and rounding that the guest requested.
+
+The [transform benchmark](../runtime/cpu_transform_test.go) uses a
+4 × 4 matrix and two alternating vectors. Each version executes 51 scalar
+x86 instructions per transform on exactly representable data. The test
+uses a fresh engine for each mode, warms its code cache and checks both
+output vectors, the loop counter, pointers and final trap. Select the
+native library for the first command. The second uses the ordinary web
+CPU in `web/vendor` through Node.js.
+
+```sh
+go test ./runtime -run '^$' -bench '^BenchmarkGuestTransform$' -benchtime=300ms -count=5
+GOOS=js GOARCH=wasm go test -exec 'node ../scripts/wasm-exec.cjs' -run '^$' -bench '^BenchmarkGuestTransform$' -benchtime=300ms -count=5 ./runtime
+```
+
+The table reports the median nanoseconds per vector across five samples,
+with 16,387 transforms per iteration.
+
+| Execution mode | x87 with single-precision inputs and outputs | Integer control |
+| --- | ---: | ---: |
+| Native, counted | 249.9 | 31.33 |
+| Native, timer only | 256.7 | 33.15 |
+| Wasm under Node.js, counted | 4,048 | 2,844 |
+
+The timer-only control includes timer setup. It did not accelerate this
+loop in either native run. The earlier five-sample native medians were
+249.1 ns counted and 262.7 ns timed for x87. Changing the instruction
+mix had a larger effect on native execution, about 8×, than on the
+ordinary Wasm CPU, about 1.4×. The browser benchmark retains its required
+instruction budget and does not use the DIVE integer path. The integer
+control cannot replace guest floating-point code. Compare future CPU
+backends with x87 rounding, exception, stop and resume tests before
+extrapolating from integer throughput.
+
+### Comparing x87 implementations on Apple silicon
+
+On an M3 Max, the native PM benchmark and the isolated FEX research
+adapter ran the same 142 bytes from `transformCode(true)`. Each measurement
+used one warmup, then five samples of 80 runs with 16,387 transforms per
+run. The 6,554,800 timed vectors per mode all passed the exact matrix
+checks. Each run ended at the instruction after INT3 with both result
+buffers, the counter and the alternating pointers checked outside the timer.
+
+| Backend and mode | Median ns/vector | Precision checks passed |
+| --- | ---: | ---: |
+| PM Unicorn 2.1.4, counted | 254.3 | 4/4 |
+| PM Unicorn 2.1.4, timer only | 262.4 | Same arithmetic backend |
+| FEX research adapter, automatic | 9.77 | 2/4 |
+| FEX research adapter, forced 64-bit | 9.46 | 2/4 |
+| FEX research adapter, forced 80-bit | 1,105.56 | 4/4 |
+
+`TestX87TransformPrecision` runs a separate pass through the same loop
+after FNINIT. The rows check cancellation, rounding just above a binary32
+midpoint and two exact ties. The expected REAL4 bit patterns are
+`3f800000 3f800001 3f800000 3f800002`. Both reduced modes returned zero
+for the first row and `3f800000` for the second. Full x87 precision kept
+the unit in `(2^60 + 1) - 2^60` and the extra term in `1 + 2^-24 + 2^-54`.
+The same precision test passed in the web runtime under Node.js.
+
+The comparison used the private bounded-execution adapter based on Neo98
+`c294a096` and FEXCore `e2f973fe`. It measures this arithmetic loop only.
+The faster reduced mode changes results. Four matching outputs in the
+full precision mode leave other rounding modes, exceptions and complete
+application behavior to verify. The shipping CPU selection is unchanged.
+
+```sh
+go test ./runtime -run '^TestX87TransformPrecision$' -bench '^BenchmarkGuestTransform$/^x87$' -benchtime=80x -count=5
+```
+
+### Exact x87 fast paths in an isolated build
+
+A separate M3 Max trial specialized widening of normal REAL4 operands,
+products that fit exactly in the active precision and full-precision
+addition of zero. Unsupported inputs and rounding cases continued through
+the original SoftFloat helpers. Both builds used the same PM instruction
+budget and the same Unicorn 2.1.4 sources before these experimental edits.
+
+| Workload | Reference ns/vector | Trial ns/vector | Throughput ratio |
+| --- | ---: | ---: | ---: |
+| Original matrix, counted | 258.6 | 168.5 | 1.53× |
+| Original matrix, timer only | 261.4 | 173.6 | 1.51× |
+| Dense matrix, counted | 254.7 | 191.2 | 1.33× |
+
+The dense reflection matrix used `I − vvᵀ/15` with `v = (1, 2, 3, 4)`
+to avoid zero coefficients. Both output buffers matched bit for bit.
+A separate differential check covered 127,104 operand and control-word
+combinations, including all four rounding directions, three precision
+settings, signed zero, subnormals, infinities and NaNs. The REAL4 and
+extended results and status words matched across both builds. The
+experiment remains private. It did not replace the bundled library or
+measure game frame rates.
+
+### Playing through a shot
+
+Set `PMANYWHERE_TEST_BILLARDGL` to a private `bgl_120131.zip`. For the
+IBM path, also set `PMANYWHERE_TEST_GLUT` to a local ZIP containing the
+original IBM Gold `GLUT.DLL` at its root. The [guest tests](../runtime/billardgl_test.go)
+verify the archive and toolkit separately. Keep both out of Git and
+public packages.
+
+```sh
+go test -count=1 -v -run '^TestOriginalBillardGL$' ./runtime
+go test -count=1 -v -run '^TestBillardGLPGL$' ./runtime
+GOOS=js GOARCH=wasm go test -count=1 -v -exec 'node ../scripts/wasm-exec.cjs' -run '^TestBillardGLPGL$' ./runtime
+```
+
+The DIVE check follows the 2D acceleration prompt through two live
+frames. A separate native input run reached its first live frame in
+50.9 s and frame 130 in 80.7 s. A shot reached the end of its long
+window procedure and the balls moved. This path remains slow.
+
+The IBM test counts distinct front buffers at 632 × 454. It dismisses the
+splash, clicks **Training → 8-Ball**, places the white ball and plays a
+shot. The test checks the table and subsequent motion in a region away
+from the FPS counter. Frame 21 is the first comparison point, during
+the splash. Subsequent timing includes worker waits and input intervals.
+
+| IBM OpenGL path | Time to frame 21 | Subsequent guest frames/s |
+| --- | ---: | ---: |
+| Native before the lighting change, two runs | 2.77–2.89 s | 41.0–41.5 |
+| Wasm under Node.js before the lighting change, one run | 23.71 s | 6.5 |
+| Native after the lighting change, one run | 2.78 s | 42.9 |
+| Wasm under Node.js after the lighting change, one run | 23.54 s | 6.5 |
+
+All five runs reached the same 189,385 API calls and identical RGBA
+pixels at frame 21. In a separate before/after replay that saved PNGs
+at each input step, the same IBM executable improved from 6.00 s and
+11.2 frames/s to 2.77 s and 41.3 frames/s. Both versions of that replay
+made 189,405 calls at the comparison point and produced the same PNG.
+It polled once more between early frames. The baseline already allowed
+the texture names necessary to start the program. The comparison
+includes triangle clipping, texture sampling and worker pacing changes.
+A separate image comparison covered 692,720 texture samples and 408
+draws with identical output. None of these rates measures monitor
+scanout or physical input latency.
+
+In a follow-up, the vertex lighting loop read light records in place.
+The previous loop copied all eight records before checking which were
+enabled. Median time to light a vertex with one active light dropped from
+118.6 to 46.75 ns. The component values matched bit for bit across 15,000
+lighting configurations. Repeating the guest test in the order old, new,
+new, old yielded 40.8, 43.0, 43.0 and 41.9 frames/s. The reference frame
+and API count matched in all four runs.
+
+When a local installation already has the two prepared guest directories
+in ZIP form under `release/guest/billardgl`, the checkout can launch
+either version. The IBM archive `bgl-ibm.zip` needs the unchanged
+`betas/bgl_os2.exe` at its root alongside `GLUT.DLL` and the original data
+tree. Leave the WarpMesa DLLs in the original archive.
+
+```sh
+sh examples/run.sh billardgl
+sh examples/run.sh billardgl-dive
+```
+
+The [offline browser suite](../scripts/test-hobbes.cjs) also checks the
+IBM build when the [private test pages](coverage-1.3.md) include
+`billardgl.html`. Mount the ZIP as a folder and select `bgl_os2.exe`.
+The test clicks through the original menus, presses Space three times
+to place the cue ball, aim and set power, then presses T once to shoot.
+It waits for four changes in the upper part of the table, outside the
+frame counter and controls. In Chrome the calculation between pressing
+T and the next frame took several seconds. The previous frame remained
+visible while the worker was running.
+
 ## Alternative 32-bit CPU translation study (Apple silicon)
 
 The native Windows x64 release also uses Unicorn 2.1.4 (a 64-bit DLL with the
