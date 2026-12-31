@@ -7,11 +7,12 @@ import (
     "strings"
 )
 
-// SessionStart carries the original program and a private copy of its data
-// files to another PM window. Image and Libraries are read-only. Files contains
-// only ordinary documents from C:, never a mounted drive or a host path.
+// SessionStart carries an independent program or a Workplace Shell request.
+// Image and Libraries are read-only. Files contains only ordinary documents
+// from C:. A Find request carries virtual names alone, without file contents.
 type SessionStart struct {
     ChildProgram
+    Find       *ObjectSearch // Non-nil only for a shell Find Objects window.
     Files      map[string][]byte
     Status     map[string][]byte // Read-only timestamps, flags and EAs for the copied documents.
     Document   string            // Canonical virtual C: path, or empty for a blank window.
@@ -35,8 +36,8 @@ func sessionSource(name string, data []byte, libraries map[string][]byte) *Child
     return source
 }
 
-// MaxSessions bounds independent desktops because each owns a CPU, guest
-// memory and a private virtual drive. The initial program occupies one slot.
+// MaxSessions bounds independent desktop sessions, including CPU-free
+// system windows. The initial program occupies one slot.
 const MaxSessions = 8
 
 // firstChildSession is the first reservation above the initial system process.
@@ -61,8 +62,8 @@ func (m *Machine) SessionCommand(id, sessionID int) (*SessionStart, error) {
 }
 
 // SessionStarts delivers a command with consecutive host reservations, one
-// per successful DosStartSession. All starts share an immutable snapshot of
-// the program and its input files. Open gives each instance a private drive.
+// per successful program or shell request. Program launches share a snapshot
+// of the input files. Open gives each instance a private drive.
 // Once the command returns, no later guest event can consume unused slots.
 // Guest faults are returned without starting any child sessions.
 func (m *Machine) SessionStarts(id, firstID, slots int) ([]*SessionStart, error) {
@@ -97,12 +98,12 @@ func (m *Machine) ToolbarPointerStarts(
 }
 
 // startFromControl limits session creation to the duration of the original
-// PM action. It copies the guest's files only when a session was requested.
+// PM action. It copies the guest's files only for independent programs.
 func (m *Machine) startFromControl(
     action func(int) error,
     id, firstID, slots int,
 ) ([]*SessionStart, error) {
-    if firstID < firstChildSession || slots <= noSessionSlots || m.process.source == nil ||
+    if firstID < firstChildSession || slots <= noSessionSlots ||
         m.parent != nil || m.term != nil || m.Drive.scratch != 0 ||
         m.process.sessionID != noSessionID {
         return nil, action(id)
@@ -121,8 +122,9 @@ func (m *Machine) startFromControl(
         return nil, err
     }
 
-    if len(m.process.starts) == 0 {
-        return nil, nil
+    //a shell command needs no executable, DLL or document snapshot
+    if !slices.ContainsFunc(m.process.starts, func(start *SessionStart) bool { return start.Find == nil }) {
+        return m.process.starts, nil
     }
 
     files := make(map[string][]byte)
@@ -136,6 +138,10 @@ func (m *Machine) startFromControl(
     }
 
     for _, start := range m.process.starts {
+        if start.Find != nil {
+            continue
+        }
+
         start.Files = files
         start.Status = status
         start.processors = m.Processors()
@@ -173,11 +179,15 @@ func (s *SessionStart) Arguments() string {
     return s.Document
 }
 
-// Open creates the requested PM process with its selected document, new handles
-// and a private drive. It inherits the processor count. The caller owns
+// Open creates a shell search or the requested PM process with its selected
+// document, private drive and inherited processor count. The caller owns
 // the machine and must close it even if its first Run fails. Loading errors
 // leave no live guest.
 func (s *SessionStart) Open() (*Machine, error) {
+    if s.Find != nil {
+        return s.Find.Open()
+    }
+
     m, err := NewSessionImage(s.Name, s.Image, s.Arguments(), s.Libraries)
 
     if err != nil {
@@ -406,6 +416,14 @@ func (m *Machine) startSession(p params) int {
     m.words(p[1], id)
     m.words(p[2], id)
 
+    m.reserveSession(start)
+
+    return rcOK
+}
+
+// reserveSession consumes one host slot for a validated session request.
+// Program and shell requests share the same limit and launch order.
+func (m *Machine) reserveSession(start *SessionStart) {
     m.process.starts = append(m.process.starts, start)
 
     if m.process.sessionSlots > singleSession {
@@ -415,6 +433,4 @@ func (m *Machine) startSession(p params) int {
         m.process.sessionSlots = noSessionSlots
         m.process.sessionID = noSessionID
     }
-
-    return rcOK
 }

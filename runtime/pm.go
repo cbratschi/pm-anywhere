@@ -151,6 +151,7 @@ type Presentation struct {
     dialogResult             int  // Full ULONG reply across WinDismissDlg and a later WinProcessDlg.
     modal                    *modalDialog
     viewer                   *helpWindow // Independent IPF document with no suspended LX program.
+    find                     *findWindow // Independent Workplace Shell search with no guest CPU.
     containers               map[int]*containerView
     books                    map[int]*notebook
     pages                    map[int][]dialogItem

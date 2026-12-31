@@ -2,7 +2,15 @@ package pm
 
 import (
     "maps"
+    "strconv"
     "strings"
+)
+
+// desktopFolder backs <WP_DESKTOP> on the virtual system drive.
+// wpMenuIDFind identifies WPMENUID_FIND in the Toolkit's WPOBJECT.H.
+const (
+    desktopFolder = "C:\\DESKTOP"
+    wpMenuIDFind  = 8
 )
 
 // workplaceObject is a file or folder on the virtual drive. Setup strings
@@ -22,13 +30,17 @@ func (m *Machine) queryObject(name string) int {
     name = strings.ToUpper(name)
 
     if name == "<WP_DESKTOP>" {
-        name = "C:\\DESKTOP"
+        name = desktopFolder
 
         if _, exists := m.Drive.files[name]; exists {
             return 0
         }
 
         if !m.Drive.dirs[name] {
+            if len(m.Drive.dirs) >= maxDriveDirectories {
+                return nullHandle
+            }
+
             m.Drive.dirs[name] = true
             m.Drive.metadata[name] = newFileMetadata(fileDirectory)
         }
@@ -78,14 +90,13 @@ func (m *Machine) objectExists(name string) bool {
     return file || m.Drive.dirs[name]
 }
 
-// setObjectData validates setup changes before replacing the previous values.
+// setObjectData validates the entire setup string before applying properties
+// or dispatching a folder command. Find also works on read-only folders.
 // Unsupported commands, in particular program execution, never reach the host.
 func (m *Machine) setObjectData(obj *workplaceObject, setup string) int {
-    if !m.Drive.writablePath(obj.path) || setup == "" {
-        return 0
-    }
-
     properties := maps.Clone(obj.properties)
+    find := false
+    changed := false
 
     for field := range strings.SplitSeq(setup, ";") {
         if strings.TrimSpace(field) == "" {
@@ -101,6 +112,15 @@ func (m *Machine) setObjectData(obj *workplaceObject, setup string) int {
         key = strings.ToUpper(strings.TrimSpace(key))
 
         switch key {
+            case "MENUITEMSELECTED":
+                if find || strings.TrimSpace(value) != strconv.Itoa(wpMenuIDFind) {
+                    return pmFalse
+                }
+
+                find = true
+
+                continue
+
             case "OBJECTID":
                 value = strings.ToUpper(value)
 
@@ -123,11 +143,22 @@ func (m *Machine) setObjectData(obj *workplaceObject, setup string) int {
         }
 
         properties[key] = value
+        changed = true
     }
 
-    obj.properties = properties
+    if changed && !m.Drive.writablePath(obj.path) || !changed && !find {
+        return pmFalse
+    }
 
-    return 1
+    if find && !m.startObjectSearch(obj.path) {
+        return pmFalse
+    }
+
+    if changed {
+        obj.properties = properties
+    }
+
+    return pmTrue
 }
 
 // transferObject copies or renames a virtual file into a guest folder. It
@@ -211,7 +242,7 @@ func (m *Machine) winOpenObject(p params) int {
     return m.winSetActiveWindow(params{hwndDesktop, m.frameHWND})
 }
 
-// winSetObjectData applies supported setup properties to a live guest object.
+// winSetObjectData applies supported properties or folder commands to a live guest object.
 func (m *Machine) winSetObjectData(p params) int {
     obj := m.workplace[p[0]]
 
@@ -266,7 +297,7 @@ func (m *Machine) winDestroyObject(p params) int {
     }
 
     if m.Drive.dirs[obj.path] {
-        if obj.path == "C:\\DESKTOP" || m.Drive.removeDirectory(obj.path) != rcOK {
+        if obj.path == desktopFolder || m.Drive.removeDirectory(obj.path) != rcOK {
             return pmFalse
         }
     } else if m.Drive.changeFile(obj.path, "", false) != rcOK {

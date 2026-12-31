@@ -54,6 +54,28 @@ func (m *Machine) SetSessionPrograms(images func() map[string][]byte) {
     m.process.programs = programs
 }
 
+// lookupGuestFile returns the bytes visible to path, type and icon queries.
+// A real file or directory shadows a packaged sibling. Inspecting an image
+// never installs it on the writable drive or changes the launch allowlist.
+func (m *Machine) lookupGuestFile(key string) ([]byte, bool) {
+    data, ok := m.Drive.files[key]
+
+    if ok || m.Drive.dirs[key] {
+        return data, ok
+    }
+
+    data, ok = m.process.programs[key]
+
+    return data, ok
+}
+
+// searchableFile includes the built-in terminal viewer, which has no LX bytes.
+func (m *Machine) searchableFile(key string) bool {
+    _, found := m.lookupGuestFile(key)
+
+    return found || m.systemViewerAvailable(key)
+}
+
 // packagedProgram accepts only the original executable or an authorized
 // sibling at its exact virtual path. A bare leaf must already have resolved
 // to this path in the guest's current directory.
@@ -171,6 +193,36 @@ func (m *Machine) sessionInput(start *SessionStart, input int, sibling bool) boo
     start.Document = document
 
     return true
+}
+
+// PopupClickStarts reserves child sessions only for a click inside a live
+// guest popup. A stale click or outside dismissal keeps its ordinary meaning.
+func (m *Machine) PopupClickStarts(handle, x, y, firstID, slots int) ([]*SessionStart, error) {
+    size := m.sizes[handle]
+
+    if !m.popupTarget(handle) || x < 0 || y < 0 || x >= size[0] || y >= size[1] {
+        return nil, m.PopupClickAt(handle, x, y)
+    }
+
+    dispatch := func(h int) error {
+        return m.PopupClickAt(h, x, y)
+    }
+
+    return m.startFromControl(dispatch, handle, firstID, slots)
+}
+
+// KeyStarts delivers a keyboard event. Return in a live popup can activate
+// a program just like a pointer click. Other keys cannot launch a session.
+func (m *Machine) KeyStarts(ch rune, vk, modifiers, firstID, slots int) ([]*SessionStart, error) {
+    if vk != vkEnter && vk != vkNewline || m.popupWindow() == nullHandle {
+        return nil, m.Key(ch, vk, modifiers)
+    }
+
+    dispatch := func(key int) error {
+        return m.Key(ch, key, modifiers)
+    }
+
+    return m.startFromControl(dispatch, vk, firstID, slots)
 }
 
 // EntryKeyStarts reserves independent guest sessions for Return in a live

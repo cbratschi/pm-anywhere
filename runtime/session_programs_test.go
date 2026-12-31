@@ -5,6 +5,109 @@ import (
     "testing"
 )
 
+// centerSubmenuItem opens the original Start popup, lets the guest timer
+// expand a submenu and moves the pointer to the requested entry.
+func centerSubmenuItem(t *testing.T, branch, label string) (*Machine, int, pair) {
+    t.Helper()
+
+    m := centerSession(t)
+    at := centerStart(t, m)
+
+    if err := m.Click(at.X, at.Y); err != nil {
+        t.Fatal(err)
+    }
+
+    root := m.Canvas().Popup
+    row := popupRow(t, root, branch)
+
+    if err := m.PopupMove(root.Handle, row[0], row[1]); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := advanceTimer(t, m, root.Handle); err != nil {
+        t.Fatal(err)
+    }
+
+    child := m.Canvas().Popup
+    item := popupRow(t, child, label)
+
+    if err := m.PopupMove(child.Handle, item[0], item[1]); err != nil {
+        t.Fatal(err)
+    }
+
+    return m, child.Handle, item
+}
+
+// TestPopupSession follows the original guest's PATH lookup, icon lookup,
+// submenu timer and DosStartSession request. An old popup cannot relaunch it.
+func TestPopupSession(t *testing.T) {
+    const target = "C:\\FBROWSER.EXE"
+
+    m, handle, item := centerSubmenuItem(t, "Programs", "FileBrowser")
+    click := func() ([]*SessionStart, error) {
+        return m.PopupClickStarts(handle, item[0], item[1], firstChildSession, singleSession)
+    }
+
+    starts, err := click()
+
+    if err != nil || len(starts) != singleSession || starts[0].Name != target {
+        t.Fatal("original menu did not launch the companion", starts, err)
+    }
+
+    if _, installed := m.Drive.files[target]; installed {
+        t.Fatal("discovery installed an executable on the writable drive")
+    }
+
+    if again, err := click(); err != nil || len(again) != noSessionSlots {
+        t.Fatal("stale popup started another session", err)
+    }
+
+    browser, err := starts[0].Open()
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    t.Cleanup(browser.Close)
+
+    if err := browser.Run(); err != nil || !browser.InBrowser() || browser.Stopped() {
+        t.Fatal("companion did not reach its interactive pane", err)
+    }
+}
+
+// TestPopupSessionKeyboard checks both Return codes in an open child popup.
+// The guest receives the same session capacity as it does on a mouse release.
+func TestPopupSessionKeyboard(t *testing.T) {
+    const target = "C:\\FBROWSER.EXE"
+
+    for _, key := range []int{vkEnter, vkNewline} {
+        m, _, _ := centerSubmenuItem(t, "Programs", "FileBrowser")
+        starts, err := m.KeyStarts(noCharacter, key, noModifiers, firstChildSession, singleSession)
+
+        if err != nil || len(starts) != singleSession || starts[0].Name != target ||
+            m.popupWindow() != nullHandle {
+            t.Fatalf("key %d left the popup open or lost the launch: %v %v", key, starts, err)
+        }
+    }
+}
+
+// TestPopupSessionSearch verifies that an original program argument reaches
+// the independent guest launch request. The test never follows the URL.
+func TestPopupSessionSearch(t *testing.T) {
+    const target = "C:\\FBROWSER.EXE"
+
+    m, handle, item := centerSubmenuItem(t, "Search", "The internet...")
+    starts, err := m.PopupClickStarts(handle, item[0], item[1], firstChildSession, singleSession)
+
+    if err != nil || len(starts) != singleSession || starts[0].Name != target {
+        t.Fatal("missing search companion", starts, err)
+    }
+
+    if args := starts[0].Arguments(); !strings.HasPrefix(args, "http://") {
+        t.Fatalf("missing search URL in %q", args)
+    }
+}
+
 // TestPackagedSession opens the original companion through both PM Return
 // codes. A file written by the parent must never become the child image.
 func TestPackagedSession(t *testing.T) {

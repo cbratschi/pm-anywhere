@@ -354,24 +354,33 @@ func (m *Machine) writeFindEntry(s *search, e directoryEntry, name []byte, out, 
     return rcOK
 }
 
-// searchPath implements DosSearchPath against the guest drive and the
-// PATH supplied in the process environment. Never consult the host PATH.
+// searchPath implements DosSearchPath against virtual files and path lists
+// from the guest environment. No host directory or variable is consulted.
 func (m *Machine) searchPath(p params) int {
+    const (
+        searchCurDirectory  = 0x01 // SEARCH_CUR_DIRECTORY prepends the working directory.
+        searchEnvironment   = 0x02 // SEARCH_ENVIRONMENT names a guest path variable.
+        searchIgnoreNetErrs = 0x04 // SEARCH_IGNORENETERRS is inert on local drives.
+        searchFlags         = searchCurDirectory | searchEnvironment | searchIgnoreNetErrs
+    )
+
     flags, dirs, name := p[0], m.pathText(p[1]), m.pathText(p[2])
 
-    if flags &^ 7 != 0 || name == "" {
+    if flags &^ searchFlags != 0 || name == "" {
         return rcInvalidParameter
     }
 
-    if flags & 2 != 0 {
-        if !strings.EqualFold(dirs, "PATH") {
+    if flags & searchEnvironment != 0 {
+        value := m.environmentValue(dirs)
+
+        if value == nullPointer {
             return rcEnvVarNotFound
         }
 
-        dirs = m.pathText(env + len("PATH="))
+        dirs = m.pathText(value)
     }
 
-    if flags & 1 != 0 {
+    if flags & searchCurDirectory != 0 {
         dirs = ".;" + dirs
     }
 
@@ -382,7 +391,7 @@ func (m *Machine) searchPath(p params) int {
 
         k := m.Drive.resolve(strings.TrimRight(dir, "\\/") + "\\" + name)
 
-        if _, ok := m.Drive.files[k]; ok || m.systemViewerAvailable(k) {
+        if m.searchableFile(k) {
             _, rc := m.writePath(p[3], p[4], k)
 
             return rc

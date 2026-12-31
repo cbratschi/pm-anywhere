@@ -20,7 +20,7 @@ func (m *Machine) systemViewerAvailable(path string) bool {
 func (m *Machine) guestFilePath(name string, lists ...string) string {
     path := m.Drive.resolve(name)
 
-    if _, found := m.Drive.files[path]; found || m.systemViewerAvailable(path) {
+    if m.searchableFile(path) {
         return path
     }
 
@@ -36,7 +36,7 @@ func (m *Machine) guestFilePath(name string, lists ...string) string {
 
             path := m.Drive.resolve(strings.TrimRight(dir, "\\/") + "\\" + name)
 
-            if _, found := m.Drive.files[path]; found || m.systemViewerAvailable(path) {
+            if m.searchableFile(path) {
                 return path
             }
         }

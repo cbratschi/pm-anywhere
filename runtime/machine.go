@@ -329,10 +329,17 @@ func (m *Machine) Stopped() bool {
     return m.stopped
 }
 
-// Close releases a standalone book or the guest's socket operations,
+// Close releases an independent system window or the guest's socket operations,
 // atom tables, saved callback contexts and emulated processor.
 func (m *Machine) Close() {
     m.network.close()
+
+    if m.Presentation != nil && m.find != nil {
+        m.stopped = true
+        m.ExitCode = rcOK
+
+        return
+    }
 
     if m.independentViewer() != nil {
         if m.viewer == nil {
@@ -424,13 +431,19 @@ type runLimits struct {
     worker   uintptr       // Root worker instructions per import, zero to use the ordinary limit.
 }
 
-// Run handles pending reader events or advances the guest until it needs a message, keyboard input
+// Run handles pending system window events or advances the guest until it needs a message, keyboard input
 // or a timer, exits or faults. A fault is terminal. Resume a busy tool or
 // startup with Run and a suspended console prompt with ConsoleKey. A PM
 // application gets extra time to build its first frame on a slow CPU.
 // A later event can use the same allowance if it creates new windows.
 // On return to the same interactive client, deliver any deferred mouse release.
 func (m *Machine) Run() error {
+    if m.Presentation != nil && m.find != nil {
+        m.find.dispatch()
+
+        return nil
+    }
+
     if viewer := m.independentViewer(); viewer != nil {
         viewer.dispatch()
 
@@ -528,7 +541,7 @@ func batchLimits() runLimits {
 // Growing output can renew the wait up to the absolute batch limit.
 // Interactive calls keep the usual limits, including after this call returns.
 func (m *Machine) RunBatch() error {
-    if m.independentViewer() != nil {
+    if m.independentViewer() != nil || m.Presentation != nil && m.find != nil {
         return m.Run()
     }
 

@@ -21,8 +21,8 @@ func (m *Machine) winFreeFileIcon(p params) int {
     return pmTrue
 }
 
-// winLoadFileIcon decodes an OS/2 icon file, LX resource or the object's private
-// ICONFILE setting.
+// winLoadFileIcon decodes an OS/2 icon file, an installed or packaged LX
+// resource, or the object's private ICONFILE setting.
 func (m *Machine) winLoadFileIcon(p params) int {
     const maxFileIcons = 256 // Bound cached file icon surfaces per session.
 
@@ -34,7 +34,7 @@ func (m *Machine) winLoadFileIcon(p params) int {
 
     key := m.Drive.resolve(m.pathText(p[0]))
 
-    if !m.objectExists(key) {
+    if _, found := m.lookupGuestFile(key); !found && !m.Drive.dirs[key] {
         return nullHandle
     }
 
@@ -64,9 +64,9 @@ func (m *Machine) winLoadFileIcon(p params) int {
 }
 
 // loadIconFile returns a 32-pixel color pointer with its transparency mask.
-// Other executables are parsed only for resources and are never started.
+// Packaged programs are parsed only for resources and are never started.
 func (m *Machine) loadIconFile(key string) *image.RGBA {
-    data := m.Drive.files[key]
+    data, _ := m.lookupGuestFile(key)
     source := m.Image
 
     var art image.Image

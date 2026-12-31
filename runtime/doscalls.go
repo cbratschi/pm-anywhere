@@ -220,7 +220,8 @@ func (m *Machine) dosQueryAppType(p params) int {
         return rcOK
     }
 
-    flags, err := lxAppType(m.Drive.files[path])
+    image, _ := m.lookupGuestFile(path)
+    flags, err := lxAppType(image)
 
     if err != nil {
         return rcInvalidEXESignature
