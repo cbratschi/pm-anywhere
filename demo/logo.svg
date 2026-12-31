@@ -1,23 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="PM Anywhere">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144" role="img" aria-label="PM Anywhere">
     <title>PM Anywhere</title>
-    <defs>
-        <linearGradient id="warp" x2="0" y2="1">
-            <stop stop-color="#1664ba"/>
-            <stop offset="1" stop-color="#061656"/>
-        </linearGradient>
-    </defs>
-    <path fill="#11142e" d="M0 4h96v88H0z"/>
-    <path fill="#e3e6ed" d="M2 6h92v84H2z"/>
-    <path fill="#787c85" d="M2 90l3-3h86V9l3-3v84z"/>
-    <path fill="url(#warp)" d="M5 9h86v78H5z"/>
-    <path fill="#d5d9e1" d="M5 9h16v13H5zm54 0h32v13H59zM5 22h86v2H5z"/>
-    <path fill="#12162b" d="M8 14h10v3H8zm54 3h10v2H62zm16-5h10v7H78zm-3-3h1v13h-1z"/>
-    <g transform="translate(21 32) skewX(-12)">
-        <path fill="#071038" d="M2 38V2h18c18 0 18 23 0 23H11v13zm9-21h8c6 0 6-7 0-7h-8zM36 38V2h9l8 16 8-16h9v36h-9V18l-8 15-8-15v20z" fill-rule="evenodd"/>
-        <path fill="#fff" d="M0 36V0h18c18 0 18 23 0 23H9v13zm9-21h8c6 0 6-7 0-7H9zM34 36V0h9l8 16 8-16h9v36h-9V16l-8 15-8-15v20z" fill-rule="evenodd"/>
-        <path stroke="#70d5fa" stroke-width="2" d="M-7 3h5m-7 5h7m-9 5h9"/>
+    <!-- Warp 4 frame and recessed active caption. -->
+    <path fill="#555" d="M0 4h144v136H0z"/>
+    <path fill="#fff" d="M1 5h142v134H1z"/>
+    <path fill="#808080" d="M1 139l2-2h138V7l2-2v134z"/>
+    <path fill="#ccc" d="M2 6h140v132H2z"/>
+    <path fill="#fff" d="M22 9h64v18H22z"/>
+    <path fill="#555" d="M22 9h64l-1 1H23v16l-1 1z"/>
+    <path fill="#210890" d="M23 10h62v16H23z"/>
+    <g fill="#fff" aria-label="Anywhere" transform="translate(25.5 22) scale(.01495 .015625)">
+        <path d="M64 0L265 -576L375 -576L174 0zM466 0L265 -576L375 -576L576 0zM181 -218L459 -218L459 -139L181 -139z"/>
+        <path d="M640 -448L753 -448L753 0L640 0zM668 -278Q668 -314 677 -345Q686 -377 708 -401Q731 -425 764 -437Q796 -448 832 -448L832 -448Q873 -448 909 -438Q945 -428 973 -404Q1000 -381 1012 -348Q1024 -315 1024 -278L911 -278Q911 -305 906 -322Q901 -338 895 -347Q889 -356 874 -362Q859 -368 832 -369L832 -369Q814 -368 806 -363Q799 -359 795 -350Q790 -342 786 -324Q781 -306 781 -278zM911 -278L1024 -278L1024 0L911 0z"/>
+        <path d="M1088 -448L1197 -448L1334 0L1226 0zM1363 -448L1472 -448L1334 0L1226 0zM1336 5Q1331 38 1307 64Q1283 89 1250 102Q1216 116 1176 122Q1136 128 1088 128L1088 49Q1130 49 1159 44Q1188 39 1202 30Q1217 22 1220 14Q1223 6 1224 -5z"/>
+        <path d="M1536 -448L1644 -448L1750 0L1642 0zM1802 -349L1910 -349L1750 0L1642 0zM1802 -349L1910 -349L2070 0L1962 0zM2068 -448L2176 -448L2070 0L1962 0z"/>
+        <path d="M2240 -640L2353 -640L2353 0L2240 0zM2268 -278Q2268 -314 2277 -345Q2286 -377 2308 -401Q2331 -425 2364 -437Q2396 -448 2432 -448L2432 -448Q2473 -448 2509 -438Q2545 -428 2573 -404Q2600 -381 2612 -348Q2624 -315 2624 -278L2511 -278Q2511 -305 2506 -322Q2501 -338 2495 -347Q2489 -356 2474 -362Q2459 -368 2432 -369L2432 -369Q2414 -368 2406 -363Q2399 -359 2395 -350Q2390 -342 2386 -324Q2381 -306 2381 -278zM2511 -278L2624 -278L2624 0L2511 0z"/>
+        <path d="M2959 -184L2959 -318Q2959 -339 2949 -354Q2940 -369 2926 -369L2834 -369Q2820 -369 2811 -354Q2801 -339 2801 -318L2801 -130Q2801 -109 2811 -94Q2820 -79 2834 -79L3072 -79L3072 0L2834 0Q2774 0 2731 -38Q2688 -76 2688 -130L2688 -318Q2688 -372 2731 -410Q2774 -448 2834 -448L2926 -448Q2986 -448 3029 -410Q3072 -372 3072 -318L3072 -184zM2744 -264L3016 -264L3016 -184L2744 -184z"/>
+        <path d="M3136 -448L3249 -448L3249 0L3136 0zM3136 -206Q3136 -259 3146 -303Q3156 -346 3179 -380Q3204 -413 3244 -431Q3283 -448 3328 -448L3328 -369Q3305 -368 3294 -360Q3282 -353 3273 -336Q3263 -318 3256 -286Q3249 -253 3249 -206z"/>
+        <path d="M3663 -184L3663 -318Q3663 -339 3653 -354Q3644 -369 3630 -369L3538 -369Q3524 -369 3515 -354Q3505 -339 3505 -318L3505 -130Q3505 -109 3515 -94Q3524 -79 3538 -79L3776 -79L3776 0L3538 0Q3478 0 3435 -38Q3392 -76 3392 -130L3392 -318Q3392 -372 3435 -410Q3478 -448 3538 -448L3630 -448Q3690 -448 3733 -410Q3776 -372 3776 -318L3776 -184zM3448 -264L3720 -264L3720 -184L3448 -184z"/>
     </g>
-    <path fill="#e74947" d="M5 75h31l-5 7H5z"/>
-    <path fill="#ffcf37" d="M39 75h23l-5 7H34z"/>
-    <path fill="#37d3ce" d="M65 75h26v7H60z"/>
+    <!-- The system icon shows two overlapping PM windows. -->
+    <g fill="#ccc" stroke="#333" stroke-width="1">
+        <path d="M8.5 10.5h12v11h-12z"/>
+        <path fill="#777799" d="M9 11h11v3H9z" stroke="none"/>
+        <path d="M5.5 14.5h12v11h-12z"/>
+        <path fill="#210890" d="M6 15h11v3H6z" stroke="none"/>
+        <path fill="#fff" d="M6 18h11v1H7v6H6z" stroke="none"/>
+    </g>
+    <!-- Close, minimize, maximize in the three 18-pel Warp caption cells. -->
+    <g transform="translate(88 11)">
+        <path fill="#fff" d="M0 0h13v1H1v12H0zM2 10h8V2h1v9H2zM21 3h7v1h-6v6h-1zM23 7h2V5h1v3h-3zM36 0h13v1H37v12h-1zM38 10h8V2h1v9h-9z"/>
+        <path fill="#555" d="M0 12h12V0h1v13H0zM2 2h9v1H3v8H2zM21 9h6V3h1v7h-7zM23 5h3v1h-2v2h-1zM36 12h12V0h1v13H36zM38 2h9v1h-8v8h-1z"/>
+        <path stroke="#fff" d="M1 11 11 1"/>
+        <path stroke="#555" d="M2 12 12 2"/>
+        <path stroke="#ccc" d="M1 12 12 1"/>
+    </g>
+    <path fill="#fff" d="M4 28h136v108H4z"/>
+    <path fill="#555" d="M4 28h136l-2 2H6v104l-2 2z"/>
+    <path fill="#777799" d="M6 30h132v104H6z"/>
+    <!-- PM set with the project's WarpSans Bold vector strokes. -->
+    <g fill="#fff" transform="translate(15 47) scale(.09375)">
+        <path fill-rule="evenodd" d="M0 0h302Q362 0 405 38T448 130v100q0 54-43 92t-103 38H113v280H0zM113 79v201h189q14 0 23-14 10-15 10-36V130q0-21-10-36-9-15-23-15z"/>
+        <path d="M576 640V0h113l207 287L1103 0h113v640h-113V161L957 371H835L689 161v479z"/>
+    </g>
+    <!-- Warp 4 automatic notebook tab colors, as in runtime/tabs.go. -->
+    <path fill="#ffb6aa" d="M6 120h132v14H6z"/>
+    <path fill="#ffffaa" d="M55 120h83v14H46z"/>
+    <path fill="#80dbaa" d="M98 120h40v14H89z"/>
 </svg>
