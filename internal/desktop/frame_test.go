@@ -157,6 +157,10 @@ func TestMain(m *testing.M) {
             }
 
             if frameErr == nil {
+                frameErr = checkBitmapClient(frameDPI)
+            }
+
+            if frameErr == nil {
                 frameErr = checkBrowserWindow()
             }
 
@@ -318,6 +322,36 @@ func checkPhotoTransfer() error {
     if call("image", "width", "picture") != num(width) ||
         call("picture", "get", "2", "0") != blueRGB {
         return fmt.Errorf("portable upload retained the size of the direct transfer")
+    }
+
+    return nil
+}
+
+// checkBitmapClient verifies that a bitmap-only frame removes the previous
+// client's PM drawing commands while preserving the underlying Tk image.
+func checkBitmapClient(dpi int) error {
+    const canvas = ".paper.view"
+
+    bitmap := call(canvas, "find", "withtag", "bitmap")
+
+    if bitmap == "" {
+        return fmt.Errorf("missing bitmap item before client replacement")
+    }
+
+    //a retained one-pixel rectangle outlives the owner's text and image caches
+    call(canvas, "create", "rectangle", "0", "0", "1", "1", "-tags", "guest")
+
+    guest := &pm.Machine{Presentation: &pm.Presentation{}}
+    w := window{guest: guest, dpi: dpi}
+
+    w.renderClient()
+
+    if got := call(canvas, "find", "withtag", "guest"); got != "" {
+        return fmt.Errorf("bitmap-only client retained guest items %s", got)
+    }
+
+    if got := call(canvas, "find", "withtag", "bitmap"); got != bitmap {
+        return fmt.Errorf("client replacement changed bitmap item %s to %s", bitmap, got)
     }
 
     return nil

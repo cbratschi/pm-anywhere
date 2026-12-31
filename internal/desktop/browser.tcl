@@ -376,6 +376,15 @@ proc paintMarks {c args} {
     }
 }
 
+# Resolve the topmost visible guest layer before translating the sampled
+# desktop point. The canvas conversion below includes its scroll offset.
+proc popupMotionAt {x y} {
+    set widget [winfo containing $x $y]
+    if {![info exists ::level($widget)]} {return}
+    popupMotion $widget $::level($widget) \
+        [expr {$x-[winfo rootx $widget]}] [expr {$y-[winfo rooty $widget]}]
+}
+
 proc popupMotion {widget handle x y} {
     set ::popupPoint [list $handle [expr {int($x/$::scale)}] [expr {int([$widget canvasy $y]/$::scale)}]]
     if {![info exists ::moveTimer]} {
@@ -467,7 +476,8 @@ proc popupLevel {name x y w h handle} {
             toplevel $host -borderwidth 0 -highlightthickness 0 -takefocus 0
             wm withdraw $host
             wm overrideredirect $host 1
-            if {[tk windowingsystem] eq "aqua"} {wm attributes $host -transparent 1}
+            # Keep the guest raster opaque. A transparent Aqua host can
+            # present an empty layer until the first pointer motion.
             transientWindow $host
             canvas $widget -highlightthickness 0 -background $::face
             pack $widget -fill both -expand 1
@@ -527,6 +537,7 @@ proc placePopup {count handle} {
     if {$opening} {
         watchDropDown .
         focus [popupFocus]
+        if {$::desktopBounds ne ""} {pmMenu::syncPointer}
     }
 }
 
@@ -545,6 +556,7 @@ proc hidePopup {{id {}}} {
     if {[info exists ::moveTimer]} {after cancel $::moveTimer; unset ::moveTimer}
     unset -nocomplain ::popupHandle
     trimPopups 0
+    if {$::desktopBounds ne ""} {pmMenu::syncPointer}
     if {$restore} {
         if {$id ne ""} {
             focusClientControl $id

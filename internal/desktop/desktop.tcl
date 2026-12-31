@@ -113,6 +113,19 @@ proc iconClose {{icon .caption.icon}} {
 }
 
 proc post {args} {
+    # A full-client DIVE view can be drawing for several host turns.
+    # Replace only adjacent motion samples, preserving each input edge.
+    set moveFields 3 ;# A bare move carries only the event name and client X and Y.
+    if {[lindex $args 0] eq "move" && [llength $args] == $moveFields &&
+        [info exists ::videoInput] && $::videoInput} {
+        set prior [lindex $::pending end]
+        if {[lindex $prior 0] eq "move" && [llength $prior] == $moveFields} {
+            lset ::pending end $args
+            set ::wake 1
+            return
+        }
+    }
+
     # A plain GL client presents absolute pointer samples, not drawing strokes.
     # Keep only the most recent adjacent drag motion while the host renders.
     # Never coalesce a press, release, key or an intervening guest event.
@@ -237,12 +250,12 @@ proc buildWindow {} {
     foreach {kind action} {max toggleZoom min minimize close {post close}} {
         set c .caption.$kind
         canvas $c -width 18 -height 18 -highlightthickness 0 -borderwidth 0 -background $face
-        pack $c -side right
         glyph $kind 0
         bind $c <ButtonPress-1> [list glyph $kind 1]
         bind $c <Leave> [list glyph $kind 0]
         bind $c <ButtonRelease-1> [list releaseControl $kind $action %x %y]
     }
+    packCaptionButtons .caption $::theme
     canvas .caption.title -highlightthickness 0 -borderwidth 1 -relief sunken -background $blue
     bind .caption.title <Configure> paintTitle
     pack propagate .caption 0
@@ -1491,6 +1504,16 @@ proc videoButton {button x y state edge} {
     set clientY [expr {int(floor($y/$::scale))}]
 
     post videoButton $ordinal $clientX $clientY [pointerFlags $state] $edge
+}
+
+# Keep motion in the same queue as button edges, including a captured
+# drag. The ordinary delayed canvas hover would arrive after a fast click.
+bind PMVideo <Motion> {
+    if {$::videoInput} {
+        clientCursorMove %W %x %y
+        post move [expr {int(floor(%x/$::scale))}] [expr {int(floor(%y/$::scale))}]
+        break
+    }
 }
 
 foreach button {1 2 3} {

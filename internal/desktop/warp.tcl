@@ -204,7 +204,8 @@ proc toggleZoom {} {
 # Extend the lower and right hit areas without painting over guest pixels.
 # Test the outer window in screen pixels so all client surfaces agree.
 proc resizeZone {x y} {
-    if {$::native || $::zoomed || $::fixed || $::screen || [info exists ::workerGeometry]} {
+    if {$::native || $::zoomed || $::fixed || $::screen ||
+        $::desktopBounds ne "" || [info exists ::workerGeometry]} {
         return {}
     }
 

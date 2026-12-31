@@ -53,6 +53,8 @@ func showApplication() {
 func (g *sessionGroup) open(m *pm.Machine, opts Options, owned bool) error {
     s := &nativeSession{owned: owned}
 
+    m.EnableInteractiveScheduling()
+
     g.sessions = append(g.sessions, s)
 
     return s.openDocument(m, opts, owned, "")
@@ -263,6 +265,24 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
 
         case "entryKey":
             requests, err = w.dispatchEntryKey(event, id, slots)
+
+        case "key":
+            requests, err = m.KeyStarts(
+                rune(number(event[1])),
+                number(event[2]),
+                number(event[3]),
+                id,
+                slots,
+            )
+
+        case "popupClickAt":
+            requests, err = m.PopupClickStarts(
+                number(event[1]),
+                number(event[2]),
+                number(event[3]),
+                id,
+                slots,
+            )
 
         case "toolbarPointer":
             phase := event[2]

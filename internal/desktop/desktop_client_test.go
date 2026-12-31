@@ -76,26 +76,36 @@ func (w *window) checkDesktopEdge() error {
     return w.checkCompanionProgram()
 }
 
+// desktopWorkArea returns the monitor bounds available to PM in Tk coordinates.
+func desktopWorkArea() image.Rectangle {
+    work := strings.Fields(call("monitorArea"))
+    origin := image.Pt(number(work[0]), number(work[1]))
+    size := image.Pt(number(work[2]), number(work[3]))
+
+    return image.Rectangle{Min: origin, Max: origin.Add(size)}
+}
+
+// desktopWidgetBounds measures the actual mapped widget in Tk desktop pixels.
+func desktopWidgetBounds(widget string) image.Rectangle {
+    origin := image.Pt(number(call("winfo", "rootx", widget)), number(call("winfo", "rooty", widget)))
+    size := image.Pt(number(call("winfo", "width", widget)), number(call("winfo", "height", widget)))
+
+    return image.Rectangle{Min: origin, Max: origin.Add(size)}
+}
+
 // checkDesktopPopup checks the unframed root and its separate guest-drawn menu.
 func (w *window) checkDesktopPopup(edge string) error {
     const (
-        mapped  = "1" // Tk result for a mapped widget.
-        pane    = ".paper.view"
-        menu    = ".pmPopupHost.view"
-        noPoint = 0 // An Escape key carries no pointer coordinates.
+        mapped       = "1" // Tk result for a mapped widget.
+        pane         = ".paper.view"
+        menu         = ".pmPopupHost.view"
+        noPoint      = 0 // An Escape key carries no pointer coordinates.
+        pointerTimer = "::pmMenu::pointerTimer"
     )
 
     p := w.placement
-    work := strings.Fields(call("monitorArea"))
-    area := image.Rect(0, 0, number(work[2]), number(work[3])).Add(image.Pt(number(work[0]), number(work[1])))
-    rect := func(widget string) image.Rectangle {
-        origin := image.Pt(number(call("winfo", "rootx", widget)), number(call("winfo", "rooty", widget)))
-        size := image.Pt(number(call("winfo", "width", widget)), number(call("winfo", "height", widget)))
-
-        return image.Rectangle{Min: origin, Max: origin.Add(size)}
-    }
-
-    bar := rect(pane)
+    area := desktopWorkArea()
+    bar := desktopWidgetBounds(pane)
     sides := map[string]bool{
         "Bottom": bar.Max.Y == area.Max.Y,
         "Top":    bar.Min.Y == area.Min.Y,
@@ -109,6 +119,11 @@ func (w *window) checkDesktopPopup(edge string) error {
         return fmt.Errorf("bar %v at %s does not fit work area %v with placement %+v", bar, edge, area, p)
     }
 
+    //a guest-positioned desktop strip has no resize grip inside its client
+    if grip := call("resizeZone", num(bar.Max.X - 1), num(bar.Max.Y - 1)); grip != "" {
+        return fmt.Errorf("desktop bar at %s intercepted client input with resize grip %q", edge, grip)
+    }
+
     if err := w.clickGuestLabel("Start"); err != nil {
         return err
     }
@@ -119,7 +134,7 @@ func (w *window) checkDesktopPopup(edge string) error {
         return fmt.Errorf("missing %s desktop popup", edge)
     }
 
-    bounds := rect(menu)
+    bounds := desktopWidgetBounds(menu)
     dpi := rasterDPI(w.dpi)
     backing := w.rasters.backingSize("popupRaster" + menu)
     want := image.Pt(pixels(popup.W, dpi), pixels(popup.H, dpi))
@@ -133,6 +148,46 @@ func (w *window) checkDesktopPopup(edge string) error {
         return fmt.Errorf("desktop popup at %s clipped to %v with owner at %v", edge, bounds, bar)
     }
 
+    if call("tk", "windowingsystem") == "aqua" {
+        const opaque = "0" // Tk's -transparent flag must be off for a visible first paint.
+
+        if call("wm", "attributes", call("winfo", "toplevel", menu), "-transparent") != opaque {
+            return fmt.Errorf("desktop popup at %s has a transparent Aqua window", edge)
+        }
+
+        if call("set", pointerTimer) == "" {
+            return fmt.Errorf("no pointer tracking for desktop popup at %s", edge)
+        }
+
+        //sample two positions without moving the user's pointer
+        offset := bounds.Size().Div(2)
+        point := bounds.Min.Add(offset)
+        sample := call("list", num(point.X), num(point.Y))
+        expected := call(
+            "list",
+            num(popup.Handle),
+            num(offset.X * logicalDPI / w.dpi),
+            num(offset.Y * logicalDPI / w.dpi),
+        )
+
+        call("pmMenu::samplePointer", call("list", num(bar.Min.X), num(bar.Min.Y)))
+        call("set", "::popupPoint", "")
+        call("pmMenu::samplePointer", sample)
+
+        if got := call("set", "::popupPoint"); got != expected {
+            return fmt.Errorf("desktop hover at %s reached %q, want %q", edge, got, expected)
+        }
+
+        call("set", "::popupPoint", "")
+        call("pmMenu::samplePointer", sample)
+
+        if call("set", "::popupPoint") != "" {
+            return fmt.Errorf("stationary mouse displaced keyboard selection at %s", edge)
+        }
+
+        call("set", "::popupPoint", expected)
+    }
+
     if err := w.gesture(pane, "<KeyPress-Escape>", noPoint, noPoint, "key"); err != nil {
         return err
     }
@@ -140,8 +195,10 @@ func (w *window) checkDesktopPopup(edge string) error {
     w.refresh()
     call("update")
 
-    if call("winfo", "ismapped", menu) == mapped || w.guest.Canvas().Popup != nil {
-        return fmt.Errorf("Escape retained a popup on %s", edge)
+    if call("winfo", "ismapped", menu) == mapped ||
+        w.guest.Canvas().Popup != nil ||
+        call("set", pointerTimer) != "" {
+        return fmt.Errorf("Escape retained a popup or pointer tracking on %s", edge)
     }
 
     return nil
@@ -155,6 +212,7 @@ func (w *window) moveDesktopBar(edge string) error {
         startInset = 5   // Inside FBCenter's Start caption.
         oneField   = 1   // The Position drop-down in Settings.
         homeRow    = "0" // Tk index of the first option.
+        rootPanel  = "0" // First level of the PM context menu.
         arrowInset = 7   // Inside the arrow's 17-pel face.
     )
 
@@ -180,6 +238,15 @@ func (w *window) moveDesktopBar(edge string) error {
 
     w.showNotifications()
     call("update")
+
+    area := desktopWorkArea()
+    panel := call("pmMenu::panel", rootPanel)
+    bounds := desktopWidgetBounds(panel)
+
+    if bounds.Empty() || !bounds.In(area) {
+        return fmt.Errorf("desktop context menu before %s covers %v outside work area %v", edge, bounds, area)
+    }
+
     call("set", "::pending", "")
     call("pmMenu::key", "Down")
     call("pmMenu::key", "Return")

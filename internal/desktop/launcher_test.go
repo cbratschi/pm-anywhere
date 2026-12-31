@@ -381,6 +381,18 @@ func checkLauncherBounds() error {
             if {[image width [lindex [$close cget -image] 0]] != [launcherPoints $cell]} {
                 error "Wrong caption icon width"
             }
+            # Check mapped positions, not the order in which Tk created the buttons.
+            set edge [expr {[winfo x .launcher.caption.title]+[winfo width .launcher.caption.title]}]
+            foreach kind {close min max} {
+                set button .launcher.caption.$kind
+                set normal pmLauncherCaption$kind
+                set images [$button cget -image]
+                if {![winfo ismapped $button] || [winfo x $button] < $edge ||
+                    $images ne [list $normal pressed ${normal}Down]} {
+                    error "Wrong caption position or pressed image for $kind at [winfo x $button], expected >= $edge"
+                }
+                set edge [expr {[winfo x $button]+[winfo width $button]}]
+            }
             focus -force $form.theme.value
             set tags [bindtags $form.theme.value]
             foreach step {escape outside} {

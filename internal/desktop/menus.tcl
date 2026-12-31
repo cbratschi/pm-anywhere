@@ -274,12 +274,9 @@ proc pmMenu::close {} {
     variable context
     variable intercepted
     variable target
-    variable pointerTimer
     variable system
     variable palette
 
-    after cancel $pointerTimer
-    set pointerTimer ""
     trim 0
     headingState $heading 0
     set heading ""
@@ -304,6 +301,7 @@ proc pmMenu::close {} {
         unmapContext $context
         set context ""
     }
+    syncPointer
 }
 
 # Keep existing widget bindings intact, including a heading's own PmTrack
@@ -345,25 +343,53 @@ proc pmMenu::trackFrame {widget} {
     }
 }
 
-# A borderless Aqua menu may receive clicks without receiving mouse moves
-# while its owner keeps keyboard focus. Sample the pointer once per display
-# frame only during menu tracking. A stationary mouse leaves keyboard focus
-# and the selection made with the arrow keys alone.
-proc pmMenu::watchPointer {} {
+# Aqua only delivers Tk motion to the key window. Include the guest's
+# separate desktop popup layers while their owner retains keyboard focus.
+proc pmMenu::tracksPointer {} {
     variable count
+    variable target
+
+    return [expr {$count || $target eq ".pmTool.bar.name" ||
+        ([info exists ::popupHandle] && $::desktopBounds ne "")}]
+}
+
+# Start and stop one sampler per interpreter, including when a context
+# menu opens over a guest popup. Opening a menu is not a pointer move.
+proc pmMenu::syncPointer {} {
     variable pointerTimer
+    variable lastPointer
+
+    after cancel $pointerTimer
+    set pointerTimer ""
+    if {[tk windowingsystem] eq "aqua" && [tracksPointer]} {
+        set lastPointer [winfo pointerxy .]
+        set pointerTimer [after idle pmMenu::watchPointer]
+    }
+}
+
+# A stationary mouse leaves the selection made with the arrow keys alone.
+proc pmMenu::samplePointer {current} {
+    variable count
     variable lastPointer
     variable target
 
-    set pointerTimer ""
-    set moving [expr {$target eq ".pmTool.bar.name"}]
-    if {!$count && !$moving} {return}
-    set current [winfo pointerxy .]
-    if {$current ne $lastPointer} {
-        set lastPointer $current
+    if {$current eq $lastPointer} {return}
+    set lastPointer $current
+    if {$count || $target eq ".pmTool.bar.name"} {
         pointer move {*}$current
+    } else {
+        popupMotionAt {*}$current
     }
-    if {($count || $target eq ".pmTool.bar.name") && $pointerTimer eq ""} {
+}
+
+# A move can close the menu or open a new owner while tracking.
+proc pmMenu::watchPointer {} {
+    variable pointerTimer
+
+    set pointerTimer ""
+    if {![tracksPointer]} {return}
+    samplePointer [winfo pointerxy .]
+    if {[tracksPointer] && $pointerTimer eq ""} {
         set frameMilliseconds 16
         set pointerTimer [after $frameMilliseconds pmMenu::watchPointer]
     }
@@ -473,14 +499,7 @@ proc pmMenu::show {depth menu x y} {
         set count [expr {$depth+1}]
     }
 
-    if {!$depth && [tk windowingsystem] eq "aqua"} {
-        variable lastPointer
-        variable pointerTimer
-
-        after cancel $pointerTimer
-        set lastPointer [winfo pointerxy .]
-        set pointerTimer [after idle pmMenu::watchPointer]
-    }
+    if {!$depth} {syncPointer}
 }
 
 # Keep PM popups off the client backing store. On Aqua, overlapping sibling
@@ -590,16 +609,17 @@ proc pmMenu::layout {depth opening} {
     set width($depth) [expr {$gutter*2 + $label + ($shortcut ? $shortcut+[popupPx 20] : 0)}]
     set w [panel $depth]
     set c $w.rows
-    set sw [winfo screenwidth .]
-    set sh [winfo screenheight .]
+    # Menu anchors and monitorArea share Tk's desktop coordinates. The
+    # usable rectangle can start on a secondary display or above the Dock.
+    lassign [monitorArea] left top sw sh
     set edge [expr {$popupBevel+$popupOutline}]
     set dw [expr {min($sw, $width($depth)+2*$edge)}]
     set dh [expr {min($sh, $height+2*$edge)}]
-    if {$depth > 0 && $x+$dw > $sw} {
+    if {$depth > 0 && $x+$dw > $left+$sw} {
         set x [expr {[winfo rootx [panel [expr {$depth-1}]]]-$dw+$edge}]
     }
-    set x [expr {max(0, min($x,$sw-$dw))}]
-    set y [expr {max(0, min($y,$sh-$dh))}]
+    set x [expr {max($left,min($x,$left+$sw-$dw))}]
+    set y [expr {max($top,min($y,$top+$sh-$dh))}]
     surface $depth $x $y $dw $dh
     $w configure -background $paper
     $c configure -background $paper -yscrollincrement [popupPx 6] -scrollregion [list 0 0 $width($depth) $height]

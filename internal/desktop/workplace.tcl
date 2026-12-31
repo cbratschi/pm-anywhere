@@ -94,7 +94,7 @@ proc launcherStyle {theme} {
 
 # Apply the same close/minimize art as the guest window. Aqua keeps its
 # managed, resizable window but drops the duplicate host title bar.
-proc launcherChrome {window title minIcon closeIcon maxIcon restoreIcon systemIcon {closeCommand {set ::applicationChoice cancel}}} {
+proc launcherChrome {window theme title minIcon closeIcon maxIcon restoreIcon systemIcon {closeCommand {set ::applicationChoice cancel}}} {
     set custom 0
     if {[tk windowingsystem] eq "aqua" && ![catch {wm attributes $window -stylemask} flags]} {
         if {"titled" in $flags} {
@@ -117,7 +117,7 @@ proc launcherChrome {window title minIcon closeIcon maxIcon restoreIcon systemIc
     bind $window.caption.system <Enter> {iconHover raised %W}
     bind $window.caption.system <Leave> {iconHover flat %W}
     pack $window.caption.system -side left
-    pack $window.caption.close $window.caption.max $window.caption.min -side right
+    packCaptionButtons $window.caption $theme
     pack $window.caption.title -fill both -expand 1 -side left
     pack $window.caption -fill x -padx 3 -pady 3
     bind $window.caption.title <ButtonPress-1> [format {set ::launcherDrag [list %%X %%Y [winfo x %s] [winfo y %s]]} $window $window]
@@ -912,7 +912,7 @@ proc applicationPicker {theme lang base cache args} {
     wm title .launcher "PM Anywhere — Workplace"
     wm protocol .launcher WM_DELETE_WINDOW {set ::applicationChoice cancel}
     unset -nocomplain ::launcherNormalGeometry ::launcherBookBounds
-    launcherChrome .launcher "PM Anywhere — Workplace" {*}$::workspaceCaption
+    launcherChrome .launcher $theme "PM Anywhere — Workplace" {*}$::workspaceCaption
     canvas .launcher.tabs -background $::launcherFace -highlightthickness 0 -borderwidth 0 -takefocus 1
     set ::launcherClick ""
     bind .launcher.tabs <ButtonRelease-1> {set ::launcherClick [list %x %y]}
@@ -1083,7 +1083,7 @@ proc archivePicker {theme name args} {
     .archive configure -background $::launcherFace
     wm title .archive $title
     wm protocol .archive WM_DELETE_WINDOW {set ::archiveChoice cancel}
-    launcherChrome .archive $title {*}$::workspaceCaption {set ::archiveChoice cancel}
+    launcherChrome .archive $theme $title {*}$::workspaceCaption {set ::archiveChoice cancel}
 
     ttk::frame .archive.commands -style Launcher.TFrame
     foreach {id caption command} {
@@ -1132,7 +1132,7 @@ proc workspacePicker {theme name legacy prepared mountFirst warnings count args}
     .workspace configure -background $::launcherFace
     wm title .workspace "$name — Workspace"
     wm protocol .workspace WM_DELETE_WINDOW {set ::workspaceChoice cancel}
-    launcherChrome .workspace "$name — Workspace" {*}$::workspaceCaption {set ::workspaceChoice cancel}
+    launcherChrome .workspace $theme "$name — Workspace" {*}$::workspaceCaption {set ::workspaceChoice cancel}
     ttk::label .workspace.title -style Launcher.TLabel -text "$name — Saved workspace" -font LauncherHeading
     pack .workspace.title -anchor w -padx 12 -pady 10
     ttk::frame .workspace.tabs -style Launcher.TFrame
@@ -1314,7 +1314,7 @@ proc workspaceFileViewer {theme name size mode contents artwork} {
     .filePreview configure -background $::launcherFace
     wm title .filePreview "$name — $mode"
     wm protocol .filePreview WM_DELETE_WINDOW {set ::previewChoice 1}
-    launcherChrome .filePreview "$name — $mode" {*}$::workspaceCaption {set ::previewChoice 1}
+    launcherChrome .filePreview $theme "$name — $mode" {*}$::workspaceCaption {set ::previewChoice 1}
     label .filePreview.title -background $::launcherFace -foreground black -font LauncherHeading -text $name -anchor w
     label .filePreview.info -background $::launcherFace -foreground black -font LauncherSmall -text "$mode   |   $size" -anchor w
     pack .filePreview.title .filePreview.info -fill x -padx 12 -pady 5

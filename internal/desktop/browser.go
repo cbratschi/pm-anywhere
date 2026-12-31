@@ -406,8 +406,9 @@ func (w *window) frameContent() (client, strip *pm.ClientView, popup *pm.PopupVi
     return client, strip, popup
 }
 
-// renderClient replays the retained PM drawings. Cache only the current
-// frame's strips so traversing directories does not retain old documents.
+// renderClient replaces the retained PM drawings, including when a bitmap
+// takes over the client. Cache only the current frame's strips so traversing
+// directories does not retain old documents.
 // Update text and protection on existing widgets without replacing their focus.
 func (w *window) renderClient() {
     defer w.rasters.finish()
@@ -417,6 +418,19 @@ func (w *window) renderClient() {
     w.entrySource = ""
 
     bindControlTargets(client, strip)
+
+    if client != nil && client.Dialog {
+        size := image.Pt(client.Width, client.Height)
+
+        if w.dialogSize != size {
+            w.dialogSize = size
+
+            call("resizeDialog", num(size.X), num(size.Y))
+        }
+    }
+
+    //the bitmap stays on the canvas even when the new frame has no PM overlay
+    call(".paper.view", "delete", "guest")
 
     if client == nil && strip == nil {
         w.glPlanes.close()
@@ -430,16 +444,6 @@ func (w *window) renderClient() {
         w.renderFields(nil, nil)
 
         return
-    }
-
-    if client != nil && client.Dialog {
-        size := image.Pt(client.Width, client.Height)
-
-        if w.dialogSize != size {
-            w.dialogSize = size
-
-            call("resizeDialog", num(size.X), num(size.Y))
-        }
     }
 
     dpi := rasterDPI(w.dpi)
@@ -533,8 +537,6 @@ func (w *window) renderClient() {
     }
 
     call(areas...)
-
-    call(".paper.view", "delete", "guest")
 
     if !w.paintGLClient(client) {
         w.paintControlImages(".paper.view", "", client, dpi)

@@ -2,6 +2,15 @@
 set theme warp4
 set active 1
 
+# Tk packs from the right edge inward. The PM title is followed by Close,
+# Minimize and Maximize or Restore. Warp 3 has no separate Close button.
+proc packCaptionButtons {caption theme} {
+    foreach kind {max min close} {
+        if {$theme eq "warp3" && $kind eq "close"} {continue}
+        pack $caption.$kind -side right
+    }
+}
+
 proc applyChrome {} {
     set weight bold
     if {$::theme eq "ecs"} {set weight normal}
@@ -21,8 +30,8 @@ proc applyChrome {} {
     foreach kind {max min close} {
         if {$::theme eq "warp3" && $kind eq "close"} {continue}
         glyph $kind 0
-        pack .caption.$kind -side right
     }
+    packCaptionButtons .caption $::theme
     pack .caption.title -side left -fill both -expand 1 -padx 1
     paintTitle
 }

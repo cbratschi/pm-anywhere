@@ -1263,7 +1263,7 @@ func (w *window) paintFrame() {
         w.toolbar()
     }
 
-    title := m.Title()
+    title := m.HostTitle()
 
     if w.Theme == "warp4" {
         budget := pm.TextPixelBudget
