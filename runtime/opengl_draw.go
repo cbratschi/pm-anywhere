@@ -341,62 +341,17 @@ func (m *Machine) glBeginContext(g *glContext, p params) {
     }
 }
 
-// glColor records normalized color even when called within a primitive.
+// glColor records the current color even within a primitive. OpenGL 1.1
+// preserves values outside [0, 1] for queries and material tracking.
 func (m *Machine) glColor(v glVector) int {
     if g := m.glCurrent(); g != nil {
         if g.compiling() && g.record(func(m *Machine) { m.glColor(v) }) {
             return unusedParam
         }
 
-        for i, value := range v {
-            g.currentColor[i] = glClamp(value)
-        }
+        g.currentColor = v
 
         g.lighting.trackColor(g.currentColor)
-    }
-
-    return unusedParam
-}
-
-// glTriplet reads exactly three GLfloat components, with an implicit
-// alpha of one for an RGB color or W of one for a vertex. Record values
-// immediately so display lists never retain the caller's memory.
-func (m *Machine) glTriplet(address int) (glVector, bool) {
-    const (
-        components    = 3 // Three explicit coordinates or RGB channels.
-        unitComponent = 1 // Default homogeneous coordinate or opacity.
-    )
-
-    g := m.glCurrent()
-
-    if g == nil {
-        return glVector{}, false
-    }
-
-    v, ok := m.glReadFloats(g, address, components)
-
-    if !ok {
-        return glVector{}, false
-    }
-
-    v[components] = unitComponent
-
-    return v, true
-}
-
-// glColor3fv sets RGB from a pointer to three guest floats.
-func (m *Machine) glColor3fv(p params) int {
-    if value, ok := m.glTriplet(p[0]); ok {
-        return m.glColor(value)
-    }
-
-    return unusedParam
-}
-
-// glVertex3fv submits three guest floats using the current attributes.
-func (m *Machine) glVertex3fv(p params) int {
-    if value, ok := m.glTriplet(p[0]); ok {
-        return m.glVertex(value)
     }
 
     return unusedParam
@@ -771,15 +726,13 @@ func glCompare(compare int, incoming, stored float64) bool {
     return false
 }
 
-// fragment applies texture and fog before alpha and depth testing, then
-// blends the surviving fragment. Use the actual 24-bit visual precision
+// fragment applies fog to the textured color before alpha and depth testing,
+// then blends the surviving fragment. Use the actual 24-bit visual precision
 // to make equality comparisons deterministic.
-func (g *glContext) fragment(x, y int, z float64, ink, tex glVector, fog glFogDepth) {
+func (g *glContext) fragment(x, y int, z float64, ink glVector, fog glFogDepth) {
     if !image.Pt(x, y).In(g.buffer.Rect) {
         return
     }
-
-    ink = g.texture.apply(ink, tex)
 
     if g.fog.enabled {
         ink = g.fog.apply(ink, fog)
@@ -838,7 +791,7 @@ func (g *glContext) drawPoint(v glVertex) {
 
 // rasterPoint writes the already clipped logical pixel.
 func (g *glContext) rasterPoint(p glScreenVertex) {
-    g.fragment(int(math.Floor(p.x)), int(math.Floor(p.y)), p.z, p.color, p.tex, p.fog)
+    g.fragment(int(math.Floor(p.x)), int(math.Floor(p.y)), p.z, g.texture.apply(p.color, p.tex), p.fog)
 }
 
 // glInsideClip recognizes finite positive-w vertices inside all six clip
@@ -917,6 +870,7 @@ func (g *glContext) rasterLine(p, q glScreenVertex) {
 
     //an integral span advances by exactly one pixel on its major axis
     dx, dy := (q.x - p.x) / float64(steps), (q.y - p.y) / float64(steps)
+    sampler := g.texture.sampler()
 
     for i := range steps {
         t := float64(i) / float64(steps)
@@ -924,11 +878,10 @@ func (g *glContext) rasterLine(p, q glScreenVertex) {
         z := p.z + (q.z - p.z) * t
         ink := glMixColor(&p, &q, &q, 1 - t, t, 0)
 
-        var tex glVector
         var fog glFogDepth
 
-        if g.texture.enabled {
-            tex = glMixTexture(&p, &q, &q, 1 - t, t, 0)
+        if sampler.object != nil {
+            ink = sampler.apply(ink, glMixTexture(&p, &q, &q, 1 - t, t, 0))
         }
 
         if g.fog.enabled {
@@ -936,7 +889,7 @@ func (g *glContext) rasterLine(p, q glScreenVertex) {
             fog.w = p.fog.w + (q.fog.w - p.fog.w) * t
         }
 
-        g.fragment(int(math.Floor(x)), int(math.Floor(y)), z, ink, tex, fog)
+        g.fragment(int(math.Floor(x)), int(math.Floor(y)), z, ink, fog)
     }
 
     //use the endpoint itself to avoid rounding its other coordinate
@@ -945,7 +898,36 @@ func (g *glContext) rasterLine(p, q glScreenVertex) {
 
 // glEdge computes twice the signed triangle area for an oriented edge.
 func glEdge(a, b glScreenVertex, x, y float64) float64 {
-    return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
+    return glOrientedEdge(&a, &b).area(x, y)
+}
+
+// glRasterEdge retains only the screen coordinates used by a coverage test.
+type glRasterEdge struct {
+    x, y, dx, dy float64
+}
+
+// glOrientedEdge computes vertex differences once per oriented triangle side.
+func glOrientedEdge(a, b *glScreenVertex) glRasterEdge {
+    return glRasterEdge{x: a.x, y: a.y, dx: b.x - a.x, dy: b.y - a.y}
+}
+
+// area keeps the original subtraction order at shared sample boundaries.
+func (e glRasterEdge) area(x, y float64) float64 {
+    return e.dx * (y - e.y) - e.dy * (x - e.x)
+}
+
+// glInsideVolume tests an already finite vertex against the homogeneous
+// clip volume. Points on a plane survive exactly as they do in glClipPolygon.
+func glInsideVolume(v *glVertex) bool {
+    const w = 3 // Fourth homogeneous component, after x, y and z.
+
+    for i := range w {
+        if math.Abs(v.p[i]) > v.p[w] {
+            return false
+        }
+    }
+
+    return true
 }
 
 // glMixColor interpolates per-vertex colors with reciprocal-w weighting.
@@ -982,7 +964,11 @@ func (g *glContext) drawTriangle(a, b, c glVertex) {
         a.backColor, b.backColor = c.backColor, c.backColor
     }
 
-    poly := glClipPolygon([]glVertex{a, b, c})
+    poly := []glVertex{a, b, c}
+
+    if !glInsideVolume(&a) || !glInsideVolume(&b) || !glInsideVolume(&c) {
+        poly = glClipPolygon(poly)
+    }
 
     for i := 2; i < len(poly); i++ {
         p, ok1 := g.screen(poly[0])
@@ -1057,13 +1043,17 @@ func (g *glContext) triangleBounds(a, b, c glScreenVertex) image.Rectangle {
 // already clipped, oriented and budgeted triangles.
 func (g *glContext) rasterTrianglePixels(a, b, c glScreenVertex, area float64, bounds image.Rectangle) {
     edgeA, edgeB, edgeC := glTopLeft(b, c), glTopLeft(c, a), glTopLeft(a, b)
+    bc := glOrientedEdge(&b, &c)
+    ca := glOrientedEdge(&c, &a)
+    ab := glOrientedEdge(&a, &b)
+    sampler := g.texture.sampler()
 
     for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
         for x := bounds.Min.X; x < bounds.Max.X; x++ {
             const sampleCenter = 0.5
 
             sx, sy := float64(x) + sampleCenter, float64(y) + sampleCenter
-            wa, wb, wc := glEdge(b, c, sx, sy), glEdge(c, a, sx, sy), glEdge(a, b, sx, sy)
+            wa, wb, wc := bc.area(sx, sy), ca.area(sx, sy), ab.area(sx, sy)
 
             if !glInsideEdge(wa, edgeA) || !glInsideEdge(wb, edgeB) || !glInsideEdge(wc, edgeC) {
                 continue
@@ -1074,11 +1064,10 @@ func (g *glContext) rasterTrianglePixels(a, b, c glScreenVertex, area float64, b
 
             ink := glMixColor(&a, &b, &c, wa, wb, wc)
 
-            var tex glVector
             var fog glFogDepth
 
-            if g.texture.enabled {
-                tex = glMixTexture(&a, &b, &c, wa, wb, wc)
+            if sampler.object != nil {
+                ink = sampler.apply(ink, glMixTexture(&a, &b, &c, wa, wb, wc))
             }
 
             if g.fog.enabled {
@@ -1086,7 +1075,7 @@ func (g *glContext) rasterTrianglePixels(a, b, c glScreenVertex, area float64, b
                 fog.w = wa * a.fog.w + wb * b.fog.w + wc * c.fog.w
             }
 
-            g.fragment(x, y, z, ink, tex, fog)
+            g.fragment(x, y, z, ink, fog)
         }
     }
 }
@@ -1269,21 +1258,6 @@ func (m *Machine) glIsEnabled(p params) int {
     }
 
     return pmFalse
-}
-
-// glColor3ubv reads RGB from the guest's byte array with bounds validation.
-func (m *Machine) glColor3ubv(p params) int {
-    if !m.guestBuffer(p[0], rgbPixelBytes, readAccess) {
-        if g := m.glCurrent(); g != nil {
-            g.setError(glInvalidValue)
-        }
-
-        return unusedParam
-    }
-
-    data := m.read(p[0], rgbPixelBytes)
-
-    return m.glColor3ub(params{int(data[0]), int(data[1]), int(data[2])})
 }
 
 // glReadPixels copies RGB or RGBA unsigned-byte rows in bottom-left OpenGL

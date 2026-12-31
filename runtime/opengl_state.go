@@ -8,32 +8,35 @@ import (
 // Fixed-function blend factors and the capability query names supported by
 // the isolated IBM GL subset. No extension string is advertised.
 const (
-    glBlend               = 0x0be2
-    glZero                = 0
-    glOne                 = 1
-    glSrcColor            = 0x0300
-    glOneMinusSrcColor    = 0x0301
-    glSrcAlpha            = 0x0302
-    glOneMinusSrcAlpha    = 0x0303
-    glDstAlpha            = 0x0304
-    glOneMinusDstAlpha    = 0x0305
-    glDstColor            = 0x0306
-    glOneMinusDstColor    = 0x0307
-    glSrcAlphaSaturate    = 0x0308
-    glVendorString        = 0x1f00
-    glRendererString      = 0x1f01
-    glVersionString       = 0x1f02
-    glExtensionsString    = 0x1f03
-    glMaxTextureSizeQuery = 0x0d33
-    glViewportQuery       = 0x0ba2
-    glMatrixModeQuery     = 0x0ba0
-    glMaxLightsQuery      = 0x0d31
-    glTextureBinding2D    = 0x8069
-    glDepthBitsQuery      = 0x0d56
-    glRedBitsQuery        = 0x0d52
-    glGreenBitsQuery      = 0x0d53
-    glBlueBitsQuery       = 0x0d54
-    glAlphaBitsQuery      = 0x0d55
+    glCurrentColor         = 0x0b00
+    glCurrentNormal        = 0x0b02
+    glCurrentTextureCoords = 0x0b03
+    glBlend                = 0x0be2
+    glZero                 = 0
+    glOne                  = 1
+    glSrcColor             = 0x0300
+    glOneMinusSrcColor     = 0x0301
+    glSrcAlpha             = 0x0302
+    glOneMinusSrcAlpha     = 0x0303
+    glDstAlpha             = 0x0304
+    glOneMinusDstAlpha     = 0x0305
+    glDstColor             = 0x0306
+    glOneMinusDstColor     = 0x0307
+    glSrcAlphaSaturate     = 0x0308
+    glVendorString         = 0x1f00
+    glRendererString       = 0x1f01
+    glVersionString        = 0x1f02
+    glExtensionsString     = 0x1f03
+    glMaxTextureSizeQuery  = 0x0d33
+    glViewportQuery        = 0x0ba2
+    glMatrixModeQuery      = 0x0ba0
+    glMaxLightsQuery       = 0x0d31
+    glTextureBinding2D     = 0x8069
+    glDepthBitsQuery       = 0x0d56
+    glRedBitsQuery         = 0x0d52
+    glGreenBitsQuery       = 0x0d53
+    glBlueBitsQuery        = 0x0d54
+    glAlphaBitsQuery       = 0x0d55
 )
 
 // IBM OpenGL 1.1 GL.H transformation state and stack capacity queries.
@@ -113,6 +116,19 @@ func (b glBlendState) apply(source glVector, destination color.NRGBA) glVector {
     dest := glPixelVector(destination)
 
     var result glVector
+
+    if b.source == glSrcAlpha && b.destination == glOneMinusSrcAlpha {
+        const opacity = 3 // Fourth RGBA component, shared by all four blend equations.
+
+        alpha := source[opacity]
+        inverse := 1 - alpha
+
+        for i := range result {
+            result[i] = glClamp(source[i] * alpha + dest[i] * inverse)
+        }
+
+        return result
+    }
 
     for i := range result {
         result[i] = glClamp(source[i] * glBlendFactor(b.source, i, source, dest) +
@@ -263,6 +279,15 @@ func (g *glContext) stateValues(name int) (glVector, int) {
         case glFogIndex:
             value[0] = g.fog.index
 
+        case glCurrentColor:
+            return g.currentColor, glVectorComponents
+
+        case glCurrentNormal:
+            return g.lighting.normal, glNormalComponents
+
+        case glCurrentTextureCoords:
+            return g.texture.coord, glVectorComponents
+
         case glFogColor:
             return g.fog.color, glVectorComponents
 
@@ -344,7 +369,7 @@ func (m *Machine) glGetState(p params, kind int) int {
 
         if kind == glInt {
             switch name {
-                case glFogColor:
+                case glFogColor, glCurrentColor, glCurrentNormal:
                     //table 4.7 reverses signed component normalization
                     for i, channel := range values {
                         values[i] = math.RoundToEven((math.MaxUint32 * channel - 1) / 2)

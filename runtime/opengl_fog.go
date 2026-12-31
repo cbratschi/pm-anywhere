@@ -140,14 +140,7 @@ func (m *Machine) glFogVector(p params, kind int) int {
     }
 
     input := glClientArray{components: count, kind: kind}
-    value := glArrayDecoded(input, m.read(address, size), false)
-
-    //table 2.6 maps the full signed GLint range onto [-1, 1] before clamping
-    if kind == glInt && name == glFogColor {
-        for i, channel := range value {
-            value[i] = (2 * channel + 1) / math.MaxUint32
-        }
-    }
+    value := glArrayDecoded(input, m.read(address, size), name == glFogColor)
 
     g.fogValue(name, value, true)
 

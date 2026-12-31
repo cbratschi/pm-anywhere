@@ -11,12 +11,12 @@ import (
     "time"
 )
 
-// waveFile verifies each private IBM Gold member independent of ZIP order,
+// goldModule verifies each private IBM Gold member independent of ZIP order,
 // host timestamps and the compression settings used for a local test.
-func waveFile(t *testing.T, archive *zip.Reader, name, want string) []byte {
+func goldModule(t *testing.T, archive *zip.Reader, name, want string) []byte {
     t.Helper()
 
-    const maxMember = 256 << 10 // Both sample modules are smaller than 256 KiB.
+    const maxMember = 256 << 10 // The sample executable and toolkit DLLs fit in 256 KiB.
 
     file, err := archive.Open(name)
 
@@ -101,8 +101,8 @@ func TestOpenGLWaveWindow(t *testing.T) {
         t.Fatal(err)
     }
 
-    exe := waveFile(t, archive, program, programHash)
-    dll := waveFile(t, archive, library, libraryHash)
+    exe := goldModule(t, archive, program, programHash)
+    dll := goldModule(t, archive, library, libraryHash)
 
     useTestEngine(t)
 

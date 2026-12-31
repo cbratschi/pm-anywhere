@@ -40,9 +40,11 @@ const (
     glUnpackRowLength       = 0x0cf2
     glUnpackSkipRows        = 0x0cf3
     glUnpackSkipPixels      = 0x0cf4
-    glMaxTextureSize        = 1024      // Bounds retained storage per base texture edge.
-    glMaxTextures           = 512       // Reserve names independently from uploaded images.
-    glMaxTexturePixels      = 4_000_000 // Total texels per context across mip levels.
+    glMaxTextureSize        = 1024              // Bounds retained storage per base texture edge.
+    glDefaultTexture        = 0                 // GL 1.1 object zero never consumes a generated name.
+    glFirstTexture          = 1                 // First available nonzero GLuint name.
+    glMaxTextures           = page / dwordBytes // One guest page of GLuint names, independent of pixel storage.
+    glMaxTexturePixels      = 4_000_000         // Total texels per context across mip levels.
     glMaxMipLevel           = 10
     glLuminance             = 0x1909
     glLuminanceAlpha        = 0x190a
@@ -79,8 +81,8 @@ type glTexObject struct {
 // and name registry for one nonsharing context.
 type glTextureState struct {
     enabled                                       bool
-    bound, next                                   int
-    objects                                       map[int]*glTexObject
+    bound                                         int
+    objects                                       map[int]*glTexObject // nil reserves a generated name until its first bind.
     coord                                         glVector
     env                                           int
     unpack, pack, rowLength, skipRows, skipPixels int
@@ -94,8 +96,22 @@ func newGLTexObject() *glTexObject {
 
 // newGLTextureState sets default alignment, object zero and current coordinate.
 func newGLTextureState() glTextureState {
-    return glTextureState{objects: map[int]*glTexObject{0: newGLTexObject()}, next: 1,
-        coord: glVector{0, 0, 0, 1}, env: glModulate, unpack: 4, pack: 4}
+    const rowAlignment = 4 // GL 1.1 starts with four-byte pack and unpack alignment.
+
+    return glTextureState{
+        objects: map[int]*glTexObject{glDefaultTexture: newGLTexObject()},
+        coord:   glVector{0, 0, 0, 1},
+        env:     glModulate,
+        unpack:  rowAlignment,
+        pack:    rowAlignment,
+    }
+}
+
+// availableNames excludes the permanent default object from the name quota.
+func (s *glTextureState) availableNames() int {
+    const defaultObjects = 1 // Only GL_TEXTURE_2D is implemented.
+
+    return glMaxTextures - (len(s.objects) - defaultObjects)
 }
 
 // glTexCoord2f updates the current two-dimensional texture coordinate.
@@ -111,17 +127,6 @@ func (m *Machine) glSetTexCoord(v glVector) int {
         }
 
         g.texture.coord = v
-    }
-
-    return unusedParam
-}
-
-// glTexCoord2fv reads exactly two guest GLfloat components.
-func (m *Machine) glTexCoord2fv(p params) int {
-    if g := m.glCurrent(); g != nil {
-        if v, ok := m.glReadFloats(g, p[0], 2); ok {
-            m.glSetTexCoord(glVector{v[0], v[1], 0, 1})
-        }
     }
 
     return unusedParam
@@ -175,7 +180,7 @@ func (m *Machine) glGenTextures(p params) int {
     if g := m.glOutside(); g != nil {
         count := int(int32(p[0]))
 
-        if count < 0 || count > glMaxTextures || count > glMaxTextures - len(g.texture.objects) {
+        if count < 0 {
             g.setError(glInvalidValue)
 
             return unusedParam
@@ -185,25 +190,28 @@ func (m *Machine) glGenTextures(p params) int {
             return unusedParam
         }
 
+        if count > g.texture.availableNames() {
+            g.setError(glOutOfMemory)
+
+            return unusedParam
+        }
+
         if !m.guestBuffer(p[1], count * dwordBytes, writeAccess) {
             g.setError(glInvalidValue)
 
             return unusedParam
         }
 
-        names := make([]int, count)
+        names := make([]int, 0, count)
 
-        for i := range names {
-            for g.texture.objects[g.texture.next] != nil {
-                g.texture.next++
+        //reuse holes without wrapping a monotonically increasing GLuint
+        for name := glFirstTexture; len(names) < count; name++ {
+            if _, taken := g.texture.objects[name]; taken {
+                continue
             }
 
-            name := g.texture.next
-
-            g.texture.next++
-
-            g.texture.objects[name] = newGLTexObject()
-            names[i] = name
+            g.texture.objects[name] = nil
+            names = append(names, name)
         }
 
         m.words(p[1], names...)
@@ -222,8 +230,8 @@ func (m *Machine) glBindTexture(p params) int {
         if p[0] != glTexture2D {
             g.setError(glInvalidEnum)
         } else {
-            if g.texture.objects[p[1]] == nil {
-                if len(g.texture.objects) >= glMaxTextures {
+            if object, reserved := g.texture.objects[p[1]]; object == nil {
+                if !reserved && g.texture.availableNames() == 0 {
                     g.setError(glOutOfMemory)
 
                     return unusedParam
@@ -257,11 +265,11 @@ func (m *Machine) glDeleteTextures(p params) int {
             for i := range count {
                 name := m.word(p[1] + i * dwordBytes)
 
-                if name != 0 {
+                if name != glDefaultTexture {
                     delete(g.texture.objects, name)
 
                     if name == g.texture.bound {
-                        g.texture.bound = 0
+                        g.texture.bound = glDefaultTexture
                     }
                 }
             }
@@ -436,6 +444,10 @@ func (s *glTextureState) glTexturePixels(level int) int {
     count := 0
 
     for name, obj := range s.objects {
+        if obj == nil {
+            continue
+        }
+
         for n, image := range obj.levels {
             if name == s.bound && n == level {
                 continue
@@ -685,11 +697,11 @@ func glMixTexture(a, b, c *glScreenVertex, wa, wb, wc float64) glVector {
 func glTexel(level glTexLevel, x, y, wrapS, wrapT int) glVector {
     w, h := level.pixels.Rect.Dx(), level.pixels.Rect.Dy()
 
-    if wrapS == glRepeat {
+    if wrapS == glRepeat && (x < 0 || x >= w) {
         x = (x % w + w) % w
     }
 
-    if wrapT == glRepeat {
+    if wrapT == glRepeat && (y < 0 || y >= h) {
         y = (y % h + h) % h
     }
 
@@ -702,6 +714,49 @@ func glTexel(level glTexLevel, x, y, wrapS, wrapT int) glVector {
     }
 
     return glPixelVector(level.pixels.NRGBAAt(x, y))
+}
+
+// glUnitChannel stores each normalized byte at the precision used by the
+// software rasterizer. Divide once per value to keep exact GL rounding.
+var glUnitChannel = func() [glOpaqueByte + 1]float64 {
+    var table [glOpaqueByte + 1]float64
+
+    for value := range table {
+        table[value] = float64(value) / glOpaqueByte
+    }
+
+    return table
+}()
+
+// glFilterPair keeps the second product rounded before addition, as in
+// the scalar sampler, even on platforms that combine multiply and add.
+func glFilterPair(left, right, weight float64) float64 {
+    return left * (1 - weight) + float64(right * weight)
+}
+
+// glInteriorSample interpolates a fully in-bounds two-by-two footprint.
+// The caller handles border colors and wrapping. Respect the NRGBA stride
+// even for a subimage with padding between its rows.
+func glInteriorSample(pixels *image.NRGBA, x, y int, fx, fy float64) glVector {
+    const pairBytes = 2 * rgbaPixelBytes // Adjacent four-channel texels.
+
+    first := pixels.PixOffset(x, y)
+    second := first + pixels.Stride
+    lower := pixels.Pix[first : first + pairBytes]
+    upper := pixels.Pix[second : second + pairBytes]
+
+    var result glVector
+
+    for i := range result {
+        a := glUnitChannel[lower[i]]
+        b := glUnitChannel[lower[i + rgbaPixelBytes]]
+        c := glUnitChannel[upper[i]]
+        d := glUnitChannel[upper[i + rgbaPixelBytes]]
+
+        result[i] = glFilterPair(glFilterPair(a, b, fx), glFilterPair(c, d, fx), fy)
+    }
+
+    return result
 }
 
 // glSample reads the base level using nearest or bilinear filtering.
@@ -733,6 +788,11 @@ func glSample(object *glTexObject, level glTexLevel, s, t float64) glVector {
     x, y = x - 0.5, y - 0.5
     px, py := int(math.Floor(x)), int(math.Floor(y))
     fx, fy := x - float64(px), y - float64(py)
+
+    if level.pixels.Rect.Min == (image.Point{}) && px >= 0 && py >= 0 && px + 1 < w && py + 1 < h {
+        return glInteriorSample(level.pixels, px, py, fx, fy)
+    }
+
     a, b, c, d := glTexel(level, px, py, object.wrapS, object.wrapT),
         glTexel(level, px + 1, py, object.wrapS, object.wrapT),
         glTexel(level, px, py + 1, object.wrapS, object.wrapT),
@@ -741,24 +801,32 @@ func glSample(object *glTexObject, level glTexLevel, s, t float64) glVector {
     var ink glVector
 
     for i := range ink {
-        ink[i] = (a[i] * (1 - fx) + b[i] * fx) * (1 - fy) + (c[i] * (1 - fx) + d[i] * fx) * fy
+        ink[i] = glFilterPair(glFilterPair(a[i], b[i], fx), glFilterPair(c[i], d[i], fx), fy)
     }
 
     return ink
 }
 
-// apply combines a texture sample with the interpolated fragment according
-// to the fixed-function environment. Incomplete textures do not sample.
-func (s *glTextureState) apply(ink, tex glVector) glVector {
-    if !s.enabled || tex[3] == 0 {
-        return ink
+// glSampler holds the complete base level for the current primitive. A nil
+// object disables sampling. No cached state survives a bind or redefinition.
+type glSampler struct {
+    object *glTexObject
+    level  glTexLevel
+    env    int
+}
+
+// sampler checks mipmap completeness once while state is constant for all
+// fragments of a point, line or triangle.
+func (s *glTextureState) sampler() glSampler {
+    if !s.enabled {
+        return glSampler{}
     }
 
     object := s.objects[s.bound]
     level, ok := object.levels[0]
 
     if !ok || level.pixels.Rect.Empty() {
-        return ink
+        return glSampler{}
     }
 
     if object.minFilter >= glNearestMipmapNearest {
@@ -770,16 +838,34 @@ func (s *glTextureState) apply(ink, tex glVector) glVector {
 
             if !ok || next.symbol != level.symbol ||
                 next.pixels.Rect.Dx() != w || next.pixels.Rect.Dy() != h {
-                return ink
+                return glSampler{}
             }
         }
     }
 
-    sample := glSample(object, level, tex[0] / tex[3], tex[1] / tex[3])
+    return glSampler{object: object, level: level, env: s.env}
+}
+
+// apply samples a single point using the current fixed-function environment.
+func (s *glTextureState) apply(ink, tex glVector) glVector {
+    sampler := s.sampler()
+
+    return sampler.apply(ink, tex)
+}
+
+// apply combines the selected texture and the interpolated fragment.
+func (s *glSampler) apply(ink, tex glVector) glVector {
+    const q = 3 // Projective divisor in an OpenGL (s, t, r, q) coordinate.
+
+    if s.object == nil || tex[q] == 0 {
+        return ink
+    }
+
+    sample := glSample(s.object, s.level, tex[0] / tex[q], tex[1] / tex[q])
 
     switch s.env {
         case glReplace:
-            if !level.alpha {
+            if !s.level.alpha {
                 sample[3] = ink[3]
             }
 

@@ -407,18 +407,9 @@ func (m *Machine) glSetNormal(v glVector) int {
             return unusedParam
         }
 
+        //normals are directions even when decoded with a default homogeneous coordinate
+        v[glNormalComponents] = 0
         g.lighting.normal = v
-    }
-
-    return unusedParam
-}
-
-// glNormal3fv validates and reads exactly three floats from the guest.
-func (m *Machine) glNormal3fv(p params) int {
-    if g := m.glCurrent(); g != nil {
-        if n, ok := m.glReadFloats(g, p[0], glNormalComponents); ok {
-            m.glSetNormal(n)
-        }
     }
 
     return unusedParam
@@ -668,9 +659,9 @@ func glSpatial(p glVector) glVector {
     return p
 }
 
-// glDirectionAndAttenuation finds the eye-space light vector and attenuation
+// direction finds the eye-space light vector and attenuation
 // at a vertex. Directional lights bypass spot/distance calculations.
-func (light glLight) direction(eye glVector) (glVector, float64) {
+func (light *glLight) direction(eye glVector) (glVector, float64) {
     if light.position[3] == 0 {
         return glUnit(light.position), 1
     }
@@ -717,7 +708,10 @@ func (s *glLightingState) illuminate(material glMaterial, eye, normal glVector) 
         result[i] = material.emission[i] + s.sceneAmbient[i] * material.ambient[i]
     }
 
-    for _, light := range s.lights {
+    //read in place so disabled lights cost only an enable check per vertex
+    for index := range s.lights {
+        light := &s.lights[index]
+
         if !light.enabled {
             continue
         }
@@ -749,6 +743,11 @@ func (s *glLightingState) illuminate(material glMaterial, eye, normal glVector) 
 // vertices. Points and lines use the front color.
 func (s *glLightingState) vertexColor(eye glVector, model glMatrix, current glVector) (glVector, glVector) {
     if !s.enabled {
+        //clamp generated vertex colors before interpolation, preserving GL_CURRENT_COLOR
+        for i, channel := range current {
+            current[i] = glClamp(channel)
+        }
+
         return current, current
     }
 

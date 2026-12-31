@@ -28,6 +28,25 @@ func checkAdapter(t *testing.T, key, name string, call any) {
         want = ".(*Machine)." + binding.method
     }
 
+    if ordinal, ok := glAttributeOrdinals[name]; ok {
+        if key != "OPENGL." + ordinal {
+            t.Errorf("%s exports %s, expected OPENGL.%s", key, name, ordinal)
+        }
+
+        //hot scalar forms retain their named Machine adapter
+        switch name {
+            case "glTexCoord2f", "glColor3f", "glColor4f", "glColor3ub", "glNormal3f",
+                "glVertex2d", "glVertex3d", "glVertex2f", "glVertex3f", "glVertex4f", "glVertex3i":
+
+            default:
+                want = ".glImmediate.scalar-fm"
+
+                if strings.HasSuffix(name, "v") {
+                    want = ".glImmediate.vector-fm"
+                }
+        }
+    }
+
     //the first Wasm instruction can belong to an inlined helper
     const endOfStack = uintptr(0) // Let CallersFrames expand the final inline chain.
 

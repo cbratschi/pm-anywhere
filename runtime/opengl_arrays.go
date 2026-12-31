@@ -165,25 +165,26 @@ func (m *Machine) glTexCoordPointer(p params) int {
 }
 
 // glArrayScalar decodes one guest scalar and normalizes integer color/normal
-// values in the signed or unsigned range of their declared type.
+// values according to OpenGL 1.1 table 2.6. Signed zero lies just above
+// the midpoint of the asymmetric integer range.
 func glArrayScalar(data []byte, kind int, normalized bool) float64 {
     value, denominator := 0.0, 1.0
 
     switch kind {
         case glByte:
-            value, denominator = float64(int8(data[0])), math.MaxInt8
+            value, denominator = float64(int8(data[0])), math.MaxUint8
 
         case glUnsignedByte:
             value, denominator = float64(data[0]), math.MaxUint8
 
         case glShort:
-            value, denominator = float64(int16(le.Uint16(data))), math.MaxInt16
+            value, denominator = float64(int16(le.Uint16(data))), math.MaxUint16
 
         case glUnsignedShort:
             value, denominator = float64(le.Uint16(data)), math.MaxUint16
 
         case glInt:
-            value, denominator = float64(int32(le.Uint32(data))), math.MaxInt32
+            value, denominator = float64(int32(le.Uint32(data))), math.MaxUint32
 
         case glUnsignedInt:
             value, denominator = float64(le.Uint32(data)), math.MaxUint32
@@ -195,11 +196,16 @@ func glArrayScalar(data []byte, kind int, normalized bool) float64 {
             return math.Float64frombits(le.Uint64(data))
     }
 
-    if normalized {
-        return max(-1, value / denominator)
+    if !normalized {
+        return value
     }
 
-    return value
+    switch kind {
+        case glByte, glShort, glInt:
+            value = 2 * value + 1
+    }
+
+    return value / denominator
 }
 
 // glArrayRange validates a client's scalar layout using a 64-bit range.
@@ -336,8 +342,6 @@ func (m *Machine) glSubmitArrayValues(g *glContext, index int, snapshot *glFastC
     }
 
     if g.arrays.normal.enabled {
-        normal[3] = 0
-
         m.glSetNormal(normal)
     }
 
