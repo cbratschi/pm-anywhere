@@ -285,7 +285,31 @@ Directory searches and file status queries report the data length and allocated 
 
 The [virtual drive](../runtime/drive.go) keeps packed OS/2 extended attribute lists alongside guest files. File status queries report the list size. [DosEnumAttribute](../runtime/extended_attributes.go) returns names and value lengths by handle or guest path, with a one-based starting index and a caller-supplied byte limit. A move carries the list to the new name. Deleting a file removes the list.
 
-A [native workspace](#native-persistent-profiles) preserves OS/2 metadata across launches. A transient session discards its copy on exit. Exporting a file copies only its contents.
+A [native workspace](#native-persistent-profiles) preserves OS/2 metadata across launches. A transient session discards its copy on exit. A direct download copies the file contents. [ZIP export](../program/zip_attributes.go) retains OS/2 EAs using the [Info-ZIP extra field](https://github.com/LuaDist/zip/blob/master/proginfo/extrafld.txt) with ID `0x0009`. The central directory records the uncompressed size. The local field also contains the method, CRC-32 and stored or deflated FEA2LIST. The reader bounds expansion, validates both headers and checks the CRC before the virtual drive validates the original packed records. An invalid list fails the import. EAs never become native executable permissions or host extended attributes.
+
+### Binary OS/2 profiles
+
+The [profile API](../runtime/profile.go) stores the user and system databases
+at `C:\OS2\OS2.INI` and `C:\OS2\OS2SYS.INI`. The guest environment exposes
+`USER_INI` and `SYSTEM_INI`. A combined query searches the user file first,
+then the system file. A combined write updates the user file. Sharing a
+virtual drive shares its profile bytes. A new private workspace has its
+own settings and cannot edit a different program's workspace implicitly.
+
+New sessions seed [five PM_SystemFonts entries](https://web-docs.gsi.de/~kraemer/COLLECTION/OS2/gg244201.pdf#page=194)
+from the configured PM desktop faces. The system database starts empty.
+Installed printer drivers and Workplace Shell objects are outside this
+virtual system. A profile write changes what other Prf calls read.
+It does not reconfigure already drawn windows.
+
+The [binary codec](../runtime/profile_disk.go) uses the
+[documented community layout](https://old-file-viewer.bobpritchett.com/docs/os2-ini-format).
+It checks the linked records, absolute offsets, duplicate lengths and
+terminated names before writing. Values remain opaque, including embedded
+zeros. Unsupported or damaged files cannot be silently converted to a new
+profile. The current limits are 4,096 entries, 8 MiB of decoded data and
+65,535 bytes per encoded value. Verify interoperability with original
+OS/2 tools using the [comparison checklist](os2-checks-1.4.md).
 
 ### File Browser system information
 
@@ -758,6 +782,34 @@ Writable executable pages, memory-mapped I/O and tracing callbacks use Unicorn's
 
 The [browser](#webassembly-cpu) uses the pinned Unicorn.js build and its own block limit. The native patch has no effect on that build.
 
+### Interactive PM queues
+
+[Interactive scheduling](../runtime/interactive.go) lets an ordinary PM
+calculation resume after it uses its turn. The Mac, Windows and Linux
+desktop and the browser opt in when they can drive the suspended guest
+again. A yield keeps the instruction pointer, callback stack and pending
+message. The desktop can service another session or close this one.
+It never dispatches a second input event into the busy procedure.
+After three seconds of uninterrupted work away from input, the host can
+append **[Not responding]** to its caption. The guest title stays intact
+and the notice clears when the session can take input again.
+
+The instruction count bounds each turn and lets the host save a precise
+continuation. Only returning control to the host can renew a turn.
+Unattended runs, timed jobs, child tools, manual-frame operations and
+exit handlers retain their separate limits. A fault remains a fault.
+A long synchronous host call can still delay a queue.
+
+An independent worker can also yield to the PM thread on one CPU.
+Synchronous sends, nested callbacks and critical sections retain the
+thread. `DosEnterCritSec` and `DosExitCritSec` share one recursive owner
+and a 16-bit depth across serial and parallel scheduling. A worker exit
+releases its critical section and must-complete state. The
+[queue tests](../runtime/interactive_test.go) check exact resumption,
+unrelated session progress, cancellation and worker input. The
+[critical section tests](../runtime/critical_test.go) check nesting and
+cleanup on termination.
+
 ## Native dependency
 
 [The native CPU bridge](../runtime/cpu_native.go) validates the library path and resolves all Unicorn functions once before the first guest starts. On 64-bit Windows it uses `syscall.SyscallN`. On Unix it uses cgo, `dlopen` and typed C calls. The C wrapper passes the cache size to the variadic `uc_ctl` as a 32-bit value. Guest pointers stay in emulated memory. A foreign call can read or write the host buffer only for the duration of that call.
@@ -824,6 +876,14 @@ The original 2012 BillardGL build used about 63 MiB during startup and
 ran for up to 3.23 billion emulated instructions between imports in a
 local test. Selecting **Yes** in the acceleration prompt exercises this
 path. DIVE presents the frames while the bundled renderer draws them.
+
+The desktop and browser convert pointer positions to guest client pels.
+Adjacent mouse moves may replace one another until a program inspects
+the message. A button transition preserves its position in the queue.
+When a DIVE image replaces a PM drawing surface, the host clears old PM
+drawing commands even when the replacement supplies only a bitmap.
+SysBench DIVE Fun can still show the original client inside the animation
+because the guest reads the virtual screen.
 
 Set `PMANYWHERE_TEST_BILLARDGL` to a private copy of `bgl_120131.zip` and
 run `go test -count=1 -run '^TestOriginalBillardGL$' ./runtime` to verify
@@ -919,11 +979,38 @@ It checks every output buffer before writing any results.
 
 ## Independent PM sessions
 
-[SessionStarts](../runtime/session.go) reserves a bounded set of session IDs during delivery of a user command. Each accepted 60-byte `STARTDATA` request consumes one ID. The caller must request an independent foreground session for the original executable with the default or PM session type. It may pass one existing ordinary file on virtual C: with an absolute path. Environment overrides and additional arguments are rejected. Unused reservations expire when the command returns. A timer, guest startup or headless command has no reservation. The VP IDE has its own limited path for a compiled program.
+[SessionStarts](../runtime/session.go) reserves a bounded set of session
+IDs during a user command. A menu choice, a click in a live popup or a
+confirmation key can authorize one or more requests up to that limit.
+Unused reservations expire with the action. Startup, timer ticks and
+headless commands have no reservation. The VP IDE has its own limited
+path for a compiled program.
+
+Each accepted 60-byte `STARTDATA` request consumes one ID. The caller can
+request a foreground session with the default or PM session type.
+Relaunching the same program accepts one existing ordinary file by its
+absolute virtual C: path. A [packaged companion](../runtime/session_programs.go)
+can receive its own argument string. The guest command block preserves
+those arguments without running a host shell. Path, type and icon queries
+can see approved executables in the caller's directory. A writable file
+can shadow a lookup but cannot supply replacement code to a new session.
+Parent inheritance requires the original working directory and standard
+environment with no inherited open handles.
 
 The [native host](../internal/desktop/sessions.go) uses one UI thread. Each standard document window has a separate Tcl interpreter and event queue. The host visits the queues in turn and blocks in Tcl when all are empty. A modal window can suspend one frame while other sessions continue to process input. The [browser desktop](../web/desktop.js) gives the new task a fresh Wasm instance. Each desktop limits the number of independent programs to eight.
 
-Both hosts use the originally selected LX and its original application DLLs. The new process receives copies of ordinary files on virtual C: with their timestamps, attribute flags and extended attributes. Guest handles, mounts and additional EXE, DLL and RUN files stay in the parent. The native host clears `Options.Workspace` before opening a `DosStartSession` child. Its drive is temporary and it cannot synchronize the parent’s files. This guest API starts no host process. The [native launcher](../cmd/pm/launcher.go) starts a separate host process for a program the user selects.
+Both hosts start the selected LX or its approved companion with the original application DLLs. The new process receives copies of ordinary files on virtual C: with their timestamps, attribute flags and extended attributes. Guest handles, mounts and additional EXE, DLL and RUN files stay in the parent. The native host clears `Options.Workspace` before opening a `DosStartSession` child. Its drive is temporary and it cannot synchronize the parent’s files. This guest API starts no host process. The [native launcher](../cmd/pm/launcher.go) starts a separate host process for a program the user selects.
+
+The [Workplace Shell Find command](../runtime/workplace_find.go) uses the
+same user action and session slots. For example, FBCenter sends
+`MENUITEMSELECTED=8` to the desktop for **Search → Files**.
+[Find Objects](../runtime/workplace_find_window.go) searches a snapshot
+of the caller's virtual file and folder names. It supports case-insensitive
+`*` and `?` masks, starting folders and an optional recursive search.
+The results contain full virtual paths. Return to the search to refine
+the mask. The snapshot grants no file contents or new host access.
+Opening a result, locating it in a folder, advanced criteria and saving
+the search are still unavailable.
 
 File Browser's New Window command creates another standard frame within the existing process. The [native host](../internal/desktop/documents.go) keeps the two widget trees alive and activates the correct PM frame before delivering an event. Closing a frame releases its widgets while the other documents keep their shared virtual drive. Host changes to the theme, language and macOS scale repaint sibling frames without changing which document receives input.
 
@@ -1027,7 +1114,25 @@ does not extend the startup or per-turn execution budgets. The original logo
 renders and responds to mouse rotation and browser window resize; OGFViewer
 remains the independent PGL presentation control.
 
-This is still a subset, not full OpenGL 1.x compatibility. Mipmap level
+The [immediate-mode decoders](../runtime/opengl_immediate.go) handle the
+98 scalar and packed forms of `glColor`, `glNormal`, `glTexCoord` and
+`glVertex`. Scalar byte and short arguments occupy padded stack words.
+Vector commands read exactly the published component widths and capture
+values when the display list is recorded. Integer colors and normals
+follow [OpenGL 1.1, Table 2.6](https://registry.khronos.org/OpenGL/specs/gl/glspec11.pdf).
+Current color retains the original values until vertex processing.
+
+Texture names occupy a separate pool of 1,024 nonzero names per context.
+Reserving a name costs no texture pixels. The four-million-texel limit
+still covers all stored levels. A triangle wholly inside the clip volume
+can skip clipping. Bilinear sampling uses the row stride directly when
+the four texels are inside the texture. The general path handles borders
+and wrapping. Rendering workers subtract time spent drawing from the
+next frame wait. Repeated idle polls back off from one millisecond to
+one frame and reset after a swap.
+
+See [BillardGL measurements](performance.md#billardgl-and-x87-arithmetic)
+for the IBM OpenGL and WarpMesa executables. Mipmap level
 selection/minification, texture filtering details, additional display-list
 and renderer state, and complete original toolkit operation remain
 outstanding. The original OGFViewer's filled and wireframe modes were visually

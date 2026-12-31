@@ -152,6 +152,12 @@ For native Windows examples, run these commands from the project directory after
 
 One file downloads directly. For example, saving `NOTES.TXT` in Editor+ and exporting it preserves its original bytes and code page. Unrecognized file types get a `.bin` suffix. Several selected files arrive in one `PMAnywhere.zip` with their relative folders intact. Export leaves the virtual files and any host originals unchanged. Save what you need before closing the session.
 
+To preserve OS/2 extended attributes on one file, select **ZIP with EAs**. Multiple-file ZIPs include them automatically. To restore the files, select **Import ZIP as folder…** in the system menu. For example, `Saved.zip` becomes `C:\SAVED`. An existing folder is left alone. Use a new archive name to import another copy. Plain **Import…** still imports the ZIP itself.
+
+In the native launcher's **Files & Drives**, choose **ZIP + EAs…** for one selected file or **Import ZIP…** for a folder. From a terminal, add `-export-zip` to a normal export, for example `-export-zip -export 'C:\NOTES.TXT=notes.zip'`. The destination must be new.
+
+**PM INI Editor 1.0** is a Pascal test program. In a checkout with the compiler and runtime built, run `sh examples/run.sh pmini`. Select **User** or **System**, then an application and key. Use a disposable private profile to try binary changes. **Save** writes the value. **Revert** rereads the file. The editor uses 16-byte hex rows and preserves the length of multirow values. The example starts on a temporary virtual drive unless you explicitly select a workspace.
+
 **Mixomat 2.00** controls the virtual Sound Blaster 16. Confirm **220H** with **OK**. Its own check should report port 220, DSP 4.5 and status Ok! Reopen **Settings** to navigate the notebook. The mixer is a fixed dialog with a 602 × 344 client area. Changing the frame style or closing Settings keeps that size. Click the master meter, toggle L/R lock, then change one channel. The bundled `SCOPE.EXE` displays a silent signal. Audio capture is unavailable.
 
 ### Control playback with Mixomat
