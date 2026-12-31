@@ -69,6 +69,18 @@ case "$example" in
         launch pm "$@"
         ;;
 
+    billardgl)
+        archive=$bin/guest/billardgl/bgl-ibm.zip
+        require_file "$archive"
+        launch pm -zip-folder -member bgl_os2.exe "$@" "$archive"
+        ;;
+
+    billardgl-dive)
+        archive=$bin/guest/billardgl/bgl_120131.zip
+        require_file "$archive"
+        launch pm -zip-folder -member bglm_os2.exe "$@" "$archive"
+        ;;
+
     files)
         require_file "$apps/fbrowser.zip"
         launch pm -file-browser "$@"
@@ -93,7 +105,7 @@ case "$example" in
             "$apps/fbrowser.zip" "$apps/JULIA.BMP" "$apps/SPIRAL.BMP"
         ;;
 
-    controls|pmcheck|pmtrace|pmentry|pmpane|pmps|pmorder|pmkeys|pmstack|pmclip|pmlist|pmbook|pmstrip|pmpage|pmband|pmdesk|pmbound|pmdlg|pmlimit|pmsbmp|pmsize|pmerase|pmrgn|pmpipe|pmtext|pmthread|pmhttp|netcheck)
+    controls|pmcheck|pmtrace|pmentry|pmpane|pmps|pmorder|pmkeys|pmstack|pmclip|pmlist|pmbook|pmstrip|pmpage|pmband|pmdesk|pmbound|pmdlg|pmlimit|pmsbmp|pmsize|pmerase|pmrgn|pmpipe|pmtext|pmthread|pmini|pmhttp|netcheck)
         # The package contains the gallery. Additional PMApp sources live in a checkout.
         if [ "$example" = controls ]; then
             source_file=$pascal/CONTROLS.PAS
@@ -229,11 +241,19 @@ case "$example" in
                 '  wave  gllogo  mesh  (OpenGL)'
         fi
 
+        if [ -f "$bin/guest/billardgl/bgl-ibm.zip" ]; then
+            printf '%s\n' '  billardgl       IBM OpenGL'
+        fi
+
+        if [ -f "$bin/guest/billardgl/bgl_120131.zip" ]; then
+            printf '%s\n' '  billardgl-dive  WarpMesa and DIVE'
+        fi
+
         if [ -f "$root/examples/pascal/PMCMD.PAS" ] || [ -f "$bin/guest/4os2/4os2.zip" ]; then
             printf '%s\n' '' 'OS/2 command prompts'
 
             if [ -f "$root/examples/pascal/PMCMD.PAS" ]; then
-                printf '%s\n' '  cmd [files]     PMCmd'
+                printf '%s\n' '  cmd [files]     PM Cmd'
             fi
 
             if [ -f "$bin/guest/4os2/4os2.zip" ]; then
@@ -267,7 +287,7 @@ case "$example" in
 
         if [ -f "$root/examples/pascal/PMCHECK.PAS" ] || [ -n "$local_examples" ]; then
             printf '%s\n' '' 'Input and focus' \
-                '  pmcheck  pmtrace  pmkeys  pmlist  pmentry  pmlimit' \
+                '  pmcheck  pmtrace  pmkeys  pmlist  pmentry  pmlimit  pmini' \
                 '' 'Dialogs and layout' \
                 '  pmbound  pmdlg  pmbook  pmpage  pmband  pmstrip  pmsize' \
                 '' 'Stacking and clipping' \
