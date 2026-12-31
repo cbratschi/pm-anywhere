@@ -17,6 +17,7 @@ import (
 type Companions struct {
     Libraries       Libraries
     Times           ModuleTimes
+    Attributes      map[string][]byte // Original FEA2LIST bytes by relative ZIP member.
     Directory       map[string][]byte
     WorkspaceMember string      // Original ZIP path only when a leaf cannot identify a profile.
     programs        []*zip.File // Regular sibling executables from the same selected ZIP folder.
@@ -56,7 +57,14 @@ func ArchiveInputs(archive []byte, member string) (Companions, error) {
             return Companions{}, err
         }
 
+        attributes, err := archiveAttributes(archive, z, folder, nil, times)
+
+        if err != nil {
+            return Companions{}, err
+        }
+
         return Companions{
+            Attributes:      attributes,
             Libraries:       libs,
             Times:           times,
             WorkspaceMember: workspaceMember(z, member),
@@ -64,7 +72,7 @@ func ArchiveInputs(archive []byte, member string) (Companions, error) {
         }, nil
     }
 
-    return folderInputs(z, folder, selected, member)
+    return folderInputs(archive, z, folder, selected, member)
 }
 
 // ArchiveFolder selects a complete ZIP subtree even without a WAD. The
@@ -81,31 +89,28 @@ func ArchiveFolder(archive []byte, member string) (Companions, error) {
         return Companions{}, fmt.Errorf("select a ZIP containing an OS/2 program")
     }
 
-    return folderInputs(z, folder, selected, member)
+    return folderInputs(archive, z, folder, selected, member)
 }
 
 // ArchiveSnapshot reads the selected executable's directory, including
 // the executable itself. Plain LX programs have no archive to expose.
 // The same bounds and path checks apply as for Open as folder.
 func ArchiveSnapshot(archive []byte, member string) (map[string][]byte, ModuleTimes, error) {
-    z, folder, _, err := applicationZIP(archive, member)
+    tree, err := ApplicationTree(archive, member)
 
-    if err != nil || z == nil {
-        return nil, nil, err
-    }
-
-    return readDirectory(z, folder)
+    return tree.Entries, tree.Times, err
 }
 
 // folderInputs validates the selected program and the complete resource
 // tree before returning any files. Never search a parent for dependencies.
-func folderInputs(z *zip.Reader, folder, selected, member string) (Companions, error) {
-    files, times, err := readDirectory(z, folder)
+func folderInputs(archive []byte, z *zip.Reader, folder, selected, member string) (Companions, error) {
+    tree, err := archiveTree(archive, z, folder)
 
     if err != nil {
         return Companions{}, err
     }
 
+    files := tree.Entries
     key := strings.ToUpper(selected)
 
     if _, found := files[key]; !found {
@@ -130,7 +135,8 @@ func folderInputs(z *zip.Reader, folder, selected, member string) (Companions, e
 
     return Companions{
         Libraries:       libs,
-        Times:           times,
+        Times:           tree.Times,
+        Attributes:      tree.Attributes,
         Directory:       files,
         WorkspaceMember: workspaceMember(z, member),
         programs:        siblingPrograms(z, folder, selected),
