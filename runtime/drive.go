@@ -168,8 +168,8 @@ func NewDrive() *Drive {
 // systemFiles describes the volatile boot drive. The host never executes
 // guest startup scripts or imports configuration from the host system.
 var systemFiles = map[string]string{
-    userProfilePath:    bootProfile(defaultProfileFonts()),
-    systemProfilePath:  bootProfile(nil),
+    userProfilePath:    bootProfile(defaultUserProfile()),
+    systemProfilePath:  bootProfile(defaultSystemProfile()),
     "C:\\CONFIG.SYS":   "REM PM Anywhere\r\nSET PATH=C:\\\r\n",
     "C:\\STARTUP.CMD":  "@ECHO OFF\r\nREM PM Anywhere\r\n",
     "C:\\AUTOEXEC.BAT": "@ECHO OFF\r\nREM PM Anywhere DOS startup\r\n",

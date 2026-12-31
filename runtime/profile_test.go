@@ -28,6 +28,46 @@ func profileMachine(t *testing.T) *Machine {
     return m
 }
 
+// TestProfilePaths uses the packed PRFPROFILE fields from PMSHL.H and checks
+// sizing, bounded copies and validation before either destination changes.
+func TestProfilePaths(t *testing.T) {
+    const (
+        packet     = prfTestPath
+        systemSize = packet + 8 // Offset of cchSysName in the x86 record.
+        user       = "C:\\OS2\\OS2.INI"
+        system     = "C:\\OS2\\OS2SYS.INI"
+        sizeOnly   = 0
+        prefix     = "C:\\"
+        short      = len(prefix) + singleUnit
+        guard      = "unchanged"
+    )
+
+    m := profileMachine(t)
+
+    m.words(packet, sizeOnly, nullPointer, sizeOnly, nullPointer)
+
+    if callOrdinal(t, m, "PMSHAPI.107", pmAnchor, packet) != pmTrue ||
+        m.word(packet) != len(user) + singleUnit || m.word(systemSize) != len(system) + singleUnit {
+        t.Fatal("profile path sizes must include both terminators")
+    }
+
+    m.putText(prfTestOutput, guard, prfTestSlot)
+    m.words(packet, prfTestSlot, prfTestInput, short, prfTestOutput)
+
+    if m.prfQueryProfile(params{pmAnchor, packet}) != pmTrue ||
+        m.text(prfTestInput) != user || m.text(prfTestOutput) != prefix ||
+        m.text(prfTestOutput + short) != guard[short:] || m.word(systemSize) != len(system) + singleUnit {
+        t.Fatal("short system profile buffer damaged the caller's data or lost the required size")
+    }
+
+    m.putText(prfTestInput, guard, prfTestSlot)
+    m.words(packet, prfTestSlot, prfTestInput, prfTestSlot, nullPointer)
+
+    if m.prfQueryProfile(params{pmAnchor, packet}) != pmFalse || m.text(prfTestInput) != guard {
+        t.Fatal("invalid system buffer allowed a partial write")
+    }
+}
+
 // TestProfileHandles checks handle lifetime, path aliases and isolation.
 // The fixture contains embedded NUL and non-ASCII bytes.
 func TestProfileHandles(t *testing.T) {

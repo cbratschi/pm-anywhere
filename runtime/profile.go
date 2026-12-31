@@ -22,6 +22,45 @@ const (
     pmerrInvalidASCIIZ    = 0x130c // PMERR_INVALID_ASCIIZ
 )
 
+// prfQueryProfile reports both boot profiles and their ASCIIZ byte counts.
+// A zero capacity queries a size without dereferencing that buffer. Short
+// buffers receive a terminated prefix and the full required length.
+func (m *Machine) prfQueryProfile(p params) int {
+    const (
+        //PRFPROFILE holds two x86 ULONG capacity and PSZ address pairs
+        nameAddress = dwordBytes
+        nameRecord  = nameAddress + dwordBytes
+        systemName  = nameRecord
+        packetBytes = systemName + nameRecord
+        sizeOnly    = 0
+    )
+
+    packet := p[1]
+
+    if !m.guestBuffer(packet, packetBytes, dataPermissions) {
+        return m.pmFailure(pmerrInvalidParm)
+    }
+
+    user := m.word(packet)
+    userBuffer := m.word(packet + nameAddress)
+    system := m.word(packet + systemName)
+    systemBuffer := m.word(packet + systemName + nameAddress)
+    userBytes := len(userProfilePath) + singleUnit
+    systemBytes := len(systemProfilePath) + singleUnit
+
+    if user != sizeOnly && !m.guestBuffer(userBuffer, min(user, userBytes), writeAccess) ||
+        system != sizeOnly && !m.guestBuffer(systemBuffer, min(system, systemBytes), writeAccess) {
+        return m.pmFailure(pmerrInvalidParm)
+    }
+
+    m.putText(userBuffer, userProfilePath, user)
+    m.putText(systemBuffer, systemProfilePath, system)
+    m.words(packet, userBytes)
+    m.words(packet + systemName, systemBytes)
+
+    return pmTrue
+}
+
 // prfOpenProfile reserves a process-local HINI for a writable guest path.
 // Reopening a private file returns an independent handle to the same data.
 func (m *Machine) prfOpenProfile(p params) int {

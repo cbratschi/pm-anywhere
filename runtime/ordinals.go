@@ -633,6 +633,7 @@ func (c exportCatalog) registerServices() {
     pmshapi.add(101, "PrfQueryProfileSize", (*Machine).prfQueryProfileSize)
     pmshapi.add(102, "PrfOpenProfile", (*Machine).prfOpenProfile)
     pmshapi.add(103, "PrfCloseProfile", (*Machine).prfCloseProfile)
+    pmshapi.add(107, "PrfQueryProfile", (*Machine).prfQueryProfile)
     pmshapi.add(114, "PrfQueryProfileInt", (*Machine).prfQueryProfileInt)
     pmshapi.add(115, "PrfQueryProfileString", (*Machine).prfQueryProfileString)
     pmshapi.add(116, "PrfWriteProfileString", (*Machine).prfWriteProfileString)

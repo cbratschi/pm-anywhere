@@ -6,6 +6,7 @@ import (
     "maps"
     "math"
     "slices"
+    "strconv"
     "strings"
 )
 
@@ -28,22 +29,61 @@ const (
     iniMaxBytes   = maxProfileStorage + maxProfileEntries * (iniAppRecord + iniKeyRecord + 2 * singleUnit) + iniHeader
 )
 
-// defaultProfileFonts describes the configured PM desktop and caption
-// faces. The virtual system has no installed printer or hardware drivers.
-// See IBM GG24-4201, section 4.3.4, for the PM_SystemFonts keys.
-func defaultProfileFonts() profileValues {
+// defaultUserProfile seeds the desktop fonts and control panel from the
+// same settings as WinQuerySysValue. See IBM GG24-4201, section 4.3.4,
+// and the Warp PM Programming Reference, volume 2, appendix G.
+func defaultUserProfile() profileValues {
     const (
         fonts   = "PM_SystemFonts"
+        panel   = "PM_ControlPanel"
         regular = "9.WarpSans\x00" // 12 pels at the guest's logical 96 dpi.
         caption = "9.WarpSans Bold\x00"
     )
 
-    return profileValues{
+    values := profileValues{
         {fonts, "DefaultFont"}:  []byte(regular),
         {fonts, "IconText"}:     []byte(regular),
         {fonts, "Menus"}:        []byte(regular),
         {fonts, "WindowText"}:   []byte(regular),
         {fonts, "WindowTitles"}: []byte(caption),
+    }
+
+    for key, index := range map[string]int{
+        "Beep":             svAlarm,
+        "CursorBlinkRate":  svCursorRate,
+        "DoubleClickSpeed": svDblClkTime,
+        "cxDoubleClick":    svCxDblClk,
+        "cyDoubleClick":    svCyDblClk,
+        "cxMotionStart":    svCxMotion,
+        "cyMotionStart":    svCyMotion,
+    } {
+        values[profileName{panel, key}] = []byte(strconv.Itoa(pmDefaults[index]) + "\x00")
+    }
+
+    return values
+}
+
+// defaultSystemProfile seeds logical spooler settings from the INISYS.RC
+// example in IBM GG24-4201, figure 67. Port records describe configuration
+// only. No host device, print queue or driver is installed.
+func defaultSystemProfile() profileValues {
+    const (
+        spooler  = "PM_SPOOLER"
+        port     = "PM_SPOOLER_PORT"
+        parallel = ";\x00"             // Default parallel port with no extra parameters.
+        serial   = "9600;0;8;1;1;\x00" // Baud, parity, data bits, stop bits and handshake.
+    )
+
+    return profileValues{
+        {spooler, "DIR"}:   []byte("C:\\SPOOL;\x00"),
+        {spooler, "SPOOL"}: []byte("1;\x00"),
+        {port, "LPT1"}:     []byte(parallel),
+        {port, "LPT2"}:     []byte(parallel),
+        {port, "LPT3"}:     []byte(parallel),
+        {port, "COM1"}:     []byte(serial),
+        {port, "COM2"}:     []byte(serial),
+        {port, "COM3"}:     []byte(serial),
+        {port, "COM4"}:     []byte(serial),
     }
 }
 
