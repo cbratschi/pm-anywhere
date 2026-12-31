@@ -265,7 +265,10 @@ func (m *Machine) standardWindow(p params, class classReference) int {
     //a reserved client handle has not yet received its first focus
     owner.focus = nullHandle
 
-    m.send(owner.clientHWND, create, unusedParam, unusedParam)
+    m.sendCreate(owner.clientHWND, params{
+        owner.frameHWND, className, nullPointer, p[5] | wsVisible,
+        0, 0, bounds[0], bounds[1], owner.frameHWND, hwndTop, fidClient,
+    })
 
     //WM_CREATE may already have sized the frame and notified its client
     if owner.clientRequest == (pair{}) {
@@ -426,7 +429,7 @@ func (m *Machine) childWindow(p params) int {
     if classID == registeredClass {
         m.bindClass(handle, class.name)
 
-        m.send(handle, create, p[11], 0)
+        m.sendCreate(handle, p)
         m.adjustCreatedPosition(handle, p)
 
         if m.procs[handle] != nullPointer && !m.destroying[handle] && !m.hiddenWindow(handle) &&

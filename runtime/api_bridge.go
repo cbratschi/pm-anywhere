@@ -34,7 +34,7 @@ func (m *Machine) nativeBridgeEnabled() bool {
     return m.apiBridge.enabled
 }
 
-// decoded returns the same twelve unsigned flat stack words as arguments.
+// decoded returns the same unsigned flat stack words as arguments.
 func (frame nativeAPIFrame) decoded() params {
     var p params
 

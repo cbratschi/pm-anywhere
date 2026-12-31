@@ -439,11 +439,15 @@ func glCross(a, b glVector) glVector {
     return glVector{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0], 0}
 }
 
-// gluLookAt consumes nine GLdouble parameters. The ordinary flat dispatcher
-// reads twelve words, so fetch the remaining three doubles explicitly from
-// the same guest stack frame after validating its range.
+// gluLookAt consumes nine GLdouble parameters. Fetch the complete up
+// vector after the eye and center, even if a flat import snapshot contains
+// part of its first coordinate.
 func (m *Machine) gluLookAt(p params) int {
-    const upWords = 6 // Three double components beyond the flat argument prefix.
+    const (
+        upWords          = glTripleComponents * glDoubleWords // GLdouble coordinates in x86 stack words.
+        precedingVectors = 2                                  // Eye and center precede up.
+        returnSlot       = 1                                  // Flat return address on the guest stack.
+    )
 
     g := m.glOutside()
 
@@ -451,7 +455,7 @@ func (m *Machine) gluLookAt(p params) int {
         return unusedParam
     }
 
-    address := m.reg(sp) + (1 + maxArgumentWords) * dwordBytes
+    address := m.reg(sp) + (returnSlot + precedingVectors * upWords) * dwordBytes
 
     if !m.guestBuffer(address, upWords * dwordBytes, readAccess) {
         g.setError(glInvalidValue)

@@ -10,8 +10,10 @@ import (
 // writable proposal changes both axes without an initial WM_SIZE.
 func TestWindowCreationAdjustment(t *testing.T) {
     const (
-        name           = rasterPage + swpBytes // Separate from the WinQueryWindowPos record.
-        id             = 93                    // Private control ID.
+        name           = rasterPage + swpBytes    // Separate from the WinQueryWindowPos record.
+        controlData    = name + swpBytes          // Independent caller-owned control data.
+        properties     = controlData + dwordBytes // Empty PRESPARAMS record.
+        id             = 93                       // Private control ID.
         x              = 34
         y              = 17
         adjustedX      = 41
@@ -31,6 +33,21 @@ func TestWindowCreationAdjustment(t *testing.T) {
 
         switch p[1] {
             case create:
+                want := []int{
+                    properties, controlData, id, hwndTop, hwndDesktop,
+                    registryHeight, registryWidth, y, x, wsVisible, nullPointer, name, hwndDesktop,
+                }
+
+                if p[2] != controlData || !m.guestBuffer(p[3], len(want) * dwordBytes, readAccess) {
+                    t.Fatal("WM_CREATE omitted the control data or CREATESTRUCT")
+                }
+
+                for i, value := range want {
+                    if got := m.word(p[3] + i * dwordBytes); got != value {
+                        t.Fatalf("CREATESTRUCT word %d is %#x, want %#x", i, got, value)
+                    }
+                }
+
                 old = queryPositionState(t, m, p[0])
 
             case positionAdjust:
@@ -61,7 +78,7 @@ func TestWindowCreationAdjustment(t *testing.T) {
         t.Fatal("WinRegisterClass failed")
     }
 
-    h := callOrdinal(
+    h := pointerStackCall(
         t,
         m,
         "PMWIN.909",
@@ -76,7 +93,8 @@ func TestWindowCreationAdjustment(t *testing.T) {
         hwndDesktop,
         hwndTop,
         id,
-        nullPointer,
+        controlData,
+        properties,
     )
 
     if !slices.Equal(sequence, []int{create, positionAdjust, positionChanged}) ||

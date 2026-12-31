@@ -1,5 +1,29 @@
 package pm
 
+// sendCreate sends WM_CREATE with the caller's control data and a 32-bit
+// CREATESTRUCT. PMWIN.H lays the fields out in reverse WinCreateWindow
+// argument order, including both pointers after the window ID. The pair
+// of SWPs for this callback depth is free until the positioning phase.
+func (m *Machine) sendCreate(handle int, args params) {
+    const (
+        createWords   = 13           // CREATESTRUCT has 13 fixed-width ULONG fields.
+        controlData   = 11           // pCtlData follows id and precedes pPresParams.
+        positionSpace = 2 * swpBytes // Slot reserved by positionAddress.
+        _             = uint(positionSpace - createWords * dwordBytes)
+    )
+
+    var record [createWords]int
+
+    for i := range record {
+        record[len(record) - 1 - i] = args[i]
+    }
+
+    address := m.positionAddress()
+
+    m.words(address, record[:]...)
+    m.send(handle, create, args[controlData], address)
+}
+
 // adjustCreatedPosition offers WinCreateWindow's original rectangle to a
 // registered window after WM_CREATE. PM does not send WM_SIZE at creation.
 // Preserve a placement made in WM_CREATE unless its procedure adjusts it.

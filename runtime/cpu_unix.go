@@ -180,12 +180,15 @@ static int dive_indexed_batch(uintptr_t h, uint64_t address, size_t dest_stride,
     return 0;
 }
 
+// WinCreateWindow ends in pCtlData and pPresParams. Match maxArgumentWords.
+enum { PM_FLAT_ARGUMENTS = 13 };
+
 // Capture the stop PC at the same native halt/exception/budget boundary;
 // only a genuine flat import receives a
 // prefetched stack snapshot. Invalid reads leave the old error path intact.
 typedef struct {
     uint32_t pc, valid;
-    uint32_t args[12]; // OS/2 maximum flat argument words.
+    uint32_t args[PM_FLAT_ARGUMENTS];
 } pm_api_frame;
 
 static int read_api_frame(engine *cpu, int rc, uint32_t trap_base, unsigned slots,
@@ -243,7 +246,6 @@ static int start_engine_frame(uintptr_t handle, uint64_t start, uint64_t timeout
 // instructions can change their storage. All other interrupts stop normally.
 enum {
     PM_GL_MAX_ARGS = 6,
-    PM_GL_FLAT_ARGUMENTS = 12, // Ordinary maximum flat OS/2 argument words.
     PM_GL_STUB_BYTES = 2,
     PM_GL_BREAKPOINT_BYTES = 1,
     PM_GL_ARRAYS = 4,
@@ -312,7 +314,7 @@ static void gl_batch_interrupt(engine *cpu, uint32_t interrupt, void *userdata) 
         return;
     }
     uint64_t start = (uint64_t)sp + sizeof(uint32_t);
-    uint32_t raw[PM_GL_FLAT_ARGUMENTS] = {0};
+    uint32_t raw[PM_FLAT_ARGUMENTS] = {0};
     size_t bytes = sizeof(raw);
     if (start <= batch->stack_top && bytes > batch->stack_top - start) {
         bytes = batch->stack_top - start;

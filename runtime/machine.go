@@ -906,9 +906,10 @@ func (m *Machine) restoreCallback(ctx uintptr) {
     uc(ctxRestore(m.handle, ctx))
 }
 
-// maxArgumentWords covers WinCreateWindow, the widest flat call supported
-// by this ABI. Each guest parameter occupies one ULONG on the x86 stack.
-const maxArgumentWords = 12
+// maxArgumentWords includes WinCreateWindow's final pPresParams pointer.
+// Keep PM_FLAT_ARGUMENTS in the native import snapshot in sync. Each guest
+// parameter in this call occupies one ULONG on the x86 stack.
+const maxArgumentWords = 13
 
 // params holds the OS/2 arguments in declaration order. Pointers stay in
 // the guest address space until explicitly read or written.
