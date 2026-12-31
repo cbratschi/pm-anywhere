@@ -274,7 +274,10 @@ func (m *Machine) loadDialogTemplate(p params, source *Image, b []byte, associat
         root = m.next()
         m.parents[root] = p[0]
     } else {
-        if m.procs[m.clientHWND] != nullPointer || m.templateWindow || m.workerID != mainThreadID {
+        //WinDlgBox already pushed the frame that owns the modal wait
+        workerNeedsFrame := m.workerID != mainThreadID && m.modal == nil
+
+        if m.procs[m.clientHWND] != nullPointer || m.templateWindow || workerNeedsFrame {
             m.pushFrame()
         }
 

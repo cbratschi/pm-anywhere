@@ -63,6 +63,37 @@ func templateMachine(t *testing.T, early int) (*Machine, params) {
     return m, params{hwndDesktop, m.clientHWND, trapAddress(dialogProcSlot), dialogData, dialogRecord}
 }
 
+// TestWorkerDialogBox checks that a worker's template and its modal wait
+// share a frame and return to the original owner after one dismissal.
+func TestWorkerDialogBox(t *testing.T) {
+    const dialogWorker = mainThreadID + 1 // First secondary thread in this test.
+
+    m, args := templateMachine(t, untouchedReply)
+    owner := m.Presentation
+    template := autoFieldDialog(autoFieldText, autoFieldWidth, autoFieldHeight, wsVisible)
+    m.Image.resources = map[resourceID][]byte{{rtDialog, registryDialogID}: template}
+    m.workerID = dialogWorker
+    visited := false
+    m.yieldUI = func(error) bool {
+        if visited || !m.Modal() || !m.templateWindow || m.previous != owner {
+            t.Fatal("worker dialog lost its modal frame")
+        }
+
+        visited = true
+
+        m.post(event{m.clientHWND, command, didOK, cmdSrcPushButton})
+
+        return true
+    }
+
+    reply := m.winDlgBox(params{hwndDesktop, owner.clientHWND, args[2], nullHandle, registryDialogID})
+
+    if !visited || reply != didOK || m.Presentation != owner || m.Modal() ||
+        m.winIsWindowEnabled(params{owner.clientHWND}) != pmTrue {
+        t.Fatal("worker dialog did not restore its owner and return the button result")
+    }
+}
+
 // TestCreateDialogParameters verifies the packed ABI, early dismissal
 // and the owner chosen from the caller's ancestry across presentations.
 func TestCreateDialogParameters(t *testing.T) {
