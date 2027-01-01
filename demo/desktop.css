@@ -154,10 +154,12 @@ button img[src="logo.svg"] {
     --frame-inset: var(--pm-inset);
     --corner-grip: 18px;
     position: absolute;
-    width: min(650px, 100%);
-    height: min(507px, 100%);
-    min-width: min(max(294px, var(--toolbar-width, 0px)), 100%);
-    min-height: min(180px, 100%);
+    width: min(var(--pm-frame-width), 100%);
+    height: min(var(--pm-frame-height), 100%);
+    /* An explicit PM size can be smaller than the host's default tracking limits. */
+    --document-minimum: min(var(--pm-min-width), var(--requested-width, 100%));
+    min-width: min(max(var(--document-minimum), var(--toolbar-width, 0px)), 100%);
+    min-height: min(var(--pm-min-height), var(--requested-height, 100%), 100%);
     max-width: 100%;
     max-height: 100%;
     overflow: hidden;
@@ -181,6 +183,17 @@ button img[src="logo.svg"] {
     transform-origin: top left;
     transform: scale(var(--dialog-scale, 1));
 }
+.window.desktopClient {
+    pointer-events: none;
+    background: transparent;
+    outline: none;
+    min-width: 0;
+    min-height: 0;
+}
+.window.desktopClient > iframe {
+    pointer-events: auto;
+}
+.window.desktopClient,
 .window.guestScreen,
 .window.full {
     inset: 0 !important;
@@ -269,7 +282,7 @@ button img[src="logo.svg"] {
     clip-path: polygon(var(--inner) 0, 100% 0, 100% 100%, 0 100%, 0 var(--inner), var(--inner) var(--inner));
 }
 
-.window:is(.fixedDialog, .guestScreen, .full, .workerDisplay) > .resizeGrip {
+.window:is(.fixedDialog, .guestScreen, .full, .workerDisplay, .desktopClient) > .resizeGrip {
     display: none;
 }
 iframe {
@@ -278,9 +291,15 @@ iframe {
     height: 100%;
     border: none;
 }
+/* A resize callback can arrive before the host measures its new scale.
+   Preserve the logical toolbar width during that layout pass. */
+.window:not(.fixedDialog) > iframe,
+.window:not(.fixedDialog)::part(surface) {
+    min-width: var(--toolbar-width, 0px);
+}
 /* Keep the frame grips in desktop coordinates while fitting a wide PM toolbar. */
-.window.compact > iframe,
-.window.compact::part(surface) {
+.window:is(.compact, .desktopClient) > iframe,
+.window:is(.compact, .desktopClient)::part(surface) {
     transform-origin: top left;
     transform: scale(var(--surface-scale));
     width: calc(100% / var(--surface-scale));

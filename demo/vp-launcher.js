@@ -8,6 +8,7 @@
 function createVPLauncher() {
     let installed = false;
     let localKit = false;
+    let cachedCompiler = false;
     let archive;
     let opening = false;
 
@@ -149,10 +150,11 @@ function createVPLauncher() {
                     throw Error('HTTP ' + response.status);
                 }
 
+                cachedCompiler = !localKit && response.headers.has(compilerCacheHeader);
                 kit = await progress.readKit(response);
             }
 
-            launch('vpIDE', { kit, progress });
+            launch('vpIDE', { kit, progress, options: { cachedCompiler } });
         } catch (error) {
             progress.finish();
 
@@ -178,12 +180,13 @@ function createVPLauncher() {
      */
     function prepared(kit) {
         if (
-            archive?.byteLength > preparedKitBytes &&
+            (cachedCompiler || archive?.byteLength > preparedKitBytes) &&
             kit instanceof Uint8Array &&
             kit.byteLength > 0 &&
             kit.byteLength <= preparedKitBytes
         ) {
             archive = kit;
+            cachedCompiler = false;
 
             if (!localKit) {
                 void saveCompiler(distribution, kit);

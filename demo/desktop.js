@@ -155,6 +155,10 @@ function updateOwners(task, depth) {
  * Raises the selected task together with its modal owner.
  */
 function setActive(task, focus = true) {
+    if (task?.audioOnly) {
+        return;
+    }
+
     closeMenus();
 
     active = task;
@@ -273,6 +277,21 @@ function dispose(task) {
  * @param {HTMLElement} node Live session or frozen owner.
  */
 function fitWorkspace(node) {
+    if (node.classList.contains('desktopClient')) {
+        const natural = 1;
+        const width = Math.max(natural, Number(node.dataset.clientWidth));
+        const height = Math.max(natural, Number(node.dataset.clientHeight));
+        const scale = Math.min(
+            natural,
+            workspace.clientWidth / width,
+            workspace.clientHeight / height,
+        );
+
+        node.style.setProperty('--surface-scale', String(scale || natural));
+
+        return;
+    }
+
     const fixed = node.classList.contains('fixedDialog');
     const toolbar = parseFloat(node.style.getPropertyValue('--toolbar-width'));
     const compact = !fixed && toolbar > workspace.clientWidth;
@@ -309,6 +328,16 @@ function windowBounds(node) {
 }
 
 /**
+ * Aligns a moved or resized edge with the same device pixel it will occupy
+ * when a suspended owner is restored after a dialog closes.
+ * @param {number} offset Position relative to the workspace in CSS pixels.
+ * @returns {number} Closest physical pixel position in CSS units.
+ */
+function snapWindowEdge(offset) {
+    return Math.round(offset * devicePixelRatio) / devicePixelRatio;
+}
+
+/**
  * Places a window on physical pixel boundaries, accounting for any scaling.
  * Explicit moves commit a new position. Automatic layout keeps the last one.
  * @param {HTMLElement} node Live session or suspended owner to position.
@@ -322,18 +351,19 @@ function placeWindow(node, left, top) {
 
     fitWorkspace(node);
 
-    if (node.classList.contains('full')) {
+    if (node.matches('.full, .desktopClient')) {
         return;
     }
 
     const origin = windowBounds(node);
     const { width, height } = node.getBoundingClientRect();
-    const snap = (n) => Math.round(n * devicePixelRatio) / devicePixelRatio;
     const x = left ?? parseFloat(origin.left);
     const y = top ?? parseFloat(origin.top);
 
-    node.style.left = snap(Math.max(0, Math.min(workspace.clientWidth - width, x))) + 'px';
-    node.style.top = snap(Math.max(0, Math.min(workspace.clientHeight - height, y))) + 'px';
+    node.style.left =
+        snapWindowEdge(Math.max(0, Math.min(workspace.clientWidth - width, x))) + 'px';
+    node.style.top =
+        snapWindowEdge(Math.max(0, Math.min(workspace.clientHeight - height, y))) + 'px';
 
     if (left !== undefined) {
         windowPositions.set(node, { left: node.style.left, top: node.style.top });
@@ -374,7 +404,7 @@ function rememberDrag(node, start) {
 }
 
 /**
- * Applies a measured PM dialog size. Keep the same bounds on the frozen
+ * Applies a PM frame or dialog size. Keep the same bounds on the frozen
  * owner and the live frame that replaces it when the modal loop returns.
  * @param {object} task Desktop session.
  * @param {object} data Outer size, optional owner depth and centering policy.
@@ -385,6 +415,11 @@ function fitWindow(task, data) {
 
     if (!node || !(data.width > 0 && data.height > 0)) {
         return;
+    }
+
+    if (data.requested && !state) {
+        node.style.setProperty('--requested-width', data.width + 'px');
+        node.style.setProperty('--requested-height', data.height + 'px');
     }
 
     node.style.width = data.width + 'px';
@@ -511,7 +546,7 @@ function resizeGrip(task, edge) {
         // Read the actual CSS minimum after layout to keep the opposite edge still.
         if (direction.includes('w')) {
             node.style.width = Math.max(0, Math.min(drag.width - dx, right)) + 'px';
-            node.style.left = Math.max(0, right - node.offsetWidth) + 'px';
+            node.style.left = snapWindowEdge(Math.max(0, right - node.offsetWidth)) + 'px';
         } else if (direction.includes('e')) {
             node.style.width =
                 Math.max(0, Math.min(drag.width + dx, workspace.clientWidth - drag.left)) + 'px';
@@ -519,7 +554,7 @@ function resizeGrip(task, edge) {
 
         if (direction.includes('n')) {
             node.style.height = Math.max(0, Math.min(drag.height - dy, bottom)) + 'px';
-            node.style.top = Math.max(0, bottom - node.offsetHeight) + 'px';
+            node.style.top = snapWindowEdge(Math.max(0, bottom - node.offsetHeight)) + 'px';
         } else if (direction.includes('s')) {
             node.style.height =
                 Math.max(0, Math.min(drag.height + dy, workspace.clientHeight - drag.top)) + 'px';
@@ -613,7 +648,7 @@ function taskButton(name, key) {
  * @param {string|null} key Catalog program or null for a selected file.
  * @param {object} [options] Guest files, existing launch progress or a frame owner.
  */
-function launch(key, { file, libraries, owner, handle, kit, start, family, progress } = {}) {
+function launch(key, { file, inputs, options, owner, handle, kit, start, family, progress } = {}) {
     closeMenus();
 
     byId('notice').hidden = true;
@@ -642,7 +677,8 @@ function launch(key, { file, libraries, owner, handle, kit, start, family, progr
         button,
         key,
         file,
-        libraries,
+        inputs,
+        options,
         engine,
         //only guest-created windows share style, never two independent launches
         family: owner?.family || family || { style: stylePicker.value },
@@ -699,13 +735,19 @@ function launch(key, { file, libraries, owner, handle, kit, start, family, progr
 }
 
 /**
- * Associates selected application DLLs with a single program.
+ * Starts a single selected program with its DLLs and documents already on
+ * its drive. A standalone IPF book opens in a separate reader, even while
+ * another program has focus.
  * @param {FileList|File[]} files Files explicitly selected or dropped by the user.
+ * @param {object} [options] Archive member, folder mode, private launcher arguments and virtual directory.
  */
-function openFiles(files) {
+function openFiles(files, options) {
     const selected = Array.from(files);
     const libraries = selected.filter((file) => /\.dll$/i.test(file.name));
     const programs = selected.filter((file) => /\.(exe|zip)$/i.test(file.name));
+    const documents = selected.filter(
+        (file) => !/\.(exe|zip|dll|ttf|otf|ttc|otc|fnt)$/i.test(file.name),
+    );
 
     if (libraries.length && programs.length !== 1) {
         report(
@@ -725,7 +767,13 @@ function openFiles(files) {
 
             report(local('Font for new windows', 'Schrift für neue Fenster') + ' · ' + file.name);
         } else if (/\.(exe|zip)$/i.test(file.name)) {
-            launch(null, { file, libraries });
+            const inputs = programs.length === 1 ? [...libraries, ...documents] : libraries;
+
+            launch(null, { file, inputs, options });
+        } else if (programs.length === 1) {
+            continue;
+        } else if (/\.(hlp|inf)$/i.test(file.name)) {
+            launch(null, { file });
         } else if (active) {
             sendTo(active, 'document', { file });
         } else {
@@ -822,7 +870,7 @@ function presentTask(task) {
 
     if (task === active && !openMenu && !node.hidden) {
         frame.focus();
-        sendTo(task, 'active', { selected: true });
+        sendTo(task, 'active', { selected: true, firstPaint: true });
     }
 }
 
@@ -843,7 +891,8 @@ async function startSession(task, acceptsTrialFiles) {
     sendTo(task, 'start', {
         key: task.key,
         file: task.file,
-        libraries: task.libraries,
+        inputs: task.inputs,
+        options: task.options,
         font: fontFile,
         kit: files ? null : task.kit,
         trial: files,
@@ -857,7 +906,8 @@ async function startSession(task, acceptsTrialFiles) {
     task.installation = null;
     task.start = null;
     task.file = null;
-    task.libraries = null;
+    task.inputs = null;
+    task.options = null;
 }
 
 /**
@@ -907,6 +957,26 @@ function onSessionMessage(event) {
 
             break;
 
+        case 'audioOnly':
+            task.audioOnly = true;
+
+            task.progress?.finish();
+
+            task.progress = null;
+
+            button.removeAttribute('aria-busy');
+
+            button.title = local('Stop playback', 'Wiedergabe stoppen') + ' · ' + frame.title;
+            button.onclick = () => dispose(task);
+
+            if (task === active) {
+                minimize(task);
+            } else {
+                hideTask(task);
+            }
+
+            break;
+
         case 'ideKit':
             if (task.key === 'vpIDE') {
                 vpLauncher.prepared(data.kit);
@@ -940,10 +1010,17 @@ function onSessionMessage(event) {
             break;
 
         case 'newSession': {
-            const { documents, ...start } = data.start;
+            const { input, launches } = data.start;
 
-            for (const name of documents) {
-                launch(task.key, { start: { ...start, document: name }, family: task.family });
+            for (const program of launches) {
+                if (program.find) {
+                    const name = local('Find Objects', 'Objekte suchen');
+
+                    //a shell window receives no program, document bytes or DLLs
+                    launch(null, { start: { name, find: program.find }, family: task.family });
+                } else {
+                    launch(task.key, { start: { ...program, input }, family: task.family });
+                }
             }
 
             break;
@@ -1016,6 +1093,14 @@ function onSessionMessage(event) {
             node.classList.toggle('fixedDialog', data.fixed);
             node.classList.toggle('guestScreen', data.screen);
             node.classList.toggle('verticalBar', data.verticalBar);
+            node.classList.toggle('desktopClient', !!data.placement);
+
+            if (data.placement) {
+                node.dataset.clientWidth = String(data.placement.width);
+                node.dataset.clientHeight = String(data.placement.height);
+
+                node.classList.remove('compact');
+            }
 
             if (!data.fixed && !data.screen) {
                 placeWindow(node);
@@ -1040,6 +1125,10 @@ function onSessionMessage(event) {
 
         case 'fit':
             fitWindow(task, data);
+
+            if (data.fitID !== undefined) {
+                sendTo(task, 'measureClient', { fitID: data.fitID });
+            }
 
             break;
 
@@ -1088,7 +1177,7 @@ function switchTasks() {
     for (const task of sessions.values()) {
         const entry = taskButton(task.button.title, task.key);
 
-        entry.onclick = () => setActive(task);
+        entry.onclick = () => (task.audioOnly ? dispose(task) : setActive(task));
 
         list.append(entry);
     }
@@ -1191,6 +1280,18 @@ async function init() {
 
     await vpLauncher.init(response);
 
+    //a private offline launcher can supply local File objects before startup
+    if (location.protocol === 'file:' && offlineKit?.startFiles?.length) {
+        const files = offlineKit.startFiles;
+        const options = offlineKit.startOptions;
+
+        delete offlineKit.startFiles;
+        delete offlineKit.startOptions;
+        openFiles(files, options);
+
+        return;
+    }
+
     if (location.hash === '#vp-ide') {
         return vpLauncher.open();
     }
@@ -1228,6 +1329,29 @@ function fitDesktop() {
     }
 }
 
+/**
+ * Opens the selected ZIP as a folder. The picker can return unrelated files
+ * despite its accept filter. Keep the current desktop intact on cancellation.
+ * @param {Event} event Change event from the archive picker.
+ */
+function selectZipFolder(event) {
+    const [archive] = event.target.files;
+
+    event.target.value = '';
+
+    if (!archive) {
+        return;
+    }
+
+    if (!/\.zip$/i.test(archive.name)) {
+        report(local('Choose a ZIP file.', 'Eine ZIP-Datei auswählen.'));
+
+        return;
+    }
+
+    openFiles([archive], { zipFolder: true });
+}
+
 new ResizeObserver(fitDesktop).observe(workspace);
 
 window.ondragover = (event) => event.preventDefault();
@@ -1239,7 +1363,16 @@ byId('launch').onclick = () => {
     closeMenus();
     byId('file').click();
 };
-byId('file').onchange = (event) => {
+byId('openZipFolder').onclick = () => {
+    closeMenus();
+    byId('zipFolder').click();
+};
+byId('zipFolder').onchange = selectZipFolder;
+byId('openHelp').onclick = () => {
+    closeMenus();
+    byId('helpFiles').click();
+};
+byId('helpFiles').onchange = byId('file').onchange = (event) => {
     openFiles(event.target.files);
 
     event.target.value = '';

@@ -7,6 +7,33 @@ const preparedKitBytes = 8 * 1024 * 1024;
 // srcdoc children share this object. Hosted pages keep the HTTP transport.
 const offlineKit = globalThis.pmOffline || window.frameElement?.pmOffline;
 
+// Only the packaged transport script selects a build. A shared launch link
+// can choose a program, but its search parameters never change asset URLs.
+const pmBuild = globalThis.document?.currentScript?.src
+    ? new URL(document.currentScript.src).searchParams.get('build')
+    : null;
+
+/**
+ * Carries the hosted build to sessions, workers and packaged binary inputs.
+ * @param {string} path Relative application URL, including any session mode.
+ * @returns {string} Versioned URL or the original local or external address.
+ */
+function pmAsset(path) {
+    if (!pmBuild || offlineKit || /^(?:\.\.\/)?local\//.test(path)) {
+        return path;
+    }
+
+    const url = new URL(path, document.baseURI);
+
+    if (url.origin !== location.origin) {
+        return path;
+    }
+
+    url.searchParams.set('build', pmBuild);
+
+    return url.href;
+}
+
 /**
  * Opens the ready-to-run demo when someone double-clicks a source page.
  * Packaged file pages already have their offline data and stay in place.
@@ -39,7 +66,7 @@ function pmOpenDemo() {
  */
 async function pmRead(path, options) {
     if (!offlineKit) {
-        return fetch(path, options);
+        return fetch(pmAsset(path), options);
     }
 
     const key = path.replace(/^\.\.\//, '');
@@ -81,7 +108,7 @@ async function pmRead(path, options) {
  */
 function pmSession(frame, url) {
     if (!offlineKit) {
-        frame.src = url;
+        frame.src = pmAsset(url);
 
         return;
     }
@@ -244,8 +271,10 @@ async function storeArchive(name, url, bytes, headers = {}) {
     }
 }
 
-// Bump the cache version when PMApp or the required set of VP units changes.
+// This namespace locates a candidate. The running Go worker checks its PMApp
+// recipe before reuse, including older kits at the same URL.
 const compilerCache = 'pm-anywhere-pmapp-279-v1';
+const compilerCacheHeader = 'X-PM-Cached-Compiler';
 
 /**
  * Calculates a checksum for a generated compiler kit kept on this device.
@@ -278,7 +307,7 @@ async function readCompiler(path) {
                     bytes.length <= preparedKitBytes &&
                     (await kitDigest(bytes)) === saved.headers.get('X-PM-Checksum')
                 ) {
-                    return new Response(bytes);
+                    return new Response(bytes, { headers: { [compilerCacheHeader]: 'candidate' } });
                 }
             }
         } catch {
@@ -500,7 +529,7 @@ class VPBuildProgress {
  */
 function pmCompiler(url, shared = false) {
     if (!offlineKit) {
-        return new Worker(url);
+        return new Worker(pmAsset(url));
     }
 
     const binaries = shared
@@ -524,7 +553,7 @@ function pmCompiler(url, shared = false) {
  */
 function pmProcessor() {
     if (!offlineKit) {
-        return new Worker('cpu-worker.js');
+        return new Worker(pmAsset('cpu-worker.js'));
     }
 
     return new OfflineWorker(new Blob([offlineKit.processor], { type: 'text/javascript' }));
@@ -536,7 +565,7 @@ function pmProcessor() {
  */
 function pmUnpacker() {
     if (!offlineKit) {
-        return new Worker('unpack.js');
+        return new Worker(pmAsset('unpack.js'));
     }
 
     const script = new Blob([offlineKit.unpack], { type: 'text/javascript' });

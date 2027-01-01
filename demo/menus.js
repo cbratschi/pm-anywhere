@@ -8,30 +8,136 @@ let translateMenu = false;
 
 // A retained snapshot can be displayed repeatedly while only video changes.
 let currentMenuBar;
-let menuLanguage;
+let menuLanguage, menuDensity;
 
-// Each session frame owns the commands selected during its current PM callback.
-let pendingMenuCommands = [];
+// A PM callback can yield between a press and the release of the same button.
+// Commands, keystrokes and gestures must resume in their original order.
+let pendingInput = [];
 
-/** Drops commands that belonged to a closed document or a previous dialog. */
-function discardMenuCommands() {
-    pendingMenuCommands = [];
+/** Drops events that belonged to a closed document or a previous dialog. */
+function discardInput() {
+    pendingInput = [];
 }
 
 /**
- * Sends one command to an idle guest. A resumed command may start another
- * worker, open a dialog or close this document before the next delivery.
+ * Retains PM input while its owner is busy. Coalesce consecutive motion
+ * samples only. A press, release, cancellation or key always keeps its place.
+ * Video input has its own key and button release path in the runtime.
+ * @param {Array} args Host operation and its arguments.
+ * @returns {boolean} True when the event was retained for later dispatch.
  */
-function dispatchMenuCommand() {
-    if (!running || guest.busy || !pendingMenuCommands.length) {
+function deferInput(args) {
+    if (!running || !guest?.busy || guest.starting || guest.fileRequest || guest.videoInput) {
+        return false;
+    }
+
+    const [action, handle] = args;
+    const previous = pendingInput.at(-1);
+
+    switch (action) {
+        case 'move':
+
+        case 'trackButton':
+            if (previous?.[0] === action) {
+                pendingInput.pop();
+            }
+
+            break;
+
+        case 'drag':
+            if (!args.at(-1) && previous?.[0] === action && !previous.at(-1)) {
+                pendingInput.pop();
+            }
+
+            break;
+
+        case 'toolPointer':
+            if (
+                args.at(-1) === 'move' &&
+                previous?.[0] === action &&
+                previous[1] === handle &&
+                previous.at(-1) === 'move'
+            ) {
+                pendingInput.pop();
+            }
+
+            break;
+
+        case 'beginDrag':
+
+        case 'key':
+
+        case 'focusField':
+
+        case 'entryEdit':
+
+        case 'entryKey':
+
+        case 'field':
+
+        case 'editDone':
+
+        case 'listRow':
+
+        case 'press':
+
+        case 'click':
+
+        case 'doubleClick':
+
+        case 'toolPress':
+
+        case 'toolClick':
+
+        case 'toolPlace':
+
+        case 'toolClose':
+            break;
+
+        default:
+            return false;
+    }
+
+    pendingInput.push(args);
+
+    return true;
+}
+
+/**
+ * Sends one event to the idle guest. Each event may start another worker,
+ * open a dialog or close this document before the next delivery.
+ */
+function dispatchInput() {
+    if (
+        !running ||
+        !guest ||
+        guest.busy ||
+        guest.starting ||
+        guest.fileRequest ||
+        !pendingInput.length
+    ) {
         return;
     }
 
-    send(desktop ? 'desktopCommand' : 'command', pendingMenuCommands.shift());
+    const next = pendingInput.shift();
+
+    if (typeof next === 'function') {
+        next();
+        resumeInput();
+    } else {
+        send(...next);
+    }
+}
+
+/** Lets the current reply finish before another input can switch PM frames. */
+function resumeInput() {
+    if (pendingInput.length && !guest?.busy) {
+        queueMicrotask(dispatchInput);
+    }
 }
 
 /**
- * Dispatches menu and toolbar actions by their original command IDs.
+ * Dispatches menu actions by their original command IDs.
  * @param {number|'export'} id PM command ID or the desktop export action.
  */
 function command(id) {
@@ -43,8 +149,99 @@ function command(id) {
         return showFilePicker(false, true);
     }
 
-    pendingMenuCommands.push(id);
-    dispatchMenuCommand();
+    pendingInput.push([desktop ? 'desktopCommand' : 'command', id]);
+    dispatchInput();
+}
+
+/**
+ * Preserves the target HWND and input source across a suspended PM callback.
+ * Only the latest in-flight motion on the same captured button is needed.
+ */
+function toolbarCommand(handle, phase, x, y) {
+    if (!running || guest.starting || guest.fileRequest) {
+        return;
+    }
+
+    const pointer = desktop ? 'desktopToolbarPointer' : 'toolbarPointer';
+    const previous = pendingInput.at(-1);
+
+    if (
+        phase === 'move' &&
+        previous?.[0] === pointer &&
+        previous[1] === handle &&
+        previous[2] === phase
+    ) {
+        pendingInput.pop();
+    }
+
+    if (phase === 'key') {
+        pendingInput.push([desktop ? 'desktopToolbarKey' : 'toolbarKey', handle]);
+    } else {
+        pendingInput.push([pointer, handle, phase, x, y]);
+    }
+
+    dispatchInput();
+}
+
+/**
+ * Connects a real toolbar control to the guest. Pointer capture keeps
+ * coordinates local to the same button until release, including drag-out.
+ * The guest receives enter and leave events and owns any long-press timer.
+ */
+function bindToolbarButton(b, handle) {
+    /** Maps CSS pixels into the control's unscaled top-left coordinates. */
+    function point(phase, event) {
+        const rect = b.getBoundingClientRect();
+
+        if (rect.width && rect.height) {
+            toolbarCommand(
+                handle,
+                phase,
+                Math.floor(((event.clientX - rect.left) * b.offsetWidth) / rect.width),
+                Math.floor(((event.clientY - rect.top) * b.offsetHeight) / rect.height),
+            );
+        }
+    }
+
+    b.onpointerenter = (event) => point('enter', event);
+    b.onpointerleave = (event) => point('leave', event);
+    b.onpointerdown = (event) => {
+        if (event.isPrimary && event.button === primaryButton && !b.disabled) {
+            b.setPointerCapture(event.pointerId);
+            prepareControlPress(
+                event,
+                guest.buttons.find((button) => button.handle === handle),
+            );
+            point('down', event);
+        }
+    };
+    b.onpointermove = (event) => {
+        if (b.hasPointerCapture(event.pointerId)) {
+            point('move', event);
+        }
+    };
+    b.onpointerup = (event) => {
+        if (b.hasPointerCapture(event.pointerId)) {
+            b.releasePointerCapture(event.pointerId);
+            point('up', event);
+        }
+    };
+    b.onpointercancel = (event) => {
+        const outside = -1; // A canceled gesture releases outside the control.
+
+        if (b.hasPointerCapture(event.pointerId)) {
+            toolbarCommand(handle, 'up', outside, outside);
+        }
+    };
+    b.oncontextmenu = (event) => {
+        event.preventDefault();
+        point('context', event);
+    };
+    b.onclick = (event) => {
+        if (!event.detail) {
+            toolbarCommand(handle, 'key');
+        }
+    };
 }
 
 /**
@@ -68,35 +265,77 @@ function hasMenuCaptions(items) {
     return true;
 }
 
-// PM uses ~ before a mnemonic. Keep the text literal, including guest-provided
-// characters that would otherwise be interpreted as markup.
 /**
- * Decodes a PM mnemonic and underlines the corresponding character.
- * Retains a newly supplied guest label when it has no translation.
- * @param {HTMLButtonElement} b Menu button receiving the visible caption.
- * @param {string} raw Guest label with optional mnemonic and shortcut.
- * @param {boolean} translate Whether the complete menu has a translation.
+ * Measures the current guest menu with the PM painter. Translate before
+ * measuring so the selected shortcut follows its actual character.
+ * @param {object[]} items The current heading or popup entries.
+ * @param {boolean} translate Whether every guest label has a translation.
+ * @param {boolean} heading Whether to use the action-bar face.
+ * @returns {object[]} Measured captions with optional accelerator images.
  */
-function caption(b, raw, translate) {
-    const [name, shortcut] = raw.split(menuSeparator);
-    const text = translate && Object.hasOwn(words, name) ? words[name] : name;
-    const index = text.indexOf('~');
+function menuLabels(items, translate, heading) {
+    if (!items.length) {
+        return [];
+    }
+
+    /** Keep the accelerator column literal, including the PM separator. */
+    const names = items.map(({ label = '' }) => {
+        const [name] = label.split(menuSeparator);
+
+        return translate && Object.hasOwn(words, name)
+            ? words[name] + label.slice(name.length)
+            : label;
+    });
+
+    return pmAction('menuCaptions', names, heading);
+}
+
+/**
+ * Adds a PM glyph layer without hiding the decoded caption from assistive
+ * technology, menu automation or the mnemonic navigation handler.
+ * @param {HTMLSpanElement} line Accessible menu label or shortcut.
+ * @param {object} art Transparent PM glyph strip in backing pixels.
+ */
+function menuInk(line, art) {
+    const canvas = glyphCanvas(art, '');
+
+    canvas.setAttribute('aria-hidden', 'true');
+    line.classList.add('pmMenuInk');
+    line.append(canvas);
+}
+
+/**
+ * Retains a text-only fallback for host commands and over-budget guest rows.
+ * @param {HTMLButtonElement} b Menu button receiving the visible caption.
+ * @param {string} raw Literal label with optional mnemonic and shortcut.
+ * @param {object} [label] Guest caption measured at the current density.
+ */
+function caption(b, raw, label) {
+    const [name, fallback] = raw.split(menuSeparator);
+    const text = label?.text ?? name.replace('~', '');
+    const shortcut = label?.shortcut ?? fallback;
+    const index = label?.index ?? name.indexOf('~');
+    const chars = Array.from(text);
+    const line = document.createElement('span');
 
     b.textContent = '';
 
-    b.setAttribute('aria-label', text.replace('~', ''));
+    b.setAttribute('aria-label', text);
 
-    const line = document.createElement('span');
-
-    if (index < 0 || index === text.length - 1) {
+    if (index < 0 || index >= chars.length) {
         line.textContent = text;
     } else {
         const key = document.createElement('u');
 
-        key.textContent = text[index + 1];
+        key.textContent = chars[index];
         b.dataset.key = key.textContent.toLowerCase();
 
-        line.append(text.slice(0, index), key, text.slice(index + 2));
+        line.append(chars.slice(0, index).join(''), key, chars.slice(index + 1).join(''));
+    }
+
+    if (label?.title) {
+        b.classList.add('pmMenuRow');
+        menuInk(line, label.title);
     }
 
     b.append(line);
@@ -106,6 +345,10 @@ function caption(b, raw, translate) {
 
         key.className = 'shortcut';
         key.textContent = shortcut;
+
+        if (label?.accelerator) {
+            menuInk(key, label.accelerator);
+        }
 
         b.append(key);
     }
@@ -127,9 +370,13 @@ function dismiss(cancel = true) {
         closeSubmenu(menu);
     }
 
-    menu.remove();
+    const root = menu;
+
+    root.remove();
 
     menu = null;
+
+    endTrackedLayer(root, root);
 
     if (cancel && context && context === guest?.context?.handle) {
         send('dismissContext');
@@ -158,8 +405,18 @@ function popup(anchor, items, context) {
     menu.anchor = anchor;
     menu.layers = [menu];
     menu.context = context?.handle;
+    menu.frameID = guest?.frameID;
+    menu.dialogID = guest?.dialogID;
 
     anchor.setAttribute('aria-expanded', 'true');
+
+    if (anchor.parentElement === el('menus')) {
+        menu.submenuID = anchor.submenuID;
+
+        requestMenuLayer(menu, items);
+
+        return;
+    }
 
     const box = anchor.getBoundingClientRect();
 
@@ -169,6 +426,64 @@ function popup(anchor, items, context) {
         context ? box.left + context.x : box.left,
         context ? box.top + context.y : box.bottom,
     );
+}
+
+/**
+ * Waits for a busy owner before asking it to initialize a PM menu. Escape,
+ * switching headings or a new popup can cancel the request while it waits.
+ * @param {HTMLElement} layer Menu or submenu still tracked by the host.
+ * @param {Array} items Last menu snapshot for controls without WM_INITMENU.
+ */
+function requestMenuLayer(layer, items) {
+    const root = menu;
+    const anchor = layer.parentButton || root.anchor;
+
+    /** Checks the live branch again after any suspended PM command. */
+    function open() {
+        if (
+            menu !== root ||
+            !root.layers.includes(layer) ||
+            !anchor.isConnected ||
+            anchor.disabled ||
+            (root.context && root.context !== guest?.context?.handle)
+        ) {
+            if (menu === root && root.layers.at(-1) === layer) {
+                if (layer.parentButton) {
+                    closeSubmenu(root);
+                } else {
+                    dismiss(false);
+                }
+            }
+
+            return;
+        }
+
+        layer.pending = false;
+
+        const box = anchor.getBoundingClientRect();
+        const branch = trackSubmenu(layer.submenuID, true);
+        const entries = branch ?? anchor.menuItems ?? items;
+
+        layer.tracking = branch !== undefined;
+
+        if (layer.parentButton) {
+            menuLayer(layer, entries, box.right, box.top);
+        } else {
+            menuLayer(layer, entries, box.left, box.bottom);
+        }
+
+        if (layer.focusOnOpen) {
+            focusMenu();
+        }
+    }
+
+    if (guest?.busy && (layer.submenuID != null || anchor.menuItems)) {
+        layer.pending = true;
+
+        pendingInput.push(open);
+    } else {
+        open();
+    }
 }
 
 /**
@@ -206,16 +521,54 @@ function closeSubmenu(root) {
 
     parent.setAttribute('aria-expanded', 'false');
     child.remove();
-    trackSubmenu(child.submenuID, false);
+
+    endTrackedLayer(root, child);
 
     return parent;
+}
+
+/**
+ * Pairs each successful WM_INITMENU with WM_MENUEND for the same owner.
+ * A busy guest must finish before it can process the notification.
+ * @param {HTMLElement} root Original tracked menu.
+ * @param {HTMLElement} layer Dismissed heading or nested cascade.
+ */
+function endTrackedLayer(root, layer) {
+    if (!layer.tracking) {
+        return;
+    }
+
+    layer.tracking = false;
+
+    /** Avoid delivering a delayed notification to a replacement frame. */
+    function end() {
+        if (
+            root.context === guest?.context?.handle &&
+            root.frameID === guest?.frameID &&
+            root.dialogID === guest?.dialogID
+        ) {
+            trackSubmenu(layer.submenuID, false);
+        }
+    }
+
+    if (guest?.busy) {
+        pendingInput.push(end);
+    } else {
+        end();
+    }
 }
 
 /**
  * Moves keyboard focus to the first available command in the current popup.
  */
 function focusMenu() {
-    menu?.layers.at(-1).querySelector('button:enabled')?.focus();
+    const layer = menu?.layers.at(-1);
+
+    if (layer?.pending) {
+        layer.focusOnOpen = true;
+    } else {
+        layer?.querySelector('button:enabled')?.focus();
+    }
 }
 
 // Each submenu stays adjacent to its parent. A selection returns the
@@ -240,7 +593,10 @@ function menuLayer(layer, items, x, y) {
         }
     }
 
-    for (const item of items) {
+    const onBar = root.anchor.parentElement === el('menus');
+    const labels = root.context || onBar ? menuLabels(items, translateMenu && onBar, false) : [];
+
+    for (const [index, item] of items.entries()) {
         if (!item.label) {
             layer.append(document.createElement('hr'));
             continue;
@@ -262,7 +618,6 @@ function menuLayer(layer, items, x, y) {
 
             b.setAttribute('aria-expanded', 'true');
 
-            const box = b.getBoundingClientRect();
             const child = document.createElement('div');
 
             child.parentButton = b;
@@ -272,10 +627,8 @@ function menuLayer(layer, items, x, y) {
                 child.submenuID = item.id;
             }
 
-            const entries = trackSubmenu(child.submenuID, true) ?? item.children;
-
             root.layers.push(child);
-            menuLayer(child, entries, box.right, box.top);
+            requestMenuLayer(child, item.children);
         };
         /**
          * Distinguishes a submenu arrow press from a command selection.
@@ -304,7 +657,7 @@ function menuLayer(layer, items, x, y) {
             }
         });
 
-        caption(b, item.label, translateMenu && root.anchor.parentElement === el('menus'));
+        caption(b, item.label, labels[index]);
 
         if (item.defaultID) {
             b.classList.add('conditional');
@@ -382,12 +735,16 @@ function systemMenu() {
                   {},
               ]
             : []),
-        ...(guest?.browser
+        ...(guest?.letters
             ? [
                   { label: local('~Drives…', '~Laufwerke…'), action: drivePicker },
                   {
                       label: local('~Import…', '~Importieren…'),
                       action: () => el('addDocument').click(),
+                  },
+                  {
+                      label: local('Import ~ZIP as folder…', '~ZIP als Ordner importieren…'),
+                      action: () => el('addArchive').click(),
                   },
                   {},
               ]
@@ -423,30 +780,59 @@ function systemMenu() {
 function menus() {
     const language = el('language').value;
 
-    if (guest.menus === currentMenuBar && language === menuLanguage) {
+    if (
+        guest.menus === currentMenuBar &&
+        language === menuLanguage &&
+        menuDensity === devicePixelRatio
+    ) {
         return;
     }
 
     currentMenuBar = guest.menus;
     menuLanguage = language;
+    menuDensity = devicePixelRatio;
 
-    const signature = JSON.stringify(guest.menus) + language;
+    // A changed submenu checkmark must not destroy an active heading.
+    const translated = language === 'de' && hasMenuCaptions(guest.menus);
+    const headings = guest.menus.map(({ id, label, enabled, rightAligned }) => [
+        id,
+        label,
+        enabled,
+        rightAligned,
+    ]);
+    const signature = JSON.stringify([
+        guest.frameID,
+        guest.dialogID,
+        headings,
+        language,
+        translated,
+        menuDensity,
+    ]);
 
     if (signature === menuSignature) {
+        for (const [index, heading] of guest.menus.entries()) {
+            el('menus').children[index].menuItems = heading.children;
+        }
+
         return;
     }
 
     dismiss();
 
     menuSignature = signature;
-    translateMenu = language === 'de' && hasMenuCaptions(guest.menus);
+    translateMenu = translated;
 
     el('menus').replaceChildren();
 
-    for (const item of guest.menus) {
-        const b = button('', () => (menu?.anchor === b ? dismiss() : popup(b, item.children)));
+    const labels = menuLabels(guest.menus, translateMenu, true);
 
-        caption(b, item.label, translateMenu);
+    for (const [index, item] of guest.menus.entries()) {
+        const b = button('', () => (menu?.anchor === b ? dismiss() : popup(b, b.menuItems)));
+
+        b.menuItems = item.children;
+        b.submenuID = item.id;
+
+        caption(b, item.label, labels[index]);
         b.setAttribute('role', 'menuitem');
         b.setAttribute('aria-haspopup', 'menu');
         b.setAttribute('aria-expanded', 'false');
@@ -454,7 +840,7 @@ function menus() {
         b.disabled = !item.enabled;
 
         if (item.rightAligned) {
-            b.className = 'separate';
+            b.classList.add('separate');
         }
 
         b.onpointerenter = () => {
@@ -464,7 +850,7 @@ function menus() {
                 menu.anchor !== b &&
                 !b.disabled
             ) {
-                popup(b, item.children);
+                popup(b, b.menuItems);
             }
         };
 

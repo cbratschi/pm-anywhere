@@ -53,6 +53,70 @@ class PMPlayback {
         }
     }
 
+    /**
+     * Waits for the last samples of a windowless player. A device can report
+     * a running context while its clock stalls and never emit an ended event.
+     * @returns {Promise<void>} Resolves on completion or unavailable output.
+     */
+    async drain() {
+        const pending = new Set([...this.effects.sources, ...this.music.sources]);
+
+        if (!pending.size) {
+            return;
+        }
+
+        const checkDelay = 1000; // Allow a second for delayed device callbacks after guest exit.
+        const context = this.context;
+        const end = Math.max(this.effects.next, this.music.next);
+
+        let previous = context.currentTime;
+
+        /** Wait for complete buffers or a missed device callback. */
+        await new Promise((resolve) => {
+            /** Detach only this drain's listeners. The session owner stops leftover sources. */
+            function finish() {
+                clearInterval(timer);
+
+                for (const source of pending) {
+                    source.removeEventListener('ended', ended);
+                }
+
+                resolve();
+            }
+
+            /**
+             * Releases the player once both tracks have finished.
+             * @param {Event} event Completion of one scheduled buffer.
+             */
+            function ended(event) {
+                pending.delete(event.target);
+
+                if (!pending.size) {
+                    finish();
+                }
+            }
+
+            /** Allow slow devices to keep playing while their clock advances toward the end. */
+            function checkClock() {
+                const now = context.currentTime;
+
+                if (now === previous || previous >= end) {
+                    finish();
+
+                    return;
+                }
+
+                previous = now;
+            }
+
+            const timer = setInterval(checkClock, checkDelay);
+
+            for (const source of pending) {
+                source.addEventListener('ended', ended, { once: true });
+            }
+        });
+    }
+
     /** Cancels both timelines before another guest can use this frame. */
     stop() {
         this.effects.stop();

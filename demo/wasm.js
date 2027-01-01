@@ -73,11 +73,20 @@ async function instantiatePM(go, source) {
         readRegister: (handle, id) => globalThis.pmCPU.pmReadRegister(handle, id),
         writeRegister: (handle, id, value) => globalThis.pmCPU.pmWriteRegister(handle, id, value),
 
-        /** Routes bounded main-thread video turns to the integer engine. */
-        run: (handle, start, end, timeout, count, video) =>
-            video && globalThis.pmCPU.pmRunX86 && !end && !timeout && count > 0
-                ? globalThis.pmCPU.pmRunX86(handle, Number(start), count)
-                : globalThis.pmEmulate(handle, start, end, timeout, count),
+        /** Keeps the video interpreter on its block budget, including Unicorn fallback. */
+        run(handle, start, end, timeout, count, video) {
+            const cpu = globalThis.pmCPU;
+
+            if (video && cpu.pmRunX86 && !end && !timeout && count > 0) {
+                return cpu.pmRunX86(handle, Number(start), count);
+            }
+
+            if (!video && cpu.pmRunInstructions) {
+                return cpu.pmRunInstructions(handle, start, end, timeout, count);
+            }
+
+            return globalThis.pmEmulate(handle, start, end, timeout, count);
+        },
     };
     const result = await WebAssembly.instantiate(source, { ...go.importObject, pmcpu });
     const instance = result.instance ?? result;

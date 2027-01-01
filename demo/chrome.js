@@ -74,6 +74,9 @@ function captionButtons(root, theme, full) {
         ],
     ];
 
+    //the menu glyph is revealed when the application icon is absent or cleared
+    paint(root.querySelector('.systemGlyph'), artwork.system[0]);
+
     for (const [id, kind, text] of controls) {
         const b = root.querySelector('#' + id);
 
