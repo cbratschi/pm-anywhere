@@ -44,6 +44,7 @@ STATIC = (
     'pascal/vp21b279.zip', 'pascal/PMAPP-LICENSE.txt', 'pascal/VP-LICENCE.txt',
     'demos/pascal/COAST.EXE', 'demos/pascal/COAST.PAS', 'demos/pascal/CONSOLE.PAS',
     'demos/pascal/CONTROLS.PAS', 'demos/pascal/HELLO.PAS', 'demos/pascal/LIFE.PAS',
+    'demos/pascal/UTF8.PAS',
     'vendor/frame.css', 'vendor/pm.wasm', 'vendor/cpu.js', 'vendor/cpu.wasm',
     'vendor/wasm_exec.js', 'vendor/pm-anywhere.txt', 'vendor/unicorn-gpl.txt',
     'vendor/go-fonts.txt', 'vendor/go-license.txt', 'vendor/workplace-sans.txt',

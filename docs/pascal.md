@@ -4,7 +4,7 @@ PM Anywhere can compile and run a single UTF-8 Pascal file without an OS/2 insta
 
 ## Try it
 
-**[Start the offline Pascal playground](../demo/playground/index.html)** or [open the PM Anywhere desktop](../demo/index.html). In the repository, double-click `demo/playground/index.html`. In the offline ZIP, double-click `playground/index.html`. Keep the containing folder intact. A current browser with WebAssembly is enough.
+**[Open the Pascal playground](https://cbratschi.github.io/pm-anywhere/playground/)** or [open the PM Anywhere desktop](https://cbratschi.github.io/pm-anywhere/). To work offline, [build a local copy](release.md#repository-demo) and open `demo/playground/index.html`.
 
 I wrote **PMApp** to build applications for OS/2 Presentation Manager in Pascal. It shipped with Virtual Pascal. Afterglow, Game of Life, PM Controls and the windowed Hello World example use it. The console example runs without it.
 
@@ -12,7 +12,7 @@ In a PMApp client, use the inherited `Attr.W` and `Attr.H` for the current dimen
 
 The playground starts with [COAST.EXE](../web/demos/pascal/COAST.EXE), compiled from the included source. You can move the sun while the browser prepares the compiler in a worker. You can edit immediately. Building the compiler units the first time takes tens of seconds on many computers and can take several minutes on slower browsers. The line below the program shows how many units VPC has finished, the last completed unit and elapsed time. PMApp is the largest unit, so the name may stay the same for a while. The preview stays usable if compilation fails. See the [PMApp MIT license](../internal/vp/pmapp/LICENSE) and [Virtual Pascal agreement](../web/pascal/VP-LICENCE.txt).
 
-For the optional loopback server, use a native build.
+For the optional loopback server, build the web assets and server in a checkout.
 
 ```powershell
 .\release\PMAnywhereWeb.exe -playground
@@ -28,10 +28,27 @@ The browser starts **Afterglow**. Click or tap to place the sun. Drag it with th
 | [CONTROLS.PAS](../web/demos/pascal/CONTROLS.PAS) | Test PM controls, menus and standard dialogs. The status line reports the guest's response. |
 | [CONSOLE.PAS](../web/demos/pascal/CONSOLE.PAS) | Edit the string and see the text emitted by the generated executable. |
 
+## UTF-8 text in the original editor
+
+Choose **UTF-8 · PMApp and GPI** in the playground, or run
+`sh examples/run.sh utf8` on Linux or macOS. On Windows, compile
+`web\demos\pascal\UTF8.PAS` with `examples\pm.cmd -vpc -o UTF8.EXE`
+followed by that source path. Click the sample to switch between the text
+and the bytes the program sends to GPI.
+
+[UTF8.PAS](../web/demos/pascal/UTF8.PAS) contains only ASCII. In
+`'Z'#$C3#$BC'rich'` the two numeric characters encode **ü**. VP can
+edit those bytes without understanding Unicode. The guest creates an
+`IBM-1208` converter, checks the round trip through UCS-2, then selects
+code page 1208 for the presentation space with `GpiSetCp`. Its message
+queue keeps the original code page. This example covers one-, two- and
+three-byte sequences representable in UCS-2. Fonts determine which glyphs
+appear. The original VP editor still uses its single-byte encoding.
+
 ## TCP/IP examples
 
 These two development examples run from a checkout with a current native
-`release/pm` and `release/vpc`. The launcher compiles the selected source
+`release/pm`. The launcher compiles the selected source
 in a temporary directory. Neither example needs a new host library.
 
 ```sh
@@ -119,20 +136,20 @@ Use **Save PAS** for the source and **Save EXE** for the compiled OS/2 program. 
 
 On Windows, open `examples\VPAfterglow.cmd` to load the source in VP2 or `examples\Afterglow.cmd` to run the same bundled demo as the browser preview. To try a private build in a checkout, run `.\release\PMAnywhere.exe .\apps\COAST.EXE` explicitly. The IDE launcher opens the VIO editor through `PMAnywhere.exe -vpc -ide`. Use `.\examples\pm.cmd -vpc` for compiler output in your terminal.
 
-On Linux and macOS the extracted native package includes the toolchain. Both example launchers use the bundled files, even when a previous build is present in `apps/`. To try your own build, run the last three commands from an extracted package. In a checkout, use `./release/vpc` and `./release/pm`.
+On Linux and macOS the extracted native package includes the toolchain. Both example launchers use the bundled files, even when a previous build is present in `apps/`. To try your own build, run the last three commands from an extracted package. In a checkout, use `./release/pm` in place of `./pm`. Inside the Mac app, run `../MacOS/pm` from Resources and put output files outside the bundle.
 
 ```sh
 sh examples/run.sh vp-afterglow
 sh examples/run.sh afterglow
 
 mkdir -p apps
-./vpc -o apps/COAST.EXE web/demos/pascal/COAST.PAS
+./pm -vpc -o apps/COAST.EXE web/demos/pascal/COAST.PAS
 ./pm apps/COAST.EXE
 ```
 
 ## Original text IDE
 
-Open the [desktop](../demo/index.html) and choose **Start → VP IDE** or click its desktop shortcut. Opening the shortcut again restores the existing IDE window.
+Open the [desktop](https://cbratschi.github.io/pm-anywhere/) and choose **Start → VP IDE** or click its desktop shortcut. Opening the shortcut again restores the existing IDE window.
 
 VP2 starts with the Afterglow sample in `C:\MAIN.PAS`. Press **F10** for menus, **F2** to save on the virtual drive and **F9** to build. After **Success**, right-click the title bar and choose **Run EXE** to launch the last linked program alongside the IDE. Use **Ctrl+Esc** to switch tasks. The installation persists, but closing the IDE or refreshing the desktop discards its virtual drive. Before closing, press **F2** and choose **Export saved MAIN.PAS…** from the title bar menu.
 

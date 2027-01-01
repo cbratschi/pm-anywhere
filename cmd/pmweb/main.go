@@ -37,6 +37,7 @@ var assets = map[string]string{
     "playground/compiler.js":          "text/javascript",
     "demos/pascal/COAST.PAS":          "text/plain; charset=utf-8",
     "demos/pascal/HELLO.PAS":          "text/plain; charset=utf-8",
+    "demos/pascal/UTF8.PAS":           "text/plain; charset=utf-8",
     "demos/pascal/LIFE.PAS":           "text/plain; charset=utf-8",
     "demos/pascal/CONTROLS.PAS":       "text/plain; charset=utf-8",
     "demos/pascal/CONSOLE.PAS":        "text/plain; charset=utf-8",

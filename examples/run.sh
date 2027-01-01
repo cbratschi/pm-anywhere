@@ -41,7 +41,12 @@ launch() {
     fi
 
     if [ ! -x "$bin/$tool" ]; then
-        printf 'Missing executable: %s/%s\n' "$bin" "$tool" >&2
+        if [ "$tool" = pmweb ]; then
+            printf '%s\n' 'Visit https://cbratschi.github.io/pm-anywhere/ or build pmweb in a checkout.' >&2
+        else
+            printf 'Missing executable: %s/%s\n' "$bin" "$tool" >&2
+        fi
+
         exit 1
     fi
 
@@ -132,17 +137,18 @@ case "$example" in
             "$apps/fbrowser.zip" "$apps/JULIA.BMP" "$apps/SPIRAL.BMP"
         ;;
 
-    controls|pmcheck|pmtrace|pmentry|pmpane|pmps|pmorder|pmkeys|pmstack|pmclip|pmlist|pmbook|pmstrip|pmpage|pmband|pmdesk|pmbound|pmdlg|pmlimit|pmsbmp|pmsize|pmerase|pmrgn|pmpipe|pmtext|pmthread|pmini|pmhttp|netcheck)
+    controls|pmcheck|pmtrace|pmentry|pmpane|pmps|pmorder|pmkeys|pmstack|pmclip|pmlist|pmbook|pmstrip|pmpage|pmband|pmdesk|pmbound|pmdlg|pmlimit|pmsbmp|pmsize|pmerase|pmrgn|pmpipe|pmtext|pmthread|pmini|pmhttp|netcheck|utf8)
         # The package contains the gallery. Additional PMApp sources live in a checkout.
         if [ "$example" = controls ]; then
             source_file=$pascal/CONTROLS.PAS
+        elif [ "$example" = utf8 ]; then
+            source_file=$pascal/UTF8.PAS
         else
             name=$(printf '%s' "$example" | LC_ALL=C tr 'a-z' 'A-Z')
             source_file=$root/examples/pascal/$name.PAS
         fi
 
         require_file "$source_file"
-        require_file "$bin/vpc"
         require_file "$bin/pm"
 
         # Keep the compiled LX private to this invocation, including on errors.
@@ -150,7 +156,7 @@ case "$example" in
         output=$work/${source_file##*/}
         output=${output%.PAS}.EXE
         trap 'rm -f "$output"; rmdir "$work"' EXIT
-        "$bin/vpc" -o "$output" "$source_file"
+        "$bin/pm" -vpc -o "$output" "$source_file"
         "$bin/pm" "$@" "$output"
         ;;
 
@@ -232,7 +238,7 @@ case "$example" in
         fi
 
         require_file "$source_file"
-        launch vpc "$@" -ide "$source_file"
+        launch pm -vpc "$@" -ide "$source_file"
         ;;
 
     playground)
@@ -293,9 +299,11 @@ case "$example" in
             fi
         fi
 
-        printf '%s\n' '' 'Virtual Pascal and browser' \
-            '  afterglow  vp  vp-afterglow' \
-            '  playground  web'
+        printf '%s\n' '' 'Virtual Pascal' '  afterglow  vp  vp-afterglow  utf8'
+
+        if [ -x "$bin/pmweb" ] || [ -n "$local_examples" ]; then
+            printf '%s\n' '' 'Local browser server' '  playground  web'
+        fi
 
         if [ -n "$local_examples" ]; then
             printf '%s\n' '  --web NAME      Offline page for local tests, controls, files or sysbench'

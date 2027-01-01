@@ -99,7 +99,7 @@ func TestLocalVPC(t *testing.T) {
         t.Fatal(err, bad.Output)
     }
 
-    for _, name := range []string{"CONSOLE", "HELLO", "COAST", "LIFE"} {
+    for _, name := range []string{"CONSOLE", "HELLO", "COAST", "LIFE", "UTF8"} {
         t.Run(name, func(t *testing.T) {
             source, err := os.ReadFile("../../web/demos/pascal/" + name + ".PAS")
 
@@ -154,6 +154,21 @@ func TestLocalVPC(t *testing.T) {
             after := m.Canvas()
 
             switch name {
+                case "UTF8":
+                    const (
+                        swiss    = "Zürich  ·  Genève"
+                        euro     = "Preis  € 12.50"
+                        tokyo    = "Tokyo  東京"
+                        hexTokyo = "54 6F 6B 79 6F 20 20 E6 9D B1 E4 BA AC"
+                        rows     = 5 // Heading, three results and the click hint.
+                    )
+
+                    if len(before.Runs) < rows || len(after.Runs) < rows ||
+                        before.Runs[1].Text != swiss || before.Runs[2].Text != euro || before.Runs[3].Text != tokyo ||
+                        after.Runs[3].Text != hexTokyo {
+                        t.Fatal(before.Runs, after.Runs)
+                    }
+
                 case "HELLO":
                     if after.Runs[0].Text != "Hallo Welt!" || !strings.Contains(after.Runs[1].Text, "für") {
                         t.Fatal(after.Runs)

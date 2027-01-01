@@ -261,7 +261,7 @@ async function pascal() {
     assert.match(bad.log, /MAIN\.PAS\(2\): Error.+BadName/);
     assert.equal(bad.exe.length, 0);
 
-    for (const sample of ['CONSOLE', 'HELLO', 'COAST', 'LIFE']) {
+    for (const sample of ['CONSOLE', 'HELLO', 'COAST', 'LIFE', 'UTF8']) {
         globalThis.pmCPU = await cpu();
 
         const result = run('compile', kit, read('web/demos/pascal/' + sample + '.PAS'));
@@ -280,6 +280,17 @@ async function pascal() {
             if (sample === 'HELLO') {
                 assert.equal(changed.runs[0][3], 'Hallo Welt!');
                 assert.match(changed.runs[1][3], /für/);
+            } else if (sample === 'UTF8') {
+                const lines = original.runs.map((line) => line[3]);
+
+                assert.ok(lines.includes('Zürich  ·  Genève'));
+                assert.ok(lines.includes('Preis  € 12.50'));
+                assert.ok(lines.includes('Tokyo  東京'));
+                assert.ok(
+                    changed.runs.some(
+                        (line) => line[3] === '54 6F 6B 79 6F 20 20 E6 9D B1 E4 BA AC',
+                    ),
+                );
             } else {
                 assert.ok(changed.marks.length > 150);
                 assert.notDeepEqual(original.marks, changed.marks);

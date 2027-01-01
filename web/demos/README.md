@@ -1,6 +1,6 @@
 # Browser desktop examples
 
-[Open the desktop](https://cbratschi.github.io/pm-anywhere/) or double-click [`demo/index.html`](../../demo/index.html) in an extracted checkout. Bitmap Viewer opens immediately. **Start** also offers File Browser, Editor+ and Mixomat. All four run unchanged from [the original ZIPs](../../apps/README.md). No download script, server or OS/2 installation is needed for the offline desktop.
+[Open the desktop](https://cbratschi.github.io/pm-anywhere/) or [build the local demo](../../docs/release.md#repository-demo) and open `demo/index.html`. Bitmap Viewer opens immediately. **Start** also offers File Browser, Editor+ and Mixomat. All four run unchanged from [the original ZIPs](../../apps/README.md). Once built, the local demo opens without a server or OS/2 installation.
 
 | Link | Executable | Prepared files |
 | --- | --- | --- |
