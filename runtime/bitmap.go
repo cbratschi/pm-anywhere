@@ -185,8 +185,7 @@ func (p *Presentation) canStoreBitmap(width, height int) bool {
 // storeImage validates a BMP before decoding it, then assigns a GPI handle.
 // Both the bitmap count and total decoded pixel count are bounded.
 func (m *Machine) storeImage(raw []byte) int {
-    core := len(raw) >= 26 && string(raw[:2]) == "BM" && le.Uint32(raw[14:]) == 12 && le.Uint16(raw[24:]) == 4
-
+    indexed, bits, hasPalette := indexedResource(raw)
     compressed := len(raw) >= 38 && string(raw[:2]) == "BM" &&
         le.Uint32(raw[14:]) >= 24 && le.Uint16(raw[26:]) == 1 &&
         le.Uint16(raw[28:]) == 24 && le.Uint32(raw[30:]) == 4
@@ -195,12 +194,8 @@ func (m *Machine) storeImage(raw []byte) int {
 
     if compressed {
         width, height = int(le.Uint32(raw[18:])), int(le.Uint32(raw[22:]))
-    } else if len(raw) >= 78 && string(raw[:2]) == "BM" &&
-        le.Uint32(raw[14:]) == 64 && le.Uint16(raw[28:]) == 4 {
-        core = true
-        width, height = int(le.Uint32(raw[18:])), int(le.Uint32(raw[22:]))
-    } else if core {
-        width, height = int(le.Uint16(raw[18:])), int(le.Uint16(raw[20:]))
+    } else if hasPalette {
+        width, height = indexed.width, indexed.height
     } else {
         cfg, err := bmp.DecodeConfig(bytes.NewReader(raw))
 
@@ -225,8 +220,8 @@ func (m *Machine) storeImage(raw []byte) int {
         }
 
         im = decodeRLE24(raw[offset:], width, height)
-    } else if core {
-        im = resourceBitmap(raw)
+    } else if hasPalette {
+        im = indexed.resourceScans(raw, bits)
     } else {
         im, _ = bmp.Decode(bytes.NewReader(raw))
     }
@@ -238,8 +233,8 @@ func (m *Machine) storeImage(raw []byte) int {
     id := m.next()
     m.bitmaps[id] = im
 
-    if core {
-        m.bitmapDepths[id] = 4
+    if hasPalette {
+        m.bitmapDepths[id] = indexed.depth
     } else if len(raw) >= 30 {
         m.bitmapDepths[id] = int(le.Uint16(raw[28:]))
     }

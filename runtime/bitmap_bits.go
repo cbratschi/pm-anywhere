@@ -70,7 +70,7 @@ func (m *Machine) bitmapScanFormat(at int) (scanFormat, bool) {
             return scanFormat{}, false
     }
 
-    f.stride = (f.width * f.depth + 31) / 32 * 4
+    f.stride = f.rowBytes()
 
     return f, true
 }
@@ -78,9 +78,8 @@ func (m *Machine) bitmapScanFormat(at int) (scanFormat, bool) {
 // scanPalette reads RGB triples or RGB2 quads. It supplies the device
 // palette for uninitialized bitmaps and pads unused indices with black.
 func (m *Machine) scanPalette(f scanFormat, info int) color.Palette {
-    table := make(color.Palette, 1 << f.depth)
-
     if info == 0 {
+        table := make(color.Palette, 1 << f.depth)
         colors, _ := scanColors(nil, f.depth)
 
         for i, rgb := range colors {
@@ -90,10 +89,20 @@ func (m *Machine) scanPalette(f scanFormat, info int) color.Palette {
         return table
     }
 
-    entries := m.read(info + f.header, f.entryBytes * f.colors)
+    return f.palette(m.read(info + f.header, f.entryBytes * f.colors))
+}
+
+// rowBytes rounds a scan line up to the next DWORD boundary.
+func (f scanFormat) rowBytes() int {
+    return (f.width * f.depth + dwordBits - 1) / dwordBits * dwordBytes
+}
+
+// palette expands RGB or RGB2 entries. Unused indices map to opaque black.
+func (f scanFormat) palette(entries []byte) color.Palette {
+    table := make(color.Palette, 1 << f.depth)
 
     for i := range table {
-        pixel := color.RGBA{A: 255}
+        pixel := color.RGBA{A: byteMask}
 
         if i < f.colors {
             entry := entries[i * f.entryBytes:]
@@ -117,28 +126,8 @@ func (m *Machine) decodeScans(f scanFormat, pixels, info int) image.Image {
         data = m.read(pixels, f.stride * f.height)
     }
 
-    if f.depth <= 8 {
-        dst := image.NewPaletted(bounds, m.scanPalette(f, info))
-
-        if data != nil {
-            for i := range f.height {
-                row := data[i * f.stride:]
-                out := dst.Pix[(f.height - 1 - i) * dst.Stride:]
-
-                if f.depth == 8 {
-                    copy(out[:f.width], row)
-
-                    continue
-                }
-
-                for x := range f.width {
-                    bit := x * f.depth
-                    out[x] = row[bit / 8] >> (8 - f.depth - bit % 8) & byte(1 << f.depth - 1)
-                }
-            }
-        }
-
-        return dst
+    if f.depth <= bitmapIndexed {
+        return f.indexedScans(data, m.scanPalette(f, info))
     }
 
     dst := image.NewRGBA(bounds)
@@ -167,6 +156,35 @@ func (m *Machine) decodeScans(f scanFormat, pixels, info int) image.Image {
             }
 
             pixel[3] = 255
+        }
+    }
+
+    return dst
+}
+
+// indexedScans reads bottom-up, DWORD-aligned indexed rows from a bitmap
+// resource or a GPI transfer. A nil buffer initializes every index to zero.
+func (f scanFormat) indexedScans(data []byte, palette color.Palette) *image.Paletted {
+    dst := image.NewPaletted(image.Rect(0, 0, f.width, f.height), palette)
+
+    if data == nil {
+        return dst
+    }
+
+    for i := range f.height {
+        row := data[i * f.stride:]
+        out := dst.Pix[(f.height - 1 - i) * dst.Stride:]
+
+        if f.depth == bitmapIndexed {
+            copy(out[:f.width], row)
+
+            continue
+        }
+
+        for x := range f.width {
+            bit := x * f.depth
+            shift := byteBits - f.depth - bit % byteBits
+            out[x] = row[bit / byteBits] >> shift & byte(1 << f.depth - 1)
         }
     }
 

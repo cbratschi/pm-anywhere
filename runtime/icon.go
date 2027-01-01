@@ -439,69 +439,22 @@ func (im *Image) ButtonIcon(id int) image.Image {
     return resourceBitmap(im.Resource(rtBitmap, id))
 }
 
-// indexedButton reads an uncompressed four-bit bitmap. OS/2 1.x
-// BITMAPCOREHEADER images use BGR triples and OS/2 2.x uses RGB2 quads.
-// Rows are DWORD aligned, bottom-up and packed with the left pixel in
-// the high nibble. Invalid dimensions or truncated pixels return nil.
-func indexedButton(raw []byte, width, height, palette, entrySize int) image.Image {
-    if len(raw) < 14 {
-        return nil
-    }
-
-    start := int(le.Uint32(raw[10:]))
-    stride := ((width + 7) / 8) * 4
-
-    if width < 1 || height < 1 || width > 256 || height > 256 ||
-        start < palette + 16 * entrySize || start > len(raw) - height * stride {
-        return nil
-    }
-
-    out := image.NewRGBA(image.Rect(0, 0, width, height))
-
-    for y := range height {
-        for x := range width {
-            pair := raw[start + y * stride + x / 2]
-
-            if x % 2 == 0 {
-                pair >>= 4
-            }
-
-            i := palette + int(pair & 15) * entrySize
-
-            out.SetRGBA(x, height - y - 1, color.RGBA{raw[i + 2], raw[i + 1], raw[i], 255})
-        }
-    }
-
-    return out
-}
-
-// resourceBitmap reads a small OS/2 bitmap shared by controls and GPI.
-// Both header versions use a 14-byte file header before the information block.
+// resourceBitmap bounds the decoded side of toolbar artwork. GPI uses its
+// own surface and aggregate storage limits for the same file formats.
 func resourceBitmap(raw []byte) image.Image {
-    if len(raw) >= 26 && string(raw[:2]) == "BM" {
-        switch le.Uint32(raw[14:]) {
-            case 12:
-                if le.Uint16(raw[22:]) == 1 && le.Uint16(raw[24:]) == 4 {
-                    width, height := int(le.Uint16(raw[18:])), int(le.Uint16(raw[20:]))
+    const maxButtonSide = 256 // Keep the existing per-axis limit for toolbar resources.
 
-                    return indexedButton(raw, width, height, 26, 3)
-                }
-
-            case 64:
-                if len(raw) >= 78 &&
-                    le.Uint16(raw[26:]) == 1 &&
-                    le.Uint16(raw[28:]) == 4 &&
-                    le.Uint32(raw[30:]) == 0 {
-                    width, height := int(le.Uint32(raw[18:])), int(le.Uint32(raw[22:]))
-
-                    return indexedButton(raw, width, height, 78, 4)
-                }
+    if f, offset, ok := indexedResource(raw); ok {
+        if f.width > maxButtonSide || f.height > maxButtonSide {
+            return nil
         }
+
+        return f.resourceScans(raw, offset)
     }
 
     cfg, err := bmp.DecodeConfig(bytes.NewReader(raw))
 
-    if err != nil || cfg.Width > 256 || cfg.Height > 256 {
+    if err != nil || cfg.Width > maxButtonSide || cfg.Height > maxButtonSide {
         return nil
     }
 

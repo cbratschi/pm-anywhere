@@ -1,0 +1,84 @@
+package pm
+
+import (
+    "bytes"
+    "image"
+    "testing"
+)
+
+// coreFixture creates a three-pel-wide OS/2 BITMAPFILEHEADER with two
+// bottom-up scan lines, deliberately nonzero padding and a BGR palette.
+func coreFixture(depth int) []byte {
+    const (
+        header = 26 // BITMAPFILEHEADER including the 12-byte BITMAPINFOHEADER.
+        triple = 3  // Bytes per RGB entry, blue first.
+        width  = 3
+        height = 2
+        stride = 4 // Each fixture row fits in a single DWORD.
+    )
+
+    rows := map[int][]byte{
+        bitmapMono:    {0xa0, 0xaa, 0xaa, 0xaa, 0x40, 0xbb, 0xbb, 0xbb},
+        bitmapVGA:     {0x10, 0x10, 0xaa, 0xaa, 0x01, 0x00, 0xbb, 0xbb},
+        bitmapIndexed: {1, 0, 1, 0xaa, 0, 1, 0, 0xbb},
+    }
+    start := header + (1 << depth) * triple
+    raw := make([]byte, start + height * stride)
+
+    copy(raw, "BM")
+    le.PutUint32(raw[wordBytes:], uint32(len(raw)))
+    le.PutUint32(raw[iconBitsAt:], uint32(start))
+    copy(raw[iconInfoAt:], []byte{12, 0, 0, 0, width, 0, height, 0, 1, 0, byte(depth), 0})
+    copy(raw[header:], []byte{0, 0, 0, 0xa2, 0x7b, 0x13})
+    copy(raw[start:], rows[depth])
+
+    return raw
+}
+
+// TestCoreResourceScans exercises the LX import and the PM control decoder
+// with identical data. An unsupported palette must not consume a handle.
+func TestCoreResourceScans(t *testing.T) {
+    const (
+        resource   = 71 // Arbitrary resource ordinal in the main module.
+        natural    = 0  // Use the original dimensions in GpiLoadBitmap.
+        ink        = 0x137ba2
+        planeField = 22 // BITMAPFILEHEADER.bmp.cPlanes.
+    )
+
+    m := newAPIMachine(t)
+    key := resourceID{rtBitmap, resource}
+    expected := []byte{0, 1, 0, 1, 0, 1}
+
+    for _, depth := range []int{bitmapMono, bitmapVGA, bitmapIndexed} {
+        raw := coreFixture(depth)
+
+        m.Image.resources = map[resourceID][]byte{key: raw}
+
+        handle := callOrdinal(t, m, "PMGPI.399", m.clientHWND, nullHandle, resource, natural, natural)
+
+        if handle == nullHandle || m.bitmapDepth(handle) != depth {
+            t.Fatalf("could not load %d-bit core bitmap", depth)
+        }
+
+        for _, bitmap := range []image.Image{m.bitmaps[handle], resourceBitmap(raw)} {
+            pixels, ok := bitmap.(*image.Paletted)
+
+            if !ok || !bytes.Equal(pixels.Pix, expected) || packedRGB(pixels.At(1, 0)) != ink {
+                t.Fatalf("incorrect indices or BGR color for %d-bit core bitmap", depth)
+            }
+        }
+
+        count := len(m.bitmaps)
+        extraPlane := bytes.Clone(raw)
+        overlap := bytes.Clone(raw)
+
+        le.PutUint16(extraPlane[planeField:], 2)
+        le.PutUint32(overlap[iconBitsAt:], uint32(planeField))
+
+        for _, invalid := range [][]byte{raw[:iconInfoAt], raw[:len(raw) - 1], extraPlane, overlap} {
+            if m.storeImage(invalid) != nullHandle || resourceBitmap(invalid) != nil || len(m.bitmaps) != count {
+                t.Fatalf("accepted malformed %d-bit core bitmap", depth)
+            }
+        }
+    }
+}
