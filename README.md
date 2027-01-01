@@ -362,6 +362,7 @@ Run `release/pm.exe -apis web/demos/pascal/COAST.EXE` for a static list or `rele
 
 ## Distribution and licenses
 
+- **[OS/2 Warp Version 4](https://www.os2site.com/sw/info/books/OS2_Warp_Certification_Handbook-SG24-4869-00.pdf#page=85)** © IBM Corp. 1987, 1996. All rights reserved. OS/2 is a trademark of IBM. PM Anywhere is an independent project and does not include the OS/2 operating system.
 - **[PMApp](internal/vp/pmapp/README.md)** includes the reduced framework, original Pascal sources and matching resources under the [MIT License, © 1995–2002 Christoph Bratschi](internal/vp/pmapp/LICENSE).
 - **Virtual Pascal 2.1 build 279** is separate freeware. Keep the [complete original ZIP](web/pascal/vp21b279.zip) unchanged with its [own license](web/pascal/VP-LICENCE.txt). The reduced installation is created locally and must stay private.
 - **PM Anywhere** source code is available under the [MIT License](LICENSE). Keep the copyright and permission notice with copies and substantial portions of the code. Third-party software, guest applications and fonts retain their own terms.
