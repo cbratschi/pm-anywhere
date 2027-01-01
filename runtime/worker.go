@@ -91,6 +91,7 @@ type worker struct {
     filter                messageFilter // Window, range and HMQ captured when the worker blocked.
     suspended             bool
     input                 terminalWait // Far keyboard, mouse or monitor read awaiting input.
+    readQueue             *dosQueue    // A blocking DOS queue read or peek, independent of the PM queue.
     pipe                  *pipeRequest // Private pipe request to resume after a state change.
     pipeRetry             *pipeRequest // Recheck the original peer before retrying I/O.
     event                 int          // Nonzero while waiting for an event or mutex semaphore.
@@ -168,12 +169,12 @@ func (m *Machine) WakeDelay() int {
             continue
         }
 
-        if !modal && w.queue != nil && w.queue == m.Presentation {
-            if w.queue.readyFor(w.filter) {
+        if !modal && w.acceptsFrame(m.Presentation) {
+            if m.readyFor(w.filter) {
                 return nextTurn
             }
 
-            if _, timer := w.queue.nextTimer(w.filter); !timer.next.IsZero() &&
+            if _, timer := m.nextTimer(w.filter); !timer.next.IsZero() &&
                 (next.IsZero() || timer.next.Before(next)) {
                 next = timer.next
             }
@@ -199,6 +200,10 @@ func (m *Machine) WakeDelay() int {
 
     if modal {
         return wakeMilliseconds(next)
+    }
+
+    if !m.process.mainSuspended && m.mainReadQueue != nil && m.mainReadQueue.readable() {
+        return nextTurn
     }
 
     if m.rasterPending || m.pump.workerPending {
@@ -353,7 +358,8 @@ func (m *Machine) resumeWorker(id int) int {
 
     for i, w := range m.blocked {
         if w.id == id && w.suspended {
-            if w.queue != nil || w.event != 0 || w.input != noInputWait || w.pipe != nil || !w.wake.IsZero() {
+            if w.queue != nil || w.readQueue != nil || w.event != nullHandle ||
+                w.input != noInputWait || w.pipe != nil || !w.wake.IsZero() {
                 m.blocked[i].suspended = false
 
                 return 0
@@ -762,6 +768,9 @@ func (m *Machine) runWorker() {
     } else if m.network.waiting(w.id) {
         //retry at the original instruction with the same thread and arguments
         w.wake = time.Now().Add(socketPollInterval)
+    } else if m.pendingReadQueue != nil {
+        //keep the saved PC on the original import until a writer or close wakes it
+        w.readQueue, m.pendingReadQueue = m.pendingReadQueue, nil
     } else if m.pendingPipe != nil {
         w.pipe, m.pendingPipe = m.pendingPipe, nil
 
@@ -795,14 +804,29 @@ func (m *Machine) runWorker() {
     yielded = true
 }
 
+// acceptsFrame follows an explicit HMQ when its creating PM thread opens
+// a modeless dialog after entering WinGetMsg. Implicit waits stay with
+// their original frame. A DOS queue wait cannot take PM input.
+func (w *worker) acceptsFrame(view *Presentation) bool {
+    if w.queue == nil || view == nil {
+        return false
+    }
+
+    return w.queue == view ||
+        w.filter.hmq != nullHandle && w.filter.hmq != pmQueue &&
+            w.filter.hmq == view.windowQueue(view.clientHWND)
+}
+
 // waitingForMessage wakes the first eligible receiver. A worker taking
 // over the implicit frame queue suspends its previous owner. An explicit
 // secondary queue can sleep independently while the initial thread runs.
+// Let PM workers continue to service input while the initial thread waits
+// for a DOS queue instead of its own frame messages.
 func (m *Machine) waitingForMessage() bool {
     ownsFrame := false
 
     for i, w := range m.blocked {
-        if w.queue != m.Presentation || w.suspended {
+        if w.suspended || !w.acceptsFrame(m.Presentation) {
             continue
         }
 
@@ -810,13 +834,17 @@ func (m *Machine) waitingForMessage() bool {
             ownsFrame = true
         }
 
-        if w.queue.readyFor(w.filter) {
+        if m.readyFor(w.filter) {
             w.queue = nil
             m.blocked = append(m.blocked[:i], m.blocked[i + 1:]...)
             m.workers = append(m.workers, w)
 
             return true
         }
+    }
+
+    if m.mainReadQueue != nil {
+        return !m.mainReadQueue.readable()
     }
 
     return ownsFrame

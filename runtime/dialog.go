@@ -283,6 +283,8 @@ func (m *Machine) loadDialogTemplate(p params, source *Image, b []byte, associat
 
         root = m.clientHWND
 
+        m.bindWindowQueue(m.frameHWND)
+
         if !embedded {
             m.parents = map[int]int{m.frameHWND: p[0]}
         }
@@ -302,6 +304,8 @@ func (m *Machine) loadDialogTemplate(p params, source *Image, b []byte, associat
             m.accels[m.frameHWND] = m.moduleAccelerator(source, p[4], true)
         }
     }
+
+    m.bindWindowQueue(root)
 
     m.procs[root] = p[2]
     count := 1

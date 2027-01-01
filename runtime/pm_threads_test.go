@@ -186,3 +186,55 @@ func TestPMMainEventWait(t *testing.T) {
         t.Fatal("expired event wait remained blocked")
     }
 }
+
+// TestDialogQueueOwner opens a modeless dialog while its creating thread
+// has an outstanding WinGetMsg on the previous frame. A DOS queue reader
+// and another PM worker must stay blocked when the dialog receives input.
+func TestDialogQueueOwner(t *testing.T) {
+    const (
+        peer        = mainThreadID + 1
+        creator     = peer + 1
+        oneReceiver = 1
+    )
+
+    m, args := templateMachine(t, untouchedReply)
+    previous := m.Presentation
+    m.workerID = peer
+    other := m.winCreateMsgQueue(params{pmAnchor})
+    m.workerID = creator
+    queue := m.winCreateMsgQueue(params{pmAnchor})
+
+    root := m.winCreateDlg(args)
+    child := m.winWindowFromID(params{root, autoFieldID})
+
+    if root == nullHandle || child == nullHandle || m.Presentation == previous ||
+        m.windowQueue(m.frameHWND) != queue || m.windowQueue(root) != queue || m.windowQueue(child) != queue {
+        t.Fatal("a modeless dialog and its controls must inherit the creating HMQ")
+    }
+
+    m.workerID = mainThreadID
+    m.mainReadQueue = &dosQueue{owner: m}
+    m.blocked = []worker{{
+        id:     peer,
+        queue:  previous,
+        filter: messageFilter{hmq: other},
+    }, {
+        id:     creator,
+        queue:  previous,
+        filter: messageFilter{hmq: queue, first: queueTagA, last: queueTagA},
+    }}
+
+    m.winPostMsg(params{child, queueTagB})
+
+    if !m.waitingForMessage() || len(m.workers) != 0 {
+        t.Fatal("an unrelated message woke a filtered or DOS queue reader")
+    }
+
+    m.winPostMsg(params{child, queueTagA})
+
+    if m.WakeDelay() != nextTurn || !m.waitingForMessage() || len(m.workers) != oneReceiver ||
+        m.workers[0].id != creator || len(m.blocked) != oneReceiver || m.blocked[0].id != peer ||
+        m.mainReadQueue.readable() {
+        t.Fatal("input did not wake exactly the dialog's PM worker")
+    }
+}

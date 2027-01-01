@@ -178,11 +178,45 @@ func (q *dosQueue) enqueue(entry queueEntry) int {
 
     clear(q.notify)
 
+    if q.owner != nil {
+        q.owner.wakeQueueReaders(q)
+    }
+
     return rcOK
 }
 
+// readable reports whether a suspended queue call can return data or
+// observe that the owner closed the handle.
+func (q *dosQueue) readable() bool {
+    return q.owner == nil || len(q.entries) != 0
+}
+
+// wakeQueueReaders requeues each matching worker at its original import.
+// Only the retry consumes data. A reader losing the race for the first
+// element blocks again, while an explicitly suspended reader stays parked.
+func (m *Machine) wakeQueueReaders(q *dosQueue) {
+    pending := m.blocked[:0]
+
+    for _, w := range m.blocked {
+        if w.readQueue == q {
+            w.readQueue = nil
+
+            if !w.suspended {
+                m.workers = append(m.workers, w)
+
+                continue
+            }
+        }
+
+        pending = append(pending, w)
+    }
+
+    m.blocked = pending
+}
+
 // readRequest implements a destructive read or a peek with an element ID.
-// A nonblocking empty request can register an event for the next write.
+// DCWW_WAIT yields to other threads without advancing the guest instruction.
+// Only a nonblocking empty request registers an event for the next write.
 func (m *Machine) readRequest(q *dosQueue, peek bool, p params) int {
     if p[5] != dcwwWait && p[5] != dcwwNoWait {
         return rcQueueInvalidWait
@@ -196,10 +230,18 @@ func (m *Machine) readRequest(q *dosQueue, peek bool, p params) int {
         m.advanceSessions(q, p[5] == dcwwWait)
     }
 
-    if p[5] == dcwwWait && m.atMainRoot() {
-        for len(q.entries) == 0 && len(m.workers) != 0 {
-            m.runWorker()
+    if len(q.entries) == 0 && p[5] == dcwwWait {
+        if !m.atThreadRoot() {
+            return rcInterrupt
         }
+
+        if m.workerID == mainThreadID {
+            m.mainReadQueue = q
+        } else {
+            m.pendingReadQueue = q
+        }
+
+        return wait
     }
 
     if len(q.entries) == 0 {
@@ -306,6 +348,8 @@ func (m *Machine) dosCloseQueue(p params) int {
         q.owner = nil
         q.entries = nil
         q.notify = nil
+
+        m.wakeQueueReaders(q)
     }
 
     return rcOK

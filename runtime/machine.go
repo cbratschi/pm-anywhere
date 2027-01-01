@@ -137,58 +137,60 @@ type Machine struct {
     procedures         map[*flatExport]int       // First guest address per export, created on demand.
     defaultProc        int                       // WinDefWindowProc guest trap, zero when not imported.
 
-    sound           soundBlaster
-    releasePorts    func()
-    parallel        *processorGroup // Nil for a single-processor guest.
-    workers         []worker
-    blocked         []worker // Suspended or waiting for a semaphore.
-    pmErrors        pmErrorState
-    matchedFonts    fontCatalog // Process-local identities returned in FONTMETRICS.lMatch.
-    storage         threadStorage
-    nls             unicodeState
-    workerStacks    map[int]int        // Reserved stack bytes per guest worker.
-    threadSlots     int                // Bit set for each currently mapped worker stack.
-    nestedWorkers   int                // Workers waiting on synchronous sends to the PM owner.
-    workerDepth     int                // Callback depth of the interrupted owner when a worker starts.
-    workerTIB       int                // Active worker's thread information block, even in a cross-thread call.
-    mainSP          int                // Main thread's saved stack pointer for synchronous messages.
-    eventTimers     map[int]eventTimer // DOS timers keyed by process-local handle.
-    preempted       bool               // The worker yielded between imports to a timer waiter.
-    atoms           atomTables
-    pendingPipe     *pipeRequest          // Worker pipe wait, transferred to its saved context on yield.
-    mainPipe        *pipeRequest          // Main-thread pipe import to retry on the next turn.
-    waitEvent       int                   // Semaphore that stopped the current worker.
-    mainEvent       *eventWait            // Event semaphore blocking the initial thread.
-    workerQueues    map[int]*threadQueue  // Private HMQ state by secondary guest thread ID.
-    waitUntil       time.Time             // Current worker's semaphore timeout or DosSleep deadline.
-    shortYields     int                   // Remaining one-millisecond worker yields in this turn.
-    mutexNames      map[string]int        // Named mutexes are private to this guest.
-    semRefs         map[int]int           // Additional open references to a semaphore.
-    muxes           map[int]*muxSemaphore // Process-local sets of event or mutex handles.
-    pendingInput    terminalWait          // Device requested by the currently executing worker.
-    mainMux         *muxWait              // Main thread request retried after yielding.
-    muxOutput       int                   // Guest key address while suspending a worker.
-    fileLimit       int                   // Advertised number of file slots, including standard streams.
-    jobEnd          time.Time             // Hard deadline for a batch of workers or an interactive export.
-    extended        bool                  // A single worker extension is allowed per interactive request.
-    computing       bool                  // A CPU-intensive job yielded without reaching a message wait.
-    sliceEnd        time.Time             // Next cooperative refresh for an explicit tool session.
-    streams         map[int]*mediaStream  // Bounded MMIO views of guest data.
-    sequence        sequencer             // MMPM/2 playlist, independent of the DART mixer.
-    element         mediaElement          // File-backed MCI device on the virtual drive.
-    audio           audioMixer            // Per-process MMPM/2 playback state.
-    display         diveDisplay           // Private direct video mapping for this guest.
-    workerID        int
-    nextTID         int
-    workerCtx       uintptr
-    searches        map[int]*search         // Open directory enumeration handles.
-    alloc           map[int]int             // Guest base address to allocation size in bytes.
-    fileDialogLists map[int]bool            // PAPSZ blocks owned by WinFreeFileDlgList.
-    shared          map[string]int          // Session-local name to guest allocation.
-    events          map[int]int             // Event semaphore post counts, local to this process.
-    mutex           map[int]*mutexSemaphore // Process-local recursive mutex semaphores.
-    outputBytes     []byte
-    row             int // Previous VIO row, used when converting screen writes to lines.
+    sound            soundBlaster
+    releasePorts     func()
+    parallel         *processorGroup // Nil for a single-processor guest.
+    workers          []worker
+    blocked          []worker // Suspended or waiting for a semaphore.
+    pmErrors         pmErrorState
+    matchedFonts     fontCatalog // Process-local identities returned in FONTMETRICS.lMatch.
+    storage          threadStorage
+    nls              unicodeState
+    workerStacks     map[int]int        // Reserved stack bytes per guest worker.
+    threadSlots      int                // Bit set for each currently mapped worker stack.
+    nestedWorkers    int                // Workers waiting on synchronous sends to the PM owner.
+    workerDepth      int                // Callback depth of the interrupted owner when a worker starts.
+    workerTIB        int                // Active worker's thread information block, even in a cross-thread call.
+    mainSP           int                // Main thread's saved stack pointer for synchronous messages.
+    eventTimers      map[int]eventTimer // DOS timers keyed by process-local handle.
+    preempted        bool               // The worker yielded between imports to a timer waiter.
+    atoms            atomTables
+    pendingReadQueue *dosQueue             // Worker waiting at a DosReadQueue or DosPeekQueue import.
+    mainReadQueue    *dosQueue             // Initial thread's queue, retried only on data or close.
+    pendingPipe      *pipeRequest          // Worker pipe wait, transferred to its saved context on yield.
+    mainPipe         *pipeRequest          // Main-thread pipe import to retry on the next turn.
+    waitEvent        int                   // Semaphore that stopped the current worker.
+    mainEvent        *eventWait            // Event semaphore blocking the initial thread.
+    workerQueues     map[int]*threadQueue  // Private HMQ state by secondary guest thread ID.
+    waitUntil        time.Time             // Current worker's semaphore timeout or DosSleep deadline.
+    shortYields      int                   // Remaining one-millisecond worker yields in this turn.
+    mutexNames       map[string]int        // Named mutexes are private to this guest.
+    semRefs          map[int]int           // Additional open references to a semaphore.
+    muxes            map[int]*muxSemaphore // Process-local sets of event or mutex handles.
+    pendingInput     terminalWait          // Device requested by the currently executing worker.
+    mainMux          *muxWait              // Main thread request retried after yielding.
+    muxOutput        int                   // Guest key address while suspending a worker.
+    fileLimit        int                   // Advertised number of file slots, including standard streams.
+    jobEnd           time.Time             // Hard deadline for a batch of workers or an interactive export.
+    extended         bool                  // A single worker extension is allowed per interactive request.
+    computing        bool                  // A CPU-intensive job yielded without reaching a message wait.
+    sliceEnd         time.Time             // Next cooperative refresh for an explicit tool session.
+    streams          map[int]*mediaStream  // Bounded MMIO views of guest data.
+    sequence         sequencer             // MMPM/2 playlist, independent of the DART mixer.
+    element          mediaElement          // File-backed MCI device on the virtual drive.
+    audio            audioMixer            // Per-process MMPM/2 playback state.
+    display          diveDisplay           // Private direct video mapping for this guest.
+    workerID         int
+    nextTID          int
+    workerCtx        uintptr
+    searches         map[int]*search         // Open directory enumeration handles.
+    alloc            map[int]int             // Guest base address to allocation size in bytes.
+    fileDialogLists  map[int]bool            // PAPSZ blocks owned by WinFreeFileDlgList.
+    shared           map[string]int          // Session-local name to guest allocation.
+    events           map[int]int             // Event semaphore post counts, local to this process.
+    mutex            map[int]*mutexSemaphore // Process-local recursive mutex semaphores.
+    outputBytes      []byte
+    row              int // Previous VIO row, used when converting screen writes to lines.
 }
 
 // New maps an LX executable under name on a new C: drive.
@@ -901,6 +903,8 @@ func (m *Machine) runSlice() (err error) {
 
     for m.toolUntil.IsZero() || time.Now().Before(m.toolUntil) {
         if !m.process.mainSuspended && !m.waitingForMessage() {
+            m.mainReadQueue = nil
+
             if m.execute() {
                 m.endProcess(rcOK)
 
@@ -927,7 +931,7 @@ func (m *Machine) runSlice() (err error) {
         }
 
         //the initial thread can post to a sleeping PM thread and wait for its reply in one turn
-        if len(m.workers) == 0 && m.mainEvent != nil && len(m.blocked) != 0 {
+        if len(m.workers) == 0 && (m.mainEvent != nil || m.mainReadQueue != nil) && len(m.blocked) != 0 {
             m.waitingForMessage()
         }
 
