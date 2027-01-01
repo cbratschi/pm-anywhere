@@ -12,6 +12,7 @@ import (
 // drivers, RUN and CALL directives never cause host or guest execution.
 type bootConfig struct {
     environment  []string
+    desktop      string // Absolute WPS desktop directory, never a host path.
     path         string
     libpath      string
     userINI      string
@@ -90,6 +91,23 @@ func (d *Drive) bootSettings() (bootConfig, error) {
                 switch name {
                     case "PATH":
                         config.path = value
+
+                    case "DESKTOP":
+                        const root = "C:\\" // Only the private boot volume can host WPS objects.
+
+                        if !strings.HasPrefix(strings.ToUpper(value), root) {
+                            return bootConfig{}, fmt.Errorf("expected an absolute guest desktop on C: %q", value)
+                        }
+
+                        relative := strings.ReplaceAll(strings.TrimSuffix(value[len(root):], "\\"), "\\", "/")
+                        folder, err := treeName(relative, maxRelativePathUnits)
+
+                        if err != nil {
+                            return bootConfig{}, fmt.Errorf("invalid guest desktop: %w", err)
+                        }
+
+                        value = root + strings.ReplaceAll(folder, "/", "\\")
+                        config.desktop = value
 
                     case "USER_INI", "SYSTEM_INI":
                         value = d.resolve(value)

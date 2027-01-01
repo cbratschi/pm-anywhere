@@ -15,8 +15,9 @@ import (
 const (
     workplaceLocations   = "PM_Workplace:Location"
     workplaceDefinitions = "PM Anywhere:Workplace"
-    firstStoredObject    = wordMask + 1 // Disjoint from the 16-bit presentation handle allocator.
-    objectRadix          = 16           // Printed hexadecimal HOBJECT key.
+    firstStoredObject    = wordMask + 1                            // Disjoint from the 16-bit presentation handle allocator.
+    desktopObjectHandle  = firstStoredObject + maxWorkplaceObjects // Separate from program handles.
+    objectRadix          = 16                                      // Printed hexadecimal HOBJECT key.
 )
 
 // freeWorkplaceHandle reserves a stable identity across workspace restarts.
@@ -107,6 +108,26 @@ func (m *Machine) loadWorkplace() {
 
     if rc != rcOK {
         return
+    }
+
+    m.restoreWorkplace(values)
+}
+
+// restoreWorkplace decodes shell records from the selected USER_INI.
+// Both live PM calls and offline catalog reads validate the same IDs.
+func (m *Machine) restoreWorkplace(values profileValues) {
+    if m.workplace == nil {
+        m.workplace = make(workplaceState)
+    }
+
+    //OS/2 stores a little-endian HOBJECT under PM_Workplace:Location.
+    //Bind only our reserved identity. Never reinterpret a foreign shell's
+    //handle as an index into the private object table.
+    location := values[profileName{workplaceLocations, desktopObjectID}]
+    desktop := m.desktopDirectory()
+
+    if len(location) == dwordBytes && le.Uint32(location) == desktopObjectHandle {
+        m.workplace[desktopObjectHandle] = &workplaceObject{path: desktop, properties: make(map[string]string)}
     }
 
     for key, record := range values {

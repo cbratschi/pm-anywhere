@@ -27,7 +27,7 @@ func (m *Machine) startObjectSearch(folder string) bool {
         return false
     }
 
-    if folder == desktopFolder {
+    if folder == m.desktopDirectory() {
         folder = ""
     }
 

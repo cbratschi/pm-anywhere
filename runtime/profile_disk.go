@@ -41,11 +41,12 @@ func defaultUserProfile() profileValues {
     )
 
     values := profileValues{
-        {fonts, "DefaultFont"}:  []byte(regular),
-        {fonts, "IconText"}:     []byte(regular),
-        {fonts, "Menus"}:        []byte(regular),
-        {fonts, "WindowText"}:   []byte(regular),
-        {fonts, "WindowTitles"}: []byte(caption),
+        {workplaceLocations, desktopObjectID}: le.AppendUint32(nil, desktopObjectHandle),
+        {fonts, "DefaultFont"}:                []byte(regular),
+        {fonts, "IconText"}:                   []byte(regular),
+        {fonts, "Menus"}:                      []byte(regular),
+        {fonts, "WindowText"}:                 []byte(regular),
+        {fonts, "WindowTitles"}:               []byte(caption),
     }
 
     for key, index := range map[string]int{

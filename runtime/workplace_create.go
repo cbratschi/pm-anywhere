@@ -96,14 +96,14 @@ func (m *Machine) winEnumObjectClasses(p params) int {
     return pmTrue
 }
 
-// workplaceFolders supplies standard object IDs on demand. The paths are
-// private virtual directories. Their titles are independent of host folders.
+// workplaceFolders holds the standard folder IDs and their suffixes
+// relative to the active SET DESKTOP directory on the guest boot drive.
 var workplaceFolders = map[string]string{
-    "<WP_DESKTOP>":    desktopFolder,
-    "<WP_APPSFOLDER>": desktopFolder + "\\INSTALLED SOFTWARE",
-    "<WP_OS2SYS>":     desktopFolder + "\\OS!2 SYSTEM",
-    "<WP_CONFIG>":     desktopFolder + "\\OS!2 SYSTEM\\SYSTEM SETUP",
-    "<WP_PROMPTS>":    desktopFolder + "\\OS!2 SYSTEM\\COMMAND PROMPTS",
+    desktopObjectID:   "",
+    "<WP_APPSFOLDER>": "\\INSTALLED SOFTWARE",
+    "<WP_OS2SYS>":     "\\OS!2 SYSTEM",
+    "<WP_CONFIG>":     "\\OS!2 SYSTEM\\SYSTEM SETUP",
+    "<WP_PROMPTS>":    "\\OS!2 SYSTEM\\COMMAND PROMPTS",
 }
 
 // ensureSystemFolder materializes the requested folder and missing ancestors.

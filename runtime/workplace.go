@@ -10,6 +10,7 @@ import (
 // wpMenuIDFind identifies WPMENUID_FIND in the Toolkit's WPOBJECT.H.
 const (
     desktopFolder       = "C:\\DESKTOP"
+    desktopObjectID     = "<WP_DESKTOP>"
     wpMenuIDFind        = 8
     maxWorkplaceObjects = 1024 // Bound the number of live guest objects per shell.
 )
@@ -26,14 +27,26 @@ type workplaceObject struct {
 // No host shell, registered classes or external programs are invoked.
 type workplaceState map[int]*workplaceObject
 
+// desktopDirectory returns the session's boot-time Workplace directory.
+// A later SET inside an application does not relocate the running shell.
+func (m *Machine) desktopDirectory() string {
+    if config := m.process.boot; config != nil && config.desktop != "" {
+        return config.desktop
+    }
+
+    return desktopFolder
+}
+
 // queryObject resolves an OS/2 object ID or file name to a session handle.
-// The virtual desktop folder is created only when explicitly requested.
+// Create standard subfolders only when requested.
 func (m *Machine) queryObject(name string) int {
     m.loadWorkplace()
 
     name = strings.ToUpper(name)
 
-    if folder, system := workplaceFolders[name]; system {
+    if suffix, system := workplaceFolders[name]; system {
+        folder := m.desktopDirectory() + suffix
+
         if !m.ensureSystemFolder(folder) {
             return nullHandle
         }
@@ -352,8 +365,8 @@ func (m *Machine) winDestroyObject(p params) int {
 // destroyWorkplaceFolder protects system folders and rejects nonempty
 // containers. Restore the directory atomically if the profile is read-only.
 func (m *Machine) destroyWorkplaceFolder(handle int, obj *workplaceObject) bool {
-    for _, reserved := range workplaceFolders {
-        if obj.path == reserved {
+    for _, suffix := range workplaceFolders {
+        if obj.path == m.desktopDirectory() + suffix {
             return false
         }
     }
