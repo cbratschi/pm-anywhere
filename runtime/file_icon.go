@@ -133,7 +133,10 @@ func (m *Machine) drawPointer(p params) int {
         miniSide = pointerSide / 2
     )
 
-    if len(m.icons) >= maxIconRuns {
+    window := m.drawingWindow(p[0])
+    container := m.containers[window]
+
+    if (container == nil || container.target == nil) && len(m.icons) >= maxIconRuns {
         return pmFalse
     }
 
@@ -172,8 +175,8 @@ func (m *Machine) drawPointer(p params) int {
         }
     }
 
-    m.icons = append(m.icons, IconRun{
-        Window:   m.drawingWindow(p[0]),
+    icon := IconRun{
+        Window:   window,
         Resource: id,
         Inverted: p[4] & dpInvert != 0,
         Source:   source,
@@ -182,7 +185,23 @@ func (m *Machine) drawPointer(p params) int {
         W:        size,
         H:        size,
         artwork:  art,
-    })
+    }
+
+    if container != nil && container.target != nil {
+        //WM_DRAWITEM has its own clipped surface in container coordinates
+        pixels := m.Image.PointerIcon(icon)
+
+        if pixels == nil {
+            return pmFalse
+        }
+
+        top := m.sizes[window][1] - icon.Y - icon.H
+        bounds := image.Rect(icon.X, top, icon.X + icon.W, top + icon.H)
+
+        draw.ApproxBiLinear.Scale(container.target, bounds, pixels, pixels.Bounds(), draw.Over, nil)
+    } else {
+        m.icons = append(m.icons, icon)
+    }
 
     m.paintSerial++
 

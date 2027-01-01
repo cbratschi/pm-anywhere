@@ -4,6 +4,7 @@ import (
     "image"
     "image/draw"
     "slices"
+    "strings"
 )
 
 // treeRecord holds one visible WC_CONTAINER node between guest callbacks.
@@ -70,7 +71,16 @@ func (m *Machine) layoutTree(item dialogItem, c *containerView) {
     width := min(128, max(0, c.iconSize[0]))
     height := min(128, max(0, c.iconSize[1]))
     marker := min(128, max(11, c.treeSize[0]))
-    line := max(font.Height(), height, min(128, c.treeSize[1])) + c.spacing + 2
+
+    const (
+        treeTop          = 3   // Clearance above the first record, in PM pixels.
+        treeMarkerLimit  = 128 // Matches the existing per-icon size limit.
+        recordPadding    = 2   // Vertical clearance between tree records in PM pixels.
+        recordTreeOffset = 52  // RECORDCORE.pszTree in the full 32-bit record.
+    )
+
+    top := treeTop
+    graphicHeight := max(height, min(treeMarkerLimit, c.treeSize[1]))
     indent := max(marker + 2, c.indent)
 
     type entry struct {
@@ -96,22 +106,24 @@ func (m *Machine) layoutTree(item dialogItem, c *containerView) {
         }
 
         seen[record] = true
-        flags := m.word(record + 4)
+        flags := m.word(record + recordFlagsOffset)
 
         if flags & (craIgnore | craFiltered) != 0 {
             continue
         }
 
-        label := m.word(record + 20)
+        label := m.word(record + recordLabelOffset)
 
         if item.Style & ccsMiniRecordCore == 0 && m.word(record) >= recordCoreSize {
-            if tree := m.word(record + 52); tree != 0 {
+            if tree := m.word(record + recordTreeOffset); tree != nullPointer {
                 label = tree
             }
         }
 
         left := 4 + current.level * indent
-        top := 3 + len(c.tree) * line
+        caption := strings.ReplaceAll(m.text(label), "\r\n", "\n")
+        textHeight := (strings.Count(caption, "\n") + 1) * font.Height()
+        line := max(textHeight, graphicHeight) + c.spacing + recordPadding
 
         if top + line > item.H - 1 {
             break
@@ -123,7 +135,7 @@ func (m *Machine) layoutTree(item dialogItem, c *containerView) {
 
         row := treeRecord{
             address:  record,
-            label:    m.text(label),
+            label:    caption,
             flags:    flags,
             children: len(children[record]) != 0,
             line:     image.Rect(left, top, item.W - 2, top + line),
@@ -136,13 +148,20 @@ func (m *Machine) layoutTree(item dialogItem, c *containerView) {
             x += width + 3
         }
 
-        y = top + (line - font.Height()) / 2
+        y = top + (line - textHeight) / 2
 
-        if x < item.W - 2 {
-            row.text = image.Rect(x, y, min(item.W - 2, x + font.Width(row.label)), y + font.Height())
+        if x < item.W - containerInset {
+            textWidth := 0
+
+            for part := range strings.SplitSeq(caption, "\n") {
+                textWidth = max(textWidth, font.Width(part))
+            }
+
+            row.text = image.Rect(x, y, min(item.W - containerInset, x + textWidth), y + textHeight)
         }
 
         c.tree = append(c.tree, row)
+        top += line
 
         if flags & craExpanded != 0 {
             sub := children[record]
@@ -178,9 +197,11 @@ func (m *Machine) drawRecordIcon(item dialogItem, c *containerView, row *treeRec
         c.target = nil
     }()
 
-    if m.send(owner, wmDrawItem, item.ID, ptr) != 0 {
-        row.pixels = dst
-    }
+    //the return value controls default drawing. It cannot undo writes
+    //already made to the supplied presentation space.
+    m.send(owner, wmDrawItem, item.ID, ptr)
+
+    row.pixels = dst
 }
 
 // relatedRecord walks a single level of a PM container tree. A client that
@@ -324,14 +345,20 @@ func (p *Presentation) drawTree(v *ClientView, item dialogItem, c *containerView
             }
         }
 
-        v.Runs = append(v.Runs, TextRun{
-            Window:    item.Handle,
-            X:         box.Min.X,
-            Y:         box.Min.Y,
-            Text:      row.label,
-            Color:     ink,
-            Font:      font,
-            clipWidth: box.Dx(),
-        })
+        top := box.Min.Y
+
+        for part := range strings.SplitSeq(row.label, "\n") {
+            v.Runs = append(v.Runs, TextRun{
+                Window:    item.Handle,
+                X:         box.Min.X,
+                Y:         top,
+                Text:      part,
+                Color:     ink,
+                Font:      font,
+                clipWidth: box.Dx(),
+            })
+
+            top += font.Metrics().Height()
+        }
     }
 }

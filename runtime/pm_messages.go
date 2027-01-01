@@ -220,6 +220,7 @@ const (
     cmQueryDetailFieldInfo      = 0x33e // CM_QUERYDETAILFIELDINFO
     cmQueryRecord               = 0x340 // CM_QUERYRECORD
     cmQueryRecordEmphasis       = 0x341 // CM_QUERYRECORDEMPHASIS
+    cmQueryRecordFromRect       = 0x342 // CM_QUERYRECORDFROMRECT
     cmQueryRecordRect           = 0x343 // CM_QUERYRECORDRECT
     cmQueryViewportRect         = 0x344 // CM_QUERYVIEWPORTRECT
     cmRemoveDetailFieldInfo     = 0x345 // CM_REMOVEDETAILFIELDINFO

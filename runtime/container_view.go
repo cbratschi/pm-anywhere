@@ -5,6 +5,7 @@ const (
     recordFlagsOffset  = dwordBytes // flRecordAttr follows cb.
     recordLabelOffset  = 20         // pszIcon used in a plain text view.
     containerRowGap    = 4          // Vertical space between simple text rows, in pixels.
+    containerTextInset = 6          // Text origin for a plain container row, in pixels.
     containerInset     = 2          // Inset inside the detail view bevel.
     containerSelection = 0x000080   // Dark blue PM selection background.
     caDetailViewTitles = 0x8000     // CA_DETAILSVIEWTITLES
@@ -19,7 +20,7 @@ func (m *Machine) refreshContainer(view *containerView) {
     view.rowFlags = nil
     view.dirty = true
 
-    if view.attributes & 8 == 0 {
+    if view.attributes & cvDetail == 0 {
         for _, record := range view.records[:min(len(view.records), 128)] {
             if label := m.text(m.word(record + recordLabelOffset)); label != "" {
                 view.rows = append(view.rows, []string{label})
@@ -123,7 +124,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
 
             v.Runs = append(v.Runs, TextRun{
                 Window:    item.Handle,
-                X:         x + 6,
+                X:         x + containerTextInset,
                 Y:         line,
                 Text:      row[0],
                 Color:     view.recordInk(v, i, x + containerInset, line, item.W - 2 * containerInset, height),

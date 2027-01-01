@@ -925,6 +925,7 @@ func (m *Machine) runSlice() (err error) {
 
     if !m.stopped && m.toolUntil.IsZero() {
         m.syncFrameClient()
+        m.prepareContainers()
         m.prepareOwnerLists()
         m.prepareMenuLabels()
     }

@@ -172,9 +172,10 @@ const (
     ccsMiniRecordCore = 0x40 // CCS_MINIRECORDCORE
 )
 
-// cvTree enables hierarchical container records.
+// cvDetail and cvTree select column and hierarchical container layouts.
 const (
-    cvTree = 0x40 // CV_TREE
+    cvDetail = 0x08 // CV_DETAIL
+    cvTree   = 0x40 // CV_TREE
 )
 
 // caOwnerDraw delegates record painting to the owner. caTreeLine connects nodes.
@@ -192,6 +193,17 @@ const (
     cmaLast       = 0x20  // CMA_LAST
     cmaPrev       = 0x80  // CMA_PREV
     cmaNext       = 0x100 // CMA_NEXT
+)
+
+// cmaIcon and cmaText select a record extent. The remaining flags specify
+// the search order and intersection rule in QUERYRECFROMRECT.fsSearch.
+const (
+    cmaIcon      = 0x0800 // CMA_ICON
+    cmaText      = 0x1000 // CMA_TEXT
+    cmaItemOrder = 0x0001 // CMA_ITEMORDER
+    cmaZOrder    = 0x0008 // CMA_ZORDER
+    cmaPartial   = 0x2000 // CMA_PARTIAL
+    cmaComplete  = 0x4000 // CMA_COMPLETE
 )
 
 // cmaFlWindowAttr and the remaining flags select fields to update in CM_SETCNRINFO.
@@ -215,6 +227,7 @@ const (
     craCursored = 4      // CRA_CURSORED
     craFiltered = 0x10   // CRA_FILTERED
     craExpanded = 0x80   // CRA_EXPANDED
+    craDisabled = 0x1000 // CRA_DISABLED
     craIgnore   = 0x8000 // CRA_IGNORE
 )
 

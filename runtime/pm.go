@@ -699,8 +699,9 @@ func (m *Machine) send(hwnd, msg, a, b int) int {
         return m.containerMessage(hwnd, msg, a, b)
     }
 
-    if msg == wmContextMenu && m.procs[hwnd] == nullPointer &&
-        (m.systemClasses[hwnd] == wcContainer || m.books[hwnd] != nil) {
+    if m.procs[hwnd] == nullPointer &&
+        (m.systemClasses[hwnd] == wcContainer && (msg == wmContextMenu || msg == wmButton1Click) ||
+            m.books[hwnd] != nil && msg == wmContextMenu) {
         return m.defaultMessage(params{hwnd, msg, a, b}, false)
     }
 

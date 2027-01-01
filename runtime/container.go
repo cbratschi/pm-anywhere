@@ -166,9 +166,19 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
         m.containers[hwnd] = view
     }
 
+    //links and insert parameters use the 32-bit PM container structures
+    const (
+        recordNext   = 16 // RECORDCORE and MINIRECORDCORE.preccNext.
+        fieldNext    = 24 // FIELDINFO.pNextFieldInfo.
+        fieldBytes   = 32 // sizeof(FIELDINFO).
+        fieldCount   = 12 // FIELDINFOINSERT.cFieldInfoInsert.
+        recordParent = 8  // RECORDINSERT.pRecordParent.
+        recordCount  = 20 // RECORDINSERT.cRecordsInsert.
+    )
+
     switch msg {
         case cmAllocDetailFieldInfo: // CM_ALLOCDETAILFIELDINFO
-            return m.containerChain(view, a & wordMask, 32, 24)
+            return m.containerChain(view, a & wordMask, fieldBytes, fieldNext)
 
         case cmAllocRecord: // CM_ALLOCRECORD
             core := recordCoreSize
@@ -177,7 +187,7 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
                 core = miniRecordCoreSize
             }
 
-            return m.containerChain(view, b & wordMask, core + (a & wordMask), 16)
+            return m.containerChain(view, b & wordMask, core + (a & wordMask), recordNext)
 
         case cmFreeDetailFieldInfo, cmFreeRecord: // CM_FREEDETAILFIELDINFO, CM_FREERECORD
             if a == 0 || b & wordMask > maxContainerItems {
@@ -196,29 +206,30 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
             return 1
 
         case cmInsertDetailFieldInfo, cmInsertRecord: // CM_INSERTDETAILFIELDINFO, CM_INSERTRECORD
-            if a == 0 || b == 0 {
+            if a == nullPointer || b == nullPointer {
                 return 0
             }
 
             list := &view.records
-            count, link := 0, 16
+            count, link := 0, recordNext
 
             if msg == cmInsertDetailFieldInfo {
                 list = &view.fields
-                count, link = m.word(b + 12), 24
+                count, link = m.word(b + fieldCount), fieldNext
             } else {
-                count = m.word(b + 20)
+                count = m.word(b + recordCount)
             }
 
             if count < 1 || count > maxContainerItems - len(*list) {
                 return 0
             }
 
+            firstBatch := msg == cmInsertRecord && len(view.records) == 0
             inserted := 0
 
-            for inserted < count && a != 0 {
+            for inserted < count && a != nullPointer {
                 if msg == cmInsertRecord {
-                    view.parents[a] = m.word(b + 8)
+                    view.parents[a] = m.word(b + recordParent)
                 }
 
                 *list = append(*list, a)
@@ -228,6 +239,10 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
             }
 
             m.refreshContainer(view)
+
+            if firstBatch {
+                m.initialContainerCursor(hwnd, view)
+            }
 
             return inserted
 
@@ -295,21 +310,24 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
         case cmQueryRecordEmphasis: // CM_QUERYRECORDEMPHASIS
             offset := 0
 
-            if a != 0 && a != cmaFirst {
+            if a != nullPointer && a != cmaFirst {
                 offset = slices.Index(view.records, a) + 1
 
                 if offset == 0 {
-                    return 0
+                    return nullPointer
                 }
             }
 
             for _, record := range view.records[offset:] {
-                if m.word(record + 4) & b != 0 {
+                if m.word(record + recordFlagsOffset) & b != 0 {
                     return record
                 }
             }
 
-            return 0
+            return nullPointer
+
+        case cmQueryRecordFromRect:
+            return m.queryRecordFromRect(hwnd, view, a, b)
 
         case cmQueryRecordRect: // CM_QUERYRECORDRECT
             return m.queryRecordRect(hwnd, view, a, b)

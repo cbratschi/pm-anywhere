@@ -603,15 +603,9 @@ func (m *Machine) clickControls(client int, items []dialogItem, x, y int) error 
         owner := m.controlOwner(item.Handle)
 
         if item.Class == wcContainer && m.containers[item.Handle] != nil {
-            view := m.containers[item.Handle]
+            point := (x - item.X) & wordMask | ((y - item.Y) & wordMask) << wordBits
 
-            row := item.Y + item.H - 1 - y
-
-            if view.attributes & cvTree != 0 {
-                return m.clickTree(item.Handle, view, x - item.X, row)
-            }
-
-            return m.clickRecord(item, view, row)
+            return m.clickWindow(item.Handle, point, htNormal, m.dragModifiers)
         }
 
         if bar := m.controlScroll(item, s[1]); bar.handle != nullHandle {

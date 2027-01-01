@@ -145,6 +145,10 @@ func (m *Machine) defaultMessage(p params, dialog bool) int {
         return m.defaultHelp(p[0], p[2], p[3])
     }
 
+    if p[1] == wmButton1Click && m.systemClasses[p[0]] == wcContainer {
+        return m.selectContainerRecord(p[0], p[2])
+    }
+
     if p[1] == wmContextMenu {
         if m.systemClasses[p[0]] == wcContainer {
             return m.containerContext(p[0], p[2])
