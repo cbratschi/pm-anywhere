@@ -17,6 +17,7 @@ import (
     "pmanywhere/internal/catalog"
     "pmanywhere/internal/desktop"
     "pmanywhere/internal/diagnostic"
+    "pmanywhere/internal/hostfile"
     "pmanywhere/internal/pmfont"
     "pmanywhere/internal/workspace"
     "pmanywhere/program"
@@ -389,12 +390,23 @@ func (o *options) selectProgram(args []string) {
     o.imports = append(o.imports, args...)
 }
 
+// readProgramSource gives the launcher and loader the same snapshot of
+// a selected local file. Raw EXEs and books may use native mappings. ZIP
+// archives retain the separate compressed and expanded input budgets.
+func readProgramSource(path string, views *hostfile.Scope) ([]byte, error) {
+    if strings.EqualFold(filepath.Ext(path), ".zip") {
+        return program.ReadFile(path)
+    }
+
+    return views.Open(path)
+}
+
 // readArchive reads a local program by default. An explicit example instead
 // supplies verified archive bytes and selects its original executable.
 // Lookup and verification failures stop the launch before guest creation.
-func (o *options) readArchive() ([]byte, error) {
+func (o *options) readArchive(views *hostfile.Scope) ([]byte, error) {
     if o.example == "" {
-        return program.ReadFile(o.path)
+        return readProgramSource(o.path, views)
     }
 
     if o.member != "" {
@@ -551,7 +563,11 @@ func start(o options) (int, error) {
         err     error
     )
 
-    if archive, err = o.readArchive(); err != nil {
+    var views hostfile.Scope
+
+    defer views.Close()
+
+    if archive, err = o.readArchive(&views); err != nil {
         return 1, err
     }
 
@@ -605,7 +621,7 @@ func start(o options) (int, error) {
             continue
         }
 
-        content, err := program.ReadFile(file)
+        content, err := views.Open(file)
 
         if err != nil {
             return 1, err
@@ -619,7 +635,7 @@ func start(o options) (int, error) {
     o.imports = documents
 
     if o.libraryDir != "" {
-        inputs.Libraries, err = program.SharedLibraries(o.libraryDir, data, inputs.Libraries, pm.LibraryImports)
+        inputs.Libraries, err = program.SharedLibrariesIn(o.libraryDir, data, inputs.Libraries, pm.LibraryImports, &views)
 
         if err != nil {
             return launchFailure, err
@@ -986,19 +1002,11 @@ func exportCopy(d *pm.Drive, spec string, asZIP bool) error {
         return fmt.Errorf("expected -export C:\\guest-file=host-file")
     }
 
-    data, err := d.CopyFile(name)
+    key := d.VolumeFile(name)
 
-    if err != nil {
-        return err
+    if !strings.HasPrefix(key, "C:\\") {
+        return fmt.Errorf("file unavailable on virtual C: %q", name)
     }
 
-    if asZIP {
-        data, err = exportArchive(d, name, data)
-
-        if err != nil {
-            return err
-        }
-    }
-
-    return exportLauncherFile(path, data)
+    return exportVolumeFile(d, key, path, asZIP)
 }

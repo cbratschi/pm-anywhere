@@ -42,7 +42,7 @@ func TestInvalidExamples(t *testing.T) {
         example: "sysbench",
         member:  "OTHER.EXE",
     }} {
-        if _, err := o.readArchive(); err == nil {
+        if _, err := o.readArchive(nil); err == nil {
             t.Fatalf("accepted example %q with member %q", o.example, o.member)
         }
     }

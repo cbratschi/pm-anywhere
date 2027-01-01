@@ -11,6 +11,7 @@ import (
 
     "pmanywhere/internal/catalog"
     "pmanywhere/internal/desktop"
+    "pmanywhere/internal/hostfile"
     "pmanywhere/internal/workspace"
     "pmanywhere/program"
 )
@@ -116,6 +117,10 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
 
     defer profile.Close()
 
+    var views hostfile.Scope
+
+    defer views.Close()
+
     for {
         drive, warnings, err := profile.Preview()
 
@@ -161,10 +166,14 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
         )
 
         if err != nil {
+            drive.Close()
+
             return err
         }
 
         if action == "cancel" {
+            drive.Close()
+
             return nil
         }
 
@@ -182,7 +191,11 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
                     break
                 }
 
-                data, err = program.ReadFile(remainder)
+                if kind == "importZIP" {
+                    data, err = program.ReadFile(remainder)
+                } else {
+                    data, err = views.Open(remainder)
+                }
 
                 if err != nil {
                     break
@@ -200,17 +213,7 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
                 var row int
 
                 if _, err = fmt.Sscanf(index, "%d", &row); err == nil && row >= 0 && row < len(files) {
-                    var data []byte
-
-                    data, err = drive.CopyVolumeFile(files[row])
-
-                    if err == nil && kind == "exportZIP" {
-                        data, err = exportArchive(drive, files[row], data)
-                    }
-
-                    if err == nil {
-                        err = exportLauncherFile(dest, data)
-                    }
+                    err = exportVolumeFile(drive, files[row], dest, kind == "exportZIP")
                 } else {
                     err = fmt.Errorf("invalid file selection")
                 }
@@ -221,7 +224,7 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
                 if _, err = fmt.Sscanf(remainder, "%d", &row); err == nil && row >= 0 && row < len(files) {
                     var data []byte
 
-                    data, err = drive.CopyVolumeFile(files[row])
+                    data, err = drive.SnapshotFileIn(files[row], &views)
 
                     if err == nil {
                         err = desktop.ViewWorkspaceFile(files[row], data, theme)
@@ -271,6 +274,9 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
                 err = fmt.Errorf("unknown workspace action")
         }
 
+        drive.Close()
+        views.Close()
+
         if err != nil {
             desktop.Alert(err.Error())
         }
@@ -280,13 +286,27 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
 // exportLauncherFile creates a new host file only. The manager never
 // overwrites an existing document or follows an existing symlink.
 func exportLauncherFile(path string, data []byte) error {
+    return createExport(path, func(file *os.File) error {
+        return hostfile.WriteSnapshot(file, data)
+    })
+}
+
+// createExport publishes to a new user-selected file. A failed transfer
+// removes only the new file, never a replacement at the same path.
+func createExport(path string, write func(*os.File) error) error {
     f, err := os.OpenFile(path, os.O_WRONLY | os.O_CREATE | os.O_EXCL, exportFileMode)
 
     if err != nil {
         return err
     }
 
-    if _, err = f.Write(data); err == nil {
+    opened, err := f.Stat()
+
+    if err == nil {
+        err = write(f)
+    }
+
+    if err == nil {
         err = f.Sync()
     }
 
@@ -294,8 +314,10 @@ func exportLauncherFile(path string, data []byte) error {
         err = closeErr
     }
 
-    if err != nil {
-        os.Remove(path)
+    if err != nil && opened != nil {
+        if current, statErr := os.Lstat(path); statErr == nil && os.SameFile(opened, current) {
+            os.Remove(path)
+        }
     }
 
     return err

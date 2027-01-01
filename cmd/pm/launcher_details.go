@@ -11,6 +11,7 @@ import (
 
     "pmanywhere/internal/catalog"
     "pmanywhere/internal/desktop"
+    "pmanywhere/internal/hostfile"
     "pmanywhere/internal/workspace"
     "pmanywhere/program"
     pm "pmanywhere/runtime"
@@ -106,13 +107,16 @@ func launcherBytes(size int64) string {
 // fetching optional archives, and reports factual original-package metadata.
 func launcherChoice(app launcherApp, base, apps string) desktop.ApplicationChoice {
     var guestImage *pm.Image
+    var views hostfile.Scope
+
+    defer views.Close()
 
     archive, pinnedSize, recorded, ok := catalog.Describe(apps, app.example)
 
     if !ok {
         archive.Name = filepath.Base(app.archive)
         archive.Member = app.member
-        archive.Data, _ = program.ReadFile(app.archive)
+        archive.Data, _ = readProgramSource(app.archive, &views)
     }
 
     if archive.Data != nil {
