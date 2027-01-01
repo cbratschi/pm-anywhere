@@ -316,3 +316,48 @@ func TestGuestPathAlphabet(t *testing.T) {
         }
     }
 }
+
+// TestMissingSearchPath checks that a successful search followed by a
+// miss never leaves the old pathname in a reusable ASCIIZ output buffer.
+func TestMissingSearchPath(t *testing.T) {
+    const (
+        search    = "DOSCALLS.228"
+        flags     = 0x07 // SEARCH_CUR_DIRECTORY | SEARCH_ENVIRONMENT | SEARCH_IGNORENETERRS.
+        variable  = rasterPage
+        filename  = variable + guestPathBytes
+        result    = filename + guestPathBytes
+        path      = "C:\\LIB\\SAMPLE.DLL"
+        missing   = "OTHER.DLL"
+        untouched = 0x41424344 // Marker for a zero-capacity buffer.
+        noSpace   = 0
+    )
+
+    m := newAPIMachine(t)
+
+    if _, err := m.Drive.Put(path, []byte("sample")); err != nil {
+        t.Fatal(err)
+    }
+
+    m.write(env, []byte("SEARCH=C:\\LIB;\x00\x00"))
+    m.putText(variable, "SEARCH", guestPathBytes)
+    m.putText(filename, "SAMPLE.DLL", guestPathBytes)
+
+    if callOrdinal(t, m, search, flags, variable, filename, result, guestPathBytes) != rcOK ||
+        m.text(result) != path {
+        t.Fatal("search did not find the installed file")
+    }
+
+    m.putText(filename, missing, guestPathBytes)
+
+    if callOrdinal(t, m, search, flags, variable, filename, result, singleUnit) != rcFileNotFound ||
+        m.text(result) != "" || m.text(result + singleUnit) != path[singleUnit:] {
+        t.Fatal("failed search left the old name visible or exceeded the result capacity")
+    }
+
+    m.words(result, untouched)
+
+    if callOrdinal(t, m, search, flags, variable, filename, result, noSpace) != rcFileNotFound ||
+        m.word(result) != untouched {
+        t.Fatal("failed search wrote to a zero-capacity result")
+    }
+}

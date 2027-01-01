@@ -404,5 +404,10 @@ func (m *Machine) searchPath(p params) int {
         }
     }
 
+    //clear a stale path on a miss because OS/2 leaves the output unspecified
+    if p[4] > 0 && m.guestBuffer(p[3], singleUnit, writeAccess) {
+        m.write(p[3], []byte{stringTerminator})
+    }
+
     return rcFileNotFound
 }
