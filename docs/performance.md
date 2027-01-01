@@ -9,6 +9,40 @@ node scripts/benchmark.cjs --runs 1
 
 The default browser is Edge on Windows and Playwright Chromium elsewhere. Use `npx playwright install chromium` if needed. The `PM_BROWSER` environment variable also accepts `firefox`, `webkit` or an installed Chromium channel. Install the corresponding Playwright browser before disconnecting.
 
+## Sustained DIVE and PM painting
+
+Run the native allocation benchmarks with a warmed guest and the default Go collector.
+
+```sh
+go test ./runtime -run '^$' -bench '^(BenchmarkDiveIndexedBlit|BenchmarkClientPaint|BenchmarkBitmapResize|BenchmarkPMCommand)$' -benchmem -benchtime=250ms -count=5
+```
+
+The DIVE upload cases release each image after synchronous consumption. The
+other DIVE cases retain ownership, so each frame needs independent storage.
+Native and WebAssembly hosts can return only the exact DIVE frame they
+finished copying. The next destination must remain distinct from the current
+source, including during partial updates. Ordinary GPI pictures stay owned
+by their viewers. The PM panel has 30 buttons, clipped marks and a dotted
+focus rectangle at 150% scaling. It reuses the destination surface.
+
+The following are medians of five alternating runs on an Apple M3 Max
+against `c73ca2e` with `GOGC=100`. Each run warmed ten paints, forced a
+collection before measuring, timed individual operations with a monotonic
+clock and sampled Go allocation and collection counters around the loop.
+Both runs used the same synthetic input. Times exclude display refresh,
+upload to the window system and application simulation.
+
+| Work per run | Mean time before / after | 99th percentile before / after | Go bytes per paint before / after | GC cycles before / after |
+| --- | ---: | ---: | ---: | ---: |
+| 1,200 indexed DIVE frames, 320×200 to 640×400 | 189 / 140 µs | 342 / 156 µs | 1,092,410 / 176 | 300 / 0 |
+| 6,000 full panel paints | 63.8 / 39.7 µs | 78.0 / 44.3 µs | 12,124 / 0 | 22 / 0 |
+| 6,000 partial panel paints | 27.8 / 16.0 µs | 46.8 / 16.5 µs | 9,940 / 0 | 22 / 0 |
+
+In a separate Bitmap Viewer window resize benchmark, allocation fell from
+22,928 to 7,144 bytes per operation. Resize is occasional work. These results
+do not predict frame rates for a game or collection frequency in a full
+application. The runtime keeps the standard Go garbage collection settings.
+
 ## PMView and SysBench
 
 Keep the original English PMView Pro 3.23 trial installer and SysBench 0.9.5d in `apps/` as `pmvos2e_323.exe` and `sysb095d.zip`. The optional PowerShell command below downloads and verifies them. Neither file belongs in Git or release packages. The benchmark never downloads a program. In a browser it answers the desktop's download requests with those local files and blocks other HTTP requests. PM Anywhere still handles the original archives.
