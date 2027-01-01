@@ -6,9 +6,6 @@ import (
     "time"
 )
 
-// physicalMemory is the guest's reported RAM in bytes, independent of host memory.
-const physicalMemory = 64 << 20
-
 // The block devices are immutable, zero-filled virtual media. Their handles
 // are outside the DOS file table and never refer to physical host devices.
 const (

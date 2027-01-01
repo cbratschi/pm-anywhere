@@ -5,19 +5,16 @@ import (
     "sort"
 )
 
-// maxGuestBlocks and the heap limits cap guest allocations independent of
-// the host. No allocation receives execute permission from a DOS flag.
+// OS/2 allocation flags choose an address arena independently of access
+// rights. No allocation receives execute permission from a DOS flag.
 const (
-    maxGuestBlocks     = 1024     // Bound the process-local allocation and page tables.
-    residentHeapBytes  = 48 << 20 // Guest RAM available after the system reservation.
-    maxAllocationBytes = 32 << 20 // Maximum byte count of one DosAllocMem request.
-
-    //allow an extra maximum allocation for virtual pages beyond resident RAM
-    heapBytes       = residentHeapBytes + maxAllocationBytes
+    maxGuestBlocks  = 1024            // Bound the process-local allocation and page tables.
     heapPermissions = dataPermissions // Unicorn read and write.
     allocationFlags = 0x1f            // Access, guard and commit bits of DosAllocMem.
+    objTile         = 0x40            // OBJ_TILE must remain accessible to 16-bit selectors.
     objGettable     = 0x100           // OBJ_GETTABLE
     objGiveable     = 0x200           // OBJ_GIVEABLE
+    objAny          = 0x400           // OBJ_ANY in BSEMEMF.H permits addresses above 512 MiB.
 )
 
 // dosGetNamedSharedMem resolves a process-local name and writes its flat address.
@@ -36,19 +33,13 @@ func (m *Machine) dosGetNamedSharedMem(p params) int {
 // dosAllocMem allocates a private block and records the page attributes visible to
 // DosQueryMem.
 func (m *Machine) dosAllocMem(p params) int {
-    code := m.allocatePages(p[0], p[1], false)
-
-    if code == rcOK {
-        m.recordAllocation(m.word(p[0]), p[2] & allocationFlags)
-    }
-
-    return code
+    return m.allocateObject(p[0], p[1], p[2], false)
 }
 
 // dosAllocSharedMem allocates a block in the virtual process tree and records its
 // permitted sharing modes.
 func (m *Machine) dosAllocSharedMem(p params) int {
-    code := m.allocatePages(p[0], p[2], true)
+    code := m.allocateObject(p[0], p[2], p[3], true)
 
     if code != rcOK {
         return code
@@ -60,8 +51,6 @@ func (m *Machine) dosAllocSharedMem(p params) int {
     if p[1] != nullPointer {
         m.shared[m.text(p[1])] = addr
     }
-
-    m.recordAllocation(addr, flags & allocationFlags | pagShared)
 
     if flags & objGettable != 0 {
         if m.process.gettable == nil {
@@ -85,32 +74,110 @@ func (m *Machine) dosAllocSharedMem(p params) int {
 // allocatePages maps a page-aligned guest heap block and writes the address. Shared
 // blocks avoid existing parent allocations.
 func (m *Machine) allocatePages(address, n int, shared bool) int {
-    size := (n + page - 1) & -page
+    return m.allocateObject(address, n, pagCommit | dataPermissions, shared)
+}
 
-    if size <= 0 || size > maxAllocationBytes || len(m.alloc) >= maxGuestBlocks {
+// allocateObject publishes the base address only after the reservation
+// and any requested commitment both succeed.
+func (m *Machine) allocateObject(address, n, flags int, shared bool) int {
+    if !m.guestBuffer(address, dwordBytes, writeAccess) {
+        return rcInvalidAddress
+    }
+
+    start := m.reserveObject(n, flags, shared)
+
+    if start == nullPointer {
         return rcNotEnoughMemory
     }
 
-    for start, free := range m.heapGaps(shared) {
+    m.words(address, start)
+
+    return rcOK
+}
+
+// mapPages reserves n bytes of guest memory without using a caller-owned
+// output pointer. A null address indicates that no block was available.
+func (m *Machine) mapPages(n int, shared bool) int {
+    return m.reserveObject(n, pagCommit | dataPermissions, shared)
+}
+
+// reserveObject prefers the high arena for OBJ_ANY, preserving scarce
+// low addresses for tiled callers. A smaller low gap is a valid fallback.
+func (m *Machine) reserveObject(n, flags int, shared bool) int {
+    if n <= 0 || n > maxAllocationBytes || len(m.alloc) >= maxGuestBlocks {
+        return nullPointer
+    }
+
+    size := (n + page - 1) & -page
+    access := flags & allocationFlags
+
+    if shared {
+        access |= pagShared
+    }
+
+    if access & pagCommit != 0 && !m.mayCommit(size) {
+        return nullPointer
+    }
+
+    if flags & (objAny | objTile) == objAny {
+        high := m.highMemory(shared)
+
+        if start := m.reserveIn(high, size, access, shared); start != nullPointer {
+            return start
+        }
+    }
+
+    return m.reserveIn(lowMemory, size, access, shared)
+}
+
+// memoryArena describes a half-open range of flat guest addresses.
+type memoryArena struct {
+    first, end int
+}
+
+// lowMemory ends below the DIVE guard and every thread stack slot.
+var lowMemory = memoryArena{first: heap, end: heap + heapBytes}
+
+// highMemory restricts shared ranges to addresses valid in both processes.
+func (m *Machine) highMemory(shared bool) memoryArena {
+    limit := m.addressLimit()
+
+    if shared && m.parent != nil {
+        limit = min(limit, m.parent.addressLimit())
+    }
+
+    return memoryArena{first: tileAddressLimit, end: limit}
+}
+
+// reserveIn finds a contiguous address range without crossing an arena
+// boundary. A reservation alone never creates CPU backing.
+func (m *Machine) reserveIn(arena memoryArena, size, access int, shared bool) int {
+    if size > arena.end - arena.first {
+        return nullPointer
+    }
+
+    for start, free := range m.heapGaps(arena, shared) {
         if size > free {
             continue
         }
 
-        uc(memMap(m.handle, uint64(start), uintptr(size), heapPermissions))
+        if access & pagCommit != 0 && !m.mapHeap(start, size, heapPermissions) {
+            return nullPointer
+        }
 
         m.alloc[start] = size
 
-        m.words(address, start)
+        m.recordAllocation(start, access)
 
-        return rcOK
+        return start
     }
 
-    return rcNotEnoughMemory
+    return nullPointer
 }
 
 // heapGaps yields the address and length of each free range in ascending
 // order. Shared memory must fit at the same address in the parent process.
-func (m *Machine) heapGaps(shared bool) iter.Seq2[int, int] {
+func (m *Machine) heapGaps(arena memoryArena, shared bool) iter.Seq2[int, int] {
     return func(yield func(int, int) bool) {
         keys := make([]int, 0, len(m.alloc))
 
@@ -130,9 +197,13 @@ func (m *Machine) heapGaps(shared bool) iter.Seq2[int, int] {
 
         sort.Ints(keys)
 
-        start := heap
+        start := arena.first
 
         for _, key := range keys {
+            if key >= arena.end {
+                break
+            }
+
             if key > start && !yield(start, key - start) {
                 return
             }
@@ -140,20 +211,20 @@ func (m *Machine) heapGaps(shared bool) iter.Seq2[int, int] {
             start = max(start, key + max(m.alloc[key], parent[key]))
         }
 
-        if start < heap + heapBytes {
-            yield(start, heap + heapBytes - start)
+        if start < arena.end {
+            yield(start, arena.end - start)
         }
     }
 }
 
 // availableMemory reports total free bytes and the largest allocation
 // that can currently succeed in the requested OS/2 arena.
-func (m *Machine) availableMemory(shared bool) (total, largest int) {
+func (m *Machine) availableMemory(arena memoryArena, shared bool) (total, largest int) {
     if len(m.alloc) >= maxGuestBlocks {
         return 0, 0
     }
 
-    for _, size := range m.heapGaps(shared) {
+    for _, size := range m.heapGaps(arena, shared) {
         total += size
         largest = max(largest, min(size, maxAllocationBytes))
     }
@@ -176,7 +247,8 @@ func (m *Machine) freePages(address int) int {
         return rcInvalidAddress
     }
 
-    uc(memUnmap(m.handle, uint64(address), uintptr(size)))
+    m.unmapCommitted(address, address, address + size)
+
     delete(m.alloc, address)
     delete(m.process.pools, address)
     m.opengl.forgetVisuals(address)

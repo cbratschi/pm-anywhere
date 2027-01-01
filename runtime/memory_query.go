@@ -1,9 +1,5 @@
 package pm
 
-// virtualAddressLimit is the exclusive upper bound of the guest address
-// space in bytes. DosQuerySysInfo reports the same limit in megabytes.
-const virtualAddressLimit = 512 << 20
-
 // OS/2 memory query flags describe the guest view of each 4 KiB page.
 // The CPU backend always keeps the private heap non-executable.
 const (
@@ -19,8 +15,10 @@ const (
 // memoryPages holds the original allocation flags and optional per-page
 // overrides. A uniform block needs no page array.
 type memoryPages struct {
-    initial int
-    values  []uint16
+    initial   int
+    values    []uint16
+    committed int // Bytes backed after splitting the original uniform range.
+    grant     int // Maximum access on a copied shared block, zero for the allocating process.
 }
 
 // recordAllocation saves the access and commit state requested by DosAllocMem
@@ -42,14 +40,14 @@ func (m *Machine) allocationPages(base int) memoryPages {
     return memoryPages{initial: pagCommit | dataPermissions}
 }
 
-// setMemory records protection changes and clears discarded guest bytes.
-// DosQueryMem observes page boundaries even though backing storage is resident.
+// setMemory validates a DosSetMem request before changing heap backing
+// or the attributes of a reserved LX object tail.
 func (m *Machine) setMemory(p params) int {
     if p[1] == 0 || p[2] & (pagCommit | pagDecommit) == pagCommit | pagDecommit {
         return rcInvalidParameter
     }
 
-    if p[0] < 0 || p[1] < 0 || p[1] > virtualAddressLimit - p[0] {
+    if p[0] < 0 || p[1] < 0 || p[1] > m.addressLimit() - p[0] {
         return rcInvalidAddress
     }
 
@@ -89,7 +87,27 @@ func (m *Machine) changePages(base, size, first, end, options int) int {
 
     block := m.allocationPages(base)
 
+    if block.grant != 0 && options & objectAccessMask &^ block.grant != 0 {
+        return rcAccessDenied
+    }
+
+    if m.alloc[base] != 0 {
+        if options & pagDecommit != 0 {
+            m.unmapCommitted(base, first, end)
+        } else if options & pagCommit != 0 && !m.commitMissing(base, first, end, block) {
+            return rcNotEnoughMemory
+        }
+    } else if options & pagDecommit != 0 {
+        //LX tails share a mapping with initialized data and remain backed
+        var blank [page]byte
+
+        for at := first; at < end; at += page {
+            m.write(at, blank[:])
+        }
+    }
+
     if block.values == nil {
+        block.committed = block.committedBytes(size)
         block.values = make([]uint16, size / page)
 
         for i := range block.values {
@@ -99,16 +117,11 @@ func (m *Machine) changePages(base, size, first, end, options int) int {
         if m.process.pages == nil {
             m.process.pages = make(map[int]memoryPages)
         }
-
-        m.process.pages[base] = block
-    }
-
-    if options & pagDecommit != 0 {
-        m.write(first, make([]byte, end - first))
     }
 
     for i := (first - base) / page; i < (end - base) / page; i++ {
         flags := int(block.values[i])
+        wasCommitted := flags & pagCommit != 0
 
         switch {
             case options & pagDecommit != 0:
@@ -124,8 +137,17 @@ func (m *Machine) changePages(base, size, first, end, options int) int {
                 flags |= block.initial & protection
         }
 
-        block.values[i] = uint16(flags | options & pagCommit)
+        flags |= options & pagCommit
+        block.values[i] = uint16(flags)
+
+        if wasCommitted && flags & pagCommit == 0 {
+            block.committed -= page
+        } else if !wasCommitted && flags & pagCommit != 0 {
+            block.committed += page
+        }
     }
+
+    m.process.pages[base] = block
 
     return rcOK
 }
@@ -163,7 +185,7 @@ func (r *memoryRange) consider(base, size, flags int) {
 // queryMemory reports contiguous virtual bytes with the same attributes.
 // The result never includes host memory or crosses an allocation boundary.
 func (m *Machine) queryMemory(p params) int {
-    if p[1] == 0 || p[2] == 0 || p[0] >= virtualAddressLimit {
+    if p[1] == nullPointer || p[2] == nullPointer || p[0] < 0 || p[0] >= m.addressLimit() {
         return rcInvalidAddress
     }
 
@@ -186,7 +208,7 @@ func (m *Machine) queryMemory(p params) int {
 func (m *Machine) memorySpan(address, count int) memoryRange {
     region := memoryRange{
         start: address,
-        end:   min(virtualAddressLimit, address + count),
+        end:   min(m.addressLimit(), address + count),
         flags: pagFree,
     }
 
@@ -243,7 +265,9 @@ func (region *memoryRange) considerPages(base, size int, block memoryPages) {
         index := (address - base) / page
         flags = int(block.values[index])
 
-        for i := index + 1; i < len(block.values); i++ {
+        limit := min(len(block.values), (region.end - base + page - 1) / page)
+
+        for i := index + 1; i < limit; i++ {
             if int(block.values[i]) != flags {
                 size = i * page
 
@@ -265,7 +289,7 @@ func (region *memoryRange) considerPages(base, size int, block memoryPages) {
 func (m *Machine) guestBuffer(address, size, access int) bool {
     const probeBytes = 1 // One mapped byte proves the page has CPU backing.
 
-    if address <= nullPointer || size <= 0 || size > virtualAddressLimit - address {
+    if address <= nullPointer || size <= 0 || size > m.addressLimit() - address {
         return false
     }
 

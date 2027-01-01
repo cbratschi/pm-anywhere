@@ -19,10 +19,9 @@ const (
     maxSessionMarks  = 4096       // Retained drawing operations per presentation.
 )
 
-// maxLXPages and related bounds limit guest-controlled table counts before allocation.
+// maxLXObjects and related bounds limit guest-controlled table counts before allocation.
 // The application loader and font resource reader use the same LX limits.
 const (
-    maxLXPages     = 8192 // Logical pages in an LX module.
     maxLXObjects   = 256  // Objects in an LX module.
     maxLXResources = 4096 // Entries in a resource table.
     maxLXImports   = 1024 // Entries in an imported module table.

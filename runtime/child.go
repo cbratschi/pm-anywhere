@@ -484,7 +484,7 @@ func (m *Machine) waitTool(p params) int {
 // giveShared copies the completed child's OBJ_GIVEABLE segment at its
 // original address. Only the suspended parent can receive this mapping.
 func (m *Machine) giveShared(p params) int {
-    if m.parent == nil || p[1] != 1 || p[2] &^ 3 != 0 || p[2] == 0 {
+    if m.parent == nil || p[1] != pmProcessID || p[2] &^ dataPermissions != 0 || p[2] == 0 {
         return rcInvalidParameter
     }
 
@@ -492,25 +492,5 @@ func (m *Machine) giveShared(p params) int {
         return rcInvalidAddress
     }
 
-    size := m.alloc[p[0]]
-    parent := m.parent
-
-    for addr, n := range parent.alloc {
-        if addr < p[0] + size && addr + n > p[0] {
-            return rcNotEnoughMemory
-        }
-    }
-
-    if size == 0 || size > maxFile || len(parent.alloc) >= 1024 {
-        return rcNotEnoughMemory
-    }
-
-    uc(memMap(parent.handle, uint64(p[0]), uintptr(size), uint32(p[2])))
-    parent.write(p[0], m.read(p[0], size))
-
-    parent.alloc[p[0]] = size
-
-    parent.recordAllocation(p[0], p[2] & allocationFlags | pagCommit | pagShared)
-
-    return 0
+    return m.parent.attachShared(m, p[0], p[2])
 }

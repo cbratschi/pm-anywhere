@@ -80,7 +80,7 @@ func (m *Machine) killProcess(scope, pid int) int {
 // A child can attach a gettable parent block as a private copy. This mirrors
 // the bounded transfer in DosGiveSharedMem without exposing host memory.
 func (m *Machine) getShared(base, flags int) int {
-    if base == 0 || flags == 0 || flags &^ 3 != 0 {
+    if base == nullPointer || flags == 0 || flags &^ dataPermissions != 0 {
         return rcInvalidParameter
     }
 
@@ -104,28 +104,5 @@ func (m *Machine) getShared(base, flags int) int {
         return rcInvalidAddress
     }
 
-    size := parent.alloc[base]
-
-    if size == 0 || size > maxFile || len(m.alloc) >= 1024 {
-        return rcNotEnoughMemory
-    }
-
-    if flags &^ parent.allocationPages(base).initial != 0 {
-        return rcAccessDenied
-    }
-
-    for addr, length := range m.alloc {
-        if addr < base + size && addr + length > base {
-            return rcNotEnoughMemory
-        }
-    }
-
-    uc(memMap(m.handle, uint64(base), uintptr(size), uint32(flags)))
-    m.write(base, parent.read(base, size))
-
-    m.alloc[base] = size
-
-    m.recordAllocation(base, flags & allocationFlags | pagCommit | pagShared)
-
-    return 0
+    return m.attachShared(parent, base, flags)
 }

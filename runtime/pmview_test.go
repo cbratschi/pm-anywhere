@@ -329,7 +329,13 @@ func checkPMViewDialogs(t *testing.T, m *Machine) {
         }
 
         if test.id == 1138 {
-            product, memory, boot := false, false, false
+            expectedLimit := "512 MB"
+
+            if nativeHeap {
+                expectedLimit = "3072 MB"
+            }
+
+            product, memory, high, boot := false, false, false, false
 
             for _, run := range v.Runs {
                 if run.X < 0 || run.Y < 0 || run.Y + run.Font.Metrics().Height() > v.Height {
@@ -341,14 +347,20 @@ func checkPMViewDialogs(t *testing.T, m *Machine) {
                         product = run.Font.Mono && run.Font.Metrics().Width(run.Text) <= run.clipWidth
 
                     case strings.Contains(run.Text, "Virtual address limit"):
-                        memory = strings.Contains(run.Text, "512 MB")
+                        memory = strings.HasSuffix(run.Text, expectedLimit) &&
+                            run.Font.Metrics().Width(run.Text) <= run.clipWidth
+
+                    case strings.Contains(run.Text, "High memory support"):
+                        //PMView recognizes the API even with a 512 MiB address limit
+                        high = strings.HasSuffix(run.Text, "Yes") &&
+                            run.Font.Metrics().Width(run.Text) <= run.clipWidth
 
                     case strings.Contains(run.Text, "Boot drive"):
                         boot = true
                 }
             }
 
-            if !product || !memory || !boot {
+            if !product || !memory || !high || !boot {
                 t.Fatal("missing, misaligned or clipped system information")
             }
         }

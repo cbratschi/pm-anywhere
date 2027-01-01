@@ -147,20 +147,17 @@ func (m *Machine) environmentValue(name string) int {
 // dosQuerySysInfo copies a contiguous range of the one-based virtual system values.
 func (m *Machine) dosQuerySysInfo(p params) int {
     const (
-        mibShift          = 20                                 // QSV_VIRTUALADDRESSLIMIT reports MiB.
-        residentMemory    = physicalMemory - residentHeapBytes // RAM reserved outside the allocation arena.
-        noHighArena       = 0                                  // This guest has no mappings above the 512 MiB boundary.
-        textSessions      = 128                                // Virtual limit reported to VIO applications.
-        pmSessions        = 32                                 // Reported Presentation Manager session capacity.
-        dosSessions       = 1                                  // One advertised virtual DOS machine.
-        bootDrive         = 3                                  // QSV_BOOT_DRIVE numbers A through Z from one.
-        dynamicPriority   = 1                                  // Report dynamic priority variation enabled.
-        maxWaitSeconds    = 32                                 // QSV_MAX_WAIT before a priority boost.
-        minSliceMS        = 1                                  // Shortest advertised scheduler timeslice in milliseconds.
-        maxSliceMS        = 16                                 // Longest advertised scheduler timeslice in milliseconds.
-        timerInterval     = pmTickUnits                        // QSV_TIMER_INTERVAL in tenths of a millisecond.
-        foregroundSession = 1                                  // The guest's own foreground session.
-        rootProcess       = 1                                  // Account for the owner of the child process slots.
+        textSessions      = 128         // Virtual limit reported to VIO applications.
+        pmSessions        = 32          // Reported Presentation Manager session capacity.
+        dosSessions       = 1           // One advertised virtual DOS machine.
+        bootDrive         = 3           // QSV_BOOT_DRIVE numbers A through Z from one.
+        dynamicPriority   = 1           // Report dynamic priority variation enabled.
+        maxWaitSeconds    = 32          // QSV_MAX_WAIT before a priority boost.
+        minSliceMS        = 1           // Shortest advertised scheduler timeslice in milliseconds.
+        maxSliceMS        = 16          // Longest advertised scheduler timeslice in milliseconds.
+        timerInterval     = pmTickUnits // QSV_TIMER_INTERVAL in tenths of a millisecond.
+        foregroundSession = 1           // The guest's own foreground session.
+        rootProcess       = 1           // Account for the owner of the child process slots.
     )
 
     if p[0] < qsvMaxPathLength || p[1] > qsvInt10Enabled ||
@@ -168,7 +165,7 @@ func (m *Machine) dosQuerySysInfo(p params) int {
         return rcInvalidParameter
     }
 
-    //QSV values model one Warp 4 session independently of host resources
+    //QSV values describe the current guest without exposing host addresses
     info := [qsvInt10Enabled + 1]int{
         qsvMaxPathLength:       guestPathBytes,
         qsvMaxTextSessions:     textSessions,
@@ -183,28 +180,35 @@ func (m *Machine) dosQuerySysInfo(p params) int {
         qsvVersionMajor:        warpMajor,
         qsvVersionMinor:        warpMinor,
         qsvTotPhysMem:          physicalMemory,
-        qsvTotResMem:           residentMemory,
+        qsvTotResMem:           min(systemResidentBytes, physicalMemory),
         qsvTimerInterval:       timerInterval,
         qsvMaxCompLength:       guestComponentBytes,
         qsvForegroundFSSession: foregroundSession,
         qsvForegroundProcess:   m.word(pib),
         qsvNumProcessors:       m.Processors(),
-        qsvMaxHighPrMem:        noHighArena,
-        qsvMaxHighShMem:        noHighArena,
         qsvMaxProcesses:        rootProcess + len(m.toolsRunning),
-        qsvVirtualAddressLimit: virtualAddressLimit >> mibShift,
+        qsvVirtualAddressLimit: m.addressLimit() / bytesPerMiB,
     }
 
     if p[0] <= qsvMaxShMem && p[1] >= qsvTotAvailMem {
-        free, largest := m.availableMemory(false)
+        _, largest := m.availableMemory(lowMemory, false)
 
-        //virtual address space beyond the RAM budget is not free physical memory
-        info[qsvTotAvailMem] = max(0, residentHeapBytes - (heapBytes - free))
+        info[qsvTotAvailMem] = m.freeRAM()
         info[qsvMaxPrMem] = largest
         info[qsvMaxShMem] = info[qsvMaxPrMem]
 
         if m.parent != nil {
-            _, info[qsvMaxShMem] = m.availableMemory(true)
+            _, info[qsvMaxShMem] = m.availableMemory(lowMemory, true)
+        }
+    }
+
+    if p[0] <= qsvMaxHighShMem && p[1] >= qsvMaxHighPrMem {
+        _, largest := m.availableMemory(m.highMemory(false), false)
+        info[qsvMaxHighPrMem] = largest
+        info[qsvMaxHighShMem] = largest
+
+        if m.parent != nil {
+            _, info[qsvMaxHighShMem] = m.availableMemory(m.highMemory(true), true)
         }
     }
 

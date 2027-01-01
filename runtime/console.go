@@ -59,6 +59,10 @@ func (m *Machine) flatToSel(addr int) int {
 
 // tilePointer aliases a 64 KiB guest tile and preserves its linear offset.
 func (m *Machine) tilePointer(addr int) int {
+    if addr < nullPointer || addr >= tileAddressLimit {
+        return nullPointer
+    }
+
     base := addr & -tileBytes
 
     //preserve the loader's executable selector for a tiled code object

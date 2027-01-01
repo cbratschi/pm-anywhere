@@ -7,7 +7,7 @@ import "unsafe"
 const (
     localTableBit = 1 << 2          // Selector bit 2 chooses the local descriptor table.
     ldtBase       = gdt + tileBytes // Private read-only table before the GIS.
-    ldtBytes      = virtualAddressLimit / tileBytes * descriptorBytes
+    ldtBytes      = tileAddressLimit / tileBytes * descriptorBytes
 )
 
 // localTiles contains only data segments. A selector provides address

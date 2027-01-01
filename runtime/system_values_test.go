@@ -160,7 +160,6 @@ func TestVirtualSystemInfo(t *testing.T) {
         values   = rasterPage
         size     = (last - first + 1) * dwordBytes
         output   = values + size
-        limitMiB = 512              // QSV_VIRTUALADDRESSLIMIT is not a byte count.
         uptime   = 37 * time.Second // Keep boot-relative ticks distinct from wall time.
     )
 
@@ -190,10 +189,15 @@ func TestVirtualSystemInfo(t *testing.T) {
         t.Fatal("wall clock and boot-relative clocks disagree")
     }
 
+    lowBlock := min(maxAllocationBytes, heapBytes)
+    highBlock := virtualAddressLimit - tileAddressLimit
+    residentHeapBytes := max(0, physicalMemory - systemResidentBytes)
+
     if value(qsvTotPhysMem) != physicalMemory ||
         value(qsvTotResMem) + value(qsvTotAvailMem) != physicalMemory ||
-        value(qsvMaxPrMem) != maxAllocationBytes || value(qsvMaxShMem) != maxAllocationBytes ||
-        value(qsvVirtualAddressLimit) != limitMiB || value(qsvNumProcessors) != m.Processors() ||
+        value(qsvMaxPrMem) != lowBlock || value(qsvMaxShMem) != lowBlock ||
+        value(qsvMaxHighPrMem) != highBlock || value(qsvMaxHighShMem) != highBlock ||
+        value(qsvVirtualAddressLimit) * bytesPerMiB != virtualAddressLimit || value(qsvNumProcessors) != m.Processors() ||
         value(qsvMaxProcesses) != maxChildProcesses + 1 {
         t.Fatal("inconsistent virtual machine capacities")
     }
@@ -203,6 +207,11 @@ func TestVirtualSystemInfo(t *testing.T) {
         m.freePages(m.word(output)) != rcOK || m.dosQuerySysInfo(query) != rcOK ||
         value(qsvTotAvailMem) != residentHeapBytes {
         t.Fatal("QSV_TOTAVAILMEM did not track the guest allocation")
+    }
+
+    if nativeHeap {
+        //native capacity follows actual RAM instead of the portable paging budget
+        return
     }
 
     //model full resident allocations without committing their backing store
@@ -231,8 +240,8 @@ func TestSharedHeapGaps(t *testing.T) {
     parent := Machine{alloc: map[int]int{middle: parentSize}}
     child := Machine{parent: &parent, alloc: map[int]int{heap: page, middle: page}}
 
-    free, largest := child.availableMemory(true)
-    private, _ := child.availableMemory(false)
+    free, largest := child.availableMemory(lowMemory, true)
+    private, _ := child.availableMemory(lowMemory, false)
 
     if free != heapBytes - parentSize - page || largest != min(maxAllocationBytes, heapBytes / 2 - page) ||
         private != heapBytes - 2 * page {

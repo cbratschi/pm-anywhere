@@ -748,8 +748,8 @@ func (m *Machine) runInteractive(yield func(error) bool) {
 // runSlice advances to a blocking import, processor exit or guest fault.
 func (m *Machine) runSlice() (err error) {
     const (
-        cacheTestFactor = 2 // Maximum scratch capacity in multiples of advertised RAM.
-        shortYieldLimit = 8 // One-millisecond worker sleeps allowed per host turn.
+        extendedScratchBytes = 128 * bytesPerMiB // Independent of physical RAM and capped to the virtual drive budget.
+        shortYieldLimit      = 8                 // One-millisecond worker sleeps allowed per host turn.
     )
 
     if m.stopped {
@@ -778,9 +778,8 @@ func (m *Machine) runSlice() (err error) {
     if !m.initialized {
         m.initialized = true
 
-        if m.Profile.ExtendedScratch {
-            //a cache test writes up to twice the virtual machine's reported physical RAM
-            m.Drive.scratch = cacheTestFactor * physicalMemory
+        if m.Profile.ExtendedScratch && !nativeHeap {
+            m.Drive.scratch = extendedScratchBytes
         }
 
         if m.Profile.VirtualMedia {

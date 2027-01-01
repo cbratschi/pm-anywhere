@@ -437,6 +437,7 @@ func TestMemoryQuery(t *testing.T) {
         flags           = count + dwordBytes
         allocationBytes = 3 * page // A decommitted page between two accessible pages.
         committedAccess = pagCommit | dataPermissions
+        probeLength     = 1 // One byte at the start of the missing page.
     )
 
     m := newAPIMachine(t)
@@ -474,7 +475,11 @@ func TestMemoryQuery(t *testing.T) {
         }
     }
 
-    if m.word(base + page) != 0 || m.dosFreeMem(params{base}) != 0 ||
+    var probe byte
+
+    if memRead(m.handle, uint64(base + page), &probe, probeLength) == ucSuccess ||
+        m.dosSetMem(params{base + page, page, pagCommit | pagDefault}) != rcOK ||
+        m.word(base + page) != 0 || m.dosFreeMem(params{base}) != rcOK ||
         callOrdinal(t, m, "DOSCALLS.306", base, count, flags) != 0 ||
         m.word(flags) != pagFree {
         t.Fatal("released bytes or page attributes were retained")

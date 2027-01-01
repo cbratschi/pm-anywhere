@@ -39,7 +39,7 @@ func (lane *workerCPU) pageAccess(base int) int {
         }
     }
 
-    if base >= heap && base < heap + heapBytes {
+    if base >= heap && base < heap + heapBytes || base >= tileAddressLimit && base < m.addressLimit() {
         for start, size := range m.alloc {
             if base >= start && base + page <= start + size {
                 block := m.allocationPages(start)
