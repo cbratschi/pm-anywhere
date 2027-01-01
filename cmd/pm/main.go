@@ -50,6 +50,7 @@ type options struct {
     libraryDir                      string   // Explicit private OS/2 dependency store.
     workspaceDir                    string
     systemDir                       string      // Opt-in persistent system shared by installed guest programs.
+    guestCommands                   bool        // Explicit opt-in for an installed PM root to run guest commands.
     initialSize                     image.Point // Requested client extent in PM pels. The zero point preserves the guest's request.
     starterFiles                    bool        // Populate missing examples without replacing saved documents.
     headless, inspect, apis, trace  bool
@@ -181,6 +182,12 @@ func main() {
     launcherCatalog := flag.String("launcher-catalog", "", "optional local guest catalog JSON for -launcher")
 
     flag.StringVar(&o.workspaceDir, "workspace", "", "persist guest C: and mount choices in an explicitly selected profile directory")
+    flag.BoolVar(
+        &o.guestCommands,
+        "guest-commands",
+        false,
+        "let an installed PM program run guest commands on its virtual C: with -system-drive",
+    )
     flag.StringVar(&o.systemDir, "system-drive", "", "use a shared virtual C: in this directory, with a guest EXE name or -import to add files")
 
     parseMount := func(value string, rw bool) error {
@@ -317,7 +324,7 @@ func main() {
     o.Theme = strings.ToLower(o.Theme)
 
     if *launcher {
-        if flag.NArg() != 0 || o.systemDir != "" || o.example != "" ||
+        if flag.NArg() != 0 || o.systemDir != "" || o.guestCommands || o.example != "" ||
             o.zipFolder || o.starterFiles || o.initialSize != (image.Point{}) ||
             len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 || len(o.environment) != 0 ||
             o.headless || o.apis || o.inspect || o.fileBrowser || o.bitmap ||
@@ -549,6 +556,10 @@ func start(o options) (int, error) {
 
     if o.zipFolder && (o.example != "" || o.fileBrowser || !strings.EqualFold(filepath.Ext(o.path), ".zip")) {
         return launchFailure, fmt.Errorf("-zip-folder requires an explicit ZIP file")
+    }
+
+    if o.guestCommands && (o.systemDir == "" || o.path == "" || o.terminal) {
+        return launchFailure, fmt.Errorf("-guest-commands requires a PM program on -system-drive")
     }
 
     if o.terminal && o.stdin {
@@ -961,11 +972,11 @@ func runGuest(o options, m *pm.Machine, profile *workspace.Profile) (int, error)
         if err := m.EnableWindowedTerminal(); err != nil {
             return launchFailure, err
         }
+    }
 
-        if o.systemDir != "" {
-            if err := m.EnableCommandSession(); err != nil {
-                return launchFailure, err
-            }
+    if o.systemDir != "" && (o.terminal || o.guestCommands) {
+        if err := m.EnableCommandSession(); err != nil {
+            return launchFailure, err
         }
     }
 

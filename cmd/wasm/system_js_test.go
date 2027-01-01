@@ -196,6 +196,10 @@ func TestBrowserInstalledProgram(t *testing.T) {
     next := append(launch, js.ValueOf(programPath), sessionBytes(image), js.ValueOf(document), sessionBytes([]byte(contents)))
 
     for _, stage := range []string{"import", "reopen"} {
+        if stage == "reopen" {
+            selection.Set("mode", "pm-command")
+        }
+
         result := action(js.Undefined(), next)
 
         for range turns {

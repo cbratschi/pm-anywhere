@@ -164,14 +164,17 @@ func populateSystem(drive *pm.Drive, snapshot js.Value, inputs []js.Value) error
 }
 
 // installedProgram prepares a new offline boot from an optional snapshot
-// and user-supplied files. Only an explicit command session can start other
-// programs on this drive. Each launch has fresh handles and permissions.
+// and user-supplied files. A PM launcher can hand its initial window to a
+// related PM child. Guest commands require an explicit command mode.
+// Each launch has fresh handles and permissions.
 func installedProgram(selection js.Value, inputs []js.Value) (*pm.Machine, error) {
     name := launchOption(selection, "program")
     mode := launchOption(selection, "mode")
 
-    if name == "" || (mode != "pm" && mode != "vio" && mode != "command") {
-        return nil, errors.New("select an installed program and pm, vio or command mode")
+    graphical := mode == "pm" || mode == "pm-command"
+
+    if name == "" || !graphical && mode != "vio" && mode != "command" {
+        return nil, errors.New("select an installed program and pm, pm-command, vio or command mode")
     }
 
     drive, err := pm.NewSystemDrive()
@@ -194,11 +197,11 @@ func installedProgram(selection js.Value, inputs []js.Value) (*pm.Machine, error
 
     configureMedia(m)
 
-    if mode != "pm" {
+    if !graphical {
         err = m.EnableWindowedTerminal()
     }
 
-    if err == nil && mode == "command" {
+    if err == nil && (mode == "command" || mode == "pm-command") {
         err = m.EnableCommandSession()
     }
 

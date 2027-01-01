@@ -83,6 +83,18 @@ func TestSystemDriveLaunch(t *testing.T) {
         }
     }
 
+    for _, choice := range []options{
+        {guestCommands: true, path: "EDITOR.EXE"},
+        {guestCommands: true, systemDir: system},
+        {guestCommands: true, systemDir: system, terminal: true, path: "EDITOR.EXE"},
+    } {
+        choice.Options = setup.Options
+
+        if _, err := start(choice); err == nil || !strings.Contains(err.Error(), "-guest-commands") {
+            t.Fatal("accepted guest command access without an installed PM program", err)
+        }
+    }
+
     for _, input := range programs {
         guest := setup
         guest.imports = nil
