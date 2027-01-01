@@ -70,6 +70,7 @@ const (
     rcBadEXEFormat        = 193 // ERROR_BAD_EXE_FORMAT
     rcInvalidSignal       = 209 // ERROR_INVALID_SIGNAL_NUMBER
     rcThreadNotTerminated = 294 // ERROR_THREAD_NOT_TERMINATED
+    rcInitRoutineFailed   = 295 // ERROR_INIT_ROUTINE_FAILED
     rcInvalidPID          = 303 // ERROR_INVALID_PROCID
     rcInvalidTID          = 309 // ERROR_INVALID_THREADID
     rcCriticalOverflow    = 484 // ERROR_CRITSEC_OVERFLOW

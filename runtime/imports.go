@@ -232,16 +232,7 @@ func (m *Machine) bindImports(keys []string) exportFlags {
     m.defaultProc = nullPointer
 
     for index, key := range keys {
-        spec := exports.resolve(key)
-
-        if spec == nil {
-            spec = &flatExport{
-                key:  key,
-                name: key,
-                call: (*Machine).unsupportedImport,
-            }
-        }
-
+        spec := importSpec(key)
         m.imports[index] = boundImport{flatExport: spec}
         flags |= spec.flags
 
@@ -251,6 +242,19 @@ func (m *Machine) bindImports(keys []string) exportFlags {
     }
 
     return flags
+}
+
+// importSpec retains an unresolved LX symbol until its first actual call.
+func importSpec(key string) *flatExport {
+    if spec := exports.resolve(key); spec != nil {
+        return spec
+    }
+
+    return &flatExport{
+        key:  key,
+        name: key,
+        call: (*Machine).unsupportedImport,
+    }
 }
 
 // unsupportedImport preserves the original LX key when a guest attempts

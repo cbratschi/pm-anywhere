@@ -30,11 +30,19 @@ type linker struct {
     budget, nextBase int
 }
 
+// maxGuestLibraries bounds the recursive DLL search and retained LX images.
+const maxGuestLibraries = 32
+
 // link shares a bounded import table and address space across LX modules.
-func link(data []byte, files map[string][]byte) (im *Image, err error) {
+func link(data []byte, files map[string][]byte) (*Image, error) {
+    return linkProcess(data, files, nil)
+}
+
+// linkProcess optionally keeps the resolved addresses and remaining fixup
+// budget for subsequent DosLoadModule calls on an installed system drive.
+func linkProcess(data []byte, files map[string][]byte, state *linker) (im *Image, err error) {
     const (
-        maxModuleFixups   = 250_000 // Shared relocation budget for the complete LX process.
-        maxGuestLibraries = 32      // Bound recursive module loading and retained images.
+        maxModuleFixups = 250_000 // Shared relocation budget for the complete LX process.
     )
 
     defer fault(&err)
@@ -54,7 +62,7 @@ func link(data []byte, files map[string][]byte) (im *Image, err error) {
         key, ok := strings.CutSuffix(strings.ToUpper(name), ".DLL")
 
         check(
-            ok && len(key) > 0 && !strings.ContainsAny(key, "\\/:\x00") && len(b) > 0 && len(b) <= maxFile,
+            ok && len(key) > 0 && !strings.ContainsAny(key, "\\/:\x00") && len(b) > 0 && (nativeHeap || len(b) <= maxFile),
             "invalid guest library %q",
             name,
         )
@@ -81,6 +89,12 @@ func link(data []byte, files map[string][]byte) (im *Image, err error) {
         im.portIO = im.portIO || lib.image.portIO
     }
 
+    if state != nil {
+        //all initial modules are linked, no raw file slices may outlive the input scope
+        l.files = nil
+        *state = l
+    }
+
     return im, nil
 }
 
@@ -102,7 +116,7 @@ func (l *linker) farAddress(base, offset int) int {
 // Imported call gates execute with the same virtual devices as internal
 // gates. A system function instead receives one packed Pascal return stub.
 func (l *linker) resolveFar(module, key string, ord int) int {
-    if name := guestModuleKey(module); l.files[name] != nil {
+    if name := guestModuleKey(module); l.loaded[name] != nil || l.files[name] != nil {
         im := l.loadLibrary(name)
 
         if ord == lookupByName {
@@ -163,7 +177,7 @@ func (l *linker) resolve(module, key string, ord int) int {
         return addr
     }
 
-    if name := guestModuleKey(module); l.files[name] != nil {
+    if name := guestModuleKey(module); l.loaded[name] != nil || l.files[name] != nil {
         im := l.loadLibrary(name)
 
         if ord == lookupByName {

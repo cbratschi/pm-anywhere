@@ -11,6 +11,7 @@ type processState struct {
     sessionSlots  int               // Remaining independent starts during the current command.
     programs      map[string][]byte // Original PM candidates from the selected archive, separate from the drive.
     starts        []*SessionStart   // Validated requests in DosStartSession order.
+    boot          *bootConfig       // Non-nil only when using an installed system drive.
     profiles      profileStore      // PMSHAPI handles and settings shared by the guest's threads.
 
     environment    []string     // Explicit CP850-compatible overrides retained across VIO selection.

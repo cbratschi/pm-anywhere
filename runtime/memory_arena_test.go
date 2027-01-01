@@ -102,6 +102,62 @@ func TestNativeHighMemory(t *testing.T) {
     }
 }
 
+// TestMemoryBootLimit checks the same CONFIG.SYS on both adapters.
+// Portable CPUs keep their bounded low heap even when the file permits more.
+func TestMemoryBootLimit(t *testing.T) {
+    const (
+        bootMiB      = 1024             // Restrict the virtual system to one GiB.
+        large        = 96 * bytesPerMiB // Larger than the previous 80 MiB native heap.
+        output       = rasterPage
+        privateFlags = pagCommit | dataPermissions
+        queryBytes   = dwordBytes * (qsvVirtualAddressLimit - qsvMaxHighPrMem + 1)
+    )
+
+    m := newAPIMachine(t)
+    m.Drive.files["C:\\CONFIG.SYS"] = []byte("VIRTUALADDRESSLIMIT=1024\r\n")
+    boot, err := m.Drive.bootSettings()
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    m.process.boot = &boot
+    limit := min(bootMiB * bytesPerMiB, virtualAddressLimit)
+    request := params{qsvMaxHighPrMem, qsvVirtualAddressLimit, output, queryBytes}
+
+    if m.dosQuerySysInfo(request) != rcOK || m.word(output) != limit - tileAddressLimit ||
+        m.word(output + queryBytes - dwordBytes) != limit / bytesPerMiB {
+        t.Fatal("CONFIG.SYS and QSV high-memory values disagree")
+    }
+
+    if !nativeHeap {
+        if m.dosAllocMem(params{output, large, privateFlags | objAny}) != rcNotEnoughMemory ||
+            m.dosAllocMem(params{output, page, privateFlags | objAny}) != rcOK || m.word(output) != heap {
+            t.Fatal("portable address or memory limit bypassed")
+        }
+
+        return
+    }
+
+    if m.dosAllocMem(params{output, large, privateFlags | objAny | objTile}) != rcOK || m.word(output) != heap {
+        t.Fatal("a large tiled object did not fit in low native memory")
+    }
+
+    end := heap + large - dwordBytes
+
+    m.words(end, large)
+
+    if m.dosSetMem(params{heap + large / 2, page, pagDecommit}) != rcOK ||
+        m.word(end) != large || m.dosFreeMem(params{heap}) != rcOK {
+        t.Fatal("lost data across a large mapping boundary")
+    }
+
+    if m.dosAllocMem(params{output, large, objAny | dataPermissions}) != rcOK || m.word(output) != tileAddressLimit ||
+        m.dosQuerySysInfo(request) != rcOK || m.word(output) != limit - tileAddressLimit - large {
+        t.Fatal("high arena did not account for the entire reservation")
+    }
+}
+
 // TestSharedSparseMemory checks both directions of the process snapshot
 // transfer. Memory is independent of the file-size limit. A receiving
 // process may fill a hole without committing it in the allocating guest.

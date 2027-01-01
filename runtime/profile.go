@@ -4,6 +4,7 @@ import (
     "bytes"
     "math"
     "strconv"
+    "unicode/utf8"
 )
 
 // The predefined HINI values are guest ULONGs from PMSHL.H. PM Reference I,
@@ -45,16 +46,18 @@ func (m *Machine) prfQueryProfile(p params) int {
     userBuffer := m.word(packet + nameAddress)
     system := m.word(packet + systemName)
     systemBuffer := m.word(packet + systemName + nameAddress)
-    userBytes := len(userProfilePath) + singleUnit
-    systemBytes := len(systemProfilePath) + singleUnit
+    userPath := m.process.profiles.profilePath(hiniUserProfile)
+    systemPath := m.process.profiles.profilePath(hiniSystemProfile)
+    userBytes := utf8.RuneCountInString(userPath) + singleUnit
+    systemBytes := utf8.RuneCountInString(systemPath) + singleUnit
 
     if user != sizeOnly && !m.guestBuffer(userBuffer, min(user, userBytes), writeAccess) ||
         system != sizeOnly && !m.guestBuffer(systemBuffer, min(system, systemBytes), writeAccess) {
         return m.pmFailure(pmerrInvalidParm)
     }
 
-    m.putText(userBuffer, userProfilePath, user)
-    m.putText(systemBuffer, systemProfilePath, system)
+    m.putText(userBuffer, userPath, user)
+    m.putText(systemBuffer, systemPath, system)
     m.words(packet, userBytes)
     m.words(packet + systemName, systemBytes)
 
@@ -73,7 +76,7 @@ func (m *Machine) prfOpenProfile(p params) int {
     name := decode(raw[:len(raw) - singleUnit])
     path := m.Drive.resolve(name)
 
-    if path == userProfilePath || path == systemProfilePath {
+    if path == m.process.profiles.profilePath(hiniUserProfile) || path == m.process.profiles.profilePath(hiniSystemProfile) {
         return m.pmFailure(pmerrSystemOrUserINI)
     }
 

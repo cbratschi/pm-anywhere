@@ -64,14 +64,20 @@ func (m *Machine) moduleHandle(name string) int {
     return nullHandle
 }
 
-// dosLoadModule pins a supported virtual system module or returns the
-// existing handle of a linked guest library for the life of the process.
+// dosLoadModule pins a system module, returns an existing guest handle
+// or loads a library from the explicitly selected guest system drive.
+// The optional failure buffer and its byte count precede the module name.
 func (m *Machine) dosLoadModule(p params) int {
     if p[3] == nullPointer {
         return rcInvalidParameter
     }
 
-    handle := m.moduleHandle(m.pathText(p[2]))
+    name := m.pathText(p[2])
+    handle := m.moduleHandle(name)
+
+    if handle == nullHandle && m.process.boot != nil {
+        return m.loadInstalledModule(name, p[3], p[0], p[1])
+    }
 
     if handle == nullHandle {
         return rcModuleNotFound

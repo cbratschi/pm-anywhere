@@ -38,7 +38,13 @@ func (m *Machine) SetEnvironment(entries []string) (err error) {
         positions[name] = i
     }
 
-    for _, entry := range entries {
+    overrides := entries
+
+    if boot := m.process.boot; boot != nil {
+        overrides = slices.Concat(boot.environment, entries)
+    }
+
+    for _, entry := range overrides {
         name, value, found := strings.Cut(entry, "=")
 
         if !found || name == "" || strings.ContainsAny(entry, "\x00\r\n") {

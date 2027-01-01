@@ -1,6 +1,7 @@
 package pm
 
 import (
+    "cmp"
     "maps"
     "slices"
 )
@@ -24,6 +25,8 @@ const (
 // profileStore maps process-local HINIs to canonical guest paths. Multiple
 // handles for one file observe the same committed values on the drive.
 type profileStore struct {
+    user    string // Explicit CONFIG.SYS paths override the boot defaults.
+    system  string
     handles map[int]string
     serial  int // Keep retired handle values invalid.
 }
@@ -67,10 +70,10 @@ func (m *Machine) profileNames(p params) (profileName, bool) {
 func (s *profileStore) profilePath(handle int) string {
     switch handle {
         case hiniProfile, hiniUserProfile:
-            return userProfilePath
+            return cmp.Or(s.user, userProfilePath)
 
         case hiniSystemProfile:
-            return systemProfilePath
+            return cmp.Or(s.system, systemProfilePath)
 
         default:
             return s.handles[handle]
@@ -105,7 +108,7 @@ func (m *Machine) queryProfile(p params) ([]byte, int) {
     var second profileValues
 
     if p[0] == hiniProfile {
-        second, code = m.loadProfile(systemProfilePath)
+        second, code = m.loadProfile(m.process.profiles.profilePath(hiniSystemProfile))
 
         if code != rcOK {
             return nil, code

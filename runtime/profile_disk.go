@@ -295,6 +295,10 @@ func (m *Machine) loadProfile(path string) (profileValues, int) {
         return make(profileValues), rcOK
     }
 
+    if m.Drive.fileSize(path) > iniMaxBytes {
+        return nil, pmerrOpeningINIFile
+    }
+
     values, ok := decodeProfile(data)
 
     if !ok {
@@ -326,7 +330,8 @@ func (m *Machine) saveProfile(path string, values profileValues) int {
     }
 
     if !d.dirs[parentDir(path)] {
-        if path != userProfilePath && path != systemProfilePath {
+        if path != m.process.profiles.profilePath(hiniUserProfile) &&
+            path != m.process.profiles.profilePath(hiniSystemProfile) {
             return pmerrOpeningINIFile
         }
 
@@ -340,6 +345,8 @@ func (m *Machine) saveProfile(path string, values profileValues) int {
     if _, found := d.files[path]; !found {
         d.metadata[path] = newFileMetadata(fileArchived)
     }
+
+    d.dropBacking(path)
 
     d.files[path] = data
 

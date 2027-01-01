@@ -223,7 +223,63 @@ func newMachineInFolder(
     directory map[string][]byte,
     sessionFolder string,
 ) (m *Machine, err error) {
-    im, err := link(data, libraries)
+    drive, err := NewSystemDrive()
+
+    if err != nil {
+        return nil, err
+    }
+
+    defer func() {
+        if err != nil {
+            drive.Close()
+        }
+    }()
+
+    if directory != nil {
+        if err := drive.installApplication(name, directory); err != nil {
+            return nil, err
+        }
+    } else if sessionFolder != "" {
+        drive.cwd['C'] = sessionFolder
+    }
+
+    program, err := drive.Put(name, data)
+
+    if err != nil {
+        return nil, err
+    }
+
+    locations := make(map[string]string, len(libraries))
+
+    for filename, b := range libraries {
+        path, err := drive.Put(filename, b)
+
+        if err != nil {
+            return nil, err
+        }
+
+        locations[strings.ToUpper(filename)] = path
+    }
+
+    return drive.startImage(program, data, args, libraries, locations, nil)
+}
+
+// startImage maps an LX program and its selected DLLs without modifying
+// their directory entries, contents, timestamps or extended attributes.
+// Both package launches and installed programs use this startup path.
+func (d *Drive) startImage(
+    name string,
+    data []byte,
+    args string,
+    libraries map[string][]byte,
+    locations map[string]string,
+    loader *linker,
+) (m *Machine, err error) {
+    if !guestPathFits(name) {
+        return nil, fmt.Errorf("program path outside OS/2 code page 850: %q", name)
+    }
+
+    im, err := linkProcess(data, libraries, loader)
 
     if err != nil {
         return nil, err
@@ -231,7 +287,8 @@ func newMachineInFolder(
 
     m = &Machine{
         Image:        im,
-        Drive:        NewDrive(),
+        Drive:        d,
+        Name:         name,
         timerOrigin:  time.Now(),
         Presentation: newPresentation(),
         alloc:        map[int]int{},
@@ -254,42 +311,15 @@ func newMachineInFolder(
     }(m)
     defer fault(&err)
 
-    if err := m.Drive.installSystemFiles(); err != nil {
-        return nil, err
-    }
+    for i := range im.libraries {
+        lib := &im.libraries[i]
+        path := locations[strings.TrimPrefix(lib.name, "C:\\")]
 
-    if directory != nil {
-        if err := m.Drive.installApplication(name, directory); err != nil {
-            return nil, err
+        if path == "" || !guestPathFits(path) {
+            return nil, fmt.Errorf("invalid OS/2 library path for %q", lib.name)
         }
-    } else if sessionFolder != "" {
-        m.Drive.cwd['C'] = sessionFolder
-    }
 
-    if m.Drive.cwd['C'] != "" {
-        for i := range im.libraries {
-            lib := &im.libraries[i]
-            lib.name = m.Drive.resolve(strings.TrimPrefix(lib.name, "C:\\"))
-        }
-    }
-
-    m.Name, err = m.Drive.Put(name, data)
-
-    must(err)
-
-    //the PIB and module queries must return byte-addressable paths
-    if !guestPathFits(m.Name) {
-        return nil, fmt.Errorf("program path outside OS/2 code page 850: %q", name)
-    }
-
-    for filename, b := range libraries {
-        path, err := m.Drive.Put(filename, b)
-
-        must(err)
-
-        if !guestPathFits(path) {
-            return nil, fmt.Errorf("library path outside OS/2 code page 850: %q", filename)
-        }
+        lib.name = path
     }
 
     flags := m.bindImports(im.Imports)
@@ -1366,7 +1396,9 @@ func (m *Machine) execute() bool {
 
         slot := m.importAt(addr)
 
-        check(slot != nil, "unexpected guest interrupt at %#x", addr)
+        if slot == nil {
+            panic(fmt.Errorf("unexpected guest interrupt at %#x", addr))
+        }
 
         m.Calls++
 

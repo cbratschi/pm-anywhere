@@ -28,8 +28,13 @@ func usableRAM(host uint64) int {
     return int(min(host, virtualAddressLimit)) & -page
 }
 
-// addressLimit returns the exclusive end of the flat OS/2 address space.
+// addressLimit returns the exclusive end of this process's flat OS/2
+// address space. An installed system may choose a lower boot limit.
 func (m *Machine) addressLimit() int {
+    if boot := m.process.boot; boot != nil && boot.addressLimit != 0 {
+        return boot.addressLimit
+    }
+
     return virtualAddressLimit
 }
 
