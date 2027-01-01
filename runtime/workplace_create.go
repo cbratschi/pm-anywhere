@@ -213,6 +213,12 @@ func (m *Machine) winCreateObject(p params) int {
     class, title := m.text(p[0]), m.text(p[1])
     setup, location, flags := m.text(p[2]), m.text(p[3]), p[4]
 
+    return m.createWorkplaceObject(class, title, setup, location, flags)
+}
+
+// createWorkplaceObject shares validation, IDs and durable profile updates
+// between WinCreateObject and an explicit registration by the user.
+func (m *Machine) createWorkplaceObject(class, title, setup, location string, flags int) int {
     if flags < coFailIfExists || flags > coUpdateIfExists {
         return m.pmFailure(wperrInvalidFlags)
     }
