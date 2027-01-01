@@ -12,6 +12,7 @@ import (
 // drawingState contains the current attributes and mappings saved by GpiSavePS.
 // Region and palette handles remain references to the original resources.
 type drawingState struct {
+    codePage    int // Code page for LCID_DEFAULT on this presentation space.
     model       affine
     defaultView affine           // CVTC_DEFAULTPAGE to CVTC_PAGE, independent of the device viewport.
     view        image.Rectangle  // Presentation page in device pixels.

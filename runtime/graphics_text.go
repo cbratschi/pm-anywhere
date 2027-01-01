@@ -162,17 +162,18 @@ func (m *Machine) gpiQueryFontMetrics(p params) int {
 
 // gpiQueryWidthTable returns pixel advances for a bounded sequence of byte values.
 func (m *Machine) gpiQueryWidthTable(p params) int {
-    const byteValues = 1 << byteBits // CP850 has one width per possible byte.
+    const byteValues = 1 << byteBits // One width per possible single-byte character.
 
-    if p[1] > byteMask || p[2] > byteValues - p[1] {
+    if p[1] < 0 || p[1] > byteMask || p[2] < 0 || p[2] > byteValues - p[1] {
         return pmFalse
     }
 
     widths := make([]int, p[2])
     metrics := m.face(p[0]).Metrics()
+    table := m.graphicsPage(p[0])
 
     for i := range widths {
-        widths[i] = metrics.Width(decode([]byte{byte(p[1] + i)}))
+        widths[i] = metrics.Width(string(table.decode[byte(p[1] + i)]))
     }
 
     m.words(p[3], widths...)
@@ -180,29 +181,85 @@ func (m *Machine) gpiQueryWidthTable(p params) int {
     return pmTrue
 }
 
-// gpiQueryCharStringPos writes one origin per byte and the final advance as POINTL
-// coordinates.
+// gpiQueryCharStringPos writes character origins from the current position
+// without advancing the presentation space.
 func (m *Machine) gpiQueryCharStringPos(p params) int {
-    if p[2] > maxMeasuredBytes || p[5] == nullPointer {
-        return pmFalse
+    return m.stringPositions(p[0], m.positions[p[0]], p[1], p[2], p[3], p[4], p[5])
+}
+
+// gpiQueryCharStringPosAt uses the supplied start point instead of the pen.
+func (m *Machine) gpiQueryCharStringPosAt(p params) int {
+    if !m.guestBuffer(p[1], pointBytes, readAccess) {
+        return m.pmFailure(pmerrInvalidParm)
     }
 
-    var position pair
+    return m.stringPositions(p[0], m.gpiPoint(p[1]), p[2], p[3], p[4], p[5], p[6])
+}
 
-    metrics := m.face(p[0]).Metrics()
-    text := m.read(p[3], p[2])
-    points := make([]byte, pointBytes * (len(text) + 1))
+// stringPositions writes one POINTL per SBCS character plus the final
+// concatenation point. The input arrays may overlap the caller's result.
+func (m *Machine) stringPositions(h int, at pair, options, count, data, increments, result int) int {
+    const (
+        vector       = 0x0002 // CHS_VECTOR supplies a signed LONG per character.
+        maxPositions = 512    // OS/2 GPI character limit per positioning query.
+    )
 
-    for i := 0; i <= len(text); i++ {
-        le.PutUint32(points[pointBytes * i:], uint32(position[0]))
-        le.PutUint32(points[pointBytes * i + dwordBytes:], uint32(position[1]))
+    if m.checkedSpace(h) == nil {
+        return m.pmFailure(pmerrInvHPS)
+    }
 
-        if i < len(text) {
-            position[0] += metrics.Measure(text[i : i + 1])
+    if count < 0 || count > maxPositions {
+        return m.pmFailure(pmerrInvLengthOrCount)
+    }
+
+    supplied := options & vector != 0
+    size := (count + 1) * pointBytes
+
+    if !m.guestBuffer(result, size, writeAccess) ||
+        count > 0 && !m.guestBuffer(data, count, readAccess) ||
+        supplied && count > 0 && !m.guestBuffer(increments, count * dwordBytes, readAccess) {
+        return m.pmFailure(pmerrInvalidParm)
+    }
+
+    face := m.gpiFace(h)
+    metrics := face.Metrics()
+    table := m.graphicsPage(h)
+    points := make([]byte, size)
+
+    var text, advances []byte
+
+    if count > 0 {
+        if supplied {
+            advances = m.read(increments, count * dwordBytes)
+        } else {
+            text = m.read(data, count)
         }
     }
 
-    m.write(p[5], points)
+    for i := range count + 1 {
+        le.PutUint32(points[pointBytes * i:], uint32(at[0]))
+        le.PutUint32(points[pointBytes * i + dwordBytes:], uint32(at[1]))
+
+        if i == count {
+            break
+        }
+
+        var advance int
+
+        if supplied {
+            advance = max(0, int(int32(le.Uint32(advances[dwordBytes * i:]))))
+        } else {
+            advance = metrics.Width(string(table.decode[text[i]]))
+        }
+
+        if face.Vertical {
+            at[1] += advance
+        } else {
+            at[0] += advance
+        }
+    }
+
+    m.write(result, points)
 
     return pmTrue
 }
@@ -224,7 +281,7 @@ func (m *Machine) gpiQueryTextBox(p params) int {
     width := 0
 
     if p[1] > 0 {
-        width = f.Measure(m.read(p[2], p[1]))
+        width = f.Width(m.graphicsString(p[0], m.read(p[2], p[1])))
     }
 
     top, bottom := face.Slant(f.Ascent), face.Slant(-f.Descent)
@@ -274,4 +331,68 @@ func (m *Machine) setCharacterVector(h, field, addr int) int {
     m.setPrimitive(h, charPrimitive, field, value, value == (pair{}))
 
     return pmTrue
+}
+
+// gpiSetCp selects the single-byte code page of the default character
+// set. Logical fonts and the calling message queue retain their encodings.
+func (m *Machine) gpiSetCp(p params) int {
+    space := m.checkedSpace(p[0])
+
+    if space == nil {
+        return m.pmFailure(pmerrInvHPS)
+    }
+
+    if _, installed := pathPages[p[1]]; !installed {
+        return m.pmFailure(pmerrInvCodepage)
+    }
+
+    space.codePage = p[1]
+
+    return pmTrue
+}
+
+// gpiQueryCp returns the default character set's code page for this PS.
+func (m *Machine) gpiQueryCp(p params) int {
+    space := m.checkedSpace(p[0])
+
+    if space == nil {
+        return m.pmFailure(pmerrInvHPS)
+    }
+
+    if space.codePage == defaultCodePage {
+        return m.processCodePage()
+    }
+
+    return space.codePage
+}
+
+// graphicsPage resolves the single-byte translation table once per GPI
+// operation. Logical fonts retain the existing CP850 character mapping.
+func (m *Machine) graphicsPage(h int) *pmBytePage {
+    if m.values[pair{h, psCharSet}] != defaultSetID {
+        return pmTextPages[guestCodePage]
+    }
+
+    if s := m.spaces[h]; s != nil && s.codePage != defaultCodePage {
+        return pmTextPages[s.codePage]
+    }
+
+    return pmTextPages[m.processCodePage()]
+}
+
+// graphicsString decodes counted bytes using the selected character set.
+func (m *Machine) graphicsString(h int, raw []byte) string {
+    table := m.graphicsPage(h)
+
+    if table == pmTextPages[guestCodePage] {
+        return decode(raw)
+    }
+
+    letters := make([]rune, len(raw))
+
+    for i, value := range raw {
+        letters[i] = table.decode[value]
+    }
+
+    return string(letters)
 }

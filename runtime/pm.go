@@ -841,7 +841,7 @@ func (m *Machine) drawText(hwnd, point, length, data int, underscore bool) int {
     run := TextRun{
         Window: hwnd,
         Y:      y,
-        Text:   decode(raw),
+        Text:   m.graphicsString(hwnd, raw),
         Align:  m.values[pair{hwnd, psTextAlignX}],
         Font:   face,
     }
@@ -865,9 +865,9 @@ func (m *Machine) drawText(hwnd, point, length, data int, underscore bool) int {
     }
 
     if face.Vertical {
-        at[1] += metrics.Measure(raw)
+        at[1] += metrics.Width(run.Text)
     } else {
-        at[0] += metrics.Measure(raw)
+        at[0] += metrics.Width(run.Text)
     }
 
     m.positions[hwnd] = at

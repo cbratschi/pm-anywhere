@@ -17,6 +17,7 @@ import (
     "golang.org/x/image/math/fixed"
     "golang.org/x/image/vector"
     "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/vio"
 )
 
 // Face describes one logical character box. The zero value selects the
@@ -352,13 +353,24 @@ type textCell struct {
 }
 
 // cell measures text from additional PM code pages without changing the
-// CP850 byte tables used for DOS and existing application fonts.
+// CP850 byte tables used for DOS and existing application fonts. Preserve
+// the original cell advance when substituting a PC display symbol.
 func (m *Metrics) cell(r rune) textCell {
+    const (
+        pcRight = 0x10 // CP850 right-pointing triangle, U+25BA.
+        pcLeft  = 0x11 // CP850 left-pointing triangle, U+25C4.
+    )
+
     b, ok := charmap.CodePage850.EncodeRune(r)
     cell := textCell{code: b, advance: m.widths[b]}
 
     if ok {
-        return cell
+        if b != pcRight && b != pcLeft || m.glyphs[b] != missingGlyph ||
+            m.bitmap != nil && m.outline == nil {
+            return cell
+        }
+
+        r, _ = vio.DisplaySymbol(b)
     }
 
     var buf sfnt.Buffer
@@ -371,6 +383,10 @@ func (m *Metrics) cell(r rune) textCell {
     }
 
     cell.supplement = id
+
+    if ok {
+        return cell
+    }
 
     if m.Fixed {
         cell.advance = m.Average

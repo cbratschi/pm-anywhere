@@ -70,6 +70,18 @@ func TestWorkplace(t *testing.T) {
     }
 }
 
+// TestPCArrowAdvances checks that rendering the two PC control symbols as
+// arrows preserves the application's original CP850 layout.
+func TestPCArrowAdvances(t *testing.T) {
+    const arrows = "\x10\x11" // PC right and left triangles.
+
+    metrics := Default.Metrics()
+
+    if metrics.Width(arrows) != metrics.Measure([]byte(arrows)) {
+        t.Fatal("directional symbols changed the original byte advances")
+    }
+}
+
 // TestSupplementalGlyphs verifies PM's PC symbols at normal and fractional
 // scale with no privately installed screen font.
 func TestSupplementalGlyphs(t *testing.T) {
@@ -92,7 +104,7 @@ func checkCalculatorGlyphs(t *testing.T) {
     for _, dpi := range []int{logicalDPI, scaled} {
         masks := make(map[string]rune)
 
-        for _, symbol := range "?π↔∙•" {
+        for _, symbol := range "?π↔∙•\x10\x11" {
             strip := painter.Draw(Default, string(symbol), ink, dpi, limit)
 
             if strip == nil || strip.Bounds().Empty() || bytes.Equal(strip.Pix, make([]byte, len(strip.Pix))) {

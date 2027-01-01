@@ -107,6 +107,11 @@ func (m *Machine) gpiCharStringAt(p params) int {
     return m.drawText(p[0], p[1], p[2], p[3], false)
 }
 
+// gpiCharStringPos draws positioned text from the current pen location.
+func (m *Machine) gpiCharStringPos(p params) int {
+    return m.gpiCharStringPosAt(params{p[0], nullPointer, p[1], p[2], p[3], p[4], p[5]})
+}
+
 // gpiCharStringPosAt draws positioned text with the requested underscore and returns
 // its byte count.
 func (m *Machine) gpiCharStringPosAt(p params) int {

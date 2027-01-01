@@ -3,6 +3,8 @@ package pm
 import (
     "image"
     "unicode/utf8"
+
+    "pmanywhere/internal/pmfont"
 )
 
 // eraseTextCells paints the opaque WinDrawText background and removes
@@ -36,7 +38,8 @@ func (p *Presentation) eraseTextCells(h int, area image.Rectangle, ink int) bool
 // dropCoveredText removes a glyph run only when the opaque fill covers
 // every visible pel in its cell. A clipped suffix cannot leave stale
 // text behind when a frame narrows. Exact fixed-width edits retain the
-// neighboring glyphs. Keep other partial and offscreen runs.
+// neighboring glyphs. A partial edge fill clips the same strip in place
+// without changing the advance of the surviving glyphs.
 func (p *Presentation) dropCoveredText(h int, area image.Rectangle) {
     if p.eraseFixedRow(h, area) {
         return
@@ -57,6 +60,10 @@ func (p *Presentation) dropCoveredText(h int, area image.Rectangle) {
                 if cell.In(area) || !visible.Empty() && visible.In(area) {
                     continue
                 }
+
+                if area.Min.Y <= run.Y && area.Max.Y >= top && run.eraseTextEdge(cell, area) {
+                    continue
+                }
             }
         }
 
@@ -66,6 +73,85 @@ func (p *Presentation) dropCoveredText(h int, area image.Rectangle) {
     clear(p.Labels[len(kept):])
 
     p.Labels = kept
+}
+
+// eraseTextEdge clips a full-height overwrite at one end of a retained
+// label. Return true if no pixels remain. The clip is relative to the
+// original cell, so neither alignment nor fractional scaling can move.
+func (r *TextRun) eraseTextEdge(cell, area image.Rectangle) bool {
+    clip := r.clip
+
+    if clip.Empty() {
+        clip = cell.Sub(cell.Min)
+    }
+
+    band := area.Sub(cell.Min)
+
+    if band.Max.X <= clip.Min.X || band.Min.X >= clip.Max.X {
+        return false
+    }
+
+    if band.Min.X <= clip.Min.X {
+        clip.Min.X = band.Max.X
+    } else if band.Max.X >= clip.Max.X {
+        clip.Max.X = band.Min.X
+    } else {
+        return false
+    }
+
+    r.clip = clip
+
+    return clip.Empty()
+}
+
+// windowLine returns the visible bytes and the number consumed by one
+// DT_WORDBREAK call. PM treats CRLF as one break, excludes trailing blanks
+// from the measured width and always makes progress on an oversized word.
+func windowLine(raw []byte, metrics *pmfont.Metrics, width int, mnemonic bool) (visible, consumed int) {
+    advance := 0
+
+    for consumed < len(raw) {
+        for consumed < len(raw) && raw[consumed] == ' ' {
+            consumed++
+        }
+
+        advance += metrics.Measure(raw[visible:consumed])
+
+        if consumed == len(raw) {
+            break
+        }
+
+        if raw[consumed] == '\n' || raw[consumed] == '\r' {
+            consumed++
+
+            if raw[consumed - 1] == '\r' && consumed < len(raw) && raw[consumed] == '\n' {
+                consumed++
+            }
+
+            break
+        }
+
+        end := consumed
+
+        for end < len(raw) && raw[end] != ' ' && raw[end] != '\r' && raw[end] != '\n' {
+            if mnemonic && raw[end] == '~' && end + 1 < len(raw) &&
+                raw[end + 1] != '\r' && raw[end + 1] != '\n' {
+                end++
+            }
+
+            advance += metrics.Measure(raw[end : end + 1])
+
+            end++
+        }
+
+        if visible != 0 && advance > width {
+            break
+        }
+
+        visible, consumed = end, end
+    }
+
+    return visible, consumed
 }
 
 // windowText shares measured extents with GpiQueryTextBox. DT_MNEMONIC
@@ -81,8 +167,22 @@ func (m *Machine) windowText(p params) int {
         return 0
     }
 
+    face := m.face(h)
+
+    if style & dtTextAttrs != 0 {
+        face = m.gpiFace(h)
+    }
+
+    metrics := face.Metrics()
     data := m.read(ptr, n)
     mnemonic := -1
+
+    if style & dtWordBreak != 0 {
+        available := int(int32(m.word(rect + pointBytes))) - int(int32(m.word(rect)))
+        visible, consumed := windowLine(data, metrics, available, style & dtMnemonic != 0)
+        data = data[:visible]
+        n = consumed
+    }
 
     if style & dtMnemonic != 0 {
         buf := make([]byte, 0, len(data))
@@ -102,13 +202,6 @@ func (m *Machine) windowText(p params) int {
         data = buf
     }
 
-    face := m.face(h)
-
-    if style & dtTextAttrs != 0 {
-        face = m.gpiFace(h)
-    }
-
-    metrics := face.Metrics()
     width, height := metrics.Measure(data), metrics.Height()
     at := func(off int) int {
         return int(int32(m.word(rect + off)))
