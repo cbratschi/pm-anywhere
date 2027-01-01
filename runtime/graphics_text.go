@@ -1,5 +1,7 @@
 package pm
 
+import "unicode/utf8"
+
 // gpiQueryNumberSetIds counts active font and pattern identifiers without writing any
 // output arrays.
 func (m *Machine) gpiQueryNumberSetIds(p params) int {
@@ -168,6 +170,11 @@ func (m *Machine) gpiQueryWidthTable(p params) int {
         return pmFalse
     }
 
+    if m.graphicsUTF8(p[0]) && p[1] + p[2] > utf8.RuneSelf {
+        //a high byte alone cannot identify a UTF-8 glyph
+        return m.pmFailure(pmerrInvCodepage)
+    }
+
     widths := make([]int, p[2])
     metrics := m.face(p[0]).Metrics()
     table := m.graphicsPage(p[0])
@@ -196,7 +203,7 @@ func (m *Machine) gpiQueryCharStringPosAt(p params) int {
     return m.stringPositions(p[0], m.gpiPoint(p[1]), p[2], p[3], p[4], p[5], p[6])
 }
 
-// stringPositions writes one POINTL per SBCS character plus the final
+// stringPositions writes one POINTL per decoded character plus the final
 // concatenation point. The input arrays may overlap the caller's result.
 func (m *Machine) stringPositions(h int, at pair, options, count, data, increments, result int) int {
     const (
@@ -212,29 +219,39 @@ func (m *Machine) stringPositions(h int, at pair, options, count, data, incremen
         return m.pmFailure(pmerrInvLengthOrCount)
     }
 
+    if count > 0 && !m.guestBuffer(data, count, readAccess) {
+        return m.pmFailure(pmerrInvalidParm)
+    }
+
     supplied := options & vector != 0
+    table := m.graphicsPage(h)
+
+    var text, advances []byte
+    var characters []rune
+
+    if count > 0 && (m.graphicsUTF8(h) || !supplied) {
+        text = m.read(data, count)
+
+        if m.graphicsUTF8(h) {
+            characters = []rune(m.graphicsString(h, text))
+            count = len(characters)
+        }
+    }
+
     size := (count + 1) * pointBytes
 
     if !m.guestBuffer(result, size, writeAccess) ||
-        count > 0 && !m.guestBuffer(data, count, readAccess) ||
         supplied && count > 0 && !m.guestBuffer(increments, count * dwordBytes, readAccess) {
         return m.pmFailure(pmerrInvalidParm)
     }
 
+    if supplied && count > 0 {
+        advances = m.read(increments, count * dwordBytes)
+    }
+
     face := m.gpiFace(h)
     metrics := face.Metrics()
-    table := m.graphicsPage(h)
     points := make([]byte, size)
-
-    var text, advances []byte
-
-    if count > 0 {
-        if supplied {
-            advances = m.read(increments, count * dwordBytes)
-        } else {
-            text = m.read(data, count)
-        }
-    }
 
     for i := range count + 1 {
         le.PutUint32(points[pointBytes * i:], uint32(at[0]))
@@ -248,6 +265,8 @@ func (m *Machine) stringPositions(h int, at pair, options, count, data, incremen
 
         if supplied {
             advance = max(0, int(int32(le.Uint32(advances[dwordBytes * i:]))))
+        } else if characters != nil {
+            advance = metrics.Width(string(characters[i]))
         } else {
             advance = metrics.Width(string(table.decode[text[i]]))
         }
@@ -333,7 +352,7 @@ func (m *Machine) setCharacterVector(h, field, addr int) int {
     return pmTrue
 }
 
-// gpiSetCp selects the single-byte code page of the default character
+// gpiSetCp selects the code page of the default character
 // set. Logical fonts and the calling message queue retain their encodings.
 func (m *Machine) gpiSetCp(p params) int {
     space := m.checkedSpace(p[0])
@@ -342,7 +361,7 @@ func (m *Machine) gpiSetCp(p params) int {
         return m.pmFailure(pmerrInvHPS)
     }
 
-    if _, installed := pathPages[p[1]]; !installed {
+    if _, installed := pathPages[p[1]]; !installed && p[1] != utf8CodePage {
         return m.pmFailure(pmerrInvCodepage)
     }
 
@@ -366,6 +385,14 @@ func (m *Machine) gpiQueryCp(p params) int {
     return space.codePage
 }
 
+// graphicsUTF8 reports whether the default GPI character set on this PS
+// accepts IBM-1208 text. The PM message queue remains independent.
+func (m *Machine) graphicsUTF8(h int) bool {
+    space := m.spaces[h]
+
+    return space != nil && space.codePage == utf8CodePage && m.values[pair{h, psCharSet}] == defaultSetID
+}
+
 // graphicsPage resolves the single-byte translation table once per GPI
 // operation. Logical fonts retain the existing CP850 character mapping.
 func (m *Machine) graphicsPage(h int) *pmBytePage {
@@ -373,7 +400,7 @@ func (m *Machine) graphicsPage(h int) *pmBytePage {
         return pmTextPages[guestCodePage]
     }
 
-    if s := m.spaces[h]; s != nil && s.codePage != defaultCodePage {
+    if s := m.spaces[h]; s != nil && s.codePage != defaultCodePage && s.codePage != utf8CodePage {
         return pmTextPages[s.codePage]
     }
 
@@ -382,6 +409,15 @@ func (m *Machine) graphicsPage(h int) *pmBytePage {
 
 // graphicsString decodes counted bytes using the selected character set.
 func (m *Machine) graphicsString(h int, raw []byte) string {
+    if m.graphicsUTF8(h) {
+        if utf8.Valid(raw) {
+            return string(raw)
+        }
+
+        //preserve one replacement glyph for each invalid input byte
+        return string([]rune(string(raw)))
+    }
+
     table := m.graphicsPage(h)
 
     if table == pmTextPages[guestCodePage] {

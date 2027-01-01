@@ -16,6 +16,7 @@ import (
 // The two substitution arrays reserve sixteen bytes each in the 32-bit ABI.
 const (
     uconvLengths    = dwordBytes
+    uconvMaxBytes   = uconvLengths + 1 // mb_max_len follows mb_min_len.
     uconvScheme     = uconvLengths + 4
     uconvOptions    = uconvScheme + wordBytes
     uconvState      = uconvOptions + 1
@@ -44,6 +45,7 @@ const (
     dspDisplay        = 0                 // DSPMASK_DISPLAY
     dspCRLF           = 1 << '\r' | 1 << '\n' // DSPMASK_CRLF
     esidPC            = 0x3100            // ESID_sbcs_pc
+    esidUTF8          = 0x7807            // ESID_utf_8 in OS/2 UCONV.H.
     esidWindows       = 0x4105            // ESID_sbcs_windows
     endianSystem      = 0
     endianBig         = 0xfeff
@@ -66,12 +68,14 @@ type uconvObject struct {
     wide           uint16
 }
 
-// newUconv builds the documented default conversion for a supported SBCS.
+// newUconv builds a default SBCS or UTF-8 converter with private settings.
 func newUconv(codePage int) *uconvObject {
     scheme := uint16(esidPC)
 
     if codePage == windowsWestern {
         scheme = esidWindows
+    } else if codePage == utf8CodePage {
+        scheme = esidUTF8
     }
 
     return &uconvObject{
@@ -94,6 +98,10 @@ func (c *uconvObject) attributes() []byte {
 
     for i := uconvLengths; i < uconvScheme; i++ {
         data[i] = singleUnit
+    }
+
+    if c.scheme == esidUTF8 {
+        data[uconvMaxBytes] = ucsUTF8Bytes
     }
 
     le.PutUint16(data[uconvScheme:], c.scheme)

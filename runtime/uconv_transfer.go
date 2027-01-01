@@ -95,6 +95,18 @@ func (m *Machine) convertTerminated(p params, fromUCS bool) int {
         effective.options |= substituteFromUCS
     }
 
+    if object.scheme == esidUTF8 {
+        result := m.convertUTF8(&effective, source, maxWideUnits, room, fromUCS, true)
+
+        if len(result.data) != 0 && !m.guestBuffer(target, len(result.data), writeAccess) {
+            return ulsInvalid
+        }
+
+        m.write(target, result.data)
+
+        return result.status
+    }
+
     data, ended, ok := m.unicodeUnits(source, min(room, maxWideUnits), width)
 
     if !ok {
@@ -161,13 +173,26 @@ func (m *Machine) convertStream(p params, fromUCS bool) int {
         read, write = write, read
     }
 
-    count := min(left, room, maxWideUnits)
-
-    if count < 0 || count > 0 && !m.guestBuffer(src, count * read, readAccess) {
+    if left < 0 || room < 0 {
         return ulsInvalid
     }
 
-    converted, replaced, rc := object.convert(m.read(src, count * read), fromUCS)
+    var transfer conversionResult
+
+    if object.scheme == esidUTF8 {
+        transfer = m.convertUTF8(object, src, left, room, fromUCS, false)
+    } else {
+        count := min(left, room, maxWideUnits)
+
+        if count > 0 && !m.guestBuffer(src, count * read, readAccess) {
+            return ulsInvalid
+        }
+
+        transfer.data, transfer.replaced, transfer.status = object.convert(m.read(src, count * read), fromUCS)
+        transfer.consumed = len(transfer.data) / write
+    }
+
+    converted := transfer.data
     done := len(converted) / write
 
     if done > 0 && !m.guestBuffer(dst, len(converted), writeAccess) {
@@ -175,20 +200,20 @@ func (m *Machine) convertStream(p params, fromUCS bool) int {
     }
 
     m.write(dst, converted)
-    m.words(p[input], src + done * read)
-    m.words(p[inputLeft], left - done)
+    m.words(p[input], src + transfer.consumed * read)
+    m.words(p[inputLeft], left - transfer.consumed)
     m.words(p[output], dst + len(converted))
     m.words(p[outputLeft], room - done)
 
     if p[substitutions] != nullPointer {
-        m.words(p[substitutions], replaced)
+        m.words(p[substitutions], transfer.replaced)
     }
 
-    if rc == rcOK && done < left {
+    if transfer.status == rcOK && transfer.consumed < left {
         return ulsBufferFull
     }
 
-    return rc
+    return transfer.status
 }
 
 // convert shares character mapping, byte order and substitution policy

@@ -212,7 +212,7 @@ func (m *Machine) uniMapCpToUcsCp(p params) int {
         cp = m.processCodePage()
     }
 
-    if singleBytePages[cp] == nil {
+    if cp != utf8CodePage && singleBytePages[cp] == nil {
         return ulsInvalid
     }
 
@@ -265,34 +265,49 @@ func (m *Machine) uniCreateUconvObject(p params) int {
         table = converterName(m.processCodePage())
     }
 
-    for cp := range singleBytePages {
-        if !strings.EqualFold(table, converterName(cp)) {
-            continue
-        }
+    cp, ok := converterPage(table)
 
-        object := newUconv(cp)
-
-        if rc := object.setModifiers(modifiers); rc != rcOK {
-            return rc
-        }
-
-        if len(m.nls.converters) >= maxObjects {
-            return ulsNoMemory
-        }
-
-        if m.nls.converters == nil {
-            m.nls.converters = make(map[int]*uconvObject)
-        }
-
-        handle := m.next()
-        m.nls.converters[handle] = object
-
-        m.words(p[1], handle)
-
-        return rcOK
+    if !ok {
+        return ulsInvalid
     }
 
-    return ulsInvalid
+    object := newUconv(cp)
+
+    if rc := object.setModifiers(modifiers); rc != rcOK {
+        return rc
+    }
+
+    if len(m.nls.converters) >= maxObjects {
+        return ulsNoMemory
+    }
+
+    if m.nls.converters == nil {
+        m.nls.converters = make(map[int]*uconvObject)
+    }
+
+    handle := m.next()
+    m.nls.converters[handle] = object
+
+    m.words(p[1], handle)
+
+    return rcOK
+}
+
+// converterPage handles named OS/2 ULS converters independently of the
+// much smaller set of prepared process and PM queue code pages.
+func converterPage(name string) (int, bool) {
+    if strings.EqualFold(name, converterName(utf8CodePage)) ||
+        strings.EqualFold(name, "UTF-8") || strings.EqualFold(name, "UTF8") {
+        return utf8CodePage, true
+    }
+
+    for cp := range singleBytePages {
+        if strings.EqualFold(name, converterName(cp)) {
+            return cp, true
+        }
+    }
+
+    return 0, false
 }
 
 // uniFreeUconvObject retires one handle, leaving other converters intact.
@@ -339,14 +354,22 @@ func (m *Machine) uniQueryUconvObject(p params) int {
         table := make([]byte, tableBytes)
 
         for i := range table {
-            table[i] = singleUnit
+            table[i] = object.leadLength(byte(i))
         }
 
         m.write(first, table)
     }
 
     if other != nullPointer {
-        m.write(other, make([]byte, tableBytes))
+        table := make([]byte, tableBytes)
+
+        if object.scheme == esidUTF8 {
+            for i := utf8Continuation; i < utf8Lead; i++ {
+                table[i] = singleUnit
+            }
+        }
+
+        m.write(other, table)
     }
 
     if ranges != nullPointer {
