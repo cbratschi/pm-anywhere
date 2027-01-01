@@ -9,14 +9,16 @@ import (
 // desktopFolder backs <WP_DESKTOP> on the virtual system drive.
 // wpMenuIDFind identifies WPMENUID_FIND in the Toolkit's WPOBJECT.H.
 const (
-    desktopFolder = "C:\\DESKTOP"
-    wpMenuIDFind  = 8
+    desktopFolder       = "C:\\DESKTOP"
+    wpMenuIDFind        = 8
+    maxWorkplaceObjects = 1024 // Bound the number of live guest objects per shell.
 )
 
-// workplaceObject is a file or folder on the virtual drive. Setup strings
-// can assign a stable object ID, a display title and private icon metadata.
+// workplaceObject represents a file, a folder or an abstract shell object.
+// Programs and shadows belong to a folder without occupying a DOS file.
 type workplaceObject struct {
-    path       string
+    path       string // Own path for files and folders, containing folder for abstract objects.
+    class      string // Empty for a transient file system handle.
     properties map[string]string
 }
 
@@ -27,23 +29,16 @@ type workplaceState map[int]*workplaceObject
 // queryObject resolves an OS/2 object ID or file name to a session handle.
 // The virtual desktop folder is created only when explicitly requested.
 func (m *Machine) queryObject(name string) int {
+    m.loadWorkplace()
+
     name = strings.ToUpper(name)
 
-    if name == "<WP_DESKTOP>" {
-        name = desktopFolder
-
-        if _, exists := m.Drive.files[name]; exists {
-            return 0
+    if folder, system := workplaceFolders[name]; system {
+        if !m.ensureSystemFolder(folder) {
+            return nullHandle
         }
 
-        if !m.Drive.dirs[name] {
-            if len(m.Drive.dirs) >= maxDriveDirectories {
-                return nullHandle
-            }
-
-            m.Drive.dirs[name] = true
-            m.Drive.metadata[name] = newFileMetadata(fileDirectory)
-        }
+        name = folder
     } else if strings.HasPrefix(name, "<") {
         for handle, obj := range m.workplace {
             if obj.properties["OBJECTID"] == name && m.objectExists(obj.path) {
@@ -61,17 +56,13 @@ func (m *Machine) queryObject(name string) int {
     }
 
     for handle, obj := range m.workplace {
-        if obj.path == key {
+        if !obj.abstract() && obj.path == key {
             return handle
         }
     }
 
-    if len(m.workplace) >= 1024 {
+    if len(m.workplace) >= maxWorkplaceObjects {
         return 0
-    }
-
-    if m.workplace == nil {
-        m.workplace = make(workplaceState)
     }
 
     handle := m.next()
@@ -90,13 +81,11 @@ func (m *Machine) objectExists(name string) bool {
     return file || m.Drive.dirs[name]
 }
 
-// setObjectData validates the entire setup string before applying properties
-// or dispatching a folder command. Find also works on read-only folders.
-// Unsupported commands, in particular program execution, never reach the host.
-func (m *Machine) setObjectData(obj *workplaceObject, setup string) int {
+// objectProperties validates a setup string without mutating the live object.
+// A requested folder command is returned separately from stored properties.
+func (m *Machine) objectProperties(obj *workplaceObject, setup string, replaced *workplaceObject) (map[string]string, bool) {
     properties := maps.Clone(obj.properties)
     find := false
-    changed := false
 
     for field := range strings.SplitSeq(setup, ";") {
         if strings.TrimSpace(field) == "" {
@@ -106,15 +95,15 @@ func (m *Machine) setObjectData(obj *workplaceObject, setup string) int {
         key, value, found := strings.Cut(field, "=")
 
         if !found {
-            return 0
+            return nil, false
         }
 
         key = strings.ToUpper(strings.TrimSpace(key))
 
         switch key {
             case "MENUITEMSELECTED":
-                if find || strings.TrimSpace(value) != strconv.Itoa(wpMenuIDFind) {
-                    return pmFalse
+                if find || obj.abstract() || strings.TrimSpace(value) != strconv.Itoa(wpMenuIDFind) {
+                    return nil, false
                 }
 
                 find = true
@@ -124,26 +113,55 @@ func (m *Machine) setObjectData(obj *workplaceObject, setup string) int {
             case "OBJECTID":
                 value = strings.ToUpper(value)
 
-                if len(value) < 3 || value[0] != '<' || !strings.HasSuffix(value, ">") ||
-                    value == "<WP_DESKTOP>" {
-                    return 0
+                if !validObjectID(value) {
+                    return nil, false
                 }
 
                 for _, existing := range m.workplace {
-                    if existing != obj && existing.properties[key] == value {
-                        return 0
+                    if existing != replaced && existing.properties[key] == value {
+                        return nil, false
                     }
                 }
 
-            case "TITLE", "ICONFILE", "BACKGROUND", "ICONPOS", "NODELETE", "NOCOPY", "NOMOVE":
+            case "SHADOWID":
+                value = strings.ToUpper(value)
+
+                if obj.class != wpShadow || value == "" {
+                    return nil, false
+                }
+
+            case "EXENAME", "PARAMETERS", "PROGTYPE", "STARTUPDIR":
+                if obj.class != wpProgram {
+                    return nil, false
+                }
+
+            case "TITLE", "ICONFILE", "BACKGROUND", "ICONPOS", "NODELETE", "NOCOPY", "NOMOVE",
+                "NOPRINT", "HIDEBUTTON", "MINWIN", "CCVIEW", "DEFAULTVIEW":
                 //these properties belong exclusively to the virtual object
 
             default:
-                return 0
+                return nil, false
         }
 
         properties[key] = value
-        changed = true
+    }
+
+    return properties, find
+}
+
+// setObjectData commits validated properties or dispatches a folder command.
+// Find works on read-only folders and never invokes a host command.
+func (m *Machine) setObjectData(handle int, obj *workplaceObject, setup string) int {
+    properties, find := m.objectProperties(obj, setup, obj)
+
+    if properties == nil || !m.validShadow(obj, properties) {
+        return pmFalse
+    }
+
+    changed := !maps.Equal(properties, obj.properties)
+
+    if !changed && !find && strings.Trim(setup, " ;") != "" {
+        return pmTrue
     }
 
     if changed && !m.Drive.writablePath(obj.path) || !changed && !find {
@@ -155,7 +173,14 @@ func (m *Machine) setObjectData(obj *workplaceObject, setup string) int {
     }
 
     if changed {
-        obj.properties = properties
+        updated := *obj
+        updated.properties = properties
+
+        if obj.class != "" && !m.storeWorkplaceObject(handle, &updated) {
+            return pmFalse
+        }
+
+        *obj = updated
     }
 
     return pmTrue
@@ -166,7 +191,7 @@ func (m *Machine) setObjectData(obj *workplaceObject, setup string) int {
 func (m *Machine) transferObject(handle, folder int, move bool) int {
     source, destination := m.workplace[handle], m.workplace[folder]
 
-    if destination == nil || !m.Drive.dirs[destination.path] ||
+    if source.abstract() || destination == nil || destination.abstract() || !m.Drive.dirs[destination.path] ||
         !m.Drive.writablePath(destination.path) || m.Drive.dirs[source.path] {
         return 0
     }
@@ -189,7 +214,7 @@ func (m *Machine) transferObject(handle, folder int, move bool) int {
         return handle
     }
 
-    if len(m.workplace) >= 1024 || strings.EqualFold(source.properties["NOCOPY"], "YES") {
+    if len(m.workplace) >= maxWorkplaceObjects || strings.EqualFold(source.properties["NOCOPY"], "YES") {
         return 0
     }
 
@@ -224,6 +249,8 @@ const (
 // reuse. No WPFolder view or document association is registered in this
 // session. A new wpOpen request cannot start a program or a host shell.
 func (m *Machine) winOpenObject(p params) int {
+    m.loadWorkplace()
+
     obj := m.workplace[p[0]]
 
     if obj == nil || !m.objectExists(obj.path) {
@@ -244,17 +271,21 @@ func (m *Machine) winOpenObject(p params) int {
 
 // winSetObjectData applies supported properties or folder commands to a live guest object.
 func (m *Machine) winSetObjectData(p params) int {
+    m.loadWorkplace()
+
     obj := m.workplace[p[0]]
 
     if obj == nil || !m.objectExists(obj.path) {
         return pmFalse
     }
 
-    return m.setObjectData(obj, m.text(p[1]))
+    return m.setObjectData(p[0], obj, m.text(p[1]))
 }
 
 // winMoveObject moves a virtual object to a validated guest folder.
 func (m *Machine) winMoveObject(p params) int {
+    m.loadWorkplace()
+
     obj := m.workplace[p[0]]
 
     if obj == nil || !m.objectExists(obj.path) {
@@ -270,6 +301,8 @@ func (m *Machine) winMoveObject(p params) int {
 
 // winCopyObject copies an object inside the writable guest drive.
 func (m *Machine) winCopyObject(p params) int {
+    m.loadWorkplace()
+
     obj := m.workplace[p[0]]
 
     if obj == nil || !m.objectExists(obj.path) {
@@ -286,6 +319,8 @@ func (m *Machine) winCopyObject(p params) int {
 // winDestroyObject removes a writable and unprotected object without touching any
 // host file.
 func (m *Machine) winDestroyObject(p params) int {
+    m.loadWorkplace()
+
     obj := m.workplace[p[0]]
 
     if obj == nil || !m.objectExists(obj.path) {
@@ -296,8 +331,12 @@ func (m *Machine) winDestroyObject(p params) int {
         return pmFalse
     }
 
-    if m.Drive.dirs[obj.path] {
-        if obj.path == desktopFolder || m.Drive.removeDirectory(obj.path) != rcOK {
+    if obj.abstract() {
+        if !m.storeWorkplaceObject(p[0], nil) {
+            return pmFalse
+        }
+    } else if m.Drive.dirs[obj.path] {
+        if !m.destroyWorkplaceFolder(p[0], obj) {
             return pmFalse
         }
     } else if m.Drive.changeFile(obj.path, "", false) != rcOK {
@@ -307,4 +346,41 @@ func (m *Machine) winDestroyObject(p params) int {
     delete(m.workplace, p[0])
 
     return pmTrue
+}
+
+// destroyWorkplaceFolder protects system folders and rejects nonempty
+// containers. Restore the directory atomically if the profile is read-only.
+func (m *Machine) destroyWorkplaceFolder(handle int, obj *workplaceObject) bool {
+    for _, reserved := range workplaceFolders {
+        if obj.path == reserved {
+            return false
+        }
+    }
+
+    for _, other := range m.workplace {
+        if other.abstract() && other.path == obj.path {
+            return false
+        }
+    }
+
+    drive := m.Drive
+    metadata := drive.metadata[obj.path]
+    ea, hasEA := drive.ea[obj.path]
+
+    if drive.removeDirectory(obj.path) != rcOK {
+        return false
+    }
+
+    if obj.class == "" || m.storeWorkplaceObject(handle, nil) {
+        return true
+    }
+
+    drive.dirs[obj.path] = true
+    drive.metadata[obj.path] = metadata
+
+    if hasEA {
+        drive.ea[obj.path] = ea
+    }
+
+    return false
 }
