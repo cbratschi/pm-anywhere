@@ -16,6 +16,7 @@ type guestServices struct {
     switches     map[int][]byte // Packed SWCNTRL entries in guest handle order.
     help         map[int]*helpInstance
     rexx         map[string]rexxEntry
+    rexxExits    []rexxExit  // Exit names and function names occupy independent SAA tables.
     som          *somRuntime // Class metadata and identifiers private to this guest.
     metafiles    map[int][]byte
     fileIcons    map[int]*image.RGBA
@@ -124,7 +125,7 @@ const (
     rexxMissing     = 30
     rexxBadModule   = 40
     rexxBadExport   = 50
-    rexxBadName     = 70
+    rexxBadType     = 70  // RXFUNC_BADTYPE for invalid registration or invocation arguments.
     rexxNameBytes   = 250 // Maximum external function name in bytes.
     rexxSlots       = 256 // Bound registrations in a single guest.
     rexxExportBytes = 255 // LX length-prefixed export.
@@ -143,12 +144,10 @@ func (m *Machine) rexxRegisterFunctionExe(p params) int {
 // registerRexxFunction shares one case-insensitive table between DLL and
 // executable functions. Preserve the first definition on a duplicate.
 func (m *Machine) registerRexxFunction(p params, callback bool) int {
-    const instructionByte = 1 // Probe the first opcode of the guest handler.
+    name := strings.ToUpper(m.rexxName(p[0], rexxNameBytes))
 
-    name := strings.ToUpper(m.text(p[0]))
-
-    if name == "" || len(name) > rexxNameBytes {
-        return rexxBadName
+    if name == "" {
+        return rexxBadType
     }
 
     functions := m.services.rexx
@@ -162,25 +161,10 @@ func (m *Machine) registerRexxFunction(p params, callback bool) int {
         return rexxFull
     }
 
-    var entry rexxEntry
+    entry, rc := m.rexxRegistration(p, callback)
 
-    if callback {
-        if p[1] == nullPointer || !m.guestBuffer(p[1], instructionByte, executeAccess) {
-            return rexxBadExport
-        }
-
-        entry.address = p[1]
-    } else {
-        entry.module = m.text(p[1])
-        entry.export = m.text(p[2])
-
-        if entry.module == "" || len(entry.module) > guestPathBytes {
-            return rexxBadModule
-        }
-
-        if entry.export == "" || len(entry.export) > rexxExportBytes {
-            return rexxBadExport
-        }
+    if rc != rcOK {
+        return rc
     }
 
     if functions == nil {
@@ -202,10 +186,10 @@ func (m *Machine) rexxQueryFunction(p params) int {
 
 // registeredRexxFunction returns the canonical key and its REXX status.
 func (m *Machine) registeredRexxFunction(address int) (string, int) {
-    name := strings.ToUpper(m.text(address))
+    name := strings.ToUpper(m.rexxName(address, rexxNameBytes))
 
-    if name == "" || len(name) > rexxNameBytes {
-        return "", rexxBadName
+    if name == "" {
+        return "", rexxBadType
     }
 
     if _, exists := m.services.rexx[name]; !exists {
