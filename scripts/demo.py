@@ -1,11 +1,12 @@
-"""Rebuild the repository demo from public assets, independent of any local kit."""
+"""Rebuild a local offline demo from public assets, independent of any local kit."""
 
 import shutil
 import tempfile
 from pathlib import Path
 
 from offline import ROOT, offline_files
-from package import public_files, write_manifest
+from package import DESKTOP_FILES, STATIC, public_files, write_manifest
+from release_checks import check_offline
 
 
 def main():
@@ -15,7 +16,16 @@ def main():
         inputs = public_files()
         inputs['demos/index.json'] = write_manifest(work / 'index.json')
 
-        for name, path in offline_files(inputs, work).items():
+        files = offline_files(inputs, work)
+        expected = {
+            name for name in STATIC
+            if name.endswith('.wasm') or name.startswith('demos/') or name == 'pascal/vp21b279.zip'
+        }
+        expected.update(name for name in DESKTOP_FILES if not name.endswith('.png'))
+        expected.add('demos/index.json')
+        check_offline(files['offline-data.js'].read_bytes(), expected)
+
+        for name, path in files.items():
             # The complete ZIP is already present under web/pascal and in offline-data.js.
             if name == 'pascal/vp21b279.zip':
                 continue

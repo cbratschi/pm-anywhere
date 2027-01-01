@@ -21,10 +21,10 @@ class ReleaseChecks(unittest.TestCase):
     """Keep the public archive, demo and upload directory independent of the build host."""
 
     def test_windows_entry_points(self):
-        """Ship a single native program, the web server and working command shortcuts."""
+        """Ship a single native program, with working command shortcuts."""
         executables = {name for name in package.WINDOWS if name.endswith('.exe')}
 
-        self.assertEqual(executables, {'PMAnywhere.exe', 'PMAnywhereWeb.exe'})
+        self.assertEqual(executables, {'PMAnywhere.exe'})
         self.assertTrue({'pm', 'CommandPrompt', 'BitmapViewer', 'Controls', 'VirtualPascal'} <= set(package.LAUNCHERS))
 
         for name in package.LAUNCHERS:
@@ -155,7 +155,7 @@ class ReleaseChecks(unittest.TestCase):
             root = Path(temp)
             host = root / 'hosts' / target
             host.mkdir(parents=True)
-            tools = [host / name for name in ('pm', 'pmweb', 'vpc')]
+            tools = [host / 'pm']
 
             for tool in tools:
                 tool.write_bytes(apple)
@@ -247,6 +247,7 @@ class ReleaseChecks(unittest.TestCase):
             'apps/vp21-local.zip',
             'apps/sysb095d.zip',
             'apps/dmos219s.zip',
+            'demo/offline-data.js',
             'web/demos/launcher/dmos219s.zip',
             'apps/pmvos2e_323.exe',
             'demo/LOCAL/vp',
@@ -396,25 +397,41 @@ class ReleaseChecks(unittest.TestCase):
             ):
                 (Path(temp) / name).touch()
 
-            package.check_package_directory(False)
+            package.check_package_directory()
 
             (Path(temp) / 'pm-anywhere-darwin-arm64.tar.gz').touch()
 
             with self.assertRaisesRegex(ValueError, 'darwin-arm64'):
-                package.check_package_directory(False)
+                package.check_package_directory()
 
     def test_upload_directory(self):
         """A stale private archive must stop a build before the upload step."""
         with tempfile.TemporaryDirectory() as temp, patch.object(package, 'PACKAGES', Path(temp)):
-            (Path(temp) / 'SHA256SUMS').touch()
-            package.check_package_directory(True)
-            (Path(temp) / 'pm-anywhere-windows-amd64.zip').touch()
-            package.check_package_directory(False)
+            for name in ('SHA256SUMS', 'pm-anywhere-source.zip', 'pm-anywhere-windows-amd64.zip'):
+                (Path(temp) / name).touch()
 
-            with self.assertRaises(ValueError):
-                package.check_package_directory(True)
+            package.check_package_directory()
 
-            (Path(temp) / 'private.zip').touch()
+            for name in ('pm-anywhere-web.zip', 'pm-anywhere-offline.zip', 'private.zip'):
+                with self.subTest(name=name):
+                    (Path(temp) / name).touch()
 
-            with self.assertRaises(ValueError):
-                package.check_package_directory(False)
+                    with self.assertRaises(ValueError):
+                        package.check_package_directory()
+
+                    (Path(temp) / name).unlink()
+
+    def test_native_data(self):
+        """Ship the compiler, notices and native samples without website or source archives."""
+        files = package.native_files()
+
+        for name in (
+            'web/pascal/vp21b279.zip', 'examples/pascal/PMCMD.PAS', 'web/demos/pascal/UTF8.PAS',
+            'third_party/go-license.txt', 'third_party/unicorn/COPYING', 'third_party/sqlite/LICENSE',
+        ):
+            self.assertTrue(files[name].is_file(), name)
+
+        self.assertFalse({'WebDesktop', 'PascalPlayground'} & set(package.LAUNCHERS))
+        self.assertFalse(any(name.startswith(('web/vendor/', 'web/source/')) for name in files))
+        self.assertFalse(any(name.endswith(('.wasm', '.js', '.html')) for name in files))
+        self.assertEqual(package.TOOLS, ('pm',))

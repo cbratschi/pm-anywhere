@@ -1,7 +1,7 @@
 # Package the Go guest runtime and the x86 build of Unicorn.js as static assets.
 # The four prepared apps are always available. -Demo adds local SysBench files.
 
-param([switch]$Demo)
+param([switch]$Demo, [switch]$SiteOnly)
 
 $ErrorActionPreference = 'Stop'
 $oldOS = $env:GOOS
@@ -57,9 +57,15 @@ try {
         throw 'Web staging failed'
     }
 
+    if ($SiteOnly) {
+        return
+    }
+
     New-Item -ItemType Directory -Path release -Force | Out-Null
 
-    go build -trimpath -o release/PMAnywhereWeb.exe ./cmd/pmweb
+    $server = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'PMAnywhereWeb.exe' } else { 'pmweb' }
+
+    go build -trimpath -o "release/$server" ./cmd/pmweb
 
     if ($LASTEXITCODE) {
         throw 'Browser launcher build failed'

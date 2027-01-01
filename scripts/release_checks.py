@@ -56,6 +56,9 @@ def check_source_name(name):
     if path.is_absolute() or '..' in parts or '\\' in name or ':' in name:
         raise ValueError(f'Unsafe source entry {name}')
 
+    if path.parts and path.parts[0].lower() == 'demo':
+        raise ValueError(f'Generated local demo in source archive: {name}')
+
     if parts & PRIVATE_DIRS or suffix in PRIVATE_SUFFIXES or path.name.lower().startswith('.env'):
         raise ValueError(f'Private source entry {name}')
 
@@ -78,7 +81,7 @@ def check_archive(name, data):
 
 
 def check_offline(data, expected):
-    """Verify the checked-in demo also uses a public manifest and the original VP ZIP."""
+    """Verify the local demo also uses a public manifest and the original VP ZIP."""
     script = data.decode('utf-8')
 
     if not script.startswith(OFFLINE_PREFIX) or not script.endswith(';\n'):

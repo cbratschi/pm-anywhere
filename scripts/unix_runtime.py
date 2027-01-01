@@ -16,7 +16,7 @@ SCRIPTS = ('lib/tcl9/', 'lib/tcl9.0/', 'lib/tk9.0/')
 
 # The Unix launchers and example script must run after extraction. Only the
 # owner can modify files, and data resources never need execute permission.
-TOOLS = ('pm', 'pmweb', 'vpc')
+TOOLS = ('pm',)
 EXECUTABLE_MODE = 0o755
 RESOURCE_MODE = 0o644
 

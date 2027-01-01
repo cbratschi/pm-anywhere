@@ -1,13 +1,11 @@
 """Check Mac packaging on any host, without a signing identity or uploads."""
 
-import hashlib
 import io
 import json
 import plistlib
 import tarfile
 import tempfile
 import unittest
-import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -60,45 +58,27 @@ class MacPackageChecks(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'entry'):
                         macos.unpack(archive, digest, folder)
 
-    def test_engine_source(self):
-        """Keep the regression source and refuse an unknown prebuilt test binary."""
-        source = self.package / 'web/source'
-        source.mkdir(parents=True)
-        archive = source / 'unicorn-2.1.4.zip'
-        executable = 'unicorn-2.1.4/tests/regress/x86_vex'
-        binary = b'test executable'
-        members = {executable + '.c': b'test source', 'unicorn-2.1.4/COPYING': b'license'}
+    def test_stale_tools(self):
+        """Do not sign obsolete helpers or an embedded website from a previous release."""
+        for name in ('pmweb', 'vpc', 'web/source', 'web/vendor', 'stray.wasm'):
+            with self.subTest(name=name):
+                file = self.package / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.touch()
 
-        with zipfile.ZipFile(archive, 'w') as output:
-            for name, data in members.items():
-                output.writestr(name, data)
+                with self.assertRaisesRegex(ValueError, 'developer tools'):
+                    macos.check_input(self.package)
 
-            output.writestr(executable, binary)
-
-        with self.assertRaisesRegex(ValueError, 'upstream'):
-            macos.stage_engine_source(self.package)
-
-        with patch.dict(macos.SOURCE, sha256=macos.sha256(archive)):
-            with self.assertRaisesRegex(ValueError, 'regression'):
-                macos.stage_engine_source(self.package)
-
-            with patch.object(macos, 'TEST_SHA256', hashlib.sha256(binary).hexdigest()):
-                macos.stage_engine_source(self.package)
-
-        self.assertFalse(archive.exists())
-
-        with zipfile.ZipFile(source / 'unicorn-2.1.4-source.zip') as result:
-            self.assertEqual({name: result.read(name) for name in result.namelist()}, members)
+                file.unlink()
 
     def prepare_app(self):
-        """Supply the three tools, five libraries and a representative resource."""
+        """Supply one launcher, five libraries and a representative resource."""
         private = self.package / 'lib/pm-anywhere'
         private.mkdir(parents=True)
         (private / 'unicorn-build.json').write_text('{}', encoding='utf-8')
         (self.package / 'README.md').write_bytes(b'guide')
 
-        for name in ('pm', 'vpc', 'pmweb'):
-            (self.package / name).write_bytes(b'executable')
+        (self.package / 'pm').write_bytes(b'executable')
 
         for name in macos.FRAMEWORKS:
             (private / name).write_bytes(b'library')
@@ -119,7 +99,7 @@ class MacPackageChecks(unittest.TestCase):
         self.assertEqual(info['CFBundleShortVersionString'], '1.4')
         self.assertEqual(info['CFBundleVersion'], '17')
         self.assertEqual(info['LSMinimumSystemVersion'], '26.0')
-        self.assertEqual({file.name for file in (contents / 'MacOS').iterdir()}, {'pm', 'pmweb', 'vpc'})
+        self.assertEqual({file.name for file in (contents / 'MacOS').iterdir()}, {'pm'})
         self.assertEqual(libraries, {
             'libunicorn.2.dylib', 'libtcl9.0.dylib', 'libtcl9tk9.0.dylib',
             'libtommath.1.dylib', 'libz.1.dylib',
@@ -133,7 +113,7 @@ class MacPackageChecks(unittest.TestCase):
         self.assertLess(view['icon_locations'][self.app.name][0], view['icon_locations']['Applications'][0])
 
     def test_signing(self):
-        """Rehash signed Unicorn and grant JIT only to the two emulator hosts."""
+        """Rehash signed Unicorn and grant JIT only to the emulator host."""
         contents = self.prepare_app()
         engine = contents / 'Frameworks/libunicorn.2.dylib'
         identity = 'Developer ID Application: Example'
@@ -156,7 +136,7 @@ class MacPackageChecks(unittest.TestCase):
             macos.sign(self.app, identity, self.root)
 
         self.assertEqual([call[-1].name for call in calls], [
-            *sorted(macos.FRAMEWORKS), 'pmweb', 'vpc', 'PM Anywhere.app',
+            *sorted(macos.FRAMEWORKS), 'PM Anywhere.app',
         ])
 
         for call in calls:
@@ -164,7 +144,7 @@ class MacPackageChecks(unittest.TestCase):
             self.assertEqual(call[call.index('--options') + 1], 'runtime')
             self.assertIn('--timestamp', call)
             self.assertNotIn('--deep', call)
-            self.assertEqual('--entitlements' in call, call[-1].name in ('vpc', 'PM Anywhere.app'))
+            self.assertEqual('--entitlements' in call, call[-1].name == 'PM Anywhere.app')
 
         rights = plistlib.loads((self.root / 'jit.plist').read_bytes())
         record = json.loads((contents / 'Resources/lib/pm-anywhere/unicorn-build.json').read_bytes())

@@ -15,10 +15,9 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from native_cpu import SOURCE, VERSION, check_launcher, native_cpu
-from offline import offline_files
 from release_checks import (
     ARCHIVES, DESKTOP_APPS, PUBLIC_MANIFEST, SAMPLES, VP_SHA256,
-    check_archive, check_binary, check_offline, check_source_name,
+    check_archive, check_binary, check_source_name,
 )
 from unix_runtime import PREFIX, TOOLS, package_mode, runtime_files
 
@@ -50,13 +49,13 @@ STATIC = (
     'vendor/go-fonts.txt', 'vendor/go-license.txt', 'vendor/workplace-sans.txt',
 )
 WINDOWS = (
-    'PMAnywhere.exe', 'PMAnywhereWeb.exe',
+    'PMAnywhere.exe',
     'tk/libtk9.0.3.zip', 'tk/tcl_library.zip', 'tk/tcl90.dll', 'tk/tcl9tk90.dll',
     'tk/libtommath.dll', 'tk/zlib1.dll', 'tk/distribution-license.txt',
 )
 LAUNCHERS = (
-    'Afterglow', 'BitmapViewer', 'CommandPrompt', 'Controls', 'Doom', 'EditorPlus', 'FileBrowser', 'Mixomat', 'PascalPlayground',
-    'pm', 'PMView', 'SoundBlasterCheck', 'Sysbench', 'VirtualPascal', 'VPAfterglow', 'WebDesktop',
+    'Afterglow', 'BitmapViewer', 'CommandPrompt', 'Controls', 'Doom', 'EditorPlus', 'FileBrowser', 'Mixomat',
+    'pm', 'PMView', 'SoundBlasterCheck', 'Sysbench', 'VirtualPascal', 'VPAfterglow',
 )
 ENGINES = {
     f'unicorn-{VERSION}.zip': (SOURCE['url'], SOURCE['sha256']),
@@ -124,11 +123,8 @@ def bundled_files():
     return files
 
 
-def public_files():
-    """Verify the distribution and both notices before generating a runnable demo."""
-    files = {name: ROOT / 'web' / name for name in STATIC}
-    bundled_files()
-    files.update({name: ROOT / path for name, path in DESKTOP_FILES.items()})
+def verify_pascal(files):
+    """Check the full compiler distribution and its original licenses for either host."""
     original = files['pascal/vp21b279.zip']
 
     if hashlib.sha256(original.read_bytes()).hexdigest() != VP_SHA256:
@@ -143,14 +139,22 @@ def public_files():
     if files['pascal/PMAPP-LICENSE.txt'].read_bytes() != licence.read_bytes():
         raise ValueError('Missing or stale PMApp MIT notice')
 
+
+def public_files():
+    """Verify the distribution and both notices before generating a runnable demo."""
+    files = {name: ROOT / 'web' / name for name in STATIC}
+    bundled_files()
+    files.update({name: ROOT / path for name, path in DESKTOP_FILES.items()})
+    verify_pascal(files)
+
     for name in ('vendor/cpu.wasm', 'vendor/pm.wasm'):
         check_binary(name, files[name].read_bytes())
 
     return files
 
 
-def project_source(path):
-    """Archive only the reviewed commit and the Go packages used by that tree."""
+def project_source(path, *, native=False):
+    """Include the reviewed tree, Go dependencies and the matching native engine source."""
     with tempfile.TemporaryDirectory() as temp:
         vendor = Path(temp) / 'vendor'
         source = Path(temp) / path.name
@@ -169,13 +173,14 @@ def project_source(path):
 
                 check_archive(name, archive.read(name))
 
-            expected = {
-                name for name in STATIC
-                if name.endswith('.wasm') or name.startswith('demos/') or name == 'pascal/vp21b279.zip'
-            }
-            expected.update(name for name in DESKTOP_FILES if not name.endswith('.png'))
-            expected.add('demos/index.json')
-            check_offline(archive.read('demo/offline-data.js'), expected)
+            if hashlib.sha256(archive.read('web/pascal/vp21b279.zip')).hexdigest() != VP_SHA256:
+                raise ValueError('Unexpected compiler in project source')
+
+            # The site offers the two upstream archives separately. All native
+            # targets share one source download alongside the binaries.
+            if native:
+                engine = f'unicorn-{VERSION}.zip'
+                archive.write(engine_source(engine), 'source/' + engine)
 
             for file in sorted(vendor.rglob('*')):
                 if file.is_file():
@@ -279,13 +284,58 @@ def make_unix(target, files):
     return path
 
 
-def check_package_directory(web_only):
-    """Reject extra files or links before writing to the upload directory."""
-    allowed = {'SHA256SUMS', 'pm-anywhere-web.zip', 'pm-anywhere-offline.zip'}
+def native_files():
+    """Collect shared native guest data and notices without depending on a web build."""
+    assets = (
+        'logo.svg', 'icons/doom.png', 'icons/pmview.png', 'icons/sysbench.png',
+        'pascal/vp21b279.zip', 'pascal/PMAPP-LICENSE.txt', 'pascal/VP-LICENCE.txt',
+        'demos/pascal/COAST.EXE', 'demos/pascal/COAST.PAS', 'demos/pascal/HELLO.PAS',
+        'demos/pascal/CONTROLS.PAS', 'demos/pascal/UTF8.PAS',
+    )
+    resources = {name: ROOT / 'web' / name for name in assets}
+    verify_pascal(resources)
 
-    if not web_only:
-        allowed.add('pm-anywhere-windows-amd64.zip')
-        allowed.update(TARGETS.values())
+    files = bundled_files()
+    files.update({'web/' + name: file for name, file in resources.items()})
+
+    for name in (
+        'LICENSE', 'scripts/bundled-apps.json', 'examples/NOTES.TXT', 'examples/hello.xml',
+        'examples/pascal/PMCMD.PAS', 'third_party/go-fonts.txt', 'third_party/unicorn/COPYING',
+        'third_party/sqlite/LICENSE', 'third_party/sqlite/LICENSE-3RD-PARTY.md',
+        'third_party/sqlite/LICENSE-SQLITE', 'third_party/sqlite/LICENSE-SQLITE_VEC',
+    ):
+        files[name] = ROOT / name
+
+    # MacPorts keeps the Go license under share/doc, outside the versioned SDK.
+    sdk = Path(subprocess.check_output(['go', 'env', 'GOROOT'], text=True).strip())
+    license_path = sdk / 'LICENSE'
+
+    if not license_path.exists() and sdk.parent.name == 'lib':
+        license_path = sdk.parent.parent / 'share/doc' / sdk.name / 'LICENSE'
+
+    files['third_party/go-license.txt'] = license_path
+    files['third_party/workplace-sans.txt'] = ROOT / 'internal/pmfont/workplace/wpsu.txt'
+    files['README.md'] = ROOT / 'docs/desktop-package.md'
+
+    return files
+
+
+def make_windows(common):
+    """Package the single GUI and console entry point with its Windows runtime."""
+    windows = {name: BUILD / name for name in WINDOWS}
+    check_launcher('windows-amd64', windows['PMAnywhere.exe'])
+    windows.update(native_cpu('windows-amd64', BUILD))
+
+    for name in LAUNCHERS:
+        key = f'examples/{name}.cmd'
+        windows[key] = ROOT / key
+
+    return make_zip('windows-amd64', common | windows)
+
+
+def check_package_directory():
+    """Reject stale web archives, extra files and links in the native upload directory."""
+    allowed = {'SHA256SUMS', 'pm-anywhere-source.zip', 'pm-anywhere-windows-amd64.zip', *TARGETS.values()}
 
     if PACKAGES.is_symlink():
         raise ValueError('Release packages must use a local directory')
@@ -303,64 +353,27 @@ def main():
 
     subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'], cwd=ROOT, check=True)
 
+    if args.web_only:
+        version_site(stage_site())
+        print(f'Staged the website in {SITE}')
+        return
+
     PACKAGES.mkdir(parents=True, exist_ok=True)
-    check_package_directory(args.web_only)
+    check_package_directory()
 
-    public = stage_site()
-    examples = bundled_files()
-    examples['scripts/bundled-apps.json'] = ROOT / 'scripts/bundled-apps.json'
-    examples['docs/compatibility.md'] = ROOT / 'docs/compatibility.md'
-    archives = []
+    source = PACKAGES / 'pm-anywhere-source.zip'
+    project_source(source, native=True)
+    common = native_files()
+    archives = [source, make_windows(common)]
+    unix = common | {'examples/run.sh': ROOT / 'examples/run.sh'}
 
-    with tempfile.TemporaryDirectory() as temp:
-        archives.append(make_zip('offline', offline_files(public, Path(temp)) | examples))
-
-    if not args.web_only:
-        common = {'web/' + name: file for name, file in public.items()}
-        common['LICENSE'] = ROOT / 'LICENSE'
-        # SQLite is linked only into the native PM host. Include the pinned
-        # driver's complete transitive notices in all native distributions.
-        for name in ('LICENSE', 'LICENSE-3RD-PARTY.md', 'LICENSE-SQLITE', 'LICENSE-SQLITE_VEC'):
-            key = f'third_party/sqlite/{name}'
-            common[key] = ROOT / key
-        common['README.md'] = ROOT / 'docs/desktop-package.md'
-        common['scripts/assess.py'] = ROOT / 'scripts/assess.py'
-
-        for name in ('architecture.svg', 'paint-path.svg', 'assessment.md'):
-            common['docs/' + name] = ROOT / 'docs' / name
-
-        common.update(examples)
-
-        for name in ('NOTES.TXT', 'hello.xml', 'pascal/PMCMD.PAS'):
-            common['examples/' + name] = ROOT / 'examples' / name
-
-        windows = {name: BUILD / name for name in WINDOWS}
-
-        for name, binary in windows.items():
-            if name.endswith('.exe'):
-                check_launcher('windows-amd64', binary)
-
-        windows.update(native_cpu('windows-amd64', BUILD))
-
-        for name in LAUNCHERS:
-            key = f'examples/{name}.cmd'
-            windows[key] = ROOT / key
-
-        archives.append(make_zip('windows-amd64', common | windows))
-
-        unix = common | {'examples/run.sh': ROOT / 'examples/run.sh'}
-
-        for target in TARGETS:
-            archives.append(make_unix(target, unix))
-
-    # File URLs and local desktop servers use the original relative links.
-    version_site(public)
-    archives.insert(0, make_zip('web', public | examples))
+    for target in TARGETS:
+        archives.append(make_unix(target, unix))
 
     checksums = ''.join(f'{digest(file)}  {file.name}\n' for file in archives)
     (PACKAGES / 'SHA256SUMS').write_bytes(checksums.encode('ascii'))
 
-    check_package_directory(args.web_only)
+    check_package_directory()
     print(checksums, end='')
 
 

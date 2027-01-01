@@ -59,9 +59,7 @@ jobs:
               go test -count=1 ./runtime -run '^TestNative(CPU|Slices|CountResume)$'
           fi
 
-          for tool in pm pmweb vpc; do
-              go build -trimpath -ldflags "$flags" -tags netgo,osusergo -o "release/out/$tool" "./cmd/$tool"
-          done
+          go build -trimpath -ldflags "$flags" -tags netgo,osusergo -o release/out/pm ./cmd/pm
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
@@ -87,7 +85,7 @@ jobs:
         run: |
           ./scripts/build-unicorn.ps1
           ./scripts/build.ps1
-          ./scripts/build-web.ps1
+          ./scripts/build-web.ps1 -SiteOnly
           ./scripts/check-deps.ps1
 
           python -B -m unittest discover -s scripts -p 'test_*.py'
