@@ -88,6 +88,7 @@ const
     BackTextY = 76 - BackY;
     JointX = FrontX + LabelX - BackX;
     JointY = FrontY + SpotY - BackY;
+
     { Direct PS strokes cross both parent edges and the yellow square. }
     Stroke = 8;
     DirectX = SpotX - BackX;
@@ -105,8 +106,12 @@ type
         Tag: Char;
         Alternate: Boolean;
 
-        constructor InitPane(Owner: PWindowsObject; View: PProbe; Side: Char;
-            Id, X, Y, W, H, ClipStyle: Long);
+        constructor InitPane(
+            Owner: PWindowsObject;
+            View: PProbe;
+            Side: Char;
+            Id, X, Y, W, H, ClipStyle: Long
+        );
         function GetClassName: PChar; virtual;
         function Caption: String;
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
@@ -170,6 +175,7 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Number := S;
 end;
 
@@ -193,14 +199,27 @@ begin
     R.yBottom := Y;
     R.xRight := Right;
     R.yTop := Y + LineHeight;
-    WinDrawText(PS, NullTerminated, StrPCopy(Buffer, Text), R,
-        clr_White, NoFillColor, dt_Left or dt_Bottom);
+
+    WinDrawText(
+        PS,
+        NullTerminated,
+        StrPCopy(Buffer, Text),
+        R,
+        clr_White,
+        NoFillColor,
+        dt_Left or dt_Bottom
+    );
 end;
 
-constructor TPane.InitPane(Owner: PWindowsObject; View: PProbe; Side: Char;
-    Id, X, Y, W, H, ClipStyle: Long);
+constructor TPane.InitPane(
+    Owner: PWindowsObject;
+    View: PProbe;
+    Side: Char;
+    Id, X, Y, W, H, ClipStyle: Long
+);
 begin
     inherited Init(Owner, nil);
+
     Host := View;
     Tag := Side;
     Alternate := False;
@@ -209,6 +228,7 @@ begin
     Attr.Y := Y;
     Attr.W := W;
     Attr.H := H;
+
     { TWindow normally supplies WS_CLIPSIBLINGS. Set each case explicitly. }
     Attr.Style := (Attr.Style and not (ws_ClipChildren or ws_ClipSiblings)) or ClipStyle;
 end;
@@ -221,10 +241,14 @@ end;
 function TPane.Caption: String;
 begin
     case Attr.ID of
-        IdBack: Caption := Tag + ' back';
-        IdFront: Caption := Tag + ' front';
-    else
-        Caption := Tag + ' base';
+        IdBack:
+            Caption := Tag + ' back';
+
+        IdFront:
+            Caption := Tag + ' front';
+
+        else
+            Caption := Tag + ' base';
     end;
 end;
 
@@ -244,6 +268,7 @@ begin
             Color := clr_DarkGreen
         else
             Color := clr_DarkCyan;
+
         Block(PS, Origin, Origin, BackWidth, BackHeight, Color);
         Block(PS, Origin, Origin, -BackX, BackHeight, clr_Red);
         Block(PS, Origin, Origin, BackWidth, -BackY, clr_Red);
@@ -257,6 +282,7 @@ end;
 procedure TPane.Repaint;
 begin
     Alternate := not Alternate;
+
     Redraw;
     Update;
 end;
@@ -269,13 +295,18 @@ var
 begin
     DrawDirect := False;
     PS := WinGetPS(HWindow);
+
     if PS = NoHandle then
         Exit;
+
     Painted := Block(PS, Origin, DirectY, BackWidth, Stroke, clr_Pink);
+
     if not Block(PS, DirectX, Origin, Stroke, DirectY + Stroke, clr_Pink) then
         Painted := False;
+
     if not WinReleasePS(PS) then
         Exit;
+
     DrawDirect := Painted;
 end;
 
@@ -304,11 +335,14 @@ begin
         Style := ws_ClipSiblings
     else
         Style := NoClipFlags;
+
     { PMApp creates each child at HWND_TOP. Front is created last. }
-    Back := New(PPane, InitPane(@Self, Host, Tag, IdBack, BackX, BackY,
-        BackWidth, BackHeight, Style));
-    Front := New(PPane, InitPane(@Self, Host, Tag, IdFront, FrontX, FrontY,
-        FrontWidth, FrontHeight, Style));
+    Back := New(PPane, InitPane(@Self, Host, Tag, IdBack, BackX, BackY, BackWidth, BackHeight, Style));
+    Front := New(
+        PPane,
+        InitPane(@Self, Host, Tag, IdFront, FrontX, FrontY, FrontWidth, FrontHeight, Style)
+    );
+
     inherited SetupWindow;
 end;
 
@@ -320,6 +354,7 @@ begin
         Color := clr_Blue
     else
         Color := clr_DarkBlue;
+
     Block(PS, Origin, Origin, BoardWidth, BoardHeight, Color);
     LabelAt(PS, LabelX, BoardHeight - LineHeight - Edge, BoardWidth, Caption);
 end;
@@ -338,14 +373,23 @@ begin
         X := FrontX;
         Y := FrontY;
     end;
+
     { PMApp exposes Show and Hide but no child Move method. }
     WinSetWindowPos(Front^.HWindow, NoHandle, X, Y, NoSize, NoSize, swp_Move);
 end;
 
 constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Text: PChar);
 begin
-    inherited Init(Owner, Id, Text, Edge + (Id - IdMove) * ButtonStep,
-        Edge, ButtonWidth, ButtonHeight, False);
+    inherited Init(
+        Owner,
+        Id,
+        Text,
+        Edge + (Id - IdMove) * ButtonStep,
+        Edge,
+        ButtonWidth,
+        ButtonHeight,
+        False
+    );
 end;
 
 constructor TLine.InitLine(Owner: PWindowsObject; Id, Y: Long; Text: PChar);
@@ -365,9 +409,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -379,16 +426,37 @@ var
 begin
     Serial := 0;
     Moved := False;
-    Boards[IdBoardA] := New(PBoard, InitPane(@Self, @Self, 'A', IdBoardA,
-        BoardAX, BoardY, BoardWidth, BoardHeight, ws_ClipChildren));
-    Boards[IdBoardB] := New(PBoard, InitPane(@Self, @Self, 'B', IdBoardB,
-        BoardBX, BoardY, BoardWidth, BoardHeight, NoClipFlags));
-    New(Line, InitLine(@Self, IdGuide, GuideY,
-        'A uses WS_CLIPCHILDREN on base and WS_CLIPSIBLINGS on layers. B omits both.'));
-    Action := New(PLine, InitLine(@Self, IdAction, ActionY,
-        'Click a yellow square, then the same point after Move and Hide.'));
+    Boards[IdBoardA] := New(
+        PBoard,
+        InitPane(@Self, @Self, 'A', IdBoardA, BoardAX, BoardY, BoardWidth, BoardHeight, ws_ClipChildren)
+    );
+    Boards[IdBoardB] := New(
+        PBoard,
+        InitPane(@Self, @Self, 'B', IdBoardB, BoardBX, BoardY, BoardWidth, BoardHeight, NoClipFlags)
+    );
+
+    New(
+        Line,
+        InitLine(
+            @Self,
+            IdGuide,
+            GuideY,
+            'A uses WS_CLIPCHILDREN on base and WS_CLIPSIBLINGS on layers. B omits both.'
+        )
+    );
+
+    Action := New(
+        PLine,
+        InitLine(
+            @Self,
+            IdAction,
+            ActionY,
+            'Click a yellow square, then the same point after Move and Hide.'
+        )
+    );
     DownLine := New(PLine, InitLine(@Self, IdDown, DownY, 'Down'));
     UpLine := New(PLine, InitLine(@Self, IdUp, UpY, 'Up'));
+
     New(Button, InitAction(@Self, IdMove, '~Move'));
     New(Button, InitAction(@Self, IdHide, '~Hide'));
     New(Button, InitAction(@Self, IdShow, '~Show'));
@@ -397,8 +465,10 @@ begin
     New(Button, InitAction(@Self, IdDirect, '~Direct'));
     New(Button, InitAction(@Self, IdAll, '~Redraw all'));
     New(Button, InitAction(@Self, IdClose, 'Close'));
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Edge + ActionCount * ButtonStep, Edge, ButtonWidth, ButtonHeight));
+    New(
+        Purpose,
+        Init(@Self, IdPurpose, '~Help', Edge + ActionCount * ButtonStep, Edge, ButtonWidth, ButtonHeight)
+    );
     inherited SetupWindow;
 end;
 
@@ -412,8 +482,10 @@ var
     Info: String;
 begin
     Inc(Serial);
+
     Info := Number(Serial) + '   ' + Target + '   x=' + Number(SmallInt(Msg.Param1Lo)) +
         '   y=' + Number(SmallInt(Msg.Param1Hi));
+
     if Msg.Message = wm_Button1Down then
         DownLine^.Display('Down ' + Info)
     else
@@ -441,64 +513,84 @@ begin
         IdMove:
             begin
                 Moved := not Moved;
+
                 for I := IdBoardA to IdBoardB do
                     Boards[I]^.MoveFront(Moved);
+
                 if Moved then
                     Status := 'Move both fronts to the lower right'
                 else
                     Status := 'Move both fronts to their initial positions';
             end;
+
         IdHide:
             begin
                 for I := IdBoardA to IdBoardB do
                     Boards[I]^.Front^.Hide;
+
                 Status := 'Hide both fronts';
             end;
+
         IdShow:
             begin
                 for I := IdBoardA to IdBoardB do
                     Boards[I]^.Front^.Show(swp_Show);
+
                 Status := 'Show both fronts';
             end;
+
         IdPaintBack:
             begin
                 for I := IdBoardA to IdBoardB do
                     Boards[I]^.Back^.Repaint;
+
                 Status := 'Redraw and update each back layer only';
             end;
+
         IdPaintBase:
             begin
                 for I := IdBoardA to IdBoardB do
                     Boards[I]^.Repaint;
+
                 Status := 'Redraw and update each base only';
             end;
+
         IdDirect:
             begin
                 Status := 'Two pink strokes on each back layer using WinGetPS';
+
                 for I := IdBoardA to IdBoardB do
                     if not Boards[I]^.Back^.DrawDirect then
                         Status := 'WinGetPS, WinFillRect or WinReleasePS failed';
             end;
+
         IdAll:
             begin
                 RedrawAll;
+
                 Status := 'Redraw the full client and its children';
             end;
+
         IdClose:
             begin
                 Application^.Quit(True);
+
                 Exit;
             end;
-    else
-        inherited WMCommand(Msg);
-        Exit;
+
+        else
+            inherited WMCommand(Msg);
+
+            Exit;
     end;
+
     Action^.Display(Status);
 end;
 
 constructor TProbeFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

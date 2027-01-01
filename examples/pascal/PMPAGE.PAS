@@ -110,6 +110,7 @@ type
         Target: PAction;
         PageId, Sizes, Hits: Long;
         Mark: Char;
+
         constructor InitPage(Owner: PWindowsObject; Id: Long; Caption: PChar; Code: Char);
         function Reading: String;
         procedure WMSize(var Msg: TMessage); virtual wm_First + wm_Size;
@@ -122,6 +123,7 @@ type
         Notices, LastId, LastCode: Long;
         LastWindow: HWnd;
         Events: String[MaxOrder];
+
         procedure SetupWindow; virtual;
         function Attach(Page: PPageWindow; Styles: SmallWord; Caption: PChar): Bool;
         function PageArea(var Area: RectL; Offset: Boolean): Bool;
@@ -136,6 +138,7 @@ type
         Book: PSizeBook;
         Lines: array[1..Rows] of PLine;
         Ready: Boolean;
+
         procedure SetupWindow; virtual;
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
         procedure Report(Offset: Boolean);
@@ -161,6 +164,7 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
@@ -183,8 +187,16 @@ end;
 
 constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Caption: PChar);
 begin
-    inherited Init(Owner, Id, Caption, Margin + (Id - IdWide) * (ButtonW + Gap),
-        Margin, ButtonW, ButtonH, False);
+    inherited Init(
+        Owner,
+        Id,
+        Caption,
+        Margin + (Id - IdWide) * (ButtonW + Gap),
+        Margin,
+        ButtonW,
+        ButtonH,
+        False
+    );
 end;
 
 constructor TPageWindow.InitPage(Owner: PWindowsObject; Id: Long; Caption: PChar; Code: Char);
@@ -194,16 +206,20 @@ begin
     inherited Init(Owner, Id);
     DisableAutoCreate;
     DisableCenterDialog;
+
     Mark := Code;
     Sizes := NoCalls;
     Hits := NoCalls;
+
     New(LabelLine, InitResource(@Self, IdBody, TextLimit));
+
     Target := New(PAction, InitResource(@Self, IdTarget));
 
     { Keep the packed header, both children and both strings together for PM. }
     FillChar(Data, SizeOf(Data), 0);
     StrPCopy(Data.LabelText, StrPas(Caption));
     StrPCopy(Data.ButtonText, 'Target');
+
     with Data.Layout do
     begin
         cbTemplate := SizeOf(Data);
@@ -218,6 +234,7 @@ begin
         adlgti.offPresParams := NoOffset;
         adlgti.offCtlData := NoOffset;
     end;
+
     with Data.Body do
     begin
         offClassName := ULong(wc_Static) and ClassMask;
@@ -232,6 +249,7 @@ begin
         offPresParams := NoOffset;
         offCtlData := NoOffset;
     end;
+
     with Data.Target do
     begin
         offClassName := ULong(wc_Button) and ClassMask;
@@ -253,15 +271,19 @@ var
     Pos: Swp;
 begin
     if (HWindow <> NoHandle) and WinQueryWindowPos(HWindow, Pos) then
-        Reading := Bounds(Pos.X, Pos.Y, Pos.cx, Pos.cy) + '   WM_SIZE ' + Num(Sizes) +
-            '   Hits ' + Num(Hits)
-    else Reading := 'No window';
+        Reading := Bounds(Pos.X, Pos.Y, Pos.cx, Pos.cy) +
+            '   WM_SIZE ' + Num(Sizes) + '   Hits ' + Num(Hits)
+    else
+        Reading := 'No window';
 end;
 
 procedure TPageWindow.WMSize(var Msg: TMessage);
 begin
     Inc(Sizes);
-    with PSizeBook(Parent)^ do Events := Events + Mark;
+
+    with PSizeBook(Parent)^ do
+        Events := Events + Mark;
+
     inherited WMSize(Msg);
 end;
 
@@ -272,7 +294,8 @@ begin
         Inc(Hits);
         PSizeView(Parent^.Parent)^.Report(False);
     end
-    else inherited WMCommand(Msg);
+    else
+        inherited WMCommand(Msg);
 end;
 
 function TSizeBook.Attach(Page: PPageWindow; Styles: SmallWord; Caption: PChar): Bool;
@@ -280,8 +303,10 @@ var
     Info: BookPageInfo;
 begin
     Page^.PageId := InsertPage(NoPage, Styles, bka_Last);
+
     SetTabText(Page^.PageId, Caption);
     FillChar(Info, SizeOf(Info), 0);
+
     Info.cb := SizeOf(Info);
     Info.fl := bfa_PageFromDlgTemplate;
     Info.bLoadDlg := True;
@@ -294,30 +319,43 @@ end;
 procedure TSizeBook.SetupWindow;
 begin
     inherited SetupWindow;
+
     Events := '';
     Notices := NoCalls;
     LastId := NoResource;
     LastCode := NoCalls;
     LastWindow := NoHandle;
+
     SetDimensions(TabW, TabH, bka_MajorTab);
+
     Automatic := New(PPageWindow, InitPage(@Self, IdAuto, 'Automatic sizing', 'A'));
     Manual := New(PPageWindow, InitPage(@Self, IdManual, 'Use Fit manual to resize', 'M'));
-    if not Attach(Automatic, AutoFlags, 'Automatic') then Events := 'Auto failed';
-    if not Attach(Manual, bka_Major, 'Manual') then Events := 'Manual failed';
-    if not FitManual then Events := Events + ' Fit failed';
+
+    if not Attach(Automatic, AutoFlags, 'Automatic') then
+        Events := 'Auto failed';
+
+    if not Attach(Manual, bka_Major, 'Manual') then
+        Events := 'Manual failed';
+
+    if not FitManual then
+        Events := Events + ' Fit failed';
+
     TurnToPage(Automatic^.PageId);
 end;
 
 function TSizeBook.PageArea(var Area: RectL; Offset: Boolean): Bool;
 begin
     UpdateWindowRect;
+
     Area.xLeft := Origin;
     Area.yBottom := Origin;
+
     if Offset then
     begin
         Area.xLeft := OffsetX;
         Area.yBottom := OffsetY;
     end;
+
     Area.xRight := Area.xLeft + Attr.W;
     Area.yTop := Area.yBottom + Attr.H;
     PageArea := CalcPageSize(@Area, True);
@@ -328,10 +366,22 @@ var
     R: RectL;
 begin
     FitManual := False;
-    if Manual^.HWindow = NoHandle then Exit;
-    if not PageArea(R, False) then Exit;
-    FitManual := WinSetWindowPos(Manual^.HWindow, NoHandle, R.xLeft, R.yBottom,
-        R.xRight - R.xLeft, R.yTop - R.yBottom, swp_Move or swp_Size);
+
+    if Manual^.HWindow = NoHandle then
+        Exit;
+
+    if not PageArea(R, False) then
+        Exit;
+
+    FitManual := WinSetWindowPos(
+        Manual^.HWindow,
+        NoHandle,
+        R.xLeft,
+        R.yBottom,
+        R.xRight - R.xLeft,
+        R.yTop - R.yBottom,
+        swp_Move or swp_Size
+    );
 end;
 
 function TSizeBook.ResizeBook(Action: Long): Bool;
@@ -342,28 +392,42 @@ begin
     ResizeBook := False;
     NextW := BookW;
     NextH := BookH;
+
     if Action <> IdWide then
     begin
-        if Automatic^.Target^.HWindow = NoHandle then Exit;
-        if not PageArea(R, False) then Exit;
+        if Automatic^.Target^.HWindow = NoHandle then
+            Exit;
+
+        if not PageArea(R, False) then
+            Exit;
+
         Automatic^.Target^.UpdateWindowRect;
+
         with Automatic^.Target^.Attr do
-            if Action = IdEdge then R.xRight := R.xLeft + X + W div Sides
+            if Action = IdEdge then
+                R.xRight := R.xLeft + X + W div Sides
             else
             begin
                 R.xRight := R.xLeft + X - Margin;
                 R.yTop := R.yBottom + Y + H + Margin;
             end;
-        if not CalcPageSize(@R, False) then Exit;
+
+        if not CalcPageSize(@R, False) then
+            Exit;
+
         NextW := R.xRight - R.xLeft;
-        if Action = IdNarrow then NextH := R.yTop - R.yBottom;
+
+        if Action = IdNarrow then
+            NextH := R.yTop - R.yBottom;
     end;
+
     ResizeBook := WinSetWindowPos(HWindow, NoHandle, Origin, Origin, NextW, NextH, swp_Size);
 end;
 
 procedure TSizeBook.Changed(var Msg: TMessage);
 begin
     Inc(Notices);
+
     LastId := Msg.Param1Lo;
     LastCode := Msg.Param1Hi;
     LastWindow := Msg.Param2;
@@ -381,27 +445,41 @@ var
     Page, Outer, Top: String;
     Current: Long;
 begin
-    if not Ready then Exit;
+    if not Ready then
+        Exit;
+
     with Book^ do
     begin
         Current := GetPageID(NoPage, bka_Top, NoStyle);
-        if Current = NoPage then Top := 'None'
-        else if Current = Automatic^.PageId then Top := 'Automatic'
-        else Top := 'Manual';
+
+        if Current = NoPage then
+            Top := 'None'
+        else if Current = Automatic^.PageId then
+            Top := 'Automatic'
+        else
+            Top := 'Manual';
+
         Page := 'Failed';
         Outer := 'Failed';
+
         if PageArea(R, Offset) then
         begin
             Page := Extent(R);
-            if CalcPageSize(@R, False) then Outer := Extent(R);
+
+            if CalcPageSize(@R, False) then
+                Outer := Extent(R);
         end;
-        Lines[BookRow]^.Display('Top ' + Top + '   Book ' + Num(Attr.W) + ' x ' +
-            Num(Attr.H) + '   HWND ' + Num(HWindow));
+
+        Lines[BookRow]^.Display(
+            'Top ' + Top + '   Book ' + Num(Attr.W) + ' x ' + Num(Attr.H) + '   HWND ' + Num(HWindow)
+        );
         Lines[PageRow]^.Display('Page ' + Page + '   Back ' + Outer);
         Lines[AutoRow]^.Display('Automatic ' + Automatic^.Reading);
         Lines[ManualRow]^.Display('Manual ' + Manual^.Reading);
-        Lines[NotifyRow]^.Display('BKN_NEWPAGESIZE ' + Num(Notices) + '   ID ' +
-            Num(LastId) + '   Code ' + Num(LastCode) + '   mp2 ' + Num(LastWindow));
+        Lines[NotifyRow]^.Display(
+            'BKN_NEWPAGESIZE ' + Num(Notices) + '   ID ' + Num(LastId) +
+                '   Code ' + Num(LastCode) + '   mp2 ' + Num(LastWindow)
+        );
         Lines[OrderRow]^.Display('Order [' + Events + ']   N notice   A auto size   M manual size');
     end;
 end;
@@ -412,24 +490,37 @@ var
     OK: Bool;
 begin
     Action := Msg.Param1Lo;
+
     with Book^ do
         case Action of
             IdWide, IdEdge, IdNarrow, IdFit:
                 begin
                     Events := '';
-                    if Action = IdFit then OK := FitManual else OK := ResizeBook(Action);
-                    if not OK then Events := Events + ' Failed';
+
+                    if Action = IdFit then
+                        OK := FitManual
+                    else
+                        OK := ResizeBook(Action);
+
+                    if not OK then
+                        Events := Events + ' Failed';
                 end;
-            IdOffset, IdRead: ;
+
+            IdOffset, IdRead:;
+
             IdClose:
                 begin
                     Application^.Quit(True);
+
                     Exit;
                 end;
-        else
-            inherited WMCommand(Msg);
-            Exit;
+
+            else
+                inherited WMCommand(Msg);
+
+                Exit;
         end;
+
     Report(Action = IdOffset);
 end;
 
@@ -438,16 +529,27 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
 procedure TSizeView.SetupWindow;
 const
-    Captions: array[IdWide..IdClose] of String[10] =
-        ('Wide', 'Edge', 'Narrow', 'Fit manual', 'Offset', 'Read', 'Close');
+    Captions: array[IdWide..IdClose] of String[10] = (
+        'Wide',
+        'Edge',
+        'Narrow',
+        'Fit manual',
+        'Offset',
+        'Read',
+        'Close'
+    );
+
 var
     I: Long;
     Action: PAction;
@@ -457,15 +559,24 @@ begin
     Ready := False;
     Book := New(PSizeBook, Init(@Self, IdBook, Margin, BookY, BookW, BookH, AutoFlags));
     Book^.Attr.Style := Book^.Attr.Style or TabbedDialog or bks_MajorTabTop;
+
     for I := 1 to Rows do
-        Lines[I] := New(PLine, Init(@Self, IdLines + I - 1, nil, Margin,
-            LineY + (Rows - I) * RowH, BookW, RowH, MaxLine));
+        Lines[I] := New(
+            PLine,
+            Init(@Self, IdLines + I - 1, nil, Margin, LineY + (Rows - I) * RowH, BookW, RowH, MaxLine)
+        );
+
     for I := IdWide to IdClose do
         New(Action, InitAction(@Self, I, StrPCopy(Buffer, Captions[I])));
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Margin + Buttons * (ButtonW + Gap), Margin, ButtonW, ButtonH));
+
+    New(
+        Purpose,
+        Init(@Self, IdPurpose, '~Help', Margin + Buttons * (ButtonW + Gap), Margin, ButtonW, ButtonH)
+    );
     inherited SetupWindow;
+
     Ready := True;
+
     Report(False);
 end;
 
@@ -477,6 +588,7 @@ end;
 constructor TSizeFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

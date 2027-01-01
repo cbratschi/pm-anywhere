@@ -109,6 +109,7 @@ type
         Data: TPageTemplate;
         PageId, Loads: Long;
         Seen: HWnd;
+
         constructor InitPage(Owner: PWindowsObject; Id: Long; Caption: PChar);
         procedure SetupWindow; virtual;
     end;
@@ -120,6 +121,7 @@ type
         Veto: Boolean;
         Events: String[MaxEvents];
         Action: String[MaxLine];
+
         procedure SetupWindow; virtual;
         function AddDialog(Page: PProbePage; Tag: Long; Caption: PChar; LoadNow: Bool): Bool;
         function PairLabels(MajorLabel, MinorLabel, Status: PChar): Bool;
@@ -136,6 +138,7 @@ type
         Book: PProbeBook;
         Lines: array[1..Rows] of PLine;
         Ready: Boolean;
+
         procedure SetupWindow; virtual;
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
         procedure Report;
@@ -161,17 +164,22 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
 function Flag(Value: Bool): String;
 begin
-    if Value then Flag := '1' else Flag := '0';
+    if Value then
+        Flag := '1'
+    else
+        Flag := '0';
 end;
 
 procedure BeginInfo(var Info: BookPageInfo; Flags: ULong);
 begin
     FillChar(Info, SizeOf(Info), 0);
+
     Info.cb := SizeOf(Info);
     Info.fl := Flags;
 end;
@@ -185,9 +193,19 @@ end;
 
 constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Caption: PChar);
 begin
-    inherited Init(Owner, Id, Caption, Edge + (Id - IdNext) * (ButtonW + Gap),
-        Edge, ButtonW, ButtonH, False);
-    if Id = IdRead then Attr.Style := Attr.Style or bs_NoPointerFocus;
+    inherited Init(
+        Owner,
+        Id,
+        Caption,
+        Edge + (Id - IdNext) * (ButtonW + Gap),
+        Edge,
+        ButtonW,
+        ButtonH,
+        False
+    );
+
+    if Id = IdRead then
+        Attr.Style := Attr.Style or bs_NoPointerFocus;
 end;
 
 constructor TProbePage.InitPage(Owner: PWindowsObject; Id: Long; Caption: PChar);
@@ -197,14 +215,17 @@ begin
     inherited Init(Owner, Id);
     DisableAutoCreate;
     DisableCenterDialog;
+
     Loads := NoCalls;
     Seen := NoHandle;
+
     New(LabelLine, InitResource(@Self, IdBody, Limit));
 
     { PM receives a binary DLGTEMPLATE with one WC_STATIC child.
       PMApp attaches the TLine object to that child in WM_INITDLG. }
     FillChar(Data, SizeOf(Data), 0);
     StrPCopy(Data.Caption, StrPas(Caption));
+
     with Data.Layout do
     begin
         cbTemplate := SizeOf(Data);
@@ -219,6 +240,7 @@ begin
         adlgti.offPresParams := NoOffset;
         adlgti.offCtlData := NoOffset;
     end;
+
     with Data.Body do
     begin
         offClassName := ULong(wc_Static) and ClassMask;
@@ -240,9 +262,12 @@ var
     Book: PProbeBook;
 begin
     Book := PProbeBook(Parent);
+
     Inc(Loads);
+
     Seen := Book^.GetPageWindow(PageId);
     Book^.Events := Book^.Events + ' Init ' + Num(PageId);
+
     inherited SetupWindow;
 end;
 
@@ -251,9 +276,11 @@ var
     Info: BookPageInfo;
 begin
     Page^.PageId := InsertPage(NoPage, PageFlags, bka_Last);
+
     SetTabText(Page^.PageId, Caption);
     SetStatusLineText(Page^.PageId, Caption);
     BeginInfo(Info, bfa_PageData or bfa_PageFromDlgTemplate);
+
     Info.ulPageData := Tag;
     Info.bLoadDlg := LoadNow;
     Info.pfnPageDlgProc := @PMAppDlgProc;
@@ -267,6 +294,7 @@ var
     Info: BookPageInfo;
 begin
     BeginInfo(Info, LabelFlags);
+
     Info.pszMajorTab := MajorLabel;
     Info.cbMajorTab := StrLen(MajorLabel);
     Info.pszMinorTab := MinorLabel;
@@ -281,19 +309,25 @@ var
     Info: BookPageInfo;
 begin
     inherited SetupWindow;
+
     Veto := False;
     Events := 'Start';
+
     SetDimensions(TabW, TabH, bka_MajorTab);
+
     Immediate := New(PProbePage, InitPage(@Self, IdNow, 'Immediate dialog'));
     Deferred := New(PProbePage, InitPage(@Self, IdLater, 'Deferred dialog'));
     Action := 'Set dialog   Now ' + Flag(AddDialog(Immediate, FirstTag, 'Now', True));
     Action := Action + '   Later ' + Flag(AddDialog(Deferred, SecondTag, 'Later', False));
     Shared := InsertPage(NoPage, PageFlags or bka_Minor, bka_Last);
+
     BeginInfo(Info, bfa_PageFromHWnd or bfa_PageData);
+
     Info.hwndPage := GetPageWindow(Immediate^.PageId);
     Info.ulPageData := SharedTag;
     Action := Action + '   Share ' + Flag(SetPageInfo(Shared, @Info));
     Action := Action + '   Labels ' + Flag(PairLabels('Shared', 'Minor', 'Shared window'));
+
     TurnToPage(Immediate^.PageId);
 end;
 
@@ -306,8 +340,10 @@ begin
     FillChar(Major, SizeOf(Major), 0);
     FillChar(Minor, SizeOf(Minor), 0);
     FillChar(Status, SizeOf(Status), 0);
+
     { Keep the last byte of each real buffer outside the query. }
     BeginInfo(Info, LabelFlags or bfa_PageData or bfa_PageFromHWnd);
+
     Info.pszMajorTab := @Major;
     Info.cbMajorTab := Limit;
     Info.pszMinorTab := @Minor;
@@ -315,9 +351,9 @@ begin
     Info.pszStatusLine := @Status;
     Info.cbStatusLine := Limit;
     OK := GetPageInfo(Shared, @Info);
-    PageReading := 'PageInfo ' + Flag(OK) + '   ' + StrPas(Major) + ' / ' +
-        StrPas(Minor) + '   status ' + StrPas(Status) + '   tag ' + Num(Info.ulPageData) +
-        '   HWND ' + Num(Info.hwndPage);
+    PageReading := 'PageInfo ' + Flag(OK) + '   ' + StrPas(Major) +
+        ' / ' + StrPas(Minor) + '   status ' + StrPas(Status) +
+        '   tag ' + Num(Info.ulPageData) + '   HWND ' + Num(Info.hwndPage);
 end;
 
 function TProbeBook.ScalarReading: String;
@@ -328,14 +364,18 @@ var
 begin
     FillChar(Tab, SizeOf(Tab), 0);
     FillChar(Status, SizeOf(Status), 0);
+
     Text.pString := @Tab;
     Text.textLen := Limit;
     Length := GetTabText(Shared, @Text);
     Text.pString := @Status;
     Text.textLen := Limit;
+
     GetStatusLineText(Shared, @Text);
-    ScalarReading := 'Scalar   tab ' + StrPas(Tab) + ' (' + Num(Length) + ')   status ' +
-        StrPas(Status) + '   tag ' + Num(GetPageData(Shared));
+
+    ScalarReading := 'Scalar   tab ' + StrPas(Tab) +
+        ' (' + Num(Length) + ')   status ' + StrPas(Status) +
+        '   tag ' + Num(GetPageData(Shared));
 end;
 
 procedure TProbeBook.ShortQuery;
@@ -347,18 +387,21 @@ var
     OK: Bool;
 begin
     FillChar(Short, SizeOf(Short), Guard);
+
     { Always bound the display, even if the platform fills the whole request. }
     Short[SmallBuffer + GuardBytes] := Nul;
     Short[Limit] := Nul;
     Text.pString := nil;
     Text.textLen := LengthOnly;
     Required := GetTabText(Shared, @Text);
+
     BeginInfo(Info, bfa_MajorTabText);
+
     Info.pszMajorTab := @Short;
     Info.cbMajorTab := SmallBuffer;
     OK := GetPageInfo(Shared, @Info);
-    Action := 'Short ' + Flag(OK) + '   text ' + StrPas(Short) + '   cb ' +
-        Num(Info.cbMajorTab) + '   next byte ' + Num(Ord(Short[SmallBuffer])) +
+    Action := 'Short ' + Flag(OK) + '   text ' + StrPas(Short) +
+        '   cb ' + Num(Info.cbMajorTab) + '   next byte ' + Num(Ord(Short[SmallBuffer])) +
         '   size only ' + Num(Required);
 end;
 
@@ -368,8 +411,12 @@ var
 begin
     Current := GetPageID(NoPage, bka_Top, NoStyle);
     Target := GetPageID(Current, bka_Next, NoStyle);
-    if Target = NoPage then Target := Immediate^.PageId;
+
+    if Target = NoPage then
+        Target := Immediate^.PageId;
+
     Action := 'Turn to page ' + Num(Target);
+
     TurnToPage(Target);
 end;
 
@@ -379,11 +426,13 @@ var
 begin
     Change := PPageSelectNotify(Msg.Param2);
     Events := 'Pending ' + Num(Change^.ulPageIdNew);
+
     if Veto then
     begin
         Change^.ulPageIdNew := NoPage;
         Veto := False;
         Events := Events + '   veto';
+
         PProbeView(Parent)^.Report;
     end;
 end;
@@ -391,22 +440,29 @@ end;
 procedure TProbeBook.Selected(var Msg: TMessage);
 begin
     Events := Events + '   Selected ' + Num(PPageSelectNotify(Msg.Param2)^.ulPageIdNew);
+
     PProbeView(Parent)^.Report;
 end;
 
 procedure TProbeView.Report;
 begin
-    if not Ready then Exit;
+    if not Ready then
+        Exit;
+
     with Book^ do
     begin
         Lines[ActionRow]^.Display(Action);
-        Lines[HandleRow]^.Display('Top ' + Num(GetPageID(NoPage, bka_Top, NoStyle)) +
-            '   HWND   Now ' + Num(GetPageWindow(Immediate^.PageId)) +
-            '   Later ' + Num(GetPageWindow(Deferred^.PageId)) + '   Shared ' +
-            Num(GetPageWindow(Shared)));
-        Lines[InitRow]^.Display('WM_INITDLG   Now ' + Num(Immediate^.Loads) +
-            '   Later ' + Num(Deferred^.Loads) + '   HWND at init ' + Num(Immediate^.Seen) +
-            ' / ' + Num(Deferred^.Seen));
+        Lines[HandleRow]^.Display(
+            'Top ' + Num(GetPageID(NoPage, bka_Top, NoStyle)) +
+                '   HWND   Now ' + Num(GetPageWindow(Immediate^.PageId)) +
+                '   Later ' + Num(GetPageWindow(Deferred^.PageId)) +
+                '   Shared ' + Num(GetPageWindow(Shared))
+        );
+        Lines[InitRow]^.Display(
+            'WM_INITDLG   Now ' + Num(Immediate^.Loads) +
+                '   Later ' + Num(Deferred^.Loads) + '   HWND at init ' + Num(Immediate^.Seen) +
+                ' / ' + Num(Deferred^.Seen)
+        );
         Lines[EventRow]^.Display(Events);
         Lines[InfoRow]^.Display(PageReading);
         Lines[ScalarRow]^.Display(ScalarReading);
@@ -417,29 +473,42 @@ procedure TProbeView.WMCommand(var Msg: TMessage);
 begin
     with Book^ do
         case Msg.Param1Lo of
-            IdNext: NextPage;
+            IdNext:
+                NextPage;
+
             IdVeto:
                 begin
                     Veto := not Veto;
                     Action := 'Veto next turn   ' + Flag(Veto);
                 end;
-            IdPair: Action := 'Set two labels   ' + Flag(PairLabels('Major', 'Minor', 'Two labels'));
+
+            IdPair:
+                Action := 'Set two labels   ' + Flag(PairLabels('Major', 'Minor', 'Two labels'));
+
             IdScalar:
                 begin
                     Action := 'Set scalar tab   ' + Flag(SetTabText(Shared, 'Copy'));
                     Action := Action + '   status ' + Flag(SetStatusLineText(Shared, 'One label'));
                 end;
-            IdShort: ShortQuery;
-            IdRead: ;
+
+            IdShort:
+                ShortQuery;
+
+            IdRead:;
+
             IdClose:
                 begin
                     Application^.Quit(True);
+
                     Exit;
                 end;
-        else
-            inherited WMCommand(Msg);
-            Exit;
+
+            else
+                inherited WMCommand(Msg);
+
+                Exit;
         end;
+
     Report;
 end;
 
@@ -448,16 +517,27 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
 procedure TProbeView.SetupWindow;
 const
-    Captions: array[IdNext..IdClose] of String[10] =
-        ('Next', 'Veto once', 'Two labels', 'One label', 'Short', 'Read', 'Close');
+    Captions: array[IdNext..IdClose] of String[10] = (
+        'Next',
+        'Veto once',
+        'Two labels',
+        'One label',
+        'Short',
+        'Read',
+        'Close'
+    );
+
 var
     I: Long;
     Action: PAction;
@@ -467,15 +547,21 @@ begin
     Ready := False;
     Book := New(PProbeBook, Init(@Self, IdBook, Edge, BookY, BookW, BookH, PageFlags));
     Book^.Attr.Style := Book^.Attr.Style or TabbedDialog or bks_MajorTabTop;
+
     for I := 1 to Rows do
-        Lines[I] := New(PLine, Init(@Self, IdLines + I - 1, nil, Edge,
-            LineY + (Rows - I) * RowH, BookW, RowH, MaxLine));
+        Lines[I] := New(
+            PLine,
+            Init(@Self, IdLines + I - 1, nil, Edge, LineY + (Rows - I) * RowH, BookW, RowH, MaxLine)
+        );
+
     for I := IdNext to IdClose do
         New(Action, InitAction(@Self, I, StrPCopy(Buffer, Captions[I])));
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Edge + Buttons * (ButtonW + Gap), Edge, ButtonW, ButtonH));
+
+    New(Purpose, Init(@Self, IdPurpose, '~Help', Edge + Buttons * (ButtonW + Gap), Edge, ButtonW, ButtonH));
     inherited SetupWindow;
+
     Ready := True;
+
     Report;
 end;
 
@@ -487,6 +573,7 @@ end;
 constructor TProbeFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

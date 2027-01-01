@@ -117,31 +117,48 @@ type
 
     PAction = ^TAction;
     TAction = object(TButton)
-        constructor InitAction(Owner: PWindowsObject; Id: Long; Caption: PChar;
-            X, Y: Long; KeepFocus: Bool);
+        constructor InitAction(
+            Owner: PWindowsObject;
+            Id: Long;
+            Caption: PChar;
+            X, Y: Long;
+            KeepFocus: Bool
+        );
     end;
 
     { Each control keeps the PMApp class behavior and the system appearance. }
     PFlag = ^TFlag;
-    TFlag = object(TCheckBox) end;
+    TFlag = object(TCheckBox)
+    end;
+
     POption = ^TOption;
-    TOption = object(TRadioButton) end;
+    TOption = object(TRadioButton)
+    end;
+
     PChoice = ^TChoice;
-    TChoice = object(TComboBox) end;
+    TChoice = object(TComboBox)
+    end;
+
     PNumber = ^TNumber;
-    TNumber = object(TSpinButton) end;
+    TNumber = object(TSpinButton)
+    end;
+
     PText = ^TText;
-    TText = object(TEntryField) end;
+    TText = object(TEntryField)
+    end;
+
     PScale = ^TScale;
-    TScale = object(TSlider) end;
+    TScale = object(TSlider)
+    end;
+
     PItems = ^TItems;
-    TItems = object(TListBox) end;
+    TItems = object(TListBox)
+    end;
 
     TCover = (Exposed, MiddleCovered, FullyCovered);
     PMask = ^TMask;
     TMask = object(TStatic)
-        constructor InitMask(Owner: PWindowsObject; Id: Long; Text: PChar;
-            X, Y, W: Long);
+        constructor InitMask(Owner: PWindowsObject; Id: Long; Text: PChar; X, Y, W: Long);
         procedure Reveal;
     end;
 
@@ -156,6 +173,7 @@ type
         Items: PItems;
         Reads: Long;
         Title: String[12];
+
         procedure Build(Owner: PWindowsObject; Base, Y: Long; Name, Caption, Value: PChar);
         procedure Prepare(Owner: PWindowsObject);
         procedure SetCover(Mode: TCover);
@@ -166,10 +184,15 @@ type
     PUpper = ^TUpper;
     TUpper = object(TFrameControl)
         Row: TBandRow;
+
         constructor InitUpper(Owner: PWindowsObject);
         function GetClassName: PChar; virtual;
-        function Format(Param: Pointer; Items: SmallWord; Client, Control: PSwp;
-            ClientRect: PRectL): Bool; virtual;
+        function Format(
+            Param: Pointer;
+            Items: SmallWord;
+            Client, Control: PSwp;
+            ClientRect: PRectL
+        ): Bool; virtual;
         function CalcFrameRect(Rect: PRectL; IsFrame: Bool): Bool; virtual;
         function GetMinWidth: Long; virtual;
         function GetMinHeight: Long; virtual;
@@ -184,6 +207,7 @@ type
         Row: TBandRow;
         Lines: array[1..Readouts] of PLine;
         Mode: TCover;
+
         procedure NextCover;
         procedure WMTimer(var Msg: TMessage); virtual wm_First + wm_Timer;
         procedure SetupWindow; virtual;
@@ -212,6 +236,7 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
@@ -222,17 +247,24 @@ begin
     SetText(StrPCopy(Buffer, Copy(Text, 1, MaxCaption)));
 end;
 
-constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Caption: PChar;
-    X, Y: Long; KeepFocus: Bool);
+constructor TAction.InitAction(
+    Owner: PWindowsObject;
+    Id: Long;
+    Caption: PChar;
+    X, Y: Long;
+    KeepFocus: Bool
+);
 begin
     inherited Init(Owner, Id, Caption, X, Y, ButtonW, ButtonH, False);
-    if KeepFocus then Attr.Style := Attr.Style or bs_NoPointerFocus;
+
+    if KeepFocus then
+        Attr.Style := Attr.Style or bs_NoPointerFocus;
 end;
 
-constructor TMask.InitMask(Owner: PWindowsObject; Id: Long; Text: PChar;
-    X, Y, W: Long);
+constructor TMask.InitMask(Owner: PWindowsObject; Id: Long; Text: PChar; X, Y, W: Long);
 begin
     inherited Init(Owner, Id, Text, X, Y, W, ButtonH, MaxCaption);
+
     Attr.Style := (Attr.Style and not ws_Visible) or ws_ClipSiblings or dt_Center or dt_VCenter;
 end;
 
@@ -244,8 +276,15 @@ end;
 
 procedure TBandRow.SetCover(Mode: TCover);
 begin
-    if Mode = MiddleCovered then Middle^.Reveal else Middle^.Hide;
-    if Mode = FullyCovered then Full^.Reveal else Full^.Hide;
+    if Mode = MiddleCovered then
+        Middle^.Reveal
+    else
+        Middle^.Hide;
+
+    if Mode = FullyCovered then
+        Full^.Reveal
+    else
+        Full^.Hide;
 end;
 
 procedure TBandRow.Build(Owner: PWindowsObject; Base, Y: Long; Name, Caption, Value: PChar);
@@ -262,36 +301,50 @@ var
 begin
     Reads := NoReads;
     Title := StrPas(Name);
+
     LabelAt(IdHeading, Name, Edge, HeadY + (ButtonH - LineH) div Sides, CheckX - Edge);
-    Flag := New(PFlag, Init(Owner, Base + IdCheck, 'Check box',
-        CheckX, Y + HeadY, CheckW, ButtonH, nil));
-    A := New(POption, Init(Owner, Base + IdA, 'Radio A',
-        RadioX, Y + HeadY, RadioW, ButtonH, nil));
-    B := New(POption, Init(Owner, Base + IdB, 'Radio B',
-        RadioX + RadioW + Gap, Y + HeadY, RadioW, ButtonH, nil));
+
+    Flag := New(PFlag, Init(Owner, Base + IdCheck, 'Check box', CheckX, Y + HeadY, CheckW, ButtonH, nil));
+    A := New(POption, Init(Owner, Base + IdA, 'Radio A', RadioX, Y + HeadY, RadioW, ButtonH, nil));
+    B := New(
+        POption,
+        Init(Owner, Base + IdB, 'Radio B', RadioX + RadioW + Gap, Y + HeadY, RadioW, ButtonH, nil)
+    );
     A^.Attr.Style := A^.Attr.Style or ws_Group;
     B^.Attr.Style := B^.Attr.Style and not ws_TabStop;
-    Action := New(PAction, InitAction(Owner, Base + IdRead, Caption,
-        ReadX, Y + HeadY, True));
+    Action := New(PAction, InitAction(Owner, Base + IdRead, Caption, ReadX, Y + HeadY, True));
     Action^.Attr.Style := Action^.Attr.Style or ws_Group or ws_ClipSiblings;
     Middle := New(PMask, InitMask(Owner, Base + IdMiddle, 'Mid', MaskX, Y + HeadY, MaskW));
     Full := New(PMask, InitMask(Owner, Base + IdFull, 'Covered', ReadX, Y + HeadY, ButtonW));
 
     LabelAt(IdDropLabel, 'Drop-down list', DropX, LabelY, DropW);
-    Choice := New(PChoice, Init(Owner, Base + IdDrop, DropX, Y + LowY,
-        DropW, DropH, cbs_DropDownList, EntryLimit));
+
+    Choice := New(
+        PChoice,
+        Init(Owner, Base + IdDrop, DropX, Y + LowY, DropW, DropH, cbs_DropDownList, EntryLimit)
+    );
+
     LabelAt(IdSpinLabel, 'Spin button', SpinX, LabelY, SpinW);
-    Spin := New(PNumber, Init(Owner, Base + IdSpin, SpinX, Y + FieldY, SpinW, FieldH,
-        spbs_NumericOnly or spbs_Master));
+
+    Spin := New(
+        PNumber,
+        Init(Owner, Base + IdSpin, SpinX, Y + FieldY, SpinW, FieldH, spbs_NumericOnly or spbs_Master)
+    );
+
     LabelAt(IdEntryLabel, 'Entry field', EntryX, LabelY, EntryW);
-    Entry := New(PText, Init(Owner, Base + IdEntry, Value, EntryX, Y + FieldY,
-        EntryW, FieldH, EntryLimit));
-    LabelAt(IdSliderLabel, 'Slider', SpinX, LowY + (ScaleH - LineH) div Sides,
-        ScaleX - SpinX - Gap);
-    Scale := New(PScale, Init(Owner, Base + IdSlider, ScaleX, Y + LowY, ScaleW,
-        ScaleH, ScaleSteps, AutoSpacing, True, True));
+
+    Entry := New(PText, Init(Owner, Base + IdEntry, Value, EntryX, Y + FieldY, EntryW, FieldH, EntryLimit));
+
+    LabelAt(IdSliderLabel, 'Slider', SpinX, LowY + (ScaleH - LineH) div Sides, ScaleX - SpinX - Gap);
+
+    Scale := New(
+        PScale,
+        Init(Owner, Base + IdSlider, ScaleX, Y + LowY, ScaleW, ScaleH, ScaleSteps, AutoSpacing, True, True)
+    );
     Scale^.Attr.Style := Scale^.Attr.Style or sls_Bottom;
+
     LabelAt(IdListLabel, 'List box', ListX, LabelY, ListW);
+
     Items := New(PItems, Init(Owner, Base + IdList, ListX, Y + LowY, ListW, DropH));
 end;
 
@@ -325,15 +378,25 @@ var
     Current: HWnd;
 begin
     Current := WinQueryFocus(hwnd_Desktop);
-    if Current = Flag^.HWindow then FocusName := 'Check'
-    else if Current = A^.HWindow then FocusName := 'A'
-    else if Current = B^.HWindow then FocusName := 'B'
-    else if Current = Choice^.HWindow then FocusName := 'Choice'
-    else if Current = Spin^.HWindow then FocusName := 'Spin'
-    else if Current = Entry^.HWindow then FocusName := 'Entry'
-    else if Current = Scale^.HWindow then FocusName := 'Slider'
-    else if Current = Items^.HWindow then FocusName := 'List'
-    else FocusName := 'Other';
+
+    if Current = Flag^.HWindow then
+        FocusName := 'Check'
+    else if Current = A^.HWindow then
+        FocusName := 'A'
+    else if Current = B^.HWindow then
+        FocusName := 'B'
+    else if Current = Choice^.HWindow then
+        FocusName := 'Choice'
+    else if Current = Spin^.HWindow then
+        FocusName := 'Spin'
+    else if Current = Entry^.HWindow then
+        FocusName := 'Entry'
+    else if Current = Scale^.HWindow then
+        FocusName := 'Slider'
+    else if Current = Items^.HWindow then
+        FocusName := 'List'
+    else
+        FocusName := 'Other';
 end;
 
 procedure TBandRow.Report(First, Second: PLine);
@@ -343,34 +406,46 @@ var
     S: String;
 begin
     Inc(Reads);
+
     S := Title + '   Read ' + Num(Reads) + '   Check ' + Num(Flag^.GetCheck) +
         '   A ' + Num(A^.GetCheck) + '   B ' + Num(B^.GetCheck);
     Text[0] := #0;
+
     Choice^.GetText(Text, SizeOf(Text));
+
     S := S + '   Choice ' + StrPas(Text);
     Text[0] := #0;
+
     Items^.GetSelString(Text, SizeOf(Text));
     First^.Display(S + '   List ' + StrPas(Text));
+
     S := 'Spin ';
+
     if Spin^.GetValue(PChar(@Value), NumericResult, spbq_UpdateIfValid) then
         S := S + Num(Value)
-    else S := S + 'failed';
+    else
+        S := S + 'failed';
+
     Text[0] := #0;
+
     Entry^.GetText(Text, SizeOf(Text));
-    Second^.Display(S + '   Slider ' +
-        Num(Scale^.GetSliderInfo(sma_SliderArmPosition, sma_IncrementValue)) +
-        '   Entry [' + StrPas(Text) + ']   Focus ' + FocusName);
+    Second^.Display(
+        S + '   Slider ' + Num(Scale^.GetSliderInfo(sma_SliderArmPosition, sma_IncrementValue)) +
+            '   Entry [' + StrPas(Text) + ']   Focus ' + FocusName
+    );
 end;
 
 constructor TUpper.InitUpper(Owner: PWindowsObject);
 begin
     inherited Init(Owner, nil);
+
     Attr.ID := IdUpper;
     Attr.Style := Attr.Style or ws_ClipChildren;
     Attr.X := Origin;
     Attr.Y := BodyH;
     Attr.W := BandW;
     Attr.H := BandH;
+
     Row.Build(@Self, UpperBase, Origin, 'Upper frame', 'Read upper', 'upper');
 end;
 
@@ -379,28 +454,42 @@ begin
     GetClassName := 'Upper frame controls';
 end;
 
-function TUpper.Format(Param: Pointer; Items: SmallWord; Client, Control: PSwp;
-    ClientRect: PRectL): Bool;
+function TUpper.Format(Param: Pointer; Items: SmallWord; Client, Control: PSwp; ClientRect: PRectL): Bool;
 begin
     Format := False;
-    if (HWindow = NoHandle) or (Client = nil) or (Control = nil) then Exit;
+
+    if (HWindow = NoHandle) or (Client = nil) or (Control = nil) then
+        Exit;
+
     inherited Format(Param, Items, Client, Control, ClientRect);
+
     Control^.Wnd := HWindow;
     Control^.Fl := swp_Move or swp_Size;
     Control^.X := Client^.X;
+
     Dec(Client^.cY, BandH);
+
     Control^.Y := Client^.Y + Client^.cY;
     Control^.cX := Client^.cX;
     Control^.cY := BandH;
-    if ClientRect <> nil then Dec(ClientRect^.yTop, BandH);
+
+    if ClientRect <> nil then
+        Dec(ClientRect^.yTop, BandH);
+
     Format := True;
 end;
 
 function TUpper.CalcFrameRect(Rect: PRectL; IsFrame: Bool): Bool;
 begin
     CalcFrameRect := Rect <> nil;
-    if Rect = nil then Exit;
-    if IsFrame then Inc(Rect^.yTop, BandH) else Dec(Rect^.yTop, BandH);
+
+    if Rect = nil then
+        Exit;
+
+    if IsFrame then
+        Inc(Rect^.yTop, BandH)
+    else
+        Dec(Rect^.yTop, BandH);
 end;
 
 function TUpper.GetMinWidth: Long;
@@ -428,7 +517,8 @@ procedure TUpper.WMCommand(var Msg: TMessage);
 begin
     if Msg.Param1Lo = UpperBase + IdRead then
         PBody(PFrameWindow(Parent)^.ClientWnd)^.ReadUpper
-    else inherited WMCommand(Msg);
+    else
+        inherited WMCommand(Msg);
 end;
 
 procedure TBody.WMPurpose(var Msg: TMessage);
@@ -436,9 +526,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -449,17 +542,31 @@ var
     Purpose: PHelpButton;
 begin
     Row.Build(@Self, BodyBase, BodyY, 'Client', 'Read client', 'client');
+
     for I := 1 to Readouts do
-        Lines[I] := New(PLine, Init(@Self, IdReport + I - 1, nil, Edge,
-            ReportY + (Readouts - I) * LineH, ReportW, LineH, MaxCaption));
+        Lines[I] := New(
+            PLine,
+            Init(
+                @Self,
+                IdReport + I - 1,
+                nil,
+                Edge,
+                ReportY + (Readouts - I) * LineH,
+                ReportW,
+                LineH,
+                MaxCaption
+            )
+        );
+
     New(Action, InitAction(@Self, IdBoth, 'Read both', Edge, Edge, True));
     New(Action, InitAction(@Self, IdRedraw, 'Redraw', Edge + ActionStep, Edge, True));
     New(Action, InitAction(@Self, IdClose, 'Close', ActionStart, Edge, False));
     New(Action, InitAction(@Self, IdCover, 'Cover', CoverX, Edge, True));
     New(Action, InitAction(@Self, IdDelay, 'After 2s', DelayX, Edge, True));
+
     Mode := Exposed;
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        HelpX, Edge, BandW - Edge - HelpX, ButtonH));
+
+    New(Purpose, Init(@Self, IdPurpose, '~Help', HelpX, Edge, BandW - Edge - HelpX, ButtonH));
     inherited SetupWindow;
     Row.Prepare(@Self);
     Lines[TopRow]^.Display('Choose Read both to compare the two sets of controls.');
@@ -482,7 +589,11 @@ end;
 
 procedure TBody.NextCover;
 begin
-    if Mode = FullyCovered then Mode := Exposed else Mode := Succ(Mode);
+    if Mode = FullyCovered then
+        Mode := Exposed
+    else
+        Mode := Succ(Mode);
+
     Upper^.Row.SetCover(Mode);
     Row.SetCover(Mode);
 end;
@@ -494,34 +605,47 @@ begin
         WinStopTimer(HAnchor, HWindow, CoverTimer);
         NextCover;
     end
-    else DefWndProc(Msg);
+    else
+        DefWndProc(Msg);
 end;
 
 procedure TBody.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        BodyBase + IdRead: ReadClient;
+        BodyBase + IdRead:
+            ReadClient;
+
         IdBoth:
             begin
                 ReadUpper;
                 ReadClient;
             end;
+
         IdRedraw:
             begin
                 Upper^.RedrawAll;
                 RedrawAll;
             end;
-        IdCover: NextCover;
+
+        IdCover:
+            NextCover;
+
         { PMApp has no general window timer wrapper. }
-        IdDelay: WinStartTimer(HAnchor, HWindow, CoverTimer, DelayMS);
-        IdClose: Application^.Quit(True);
-        else inherited WMCommand(Msg);
+        IdDelay:
+            WinStartTimer(HAnchor, HWindow, CoverTimer, DelayMS);
+
+        IdClose:
+            Application^.Quit(True);
+
+        else
+            inherited WMCommand(Msg);
     end;
 end;
 
 constructor TBandFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

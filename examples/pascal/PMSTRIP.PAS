@@ -106,6 +106,7 @@ type
     PGroup = ^TGroup;
     TGroup = object(TWindow)
         B: PValue;
+
         constructor InitGroup(Owner: PWindowsObject);
         function GetClassName: PChar; virtual;
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
@@ -117,10 +118,15 @@ type
         IsTop, Expanded: Bool;
         A: PValue;
         Group: PGroup;
+
         constructor InitEdge(Owner: PWindowsObject; Id: Long);
         function GetClassName: PChar; virtual;
-        function Format(Param: Pointer; Items: SmallWord; Client, Control: PSwp;
-            ClientRect: PRectL): Bool; virtual;
+        function Format(
+            Param: Pointer;
+            Items: SmallWord;
+            Client, Control: PSwp;
+            ClientRect: PRectL
+        ): Bool; virtual;
         function CalcFrameRect(Rect: PRectL; IsFrame: Bool): Bool; virtual;
         function GetMinWidth: Long; virtual;
         function GetMinHeight: Long; virtual;
@@ -134,6 +140,7 @@ type
         C, D: PValue;
         Rows: array[1..Readouts] of PLine;
         Reads: Long;
+
         procedure SetupWindow; virtual;
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
         procedure ReadValues;
@@ -160,6 +167,7 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
@@ -173,7 +181,9 @@ var
     Text: array[0..EntryLimit] of Char;
 begin
     Text[0] := #0;
+
     GetText(Text, SizeOf(Text));
+
     Reading := System.Copy(StrPas(Text), 1, Preview);
 end;
 
@@ -186,9 +196,10 @@ end;
 
 constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Caption: PChar);
 begin
-    inherited Init(Owner, Id, Caption, Edge + (Id - IdRead) * ButtonStep,
-        Edge, ButtonW, ButtonH, False);
-    if Id = IdRead then Attr.Style := Attr.Style or bs_NoPointerFocus;
+    inherited Init(Owner, Id, Caption, Edge + (Id - IdRead) * ButtonStep, Edge, ButtonW, ButtonH, False);
+
+    if Id = IdRead then
+        Attr.Style := Attr.Style or bs_NoPointerFocus;
 end;
 
 constructor TGroup.InitGroup(Owner: PWindowsObject);
@@ -196,14 +207,28 @@ var
     LabelB: PLine;
 begin
     inherited Init(Owner, nil);
+
     Attr.ID := IdGroup;
     Attr.X := GroupX;
     Attr.Y := GroupY;
     Attr.W := GroupW;
     Attr.H := GroupH;
     Attr.Style := Attr.Style or ws_ClipChildren;
-    New(LabelB, Init(@Self, IdLabelB, 'B', Edge, GroupFieldY + CaptionLift,
-        GroupFieldX - Edge - Gap, LineH, MaxCaption));
+
+    New(
+        LabelB,
+        Init(
+            @Self,
+            IdLabelB,
+            'B',
+            Edge,
+            GroupFieldY + CaptionLift,
+            GroupFieldX - Edge - Gap,
+            LineH,
+            MaxCaption
+        )
+    );
+
     B := New(PValue, InitValue(@Self, IdB, 'nested beta', GroupFieldX, GroupFieldY));
 end;
 
@@ -223,11 +248,16 @@ begin
       in step with the parent so disposal follows the actual window tree. }
     if Dest <> Parent then
     begin
-        if not WinSetParent(HWindow, Dest^.HWindow, True) then Exit;
+        if not WinSetParent(HWindow, Dest^.HWindow, True) then
+            Exit;
+
         Parent^.RemoveChild(@Self);
+
         Parent := Dest;
+
         Parent^.AddChild(@Self);
     end;
+
     WinSetWindowPos(HWindow, NoHandle, X, Y, NoSize, NoSize, swp_Move);
 end;
 
@@ -236,18 +266,24 @@ var
     LabelA: PLine;
 begin
     inherited Init(Owner, nil);
+
     Attr.ID := Id;
     Attr.Style := Attr.Style or ws_ClipChildren;
     IsTop := Id = IdTopStrip;
     Expanded := True;
     Attr.X := Origin;
+
     if IsTop then
     begin
         Attr.Y := BodyHeight;
         Attr.W := FullWidth;
         Attr.H := TopHeight;
-        New(LabelA, Init(@Self, IdLabelA, 'Top A', Edge, TopY + CaptionLift,
-            EntryX - Edge - Gap, LineH, MaxCaption));
+
+        New(
+            LabelA,
+            Init(@Self, IdLabelA, 'Top A', Edge, TopY + CaptionLift, EntryX - Edge - Gap, LineH, MaxCaption)
+        );
+
         A := New(PValue, InitValue(@Self, IdA, 'top alpha', EntryX, TopY));
         Group := New(PGroup, InitGroup(@Self));
     end
@@ -264,62 +300,89 @@ begin
     GetClassName := 'Frame edge';
 end;
 
-function TEdge.Format(Param: Pointer; Items: SmallWord; Client, Control: PSwp;
-    ClientRect: PRectL): Bool;
+function TEdge.Format(Param: Pointer; Items: SmallWord; Client, Control: PSwp; ClientRect: PRectL): Bool;
 begin
     Format := False;
-    if not Expanded or (HWindow = NoHandle) or (Client = nil) or (Control = nil) then Exit;
+
+    if not Expanded or (HWindow = NoHandle) or (Client = nil) or (Control = nil) then
+        Exit;
+
     inherited Format(Param, Items, Client, Control, ClientRect);
+
     Control^.Wnd := HWindow;
     Control^.Fl := swp_Move or swp_Size;
     Control^.X := Client^.X;
+
     if IsTop then
     begin
         Dec(Client^.cY, TopHeight);
+
         Control^.Y := Client^.Y + Client^.cY;
         Control^.cX := Client^.cX;
         Control^.cY := TopHeight;
-        if ClientRect <> nil then Dec(ClientRect^.yTop, TopHeight);
+
+        if ClientRect <> nil then
+            Dec(ClientRect^.yTop, TopHeight);
     end
     else
     begin
         Control^.Y := Client^.Y;
         Control^.cX := RailWidth;
         Control^.cY := Client^.cY;
+
         Inc(Client^.X, RailWidth);
         Dec(Client^.cX, RailWidth);
-        if ClientRect <> nil then Inc(ClientRect^.xLeft, RailWidth);
+
+        if ClientRect <> nil then
+            Inc(ClientRect^.xLeft, RailWidth);
     end;
+
     Format := True;
 end;
 
 function TEdge.CalcFrameRect(Rect: PRectL; IsFrame: Bool): Bool;
 begin
     CalcFrameRect := Expanded and (Rect <> nil);
-    if not Expanded or (Rect = nil) then Exit;
+
+    if not Expanded or (Rect = nil) then
+        Exit;
+
     if IsTop then
     begin
-        if IsFrame then Inc(Rect^.yTop, TopHeight) else Dec(Rect^.yTop, TopHeight);
+        if IsFrame then
+            Inc(Rect^.yTop, TopHeight)
+        else
+            Dec(Rect^.yTop, TopHeight);
     end
     else
     begin
-        if IsFrame then Dec(Rect^.xLeft, RailWidth) else Inc(Rect^.xLeft, RailWidth);
+        if IsFrame then
+            Dec(Rect^.xLeft, RailWidth)
+        else
+            Inc(Rect^.xLeft, RailWidth);
     end;
 end;
 
 function TEdge.GetMinWidth: Long;
 begin
-    if Expanded and not IsTop then GetMinWidth := RailWidth else GetMinWidth := NoSize;
+    if Expanded and not IsTop then
+        GetMinWidth := RailWidth
+    else
+        GetMinWidth := NoSize;
 end;
 
 function TEdge.GetMinHeight: Long;
 begin
-    if Expanded and IsTop then GetMinHeight := TopHeight else GetMinHeight := NoSize;
+    if Expanded and IsTop then
+        GetMinHeight := TopHeight
+    else
+        GetMinHeight := NoSize;
 end;
 
 procedure TEdge.Toggle;
 begin
     Expanded := not Expanded;
+
     ShowWindow(Expanded);
 end;
 
@@ -327,14 +390,17 @@ procedure TEdge.Paint(PS: HPS; var Rect: RectL);
 var
     R: RectL;
 begin
-    if IsTop then WinFillRect(PS, Rect, sysclr_DialogBackground)
+    if IsTop then
+        WinFillRect(PS, Rect, sysclr_DialogBackground)
     else
     begin
         WinFillRect(PS, Rect, clr_DarkCyan);
+
         R.xLeft := Edge;
         R.xRight := RailWidth - Edge;
         R.yBottom := RailTextY;
         R.yTop := RailTextY + LineH;
+
         WinDrawText(PS, NullTerminated, 'Left sibling', R, clr_White, NoFillColor, dt_Left or dt_Bottom);
     end;
 end;
@@ -344,9 +410,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -358,25 +427,63 @@ var
     Purpose: PHelpButton;
 begin
     Reads := 0;
-    New(Info, Init(@Self, IdGuide, 'Client fields C and D   /   Read samples all four entries',
-        Edge, BodyHeight - Edge - LineH, BodyWidth - 2 * Edge, LineH, MaxCaption));
-    New(Info, Init(@Self, IdLabelC, 'Body C', Edge, EntryY + CaptionLift,
-        EntryX - Edge - Gap, LineH, MaxCaption));
-    New(Info, Init(@Self, IdLabelD, 'Body D', OtherX - EntryX + Edge,
-        EntryY + CaptionLift, EntryX - Edge - Gap, LineH, MaxCaption));
+
+    New(
+        Info,
+        Init(
+            @Self,
+            IdGuide,
+            'Client fields C and D   /   Read samples all four entries',
+            Edge,
+            BodyHeight - Edge - LineH,
+            BodyWidth - 2 * Edge,
+            LineH,
+            MaxCaption
+        )
+    );
+    New(
+        Info,
+        Init(@Self, IdLabelC, 'Body C', Edge, EntryY + CaptionLift, EntryX - Edge - Gap, LineH, MaxCaption)
+    );
+    New(
+        Info,
+        Init(
+            @Self,
+            IdLabelD,
+            'Body D',
+            OtherX - EntryX + Edge,
+            EntryY + CaptionLift,
+            EntryX - Edge - Gap,
+            LineH,
+            MaxCaption
+        )
+    );
+
     C := New(PValue, InitValue(@Self, IdC, 'body gamma', EntryX, EntryY));
     D := New(PValue, InitValue(@Self, IdD, 'body delta', OtherX, EntryY));
+
     for I := 1 to Readouts do
-        Rows[I] := New(PLine, Init(@Self, IdReading + I - 1, nil, Edge,
-            ReadoutY + (Readouts - I) * LineH, BodyWidth - 2 * Edge, LineH, MaxCaption));
+        Rows[I] := New(
+            PLine,
+            Init(
+                @Self,
+                IdReading + I - 1,
+                nil,
+                Edge,
+                ReadoutY + (Readouts - I) * LineH,
+                BodyWidth - 2 * Edge,
+                LineH,
+                MaxCaption
+            )
+        );
+
     New(Action, InitAction(@Self, IdRead, 'Read'));
     New(Action, InitAction(@Self, IdTop, 'Top'));
     New(Action, InitAction(@Self, IdLeft, 'Left'));
     New(Action, InitAction(@Self, IdMove, 'Move B'));
     New(Action, InitAction(@Self, IdParent, 'Parent B'));
     New(Action, InitAction(@Self, IdClose, 'Close'));
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Edge + ActionCount * ButtonStep, Edge, ButtonW, ButtonH));
+    New(Purpose, Init(@Self, IdPurpose, '~Help', Edge + ActionCount * ButtonStep, Edge, ButtonW, ButtonH));
     inherited SetupWindow;
 end;
 
@@ -392,18 +499,28 @@ var
     W: HWnd;
 begin
     Inc(Reads);
+
     S := 'Read ' + Num(Reads) + '    Client';
+
     if WinQueryWindowPos(HWindow, Pos) then
         S := S + '   x ' + Num(Pos.X) + '   y ' + Num(Pos.Y) +
             '   width ' + Num(Pos.cX) + '   height ' + Num(Pos.cY);
+
     Rows[ClientRow]^.Display(S);
+
     W := WinQueryWindow(Upper^.Group^.HWindow, qw_Parent);
     S := 'B group parent   ';
-    if W = Upper^.HWindow then S := S + 'top'
-    else if W = HWindow then S := S + 'client'
-    else S := S + Num(W);
+
+    if W = Upper^.HWindow then
+        S := S + 'top'
+    else if W = HWindow then
+        S := S + 'client'
+    else
+        S := S + Num(W);
+
     if WinQueryWindowPos(Upper^.Group^.HWindow, Pos) then
         S := S + '   x ' + Num(Pos.X) + '   y ' + Num(Pos.Y);
+
     Rows[GroupRow]^.Display(S);
     Rows[RowA]^.Display('A   ' + Upper^.A^.Reading);
     Rows[RowB]^.Display('B   ' + Upper^.Group^.B^.Reading);
@@ -417,38 +534,66 @@ var
     Dest: PWindowsObject;
     X, Y: Long;
 begin
-    if not WinQueryWindowPos(Upper^.Group^.HWindow, Pos) then Exit;
+    if not WinQueryWindowPos(Upper^.Group^.HWindow, Pos) then
+        Exit;
+
     X := Pos.X;
     Dest := Upper^.Group^.Parent;
+
     if Reparent then
     begin
-        if Dest = Upper then Dest := @Self else Dest := Upper;
+        if Dest = Upper then
+            Dest := @Self
+        else
+            Dest := Upper;
     end
-    else if X = GroupX then X := GroupAltX else X := GroupX;
-    if Dest = Upper then Y := GroupY else Y := GroupBodyY;
+    else if X = GroupX then
+        X := GroupAltX
+    else
+        X := GroupX;
+
+    if Dest = Upper then
+        Y := GroupY
+    else
+        Y := GroupBodyY;
+
     Upper^.Group^.Relocate(Dest, X, Y);
 end;
 
 procedure TBody.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdRead: ReadValues;
-        IdTop: Upper^.Toggle;
-        IdLeft: Rail^.Toggle;
-        IdMove: ChangeGroup(False);
-        IdParent: ChangeGroup(True);
-        IdClose: Application^.Quit(True);
+        IdRead:
+            ReadValues;
+
+        IdTop:
+            Upper^.Toggle;
+
+        IdLeft:
+            Rail^.Toggle;
+
+        IdMove:
+            ChangeGroup(False);
+
+        IdParent:
+            ChangeGroup(True);
+
+        IdClose:
+            Application^.Quit(True);
+
         else
-        begin
-            inherited WMCommand(Msg);
-            Exit;
-        end;
+            begin
+                inherited WMCommand(Msg);
+
+                Exit;
+            end;
     end;
 end;
 
 constructor TStripFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

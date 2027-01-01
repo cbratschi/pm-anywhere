@@ -159,6 +159,7 @@ type
         AtDismiss: String;
         HelperWindow: HWnd;
         SamePointer: Bool;
+
         constructor InitProbe(Owner: PWindowsObject);
         procedure Add(Item, Id: Long; ClassName, Caption: PChar; Style, X, Y, W, H: Long);
         procedure AddPair(Row, W, H, Style: Long; Caption: PChar);
@@ -179,6 +180,7 @@ type
         Head, LeftHead, RightHead: PLine;
         Labels: array[FixedRow..BothRow] of PLine;
         Serial: Long;
+
         procedure Headings(Trace: Bool);
         procedure ReuseProbe(Probe: PProbe);
         procedure OpenProbe(Action: Long);
@@ -206,12 +208,16 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
 function Flag(Value: Bool): String;
 begin
-    if Value then Flag := '1' else Flag := '0';
+    if Value then
+        Flag := '1'
+    else
+        Flag := '0';
 end;
 
 function Geometry(X, Y, W, H: Long): String;
@@ -234,8 +240,9 @@ end;
 function TField.Reading: String;
 begin
     UpdateWindowRect;
-    Reading := Num(WinQueryWindowUShort(HWindow, qws_Id)) + '   ' +
-        Geometry(Attr.X, Attr.Y, Attr.W, Attr.H);
+
+    Reading := Num(WinQueryWindowUShort(HWindow, qws_Id)) +
+        '   ' + Geometry(Attr.X, Attr.Y, Attr.W, Attr.H);
 end;
 
 function TField.Value: String;
@@ -243,7 +250,9 @@ var
     Buffer: TCaption;
 begin
     Buffer[0] := #0;
+
     GetText(Buffer, SizeOf(Buffer));
+
     Value := '[' + StrPas(Buffer) + ']';
 end;
 
@@ -252,6 +261,7 @@ begin
     { A hidden desktop sibling. PMApp has no children to close on its behalf. }
     inherited Init(nil, 'PMDLG owner');
     DisableAutoCreate;
+
     Attr.ID := IdHelper;
     Attr.Style := NoStyle;
     Attr.X := Origin;
@@ -265,7 +275,9 @@ var
     Child: PDlgTItem;
 begin
     Child := @Data.Items[Item];
+
     StrPCopy(Data.Captions[Item], StrPas(Caption));
+
     Child^.offClassName := ULong(ClassName) and ClassMask;
     Child^.cchText := StrLen(Data.Captions[Item]);
     Child^.offText := ULong(@Data.Captions[Item]) - ULong(@Data);
@@ -288,9 +300,9 @@ begin
     LabelItem := FirstLabel + Row - FixedRow;
     Y := HeaderY - Row * RowStep;
     Style := Style or ws_TabStop or es_AutoScroll;
+
     Add(Plain, IdEntry + Plain, wc_EntryField, InitialText, Style, PlainX, Y, W, H);
-    Add(Margin, IdEntry + Margin, wc_EntryField, InitialText,
-        Style or es_Margin, MarginX, Y, W, H);
+    Add(Margin, IdEntry + Margin, wc_EntryField, InitialText, Style or es_Margin, MarginX, Y, W, H);
     Add(LabelItem, IdLabel + LabelItem, wc_Static, Caption, ss_Text, LabelX, Y, LabelW, TextH);
 end;
 
@@ -299,6 +311,7 @@ begin
     inherited Init(Owner, IdDialog);
     DisableAutoCreate;
     DisableCenterDialog;
+
     InitCalls := NoCalls;
     FirstFocus := NoHandle;
     SamePointer := False;
@@ -306,9 +319,12 @@ begin
 
     { FRAMECDATA and all caption offsets are relative to the packed header. }
     FillChar(Data, SizeOf(Data), 0);
+
     Data.Frame.cb := SizeOf(Data.Frame);
     Data.Frame.flCreateFlags := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
+
     StrPCopy(Data.Title, DialogTitle);
+
     with Data.Layout do
     begin
         cbTemplate := SizeOf(Data);
@@ -333,14 +349,30 @@ begin
     AddPair(WidthRow, Measure, FieldH, es_AutoSize, 'Width');
     AddPair(HeightRow, FieldW, Measure, es_AutoSize, 'Height');
     AddPair(BothRow, Measure, Measure, es_AutoSize, 'Both');
-    Add(PlainHeader, IdLabel + PlainHeader, wc_Static, 'Plain', ss_Text,
-        PlainX, HeaderY, HeaderW, TextH);
-    Add(MarginHeader, IdLabel + MarginHeader, wc_Static, 'ES_MARGIN', ss_Text,
-        MarginX, HeaderY, HeaderW, TextH);
-    Add(ConfirmItem, id_Ok, wc_Button, '~OK', ws_TabStop or bs_Default,
-        PlainX, ActionY, ActionW, ActionH);
-    Add(CancelItem, id_Cancel, wc_Button, '~Cancel', ws_TabStop or bs_PushButton,
-        MarginX, ActionY, ActionW, ActionH);
+    Add(PlainHeader, IdLabel + PlainHeader, wc_Static, 'Plain', ss_Text, PlainX, HeaderY, HeaderW, TextH);
+    Add(
+        MarginHeader,
+        IdLabel + MarginHeader,
+        wc_Static,
+        'ES_MARGIN',
+        ss_Text,
+        MarginX,
+        HeaderY,
+        HeaderW,
+        TextH
+    );
+    Add(ConfirmItem, id_Ok, wc_Button, '~OK', ws_TabStop or bs_Default, PlainX, ActionY, ActionW, ActionH);
+    Add(
+        CancelItem,
+        id_Cancel,
+        wc_Button,
+        '~Cancel',
+        ws_TabStop or bs_PushButton,
+        MarginX,
+        ActionY,
+        ActionW,
+        ActionH
+    );
 end;
 
 function TProbe.Create: Bool;
@@ -350,8 +382,12 @@ begin
     { TDialog.Init supplies PMAppDlgProc and @Self. WinCreateDlg takes
       an in-memory template in place of the module and resource ID. }
     IsModal := True;
-    if HelperWindow = NoHandle then RequestedOwner := GetHOwner
-    else RequestedOwner := HelperWindow;
+
+    if HelperWindow = NoHandle then
+        RequestedOwner := GetHOwner
+    else
+        RequestedOwner := HelperWindow;
+
     HWindow := WinCreateDlg(hwnd_Desktop, RequestedOwner, WndProc, Data.Layout, Attr.Params);
     Create := HWindow <> NoHandle;
 end;
@@ -359,10 +395,17 @@ end;
 procedure TProbe.WMInitDlg(var Msg: TMessage);
 begin
     Inc(InitCalls);
-    if Msg.Param1 <> NoHandle then FirstFocus := WinQueryWindowUShort(Msg.Param1, qws_Id);
+
+    if Msg.Param1 <> NoHandle then
+        FirstFocus := WinQueryWindowUShort(Msg.Param1, qws_Id);
+
     SamePointer := Pointer(Msg.Param2) = @Self;
+
     inherited WMInitDlg(Msg);
-    if Action = IdEarly then EndDlg(EarlyResult);
+
+    if Action = IdEarly then
+        EndDlg(EarlyResult);
+
     Msg.Result := Long(False); { Leave PM's initial focus unchanged. }
 end;
 
@@ -374,8 +417,10 @@ var
 begin
     for Item := FirstItem to FieldCount do
         Fields[Item] := New(PField, InitResource(@Self, IdEntry + Item, EntryLimit));
+
     for Item := PlainHeader to ConfirmItem - 1 do
         New(LabelLine, InitResource(@Self, IdLabel + Item, TextLimit));
+
     New(Button, InitResource(@Self, id_Ok));
     New(Button, InitResource(@Self, id_Cancel));
     inherited SetupWindow;
@@ -384,9 +429,11 @@ end;
 procedure TProbe.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        id_Ok, id_Cancel: EndDlg(Msg.Param1Lo);
-    else
-        inherited WMCommand(Msg);
+        id_Ok, id_Cancel:
+            EndDlg(Msg.Param1Lo);
+
+        else
+            inherited WMCommand(Msg);
     end;
 end;
 
@@ -394,7 +441,9 @@ procedure TProbe.EndDlg(aRetValue: Long);
 begin
     { TDialog.EndDlg also destroys the window. Preserve the live handle
       until the caller has recorded the result of WinProcessDlg. }
-    if (Action = IdReuse) or (Action = IdEdit) then AtDismiss := Snapshot;
+    if (Action = IdReuse) or (Action = IdEdit) then
+        AtDismiss := Snapshot;
+
     WinDismissDlg(HWindow, aRetValue);
 end;
 
@@ -403,14 +452,16 @@ var
     Handle: HWnd;
 begin
     Handle := WinQueryFocus(hwnd_Desktop);
-    if Handle = NoHandle then CurrentFocus := 'none'
-    else CurrentFocus := Num(WinQueryWindowUShort(Handle, qws_Id));
+
+    if Handle = NoHandle then
+        CurrentFocus := 'none'
+    else
+        CurrentFocus := Num(WinQueryWindowUShort(Handle, qws_Id));
 end;
 
 function TProbe.Snapshot: String;
 begin
-    Snapshot := 'Focus ' + CurrentFocus +
-        '   F' + Flag(WinIsWindowEnabled(GetFrame^.HWindow)) +
+    Snapshot := 'Focus ' + CurrentFocus + '   F' + Flag(WinIsWindowEnabled(GetFrame^.HWindow)) +
         ' C' + Flag(WinIsWindowEnabled(GetHOwner)) +
         ' D' + Flag(WinIsWindowEnabled(HWindow)) +
         ' V' + Flag(WinIsWindowVisible(HWindow));
@@ -423,10 +474,14 @@ var
     Caption: String;
 begin
     Buffer[0] := #0;
+
     WinQueryWindowText(HWindow, SizeOf(Buffer), Buffer);
+
     Caption := StrPas(Buffer) + '   ID ' + Num(WinQueryWindowUShort(HWindow, qws_Id));
+
     if WinQueryWindowPos(HWindow, Position) then
         Caption := Caption + '   ' + Geometry(Position.X, Position.Y, Position.cx, Position.cy);
+
     Identity := Caption;
 end;
 
@@ -436,14 +491,21 @@ var
     Description: String;
 begin
     Owner := WinQueryWindow(HWindow, qw_Owner);
-    if Owner = NoHandle then Description := 'none'
-    else if Owner = HelperWindow then Description := 'helper'
-    else if Owner = GetFrame^.HWindow then Description := 'frame'
-    else if Owner = GetHOwner then Description := 'client'
-    else Description := Num(Owner);
+
+    if Owner = NoHandle then
+        Description := 'none'
+    else if Owner = HelperWindow then
+        Description := 'helper'
+    else if Owner = GetFrame^.HWindow then
+        Description := 'frame'
+    else if Owner = GetHOwner then
+        Description := 'client'
+    else
+        Description := Num(Owner);
+
     Relations := 'Init ' + Num(InitCalls) + '   Focus ' + Num(FirstFocus) +
-        '   Self ' + Flag(SamePointer) +
-        '   Desktop ' + Flag(WinQueryWindow(HWindow, qw_Parent) = hwnd_Desktop) +
+        '   Self ' + Flag(SamePointer) + '   Desktop ' +
+        Flag(WinQueryWindow(HWindow, qw_Parent) = hwnd_Desktop) +
         '   Owner ' + Description;
 end;
 
@@ -451,7 +513,8 @@ function State(Handle: HWnd): String;
 var
     FrameFlags: SmallWord;
 begin
-    if not WinIsWindow(HAnchor, Handle) then State := 'Live 0'
+    if not WinIsWindow(HAnchor, Handle) then
+        State := 'Live 0'
     else
     begin
         FrameFlags := WinQueryWindowUShort(Handle, qws_Flags);
@@ -465,6 +528,7 @@ procedure TView.Headings(Trace: Bool);
 const
     Sizes: THeadings = ('Fixed', 'Width', 'Height', 'Both');
     Stages: THeadings = ('Dismiss', 'Return', 'Field 104', 'Init');
+
 var
     Row, Item: Long;
 begin
@@ -473,16 +537,22 @@ begin
         Head^.Display('Trace');
         LeftHead^.Display('First wait');
         RightHead^.Display('Second wait');
-        for Row := FixedRow to BothRow do Labels[Row]^.Display(StrPas(Stages[Row]));
+
+        for Row := FixedRow to BothRow do
+            Labels[Row]^.Display(StrPas(Stages[Row]));
     end
     else
     begin
         Head^.Display('Sizing');
         LeftHead^.Display('Plain   ID   x,y w x h');
         RightHead^.Display('ES_MARGIN   ID   x,y w x h');
-        for Row := FixedRow to BothRow do Labels[Row]^.Display(StrPas(Sizes[Row]));
+
+        for Row := FixedRow to BothRow do
+            Labels[Row]^.Display(StrPas(Sizes[Row]));
     end;
-    for Item := FirstItem to FieldCount do Cells[Item]^.Display('');
+
+    for Item := FirstItem to FieldCount do
+        Cells[Item]^.Display('');
 end;
 
 function TraceCell(Row, Pass: Long): Long;
@@ -500,40 +570,57 @@ var
 begin
     Handle := Probe^.HWindow;
     Field := Probe^.GetItemHandle(IdEntry + FocusItem);
+
     Lines[TitleLine]^.Display('Reuse ' + Num(Serial) + '   ' + Probe^.Identity);
     Lines[AfterLine]^.Display('');
+
     for Pass := FirstWait to SecondWait do
     begin
         Probe^.AtDismiss := 'No dismissal';
         Code := WinProcessDlg(Handle);
-        if Pass = FirstWait then Line := InitLine else Line := AfterLine;
+
+        if Pass = FirstWait then
+            Line := InitLine
+        else
+            Line := AfterLine;
+
         if not WinIsWindow(HAnchor, Handle) then
         begin
             Lines[Line]^.Display('Return ' + Num(Code) + '   Live 0');
+
             Exit;
         end;
 
         Back := Probe^.Snapshot;
+
         Lines[Line]^.Display('Return ' + Num(Code) + '   ' + State(Handle));
         Cells[TraceCell(WaitRow, Pass)]^.Display(Probe^.AtDismiss);
         Cells[TraceCell(BackRow, Pass)]^.Display(Back);
         Cells[TraceCell(TextRow, Pass)]^.Display(Probe^.Fields[FocusItem]^.Value);
-        Cells[TraceCell(InitRow, Pass)]^.Display(Num(Probe^.InitCalls) +
-            '   Focus ' + Num(Probe^.FirstFocus));
+        Cells[TraceCell(InitRow, Pass)]^.Display(
+            Num(Probe^.InitCalls) + '   Focus ' + Num(Probe^.FirstFocus)
+        );
+
         if Pass = FirstWait then
         begin
-            if Probe^.Action = IdEdit then Probe^.Fields[FocusItem]^.SetText(EditedText);
+            if Probe^.Action = IdEdit then
+                Probe^.Fields[FocusItem]^.SetText(EditedText);
+
             { Keep the other frame flags and the adjacent QWS_RESULT intact. }
             FrameFlags := WinQueryWindowUShort(Handle, qws_Flags);
+
             WinSetWindowUShort(Handle, qws_Flags, FrameFlags and not ff_DlgDismissed);
-            Lines[BeforeLine]^.Display('After clear   ' + State(Handle) +
-                '   ' + Probe^.Fields[FocusItem]^.Value);
+            Lines[BeforeLine]^.Display(
+                'After clear   ' + State(Handle) + '   ' + Probe^.Fields[FocusItem]^.Value
+            );
         end;
     end;
-    Lines[TitleLine]^.Display('Reuse ' + Num(Serial) +
-        '   Same dialog ' + Flag(Probe^.HWindow = Handle) +
-        '   Same field ' + Flag((Field <> NoHandle) and
-            (Probe^.GetItemHandle(IdEntry + FocusItem) = Field)));
+
+    Lines[TitleLine]^.Display(
+        'Reuse ' + Num(Serial) + '   Same dialog ' + Flag(Probe^.HWindow = Handle) +
+            '   Same field ' +
+            Flag((Field <> NoHandle) and (Probe^.GetItemHandle(IdEntry + FocusItem) = Field))
+    );
 end;
 
 procedure TView.OpenProbe(Action: Long);
@@ -548,75 +635,104 @@ var
     Cleanup: String;
 begin
     Inc(Serial);
+
     Trace := (Action = IdReuse) or (Action = IdEdit);
+
     Headings(Trace);
+
     Helper := nil;
+
     if Action = IdOwner then
     begin
         Helper := New(PHelper, InitHelper);
+
         if not Helper^.Create then
         begin
             Lines[TitleLine]^.Display('Could not create the temporary owner.');
             Dispose(Helper, Done);
+
             Exit;
         end;
     end;
 
     Probe := New(PProbe, InitProbe(@Self));
     Probe^.Action := Action;
-    if Helper <> nil then Probe^.HelperWindow := Helper^.HWindow;
+
+    if Helper <> nil then
+        Probe^.HelperWindow := Helper^.HWindow;
+
     if not Probe^.Create then
     begin
         Lines[TitleLine]^.Display('WinCreateDlg failed on run ' + Num(Serial));
         Dispose(Probe, Done);
-        if Helper <> nil then Helper^.CloseWindow;
+
+        if Helper <> nil then
+            Helper^.CloseWindow;
+
         Exit;
     end;
 
     Handle := Probe^.HWindow;
-    if Trace then ReuseProbe(Probe)
+
+    if Trace then
+        ReuseProbe(Probe)
     else
     begin
         Lines[TitleLine]^.Display('Run ' + Num(Serial) + '   ' + Probe^.Identity);
         Lines[InitLine]^.Display(Probe^.Relations);
         Lines[BeforeLine]^.Display('Before   ' + State(Handle));
+
         for Item := FirstItem to FieldCount do
             Cells[Item]^.Display(Probe^.Fields[Item]^.Reading);
 
         if Helper <> nil then
         begin
             FieldHandle := Probe^.GetItemHandle(IdEntry + FocusItem);
+
             Probe^.EndDlg(OwnerResult);
         end;
+
         Code := WinProcessDlg(Handle);
+
         Lines[AfterLine]^.Display('Return ' + Num(Code) + '   ' + State(Handle));
     end;
 
     Cleanup := 'After cleanup   ';
+
     if Helper <> nil then
     begin
         OwnerHandle := Helper^.HWindow;
+
         { Only PM owns the relationship between the helper and the dialog. }
         Helper^.CloseWindow;
+
         Cleanup := 'After owner   Owner ' + Flag(WinIsWindow(HAnchor, OwnerHandle)) +
             '   Dialog ' + Flag(WinIsWindow(HAnchor, Handle)) +
-            '   Field ' + Flag(WinIsWindow(HAnchor, FieldHandle)) + '   Final ';
+            '   Field ' + Flag(WinIsWindow(HAnchor, FieldHandle)) +
+            '   Final ';
     end;
+
     if WinIsWindow(HAnchor, Handle) then
     begin
         Probe^.IsModal := False;
+
         Probe^.CloseWindow;
     end;
+
     Lines[DestroyLine]^.Display(Cleanup + State(Handle));
 end;
 
 procedure TView.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdOpen, IdReuse, IdEarly, IdEdit, IdOwner: OpenProbe(Msg.Param1Lo);
-        IdClose: Application^.Quit(True);
-    else
-        inherited WMCommand(Msg);
+        IdOpen, IdReuse, IdEarly, IdEdit, IdOwner:
+            OpenProbe(Msg.Param1Lo);
+
+        IdClose:
+            Application^.Quit(True);
+
+        else
+            inherited WMCommand(Msg);
     end;
 end;
 
@@ -630,9 +746,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -643,36 +762,50 @@ var
     Purpose: PHelpButton;
 begin
     Serial := NoCalls;
+
     for Row := TitleLine to DestroyLine do
-        Lines[Row] := New(PLine, Init(@Self, IdReport + Row, nil, Edge,
-            LastY + (LineCount - Row) * LineH, InnerW, LineH, ResultLimit));
+        Lines[Row] := New(
+            PLine,
+            Init(
+                @Self,
+                IdReport + Row,
+                nil,
+                Edge,
+                LastY + (LineCount - Row) * LineH,
+                InnerW,
+                LineH,
+                ResultLimit
+            )
+        );
 
     Y := LastY + BothRow * LineH;
-    Head := New(PLine, Init(@Self, IdReport + HeaderLine, nil,
-        Edge, Y, NameW, LineH, TextLimit));
-    LeftHead := New(PLine, Init(@Self, IdCell + PlainHeader, nil,
-        LeftCell, Y, CellW, LineH, TextLimit));
-    RightHead := New(PLine, Init(@Self, IdCell + MarginHeader, nil,
-        RightCell, Y, CellW, LineH, TextLimit));
+    Head := New(PLine, Init(@Self, IdReport + HeaderLine, nil, Edge, Y, NameW, LineH, TextLimit));
+    LeftHead := New(PLine, Init(@Self, IdCell + PlainHeader, nil, LeftCell, Y, CellW, LineH, TextLimit));
+    RightHead := New(PLine, Init(@Self, IdCell + MarginHeader, nil, RightCell, Y, CellW, LineH, TextLimit));
+
     for Row := FixedRow to BothRow do
     begin
         Dec(Y, LineH);
+
         Right := Row * ColumnCount;
-        Labels[Row] := New(PLine, Init(@Self, IdReport + HeaderLine + Row, nil,
-            Edge, Y, NameW, LineH, TextLimit));
-        Cells[Right - 1] := New(PLine, Init(@Self, IdCell + Right - 1, nil,
-            LeftCell, Y, CellW, LineH, TextLimit));
-        Cells[Right] := New(PLine, Init(@Self, IdCell + Right, nil,
-            RightCell, Y, CellW, LineH, TextLimit));
+        Labels[Row] := New(
+            PLine,
+            Init(@Self, IdReport + HeaderLine + Row, nil, Edge, Y, NameW, LineH, TextLimit)
+        );
+        Cells[Right - 1] := New(
+            PLine,
+            Init(@Self, IdCell + Right - 1, nil, LeftCell, Y, CellW, LineH, TextLimit)
+        );
+        Cells[Right] := New(PLine, Init(@Self, IdCell + Right, nil, RightCell, Y, CellW, LineH, TextLimit));
     end;
+
     New(Button, InitAction(@Self, IdOpen, Edge, '~Open'));
     New(Button, InitAction(@Self, IdClose, CloseX, 'Close'));
     New(Button, InitAction(@Self, IdReuse, ReuseX, '~Reuse'));
     New(Button, InitAction(@Self, IdEarly, EarlyX, '~Early'));
     New(Button, InitAction(@Self, IdEdit, EditX, 'Edit ~hidden'));
     New(Button, InitAction(@Self, IdOwner, OwnerX, 'O~wner'));
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        OwnerX + ButtonStep, Edge, ButtonW, ButtonH));
+    New(Purpose, Init(@Self, IdPurpose, '~Help', OwnerX + ButtonStep, Edge, ButtonW, ButtonH));
     inherited SetupWindow;
     Headings(False);
     Lines[TitleLine]^.Display('Open the dialog. Compare the eight fields. Choose OK or Cancel.');
@@ -682,6 +815,7 @@ end;
 constructor TViewFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

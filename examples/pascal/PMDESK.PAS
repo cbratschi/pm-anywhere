@@ -74,6 +74,7 @@ type
     TLayer = object(TWindow)
         Host: PBody;
         Face: Long;
+
         constructor InitLayer(View: PBody; Id, Width, Color: Long; Caption: PChar);
         function GetClassName: PChar; virtual;
         function GetHParent: HWnd; virtual;
@@ -104,6 +105,7 @@ type
         Guide, EventLine, StateLine: PLine;
         Hits: String;
         Linked, LeftOnTop: Bool;
+
         procedure RecordHit(var Msg: TMessage);
         procedure SetupWindow; virtual;
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
@@ -132,6 +134,7 @@ var
 constructor TLayer.InitLayer(View: PBody; Id, Width, Color: Long; Caption: PChar);
 begin
     inherited Init(View, Caption);
+
     Host := View;
     Face := Color;
     Attr.ID := Id;
@@ -164,6 +167,7 @@ var
 begin
     Pt.X := X;
     Pt.Y := Y;
+
     { PMApp has no method for moving a child in desktop coordinates. }
     WinMapWindowPoints(Host^.HWindow, hwnd_Desktop, Pt, PointCount);
     WinSetWindowPos(HWindow, NoHandle, Pt.X, Pt.Y, NoSize, NoSize, swp_Move);
@@ -176,21 +180,29 @@ var
     R: RectL;
 begin
     WinFillRect(PS, Rect, Face);
+
     R.xLeft := Edge;
     R.yBottom := (LayerH - LineH) div 2;
     R.xRight := Attr.W - Edge;
     R.yTop := R.yBottom + LineH;
+
     WinDrawText(PS, NullTerminated, Attr.Title, R, clr_White, NoFill, dt_Center or dt_Bottom);
 end;
 
 procedure TLayer.WMHitTest(var Msg: TMessage);
 begin
     case Attr.ID of
-        IdBadge: Msg.Result := ht_Transparent;
-        IdLeft: Msg.Result := LeftHit;
-        IdRight: Msg.Result := RightHit;
-    else
-        DefWndProc(Msg);
+        IdBadge:
+            Msg.Result := ht_Transparent;
+
+        IdLeft:
+            Msg.Result := LeftHit;
+
+        IdRight:
+            Msg.Result := RightHit;
+
+        else
+            DefWndProc(Msg);
     end;
 end;
 
@@ -216,33 +228,39 @@ begin
     begin
         case Msg.Param2Hi of
             vk_Esc:
-            begin
-                if Attr.ID = IdRight then
                 begin
-                    Host^.LeftLayer^.Focus;
-                    Hide;
-                    Host^.Report('Esc on Right');
-                end
-                else
-                    Host^.Focus;
-                Exit;
-            end;
+                    if Attr.ID = IdRight then
+                    begin
+                        Host^.LeftLayer^.Focus;
+                        Hide;
+                        Host^.Report('Esc on Right');
+                    end
+                    else
+                        Host^.Focus;
+
+                    Exit;
+                end;
+
             vk_F6:
-            begin
-                Host^.Swap;
-                Exit;
-            end;
+                begin
+                    Host^.Swap;
+
+                    Exit;
+                end;
         end;
     end;
+
     DefWndProc(Msg);
 end;
 
 procedure TLayer.WMFocusChange(var Msg: TMessage);
 begin
-    if (Msg.Param2Lo = NoFlags) and Host^.Linked and
+    if (Msg.Param2Lo = NoFlags) and
+        Host^.Linked and
         (Msg.Param1 <> Host^.LeftLayer^.HWindow) and
         (Msg.Param1 <> Host^.RightLayer^.HWindow) then
         Host^.Dismiss;
+
     DefWndProc(Msg);
 end;
 
@@ -268,9 +286,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -281,21 +302,24 @@ var
 begin
     Linked := False;
     LeftOnTop := False;
-    Guide := New(PLine, InitLine(@Self, IdGuide, GuideY,
-        GuideText));
-    EventLine := New(PLine, InitLine(@Self, IdEvent, EventY,
-        'Show layers, then click the overlap and the transparent badge.'));
+    Guide := New(PLine, InitLine(@Self, IdGuide, GuideY, GuideText));
+    EventLine := New(
+        PLine,
+        InitLine(@Self, IdEvent, EventY, 'Show layers, then click the overlap and the transparent badge.')
+    );
     StateLine := New(PLine, InitLine(@Self, IdState, StateY, 'No layers visible'));
+
     New(Button, InitAction(@Self, IdPair, 'Show layers'));
     New(Button, InitAction(@Self, IdSwap, 'Swap order'));
     New(Button, InitAction(@Self, IdLink, 'Cascade'));
     New(Button, InitAction(@Self, IdHide, 'Hide layers'));
     New(Button, InitAction(@Self, IdClose, 'Close'));
+
     Badge := New(PLayer, InitLayer(@Self, IdBadge, BadgeW, clr_DarkGreen, 'Pass through'));
     RightLayer := New(PLayer, InitLayer(@Self, IdRight, LayerW, clr_DarkRed, 'Right'));
     LeftLayer := New(PLayer, InitLayer(@Self, IdLeft, LayerW, clr_DarkBlue, 'Left'));
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Edge + ActionCount * Step, Edge, ButtonW, ButtonH));
+
+    New(Purpose, Init(@Self, IdPurpose, '~Help', Edge + ActionCount * Step, Edge, ButtonW, ButtonH));
     inherited SetupWindow;
 end;
 
@@ -310,20 +334,29 @@ var
 begin
     Linked := AsCascade;
     LeftOnTop := False;
-    if Linked then Owner := LeftLayer^.HWindow else Owner := HWindow;
+
+    if Linked then
+        Owner := LeftLayer^.HWindow
+    else
+        Owner := HWindow;
+
     { Only the notification owner changes. The parent remains HWND_DESKTOP. }
     WinSetOwner(RightLayer^.HWindow, Owner);
     Badge^.Present(BadgeX, BadgeY);
     LeftLayer^.Present(LeftX, LeftY);
     RightLayer^.Present(RightX, RightY);
     Guide^.Display(GuideText);
-    if Linked then RightLayer^.Focus;
+
+    if Linked then
+        RightLayer^.Focus;
+
     Report('Right raised');
 end;
 
 procedure TBody.Dismiss;
 begin
     Linked := False;
+
     Badge^.Hide;
     RightLayer^.Hide;
     LeftLayer^.Hide;
@@ -334,6 +367,7 @@ end;
 procedure TBody.Swap;
 begin
     LeftOnTop := not LeftOnTop;
+
     if LeftOnTop then
     begin
         LeftLayer^.SetZOrderTop;
@@ -352,12 +386,20 @@ var
 begin
     Str(Msg.Param2Lo, Code);
     Str(Msg.Param2Hi, KeyText);
+
     case Msg.Message of
-        wm_Button1Down: Hits := 'Hit and flags   Down ';
-        wm_Button1Up: Hits := Hits + '   Up ';
-        wm_Button1Click: Hits := Hits + '   Click ';
+        wm_Button1Down:
+            Hits := 'Hit and flags   Down ';
+
+        wm_Button1Up:
+            Hits := Hits + '   Up ';
+
+        wm_Button1Click:
+            Hits := Hits + '   Click ';
     end;
+
     Hits := Copy(Hits + Code + '/' + KeyText, 1, MaxLine);
+
     Guide^.Display(Hits);
 end;
 
@@ -367,15 +409,26 @@ var
     S: String;
 begin
     EventLine^.Display(What);
+
     W := WinQueryWindow(RightLayer^.HWindow, qw_FrameOwner);
-    if W = LeftLayer^.HWindow then S := 'Left'
-    else if W = GetHParent then S := 'frame'
-    else S := 'other';
+
+    if W = LeftLayer^.HWindow then
+        S := 'Left'
+    else if W = GetHParent then
+        S := 'frame'
+    else
+        S := 'other';
+
     S := 'Right frame owner = ' + S + '      Focus = ';
     W := WinQueryFocus(hwnd_Desktop);
-    if W = LeftLayer^.HWindow then S := S + 'Left'
-    else if W = RightLayer^.HWindow then S := S + 'Right'
-    else S := S + 'client side';
+
+    if W = LeftLayer^.HWindow then
+        S := S + 'Left'
+    else if W = RightLayer^.HWindow then
+        S := S + 'Right'
+    else
+        S := S + 'client side';
+
     StateLine^.Display(S);
 end;
 
@@ -387,18 +440,30 @@ end;
 procedure TBody.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdPair: Present(False);
-        IdSwap: Swap;
-        IdLink: Present(True);
-        IdHide: Dismiss;
-        IdClose: Application^.Quit(True);
-        else inherited WMCommand(Msg);
+        IdPair:
+            Present(False);
+
+        IdSwap:
+            Swap;
+
+        IdLink:
+            Present(True);
+
+        IdHide:
+            Dismiss;
+
+        IdClose:
+            Application^.Quit(True);
+
+        else
+            inherited WMCommand(Msg);
     end;
 end;
 
 constructor TDeskFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

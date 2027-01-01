@@ -37,8 +37,13 @@ const
     SameStep = 3;
     RestoreStep = 4;
     StepLimit = 10; { Length of the longest label, Fit client. }
-    StepNames: array[BeforeStep..RestoreStep] of String[StepLimit] =
-        ('Before', 'Outer', 'Fit client', 'Same', 'Restore');
+    StepNames: array[BeforeStep..RestoreStep] of String[StepLimit] = (
+        'Before',
+        'Outer',
+        'Fit client',
+        'Same',
+        'Restore'
+    );
     FirstFlags = swp_Size or swp_Activate;
     FitFlags = swp_Size or swp_Show or swp_Activate;
 
@@ -123,6 +128,7 @@ type
         Readings: array[BeforeStep..RestoreStep] of TReading;
         Serial: Long;
         Running: Boolean;
+
         constructor InitView(Owner: PWindowsObject);
         procedure SetupWindow; virtual;
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
@@ -159,6 +165,7 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
@@ -189,8 +196,10 @@ var
     E: TExtent;
 begin
     FillChar(E, SizeOf(E), EmptyByte);
+
     if WinQueryWindowPos(W, Position) then
         E := Extent(Position.cx, Position.cy);
+
     QueryPosition := E;
 end;
 
@@ -200,18 +209,21 @@ var
     E: TExtent;
 begin
     FillChar(E, SizeOf(E), EmptyByte);
+
     if WinQueryWindowRect(W, Bounds) then
         E := Extent(Bounds.xRight - Bounds.xLeft, Bounds.yTop - Bounds.yBottom);
+
     QueryRectangle := E;
 end;
 
 function HelpKey(Owner: HWnd; var Msg: TMessage): Boolean;
 begin
     HelpKey := False;
-    if ((Msg.Param1Lo and (kc_VirtualKey or kc_KeyUp)) = kc_VirtualKey) and
-        (Msg.Param2Hi = vk_F1) then
+
+    if ((Msg.Param1Lo and (kc_VirtualKey or kc_KeyUp)) = kc_VirtualKey) and (Msg.Param2Hi = vk_F1) then
     begin
         ShowMessage(Owner, PurposeText, AppTitle);
+
         Msg.Result := KeyHandled;
         HelpKey := True;
     end;
@@ -227,22 +239,26 @@ end;
 constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Text: PChar; Left: Long);
 begin
     inherited Init(Owner, Id, Text, Left, Edge, ButtonW, ButtonH, False);
+
     Attr.Style := Attr.Style or bs_NoPointerFocus;
 end;
 
 procedure TAction.WMChar(var Msg: TMessage);
 begin
-    if not HelpKey(Parent^.HWindow, Msg) then DefWndProc(Msg);
+    if not HelpKey(Parent^.HWindow, Msg) then
+        DefWndProc(Msg);
 end;
 
 procedure TPurpose.WMChar(var Msg: TMessage);
 begin
-    if not HelpKey(Parent^.HWindow, Msg) then DefWndProc(Msg);
+    if not HelpKey(Parent^.HWindow, Msg) then
+        DefWndProc(Msg);
 end;
 
 constructor TSizeView.InitView(Owner: PWindowsObject);
 begin
     inherited Init(Owner, nil);
+
     Serial := NoRun;
     Running := False;
 end;
@@ -253,10 +269,12 @@ begin
         with InRequest^ do
         begin
             Inc(Events);
+
             OldSize := Extent(SmallInt(Msg.Param1Lo), SmallInt(Msg.Param1Hi));
             NewSize := Extent(SmallInt(Msg.Param2Lo), SmallInt(Msg.Param2Hi));
             InCall := QueryPosition(HWindow);
         end;
+
     inherited WMSize(Msg);
 end;
 
@@ -279,21 +297,36 @@ begin
       return value and notifications before this call returns are the test. }
     Readings[Step].Request := Extent(W, H);
     InRequest := @Readings[Step];
-    Readings[Step].Applied := WinSetWindowPos(Parent^.HWindow, hwnd_Top,
-        Ignored, Ignored, W, H, RequestFlags);
+    Readings[Step].Applied := WinSetWindowPos(
+        Parent^.HWindow,
+        hwnd_Top,
+        Ignored,
+        Ignored,
+        W,
+        H,
+        RequestFlags
+    );
     InRequest := nil;
+
     Capture(Step);
 end;
 
 function TSizeView.WindowName(W: HWnd): String;
 begin
-    if W = NoHandle then WindowName := 'None'
-    else if W = Parent^.HWindow then WindowName := 'Frame'
-    else if W = HWindow then WindowName := 'Client'
-    else if W = Again^.HWindow then WindowName := 'Repeat'
-    else if W = CloseButton^.HWindow then WindowName := 'Close'
-    else if W = Purpose^.HWindow then WindowName := 'Help'
-    else WindowName := Num(W);
+    if W = NoHandle then
+        WindowName := 'None'
+    else if W = Parent^.HWindow then
+        WindowName := 'Frame'
+    else if W = HWindow then
+        WindowName := 'Client'
+    else if W = Again^.HWindow then
+        WindowName := 'Repeat'
+    else if W = CloseButton^.HWindow then
+        WindowName := 'Close'
+    else if W = Purpose^.HWindow then
+        WindowName := 'Help'
+    else
+        WindowName := Num(W);
 end;
 
 procedure TSizeView.ShowRow(Step: Long);
@@ -303,12 +336,19 @@ var
 begin
     Top := FirstData + Step;
     Bottom := FirstEvent + Step;
+
     with Readings[Step] do
     begin
-        if not Request.Valid then ResultText := '-'
-        else if Applied then ResultText := 'Yes'
-        else ResultText := 'No';
-        if Request.Valid then ResultText := ResultText + ' ' + Num(Adjustments) + '/' + Num(Changes);
+        if not Request.Valid then
+            ResultText := '-'
+        else if Applied then
+            ResultText := 'Yes'
+        else
+            ResultText := 'No';
+
+        if Request.Valid then
+            ResultText := ResultText + ' ' + Num(Adjustments) + '/' + Num(Changes);
+
         Cells[Top, StepCol]^.Display(StepNames[Step]);
         Cells[Top, RequestCol]^.Display(Dimensions(Request));
         Cells[Top, FrameCol]^.Display(Dimensions(FramePos));
@@ -331,52 +371,77 @@ var
     Saved, Trim: TExtent;
     Step: Long;
 begin
-    if Running then Exit;
+    if Running then
+        Exit;
+
     if IsMaximized(Parent^.HWindow) or IsMinimized(Parent^.HWindow) then
     begin
         Note^.Display('Restore the normal window before selecting Repeat.');
+
         Exit;
     end;
+
     Running := True;
+
     Inc(Serial);
     FillChar(Readings, SizeOf(Readings), EmptyByte);
     Capture(BeforeStep);
+
     Saved := Readings[BeforeStep].FramePos;
-    Heading^.Display('Run ' + Num(Serial) + '    Target client ' +
-        Num(TargetSide) + 'x' + Num(TargetSide) + '    All dimensions in PM pels');
+
+    Heading^.Display(
+        'Run ' + Num(Serial) + '    Target client ' + Num(TargetSide) +
+            'x' + Num(TargetSide) + '    All dimensions in PM pels'
+    );
+
     if Saved.Valid and (Saved.W > Origin) and (Saved.H > Origin) then
     begin
         RequestSize(OuterStep, TargetSide, TargetSide, FirstFlags);
+
         with Readings[OuterStep] do
         begin
             Trim := Extent(FramePos.W - ClientPos.W, FramePos.H - ClientPos.H);
-            Trim.Valid := Applied and FramePos.Valid and ClientPos.Valid and
-                (Trim.W >= Origin) and (Trim.H >= Origin);
+            Trim.Valid := Applied and
+                FramePos.Valid and
+                ClientPos.Valid and
+                (Trim.W >= Origin) and
+                (Trim.H >= Origin);
         end;
+
         if Trim.Valid then
         begin
             RequestSize(ClientStep, TargetSide + Trim.W, TargetSide + Trim.H, FitFlags);
             RequestSize(SameStep, TargetSide + Trim.W, TargetSide + Trim.H, FitFlags);
-            Note^.Display('Measured trim ' + Dimensions(Trim) +
-                '    A/P counts frame adjust and change messages.    F1 opens Help.');
+            Note^.Display(
+                'Measured trim ' + Dimensions(Trim) +
+                    '    A/P counts frame adjust and change messages.    F1 opens Help.'
+            );
         end
         else
             Note^.Display('Could not measure the trim. The Fit client and Same steps were skipped.');
+
         RequestSize(RestoreStep, Saved.W, Saved.H, swp_Size);
     end
     else
         Note^.Display('Cannot save the initial size. No changes requested.');
-    for Step := BeforeStep to RestoreStep do ShowRow(Step);
+
+    for Step := BeforeStep to RestoreStep do
+        ShowRow(Step);
+
     Running := False;
 end;
 
 procedure TSizeView.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdRepeat: Measure;
-        IdClose: Application^.Quit(True);
-    else
-        inherited WMCommand(Msg);
+        IdRepeat:
+            Measure;
+
+        IdClose:
+            Application^.Quit(True);
+
+        else
+            inherited WMCommand(Msg);
     end;
 end;
 
@@ -385,15 +450,19 @@ begin
     if (Msg.Param1Lo <> IdPurpose) and (Msg.Param1Lo <> NoHelpId) then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
 procedure TSizeView.WMChar(var Msg: TMessage);
 begin
-    if not HelpKey(HWindow, Msg) then DefWndProc(Msg);
+    if not HelpKey(HWindow, Msg) then
+        DefWndProc(Msg);
 end;
 
 procedure TSizeView.Paint(PS: HPS; var Rect: RectL);
@@ -408,23 +477,31 @@ begin
     Heading := New(PLine, Init(@Self, IdHeading, nil, Edge, TitleY, BodyW, LineH, CaptionLimit));
     Note := New(PLine, Init(@Self, IdNote, nil, Edge, NoteY, BodyW, LineH, CaptionLimit));
     Id := IdTable;
+
     for Row := TopHeader to LastRow do
     begin
         X := Edge;
         Y := FirstY - Row * RowStep;
-        if Row >= EventHeader then Dec(Y, TableGap);
+
+        if Row >= EventHeader then
+            Dec(Y, TableGap);
+
         for Col := 1 to Columns do
         begin
-            Cells[Row, Col] := New(PLine, Init(@Self, Id, nil, X, Y,
-                ColumnW, LineH, CaptionLimit));
+            Cells[Row, Col] := New(PLine, Init(@Self, Id, nil, X, Y, ColumnW, LineH, CaptionLimit));
+
             Inc(Id);
             Inc(X, ColumnW + Gap);
         end;
     end;
+
     Again := New(PAction, InitAction(@Self, IdRepeat, '~Repeat', Edge));
     CloseButton := New(PAction, InitAction(@Self, IdClose, '~Close', Edge + ButtonStep));
-    Purpose := New(PPurpose, Init(@Self, IdPurpose, '~Help', Edge + 2 * ButtonStep,
-        Edge, ButtonW, ButtonH));
+    Purpose := New(
+        PPurpose,
+        Init(@Self, IdPurpose, '~Help', Edge + 2 * ButtonStep, Edge, ButtonW, ButtonH)
+    );
+
     inherited SetupWindow;
     Cells[TopHeader, StepCol]^.Display('Step');
     Cells[TopHeader, RequestCol]^.Display('Request');
@@ -445,6 +522,7 @@ end;
 constructor TSizeFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_SizeBorder or fcf_MinMax or fcf_TaskList;
     Attr.X := Origin;
@@ -459,19 +537,24 @@ end;
 function SizeMessage(var Msg: TMessage): Boolean;
 begin
     SizeMessage := False;
+
     if Msg.Param1 <> NoHandle then
         SizeMessage := (PPosition(Msg.Param1)^.fl and swp_Size) <> 0;
 end;
 
 procedure TSizeFrame.WMAdjustWindowPos(var Msg: TMessage);
 begin
-    if (InRequest <> nil) and SizeMessage(Msg) then Inc(InRequest^.Adjustments);
+    if (InRequest <> nil) and SizeMessage(Msg) then
+        Inc(InRequest^.Adjustments);
+
     DefWndProc(Msg);
 end;
 
 procedure TSizeFrame.WMWindowPosChanged(var Msg: TMessage);
 begin
-    if (InRequest <> nil) and SizeMessage(Msg) then Inc(InRequest^.Changes);
+    if (InRequest <> nil) and SizeMessage(Msg) then
+        Inc(InRequest^.Changes);
+
     inherited WMWindowPosChanged(Msg);
 end;
 
@@ -488,6 +571,7 @@ end;
 
 begin
     InRequest := nil;
+
     App.Init(AppTitle);
     Panel^.Measure;
     App.Run;
