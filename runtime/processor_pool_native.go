@@ -214,13 +214,10 @@ func (lane *workerCPU) mapPage(base int) bool {
 
     lane.used++
 
+    saved.bindThreadInfo(lane.thread.base)
+
     if memWrite(lane.handle, saved.address, &saved.bytes[0], page) != ucSuccess {
         return false
-    }
-
-    if base == gdt {
-        //an explicit FS reload needs this worker's TIB instead of the parked owner's TIB
-        lane.descriptor(threadInfoSelector, lane.thread.base, writableData, flatMode)
     }
 
     return true

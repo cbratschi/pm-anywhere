@@ -226,6 +226,11 @@ func (m *Machine) memorySpan(address, count int) memoryRange {
     region.consider(gdt, processAreaBytes, pagCommit | dataPermissions)
     region.consider(ldtBase, ldtBytes, pagCommit | readAccess)
     region.consider(gis, page, pagCommit | pagShared | readAccess)
+
+    if m.process.localInfo {
+        region.consider(lis, page, pagCommit | readAccess)
+    }
+
     region.consider(traps, trapPageBytes, pagCommit | trapPermissions)
 
     if m.apiThunk.mapped {

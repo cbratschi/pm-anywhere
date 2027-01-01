@@ -18,11 +18,22 @@ func (m *Machine) currentTIB() int {
     return tib
 }
 
-// dosGetInfoBlocks writes the current thread and process block addresses to guest
-// memory.
+// dosGetInfoBlocks writes the addresses of the requested information blocks.
+// Callers may omit either output, including the TIB during DLL startup.
 func (m *Machine) dosGetInfoBlocks(p params) int {
-    m.words(p[0], m.currentTIB())
-    m.words(p[1], pib)
+    for _, output := range p[:2] {
+        if output != nullPointer && !m.guestBuffer(output, dwordBytes, writeAccess) {
+            return rcInvalidAddress
+        }
+    }
+
+    if p[0] != nullPointer {
+        m.words(p[0], m.currentTIB())
+    }
+
+    if p[1] != nullPointer {
+        m.words(p[1], pib)
+    }
 
     return rcOK
 }
@@ -56,6 +67,7 @@ func (m *Machine) dosSetPriority(p params) int {
     }
 
     m.words(addr, class << byteBits | (min(maxDelta, max(-maxDelta, delta)) & byteMask))
+    m.refreshLocalInfo()
 
     return rcOK
 }

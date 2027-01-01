@@ -359,10 +359,10 @@ func TestWorkerPageCommit(t *testing.T) {
         result = rasterPage + page - dwordBytes
     )
 
-    //reload FS, read FS:[12] and dereference the TIB2 pointer
+    //reload IBM's literal FS selector 150Bh, read FS:[12] and dereference TIB2
     //multiply the thread argument by the page size and store the TID
     body := []byte{
-        0x66, 0xb8, threadInfoSelector, 0, 0x8e, 0xe0,
+        0x66, 0xb8, 0x0b, 0x15, 0x8e, 0xe0,
         0x64, 0xa1, 0x0c, 0, 0, 0, 0x8b, 0x00,
         0x8b, 0x54, 0x24, 0x04, 0xc1, 0xe2, 0x0c,
         0x89, 0x82, 0, 0, 0, 0, nearReturn,

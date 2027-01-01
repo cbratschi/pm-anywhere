@@ -5,9 +5,11 @@ import "unsafe"
 // localTableBit selects the LDT for OS/2 tiles in the low 512 MiB of linear
 // space. Guest thunks form the selector from the stack address and set TI.
 const (
-    localTableBit = 1 << 2          // Selector bit 2 chooses the local descriptor table.
-    ldtBase       = gdt + tileBytes // Private read-only table before the GIS.
-    ldtBytes      = tileAddressLimit / tileBytes * descriptorBytes
+    localTableBit      = 1 << 2          // Selector bit 2 chooses the local descriptor table.
+    ldtBase            = gdt + tileBytes // Private read-only table before the GIS.
+    ldtBytes           = tileAddressLimit / tileBytes * descriptorBytes
+    globalInfoSelector = gis >> tileSelectorShift | localTableBit // DOSCALLS.217
+    localInfoSelector  = lis >> tileSelectorShift | localTableBit // DOSCALLS.216
 )
 
 // localTiles contains only data segments. A selector provides address
@@ -22,7 +24,13 @@ func makeLocalTiles() []byte {
     for slot := descriptorBytes; slot < ldtBytes; slot += descriptorBytes {
         base := slot << tileSelectorShift
 
-        copy(data[slot:], segmentBytes(base, writableData, tileMode))
+        access := writableData
+
+        if base == gis || base == lis {
+            access = readOnlyData
+        }
+
+        copy(data[slot:], segmentBytes(base, access, tileMode))
     }
 
     return data

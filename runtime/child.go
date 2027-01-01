@@ -119,6 +119,7 @@ func (m *Machine) execGuest(p params) int {
     }
 
     child.words(pib, terminalPID, pmProcessID)
+    child.refreshLocalInfo()
 
     m.toolsRunning[prelinkedSlot] = child
 
@@ -347,6 +348,7 @@ func (m *Machine) queueTool(child *Machine, result int) int {
         child.jobEnd = child.deadline
 
         child.words(pib, pid, m.word(pib))
+        child.refreshLocalInfo()
 
         if result != nullPointer {
             m.words(result, pid, pendingResult)

@@ -83,8 +83,8 @@ func (m *Machine) tilePointer(addr int) int {
 
 // segment resolves a system selector or a static or dynamic guest alias.
 func (m *Machine) segment(s int) int {
-    if s == gis >> tileSelectorShift {
-        return gis
+    if s == threadInfoSelector {
+        return m.currentTIB()
     }
 
     for base, slot := range m.segments {

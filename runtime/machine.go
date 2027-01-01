@@ -340,13 +340,13 @@ func (d *Drive) startImage(
         m.installAPIThunk(i)
     }
 
-    if len(im.farImports) != 0 {
-        m.segments[traps] = im.aliases[traps]
+    check(m.bindImageData(im), "cannot allocate system data for executable")
 
-        for _, index := range im.farImports {
-            m.termStub(index)
-        }
+    for _, lib := range im.libraries {
+        check(m.bindImageData(lib.image), "cannot allocate system data for %s", lib.name)
     }
+
+    m.installFarImports(im.farImports)
 
     must(m.SetProcessors(DefaultProcessors()))
 
@@ -1228,7 +1228,7 @@ func (m *Machine) execute() bool {
 
         if cooperative && m.budget & workerPollMask == 0 {
             //the global information segment exposes a live millisecond clock
-            m.words(gis, int(m.wallClock.at(now).Unix()), m.uptimeMS(now))
+            m.writeGlobalInfo(m.wallClock.at(now), m.uptimeMS(now))
         }
 
         if cooperative && now.After(owner.sliceEnd) {

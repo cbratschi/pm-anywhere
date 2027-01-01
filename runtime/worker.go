@@ -640,7 +640,8 @@ func (m *Machine) runWorker() {
     m.workerTIB = w.base
     m.process.activeStack = w.stack + workerOverhead
 
-    m.descriptor(threadInfoSelector, w.base, writableData, flatMode)
+    m.refreshLocalInfo()
+    m.descriptor(threadInfoSlot, w.base, threadInfoAccess, flatMode)
     m.set(fs, threadInfoSelector)
 
     defer func() {
@@ -651,7 +652,8 @@ func (m *Machine) runWorker() {
         m.workerTIB = 0
         m.process.activeStack = 0
 
-        m.descriptor(threadInfoSelector, tib, writableData, flatMode)
+        m.refreshLocalInfo()
+        m.descriptor(threadInfoSlot, tib, threadInfoAccess, flatMode)
 
         if !yielded {
             m.releaseWorker(w)
@@ -825,17 +827,19 @@ func (m *Machine) sendToOwner(p params) int {
     m.workerID = 0
 
     m.switchStorage(id, 0)
+    m.refreshLocalInfo()
     m.set(sp, m.mainSP)
 
-    m.descriptor(threadInfoSelector, tib, writableData, flatMode)
+    m.descriptor(threadInfoSlot, tib, threadInfoAccess, flatMode)
     m.set(fs, threadInfoSelector)
 
     defer func() {
         m.workerID = id
 
         m.switchStorage(0, id)
+        m.refreshLocalInfo()
         m.set(sp, stack)
-        m.descriptor(threadInfoSelector, m.workerTIB, writableData, flatMode)
+        m.descriptor(threadInfoSlot, m.workerTIB, threadInfoAccess, flatMode)
         m.set(fs, threadInfoSelector)
     }()
 

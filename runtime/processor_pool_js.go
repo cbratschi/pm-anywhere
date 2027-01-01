@@ -104,7 +104,7 @@ func (lane *workerCPU) launch(index int) bool {
     turn := lane.thread.turn
     lane.count = min(turn.remaining - finalInstruction, maxUnits)
 
-    for _, address := range [...]int{turn.entry, turn.stack, lane.thread.base, gdt, traps} {
+    for _, address := range [...]int{turn.entry, turn.stack, lane.thread.base, gdt, threadInfoPage, traps} {
         base := address &^ (page - 1)
 
         if !lane.hasPage(base) && !lane.snapshot(base) {
@@ -152,11 +152,7 @@ func (lane *workerCPU) snapshot(base int) bool {
         return false
     }
 
-    if base == gdt {
-        descriptor := segmentBytes(lane.thread.base, writableData, flatMode)
-
-        copy(saved.bytes[threadInfoSelector:], descriptor)
-    }
+    saved.bindThreadInfo(lane.thread.base)
 
     lane.pagesJS = append(lane.pagesJS, map[string]any{
         "base":        base,

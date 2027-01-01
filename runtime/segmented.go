@@ -131,6 +131,38 @@ func (m *Machine) consoleDevice() *terminal {
     return m.console
 }
 
+// liveFarImports copies the flat import indexes in the order of their
+// process-wide Pascal stubs. DosFlatToSel can issue new stubs between
+// two module loads, including during an unsuccessful DLL initialization.
+func (m *Machine) liveFarImports() []int {
+    if m.console == nil {
+        return nil
+    }
+
+    indexes := make([]int, len(m.console.calls))
+
+    for slot, call := range m.console.calls {
+        indexes[slot] = call.index
+    }
+
+    return indexes
+}
+
+// installFarImports publishes the shared selector and creates only the
+// new return stubs before any DLL initializer can make a far call.
+func (m *Machine) installFarImports(indexes []int) {
+    if len(indexes) == 0 {
+        return
+    }
+
+    m.segments[traps] = m.Image.aliases[traps]
+    first := len(m.consoleDevice().calls)
+
+    for _, index := range indexes[first:] {
+        m.termStub(index)
+    }
+}
+
 // termStub binds one far return per imported ordinal. The interrupt
 // transfers control before RETF discards the packed Pascal arguments.
 func (m *Machine) termStub(index int) int {

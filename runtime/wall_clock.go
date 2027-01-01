@@ -79,7 +79,7 @@ func (m *Machine) dosSetDateTime(p params) int {
     m.wallClock = guestWallClock{delta: target.Sub(now), zone: location}
 
     if m.guestBuffer(gis, dwordBytes, readAccess) {
-        m.words(gis, int(target.Unix()))
+        m.writeGlobalInfo(target, m.uptimeMS(now))
     }
 
     return rcOK

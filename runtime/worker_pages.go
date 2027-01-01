@@ -14,6 +14,14 @@ type workerPage struct {
     bytes    [page]byte
 }
 
+// bindThreadInfo gives an isolated CPU the calling worker's FS base.
+// The GDT page stays read-only and is never copied back to the owner.
+func (saved *workerPage) bindThreadInfo(base int) {
+    if saved.address == threadInfoPage {
+        copy(saved.bytes[threadInfoOffset:], segmentBytes(base, threadInfoAccess, flatMode))
+    }
+}
+
 // pageAccess admits only flat LX pages, a thread's own stack and TIB,
 // normal private heap allocations, read-only segment descriptors and import
 // stubs. Shared memory, TLS slots and devices run on the process CPU.
@@ -25,7 +33,7 @@ func (lane *workerCPU) pageAccess(base int) int {
         return dataPermissions
     }
 
-    if base == gdt {
+    if base >= gdt && base < gdt + gdtBytes {
         return readAccess
     }
 

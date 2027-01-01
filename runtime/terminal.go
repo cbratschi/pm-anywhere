@@ -129,6 +129,7 @@ func (m *Machine) enableTerminal(sessionType int) (err error) {
     }
 
     m.words(pib + sessionTypeOffset, sessionType)
+    m.refreshLocalInfo()
 
     return nil
 }

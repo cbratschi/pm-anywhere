@@ -37,6 +37,7 @@ const (
     imageLimit = 64 << 20 // Exclusive upper address for LX objects.
     gdt        = imageLimit
     gis        = gdt + (512 << 10) // Tiled, read-only global information segment.
+    lis        = gis + tileBytes   // Tiled, read-only view of the active thread.
     tib        = gdt + 2 * page
     pib        = tib + page
     env        = pib + page
@@ -67,6 +68,9 @@ const (
     trapPermissions  = readAccess | executeAccess
 )
 
+// entryProbeBytes checks the first byte before transferring control to a guest callback.
+const entryProbeBytes = 1
+
 // breakpointBytes is the length of the INT3 instruction that ends an import
 // or callback. Unicorn returns with EIP just beyond that byte.
 const (
@@ -82,8 +86,7 @@ const (
     descriptorBytes    = 8
     flatCodeSelector   = descriptorBytes
     flatDataSelector   = flatCodeSelector + descriptorBytes
-    threadInfoSelector = flatDataSelector + descriptorBytes
-    firstAliasSelector = threadInfoSelector + descriptorBytes
+    firstAliasSelector = flatDataSelector + descriptorBytes
     gdtBytes           = tib - gdt
     aliasLimit         = gdtBytes / 2
     tileBytes          = 1 << wordBits // Maximum span of a 16-bit offset.
@@ -93,6 +96,17 @@ const (
     readOnlyData       = 0x91          // Read-only global information segment.
     flatMode           = 0xcf          // 32-bit operand size, page granularity and full limit.
     tileMode           = 0             // 16-bit operands and byte granularity.
+)
+
+// threadInfoSelector is the OS/2 FS value published in the IBM OS/2
+// Debugging Handbook, volume IV, Thread Information Block. Some runtimes
+// reload it directly. The low privilege bits are not part of the GDT slot.
+const (
+    threadInfoSelector = 0x150b
+    threadInfoSlot     = threadInfoSelector & -descriptorBytes
+    threadInfoPage     = gdt + (threadInfoSlot & -page)
+    threadInfoOffset   = threadInfoSlot % page
+    threadInfoAccess   = 0xf3 // Present, accessed, writable user data at privilege level three.
 )
 
 // aliasSelector returns a GDT offset shared by the LX loader and DosFlatToSel.
@@ -363,8 +377,6 @@ func (c *cpu) installAliases(im *Image, previous map[int]int) {
 func (c *cpu) setup(im *Image, name, args string) {
     const (
         startupBytes    = 5 * dwordBytes // Return address and four LX entry arguments.
-        initialGISWord  = 310            // Preserve the original third GIS word after both clocks.
-        gisVersionAt    = 21             // GINFOSEG.uchMajorVersion and uchMinorVersion follow weekday.
         initialUptimeMS = 0              // The private system starts with this process.
         noParent        = 0              // The sandbox root has no parent PID.
         noStatus        = 0              // Initial PIB status flags.
@@ -385,18 +397,13 @@ func (c *cpu) setup(im *Image, name, args string) {
 
     uc(memMap(c.handle, gdt, processAreaBytes, dataPermissions))
     uc(memMap(c.handle, gis, page, readAccess))
-    c.descriptor(gis >> tileSelectorShift, gis, readOnlyData, tileMode)
-
-    now := time.Now()
-
-    c.words(gis, int(now.Unix()), initialUptimeMS, initialGISWord)
-    c.write(gis + gisVersionAt, []byte{warpMajor, warpMinor})
+    c.writeGlobalInfo(time.Now(), initialUptimeMS)
 
     uc(memMap(c.handle, traps, trapPageBytes, trapPermissions))
     c.write(traps, bytes.Repeat([]byte{breakpoint, nearReturn}, trapPageBytes / flatStubBytes))
     c.descriptor(flatCodeSelector, flatBase, readableCode, flatMode)
     c.descriptor(flatDataSelector, flatBase, writableData, flatMode)
-    c.descriptor(threadInfoSelector, tib, writableData, flatMode)
+    c.descriptor(threadInfoSlot, tib, threadInfoAccess, flatMode)
 
     c.installAliases(im, nil)
 

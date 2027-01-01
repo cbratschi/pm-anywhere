@@ -165,13 +165,16 @@ func (l *linker) resolveFar(module, key string, ord int) int {
 // resolve binds a DLL ordinal directly to emulated code. System APIs use
 // two-byte import stubs, with a single slot per symbol across all modules.
 func (l *linker) resolve(module, key string, ord int) int {
-    //DOSCALLS exports the global and thread information selectors as absolute values
-    if key == "DOSCALLS.217" {
-        return gis >> tileSelectorShift
-    }
+    //DOSCALLS exports information selectors as absolute values
+    switch key {
+        case "DOSCALLS.216":
+            return localInfoSelector
 
-    if key == "DOSCALLS.419" {
-        return threadInfoSelector
+        case "DOSCALLS.217":
+            return globalInfoSelector
+
+        case "DOSCALLS.419":
+            return threadInfoSelector
     }
 
     if addr := l.addresses[key]; addr != 0 {

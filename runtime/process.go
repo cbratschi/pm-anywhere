@@ -14,6 +14,7 @@ type processState struct {
     starts        []*SessionStart   // Validated requests in DosStartSession order.
     boot          *bootConfig       // Non-nil only when using an installed system drive.
     profiles      profileStore      // PMSHAPI handles and settings shared by the guest's threads.
+    localInfo     bool              // A flat or segmented caller requested the tiled LIS.
 
     environment    []string     // Explicit CP850-compatible overrides retained across VIO selection.
     codePage       int          // DOS filename and NLS encoding. Zero selects the initial OEM page.

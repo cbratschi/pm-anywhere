@@ -105,6 +105,8 @@ type resourceID struct{ kind, id int }
 // Treat its tables and the slices returned by Resource as read-only.
 type Image struct {
     entries            []entryPoint
+    dataBindings       []dataBinding // Imported data awaits its process-local guest address.
+    localInfo          bool          // DOSCALLS.216 imports the fixed LIS selector.
     names              map[string]int
     residentName       string // Original code-page bytes from the ordinal-zero LX module name.
     objects            []object
@@ -508,6 +510,7 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
             index := r.index(flags & 64 != 0)
 
             var target int
+            var data *flatExport
 
             switch flags & 3 {
                 case 0, 3:
@@ -563,10 +566,24 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
                         key = fmt.Sprintf("%s.%d", module, ord)
                     }
 
+                    if key == "DOSCALLS.216" {
+                        im.localInfo = true
+                    }
+
                     if segmentedTarget {
                         target = l.resolveFar(module, key, ord)
                     } else {
                         target = l.resolve(module, key, ord)
+
+                        //guest DLL data already has a concrete address below the trap region
+                        if target >= traps {
+                            if spec := exports.resolve(key); spec != nil && spec.flags & exportedData != 0 {
+                                check(mode == lxOffset32 || mode == lxRelative32, "unsupported data fixup %s", key)
+
+                                data = spec
+                                target = nullPointer
+                            }
+                        }
                     }
 
                 default:
@@ -594,6 +611,16 @@ func (im *Image) relocate(hdr []byte, pages []mapping, l *linker) {
                 }
 
                 field := m.obj.data[off:]
+
+                if data != nil {
+                    check(len(field) >= dwordBytes, "short LX data fixup")
+
+                    im.dataBindings = append(im.dataBindings, dataBinding{
+                        destination: m.obj.addr + off,
+                        addend:      value,
+                        symbol:      data,
+                    })
+                }
 
                 switch mode {
                     case lxSelector:

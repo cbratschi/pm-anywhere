@@ -324,7 +324,7 @@ func TestGuestExportPrecedence(t *testing.T) {
         t.Fatal("guest export was replaced by a host trap")
     }
 
-    if l.resolve("DOSCALLS", "DOSCALLS.217", gisSelectorOrdinal) != gis >> tileSelectorShift ||
+    if l.resolve("DOSCALLS", "DOSCALLS.217", gisSelectorOrdinal) != globalInfoSelector ||
         l.resolve("DOSCALLS", "DOSCALLS.419", tibSelectorOrdinal) != threadInfoSelector ||
         len(l.imports) != 0 {
         t.Fatal("absolute selectors were turned into procedures")

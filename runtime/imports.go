@@ -167,6 +167,35 @@ type boundImport struct {
     counter *Import
 }
 
+// dataBinding retains a checked LX relocation for a system variable.
+// The addend includes any displacement relative to the referencing instruction.
+type dataBinding struct {
+    destination int
+    addend      int
+    symbol      *flatExport
+}
+
+// bindImageData resolves system variables after the CPU and process heap
+// exist, before any DLL initializer can read them. Dynamic lookups use the
+// same guest addresses. A failed allocation aborts the load.
+func (m *Machine) bindImageData(im *Image) bool {
+    if im.localInfo {
+        m.enableLocalInfo()
+    }
+
+    for _, binding := range im.dataBindings {
+        address := binding.symbol.call(m, params{})
+
+        if address == nullPointer {
+            return false
+        }
+
+        m.words(binding.destination, address + binding.addend)
+    }
+
+    return true
+}
+
 // invoke calls the prelinked method. Auditing counts attempts before any
 // handler that might suspend, enter a callback or terminate the process.
 func (slot *boundImport) invoke(m *Machine, p params) int {
