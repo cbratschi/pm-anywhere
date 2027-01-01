@@ -26,6 +26,7 @@ const (
     tcpip32Module  = 0xff08
     so32DLLModule  = 0xff09
     tcp32DLLModule = 0xff0a
+    somModule      = 0xff0d // System Object Model runtime.
 )
 
 // systemModules restricts dynamic OS/2 module probes to supported handles.
@@ -40,6 +41,7 @@ var systemModules = map[int]string{
     tcpip32Module:  "TCPIP32",
     so32DLLModule:  "SO32DLL",
     tcp32DLLModule: "TCP32DLL",
+    somModule:      "SOM",
 }
 
 // moduleHandle resolves a virtual system DLL or an explicitly supplied LX

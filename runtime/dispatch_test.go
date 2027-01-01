@@ -20,6 +20,10 @@ func checkAdapter(t *testing.T, key, name string, call any) {
 
     want := ".(*Machine)." + strings.ToLower(name[:1]) + name[1:]
 
+    if suffix, ok := strings.CutPrefix(name, "SOM"); ok && strings.HasPrefix(key, "SOM.") {
+        want = ".(*Machine).som" + suffix
+    }
+
     if binding, ok := socketBindings[key]; ok {
         if binding.symbol != name {
             t.Errorf("%s exports %s, expected %s", key, name, binding.symbol)

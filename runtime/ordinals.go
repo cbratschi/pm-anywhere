@@ -12,10 +12,31 @@ func init() {
     exports.registerPM()
     exports.registerGraphics()
     exports.registerServices()
+    exports.registerSOM()
     exports.registerUnicode()
     exports.registerOpenGL()
     exports.registerTCPIPClock()
     exports.registerSockets()
+}
+
+// registerSOM binds OS/2 SOMTK.LIB procedures and writable data symbols.
+func (c exportCatalog) registerSOM() {
+    som := c.module("SOM")
+
+    som.add(4, "SOMClassInitFuncName", (*Machine).somClassInitFuncName, exportedData)
+    som.add(8, "SOMDeleteModule", (*Machine).somDeleteModule, exportedData)
+    som.add(9, "SOMError", (*Machine).somError, exportedData)
+    som.add(10, "SOMFree", (*Machine).somFree, exportedData)
+    som.add(11, "SOMLoadModule", (*Machine).somLoadModule, exportedData)
+    som.add(24, "somBeginPersistentIds", (*Machine).somBeginPersistentIds)
+    som.add(26, "somCheckId", (*Machine).somCheckId)
+    som.add(27, "somCompareIds", (*Machine).somCompareIds)
+    som.add(29, "somEndPersistentIds", (*Machine).somEndPersistentIds)
+    som.add(31, "somIdFromString", (*Machine).somIdFromString)
+    som.add(36, "somRegisterId", (*Machine).somRegisterId)
+    som.add(40, "somStringFromId", (*Machine).somStringFromId)
+    som.add(43, "somTotalRegIds", (*Machine).somTotalRegIds)
+    som.add(44, "somUniqueKey", (*Machine).somUniqueKey)
 }
 
 // registerDOS maps process, file, semaphore, queue and session APIs to their guest ordinals.

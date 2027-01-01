@@ -16,6 +16,7 @@ type guestServices struct {
     switches     map[int][]byte // Packed SWCNTRL entries in guest handle order.
     help         map[int]*helpInstance
     rexx         map[string]rexxEntry
+    som          *somRuntime // Class metadata and identifiers private to this guest.
     metafiles    map[int][]byte
     fileIcons    map[int]*image.RGBA
     bitmapCopies map[int]int // Live WinGetSysBitmap copies indexed by HBITMAP.

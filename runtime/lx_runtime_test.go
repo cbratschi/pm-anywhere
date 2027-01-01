@@ -186,6 +186,53 @@ func addressFixupLX(header, code []byte, module string, ordinal uint16, kind byt
     return image
 }
 
+// TestImportedData checks both ways of addressing a writable pointer to
+// a system procedure. An RX import trap in place of the cell would fail.
+func TestImportedData(t *testing.T) {
+    useTestEngine(t)
+
+    const (
+        free         = 10            // SOMTK.LIB exports SOMFree as a replaceable function pointer.
+        output       = 2 * tileBytes // Scratch storage in the second LX object.
+        operand      = 1             // MOV EAX, imm32.
+        displacement = wordBytes     // Check the loader retained the additive value.
+    )
+
+    for _, kind := range []byte{lxOffset32, lxRelative32} {
+        exe := importedAddressLX("SOM", free, kind, displacement)
+        m, err := NewWithLibraries("ADDRESS.EXE", exe, "", nil)
+
+        if err != nil {
+            t.Fatal(err)
+        }
+
+        t.Cleanup(m.Close)
+
+        if rc := m.dosQueryProcAddr(params{somModule, free, nullPointer, output}); rc != rcOK {
+            t.Fatal("SOMFree lookup failed", rc)
+        }
+
+        address := m.word(output)
+        field := m.Image.entry + operand
+        got := m.word(field)
+
+        if kind == lxRelative32 {
+            got = (got + field + dwordBytes) & dwordMask
+        }
+
+        if got != address + displacement || !m.guestBuffer(address, dwordBytes, dataPermissions) ||
+            m.guestBuffer(address, dwordBytes, executeAccess) || m.importAt(m.word(address)) == nil {
+            t.Fatalf("fixup %d produced %#x for data cell %#x", kind, got, address)
+        }
+
+        m.words(address, m.Image.entry)
+
+        if slot := m.somFree(params{}); slot != address || m.word(slot) != m.Image.entry {
+            t.Fatal("lookup discarded the guest's replacement procedure")
+        }
+    }
+}
+
 // TestLocalInfoSelector loads the imported selector into ES and reads
 // LINFOSEG.tidCurrent across a worker switch. IBM's OS/2 Debugging
 // Handbook, Volume 4, table 75, places the thread ID at offset 6.
