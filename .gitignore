@@ -44,3 +44,6 @@ warpsans.bin
 *.fnt
 *.vdi
 [Dd][Ss][Pp][Rr][Ee][Ss].[Dd][Ll][Ll]
+
+# Optional local build from scripts/demo.py.
+/demo/
