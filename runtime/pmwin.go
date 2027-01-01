@@ -133,6 +133,19 @@ func (m *Machine) createCaret(p params) int {
     return pmTrue
 }
 
+// pushDesktopFrame installs an independent top-level window. Do not
+// reactivate a destroyed splash or document after its replacement closes.
+// Nested modal calls instead keep their caller until its stack unwinds.
+func (m *Machine) pushDesktopFrame() {
+    previous := m.Presentation
+
+    m.pushFrame()
+
+    if previous.destroying[previous.frameHWND] && previous.modal == nil {
+        m.previous = previous.previous
+    }
+}
+
 // pushFrame isolates window procedures and drawing state while keeping the
 // guest's registered classes, resources and handle sequence process-wide.
 func (m *Machine) pushFrame() {
@@ -300,6 +313,11 @@ func (m *Machine) childWindow(p params) int {
     }
 
     parent, classID, caption := p[0], class.system, p[2]
+
+    if classID == wcFrame && parent == hwndDesktop && p[8] == nullHandle && m.templateWindow && m.modal == nil {
+        m.pushDesktopFrame()
+    }
+
     left, bottom, width, height, id := p[4], p[5], p[6], p[7], p[10]
     handle := m.next()
 

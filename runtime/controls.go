@@ -471,11 +471,31 @@ func (m *Machine) controlMessage(c *standardControl, msg, a, b int) (int, bool) 
 // A resource template retains its attributes and notebook page order. A
 // program-built client uses its live hierarchy regardless of frame border.
 func (m *Presentation) clientItems() []dialogItem {
-    if len(m.dialogItems) != 0 || m.manualFrame {
+    if len(m.dialogItems) == 0 {
+        return m.formItems()
+    }
+
+    if !m.templateWindow {
         return m.dialogItems
     }
 
-    return m.formItems()
+    //a template can create additional controls after WM_INITDLG, including
+    //scrollbars inside a registered child. Keep resource order for tab stops.
+    existing := make(map[int]bool, len(m.dialogItems))
+
+    for _, item := range m.dialogItems {
+        existing[item.Handle] = true
+    }
+
+    items := slices.Clip(m.dialogItems)
+
+    for _, item := range m.formItems() {
+        if !existing[item.Handle] {
+            items = append(items, item)
+        }
+    }
+
+    return items
 }
 
 // formItems resolves the current client rectangle of each visible PM child.
@@ -483,6 +503,10 @@ func (m *Presentation) clientItems() []dialogItem {
 // Notebook pages contribute their children only through bookLayout, which
 // selects the current page and translates its coordinates.
 func (m *Presentation) formItems() []dialogItem {
+    if m.manualFrame && m.modal == nil && m.children[pair{m.frameHWND, fidClient}] == nullHandle {
+        return m.surfaceItems(m.frameHWND, 0)
+    }
+
     return m.surfaceItems(m.clientHWND, m.clientInset())
 }
 

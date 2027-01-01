@@ -436,8 +436,8 @@ func (m *Machine) formatDialogFrame(d *modalDialog) {
 // Subclassed background rectangles can frame a pane or draw a splitter.
 func (p *Presentation) paintsSurface(item dialogItem) bool {
     return item.Class == registeredClass ||
-        item.Class == wcStatic && item.Style & staticKindMask == ssBkgndRect &&
-            p.procs[item.Handle] != nullPointer
+        item.Class == wcStatic && p.procs[item.Handle] != nullPointer &&
+            (item.Style & staticKindMask == ssBkgndRect || len(p.marks[item.Handle]) != 0)
 }
 
 // processFrame dispatches a program-built dialog without destroying it.
@@ -477,7 +477,8 @@ func (m *Machine) processFrame(hwnd int, modeless bool) int {
     //owner-drawn static controls need their initial paint before the first yield
     for _, item := range m.dialogItems {
         if item.W > 0 && item.H > 0 &&
-            (m.paintsSurface(item) || m.userButton(item.Handle)) {
+            (m.paintsSurface(item) || m.userButton(item.Handle) ||
+                item.Class == wcStatic && m.procs[item.Handle] != nullPointer) {
             m.send(item.Handle, paint, 0, 0)
         }
     }

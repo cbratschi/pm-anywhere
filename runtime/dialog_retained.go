@@ -47,7 +47,12 @@ func (m *Machine) retainDialog() {
 
     if !current.templateWindow || current.previous == nil || current.modal != nil ||
         current.sender != nil || !current.liveWindow(current.clientHWND) ||
-        !current.hiddenWindow(current.clientHWND) || !m.dismissedDialog(current.clientHWND) {
+        !current.hiddenWindow(current.clientHWND) {
+        return
+    }
+
+    //drain the messages of a hidden, modeless dialog before parking it
+    if !m.dismissedDialog(current.clientHWND) && len(current.queue) != 0 {
         return
     }
 

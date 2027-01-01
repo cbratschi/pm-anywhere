@@ -277,8 +277,8 @@ func (m *Machine) loadDialogTemplate(p params, source *Image, b []byte, associat
         //WinDlgBox already pushed the frame that owns the modal wait
         workerNeedsFrame := m.workerID != mainThreadID && m.modal == nil
 
-        if m.procs[m.clientHWND] != nullPointer || m.templateWindow || workerNeedsFrame {
-            m.pushFrame()
+        if m.destroying[m.frameHWND] || m.procs[m.clientHWND] != nullPointer || m.templateWindow || workerNeedsFrame {
+            m.pushDesktopFrame()
         }
 
         root = m.clientHWND

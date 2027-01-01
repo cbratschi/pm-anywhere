@@ -385,11 +385,11 @@ func paneSource(src, box, area image.Rectangle) image.Rectangle {
     ).Add(src.Min)
 }
 
-// hasClientPanes recognizes registered children of an ordinary PM client.
-// A dialog border and a list of stock controls can coexist with these
-// children. Manual frames and bitmap documents own separate surfaces.
+// hasClientPanes recognizes registered children of a client or dialog
+// template, including a FID_CLIENT assembled by hand. Bitmap documents
+// and program-built modal frames own separate surfaces.
 func (m *Machine) hasClientPanes() bool {
-    if m.Drawing != nil || m.manualFrame || m.modal != nil || m.viewer != nil ||
+    if m.Drawing != nil || m.modal != nil && !m.templateWindow || m.viewer != nil ||
         m.clientHWND == nullHandle {
         return false
     }

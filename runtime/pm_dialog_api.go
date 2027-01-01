@@ -36,9 +36,10 @@ func (m *Machine) winProcessDlg(p params) int {
 
     m.resumeDialog(p[0])
 
-    if m.manualFrame &&
-        m.systemClasses[p[0]] == wcFrame &&
-        p[0] != m.frameHWND {
+    //a program-built dialog may be the first or only remaining desktop
+    //frame. Without FID_CLIENT its controls belong to the frame itself.
+    if m.manualFrame && m.systemClasses[p[0]] == wcFrame && m.liveWindow(p[0]) &&
+        (p[0] != m.frameHWND || m.children[pair{p[0], fidClient}] == nullHandle && m.modal == nil) {
         return m.processFrame(p[0], false)
     }
 
