@@ -17,7 +17,7 @@ import (
 )
 
 // ApplicationChoice describes one host catalog entry, including its
-// original guest icon when present and whether it belongs among demos.
+// original guest icon when present and the scope of its guest drive.
 type ApplicationChoice struct {
     Key, Name, Detail                      string
     Features, Updated, Size, Status        string
@@ -29,7 +29,9 @@ type ApplicationChoice struct {
     Download                               string
     DownloadPercent                        int
     Favorite                               bool
-    Demo, Persistent                       bool
+    Demo                                   bool
+    Persistent                             bool // Private C: with a per-program workspace.
+    Shared                                 bool // Shortcut on the installed system instead.
     Icon                                   image.Image
 }
 
@@ -52,6 +54,7 @@ const launcherRadix = 10
 // the open notebook intact while a separate application takes focus.
 type LauncherEvents struct {
     Refresh func() error
+    Reload  func() bool // Rebuild program choices after an installed guest exits.
     Open    func(action, key string) error
 }
 
@@ -91,6 +94,7 @@ func SelectLauncher(
             choice.Detail,
             strconv.FormatBool(choice.Demo),
             strconv.FormatBool(choice.Persistent),
+            strconv.FormatBool(choice.Shared),
             launcherIconName(i),
             choice.Features,
             choice.Updated,
@@ -230,6 +234,10 @@ func SelectLauncher(
         if live.Refresh != nil && time.Now().After(nextRefresh) {
             nextRefresh = time.Now().Add(refreshInterval)
 
+            if live.Reload != nil && live.Reload() {
+                return "reload", "", "", nil
+            }
+
             if err = live.Refresh(); err != nil {
                 return "", "", "", err
             }
@@ -264,7 +272,7 @@ func SelectLauncher(
 
 // launcherSelection maps only active, trusted catalog entries to commands.
 func launcherSelection(choices []ApplicationChoice, result string) (string, string, string, error) {
-    if result == "cancel" || result == "show-base" || result == "show-cache" {
+    if result == "cancel" || result == "system" || result == "show-base" || result == "show-cache" {
         return result, "", "", nil
     }
 

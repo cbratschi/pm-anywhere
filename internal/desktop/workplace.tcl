@@ -3,12 +3,20 @@
 array set ::launcherSize {
     .launcher {900 650}
     .archive {600 360}
+    .system {660 460}
     .workspace {900 640}
     .filePreview {760 520}
 }
 set ::launcherProgressWidth 180
 set ::launcherProgressHeight 13
 set ::launcherFullPercent 100
+
+# Spacing in Tk pixels for Workplace actions and the file picker.
+set ::launcherActionGap 8
+set ::systemButtonGap 4
+set ::systemFieldGap 4
+set ::systemMarginX 12
+set ::systemMarginY 10
 
 # Field order supplied to launcherAdd by the desktop bridge. Derive the
 # indexes used for partial updates from the same list used to unpack rows.
@@ -181,7 +189,7 @@ proc launcherApplyButtons {} {
     ttk::style layout Launcher.PMButton {Button.label -sticky nswe}
     ttk::style configure Launcher.PMButton -padding 0 -borderwidth 0 -background $::launcherFace
     foreach page $::launcherPages {
-        foreach widget {buttons.open buttons.file buttons.favorite buttons.mount buttons.finder save form.view.body.showBase form.view.body.showCache} {
+        foreach widget {buttons.open filter.file hint.system hint.installed buttons.favorite buttons.mount buttons.finder save form.view.body.showBase form.view.body.showCache} {
             set button $page.$widget
             if {[winfo exists $button]} {launcherSetButton $button [$button cget -text]}
         }
@@ -492,7 +500,8 @@ proc launcherAdd {c id name img detail features updated size status favorite las
     }
     # Both labels wrap inside the same icon cell at every display density.
     set labelWidth [launcherPoints 140]
-    set caption $category
+    set caption $::launcherStorage($id)
+    if {$category ne ""} {append caption "\n" $category}
     set ink white
     if {$showcase} {
         set caption "Not verified"
@@ -534,7 +543,7 @@ proc launcherFilter {c {preserve 0}} {
     foreach id $::launcherIDs($c) {
         lassign $::launcherInfo($c,$id) {*}$::launcherFields
         if {$selectedCategory ne "" && $selectedCategory ne "All" && $selectedCategory ne $category} {continue}
-        if {$query ne "" && [string first $query [string tolower "$name $detail $features $category $tags"]] < 0} {continue}
+        if {$query ne "" && [string first $query [string tolower "$name $detail $features $category $tags $::launcherStorage($id)"]] < 0} {continue}
         switch $sort {
             "Last update" {set key [expr {[string is digit [string index $updated 0]] ? [string range $updated 0 9] : ""}]}
             "Size" {set key $sizeBytes}
@@ -822,9 +831,45 @@ proc launcherSectionSize {panel} {
     }
 }
 
+# Use the ordinary gallery so launching, favorites and sorting all work
+# the same way. Old search terms must not hide newly installed programs.
+proc launcherShowInstalled {} {
+    set page .launcher.tabs.apps
+    set ::launcherQuery($page) ""
+    set ::launcherCategory($page) $::launcherInstalledCategory
+    launcherSelectPage $page
+    launcherFilter $page.gallery.icons
+    focus $page.gallery.icons
+}
+
+# The shared drive belongs to the Workplace. Keep its actions above the
+# private workspace filter so it never appears to act on a selected program.
+proc launcherDriveHeader {header hint} {
+    ttk::frame $header -style Launcher.TFrame
+    ttk::button $header.system -style Launcher.TButton -text "Shared C:…" -command {set ::applicationChoice system}
+    ttk::button $header.installed -style Launcher.TButton -text "Installed programs" -command launcherShowInstalled -state disabled
+    label $header.summary -background $::launcherFace -foreground black -font LauncherBody -anchor w -justify left \
+        -text "No programs installed. Open Shared C: to run an installer or register an EXE."
+    bind $header.summary <Configure> {%W configure -wraplength %w}
+    grid $header.system -row 0 -column 0 -sticky w -padx [list 0 $::launcherActionGap]
+    grid $header.installed -row 0 -column 1 -sticky w -padx [list 0 $::launcherActionGap]
+    grid $header.summary -row 0 -column 2 -sticky ew
+    grid columnconfigure $header 2 -weight 1
+
+    label $header.private -background $::launcherFace -foreground black -font LauncherHeading -anchor w -text "Private workspaces"
+    label $header.hint -background $::launcherFace -foreground black -font LauncherSmall -anchor w -justify left -text $hint
+    bind $header.hint <Configure> {%W configure -wraplength %w}
+    grid $header.private -row 1 -column 0 -columnspan 3 -sticky ew -pady [list $::launcherActionGap 0]
+    grid $header.hint -row 2 -column 0 -columnspan 3 -sticky ew
+}
+
 proc launcherPage {page title hint action} {
     ttk::frame $page -style Launcher.TFrame -padding 8
-    label $page.hint -background $::launcherFace -foreground black -font LauncherSmall -text $hint -anchor w -justify left -wraplength [launcherPoints 760]
+    if {$action eq "manage"} {
+        launcherDriveHeader $page.hint $hint
+    } else {
+        label $page.hint -background $::launcherFace -foreground black -font LauncherSmall -text $hint -anchor w -justify left -wraplength [launcherPoints 760]
+    }
     pack $page.hint -fill x -pady {1 5}
     ttk::frame $page.filter -style Launcher.TFrame
     label $page.filter.searchLabel -text "Search:" -background $::launcherFace -font LauncherBody
@@ -834,10 +879,18 @@ proc launcherPage {page title hint action} {
     launcherCombo $page.filter.sort sort -width 16 -values {Recommended {Name A–Z} {Name Z–A} {Last update} Size {Recently started} {Most used} {Launch count}} -textvariable ::launcherSort($page)
     if {![info exists ::launcherQuery($page)]} {set ::launcherQuery($page) ""}
     if {![info exists ::launcherSort($page)] || $::launcherSort($page) eq ""} {set ::launcherSort($page) [expr {$page eq ".launcher.tabs.discover" ? "Recommended" : "Name A–Z"}]}
-    pack $page.filter.searchLabel -side left -padx {0 5}
-    pack $page.filter.search -side left -fill x -expand 1
-    pack $page.filter.category -side left -padx {8 0}
-    pack $page.filter.sortLabel $page.filter.sort -side left -padx {8 0}
+    # Let Search take the remaining width, keeping the controls to its right intact.
+    set gap [list $::launcherActionGap 0]
+    grid $page.filter.searchLabel -row 0 -column 0
+    grid $page.filter.search -row 0 -column 1 -padx $gap -sticky ew
+    grid columnconfigure $page.filter 1 -weight 1
+    grid $page.filter.category -row 0 -column 2 -padx $gap
+    grid $page.filter.sortLabel -row 0 -column 3 -padx $gap
+    grid $page.filter.sort -row 0 -column 4 -padx $gap
+    if {$action ne "manage"} {
+        ttk::button $page.filter.file -style Launcher.TButton -text "Open program…" -command launcherOpenFile
+        grid $page.filter.file -row 0 -column 5 -padx $gap
+    }
     pack $page.filter -fill x -pady {0 6}
     ttk::frame $page.buttons -style Launcher.TFrame
     pack $page.buttons -side bottom -fill x -pady {6 0}
@@ -876,10 +929,7 @@ proc launcherPage {page title hint action} {
     pack $page.buttons.open -side right
     ttk::button $page.buttons.favorite -style Launcher.TButton -text "Add to favorites" -command [list launcherFavorite $c] -state disabled
     pack $page.buttons.favorite -side right -padx {0 8}
-    if {$action ne "manage"} {
-        ttk::button $page.buttons.file -style Launcher.TButton -text "Open program…" -command launcherOpenFile
-        pack $page.buttons.file -side left
-    } else {
+    if {$action eq "manage"} {
         ttk::button $page.buttons.finder -style Launcher.TButton -text $::launcherFolderLabel -command [list launcherShowWorkspace $c]
         ttk::button $page.buttons.mount -style Launcher.TButton -text "Mount folder…" -command [list launcherMountWorkspace $c]
         pack $page.buttons.finder $page.buttons.mount -side left -padx {0 8}
@@ -904,6 +954,7 @@ proc applicationPicker {theme lang base cache args} {
     array unset ::launcherVisible
     array unset ::launcherEnabled
     array unset ::launcherInfo
+    array unset ::launcherStorage
     array unset ::launcherSelection
     array unset ::launcherAction
     array unset ::launcherCols
@@ -920,13 +971,22 @@ proc applicationPicker {theme lang base cache args} {
     bind .launcher.tabs <Right> {launcherBookSelect [expr {$::launcherPageIndex+1}]}
     set t .launcher.tabs
     set discover [launcherPage $t.discover "Discover" "Choose a recommended program. Untested OS/2 classics are disabled." launch]
-    set apps [launcherPage $t.apps "Programs" "Double-click an application to launch it. Each saved program has its own virtual C: drive." launch]
+    set apps [launcherPage $t.apps "Programs" "Private C: saves files for one program. Shared C: saves files for installed programs. Temporary C: resets on exit." launch]
     set favorites [launcherPage $t.favorites "Favorites" "Your favorite programs and tests, kept on this computer." launch]
     set demos [launcherPage $t.demos "Tests" "Select a test to see which OS/2 features it exercises." launch]
-    set files [launcherPage $t.files "Files and drives" "Select an application to manage saved C: files and host folder mappings. Close the running guest first." manage]
+    set files [launcherPage $t.files "Files and drives" "Each program below has its own C: drive. Close it before managing files or mounting folders." manage]
     set ::launcherPages [list $t.discover $t.apps $t.favorites $t.demos $t.files $t.settings $t.help]
     set n 0
-    foreach {key name detail demo persistent icon features updated size status favorite lastStarted usage starts sizeBytes lastUnix usageSeconds download percent category tags recommended showcase} $args {
+    set ::launcherInstalledCategory "Installed"
+    foreach {key name detail demo persistent shared icon features updated size status favorite lastStarted usage starts sizeBytes lastUnix usageSeconds download percent category tags recommended showcase} $args {
+        # Derive the scope from the launch route, never from a catalog label.
+        if {$shared} {
+            set ::launcherStorage($n) "Shared C:"
+            set category $::launcherInstalledCategory
+        } else {
+            set ::launcherStorage($n) [expr {$persistent ? "Private C:" : "Temporary C:"}]
+            if {$category eq $::launcherInstalledCategory} {append category " (catalog)"}
+        }
         set img $icon
         set c [expr {$demo ? $demos : $apps}]
         if {!$showcase} {launcherAdd $c $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
@@ -941,6 +1001,11 @@ proc applicationPicker {theme lang base cache args} {
         if {[info exists ::launcherPrevious($c)] && $::launcherPrevious($c) in $::launcherVisible($c)} {
             launcherSelect $c $::launcherPrevious($c) 0
         }
+    }
+
+    if {$::launcherInstalledCategory in [$t.apps.filter.category.value cget -values]} {
+        $t.files.hint.installed configure -state normal
+        $t.files.hint.summary configure -text "Installed programs share files and settings. Run one at a time."
     }
 
     ttk::frame $t.settings -style Launcher.TFrame -padding 16
@@ -981,7 +1046,8 @@ proc applicationPicker {theme lang base cache args} {
     $t.help.body tag configure paragraph -spacing3 8
     foreach {heading paragraph} {
         {How PM Anywhere works} {PM Anywhere runs original OS/2 Presentation Manager programs without booting OS/2. The x86 CPU runs in an emulator; PM Anywhere implements OS/2 services and displays each program in a native host window.}
-        Programs {Launch original executables and archives. Every persistent program has a separate saved virtual C: drive. Local programs added with Open program are remembered here.}
+        Programs {Double-click a program to launch it. Use Open program in the search row to choose an executable or archive. Each ordinary saved program has its own C: drive.}
+        {Shared C:} {In Files & Drives, choose Shared C: to install or register programs. Close the installer, then choose Installed programs. These shortcuts share writable files, settings and libraries. They run one at a time and do not share windows. Existing private shortcuts keep their own drives. Allow guest commands only for a trusted program that needs them. The grant expires when the program closes.}
         Tests {Select a diagnostic program to read its purpose. Transient tests start fresh.}
         {Favorites & usage} {Use Search and Sort to browse the local catalog. Favorite any program to keep it in Favorites. Starts, last started time and completed guest process runtime are recorded only on this computer. No keyboard or mouse activity or telemetry is collected. Forced exits may not record their elapsed time.}
         {Files & Drives} {Import and export saved virtual files while the guest is closed. Drives D: through Z: may be mapped to explicitly chosen host folders. Read-only is the default; read-write mappings synchronize on normal exit or on request from the Drives menu. Conflicts retain pending guest changes.}
@@ -1070,6 +1136,115 @@ proc archiveSelect {mode {x {}} {y {}}} {
         set row [$tree identify row $x $y]
     }
     if {$row ne ""} {set ::archiveChoice [list $mode $row]}
+}
+
+# Keep native selections separate from guest-controlled names.
+proc systemImport {} {
+    set paths [tk_getOpenFile -parent .system -multiple 1 -title "Copy files to the shared C: drive"]
+    if {![llength $paths]} {return}
+    foreach path $paths {
+        if {[regexp {[\r\n]} $path]} {
+            tk_messageBox -parent .system -message "Choose files without line breaks in their names."
+            return
+        }
+    }
+    set ::systemChoice "import\n[join $paths \n]"
+}
+
+proc systemSelect {action {x {}} {y {}}} {
+    set tree .system.list.rows
+    if {$x eq ""} {
+        set row [lindex [$tree selection] 0]
+    } else {
+        if {[$tree identify region $x $y] ni {tree cell}} {return}
+        set row [$tree identify row $x $y]
+    }
+    if {$row eq ""} {return}
+    if {$action eq "register"} {
+        set detail [.system.name.title get]
+    } else {
+        set detail [expr {$::systemCommands ? "commands" : "normal"}]
+    }
+    set ::systemChoice "$action\n$row\n$detail"
+}
+
+# Reuse the native Workplace frame, PM buttons and scrolling list for
+# guest files and for the program chooser when associations overlap.
+proc systemPicker {theme document args} {
+    set ::systemChoice ""
+    set ::systemCommands 0
+    launcherStyle $theme
+    unset -nocomplain ::launcherNormalGeometry
+    toplevel .system
+    wm withdraw .system
+    set title "Shared C:"
+    if {$document ne ""} {set title "Open with"}
+    .system configure -background $::launcherFace
+    wm title .system $title
+    wm protocol .system WM_DELETE_WINDOW {set ::systemChoice cancel}
+    launcherChrome .system $theme $title {*}$::workspaceCaption {set ::systemChoice cancel}
+
+    ttk::frame .system.commands -style Launcher.TFrame
+    foreach {id caption command} {
+        open "Open" {systemSelect open}
+        import "Import files…" systemImport
+        register "Register" {systemSelect register}
+        back "Back" {set ::systemChoice cancel}
+    } {
+        if {$document ne "" && $id in {import register}} {continue}
+        set button .system.commands.$id
+        ttk::button $button -text $caption -style Launcher.TButton -command $command
+        launcherSetButton $button $caption
+        pack $button -side left -padx $::systemButtonGap
+    }
+    pack .system.commands -side bottom -anchor e -padx $::launcherActionGap -pady $::systemMarginY
+
+    ttk::frame .system.list -style Launcher.TFrame
+    set tree [launcherTree .system.list {}]
+    if {$document eq ""} {
+        $tree heading #0 -text "Installed files"
+        set hint "Import files, then run an installer or register an EXE.\nAfter closing the installer, choose Files & Drives → Installed programs."
+        ttk::frame .system.name -style Launcher.TFrame
+        ttk::label .system.name.label -text "Program title" -style Launcher.TLabel
+        ttk::entry .system.name.title
+        pack .system.name.label -side left -padx [list 0 $::launcherActionGap]
+        pack .system.name.title -side left -fill x -expand 1
+        pack .system.name -side bottom -fill x -padx $::systemMarginX -pady $::systemFieldGap
+        checkbutton .system.allow -text "Allow guest commands for this launch (trusted programs only)" \
+            -variable ::systemCommands -background $::launcherFace -highlightthickness 0
+        pack .system.allow -side bottom -anchor w -padx $::systemMarginX -pady $::systemFieldGap
+        bind $tree <<TreeviewSelect>> {
+            set row [lindex [%W selection] 0]
+            if {$row ne ""} {
+                set path [string map {\\ /} [%W item $row -text]]
+                .system.name.title delete 0 end
+                .system.name.title insert end [file rootname [file tail $path]]
+                .system.commands.register configure -state [expr {[string equal -nocase [file extension $path] ".exe"] ? "normal" : "disabled"}]
+            }
+        }
+    } else {
+        set hint $document
+        $tree heading #0 -text "Registered programs"
+    }
+    ttk::label .system.hint -style Launcher.TLabel -justify left -text $hint
+    pack .system.hint -side top -anchor w -padx $::systemMarginX -pady [list $::systemMarginY 0]
+    set row 0
+    foreach item $args {
+        $tree insert {} end -id $row -text $item
+        incr row
+    }
+    if {$row} {
+        $tree selection set 0
+        $tree focus 0
+    }
+    bind $tree <Double-1> {systemSelect open %x %y}
+    bind $tree <Return> {systemSelect open; break}
+    bind .system <Escape> {set ::systemChoice cancel}
+    pack .system.list -fill both -expand 1 -padx $::systemMarginX -pady $::systemMarginY
+
+    launcherGeometry .system
+    wm deiconify .system
+    focus $tree
 }
 
 # Share caption, PM button artwork and the scrolling tree with Files & Drives.

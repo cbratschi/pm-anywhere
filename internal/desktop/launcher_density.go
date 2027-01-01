@@ -329,6 +329,8 @@ func (a *launcherArtwork) launcherButtons(theme string) {
     }{
         {"Launch", launchWidth, true},
         {"Open program…", openWidth, false},
+        {"Shared C:…", openWidth, false},
+        {"Installed programs", filesWidth, false},
         {"View / Export files…", filesWidth, true},
         {"Add to favorites", favoriteWidth, false},
         {"Remove favorite", favoriteWidth, false},

@@ -114,6 +114,31 @@ func checkLauncherUI() error {
         return fmt.Errorf("workspace selection failed: %q %q %v", action, key, err)
     }
 
+    //the shared drive belongs to Files & Drives, independent of the selected application
+    call(
+        "after",
+        dialogDelay,
+        `launcherSelectPage .launcher.tabs.files
+        set ::applicationChoice cancel
+        foreach page $::launcherPages {
+            if {[winfo exists $page.buttons.system] || [winfo exists $page.buttons.file]} {return}
+        }
+        set shared .launcher.tabs.files.hint.system
+        if {[winfo exists $shared] && [.launcher.tabs.files.hint.installed instate disabled]} {
+            $shared invoke
+        }`,
+    )
+
+    action, key, file, err = SelectLauncher(choices, Options{Theme: "warp4", Language: "en"}, "/temporary")
+
+    if err != nil || action != "system" || key != "" || file != "" {
+        return fmt.Errorf("shared drive selection failed: %q %q %q %v", action, key, file, err)
+    }
+
+    if err := checkInstalledPrograms(dialogDelay); err != nil {
+        return err
+    }
+
     fmt.Println("Testing live launcher updates and search typing")
 
     if err := checkLauncherRefresh(); err != nil {
@@ -273,6 +298,49 @@ func checkLauncherUI() error {
     return nil
 }
 
+// checkInstalledPrograms verifies the drive labels and opens a registered
+// program despite a stale search and a misleading private catalog category.
+func checkInstalledPrograms(delay string) error {
+    choices := []ApplicationChoice{{
+        Key:        "private",
+        Name:       "Editor",
+        Persistent: true,
+        Category:   "Installed",
+    }, {
+        Key:  "temporary",
+        Name: "Shell",
+    }, {
+        Key:    "shared",
+        Name:   "Editor",
+        Shared: true,
+    }}
+
+    call("after", delay, `apply {{} {
+        set ::applicationChoice cancel
+        set page .launcher.tabs.apps
+        set c $page.gallery.icons
+        foreach row $::launcherIDs($c) scope {{Private C:} {Temporary C:} {Shared C:}} {
+            if {[lindex [split [$c itemcget category$row -text] "\n"] 0] ne $scope} {return}
+        }
+        $page.filter.search insert 0 "missing"
+        launcherFilter $c
+        launcherSelectPage .launcher.tabs.files
+        .launcher.tabs.files.hint.installed invoke
+        if {[lindex $::launcherPages $::launcherPageIndex] ne $page ||
+            [$page.filter.search get] ne "" || [$page.filter.category.value get] ne "Installed" ||
+            [llength $::launcherVisible($c)] != 1} {return}
+        $page.buttons.open invoke
+    }}`)
+
+    action, key, file, err := SelectLauncher(choices, Options{Theme: "warp4", Language: "en"}, "/temporary")
+
+    if err != nil || action != "launch" || key != "shared" || file != "" {
+        return fmt.Errorf("installed drive filter returned %q %q %q: %v", action, key, file, err)
+    }
+
+    return nil
+}
+
 // checkLauncherGeometry exercises the smallest workplace with the same long
 // program name at normal, fractional and large PM scales. No file is opened.
 func checkLauncherGeometry() error {
@@ -334,6 +402,19 @@ func checkLauncherBounds() error {
             error "Text and PM controls use different point sizes"
         }
         set book .launcher.tabs
+        foreach tab {discover apps favorites demos} {
+            set open $book.$tab.filter.file
+            if {[$open cget -command] ne "launcherOpenFile" || [$open cget -style] ne "Launcher.PMButton" ||
+                [$open instate disabled] || [winfo exists $book.$tab.hint.system]} {
+                error "Opening a file must be independent of the selection on $tab"
+            }
+        }
+        set open $page.filter.file
+        if {![winfo ismapped $open] || [winfo width $open] < [winfo reqwidth $open] ||
+            [winfo x $open] + [winfo width $open] > [winfo width $page.filter] ||
+            [winfo width $page.filter.search] < [font measure LauncherBody "Search"]} {
+            error "Open program or Search is clipped at the minimum window width"
+        }
         set target [lsearch -exact $::launcherPages $book.settings]
         set previous $::launcherPageIndex
         event generate $book <ButtonPress-3> -x 2 -y 2
