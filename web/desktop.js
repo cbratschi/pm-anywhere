@@ -40,6 +40,8 @@ const catalog = {
  */
 const local = (english, german) => (language.value === 'de' ? german : english);
 
+const workplace = createWorkplace();
+
 let active,
     fontFile,
     nextLayer = 1;
@@ -242,7 +244,7 @@ function minimize(task) {
 /**
  * Releases a task and removes its desktop elements.
  */
-function dispose(task) {
+function dispose(task, completed = false) {
     for (const { view } of task.owners) {
         view?.remove();
     }
@@ -260,6 +262,10 @@ function dispose(task) {
     task.node.hidden = true;
 
     if (![...sessions.values()].some((other) => other.engine === task.engine)) {
+        if (task.engine.revision !== undefined) {
+            void workplace.finish(task.engine, completed);
+        }
+
         task.engine.host.remove();
     }
 
@@ -648,7 +654,10 @@ function taskButton(name, key) {
  * @param {string|null} key Catalog program or null for a selected file.
  * @param {object} [options] Guest files, existing launch progress or a frame owner.
  */
-function launch(key, { file, inputs, options, owner, handle, kit, start, family, progress } = {}) {
+function launch(
+    key,
+    { file, inputs, options, installed, owner, handle, kit, start, family, progress } = {},
+) {
     closeMenus();
 
     byId('notice').hidden = true;
@@ -666,11 +675,16 @@ function launch(key, { file, inputs, options, owner, handle, kit, start, family,
         return;
     }
 
-    const name = owner?.button.title || file?.name || start?.name || catalog[key];
+    const name =
+        owner?.button.title || installed?.title || file?.name || start?.name || catalog[key];
     const node = document.createElement('section');
     const frame = document.createElement('iframe');
     const button = taskButton(name, key);
-    const engine = owner?.engine || { host: node, frames: new Set() };
+    const engine = owner?.engine || {
+        host: node,
+        frames: new Set(),
+        revision: installed?.revision,
+    };
     const task = {
         node,
         frame,
@@ -679,6 +693,7 @@ function launch(key, { file, inputs, options, owner, handle, kit, start, family,
         file,
         inputs,
         options,
+        installed,
         engine,
         //only guest-created windows share style, never two independent launches
         family: owner?.family || family || { style: stylePicker.value },
@@ -707,6 +722,10 @@ function launch(key, { file, inputs, options, owner, handle, kit, start, family,
 
     if (key === 'vpIDE') {
         node.classList.add('vpWindow');
+    } else if (installed?.terminal) {
+        frame.installedTerminal = true;
+
+        node.classList.add('vioWindow');
     }
 
     pmSession(frame, key === 'vpIDE' ? 'session.html#vp' : 'session.html#desktop');
@@ -732,6 +751,8 @@ function launch(key, { file, inputs, options, owner, handle, kit, start, family,
     button.onclick = () => (active === task ? minimize(task) : setActive(task));
 
     setActive(task);
+
+    return task;
 }
 
 /**
@@ -893,6 +914,7 @@ async function startSession(task, acceptsTrialFiles) {
         file: task.file,
         inputs: task.inputs,
         options: task.options,
+        installed: task.installed,
         font: fontFile,
         kit: files ? null : task.kit,
         trial: files,
@@ -905,6 +927,7 @@ async function startSession(task, acceptsTrialFiles) {
 
     task.installation = null;
     task.start = null;
+    task.installed = null;
     task.file = null;
     task.inputs = null;
     task.options = null;
@@ -993,6 +1016,13 @@ function onSessionMessage(event) {
 
             break;
 
+        case 'terminalHelp':
+            if (task.engine.revision !== undefined && data.book?.data instanceof Uint8Array) {
+                openFiles([new File([data.book.data], data.book.name)]);
+            }
+
+            break;
+
         case 'runBuilt':
             if (
                 task.key === 'vpIDE' &&
@@ -1033,6 +1063,10 @@ function onSessionMessage(event) {
             );
 
             if (existing) {
+                if (data.refresh) {
+                    sendTo(existing, 'snapshot');
+                }
+
                 setActive(existing);
             } else {
                 launch(task.key, { owner: task, handle: data.handle });
@@ -1158,7 +1192,7 @@ function onSessionMessage(event) {
             break;
 
         case 'close':
-            dispose(task);
+            dispose(task, !data.discard);
             break;
 
         case 'drop':
@@ -1293,6 +1327,7 @@ async function init() {
 
     byId('appDivider').hidden = byId('entries').childElementCount === 0;
 
+    void workplace.refresh();
     await vpLauncher.init(response);
 
     //a private offline launcher can supply local File objects before startup

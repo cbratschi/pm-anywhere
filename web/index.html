@@ -51,6 +51,10 @@
                     <h2 id="otherTitle" data-de="Weitere Programme">Other applications</h2>
                     <div id="otherShortcuts"></div>
                 </section>
+                <section aria-labelledby="installedTitle">
+                    <h2 id="installedTitle" data-de="Installiert">Installed</h2>
+                    <div id="installedShortcuts"></div>
+                </section>
             </div>
             <output id="notice" hidden></output>
         </main>
@@ -68,6 +72,11 @@
                 <span data-de="VP IDE installieren…">Install VP IDE…</span>
             </button>
             <hr />
+            <div id="installedPrograms"></div>
+            <button id="sharedDrive">
+                <i class="openIcon"></i>
+                <span data-de="Gemeinsames C:…">Shared C:…</span>
+            </button>
             <button id="launch">
                 <i class="openIcon"></i>
                 <span data-de="Programm öffnen…">Open program…</span>
@@ -99,6 +108,45 @@
         <input id="zipFolder" type="file" accept=".zip" hidden />
         <input id="helpFiles" type="file" accept=".hlp,.inf" hidden multiple />
         <input id="vpArchive" type="file" accept=".zip" hidden />
+        <dialog id="systemDialog" class="pmDialog" aria-labelledby="systemTitle">
+            <form method="dialog" class="pmCaption">
+                <b id="systemTitle" data-de="Gemeinsames C:">Shared C:</b>
+                <button value="cancel" tabindex="-1">
+                    <span data-de="Schliessen">Close</span>
+                </button>
+            </form>
+            <div class="pmBody">
+                <p
+                    data-de="Dateien bleiben in diesem Browser. Installierte Programme teilen dieses Laufwerk."
+                >
+                    Files stay in this browser. Installed programs share this drive.
+                </p>
+                <label for="systemFiles" data-de="Dateien auf C:">Files on C:</label>
+                <select id="systemFiles" size="10"></select>
+                <div id="systemRegistration">
+                    <label for="systemName" data-de="Programmname">Program title</label>
+                    <input id="systemName" autocomplete="off" />
+                    <button id="systemRegister" data-de="Registrieren">Register</button>
+                </div>
+                <div id="systemHandlers" hidden>
+                    <label for="systemHandler" data-de="Öffnen mit">Open with</label>
+                    <select id="systemHandler" size="3"></select>
+                </div>
+                <label id="systemPermission">
+                    <input type="checkbox" id="systemCommands" />
+                    <span data-de="Gastbefehle einmal erlauben (nur vertrauenswürdige Programme)">
+                        Allow guest commands for this launch (trusted programs only)
+                    </span>
+                </label>
+                <div role="status" id="systemStatus"></div>
+                <div class="pmActions">
+                    <button id="systemOpen" autofocus data-de="Öffnen">Open</button>
+                    <button id="systemImport" data-de="Dateien importieren…">Import files…</button>
+                    <button id="systemBack" data-de="Zurück">Back</button>
+                </div>
+                <input type="file" hidden id="systemInputs" multiple />
+            </div>
+        </dialog>
         <dialog
             id="launchDialog"
             class="pmDialog"
@@ -174,6 +222,7 @@
         <script src="center.js"></script>
         <script src="downloads.js?launch=2"></script>
         <script src="vp-launcher.js"></script>
+        <script src="workplace.js"></script>
         <script src="desktop.js?launch=3"></script>
     </body>
 </html>

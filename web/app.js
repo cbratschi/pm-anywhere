@@ -7,7 +7,9 @@ const sessionMode = window.frameElement?.pmMode || location.hash;
 const ideFrame = sessionMode === '#vp' && parent !== window;
 const desktop = (sessionMode === '#desktop' && parent !== window) || ideFrame;
 
-let vpWindow;
+const terminalFrame = ideFrame || (desktop && frameElement.installedTerminal);
+
+let terminalWindow;
 let lastCaption;
 let pendingStyle = false;
 let displaySize = '0x0';
@@ -77,7 +79,7 @@ function notifyDesktop(type, details = {}) {
  * Finds a session element by its ID.
  */
 const el = (id) => document.getElementById(id);
-const touchKeyboard = new PMKeyboard(document.body, el(ideFrame ? 'vio' : 'filePane'));
+const touchKeyboard = new PMKeyboard(document.body, el(terminalFrame ? 'vio' : 'filePane'));
 const frame = el('frame'),
     client = el('client'),
     bitmap = el('bitmap');
@@ -546,11 +548,14 @@ function connectEngine(engine) {
         engine.invoke = (id, args) => {
             // A suspended callback can create a new frame. Resume its current stack
             // before selecting the previous desktop window for another action.
-            if (id && !['chrome', 'caption', 'menuCaptions', 'resume'].includes(args[0])) {
+            if (
+                id &&
+                !['chrome', 'caption', 'menuCaptions', 'resume', 'explain'].includes(args[0])
+            ) {
                 const state = invoke('activateFrame', id);
 
                 if (state === 'blocked') {
-                    return { unchanged: true };
+                    return { unchanged: true, blocked: true };
                 }
 
                 if (!state) {
@@ -594,8 +599,9 @@ function reconcileFrame(result) {
     // A changed handle means either WinCreateStdWindow or WM_DESTROY.
     const restored = pmAction('snapshot');
 
-    if (restored.closed) {
-        //reuse a retired splash window unless the new frame already has a host
+    if (restored.closed || restored.blocked) {
+        // A completed call can replace a splash or enter a modal loop on a
+        // different owner. A blocked activation contains no paint data.
         const siblings = frameElement.engine.frames;
 
         if (result.frameID && ![...siblings].some((frame) => frame.handle === result.frameID)) {
@@ -604,7 +610,11 @@ function reconcileFrame(result) {
             return result;
         }
 
-        endSession();
+        if (restored.blocked) {
+            notifyDesktop('frame', { handle: result.frameID, refresh: true });
+        } else {
+            endSession();
+        }
 
         return null;
     }
@@ -1363,7 +1373,10 @@ function loadImage(action, name, data, member, input) {
 
     programName = action === 'loadSession' ? name : entry || name;
 
-    const pending = send(action, name, data, member, ...input);
+    const pending =
+        action === 'loadInstalled'
+            ? send(action, data)
+            : send(action, name, data, member, ...input);
 
     if (guest?.starting) {
         notifyDesktop('starting');
@@ -1725,8 +1738,8 @@ async function openFile(file, asInput = false, inputs = [], options) {
  * Requests an orderly close through the guest's message loop.
  */
 function quit() {
-    if (vpWindow) {
-        return vpWindow.close();
+    if (terminalWindow) {
+        return terminalWindow.close();
     }
 
     //WinProcessDlg may reuse the owner frame while its main window is suspended
@@ -1933,7 +1946,7 @@ el('language').onchange = () => {
         n.textContent = local(n.dataset.en, n.dataset.de);
     }
 
-    if (vpWindow || guest?.starting) {
+    if (terminalWindow || guest?.starting) {
         drawCaption();
 
         return;
@@ -2155,8 +2168,8 @@ document.addEventListener('keydown', (e) => {
         return;
     }
 
-    if (vpWindow && !menu && !document.querySelector('dialog[open]')) {
-        vpWindow.key(e);
+    if (terminalWindow && !menu && !document.querySelector('dialog[open]')) {
+        terminalWindow.key(e);
 
         return;
     }
@@ -2391,7 +2404,7 @@ function bindSession(demos) {
     bindFileBrowser();
     bindTouchClient(touchKeyboard);
 
-    if (ideFrame) {
+    if (terminalFrame) {
         touchKeyboard.bindTerminal();
     }
 
@@ -2455,9 +2468,9 @@ function bindSession(demos) {
  */
 async function startProgram(data) {
     if (ideFrame && data.key === 'vpIDE') {
-        vpWindow = new VPWindow();
+        terminalWindow = new VPWindow();
 
-        return vpWindow.start(data.kit, data.options?.cachedCompiler);
+        return terminalWindow.start(data.kit, data.options?.cachedCompiler);
     }
 
     if (frameElement.handle) {
@@ -2474,6 +2487,16 @@ async function startProgram(data) {
 
     if (data.font) {
         await openFile(data.font);
+    }
+
+    if (data.installed) {
+        if (terminalFrame) {
+            terminalWindow = new InstalledTerminal();
+
+            return terminalWindow.start(data.installed);
+        }
+
+        return loadImage('loadInstalled', data.installed.title, data.installed, '', []);
     }
 
     if (data.start) {
@@ -2579,6 +2602,11 @@ function onDesktopMessage(event) {
     const data = event.data;
 
     switch (data.type) {
+        case 'snapshot':
+            send('snapshot');
+
+            break;
+
         case 'start':
             if (!session) {
                 startProgram(data).catch((error) =>
@@ -2647,13 +2675,13 @@ function onDesktopMessage(event) {
                     focusRequestedField();
                 }
 
-                vpWindow?.focus();
+                terminalWindow?.focus();
             }
 
             break;
 
         case 'document':
-            if (!ideFrame) {
+            if (!terminalFrame) {
                 openFile(data.file);
             }
 

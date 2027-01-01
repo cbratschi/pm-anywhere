@@ -133,6 +133,8 @@ nav button:enabled:is(:hover,:focus-visible) {background:#210890;color:white}
 .pmTool .toolSystem {padding:1px}
 .pmTool.moving {outline:1px dotted black}
 #client:has(#vio:not([hidden])) {background:#0000aa}
+#client:has(#terminalBar) {display:flex;align-items:center;background:black}
+#terminalBar {flex:none;height:100%;touch-action:none}
 #vio {
     touch-action:none;
     position:relative;

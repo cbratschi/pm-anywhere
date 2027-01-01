@@ -12,17 +12,190 @@ function showIDEProgress(name, count, seconds) {
     notifyDesktop('title', { title: 'VP · ' + seconds + ' s · ' + stage, compiling: true });
 }
 
+/**
+ * Shares the 80-column grid and keyboard focus across terminal sessions.
+ * Only ordinary VIO programs have a host scrollback bar.
+ */
+class VIOWindow {
+    /** Uses this session's own terminal surface. */
+    constructor() {
+        this.screen = el('vio');
+    }
+
+    /**
+     * Fits exactly 25 terminal rows into the current client height.
+     */
+    fit() {
+        if (!client.clientWidth || !client.clientHeight) {
+            return;
+        }
+
+        const row =
+            Math.floor((client.clientHeight * devicePixelRatio) / vioRows) / devicePixelRatio;
+        const cell = (client.clientWidth - (this.bar?.clientWidth || 0)) / vioColumns;
+        //reserve exactly 25 rows and measure the active browser's monospace face
+        const probeSize = 16; // CSS pixels when measuring the browser's monospace font.
+        const textHeight = 0.88; // Reserve leading between adjacent rows.
+
+        this.screen.style.fontSize = probeSize + 'px';
+
+        const advance = this.screen.getBoundingClientRect().width / vioColumns;
+
+        this.screen.style.fontSize =
+            Math.min(row * textHeight, (probeSize * cell) / advance) + 'px';
+        this.screen.style.height = row * vioRows + 'px';
+        this.screen.style.lineHeight = row + 'px';
+    }
+
+    /**
+     * Restores keyboard input to the terminal.
+     */
+    focus() {
+        if (
+            !document.body.classList.contains('inactive') &&
+            !menu &&
+            !document.querySelector('dialog[open]')
+        ) {
+            this.screen.focus({ preventScroll: true });
+        }
+    }
+}
+
+/** Runs an installed VIO application in the session's own offline engine. */
+class InstalledTerminal extends VIOWindow {
+    /** Starts the selected guest with a new set of handles and permissions. */
+    start(selection) {
+        this.queue = [];
+        this.title = selection.title;
+        this.bar = document.createElement('canvas');
+        this.bar.id = 'terminalBar';
+
+        client.append(this.bar);
+
+        el('empty').hidden = true;
+        el('menus').hidden = true;
+        el('toolbar').hidden = true;
+        frame.hidden = false;
+        this.screen.hidden = false;
+
+        this.observer = new ResizeObserver(() => this.fit());
+
+        this.observer.observe(client);
+        bindVIOMouse(this.screen, (input) => this.submit(input));
+        this.advance('loadInstalled', selection);
+    }
+
+    /** Maps one browser key to an OS/2 terminal input. */
+    key(event) {
+        this.submit(vioKey(event));
+    }
+
+    /** Keeps mouse and keyboard input ordered over cooperative yields. */
+    submit(input) {
+        if (!input || this.closed) {
+            return;
+        }
+
+        if (this.busy) {
+            if (this.queue.length < vioQueueLimit) {
+                this.queue.push(input);
+            }
+
+            return;
+        }
+
+        if (input.op === 'mouse') {
+            this.advance('vio-mouse', input.x, input.y, input.buttons);
+        } else {
+            this.advance('vio-key', input.key, input.mods);
+        }
+    }
+
+    /** Paints each completed turn. Only a normal exit can replace shared C:. */
+    advance(...args) {
+        if (this.closed) {
+            return;
+        }
+
+        clearTimeout(this.timer);
+
+        const view = pmAction(...args);
+
+        if (typeof view === 'string') {
+            notifyDesktop('error', { message: view });
+
+            return;
+        }
+
+        const firstExitCode = 0; // A live guest reports a negative status.
+
+        if (view.code >= firstExitCode) {
+            this.close(true);
+
+            return;
+        }
+
+        this.busy = view.busy;
+        guest = { title: view.title || this.title };
+        this.bar.style.width = view.barWidth + 'px';
+
+        paintVIO(this.screen, view.runs);
+
+        if (!this.history) {
+            this.history = bindVIOHistory(this.screen, this.bar, (...values) =>
+                pmAction('vio-scroll', ...values),
+            );
+
+            this.fit();
+            notifyDesktop('present');
+            this.focus();
+        }
+
+        if (guest.title !== this.lastTitle) {
+            this.lastTitle = guest.title;
+
+            drawCaption();
+            notifyDesktop('title', { title: guest.title });
+        }
+
+        this.history.refresh();
+
+        if (view.help) {
+            notifyDesktop('terminalHelp', { book: view.help });
+        }
+
+        if (this.busy) {
+            this.timer = setTimeout(() => this.advance('resume'), view.workerDelay);
+        } else if (this.queue.length) {
+            this.submit(this.queue.shift());
+        } else if (view.workerDelay > 0) {
+            this.timer = setTimeout(() => this.advance('workerWake'), view.workerDelay);
+        }
+    }
+
+    /** A forced close cannot create a completed guest checkpoint. */
+    close(completed = false) {
+        this.closed = true;
+
+        clearTimeout(this.timer);
+        this.observer.disconnect();
+        this.history?.close();
+        notifyDesktop('close', { discard: !completed });
+    }
+}
+
 // One VP2 process lives in the compiler worker for the lifetime of this frame.
 // The host paints its original VIO cells and forwards keyboard scan codes.
 /**
  * Owns a single Virtual Pascal IDE worker and its VIO screen.
  */
-class VPWindow {
+class VPWindow extends VIOWindow {
     /**
      * Connects the VIO surface to a dedicated compiler worker.
      */
     constructor() {
-        this.screen = el('vio');
+        super();
+
         this.worker = pmCompiler('playground/compiler.js', true);
         this.worker.onmessage = (event) => this.receive(event.data);
         this.worker.onerror = (event) =>
@@ -66,42 +239,6 @@ class VPWindow {
         this.worker.postMessage({ op: 'ide', pack, cachedCompiler, source, runtime, cpuModule }, [
             pack.buffer,
         ]);
-    }
-
-    /**
-     * Fits exactly 25 terminal rows into the current client height.
-     */
-    fit() {
-        if (!client.clientWidth || !client.clientHeight) {
-            return;
-        }
-
-        const row =
-            Math.floor((client.clientHeight * devicePixelRatio) / vioRows) / devicePixelRatio;
-        const cell = client.clientWidth / vioColumns;
-        //reserve exactly 25 rows and measure the active browser's monospace face
-        const probeSize = 16;
-
-        this.screen.style.fontSize = probeSize + 'px';
-
-        const advance = this.screen.getBoundingClientRect().width / vioColumns;
-
-        this.screen.style.fontSize = Math.min(row * 0.88, (probeSize * cell) / advance) + 'px';
-        this.screen.style.height = row * vioRows + 'px';
-        this.screen.style.lineHeight = row + 'px';
-    }
-
-    /**
-     * Restores keyboard input to the IDE.
-     */
-    focus() {
-        if (
-            !document.body.classList.contains('inactive') &&
-            !menu &&
-            !document.querySelector('dialog[open]')
-        ) {
-            this.screen.focus({ preventScroll: true });
-        }
     }
 
     /**

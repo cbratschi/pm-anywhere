@@ -72,6 +72,7 @@ var assets = map[string]string{
     "icons/doom.png":                  "image/png",
     "icons/pmview.png":                "image/png",
     "icons/sysbench.png":              "image/png",
+    "workplace.js":                    "text/javascript",
     "desktop.js":                      "text/javascript",
     "desktop.css":                     "text/css; charset=utf-8",
     "dialog.css":                      "text/css; charset=utf-8",

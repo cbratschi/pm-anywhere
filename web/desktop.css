@@ -170,7 +170,8 @@ button img[src="logo.svg"] {
 .window.starting {
     visibility: hidden;
 }
-.window.vpWindow {
+.window.vpWindow,
+.window.vioWindow {
     width: min(850px, 100%);
     height: min(552px, 100%);
 }
@@ -494,4 +495,43 @@ hr {
     #shortcuts section {
         width: min(148px, calc(50% - 3px));
     }
+}
+
+/* Use the existing PM dialog face and recessed lists for the installed drive. */
+#systemDialog {
+    width: min(34rem, 96vw);
+}
+#systemDialog .pmBody {
+    display: grid;
+    gap: 8px;
+    overflow: auto;
+    max-height: 80dvh;
+}
+#systemDialog p {
+    margin: 0;
+}
+#systemRegistration:not([hidden]),
+#systemPermission {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+#systemName {
+    flex: 1;
+}
+#systemHandler,
+#systemFiles {
+    display: block;
+    width: 100%;
+}
+#systemCommands {
+    appearance: auto;
+    box-shadow: none;
+    flex: none;
+}
+#systemStatus {
+    overflow-wrap: anywhere;
+}
+#systemDialog .pmActions {
+    flex-wrap: wrap;
 }

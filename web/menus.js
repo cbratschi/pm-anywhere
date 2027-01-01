@@ -724,8 +724,8 @@ function systemMenu() {
         { label: local('Mi~nimize', 'Mi~nimieren'), action: () => el('minimize').click() },
         { label: local('Ma~ximize', 'Ma~ximieren'), enabled: canZoom() && !full, action: zoom },
         {},
-        ...(vpWindow?.actions() || []),
-        ...(vpWindow || guest?.canvas?.textInput
+        ...(terminalWindow?.actions?.() || []),
+        ...(terminalWindow || guest?.canvas?.textInput
             ? [
                   {
                       label: local('On-screen ~keyboard', 'Bildschirm~tastatur'),

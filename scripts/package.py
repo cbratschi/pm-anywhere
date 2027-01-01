@@ -35,7 +35,7 @@ TARGETS = {
 }
 STATIC = (
     'app.js', 'audio.js', 'center.js', 'chrome.js', 'cpu-worker.js', 'processors.js', 'client.js',
-    'desktop.css', 'desktop.js', 'dialog.css', 'file-browser.js',
+    'desktop.css', 'desktop.js', 'workplace.js', 'dialog.css', 'file-browser.js',
     'index.html', 'keyboard.css', 'keyboard.js', 'logo.svg', 'transport.js', 'menus.js', 'session.html', 'style.css',
     'touch.js', 'vio.js', 'wasm.js', 'x86-decode.js', 'x86.js', 'x86-wasm.js',
     'unpack.js', 'downloads.js', 'icons/doom.png', 'icons/pmview.png', 'icons/sysbench.png',
