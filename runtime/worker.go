@@ -401,12 +401,6 @@ func (m *Machine) killWorker(id int) int {
     return rcInvalidTID // ERROR_INVALID_THREADID
 }
 
-// threadWait and threadPoll are DCWW_WAIT and DCWW_NOWAIT for DosWaitThread.
-const (
-    threadWait = 0
-    threadPoll = 1
-)
-
 // hasWorker reports whether a thread is queued, blocked or temporarily
 // suspended while the main thread handles a synchronous message from it.
 func (m *Machine) hasWorker(id int) bool {
@@ -430,7 +424,7 @@ func (m *Machine) hasWorker(id int) bool {
 // peers while a worker can yield and retry its import. Polls never run guest
 // code. A blocked target with no runnable peer cannot complete this turn.
 func (m *Machine) waitThread(addr, option int) int {
-    if addr == nullPointer || (option != threadWait && option != threadPoll) {
+    if addr == nullPointer || (option != dcwwWait && option != dcwwNoWait) {
         return rcInvalidParameter
     }
 
@@ -441,7 +435,7 @@ func (m *Machine) waitThread(addr, option int) int {
     }
 
     for m.hasWorker(id) {
-        if option == threadPoll || len(m.workers) == 0 {
+        if option == dcwwNoWait || len(m.workers) == 0 {
             return rcThreadNotTerminated
         }
 

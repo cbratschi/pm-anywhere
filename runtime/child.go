@@ -1,6 +1,10 @@
 package pm
 
-import "time"
+import (
+    "time"
+
+    "pmanywhere/internal/hostfile"
+)
 
 // ChildProgram describes a guest tool explicitly made available to a parent.
 // A child runs in its own CPU, with no host pathname or process access.
@@ -97,17 +101,74 @@ func (m *Machine) execGuest(p params) int {
         }
     }
 
-    child, err := NewWithLibraries(tool.Name, tool.Image, args, tool.Libraries)
+    child, rc := m.newTool(tool, args, p[4])
 
-    if err != nil {
-        return rcBadEXEFormat
+    if rc != rcOK {
+        return rc
     }
 
     if m.Child == nil {
-        if rc := m.copyToolEnvironment(child, p[4]); rc != rcOK {
+        rc := m.queueTool(child, p[5])
+
+        if rc != rcOK || !synchronous {
+            return rc
+        }
+
+        //collect only this process, keeping any asynchronous results available
+        return m.waitTool(params{dcwaProcess, dcwwWait, p[5], nullPointer, m.word(p[5])})
+    }
+
+    child.words(pib, terminalPID, pmProcessID)
+
+    m.toolsRunning[prelinkedSlot] = child
+
+    if m.runPipeChild() != rcOK {
+        return rcInterrupt
+    }
+
+    m.childPending = true
+
+    m.words(p[5], terminalPID, rcOK)
+
+    return rcOK
+}
+
+// newTool gives an approved LX program its own CPU and handles. DosExecPgm
+// and related DosStartSession children share the same virtual files, guest
+// environment and restrictions on launching additional helpers.
+func (m *Machine) newTool(tool *ChildProgram, args string, environment int) (*Machine, int) {
+    var child *Machine
+    var err error
+
+    if boot := m.process.boot; boot != nil && m.command != nil {
+        child, err = m.Drive.startInstalled(tool.Name, args, *boot, m.librarySearch())
+    } else {
+        image := tool.Image
+
+        if image == nil && m.command != nil && m.Drive.large[tool.Name] != nil {
+            var views hostfile.Scope
+
+            defer views.Close()
+
+            image, err = m.Drive.fileView(tool.Name, &views)
+
+            if err != nil {
+                return nil, rcReadFault
+            }
+        }
+
+        child, err = NewWithLibraries(tool.Name, image, args, tool.Libraries)
+    }
+
+    if err != nil {
+        return nil, rcBadEXEFormat
+    }
+
+    if m.Child == nil {
+        if rc := m.copyToolEnvironment(child, environment); rc != rcOK {
             child.Close()
 
-            return rc
+            return nil, rc
         }
 
         //an interpreter launches a root with its own explicit helper set
@@ -115,7 +176,7 @@ func (m *Machine) execGuest(p params) int {
             if child.Image.kind == windowAPI {
                 child.Close()
 
-                return rcBadEXEFormat
+                return nil, rcBadEXEFormat
             }
 
             m.grantSessionTools(child, tool.Name)
@@ -128,7 +189,11 @@ func (m *Machine) execGuest(p params) int {
         }
     }
 
-    child.Drive = m.Drive.processDrive()
+    if child.process.boot == nil {
+        child.Drive.Close()
+
+        child.Drive = m.Drive.processDrive()
+    }
 
     //child processes share CPU accounting but never guest mappings or engines
     if m.parallel == nil {
@@ -173,30 +238,7 @@ func (m *Machine) execGuest(p params) int {
         }
     }
 
-    if m.Child == nil {
-        rc := m.queueTool(child, p[5])
-
-        if rc != 0 || !synchronous {
-            return rc
-        }
-
-        //collect only this process, keeping any asynchronous results available
-        return m.waitTool(params{0, 0, p[5], 0, m.word(p[5])})
-    }
-
-    child.words(pib, terminalPID, pmProcessID)
-
-    m.toolsRunning[prelinkedSlot] = child
-
-    if m.runPipeChild() != rcOK {
-        return rcInterrupt
-    }
-
-    m.childPending = true
-
-    m.words(p[5], terminalPID, rcOK)
-
-    return rcOK
+    return child, rcOK
 }
 
 // runPipeChild runs a prelinked child until exit or a blocked pipe call.
@@ -262,7 +304,10 @@ func (m *Machine) toolSlotTaken(slot int) bool {
 // A nested helper cannot outlive its caller. Full queues reject the launch
 // and release the child's CPU immediately.
 func (m *Machine) queueTool(child *Machine, result int) int {
-    const timedHelperCalls = 1_200_000 // Dispatch ceiling for a CPU-intensive helper pass.
+    const (
+        timedHelperCalls = 1_200_000 // Dispatch ceiling for a CPU-intensive helper pass.
+        pendingResult    = 0         // The asynchronous RESULTCODES block carries only the PID.
+    )
 
     root := m
 
@@ -302,9 +347,12 @@ func (m *Machine) queueTool(child *Machine, result int) int {
         child.jobEnd = child.deadline
 
         child.words(pib, pid, m.word(pib))
-        m.words(result, pid, 0)
 
-        return 0
+        if result != nullPointer {
+            m.words(result, pid, pendingResult)
+        }
+
+        return rcOK
     }
 
     child.Close()
@@ -396,7 +444,7 @@ func (m *Machine) advanceTool() time.Time {
 // waitTool interleaves the queued CPUs until the requested child exits.
 // Siblings keep their status and process ID until a separate wait collects it.
 func (m *Machine) waitTool(p params) int {
-    if p[1] < 0 || p[1] > 1 || p[2] == 0 {
+    if p[1] != dcwwWait && p[1] != dcwwNoWait || p[2] == nullPointer {
         return rcInvalidParameter
     }
 
@@ -415,7 +463,7 @@ func (m *Machine) waitTool(p params) int {
         waitingForPipe := false
 
         for i, child := range m.toolsRunning {
-            if child == nil {
+            if child == nil || child.process.termination != nil {
                 continue
             }
 
@@ -471,7 +519,7 @@ func (m *Machine) waitTool(p params) int {
             return rcNoChildren
         }
 
-        if p[1] != 0 {
+        if p[1] == dcwwNoWait {
             return rcChildNotComplete
         }
 

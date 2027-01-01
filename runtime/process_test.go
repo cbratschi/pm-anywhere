@@ -551,4 +551,13 @@ func TestPipeAndQueueState(t *testing.T) {
         callOrdinal(t, m, "QUECALLS.12", owner, count) != 0 || m.word(count) != 1 {
         t.Fatal("reading a peeked element did not remove it")
     }
+
+    const fifo = 0 // QUE_FIFO for a new queue using the original name.
+
+    if callOrdinal(t, m, "QUECALLS.11", writer) != rcOK ||
+        callOrdinal(t, m, "QUECALLS.12", owner, count) != rcQueueInvalidHandle ||
+        callOrdinal(t, m, "QUECALLS.16", out, fifo, name) != rcOK ||
+        callOrdinal(t, m, "QUECALLS.12", m.word(out), count) != rcOK || m.word(count) != 0 {
+        t.Fatal("closing through an owner alias must purge and release the queue")
+    }
 }

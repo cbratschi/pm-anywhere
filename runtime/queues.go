@@ -5,15 +5,26 @@ import (
     "strings"
 )
 
+// queLIFO and quePriority select the non-default queue orders in BSEDOS.H.
+// Zero selects QUE_FIFO. QUE_CONVERT_ADDRESS is independent of the order.
+const (
+    queLIFO           = 1 // QUE_LIFO
+    quePriority       = 2 // QUE_PRIORITY
+    queConvertAddress = 4 // QUE_CONVERT_ADDRESS
+    queueOrderMask    = queLIFO | quePriority
+    queueOptions      = queueOrderMask | queConvertAddress
+)
+
 // queueEntry preserves the writer's PID, caller-defined request and guest
 // pointer. OS/2 queues pass the address without copying the pointed-to bytes.
 type queueEntry struct {
-    id       int
-    pid      int
-    request  int
-    size     int
-    address  int
-    priority int
+    id         int
+    pid        int
+    request    int
+    size       int
+    address    int
+    priority   int
+    completion int // Packed CHILDINFO, allocated in the reader only upon delivery.
 }
 
 // dosQueue is named within a virtual process tree. Only its creator can
@@ -77,14 +88,14 @@ func (m *Machine) openQueue(create bool, p params) int {
             return rcQueueDuplicate
         }
 
-        if p[1] &^ 7 != 0 || p[1] & 3 == 3 {
+        if p[1] &^ queueOptions != 0 || p[1] & queueOrderMask == queueOrderMask {
             return rcQueueInvalidPriority
         }
 
         q = &dosQueue{
             name:  name,
             owner: m,
-            mode:  p[1] & 3,
+            mode:  p[1] & queueOrderMask,
         }
         out = p[0]
     } else if q == nil {
@@ -114,36 +125,48 @@ func (m *Machine) openQueue(create bool, p params) int {
 // writeRequest orders an element according to the creator's policy and
 // posts each registered event at most once for this arrival.
 func (q *dosQueue) writeRequest(pid int, p params) int {
-    if len(q.entries) >= 1024 {
-        return rcQueueNoMemory
-    }
-
-    if p[4] > 15 {
-        return rcQueueInvalidPriority
-    }
-
-    index := len(q.entries)
-
-    switch q.mode {
-        case 1:
-            index = 0
-
-        case 2:
-            for index > 0 && q.entries[index - 1].priority < p[4] {
-                index--
-            }
-    }
-
-    q.sequence++
-
-    q.entries = slices.Insert(q.entries, index, queueEntry{
-        id:       q.sequence,
+    return q.enqueue(queueEntry{
         pid:      pid,
         request:  p[1],
         size:     p[2],
         address:  p[3],
         priority: p[4],
     })
+}
+
+// enqueue inserts a guest request or a session manager notification using
+// the queue's ordering policy. Notify each registered semaphore once.
+func (q *dosQueue) enqueue(entry queueEntry) int {
+    const (
+        maxQueueEntries  = 1024 // Bound pending entries in one virtual queue.
+        maxQueuePriority = 15   // Highest DosWriteQueue element priority.
+    )
+
+    if len(q.entries) >= maxQueueEntries {
+        return rcQueueNoMemory
+    }
+
+    if entry.priority > maxQueuePriority {
+        return rcQueueInvalidPriority
+    }
+
+    index := len(q.entries)
+
+    switch q.mode {
+        case queLIFO:
+            index = 0
+
+        case quePriority:
+            for index > 0 && q.entries[index - 1].priority < entry.priority {
+                index--
+            }
+    }
+
+    q.sequence++
+
+    entry.id = q.sequence
+
+    q.entries = slices.Insert(q.entries, index, entry)
 
     for sem := range q.notify {
         if _, ok := q.owner.events[sem]; ok {
@@ -155,17 +178,21 @@ func (q *dosQueue) writeRequest(pid int, p params) int {
 
     clear(q.notify)
 
-    return 0
+    return rcOK
 }
 
 // readRequest implements a destructive read or a peek with an element ID.
 // A nonblocking empty request can register an event for the next write.
 func (m *Machine) readRequest(q *dosQueue, peek bool, p params) int {
-    if p[5] > 1 {
+    if p[5] != dcwwWait && p[5] != dcwwNoWait {
         return rcQueueInvalidWait
     }
 
-    if p[5] == 0 && m.workerID == 0 && m.depth == 0 {
+    if len(q.entries) == 0 && m.command != nil && m.command.related != 0 {
+        m.advanceSessions(q, p[5] == dcwwWait)
+    }
+
+    if p[5] == dcwwWait && m.atMainRoot() {
         for len(q.entries) == 0 && len(m.workers) != 0 {
             m.runWorker()
         }
@@ -213,7 +240,18 @@ func (m *Machine) readRequest(q *dosQueue, peek bool, p params) int {
         }
     }
 
-    entry := q.entries[index]
+    entry := &q.entries[index]
+
+    if entry.completion != 0 && entry.address == nullPointer {
+        entry.address = m.mapPages(entry.size, true)
+
+        if entry.address == nullPointer {
+            return rcQueueNoMemory
+        }
+
+        m.recordAllocation(entry.address, pagShared | pagCommit | dataPermissions)
+        m.words(entry.address, entry.completion)
+    }
 
     m.words(p[1], entry.pid, entry.request)
     m.words(p[2], entry.size)
@@ -242,8 +280,9 @@ func (m *Machine) dosOpenQueue(p params) int {
     return m.openQueue(false, p)
 }
 
-// dosCloseQueue releases a handle and invalidates writers when the owner closes its
-// last handle.
+// dosCloseQueue removes the queue when its owning process closes it,
+// including through an alias obtained with DosOpenQueue. Other processes
+// only lose their own writer handle.
 func (m *Machine) dosCloseQueue(p params) int {
     q := m.queues[p[0]]
 
@@ -254,14 +293,15 @@ func (m *Machine) dosCloseQueue(p params) int {
     delete(m.queues, p[0])
 
     if q.owner == m {
-        for _, other := range m.queues {
+        for handle, other := range m.queues {
             if other == q {
-                return rcOK
+                delete(m.queues, handle)
             }
         }
 
         q.owner = nil
         q.entries = nil
+        q.notify = nil
     }
 
     return rcOK

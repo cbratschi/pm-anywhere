@@ -7,6 +7,14 @@ const (
     warpMinor = 45
 )
 
+// dcwaProcess identifies one child for DosWaitChild. The DCWW wait flags
+// are shared by the process, thread and queue APIs in BSEDOS.H.
+const (
+    dcwaProcess = 0 // DCWA_PROCESS
+    dcwwWait    = 0 // DCWW_WAIT
+    dcwwNoWait  = 1 // DCWW_NOWAIT
+)
+
 // qsvMaxPathLength and related selectors index the one-based DosQuerySysInfo table.
 // The virtual machine supplies the limits and version independently of the host.
 const (

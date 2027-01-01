@@ -9,6 +9,7 @@ type processState struct {
     source        *ChildProgram     // Original executable and DLLs for a new independent PM session.
     sessionID     int               // Host reservation valid only while delivering a user command.
     sessionSlots  int               // Remaining independent starts during the current command.
+    termination   *dosQueue         // Related VIO sessions report here instead of DosWaitChild.
     programs      map[string][]byte // Original PM candidates from the selected archive, separate from the drive.
     starts        []*SessionStart   // Validated requests in DosStartSession order.
     boot          *bootConfig       // Non-nil only when using an installed system drive.

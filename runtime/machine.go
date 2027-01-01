@@ -1131,6 +1131,10 @@ func (m *Machine) execute() bool {
     frameWorker := m.pump.dispatch && workerRoot
 
     for {
+        if m.command != nil && m.command.related != 0 && m.atMainRoot() && m.budget & workerPollMask == 0 {
+            m.advanceSessions(nil, false)
+        }
+
         if m.process.queuedSignals != 0 && m.atMainRoot() && !m.process.exiting &&
             m.process.mustComplete[mainThreadID] == 0 {
             m.deliverSignals()

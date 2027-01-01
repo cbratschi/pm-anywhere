@@ -335,18 +335,18 @@ func TestWorkerJoin(t *testing.T) {
     m.instructions = interactiveInstructions
     initialSP := m.reg(sp)
 
-    if rc := m.waitThread(target, threadPoll); rc != rcThreadNotTerminated || m.threadSlots != 0 {
+    if rc := m.waitThread(target, dcwwNoWait); rc != rcThreadNotTerminated || m.threadSlots != 0 {
         t.Fatal("poll dispatched work", rc, m.threadSlots)
     }
 
-    rc := m.waitThread(target, threadWait)
+    rc := m.waitThread(target, dcwwWait)
 
     if rc != rcOK || m.reg(sp) != initialSP || len(m.workers) != 0 ||
         m.threadSlots != 0 || m.ParallelStats().Committed != pairedCPUs {
         t.Fatal(rc, m.reg(sp), m.ParallelStats())
     }
 
-    if rc := m.waitThread(target, threadPoll); rc != rcOK {
+    if rc := m.waitThread(target, dcwwNoWait); rc != rcOK {
         t.Fatal("completed worker still pending", rc)
     }
 }
@@ -379,7 +379,9 @@ func TestWorkerPageCommit(t *testing.T) {
     for index := range pairedCPUs {
         address := heap + index * page
 
-        m.recordAllocation(address, dataPermissions)
+        if rc := m.dosSetMem(params{address, page, pagDecommit}); rc != rcOK {
+            t.Fatal(rc)
+        }
 
         if rc := m.setMemory(params{address, page, pagCommit}); rc != rcOK {
             t.Fatal(rc)
