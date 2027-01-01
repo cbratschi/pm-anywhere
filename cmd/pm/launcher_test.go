@@ -15,6 +15,50 @@ import (
 // catalogFixtureMode keeps all temporary program lists private to the test user.
 const catalogFixtureMode = 0600
 
+// TestApplicationLabel checks direct examples and multiple programs in one
+// archive. A document name must never become the native application's label.
+func TestApplicationLabel(t *testing.T) {
+    t.Setenv("PMANYWHERE_LAUNCHER_CHILD", "")
+    t.Setenv(launcherDisplayName, "Unrelated parent")
+
+    cases := []struct {
+        launch options
+        want   string
+    }{
+        {options{bitmap: true, imports: []string{"private.bmp"}}, "Bitmap Viewer"},
+        {options{fileBrowser: true}, "File Browser"},
+        {options{path: "apps/FBROWSER.ZIP", member: "fbcenter.exe"}, "File Browser Center"},
+        {options{path: "apps/FBROWSER.ZIP", member: "other.exe"}, ""},
+        {options{path: "apps/MIXOM200.ZIP", member: "MIXOMAT.EXE"}, "Mixomat"},
+        {options{example: "pmview"}, "PMView Pro"},
+        {options{path: "personal.exe"}, ""},
+    }
+
+    for _, test := range cases {
+        if got := test.launch.applicationLabel(); got != test.want {
+            t.Errorf("application label = %q, want %q", got, test.want)
+        }
+    }
+}
+
+// TestLauncherLabelScope keeps a local catalog name out of descendant sessions.
+func TestLauncherLabelScope(t *testing.T) {
+    const displayName = "Öffentliche Dateien"
+
+    t.Setenv("PMANYWHERE_LAUNCHER_CHILD", "1")
+    t.Setenv(launcherDisplayName, displayName)
+
+    launch := options{path: "my-tool.exe"}
+
+    if name := launch.applicationLabel(); name != displayName {
+        t.Fatal(name)
+    }
+
+    if name := launch.applicationLabel(); name != "" {
+        t.Fatal("inherited launcher label", name)
+    }
+}
+
 // TestLocalLauncherCatalog checks guest path resolution and forbids keys
 // which could redirect a private workspace outside its catalog profiles.
 func TestLocalLauncherCatalog(t *testing.T) {

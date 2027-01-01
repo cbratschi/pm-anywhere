@@ -66,7 +66,7 @@ case "$example" in
 
     bitmap)
         require_file "$apps/bitmap.zip"
-        launch pm "$@"
+        launch pm -bitmap "$@"
         ;;
 
     billardgl)
@@ -137,26 +137,13 @@ case "$example" in
         ;;
 
     cmd)
-        # Build the OS/2 interpreter with the same Virtual Pascal kit as the demos.
-        source_file=$root/examples/pascal/PMCMD.PAS
-        require_file "$source_file"
-        require_file "$bin/vpc"
+        # Build the bundled OS/2 interpreter in memory on a private drive.
+        require_file "$root/examples/pascal/PMCMD.PAS"
         require_file "$bin/pm"
-
-        work=$(mktemp -d "${TMPDIR:-/tmp}/pm-command.XXXXXXXX")
-        output=$work/PMCMD.EXE
-        compiler_failure=1
-        log=$work/compiler.log
-        trap 'rm -f "$output" "$log"; rmdir "$work"' EXIT
-
-        if ! "$bin/vpc" -o "$output" "$source_file" >"$log" 2>&1; then
-            cat "$log" >&2
-            exit "$compiler_failure"
-        fi
 
         gcc=$bin/guest/gcc
         if [ -d "$gcc" ]; then
-            "$bin/pm" -prompt "$output" -mount "D=$gcc/drive" \
+            "$bin/pm" -cmd -mount "D=$gcc/drive" \
                 -env 'EMXPATH=C:/' -env 'GCC_EXEC_PREFIX=C:/' \
                 -env 'C_INCLUDE_PATH=D:/include' -env 'LIBRARY_PATH=D:/lib' \
                 -tool GCC.EXE=CPP.EXE -tool GCC.EXE=CC1.EXE \
@@ -166,7 +153,7 @@ case "$example" in
                 "$gcc/bin/emxbind.exe" "$gcc/bin/emxl.exe" \
                 "$root/examples/text/HELLO.C" "$root/examples/text/BUILD.CMD" "$@"
         else
-            "$bin/pm" -prompt "$output" -- "$@"
+            "$bin/pm" -cmd -- "$@"
         fi
         ;;
 

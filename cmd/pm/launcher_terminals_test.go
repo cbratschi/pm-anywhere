@@ -9,7 +9,7 @@ import (
     "pmanywhere/internal/desktop"
 )
 
-// TestLauncherTerminals verifies private VIO launches from a checkout,
+// TestLauncherTerminals verifies bundled and optional VIO launches from a checkout,
 // including spaces in paths and the absence of implicit host tool grants.
 func TestLauncherTerminals(t *testing.T) {
     root := filepath.Join(t.TempDir(), "OS2 tests")
@@ -37,7 +37,11 @@ func TestLauncherTerminals(t *testing.T) {
     }
 
     prompt, shell := terminals[0], terminals[1]
-    expected := []string{"-prompt", filepath.Join(bin, "guest", "pmcmd", "PMCMD.EXE")}
+    expected := []string{"-cmd"}
+
+    if prompt.archive != filepath.Join(root, "examples", "pascal", "PMCMD.PAS") {
+        t.Fatal("missing packaged PM Cmd source", prompt.archive)
+    }
 
     if args := prompt.arguments(root, options); prompt.name != "PM Cmd" ||
         prompt.category != "Development" || !slices.Equal(args, expected) {

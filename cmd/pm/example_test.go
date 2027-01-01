@@ -6,6 +6,39 @@ import (
     "testing"
 )
 
+// TestBitmapArguments verifies that an explicit viewer launch treats a
+// selected bitmap as a document and still accepts an empty gallery launch.
+func TestBitmapArguments(t *testing.T) {
+    for _, files := range [][]string{nil, {"my bitmap.bmp"}} {
+        o := options{bitmap: true}
+
+        o.selectProgram(files)
+
+        if o.path != "" || !slices.Equal(o.imports, files) {
+            t.Fatal("viewer treated a document as its executable", o.path, o.imports)
+        }
+    }
+}
+
+// TestHostModes keeps console and compiler options out of the guest command
+// line without treating arbitrary positional arguments as host switches.
+func TestHostModes(t *testing.T) {
+    args := []string{"PMAnywhere.exe", "-console", "-vpc", "-o", "hello.exe", "hello.pas"}
+    args, console := consumeMode(args, "-console")
+    args, compiler := consumeMode(args, "-vpc")
+    want := []string{"PMAnywhere.exe", "-o", "hello.exe", "hello.pas"}
+
+    if !console || !compiler || !slices.Equal(args, want) {
+        t.Fatal("compiler command", args)
+    }
+
+    guest := []string{"PMAnywhere.exe", "-args", "-vpc", "program.exe"}
+
+    if kept, selected := consumeMode(guest, "-vpc"); selected || !slices.Equal(kept, guest) {
+        t.Fatal("consumed a guest argument", kept)
+    }
+}
+
 // TestExampleArguments checks that an explicit example retains both sample
 // images or a user path, while ordinary launches consume the program name.
 func TestExampleArguments(t *testing.T) {

@@ -61,6 +61,32 @@ func runPromptCommand(t *testing.T, p *pm.Machine, line string) string {
     return screen.String()
 }
 
+// TestBuiltinPrompt uses only files shipped in a native package. The
+// command interpreter and the file it creates stay on the guest drive.
+func TestBuiltinPrompt(t *testing.T) {
+    root := filepath.Join("..", "..")
+    prompt, err := builtinPrompt(root, options{}, nil, nil)
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    defer prompt.Drive.Close()
+    defer prompt.Close()
+
+    if err := prompt.Run(); err != nil {
+        t.Fatal(err)
+    }
+
+    runPromptCommand(t, prompt, "echo READY>PROMPT.TXT")
+
+    data, err := prompt.Drive.CopyFile("PROMPT.TXT")
+
+    if err != nil || strings.TrimSpace(string(data)) != "READY" {
+        t.Fatalf("PM Cmd file %q: %v", data, err)
+    }
+}
+
 // TestPromptCompiler runs the project-owned sample using private EMX tools.
 // It checks the command file, a second process, redirected output and recovery.
 func TestPromptCompiler(t *testing.T) {

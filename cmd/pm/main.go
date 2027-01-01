@@ -19,12 +19,13 @@ import (
     "pmanywhere/internal/diagnostic"
     "pmanywhere/internal/hostfile"
     "pmanywhere/internal/pmfont"
+    "pmanywhere/internal/vpcli"
     "pmanywhere/internal/workspace"
     "pmanywhere/program"
     pm "pmanywhere/runtime"
 )
 
-// The Windows GUI build reports launch errors in a dialog.
+// windowed selects Windows GUI error reporting unless the caller requests a console.
 var windowed string
 
 // launchSuccess and launchFailure are host exit statuses for operations
@@ -52,6 +53,7 @@ type options struct {
     starterFiles                    bool        // Populate missing examples without replacing saved documents.
     headless, inspect, apis, trace  bool
     fileBrowser, stdin              bool
+    bitmap                          bool // Start the bundled viewer and treat positional files as documents.
     terminal                        bool // Use the shared interactive OS/2 text display.
     internet                        bool // Per-process public IPv4 access for an explicitly selected guest.
     audit                           *assessment
@@ -69,12 +71,28 @@ func main() {
         return
     }
 
+    if args, console := consumeMode(os.Args, "-console"); console {
+        os.Args = args
+        windowed = ""
+
+        attachParentConsole()
+    }
+
+    if args, pascal := consumeMode(os.Args, "-vpc"); pascal {
+        if err := vpcli.Run(args[1:]); err != nil {
+            launchError(fmt.Errorf("vpc: %w", err))
+        }
+
+        return
+    }
+
     var o options
 
     migrateWorkspace := flag.String("migrate-workspace", "", "convert one explicitly selected legacy workspace to native files and SQLite")
     download := flag.String("download", "", "save a verified example in apps without running it")
 
     flag.StringVar(&o.example, "example", "", "get and run a verified example (doom, pmview or sysbench)")
+    flag.BoolVar(&o.bitmap, "bitmap", false, "open Bitmap Viewer with the gallery or selected documents")
     flag.StringVar(&o.member, "member", "", "EXE member in a ZIP with multiple programs")
     flag.BoolVar(&o.zipFolder, "zip-folder", false, "load the selected program's ZIP folder into its private working directory")
     flag.StringVar(&o.libraryDir, "libpath", "", "search one private directory for imported OS/2 DLLs after application DLLs")
@@ -144,6 +162,7 @@ func main() {
     flag.BoolVar(&o.internet, "internet", false, "allow this guest to use DNS and outgoing public IPv4 TCP and UDP")
 
     prompt := flag.String("prompt", "", "run the selected OS/2 command interpreter EXE offline on a temporary C: drive")
+    builtinPrompt := flag.Bool("cmd", false, "open PM Cmd, the OS/2 command prompt, on a temporary C: drive")
 
     var tools []string
 
@@ -153,7 +172,11 @@ func main() {
         return nil
     })
 
-    launcher := flag.Bool("launcher", false, "open the native PM Anywhere workplace")
+    launcher := flag.Bool(
+        "launcher",
+        len(os.Args[1:]) == 0,
+        "open the native PM Anywhere workplace (default without arguments)",
+    )
     launcherCatalog := flag.String("launcher-catalog", "", "optional local guest catalog JSON for -launcher")
 
     flag.StringVar(&o.workspaceDir, "workspace", "", "persist guest C: and mount choices in an explicitly selected profile directory")
@@ -192,8 +215,9 @@ func main() {
     flag.Usage = func() {
         fmt.Fprintln(
             flag.CommandLine.Output(),
-            "Usage: pm [options] [program.exe | archive.zip | book.hlp | book.inf] [file ...]",
+            "Usage: pm [-console] [options] [program.exe | archive.zip | book.hlp | book.inf] [file ...]",
         )
+        fmt.Fprintln(flag.CommandLine.Output(), "       pm [-console] -vpc [options] source.pas")
         flag.PrintDefaults()
     }
 
@@ -217,10 +241,9 @@ func main() {
         os.Exit(launchFailure)
     }
 
-    if *prompt != "" || len(tools) != 0 {
-        if err := runPrompt(*prompt, o, tools); err != nil {
-            fmt.Fprintln(os.Stderr, err)
-            os.Exit(launchFailure)
+    if *builtinPrompt || *prompt != "" || len(tools) != 0 {
+        if err := runPrompt(*prompt, *builtinPrompt, o, tools); err != nil {
+            launchError(err)
         }
 
         return
@@ -293,17 +316,19 @@ func main() {
     o.Theme = strings.ToLower(o.Theme)
 
     if *launcher {
-        if flag.NArg() != 0 || o.systemDir != "" || o.example != "" || o.zipFolder || o.starterFiles || o.initialSize != (image.Point{}) ||
+        if flag.NArg() != 0 || o.systemDir != "" || o.example != "" ||
+            o.zipFolder || o.starterFiles || o.initialSize != (image.Point{}) ||
             len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 || len(o.environment) != 0 ||
-            o.headless || o.apis || o.inspect || o.fileBrowser || o.stdin || o.terminal || o.internet || o.trace || *audit ||
-            o.libraryDir != "" || o.member != "" || o.guestArgs != "" || o.export != "" || o.importDir != "" || o.commands != "" {
+            o.headless || o.apis || o.inspect || o.fileBrowser || o.bitmap ||
+            o.stdin || o.terminal || o.internet || o.trace || *audit ||
+            o.libraryDir != "" || o.member != "" || o.guestArgs != "" ||
+            o.export != "" || o.importDir != "" || o.commands != "" {
             fmt.Fprintln(os.Stderr, "choose a program in the launcher and omit guest arguments")
             os.Exit(launchFailure)
         }
 
         if err := runLauncher(o.Options, o.workspaceDir, *launcherCatalog, o.storageOptions); err != nil {
-            fmt.Fprintln(os.Stderr, err)
-            os.Exit(launchFailure)
+            launchError(err)
         }
 
         return
@@ -315,6 +340,7 @@ func main() {
     }
 
     o.selectProgram(flag.Args())
+    desktop.SetApplicationName(o.applicationLabel())
 
     if *audit {
         o.audit = &assessment{
@@ -389,13 +415,34 @@ func saveExample(key string) error {
     return nil
 }
 
+// consumeMode consumes a leading host mode only. Guest arguments after a
+// program name or option value are always passed through unchanged.
+func consumeMode(args []string, mode string) ([]string, bool) {
+    if len(args) < 2 || args[1] != mode {
+        return args, false
+    }
+
+    return slices.Delete(args, 1, 2), true
+}
+
+// launchError presents startup errors to GUI users and exits unsuccessfully.
+func launchError(err error) {
+    fmt.Fprintln(os.Stderr, err)
+
+    if windowed == "yes" || os.Getenv("PMANYWHERE_LAUNCHER_CHILD") == "1" {
+        desktop.Alert(err.Error())
+    }
+
+    os.Exit(launchFailure)
+}
+
 // selectProgram treats all positional arguments as guest files when an
 // explicit example supplies the program. A normal run still uses the first
 // argument as the executable, even when its name matches a catalog key.
 func (o *options) selectProgram(args []string) {
     if o.example != "" {
         o.path = o.example
-    } else if len(args) > 0 {
+    } else if !o.bitmap && len(args) > 0 {
         o.path = args[0]
         args = args[1:]
     }
@@ -504,6 +551,10 @@ func start(o options) (int, error) {
 
     if o.commands != "" && (o.audit == nil || !o.headless) {
         return 1, fmt.Errorf("-commands requires -audit -headless")
+    }
+
+    if o.bitmap && (o.example != "" || o.fileBrowser || o.systemDir != "" || o.member != "") {
+        return launchFailure, fmt.Errorf("-bitmap selects its own program and archive member")
     }
 
     if o.systemDir != "" {

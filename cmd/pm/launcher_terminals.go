@@ -7,18 +7,18 @@ import (
     "pmanywhere/program"
 )
 
-// launcherTerminals lists locally installed command processors next to
-// the native launcher. The caller applies its usual file availability
-// check. Both sessions start with a fresh drive, just like examples/run.sh.
+// launcherTerminals offers the bundled PM Cmd source and an optional local
+// 4OS2 distribution. Both sessions use a temporary drive. The launcher
+// checks the selected input before adding it to Programs.
 func launcherTerminals(executable string) []launcherApp {
     guests := filepath.Join(filepath.Dir(executable), "guest")
     shells := []launcherApp{{
         key:       "pmcmd",
         name:      "PM Cmd",
         category:  "Development",
-        tags:      "System · OS/2 commands · batch files · history",
-        detail:    "Pascal command interpreter with a temporary drive",
-        archive:   filepath.Join(guests, "pmcmd", "PMCMD.EXE"),
+        tags:      "System · OS/2 command prompt · batch files · history",
+        detail:    "OS/2 command prompt with a temporary drive",
+        archive:   promptSource(program.DataRoot(executable)),
         prompt:    true,
         transient: true,
     }}

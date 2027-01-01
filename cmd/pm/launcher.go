@@ -22,7 +22,7 @@ type launcherApp struct {
     category, tags                              string // Optional search labels supplied by a local catalog.
     fileBrowser, transient, demo, zipFolder     bool
     terminal                                    bool   // Open an OS/2 VIO window for a text application.
-    prompt                                      bool   // Run the selected local interpreter on a transient C: drive.
+    prompt                                      bool   // Build the bundled command prompt on a transient C: drive.
     starterFiles                                bool   // Supply the packaged documents and the selected ZIP's files.
     clientSize                                  string // Optional initial client area in logical PM pels.
     imports                                     []string
@@ -204,7 +204,7 @@ func loadLauncherCatalog(filename string) ([]launcherApp, error) {
 // required on every launch and participate in the workspace fingerprint.
 func (app launcherApp) arguments(base string, opts desktop.Options) []string {
     if app.prompt {
-        return []string{"-prompt", app.archive}
+        return []string{"-cmd"}
     }
 
     args := []string{"-lang", opts.Language, "-theme", opts.Theme}
@@ -497,6 +497,37 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
     }
 }
 
+// launcherDisplayName carries the selected catalog label into one host process.
+const launcherDisplayName = "PMANYWHERE_LAUNCHER_NAME"
+
+// applicationLabel resolves a stable name from a Workplace selection or the
+// packaged catalog. It removes the selected label from the environment so
+// child processes cannot inherit it. Unknown guests keep the host menu title.
+func (o options) applicationLabel() string {
+    if os.Getenv("PMANYWHERE_LAUNCHER_CHILD") == "1" {
+        if name := os.Getenv(launcherDisplayName); name != "" {
+            os.Unsetenv(launcherDisplayName)
+
+            return name
+        }
+    }
+
+    archive := filepath.Base(o.path)
+
+    for _, app := range launcherApps {
+        if o.fileBrowser && app.fileBrowser || o.bitmap && app.key == "bitmap" ||
+            o.example != "" && strings.EqualFold(o.example, app.example) {
+            return app.name
+        }
+
+        if strings.EqualFold(archive, app.archive) && strings.EqualFold(o.member, app.member) {
+            return app.name
+        }
+    }
+
+    return ""
+}
+
 // launch starts only the trusted PM Anywhere executable. Its arguments
 // are separate strings and the guest never supplies a host command.
 func (app launcherApp) launch(executable, base string, opts desktop.Options, storage storageOptions) error {
@@ -512,6 +543,7 @@ func (app launcherApp) launch(executable, base string, opts desktop.Options, sto
     child.Env = append(
         os.Environ(),
         "PMANYWHERE_LAUNCHER_CHILD=1",
+        launcherDisplayName + "=" + app.name,
         launchActivityBase + "=" + base,
         launchActivityKey + "=" + app.key,
     )

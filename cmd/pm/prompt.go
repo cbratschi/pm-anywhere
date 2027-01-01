@@ -3,27 +3,29 @@ package main
 import (
     "flag"
     "fmt"
+    "os"
     "path/filepath"
     "strings"
 
     "pmanywhere/internal/desktop"
     "pmanywhere/internal/hostfile"
+    "pmanywhere/internal/vp"
     "pmanywhere/program"
     pm "pmanywhere/runtime"
 )
 
 // runPrompt accepts only explicit guest inputs. Reject incompatible flags,
 // including network access and workspace writes, before opening any files.
-func runPrompt(executable string, o options, tools []string) error {
-    if executable == "" {
-        return fmt.Errorf("-tool requires -prompt")
+func runPrompt(executable string, builtin bool, o options, tools []string) error {
+    if builtin == (executable != "") {
+        return fmt.Errorf("choose either -cmd or -prompt EXE")
     }
 
     var invalid string
 
     flag.Visit(func(f *flag.Flag) {
         switch f.Name {
-            case "prompt", "cpus", "import", "mount", "env", "tool", "filesystem", "disk-limit-mib", "pace-media":
+            case "cmd", "prompt", "cpus", "import", "mount", "env", "tool", "filesystem", "disk-limit-mib", "pace-media":
                 return
 
             default:
@@ -32,10 +34,25 @@ func runPrompt(executable string, o options, tools []string) error {
     })
 
     if invalid != "" {
-        return fmt.Errorf("-%s cannot be used with -prompt", invalid)
+        return fmt.Errorf("-%s cannot be used with a command prompt", invalid)
     }
 
-    prompt, err := preparePrompt(executable, o, tools, flag.Args())
+    var prompt *pm.Machine
+    var err error
+
+    if builtin {
+        desktop.SetApplicationName("PM Cmd")
+
+        host, hostErr := os.Executable()
+
+        if hostErr != nil {
+            return hostErr
+        }
+
+        prompt, err = builtinPrompt(program.DataRoot(host), o, tools, flag.Args())
+    } else {
+        prompt, err = preparePrompt(executable, o, tools, flag.Args())
+    }
 
     if err != nil {
         return err
@@ -53,6 +70,42 @@ func runPrompt(executable string, o options, tools []string) error {
     defer finishActivity()
 
     return desktop.RunTerminal(prompt)
+}
+
+// promptSource locates the project-owned command interpreter in a checkout
+// or an extracted desktop package.
+func promptSource(root string) string {
+    return filepath.Join(root, "examples", "pascal", "PMCMD.PAS")
+}
+
+// builtinPrompt compiles PM Cmd in a separate offline VP session. Only the
+// resulting LX image reaches the prompt, without creating a host executable.
+func builtinPrompt(root string, o options, tools, files []string) (*pm.Machine, error) {
+    const success = 0 // Virtual Pascal's successful compiler exit status.
+
+    source, err := program.ReadFile(promptSource(root))
+
+    if err != nil {
+        return nil, err
+    }
+
+    kit, err := vp.LocalKit(filepath.Join(root, "web", "pascal", "vp21b279.zip"), "", false)
+
+    if err != nil {
+        return nil, err
+    }
+
+    result, err := vp.Compile(kit, string(source))
+
+    if err != nil {
+        return nil, err
+    }
+
+    if result.Code != success {
+        return nil, fmt.Errorf("PM Cmd compilation failed (%d): %s", result.Code, result.Output)
+    }
+
+    return promptMachine("PMCMD.EXE", result.EXE, o, tools, files)
 }
 
 // preparePrompt imports selected files by base name. Only explicit DLL
@@ -74,6 +127,12 @@ func preparePrompt(executable string, o options, tools, files []string) (*pm.Mac
         return nil, fmt.Errorf("expected an OS/2 interpreter EXE")
     }
 
+    return promptMachine(name, image, o, tools, files)
+}
+
+// promptMachine applies the same isolated drive and tool grants to both
+// a freshly compiled interpreter and a caller-selected OS/2 executable.
+func promptMachine(name string, image []byte, o options, tools, files []string) (*pm.Machine, error) {
     p, err := pm.New(name, image, "")
 
     if err != nil {
@@ -81,6 +140,7 @@ func preparePrompt(executable string, o options, tools, files []string) (*pm.Mac
     }
 
     if err := configurePrompt(p, o, tools, files); err != nil {
+        p.Drive.Close()
         p.Close()
 
         return nil, err
