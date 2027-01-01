@@ -47,6 +47,7 @@ begin
     if not Passed then
     begin
         WriteLn('Failed: ', TestName);
+
         Halt(CheckFailed);
     end;
 end;
@@ -55,19 +56,24 @@ var
     Address, FD: LongInt;
     TextIP: PChar;
     Service: PService;
+
 begin
     WriteLn('NetCheck 1.0');
     Check(SockInit = Success, 'sock_init');
 
     Address := ParseIP(ExampleIP);
+
     Check(Address = NetworkIP, 'inet_addr');
+
     TextIP := FormatIP(Address);
+
     Check(TextIP <> nil, 'inet_ntoa');
     Check(StrPas(TextIP) = ExampleIP, 'IPv4 round trip');
     Check(NetworkLong(HighBits) = ReversedBits, '32-bit network byte order');
     WriteLn('IPv4 and byte order OK');
 
     Service := ServiceByName('echo', 'udp');
+
     Check(Service <> nil, 'getservbyname');
     Check(HostPort(Service^.Port) = EchoPort, 'UDP echo service port');
     Check(Service^.Protocol <> nil, 'service protocol pointer');
@@ -75,6 +81,7 @@ begin
     WriteLn('Service lookup OK');
 
     FD := SockCreate(AFInet, SockDatagram, DefaultProtocol);
+
     Check(FD <> Failure, 'socket');
     Check(SockClose(FD) = Success, 'soclose');
     Check(SockClose(FD) = Failure, 'duplicate close');

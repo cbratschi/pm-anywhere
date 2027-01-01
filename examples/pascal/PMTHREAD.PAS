@@ -97,6 +97,7 @@ begin
     end;
 
     WinPostMsg(Window, FinishMsg, Index, Value);
+
     Calculate := no_Error;
 end;
 
@@ -105,9 +106,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -115,8 +119,7 @@ procedure TView.SetupWindow;
 var
     Purpose: PHelpButton;
 begin
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Edge, Edge, HelpWidth, HelpHeight));
+    New(Purpose, Init(@Self, IdPurpose, '~Help', Edge, Edge, HelpWidth, HelpHeight));
     inherited SetupWindow;
 end;
 
@@ -160,6 +163,7 @@ begin
         Exit;
 
     Blocks[Msg.Param1] := Msg.Param2;
+
     RedrawAll;
 end;
 
@@ -169,6 +173,7 @@ begin
         Exit;
 
     Total := Total + Msg.Param2;
+
     Dec(Active);
     RedrawAll;
 end;
@@ -201,8 +206,8 @@ begin
     Margin := R.xRight div MarginDivisor;
     Line := R;
     Line.yBottom := R.yTop - Row * TitleRows;
-    WinDrawText(PS, NullTerminated, Title, Line, clr_White, NoFillColor,
-        dt_Center or dt_VCenter);
+
+    WinDrawText(PS, NullTerminated, Title, Line, clr_White, NoFillColor, dt_Center or dt_VCenter);
 
     for Index := 1 to JobCount do
     begin
@@ -210,8 +215,11 @@ begin
         Bar.xRight := R.xRight - Margin;
         Bar.yTop := R.yTop - (TitleRows + Index - 1) * Row;
         Bar.yBottom := Bar.yTop - Row div BarDivisor;
+
         WinFillRect(PS, Bar, clr_Blue);
+
         Bar.xRight := Bar.xLeft + (Bar.xRight - Bar.xLeft) * Blocks[Index] div BlockCount;
+
         WinFillRect(PS, Bar, clr_Cyan);
     end;
 end;

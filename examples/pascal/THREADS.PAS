@@ -75,7 +75,14 @@ begin
             if DosCreateEventSem(nil, Done, ProcessLocal, False) <> no_Error then
                 Halt(EventFailed);
 
-            if BeginThread(nil, StackBytes, Calculate, @Jobs[Index], create_Ready, ThreadID) <> no_Error then
+            if BeginThread(
+                nil,
+                StackBytes,
+                Calculate,
+                @Jobs[Index],
+                create_Ready,
+                ThreadID
+            ) <> no_Error then
                 Halt(ThreadFailed);
         end;
 
@@ -88,7 +95,9 @@ begin
                 Halt(WaitFailed);
 
             DosCloseEventSem(Done);
+
             Total := Total + Checksum;
+
             WriteLn('Job ', Index, ' = ', Checksum);
         end;
 
