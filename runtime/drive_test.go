@@ -157,6 +157,10 @@ func TestDriveHandles(t *testing.T) {
         t.Fatal(rc)
     }
 
+    if err := d.SetDiskLimit(maxFile); err != nil {
+        t.Fatal(err)
+    }
+
     if d.fits("C:\\BIG.BIN", maxFile + 1) {
         t.Fatal("accepted oversized file")
     }

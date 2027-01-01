@@ -19,7 +19,7 @@ type directoryEntry struct {
 func (d *Drive) directoryEntry(key, name string) directoryEntry {
     return directoryEntry{
         name:         name,
-        size:         len(d.files[key]),
+        size:         d.fileSize(key),
         fileMetadata: d.metadata[key],
         eaSize:       len(d.ea[key]),
     }
@@ -80,7 +80,7 @@ func (m *Machine) fileInfo(k string, p params) int {
             entry.accessed,
             entry.written,
             entry.size,
-            allocatedBytes(entry.size),
+            m.Drive.allocatedBytes(entry.size),
         )
 
         var attributes [wordBytes]byte
@@ -121,16 +121,22 @@ func fileStatusSize(level int) int {
 }
 
 // writeFileStatus writes FILESTATUS and FILEFINDBUF fields in guest order.
-// Both sizes fit in the low ULONG even in large-file mode.
+// Large-file levels include the high ULONG of both the logical length and
+// the allocated length. The original layouts have one ULONG per size.
 func (m *Machine) writeFileStatus(address, level int, entry directoryEntry) {
-    const highSize = 0 // Upper half of a 64-bit byte count.
-
-    allocated := allocatedBytes(entry.size)
+    allocated := m.Drive.allocatedBytes(entry.size)
 
     m.words(address, entry.created, entry.accessed, entry.written)
 
     if level == filStandardL || level == filQueryEASizeL {
-        m.words(address + statusSize, entry.size, highSize, allocated, highSize, entry.attributes)
+        m.words(
+            address + statusSize,
+            entry.size,
+            entry.size >> dwordBits,
+            allocated,
+            allocated >> dwordBits,
+            entry.attributes,
+        )
     } else {
         m.words(address + statusSize, entry.size, allocated, entry.attributes)
     }

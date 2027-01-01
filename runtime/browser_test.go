@@ -321,6 +321,16 @@ func firstColumnLabel(t *testing.T, m *Machine, body int) string {
 // directory with a file information page. A late WM_MENUEND reached the
 // old selection after the guest had released it.
 func TestFileBrowserInfo(t *testing.T) {
+    for _, filesystem := range []string{JFS, HPFS} {
+        t.Run(filesystem, func(t *testing.T) {
+            checkFileBrowserInfo(t, filesystem)
+        })
+    }
+}
+
+// checkFileBrowserInfo compares the original guest's formatted allocation
+// for a DLL and a short text file on both virtual filesystems.
+func checkFileBrowserInfo(t *testing.T, filesystem string) {
     const (
         root        = "C:\\"
         archive     = "fbrowser.zip"
@@ -331,6 +341,11 @@ func TestFileBrowserInfo(t *testing.T) {
     )
 
     m := loadTest(t, archive, programName, root)
+
+    if err := m.Drive.SetFileSystem(filesystem); err != nil {
+        t.Fatal(err)
+    }
+
     data, err := program.ReadFile("../apps/" + archive)
 
     if err != nil {
@@ -395,13 +410,24 @@ func TestFileBrowserInfo(t *testing.T) {
 
             switch file {
                 case hook:
-                    //the archive's own local modification time and rounded HPFS allocation
+                    //retain the original modification time and logical length
                     browserLine(t, m, "2-10-2001 5:47:48 pm")
-                    browserLine(t, m, "36.500 KB")
+                    browserLine(t, m, "36.381 KB")
+
+                    if filesystem == JFS {
+                        browserLine(t, m, "40 KB")
+                    } else {
+                        browserLine(t, m, "36.500 KB")
+                    }
 
                 case startup:
                     browserLine(t, m, "40 bytes")
-                    browserLine(t, m, "512 bytes")
+
+                    if filesystem == JFS {
+                        browserLine(t, m, "4 KB")
+                    } else {
+                        browserLine(t, m, "512 bytes")
+                    }
 
                     for _, run := range m.Browser().Runs {
                         if strings.Contains(run.Text, "-1980 ") {

@@ -1,12 +1,16 @@
 package pm
 
 import (
+    "bytes"
     "fmt"
+    "io"
+    "os"
     "path"
     "sort"
     "strings"
 
     "pmanywhere/internal/drivequota"
+    "pmanywhere/internal/hostfile"
 )
 
 // maxRelativePathUnits excludes the drive prefix and leading slash.
@@ -15,12 +19,13 @@ const (
     maxRelativePathUnits = drivequota.RelativePathUnits
     maxDriveFiles        = drivequota.Files
     maxDriveDirectories  = drivequota.Directories
-    systemDriveMask      = 1 << ('C' - 'A') // C: is always a writable virtual drive.
-    fixedCapacity        = 2 * maxFile      // Base virtual capacity before optional scratch space.
+    systemDriveMask      = 1 << ('C' - 'A')       // C: is always a writable virtual drive.
+    fixedCapacity        = drivequota.VolumeBytes // Base virtual capacity before optional scratch space.
 )
 
-// Drive is an in-memory C: and optional host-authorized snapshots. Paths never
-// reach os.Open. A drive belongs to a single machine and is not concurrent.
+// Drive contains a private C: and optional host-authorized snapshots.
+// Native drives use unnamed scratch files for large contents. Guest names
+// never reach host file APIs. Access is serialized across guest processes.
 type Drive struct {
     // OutputClosed optionally observes the virtual path when a writable
     // open file loses its final handle and is nonempty. DosClose calls it synchronously.
@@ -31,7 +36,13 @@ type Drive struct {
     scratch      int                     // Extra volatile bytes reserved by LaunchProfile.ExtendedScratch.
     ea           map[string][]byte       // Packed FEA2 lists owned by the virtual C: drive.
     metadata     map[string]fileMetadata // OS/2 timestamps and DOS attributes by canonical name.
-    files        map[string][]byte
+    files        map[string][]byte       // File keys and in-memory data. Large file contents live in large.
+    large        map[string]*diskFile
+    filesystem   string                                  // Attachment name shared by regular virtual volumes.
+    transfer     []byte                                  // Reused while streaming a native file between the disk and the CPU.
+    space        map[byte]func() (hostfile.Space, error) // Capacity by drive letter, defaulting to the temporary volume.
+    limit        int                                     // Optional shared byte budget for writable drives.
+    staging      bool                                    // A tree copy owns only its new backing files until publication.
     dirs         map[string]bool
     current      byte
     mask         int
@@ -154,7 +165,10 @@ func (d *Drive) HasPath(name string) bool {
 // NewDrive creates an empty, volatile C: drive with no host mounts.
 func NewDrive() *Drive {
     return &Drive{
+        filesystem:   JFS,
         files:        make(map[string][]byte),
+        large:        make(map[string]*diskFile),
+        space:        make(map[byte]func() (hostfile.Space, error)),
         dirs:         map[string]bool{"C:\\": true},
         metadata:     map[string]fileMetadata{"C:\\": newFileMetadata(fileDirectory)},
         current:      'C',
@@ -165,12 +179,22 @@ func NewDrive() *Drive {
     }
 }
 
-// systemFiles describes the volatile boot drive. The host never executes
+// startupConfig keeps the current directory and system DLL search paths
+// explicit. An installer extending LIBPATH must preserve the original
+// search order after restarting the virtual system.
+const startupConfig = "REM PM Anywhere\r\n" +
+    "LIBPATH=.;C:\\OS2\\DLL;C:\\;\r\n" +
+    "SET PATH=C:\\;C:\\OS2;\r\n" +
+    "SET DPATH=C:\\;C:\\OS2;\r\n" +
+    "SET USER_INI=" + userProfilePath + "\r\n" +
+    "SET SYSTEM_INI=" + systemProfilePath + "\r\n"
+
+// systemFiles describes the virtual boot drive. The host never executes
 // guest startup scripts or imports configuration from the host system.
 var systemFiles = map[string]string{
     userProfilePath:    bootProfile(defaultUserProfile()),
     systemProfilePath:  bootProfile(defaultSystemProfile()),
-    "C:\\CONFIG.SYS":   "REM PM Anywhere\r\nSET PATH=C:\\\r\n",
+    "C:\\CONFIG.SYS":   startupConfig,
     "C:\\STARTUP.CMD":  "@ECHO OFF\r\nREM PM Anywhere\r\n",
     "C:\\AUTOEXEC.BAT": "@ECHO OFF\r\nREM PM Anywhere DOS startup\r\n",
 }
@@ -232,35 +256,27 @@ func parentDir(k string) string {
 func (d *Drive) writableAllocationExcept(name string) int {
     used := 0
 
-    for key, data := range d.files {
+    for key := range d.files {
         if key != name && d.writablePath(key) {
-            used += allocatedBytes(len(data))
+            used += d.allocatedBytes(d.fileSize(key))
         }
     }
 
     return used
 }
 
-// fits checks both the individual file limit and the whole-drive quota.
-// Replacing a file must only charge its new size once.
-func (d *Drive) fits(name string, n int) bool {
-    if n < 0 || n > max(maxFile, d.scratch) {
-        return false
-    }
-
-    if _, ok := d.files[name]; !ok && len(d.files) >= maxDriveFiles {
-        return false
-    }
-
-    return allocatedBytes(n) + d.writableAllocationExcept(name) <= fixedCapacity + d.scratch
-}
-
 // Put copies b into the drive and returns its canonical OS/2 path.
 // It refuses to replace an open file. Callers retain ownership of b.
 func (d *Drive) Put(name string, b []byte) (string, error) {
+    return d.PutReader(name, bytes.NewReader(b), len(b))
+}
+
+// PutReader imports exactly size bytes from an explicit host source into
+// virtual C:. No file or parent directory is published on a short read.
+func (d *Drive) PutReader(name string, source io.ReaderAt, size int) (string, error) {
     k := d.resolve(name)
 
-    if k == "" || k[0] != 'C' || d.dirs[k] || len(b) > maxFile || !d.fits(k, len(b)) {
+    if k == "" || k[0] != 'C' || d.dirs[k] || source == nil || !d.fits(k, size) {
         return "", fmt.Errorf("invalid virtual path or drive limit exceeded")
     }
 
@@ -290,6 +306,38 @@ func (d *Drive) Put(name string, b []byte) (string, error) {
         }
     }
 
+    file, _ := source.(*os.File)
+
+    var stamp os.FileInfo
+
+    if file != nil {
+        info, err := file.Stat()
+
+        if err != nil {
+            return "", err
+        }
+
+        stamp = info
+    }
+
+    data, backing, err := stageContents(size, []fileExtent{{source, size}})
+
+    if err != nil {
+        return "", err
+    }
+
+    if file != nil {
+        if err := hostfile.CheckSource(file, stamp); err != nil {
+            if backing != nil {
+                backing.stream.Close()
+            }
+
+            return "", err
+        }
+    }
+
+    d.publishContents(k, data, backing)
+
     for p := parentDir(k); !d.dirs[p]; p = parentDir(p) {
         d.dirs[p] = true
         d.metadata[p] = newFileMetadata(fileDirectory)
@@ -297,7 +345,6 @@ func (d *Drive) Put(name string, b []byte) (string, error) {
 
     delete(d.ea, k)
 
-    d.files[k] = append([]byte{}, b...)
     d.metadata[k] = newFileMetadata(fileArchived)
 
     return k, nil
@@ -307,26 +354,30 @@ func (d *Drive) Put(name string, b []byte) (string, error) {
 // copy has no write access to the drive, including after a guest exits.
 func (d *Drive) CopyFile(name string) ([]byte, error) {
     key := d.resolve(name)
-    data, ok := d.files[key]
+    _, ok := d.files[key]
 
     if !ok || !strings.HasPrefix(key, "C:\\") {
         return nil, fmt.Errorf("file unavailable on virtual C: %q", name)
     }
 
-    return append([]byte{}, data...), nil
+    return d.CopyVolumeFile(key)
 }
 
 // CopyVolumeFile returns a read-only copy from C: or any explicitly
 // mounted virtual drive. It never accesses a host pathname.
 func (d *Drive) CopyVolumeFile(name string) ([]byte, error) {
     key := d.resolve(name)
-    data, ok := d.files[key]
+    _, ok := d.files[key]
 
     if !ok {
         return nil, fmt.Errorf("virtual file unavailable: %q", name)
     }
 
-    return append([]byte{}, data...), nil
+    file := d.extent(key)
+    data := make([]byte, file.length)
+    _, err := io.ReadFull(io.NewSectionReader(file.source, 0, int64(file.length)), data)
+
+    return data, err
 }
 
 // FileSizes returns named virtual files with byte counts for the host
@@ -334,8 +385,8 @@ func (d *Drive) CopyVolumeFile(name string) ([]byte, error) {
 func (d *Drive) FileSizes() map[string]int64 {
     sizes := make(map[string]int64, len(d.files))
 
-    for name, data := range d.files {
-        sizes[name] = int64(len(data))
+    for name := range d.files {
+        sizes[name] = int64(d.fileSize(name))
     }
 
     return sizes
@@ -358,8 +409,12 @@ func (d *Drive) Names() []string {
 // It writes the guest handle and action and returns the OS/2 status. A missing
 // file or directory reports an invalid action and leaves no usable handle.
 func (m *Machine) openRegularFile(name string, p params) int {
-    if p[1] == 0 || p[2] == 0 {
+    if p[1] == nullPointer || p[2] == nullPointer {
         return rcInvalidParameter
+    }
+
+    if !m.guestBuffer(p[1], dwordBytes, writeAccess) || !m.guestBuffer(p[2], dwordBytes, writeAccess) {
+        return rcInvalidAddress
     }
 
     mode := p[6]
@@ -464,7 +519,10 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
             return rcDiskFull, 0, 0
         }
 
-        d.files[k] = make([]byte, size)
+        if err := d.replaceContents(k, size); err != nil {
+            return rcDiskFull, 0, 0
+        }
+
         d.metadata[k] = newFileMetadata(fileArchived)
     }
 
@@ -477,27 +535,6 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
     d.handles[h] = &file{key: k, mode: mode & fileAccessBits, state: mode}
 
     return 0, h, action
-}
-
-// resizedFile returns a buffer of the requested length without modifying
-// the file table. A large truncation releases backing storage against the
-// drive quota. Callers publish the buffer only after a successful transfer.
-func (d *Drive) resizedFile(f *file, size int) ([]byte, int) {
-    const shrinkRatio = 2 // Copy only when truncation releases more than half the file.
-
-    if !d.fits(f.key, size) {
-        return nil, rcDiskFull
-    }
-
-    data := d.files[f.key]
-
-    if size > len(data) {
-        data = append(data, make([]byte, size - len(data))...)
-    } else if size < len(data) / shrinkRatio {
-        data = append([]byte(nil), data[:size]...)
-    }
-
-    return data[:size], rcOK
 }
 
 // changeFile renames or deletes a closed file on virtual C: only. Mounted
@@ -542,6 +579,13 @@ func (d *Drive) changeFile(name, dest string, move bool) int {
         }
 
         d.files[target] = b
+
+        if file := d.large[key]; file != nil {
+            d.large[target] = file
+
+            delete(d.large, key)
+        }
+
         d.metadata[target] = d.metadata[key]
 
         if attributes := d.ea[key]; attributes != nil {
@@ -549,6 +593,7 @@ func (d *Drive) changeFile(name, dest string, move bool) int {
         }
     }
 
+    d.dropBacking(key)
     delete(d.ea, key)
     delete(d.metadata, key)
     delete(d.files, key)

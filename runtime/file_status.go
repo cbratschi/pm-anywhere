@@ -191,8 +191,20 @@ func (m *Machine) setFileStatus(key string, p params) int {
     return rcOK
 }
 
-// allocatedBytes rounds a logical length up to HPFS data sectors. An empty
-// stream needs no data sector, and extended attributes have a separate cbList.
-func allocatedBytes(size int) int {
-    return (size + diskBlockBytes - 1) / diskBlockBytes * diskBlockBytes
+// allocationUnit returns the file allocation granularity in guest bytes.
+// A large host volume may need coarser counts in the FSALLOCATE report.
+func (d *Drive) allocationUnit() int {
+    if d.filesystem == HPFS {
+        return sectorBytes
+    }
+
+    return diskBlockBytes
+}
+
+// allocatedBytes rounds a logical length up to complete data blocks.
+// Empty streams need no block. Extended attributes have a separate cbList.
+func (d *Drive) allocatedBytes(size int) int {
+    unit := d.allocationUnit()
+
+    return (size + unit - 1) / unit * unit
 }

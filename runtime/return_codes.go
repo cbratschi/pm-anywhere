@@ -18,6 +18,7 @@ const (
     rcNoMoreFiles           = 18  // ERROR_NO_MORE_FILES
     rcNotReady              = 21  // ERROR_NOT_READY
     rcWriteFault            = 29  // ERROR_WRITE_FAULT
+    rcReadFault             = 30  // ERROR_READ_FAULT
     rcSharingViolation      = 32  // ERROR_SHARING_VIOLATION
     rcLockViolation         = 33  // ERROR_LOCK_VIOLATION
     rcSharingBufferExceeded = 36  // ERROR_SHARING_BUFFER_EXCEEDED
@@ -25,6 +26,7 @@ const (
     rcDiskFull              = 112 // ERROR_DISK_FULL
     rcInvalidVerifySwitch   = 118 // ERROR_INVALID_VERIFY_SWITCH
     rcInvalidName           = 123 // ERROR_INVALID_NAME
+    rcNegativeSeek          = 131 // ERROR_NEGATIVE_SEEK
     rcNotLocked             = 158 // ERROR_NOT_LOCKED
     rcNameTooLong           = 206 // ERROR_FILENAME_EXCED_RANGE
     rcEAListInconsistent    = 255 // ERROR_EA_LIST_INCONSISTENT

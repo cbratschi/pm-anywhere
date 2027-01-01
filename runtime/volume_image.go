@@ -7,6 +7,7 @@ import (
     "strings"
 
     "pmanywhere/internal/drivequota"
+    "pmanywhere/internal/hostfile"
 )
 
 // VolumeImage is a private, host-serializable guest filesystem snapshot.
@@ -22,6 +23,12 @@ type VolumeImage struct {
 // SnapshotVolume copies one mounted virtual drive without exporting any
 // backing storage or OS/2 handles. Only the host launcher can persist it.
 func (d *Drive) SnapshotVolume(letter string) (VolumeImage, error) {
+    return d.SnapshotVolumeIn(letter, nil)
+}
+
+// SnapshotVolumeIn captures a volume for native writeback. A non-nil
+// scope keeps large immutable snapshots off the Go heap until it closes.
+func (d *Drive) SnapshotVolumeIn(letter string, views *hostfile.Scope) (VolumeImage, error) {
     if len(letter) != 1 || !strings.Contains(d.Letters(), letter) {
         return VolumeImage{}, fmt.Errorf("virtual volume %q is unavailable", letter)
     }
@@ -40,7 +47,25 @@ func (d *Drive) SnapshotVolume(letter string) (VolumeImage, error) {
     for name, data := range d.files {
         if strings.HasPrefix(name, root) {
             rel := strings.ReplaceAll(strings.TrimPrefix(name, root), "\\", "/")
-            image.Entries[rel] = slices.Clone(data)
+
+            if d.large[name] != nil {
+                var err error
+
+                if views != nil {
+                    data, err = d.fileView(name, views)
+                } else {
+                    data, err = d.CopyVolumeFile(name)
+                }
+
+                if err != nil {
+                    return VolumeImage{}, err
+                }
+
+                image.Entries[rel] = data
+            } else {
+                image.Entries[rel] = slices.Clone(data)
+            }
+
             image.Status[rel] = d.sessionStatus(name)
         }
     }
@@ -57,7 +82,7 @@ func (d *Drive) SnapshotVolume(letter string) (VolumeImage, error) {
 // restoreImageStatus validates the original FILESTATUS and EA record before
 // adding metadata to a temporary drive. Directories cannot become files.
 func (d *Drive) restoreImageStatus(key string, status []byte) error {
-    if len(status) < sessionEA || len(status) > sessionEA + eaListLimit {
+    if len(status) < sessionEA || len(status) > SessionStatusLimit {
         return fmt.Errorf("invalid volume image status for %q", key)
     }
 
@@ -98,12 +123,11 @@ func (d *Drive) RestoreWorkspace(image VolumeImage) error {
         return fmt.Errorf("restore a workspace before mounting drives or running a guest")
     }
 
-    candidate := NewDrive()
+    candidate := d.workspaceCandidate()
+
+    defer candidate.Close()
 
     const root = "C:\\"
-
-    delete(candidate.dirs, root)
-    delete(candidate.metadata, root)
 
     if len(image.Entries) != len(image.Status) {
         return fmt.Errorf("incomplete workspace metadata")
@@ -118,16 +142,6 @@ func (d *Drive) RestoreWorkspace(image VolumeImage) error {
         return fmt.Errorf("workspace must enumerate every directory and file")
     }
 
-    used := 0
-
-    for name, data := range candidate.files {
-        used += allocatedBytes(len(data))
-
-        if used > fixedCapacity || !candidate.fits(name, len(data)) {
-            return fmt.Errorf("workspace exceeds virtual drive capacity")
-        }
-    }
-
     if err := candidate.restoreImageStatus(root, image.RootStatus); err != nil {
         return err
     }
@@ -136,8 +150,11 @@ func (d *Drive) RestoreWorkspace(image VolumeImage) error {
         rel := strings.TrimSuffix(name, "/")
         key := root + strings.ReplaceAll(rel, "/", "\\")
 
-        if _, ok := image.Entries[name]; !ok || key != drivequota.PathKey(key) ||
-            (strings.HasSuffix(name, "/") != candidate.dirs[key]) {
+        data, listed := image.Entries[name]
+
+        if !listed || key != drivequota.PathKey(key) ||
+            strings.HasSuffix(name, "/") != candidate.dirs[key] ||
+            candidate.dirs[key] && len(data) != 0 {
             return fmt.Errorf("invalid workspace entry %q", name)
         }
 
@@ -150,13 +167,37 @@ func (d *Drive) RestoreWorkspace(image VolumeImage) error {
         }
     }
 
+    d.installWorkspace(candidate)
+
+    return nil
+}
+
+// workspaceCandidate preserves the selected host volume and filesystem
+// settings when validating an isolated replacement for the whole drive.
+func (d *Drive) workspaceCandidate() *Drive {
+    candidate := NewDrive()
+    candidate.limit = d.limit
+    candidate.filesystem = d.filesystem
+    candidate.space = d.space
+
+    delete(candidate.dirs, "C:\\")
+    delete(candidate.metadata, "C:\\")
+
+    return candidate
+}
+
+// installWorkspace transfers validated contents, including ownership of
+// temporary files, and resets a working directory removed by the restore.
+func (d *Drive) installWorkspace(candidate *Drive) {
+    d.Close()
+
     d.files, d.dirs, d.metadata, d.ea = candidate.files, candidate.dirs, candidate.metadata, candidate.ea
+    d.large = candidate.large
+    candidate.large = nil
 
     if !d.dirs[canonical('C', d.cwd['C'])] {
         delete(d.cwd, 'C')
     }
-
-    return nil
 }
 
 // RestoreVolumeStatus applies persisted OS/2 metadata to existing entries
@@ -210,34 +251,47 @@ func (d *Drive) RestoreVolumeStatus(letter string, status map[string][]byte, roo
 // Persisted packed status is applied only to matching entries. New host
 // files receive regular guest metadata; the caller supplies no host paths.
 func (d *Drive) RestoreWorkspaceFiles(entries map[string][]byte, status map[string][]byte, rootStatus []byte) error {
-    candidate := NewDrive()
+    if d.Letters() != "C" || len(d.handles) != 0 || d.scratch != 0 {
+        return fmt.Errorf("restore a workspace before mounting drives or running a guest")
+    }
 
     const root = "C:\\"
 
-    delete(candidate.dirs, root)
-    delete(candidate.metadata, root)
+    candidate := d.workspaceCandidate()
+
+    defer candidate.Close()
 
     if err := candidate.installTree(root, entries, fileArchived); err != nil {
         return err
     }
 
-    image, err := candidate.SnapshotVolume("C")
-
-    if err != nil {
-        return err
-    }
-
     if len(rootStatus) != 0 {
-        image.RootStatus = rootStatus
-    }
-
-    for name, record := range status {
-        if _, exists := image.Entries[name]; exists {
-            image.Status[name] = record
+        if err := candidate.restoreImageStatus(root, rootStatus); err != nil {
+            return err
         }
     }
 
-    return d.RestoreWorkspace(image)
+    for name, record := range status {
+        rel := strings.TrimSuffix(name, "/")
+        key := root + strings.ReplaceAll(rel, "/", "\\")
+
+        if rel == "" || name != drivequota.PathKey(name) || !validTreePath(rel) ||
+            strings.HasSuffix(name, "/") != candidate.dirs[key] {
+            continue
+        }
+
+        if _, file := candidate.files[key]; !file && !candidate.dirs[key] {
+            continue
+        }
+
+        if err := candidate.restoreImageStatus(key, record); err != nil {
+            return err
+        }
+    }
+
+    d.installWorkspace(candidate)
+
+    return nil
 }
 
 // SplitWorkspaceStatus separates the fixed packed OS/2 file status from

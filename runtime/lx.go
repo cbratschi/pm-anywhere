@@ -12,7 +12,8 @@ import (
 // page is the supported LX logical page size, in bytes.
 const page = 4096
 
-// maxFile bounds one virtual file and a single guest-to-host transfer.
+// maxFile bounds a portable virtual file and individual decoder buffers.
+// Native guest files can be larger and transfer their contents in chunks.
 const maxFile = drivequota.FileBytes
 
 // le is the byte order used by the x86 LX header and guest structures.

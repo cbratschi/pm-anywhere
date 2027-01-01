@@ -2,7 +2,10 @@ package pm
 
 import (
     "bytes"
+    "math"
     "time"
+
+    "pmanywhere/internal/hostfile"
 )
 
 // dosClose releases a stream, disc or file, notifying the session when an output file
@@ -41,11 +44,9 @@ func (m *Machine) dosClose(p params) int {
         return rcInvalidHandle
     }
 
-    buf := drive.files[f.key]
-
     delete(drive.handles, handle)
 
-    if drive.OutputClosed != nil && f.mode != openAccessReadOnly && len(buf) != 0 {
+    if drive.OutputClosed != nil && f.mode != openAccessReadOnly && drive.fileSize(f.key) != 0 {
         for _, alias := range drive.handles {
             if alias == f {
                 return rcOK
@@ -61,14 +62,42 @@ func (m *Machine) dosClose(p params) int {
 // dosSetFilePtr validates a signed displacement and reports the resulting absolute
 // file offset.
 func (m *Machine) dosSetFilePtr(p params) int {
-    handle := p[0]
+    return m.seekFile(p[0], int64(int32(p[1])), p[2], p[3], false)
+}
 
+// seekFile computes a signed displacement without wrapping the absolute
+// offset. Only the L interface can report a result wider than a ULONG.
+func (m *Machine) seekFile(handle int, offset int64, origin, result int, wide bool) int {
     if m.pipes[handle] != nil {
         return rcInvalidHandle
     }
 
+    if result == nullPointer || origin < seekFromStart || origin > seekFromEnd {
+        return rcInvalidParameter
+    }
+
+    resultBytes := dwordBytes
+
+    if wide {
+        resultBytes += dwordBytes
+    }
+
+    if !m.guestBuffer(result, resultBytes, writeAccess) {
+        return rcInvalidAddress
+    }
+
     if m.opticalHandle(handle) {
-        return m.seekOptical(p)
+        if offset != int64(int32(offset)) {
+            return rcInvalidParameter
+        }
+
+        rc := m.seekOptical(params{handle, int(offset), origin, result})
+
+        if wide && rc == rcOK {
+            m.words(result + dwordBytes, 0)
+        }
+
+        return rc
     }
 
     drive := m.Drive
@@ -78,25 +107,43 @@ func (m *Machine) dosSetFilePtr(p params) int {
         return rcInvalidHandle
     }
 
-    buf := drive.files[f.key]
+    base := int64([...]int{0, f.pos, drive.fileSize(f.key)}[origin])
 
-    offset, origin := int(int32(p[1])), p[2]
+    if offset < -base {
+        return rcNegativeSeek
+    }
 
-    if origin > seekFromEnd {
+    if offset > math.MaxInt - base || !wide && offset > dwordMask - base {
         return rcInvalidParameter
     }
 
-    pos := [...]int{0, f.pos, len(buf)}[origin] + offset
+    pos := int(base + offset)
 
-    if pos < 0 || pos > max(maxFile, drive.scratch) {
+    if !hostfile.Native && pos > max(maxFile, drive.scratch) {
         return rcInvalidParameter
     }
 
     f.pos = pos
 
-    m.words(p[3], pos)
+    if wide {
+        m.words(result, pos, pos >> dwordBits)
+    } else {
+        m.words(result, pos)
+    }
 
     return rcOK
+}
+
+// transferBuffer bounds host memory used by each native file transfer,
+// independently of the ULONG byte count requested by the guest.
+func (d *Drive) transferBuffer(size int) []byte {
+    const transferBytes = 64 << 10 // One OS/2 segment per disk operation.
+
+    if d.transfer == nil {
+        d.transfer = make([]byte, transferBytes)
+    }
+
+    return d.transfer[:min(size, len(d.transfer))]
 }
 
 // dosRead consumes a stream or reads up to the available bytes in a guest file or
@@ -136,16 +183,38 @@ func (m *Machine) dosRead(p params) int {
         return rcInvalidHandle
     }
 
-    buf := drive.files[f.key]
-
     if f.mode == openAccessWriteOnly {
         return rcAccessDenied
     }
 
-    n := min(p[2], max(0, len(buf) - f.pos))
+    n := min(p[2], max(0, drive.fileSize(f.key) - f.pos))
+
+    if n < 0 || !m.guestBuffer(p[3], dwordBytes, writeAccess) ||
+        n > 0 && !m.guestBuffer(p[1], n, writeAccess) {
+        return rcInvalidAddress
+    }
 
     if n > 0 {
-        m.write(p[1], buf[f.pos:f.pos + n])
+        if file := drive.large[f.key]; file != nil {
+            for done := 0; done < n; {
+                chunk := drive.transferBuffer(n - done)
+
+                if _, err := file.stream.ReadAt(chunk, int64(f.pos + done)); err != nil {
+                    f.pos += done
+
+                    m.words(p[3], done)
+
+                    return rcReadFault
+                }
+
+                m.write(p[1] + done, chunk)
+
+                done += len(chunk)
+            }
+        } else {
+            m.write(p[1], drive.files[f.key][f.pos:f.pos + n])
+        }
+
         drive.touchFile(f.key, false)
 
         if m.readAllowance > 0 {
@@ -269,44 +338,89 @@ func (m *Machine) dosWrite(p params) int {
         return rcAccessDenied
     }
 
-    if count < 0 || count > maxFile || count > max(maxFile, drive.scratch) - f.pos {
+    if count < 0 || count > math.MaxInt - f.pos || !hostfile.Native && count > maxFile {
         return rcDiskFull
     }
 
-    previous := len(drive.files[f.key])
-    data, code := drive.resizedFile(f, max(previous, f.pos + count))
+    if !m.guestBuffer(actual, dwordBytes, writeAccess) ||
+        count > 0 && !m.guestBuffer(buffer, count, readAccess) {
+        return rcInvalidAddress
+    }
 
-    if code != rcOK {
+    previous := drive.fileSize(f.key)
+    size := max(previous, f.pos + count)
+
+    if code := drive.resize(f.key, size); code != rcOK {
         return code
     }
 
-    if count > 0 {
-        uc(memRead(m.handle, uint64(buffer), &data[f.pos], uintptr(count)))
+    written, code := m.transferWrite(f, buffer, count)
+
+    if code != rcOK && size > previous {
+        //a short host write must not expose an unwritten sparse suffix
+        drive.resize(f.key, max(previous, f.pos + written))
     }
 
-    drive.files[f.key] = data
+    f.pos += written
 
-    if m.process.verifyWrites && !m.verifyFileWrite(buffer, drive.files[f.key][f.pos:f.pos + count]) {
-        const noBytesWritten = 0 // No bytes could be confirmed.
+    m.words(actual, written)
 
-        m.words(actual, noBytesWritten)
-
-        return rcWriteFault
-    }
-
-    f.pos += count
-
-    m.words(actual, count)
-
-    if len(data) > previous && count > 0 && m.outputWait > 0 {
+    if f.pos > previous && written > 0 && m.outputWait > 0 {
         m.extendOutputDeadline(time.Now())
     }
 
-    if count > 0 || len(data) != previous {
+    if written > 0 || drive.fileSize(f.key) != previous {
         drive.touchFile(f.key, true)
     }
 
-    return rcOK
+    return code
+}
+
+// transferWrite copies guest bytes into a prepared extent. Verify against
+// the actual file before writing a count that may alias the source buffer.
+func (m *Machine) transferWrite(f *file, buffer, count int) (int, int) {
+    drive := m.Drive
+
+    if count == 0 {
+        return 0, rcOK
+    }
+
+    file := drive.large[f.key]
+
+    if file == nil {
+        data := drive.files[f.key][f.pos : f.pos + count]
+
+        uc(memRead(m.handle, uint64(buffer), &data[0], uintptr(count)))
+
+        if m.process.verifyWrites && !m.verifyFileWrite(buffer, data) {
+            return 0, rcWriteFault
+        }
+
+        return count, rcOK
+    }
+
+    for done := 0; done < count; {
+        chunk := drive.transferBuffer(count - done)
+        pos := int64(f.pos + done)
+
+        uc(memRead(m.handle, uint64(buffer + done), &chunk[0], uintptr(len(chunk))))
+
+        written, err := file.stream.WriteAt(chunk, pos)
+
+        if err != nil {
+            return done + written, rcDiskFull
+        }
+
+        if m.process.verifyWrites {
+            if _, err := file.stream.ReadAt(chunk, pos); err != nil || !m.verifyFileWrite(buffer + done, chunk) {
+                return done, rcWriteFault
+            }
+        }
+
+        done += written
+    }
+
+    return count, rcOK
 }
 
 // dosSetFileSize grows or truncates an open regular file within the virtual drive
@@ -333,17 +447,15 @@ func (m *Machine) dosSetFileSize(p params) int {
         return rcAccessDenied
     }
 
-    data, code := drive.resizedFile(f, p[1])
+    previous := drive.fileSize(f.key)
 
-    if code != rcOK {
+    if code := drive.resize(f.key, p[1]); code != rcOK {
         return code
     }
 
-    if len(data) != len(drive.files[f.key]) {
+    if p[1] != previous {
         drive.touchFile(f.key, true)
     }
-
-    drive.files[f.key] = data
 
     return rcOK
 }
@@ -371,41 +483,38 @@ func (m *Machine) dosOpen(p params) int {
     return m.openRegularFile(name, p)
 }
 
-// dosOpenL validates the 64-bit size before passing a bounded request to DosOpen.
+// fileArgument joins two OS/2 stack words without sign-extending the low
+// ULONG. LONGLONG displacements use the sign bit of the upper word.
+func fileArgument(low, high int) int64 {
+    return int64(int32(high)) << dwordBits | int64(uint32(low))
+}
+
+// dosOpenL validates the signed initial file size and decodes the remaining
+// arguments at their offsets following the two-word LONGLONG.
 func (m *Machine) dosOpenL(p params) int {
-    //the sandbox cannot allocate files beyond its per-file quota
-    if p[4] != 0 || p[3] > max(maxFile, m.Drive.scratch) {
+    size := fileArgument(p[3], p[4])
+
+    if size < 0 || size > math.MaxInt || !hostfile.Native && int(size) > max(maxFile, m.Drive.scratch) {
         return rcDiskFull
     }
 
-    //discard the checked high size word and retain the four trailing arguments
-    return m.dosOpen(params{p[0], p[1], p[2], p[3], p[5], p[6], p[7], p[8]})
+    return m.dosOpen(params{p[0], p[1], p[2], int(size), p[5], p[6], p[7], p[8]})
 }
 
-// dosSetFilePtrL accepts sign-extended offsets and clears the upper result word on
-// success.
+// dosSetFilePtrL accepts signed 64-bit offsets and returns both result words.
 func (m *Machine) dosSetFilePtrL(p params) int {
-    //the high word must be a sign extension in the bounded drive
-    if int32(p[2]) != int32(p[1]) >> (dwordBits - 1) || p[4] == nullPointer {
-        return rcInvalidParameter
-    }
-
-    rc := m.dosSetFilePtr(params{p[0], p[1], p[3], p[4]})
-
-    if rc == rcOK {
-        m.words(p[4] + dwordBytes, 0)
-    }
-
-    return rc
+    return m.seekFile(p[0], fileArgument(p[1], p[2]), p[3], p[4], true)
 }
 
-// dosSetFileSizeL rejects lengths that cannot fit the private drive.
+// dosSetFileSizeL preserves the complete nonnegative LONGLONG byte count.
 func (m *Machine) dosSetFileSizeL(p params) int {
-    if p[2] != 0 {
+    size := fileArgument(p[1], p[2])
+
+    if size < 0 || size > math.MaxInt {
         return rcDiskFull
     }
 
-    return m.dosSetFileSize(params{p[0], p[1]})
+    return m.dosSetFileSize(params{p[0], int(size)})
 }
 
 // dosSetFileLocksL applies guest byte-range locks to the selected file.

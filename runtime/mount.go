@@ -1,12 +1,14 @@
 package pm
 
 import (
+    "bytes"
     "fmt"
     iofs "io/fs"
     "path"
     "strings"
 
     "pmanywhere/internal/drivequota"
+    "pmanywhere/internal/hostfile"
 )
 
 // Letters lists the mounted drive letters in OS/2 drive order, including C.
@@ -31,6 +33,35 @@ func (d *Drive) Mount(letter string, entries map[string][]byte) error {
     return d.MountMode(letter, entries, false)
 }
 
+// MountFolderSnapshot associates the capacity of an explicitly selected
+// host folder with its virtual volume only if the entire mount succeeds.
+// Any previous mapping and capacity source survive validation failures.
+func (d *Drive) MountFolderSnapshot(letter, folder string, entries map[string][]byte, writable bool) error {
+    letter = strings.ToUpper(strings.TrimSuffix(letter, ":"))
+
+    if len(letter) != 1 || letter[0] < 'D' || letter[0] > 'Z' {
+        return fmt.Errorf("choose a drive letter from D to Z")
+    }
+
+    previous := d.space[letter[0]]
+
+    if err := d.SetVolumeDirectory(letter, folder); err != nil {
+        return err
+    }
+
+    if err := d.MountMode(letter, entries, writable); err != nil {
+        if previous == nil {
+            delete(d.space, letter[0])
+        } else {
+            d.space[letter[0]] = previous
+        }
+
+        return err
+    }
+
+    return nil
+}
+
 // MountMode installs a virtual snapshot whose write permission is explicitly
 // selected by the host. No guest operation can obtain or open a host path.
 func (d *Drive) MountMode(letter string, entries map[string][]byte, writable bool) error {
@@ -50,17 +81,6 @@ func (d *Drive) MountMode(letter string, entries map[string][]byte, writable boo
 
     if writable {
         attributes = fileArchived
-        allocated := d.writableAllocationExcept("")
-
-        for name, data := range entries {
-            if !strings.HasSuffix(name, "/") {
-                allocated += allocatedBytes(len(data))
-            }
-        }
-
-        if allocated > fixedCapacity {
-            return fmt.Errorf("writable virtual volumes exceed the session capacity")
-        }
     }
 
     if err := d.installTree(root, entries, attributes); err != nil {
@@ -184,9 +204,26 @@ func (d *Drive) installTree(root string, entries map[string][]byte, attributes i
     files := make(map[string][]byte)
     dirs := map[string]string{root: ""}
     total := 0
+    available := 0
 
-    for _, data := range d.files {
-        total += len(data)
+    if attributes & fileReadOnly == 0 {
+        space, err := d.volumeSpace(root[0])
+
+        if err != nil {
+            return err
+        }
+
+        available = space.Free
+
+        if d.limit != NoDiskLimit && !d.Writable(string(root[0])) {
+            available = min(available, d.limit - d.writableAllocationExcept(""))
+        }
+    }
+
+    if !hostfile.Native {
+        for _, data := range d.files {
+            total += len(data)
+        }
     }
 
     for name, data := range entries {
@@ -205,11 +242,24 @@ func (d *Drive) installTree(root string, entries map[string][]byte, attributes i
                 return fmt.Errorf("duplicate OS/2 path %q", name)
             }
 
-            total += len(data)
+            if len(files) + len(d.files) >= maxDriveFiles {
+                return fmt.Errorf("mount exceeds the session file count")
+            }
 
-            if len(data) > maxFile || total > fixedCapacity ||
-                len(files) + len(d.files) >= maxDriveFiles {
-                return fmt.Errorf("mount exceeds session limits (128 files, 16 MiB each, 32 MiB total)")
+            if !hostfile.Native {
+                total += len(data)
+
+                if len(data) > maxFile || total > fixedCapacity {
+                    return fmt.Errorf("mount exceeds the portable byte budget")
+                }
+            }
+
+            if attributes & fileReadOnly == 0 {
+                available -= d.allocatedBytes(len(data))
+
+                if available < 0 {
+                    return fmt.Errorf("writable virtual volumes exceed the session capacity")
+                }
             }
 
             files[k] = data
@@ -244,13 +294,28 @@ func (d *Drive) installTree(root string, entries map[string][]byte, attributes i
         }
     }
 
+    staged := NewDrive()
+
+    for name, data := range files {
+        if err := staged.replaceContents(name, len(data), fileExtent{bytes.NewReader(data), len(data)}); err != nil {
+            staged.Close()
+
+            return err
+        }
+    }
+
     for dir := range dirs {
         d.dirs[dir] = true
         d.metadata[dir] = newFileMetadata(fileDirectory)
     }
 
-    for name, data := range files {
-        d.files[name] = append([]byte(nil), data...)
+    for name, data := range staged.files {
+        d.files[name] = data
+
+        if backing := staged.large[name]; backing != nil {
+            d.large[name] = backing
+        }
+
         d.metadata[name] = newFileMetadata(attributes)
     }
 

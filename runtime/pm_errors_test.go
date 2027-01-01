@@ -46,6 +46,10 @@ func TestLargeFileCalls(t *testing.T) {
     m := newRasterMachine(t, 16, 16)
     m.Drive = NewDrive()
 
+    if err := m.Drive.SetDiskLimit(fixedCapacity); err != nil {
+        t.Fatal(err)
+    }
+
     m.write(name, []byte("C:\\TEST.BMP\x00"))
 
     open := params{name, output, output + dwordBytes, length, 0, 0, actions, mode}

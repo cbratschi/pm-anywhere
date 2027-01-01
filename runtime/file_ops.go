@@ -110,7 +110,7 @@ func (d *Drive) copyAttributes(from, to string) {
 // copyVirtualFile copies a single file using resolved drive paths. All
 // bounds and open handles are checked before replacing the destination.
 func (d *Drive) copyVirtualFile(from, to string, flags int) int {
-    data, ok := d.files[from]
+    _, ok := d.files[from]
 
     if !ok {
         return rcFileNotFound
@@ -124,7 +124,7 @@ func (d *Drive) copyVirtualFile(from, to string, flags int) int {
         return rcPathNotFound
     }
 
-    previous, exists := d.files[to]
+    _, exists := d.files[to]
 
     if exists && (flags & (copyExisting | copyAppend) == 0 || d.metadata[to].attributes & fileReadOnly != 0) {
         return rcAccessDenied
@@ -137,28 +137,21 @@ func (d *Drive) copyVirtualFile(from, to string, flags int) int {
     }
 
     appendData := exists && flags & copyAppend != 0
-    size := len(data)
+    size := d.fileSize(from)
+    parts := []fileExtent{d.extent(from)}
 
     if appendData {
-        size += len(previous)
+        size += d.fileSize(to)
+        parts = []fileExtent{d.extent(to), d.extent(from)}
     }
 
-    if !d.fits(to, size) {
+    if !d.fits(to, size) || d.replaceContents(to, size, parts...) != nil {
         return rcDiskFull
     }
 
     if appendData {
-        result := make([]byte, size)
-
-        copy(result, previous)
-        copy(result[len(previous):], data)
-
-        d.files[to] = result
-
         d.touchFile(to, true)
     } else {
-        d.files[to] = slices.Clone(data)
-
         d.copyAttributes(from, to)
     }
 
@@ -217,8 +210,14 @@ func (d *Drive) copyTree(from, to string, flags int) int {
     next := *d
     next.dirs = maps.Clone(d.dirs)
     next.files = maps.Clone(d.files)
+    next.large = maps.Clone(d.large)
+    next.staging = true
     next.ea = maps.Clone(d.ea)
     next.metadata = maps.Clone(d.metadata)
+
+    defer func() {
+        releaseStorage(next.large, d.large)
+    }()
 
     for dir := range d.dirs {
         if dir != from && !strings.HasPrefix(dir, prefix) {
@@ -270,8 +269,15 @@ func (d *Drive) copyTree(from, to string, flags int) int {
         }
     }
 
-    d.dirs, d.files, d.ea = next.dirs, next.files, next.ea
-    d.metadata = next.metadata
+    //publish in place so other processes on this system drive see the copy
+    releaseStorage(d.large, next.large)
+    clear(d.large)
+    maps.Copy(d.large, next.large)
+    maps.Copy(d.dirs, next.dirs)
+    maps.Copy(d.files, next.files)
+    clear(d.ea)
+    maps.Copy(d.ea, next.ea)
+    maps.Copy(d.metadata, next.metadata)
 
     return 0
 }

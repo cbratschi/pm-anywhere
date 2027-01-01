@@ -220,6 +220,10 @@ const (
     sessionEA         = sessionAttributes + dwordBytes // Optional packed FEA2LIST.
 )
 
+// SessionStatusLimit bounds the packed OS/2 timestamps, attributes and
+// optional FEA2LIST that a host can transfer for one file or directory.
+const SessionStatusLimit = sessionEA + eaListLimit
+
 // sessionStatus snapshots a document's OS/2 state for native and Wasm
 // sessions. The parent remains free to change its copy after the command.
 func (d *Drive) sessionStatus(key string) []byte {
@@ -245,7 +249,7 @@ func (d *Drive) PutSessionFile(name string, content, status []byte) error {
         return err
     }
 
-    if len(status) < sessionEA || len(status) > sessionEA + eaListLimit {
+    if len(status) < sessionEA || len(status) > SessionStatusLimit {
         return errors.New("invalid session file status length")
     }
 

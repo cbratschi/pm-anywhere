@@ -48,6 +48,36 @@ func TestFileHandleModes(t *testing.T) {
     }
 }
 
+// TestNegativeSeek checks an append stream probing the last byte of an
+// empty file. Both pointer APIs must preserve the handle and result buffer.
+func TestNegativeSeek(t *testing.T) {
+    const (
+        seek       = "DOSCALLS.256" // DosSetFilePtr.
+        seekLong   = "DOSCALLS.988" // DosSetFilePtrL.
+        lastByte   = dwordMask      // Signed displacement of -1 from EOF.
+        signExtend = dwordMask      // High word of the signed LONGLONG argument.
+        output     = rasterPage
+        untouched  = 0xabcdefff // Distinct from a valid file position.
+        beginning  = 0
+    )
+
+    m := newAPIMachine(t)
+    rc, handle, _ := m.Drive.open("EMPTY.LOG", openActionCreateIfNew, openAccessReadWrite)
+
+    if rc != rcOK {
+        t.Fatal(rc)
+    }
+
+    m.words(output, untouched, untouched)
+
+    if callOrdinal(t, m, seek, handle, lastByte, seekFromEnd, output) != rcNegativeSeek ||
+        callOrdinal(t, m, seekLong, handle, lastByte, signExtend, seekFromEnd, output) != rcNegativeSeek ||
+        m.word(output) != untouched || m.word(output + dwordBytes) != untouched ||
+        m.Drive.handles[handle].pos != beginning {
+        t.Fatal("a seek before the first byte changed the offset or returned the wrong error")
+    }
+}
+
 // TestWriteVerification checks process isolation, invalid switches and the
 // readback of a binary write whose returned byte count overlaps its source.
 func TestWriteVerification(t *testing.T) {

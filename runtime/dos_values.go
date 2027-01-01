@@ -74,8 +74,13 @@ const (
     firstFileHandle  = 3      // Standard input, output and error reserve handles zero through two.
 )
 
-// diskBlockBytes is one physical sector per HPFS allocation unit.
-const diskBlockBytes = sectorBytes
+// JFS and HPFS are the virtual filesystem identities understood by OS/2.
+// FORMAT defaults to 4 KiB for JFS. HPFS allocates individual sectors.
+const (
+    JFS            = "JFS"
+    HPFS           = "HPFS"
+    diskBlockBytes = 4096 // Default JFS allocation unit in bytes.
+)
 
 // stdinHandle and the two output streams occupy the first OS/2 HFILE
 // slots. The file table follows the standard handles.

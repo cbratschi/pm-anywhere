@@ -76,8 +76,8 @@ func TestLaunchProfileResources(t *testing.T) {
             t.Fatalf("%s: %v", test.name, err)
         }
 
-        if m.Drive.fits("C:\\CACHE", extendedFile) != test.scratch ||
-            m.Drive.fits("C:\\CACHE", extendedFile + 1) {
+        if m.Drive.fits("C:\\CACHE", extendedFile) != (nativeHeap || test.scratch) ||
+            m.Drive.fits("C:\\CACHE", extendedFile + 1) != nativeHeap {
             t.Fatalf("%s: unexpected guest write allowance %d", test.name, m.Drive.scratch)
         }
 

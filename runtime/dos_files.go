@@ -319,8 +319,7 @@ func (m *Machine) dosQueryFSInfo(p params) int {
         allocationBytes = sectorOffset + wordBytes
         volumeBytes     = 16 // Minimum FSINFO buffer for the virtual label.
         fileSystemID    = 0  // No real disk identifier is exposed.
-        sectorsPerUnit  = diskBlockBytes / sectorBytes
-        opticalUnit     = 1 // One sector per read-only allocation unit.
+        opticalUnit     = 1  // One sector per read-only allocation unit.
     )
 
     if p[0] == opticalDisk && m.media != nil && m.media.optical &&
@@ -343,21 +342,20 @@ func (m *Machine) dosQueryFSInfo(p params) int {
 
     switch {
         case p[1] == allocationLevel && p[3] >= allocationBytes:
-            used := 0
+            space, err := m.Drive.volumeSpace(drive)
 
-            if m.Drive.Writable(string(drive)) {
-                used = m.Drive.writableAllocationExcept("") / diskBlockBytes
-            } else {
-                for key, data := range m.Drive.files {
-                    if key[0] == drive {
-                        used += allocatedBytes(len(data)) / diskBlockBytes
-                    }
-                }
+            if err != nil {
+                return rcNotReady
             }
 
-            blocks := (fixedCapacity + m.Drive.scratch) / diskBlockBytes
+            //FSALLOCATE has two ULONG unit counts, even on large host volumes
+            unit := m.Drive.allocationUnit()
 
-            m.words(p[2], fileSystemID, sectorsPerUnit, blocks, max(0, blocks - used))
+            for space.Total / unit > dwordMask {
+                unit *= 2
+            }
+
+            m.words(p[2], fileSystemID, unit / sectorBytes, space.Total / unit, space.Free / unit)
             m.putShort(p[2] + sectorOffset, sectorBytes)
 
         case p[1] == volumeLevel && p[3] >= volumeBytes:
@@ -373,12 +371,12 @@ func (m *Machine) dosQueryFSInfo(p params) int {
     return rcOK
 }
 
-// dosQueryFSAttach writes a packed local HPFS attachment record for a drive root.
+// dosQueryFSAttach writes a packed local attachment record for a drive root.
 func (m *Machine) dosQueryFSAttach(p params) int {
     const (
         localDrive = 3 // FSAT_LOCALDRV
         driveBytes = 2 // Letter followed by a colon.
-        fsName     = "HPFS"
+        noFSAData  = 0 // No filesystem-specific attachment data follows the names.
     )
 
     name := m.pathText(p[0])
@@ -398,11 +396,15 @@ func (m *Machine) dosQueryFSAttach(p params) int {
         return rcInvalidDrive
     }
 
-    //FSQBUFFER2 includes four USHORTs followed by the terminated device and driver names
-    record := []byte{
-        localDrive, 0, driveBytes, 0, byte(len(fsName)), 0, 0, 0,
-        root[0], ':', 0, 'H', 'P', 'F', 'S', 0,
-    }
+    //FSQBUFFER2 stores four USHORTs, then terminated device and driver names
+    driver := m.Drive.filesystem
+    record := le.AppendUint16(nil, localDrive)
+    record = le.AppendUint16(record, driveBytes)
+    record = le.AppendUint16(record, uint16(len(driver)))
+    record = le.AppendUint16(record, noFSAData)
+    record = append(record, root[0], ':', stringTerminator)
+    record = append(record, driver...)
+    record = append(record, stringTerminator)
 
     if m.word(p[4]) < len(record) {
         return rcBufferOverflow

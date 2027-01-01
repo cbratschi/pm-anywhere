@@ -46,6 +46,15 @@ func TestWorkspaceVolumeImage(t *testing.T) {
         t.Fatal("workspace round trip mismatch", err)
     }
 
+    const emptyFolder = "EMPTY/"
+
+    image.Entries[emptyFolder] = []byte("unexpected data")
+
+    if err := other.RestoreWorkspace(image); err == nil {
+        t.Fatal("accepted a directory containing file data")
+    }
+
+    image.Entries[emptyFolder] = nil
     image.Entries["../ESCAPE.TXT"] = []byte("invalid")
     image.Status["../ESCAPE.TXT"] = image.Status["DOCS/HELLO.TXT"]
 
@@ -151,6 +160,10 @@ func TestWritableVolumeSpace(t *testing.T) {
     )
 
     m := newAPIMachine(t)
+
+    if err := m.Drive.SetDiskLimit(fixedCapacity); err != nil {
+        t.Fatal(err)
+    }
 
     if _, err := m.Drive.Put("C:\\ONE", []byte("c")); err != nil {
         t.Fatal(err)
