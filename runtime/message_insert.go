@@ -87,10 +87,6 @@ func expandMessage(source []byte, values [][]byte, limit int) ([]byte, int) {
 // strings. The returned ULONG counts bytes actually copied. The result
 // has no implicit terminator and never overwrites a partial guest range.
 func (m *Machine) dosInsertMessage(p params) int {
-    //the English SYS0320 identifies ERROR_MR_INV_IVCOUNT when the caller
-    //supplies more insertions than the format can address
-    const invalidCountText = "SYS0320: A programming error occurred when using the message retriever."
-
     table, count, source, size := p[0], p[1], p[2], p[3]
     target, capacity, actual := p[4], p[5], p[6]
 
@@ -102,8 +98,11 @@ func (m *Machine) dosInsertMessage(p params) int {
     var out []byte
     var rc int
 
-    if count > maxMessageInserts {
-        out = []byte(invalidCountText[:min(capacity, len(invalidCountText))])
+    if count < 0 || count > maxMessageInserts {
+        //DosInsertMessage omits the CRLF used by DosGetMessage
+        diagnostic, _ := m.systemMessage(rcInvalidInsertCount)
+        diagnostic = bytes.TrimSuffix(diagnostic, []byte("\r\n"))
+        out = diagnostic[:min(capacity, len(diagnostic))]
         rc = rcInvalidInsertCount
     } else {
         if size < 0 || size > maxFile || size > 0 && !m.guestBuffer(source, size, readAccess) {

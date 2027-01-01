@@ -1,11 +1,20 @@
 package pm
 
+import (
+    "fmt"
+    "strings"
+
+    "pmanywhere/internal/hostfile"
+    "pmanywhere/internal/nls"
+)
+
 // catalogMessage reads an OS/2 MKMSGF v2 record. Each little-endian index
 // points to a type byte followed by the counted text, including any CRLF.
 // Both the short and long index forms store absolute file offsets.
 func catalogMessage(file []byte, id int) ([]byte, int) {
     const (
         signature   = "\xffMKMSGF\x00"
+        componentAt = len(signature)
         countAt     = 11 // Three component letters follow the signature.
         firstAt     = countAt + wordBytes
         widthAt     = firstAt + wordBytes
@@ -64,19 +73,113 @@ func catalogMessage(file []byte, id int) ([]byte, int) {
         return nil, rcMessageFormat
     }
 
+    if end - start > maxFile {
+        return nil, rcMessageFormat
+    }
+
     if end == start {
         return nil, rcMessageNotFound
     }
 
-    return file[start + typeBytes : end], rcOK
+    const (
+        warning = 'W' // MKMSGF warning and error messages include the seven-character ID.
+        failure = 'E'
+    )
+
+    text := file[start + typeBytes : end]
+
+    if file[start] == warning || file[start] == failure {
+        header := fmt.Sprintf("%s%04d: ", file[componentAt:countAt], id)
+        text = append([]byte(header), text...)
+    }
+
+    return text, rcOK
 }
 
-// messageFile resolves an explicit virtual path or a bare catalog name
-// against the guest current directory and DPATH, never the host.
-func (m *Machine) messageFile(name string) ([]byte, bool) {
-    file, ok := m.Drive.files[m.guestFilePath(name, "DPATH")]
+// systemMessage formats an OS/2 SYS error in the process code page.
+// The built-in system messages are a subset of OSO001.MSG.
+func (m *Machine) systemMessage(id int) ([]byte, int) {
+    text := nls.Lookup(m.SystemLanguage, fmt.Sprintf("system.%04d", id))
 
-    return file, ok
+    if text == "" {
+        return nil, rcMessageNotFound
+    }
+
+    message := fmt.Sprintf("SYS%04d: %s\r\n", id, text)
+    data, err := m.fileEncoding().table.NewEncoder().Bytes([]byte(message))
+
+    if err != nil {
+        return nil, rcMessageFormat
+    }
+
+    return data, rcOK
+}
+
+// lookupMessage checks the boot root, the current directory and DPATH
+// for a bare message file. Explicit paths never search other directories.
+// An installed catalog takes precedence over built-in system resources.
+func (m *Machine) lookupMessage(name string, id int, views *hostfile.Scope) ([]byte, int) {
+    const (
+        systemFile = "OSO001.MSG"
+        systemPath = "C:\\OS2\\SYSTEM\\" + systemFile
+    )
+
+    if !strings.ContainsAny(name, "\\/:") {
+        if path := m.Drive.VolumeFile("C:\\" + name); path != "" {
+            return m.driveMessage(path, id, views)
+        }
+    }
+
+    if path := m.guestFilePath(name, "DPATH"); path != "" {
+        return m.driveMessage(path, id, views)
+    }
+
+    if strings.EqualFold(name, systemFile) || m.Drive.resolve(name) == systemPath {
+        if m.Drive.VolumeFile(systemPath) != "" {
+            return m.driveMessage(systemPath, id, views)
+        }
+
+        return m.systemMessage(id)
+    }
+
+    return nil, rcMessageUnavailable
+}
+
+// driveMessage reads a single record. A catalog can be larger than the
+// memory budget of one guest message. Keep its mapping until substitution.
+func (m *Machine) driveMessage(path string, id int, views *hostfile.Scope) ([]byte, int) {
+    data, err := m.Drive.fileView(path, views)
+
+    if err != nil {
+        return nil, rcMessageUnavailable
+    }
+
+    return catalogMessage(data, id)
+}
+
+// returnMessage writes the counted result without a trailing NUL. A failed
+// lookup still returns a diagnostic in the supplied buffer and preserves
+// the original OS/2 status code.
+func (m *Machine) returnMessage(target, capacity, actual int, source []byte, values [][]byte, status int) int {
+    if status != rcOK {
+        source, _ = m.systemMessage(status)
+        values = nil
+    }
+
+    out, rc := expandMessage(source, values, min(capacity, maxFile))
+
+    if len(out) > 0 && !m.guestBuffer(target, len(out), writeAccess) {
+        return rcInvalidParameter
+    }
+
+    m.write(target, out)
+    m.words(actual, len(out))
+
+    if status != rcOK {
+        return status
+    }
+
+    return rc
 }
 
 // dosTrueGetMessage handles MSG.6. The OS/2 DosGetMessage entry stub
@@ -102,8 +205,8 @@ func (m *Machine) dosTrueGetMessage(p params) int {
 
     m.words(actual, 0)
 
-    if count > maxMessageInserts {
-        return rcInvalidInsertCount
+    if count < 0 || count > maxMessageInserts {
+        return m.returnMessage(target, capacity, actual, nil, nil, rcInvalidInsertCount)
     }
 
     values, ok := m.messageInsertions(table, count)
@@ -112,26 +215,11 @@ func (m *Machine) dosTrueGetMessage(p params) int {
         return rcInvalidParameter
     }
 
-    file, ok := m.messageFile(m.pathText(name))
+    var views hostfile.Scope
 
-    if !ok {
-        return rcMessageUnavailable
-    }
+    defer views.Close()
 
-    source, rc := catalogMessage(file, id)
+    source, rc := m.lookupMessage(m.pathText(name), id, &views)
 
-    if rc != rcOK {
-        return rc
-    }
-
-    out, rc := expandMessage(source, values, min(capacity, maxFile))
-
-    if len(out) > 0 && !m.guestBuffer(target, len(out), writeAccess) {
-        return rcInvalidParameter
-    }
-
-    m.write(target, out)
-    m.words(actual, len(out))
-
-    return rc
+    return m.returnMessage(target, capacity, actual, source, values, rc)
 }
