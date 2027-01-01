@@ -239,7 +239,7 @@ func (m *Machine) rasterBox(p params) bool {
 
         fillHalftone(dst, rect, origin, ink, paper, transparent)
     } else {
-        draw.Draw(dst, rect, image.NewUniform(ink), image.Point{}, draw.Src)
+        fillRGBA(dst, rect, ink)
     }
 
     return true
@@ -307,7 +307,7 @@ func (m *Machine) rasterText(p params) bool {
     if m.values[pair{h, psBackMix}] == mixOverpaint {
         paper := rasterColor(pmColor(m.values[pair{h, psBackColor}]))
 
-        draw.Draw(dst, rect, image.NewUniform(paper), image.Point{}, draw.Src)
+        fillRGBA(dst, rect, paper)
     }
 
     draw.Draw(dst, rect, strip, image.Point{}, draw.Over)

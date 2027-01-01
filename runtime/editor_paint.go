@@ -120,13 +120,13 @@ func (p *EditorLayout) Draw(painter *pmfont.Painter) *image.RGBA {
     }
 
     view := image.NewRGBA(bounds)
-    paper := image.NewUniform(rasterColor(p.colors.paper))
-    selected := image.NewUniform(rasterColor(p.colors.selectedPaper))
+    paper := rasterColor(p.colors.paper)
+    selected := rasterColor(p.colors.selectedPaper)
     inverse := image.NewUniform(rasterColor(p.colors.selectedInk))
     lo, hi := p.guestPosition(min(p.Anchor, p.Cursor)), p.guestPosition(max(p.Anchor, p.Cursor))
     budget := maxControlPixels
 
-    draw.Draw(view, bounds, paper, image.Point{}, draw.Src)
+    fillRGBA(view, bounds, paper)
 
     for row := p.top; row < last; row++ {
         run, x := p.visibleRun(row)
@@ -145,7 +145,7 @@ func (p *EditorLayout) Draw(painter *pmfont.Painter) *image.RGBA {
         }
 
         if !mark.Empty() {
-            draw.Draw(view, mark, selected, image.Point{}, draw.Src)
+            fillRGBA(view, mark, selected)
 
             if glyphs != nil {
                 draw.DrawMask(view, mark, inverse, image.Point{}, glyphs, mark.Min.Sub(origin), draw.Over)

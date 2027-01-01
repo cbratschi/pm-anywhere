@@ -325,7 +325,7 @@ func (p *Presentation) windowPixels(h int, area image.Rectangle) *image.RGBA {
     bounds := image.Rect(area.Min.X, height - area.Max.Y, area.Max.X, height - area.Min.Y)
     dst := image.NewRGBA(bounds)
 
-    draw.Draw(dst, bounds, image.NewUniform(rasterColor(p.controlFace())), image.Point{}, draw.Src)
+    fillRGBA(dst, bounds, rasterColor(p.controlFace()))
 
     for _, mark := range p.marks[h] {
         if part := mark.visibleBounds().Intersect(bounds); !part.Empty() {
@@ -347,7 +347,7 @@ func (p *Presentation) windowPixels(h int, area image.Rectangle) *image.RGBA {
                     }
                 }
             } else {
-                draw.Draw(dst, part, image.NewUniform(rasterColor(mark.RGB)), image.Point{}, draw.Src)
+                fillRGBA(dst, part, rasterColor(mark.RGB))
             }
         }
     }

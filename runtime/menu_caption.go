@@ -2,7 +2,6 @@ package pm
 
 import (
     "image"
-    "image/draw"
     "strings"
 
     "pmanywhere/internal/pmfont"
@@ -120,7 +119,7 @@ func (s MenuStrip) Draw(painter *pmfont.Painter) *image.RGBA {
     layer := s.TextStrip.Draw(painter)
 
     if !s.stroke.Empty() {
-        draw.Draw(layer, s.stroke, image.NewUniform(rasterColor(s.Ink)), image.Point{}, draw.Src)
+        fillRGBA(layer, s.stroke, rasterColor(s.Ink))
     }
 
     return layer

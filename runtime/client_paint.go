@@ -21,12 +21,18 @@ func (v *ClientView) PaintAtDPI(screen *image.RGBA, dpi int) {
         return
     }
 
-    target := screen.SubImage(bounds).(*image.RGBA)
+    target := screen
+
+    if bounds != screen.Rect {
+        target = screen.SubImage(bounds).(*image.RGBA)
+    }
 
     v.paintClient(target, dpi)
 
-    for layer := range v.inverseLayers(dpi, bounds, target) {
-        draw.Draw(target, layer.Rect, layer, layer.Rect.Min, draw.Over)
+    if len(v.Outline) != 0 {
+        for layer := range v.inverseLayers(dpi, bounds, target) {
+            draw.Draw(target, layer.Rect, layer, layer.Rect.Min, draw.Over)
+        }
     }
 
     v.paintScrollImages(target, dpi)
@@ -51,7 +57,7 @@ func (v *ClientView) paintClient(dst *image.RGBA, dpi int) {
         face = warpControlFace
     }
 
-    draw.Draw(dst, dst.Rect, image.NewUniform(rasterColor(face)), image.Point{}, draw.Src)
+    fillRGBA(dst, dst.Rect, rasterColor(face))
     v.paintControls(dst, dpi)
 
     if picture := v.Picture; picture != nil && picture.Image != nil {

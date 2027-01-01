@@ -192,16 +192,19 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
         }
 
         target := dst
+        clip := dst.Rect
 
         if !mark.clip.Empty() {
             r := mark.clip
-            clip := image.Rect(px(r.Min.X), px(r.Min.Y), px(r.Max.X), px(r.Max.Y)).Intersect(dst.Rect)
+            clip = image.Rect(px(r.Min.X), px(r.Min.Y), px(r.Max.X), px(r.Max.Y)).Intersect(dst.Rect)
 
             if clip.Empty() {
                 continue
             }
 
-            target = dst.SubImage(clip).(*image.RGBA)
+            if mark.pixels != nil || mark.arrow != noArrow || mark.Disk {
+                target = dst.SubImage(clip).(*image.RGBA)
+            }
         }
 
         if mark.pixels != nil {
@@ -231,12 +234,12 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
         }
 
         bounds := mark.deviceRect(dpi)
-        ink := image.NewUniform(rasterColor(mark.RGB))
+        ink := rasterColor(mark.RGB)
 
         if mark.Dotted {
             //keep the PM dash and gap the same width at fractional scales
             dot := px(1) // One PM pel per dot and per gap.
-            clipped := bounds.Intersect(target.Bounds())
+            clipped := bounds.Intersect(clip)
             horizontal := mark.W >= mark.H
             start, end := clipped.Min.X, clipped.Max.X
             origin := bounds.Min.X
@@ -257,13 +260,13 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
                     part.Min.Y, part.Max.Y = at, min(at + dot, end)
                 }
 
-                draw.Draw(target, part, ink, image.Point{}, draw.Src)
+                fillRGBA(dst, part.Intersect(clip), ink)
             }
 
             continue
         }
 
-        draw.Draw(target, bounds, ink, image.Point{}, draw.Src)
+        fillRGBA(dst, bounds.Intersect(clip), ink)
     }
 
     for _, path := range paths {
@@ -277,7 +280,7 @@ func (v *ClientView) paintControls(dst *image.RGBA, dpi int) {
     for _, mark := range v.scrollGrip(dpi) {
         bounds := image.Rect(mark.X, mark.Y, mark.X + mark.W, mark.Y + mark.H)
 
-        draw.Draw(dst, bounds, image.NewUniform(rasterColor(mark.RGB)), image.Point{}, draw.Src)
+        fillRGBA(dst, bounds, rasterColor(mark.RGB))
     }
 }
 
@@ -315,7 +318,7 @@ func (m Mark) paintArrow(dst *image.RGBA, dpi int) {
         return
     }
 
-    ink := image.NewUniform(rasterColor(m.RGB))
+    ink := rasterColor(m.RGB)
 
     for row := range systemArrowHeight {
         strip := m.arrowBand(row)
@@ -336,7 +339,7 @@ func (m Mark) paintArrow(dst *image.RGBA, dpi int) {
             continue
         }
 
-        draw.Draw(dst, strip, ink, image.Point{}, draw.Src)
+        fillRGBA(dst, strip, ink)
     }
 }
 

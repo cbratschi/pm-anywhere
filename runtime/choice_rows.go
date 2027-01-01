@@ -70,8 +70,8 @@ func (p *Presentation) ChoiceImage(view ChoiceRows, dpi int, painter *pmfont.Pai
 
     disabled := p.windowDisabled(view.Handle)
     brushes := p.choiceColors(view.Handle, disabled)
-    paper := image.NewUniform(rasterColor(brushes.paper))
-    selected := image.NewUniform(rasterColor(brushes.selectedPaper))
+    paper := rasterColor(brushes.paper)
+    selected := rasterColor(brushes.selectedPaper)
     imageRows := image.NewRGBA(bounds)
     active, cursor := c.selection, c.selection
     left, _ := face.Overhang()
@@ -84,7 +84,7 @@ func (p *Presentation) ChoiceImage(view ChoiceRows, dpi int, painter *pmfont.Pai
         cursor = c.list.cursor
     }
 
-    draw.Draw(imageRows, bounds, paper, image.Point{}, draw.Src)
+    fillRGBA(imageRows, bounds, paper)
 
     if c.ownerList() {
         p.paintListPage(c, view, imageRows, dpi, brushes.paper)
@@ -116,10 +116,10 @@ func (p *Presentation) ChoiceImage(view ChoiceRows, dpi int, painter *pmfont.Pai
         if marked {
             ink = brushes.selectedInk
 
-            draw.Draw(imageRows, area, selected, image.Point{}, draw.Src)
+            fillRGBA(imageRows, area, selected)
         } else if c.ownerList() {
             // A previous successful draw must disappear when the owner declines a row.
-            draw.Draw(imageRows, area, paper, image.Point{}, draw.Src)
+            fillRGBA(imageRows, area, paper)
         }
 
         if limit > 0 && c.items[row] != "" {

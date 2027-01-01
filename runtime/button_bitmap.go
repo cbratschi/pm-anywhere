@@ -154,7 +154,7 @@ func (p *Presentation) drawButtonBitmap(
             face := p.buttonMiddle(c.Handle)
             pixels = image.NewRGBA(source)
 
-            draw.Draw(pixels, source, image.NewUniform(rasterColor(face)), image.Point{}, draw.Src)
+            fillRGBA(pixels, source, rasterColor(face))
             draw.Draw(pixels, source, DisabledButtonIcon(bitmap), source.Min, draw.Over)
         }
 
