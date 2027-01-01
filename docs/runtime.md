@@ -1455,6 +1455,39 @@ should decouple rendering from synchronous display waits and measure
 completed frames separately. Direct GPU presentation remains unimplemented;
 it must preserve the CPU reference image and required synchronous readback.
 
+## Related graphical startup
+
+The native and browser hosts use [RunStartup](../runtime/pm_session.go)
+for the initial launch. A PM program can unpack a second LX on its
+virtual C: and request a related background session with `DosStartSession`.
+To transfer the display, the launcher must have no active main window
+and block in `DosReadQueue` on its own termination queue. A nonblocking
+poll or a read from another queue leaves the launcher active.
+
+Keep the machine returned by each startup slice. The child owns a separate
+CPU and PM queue. It shares virtual files and receives its guest environment
+without inheriting an internet or command grant. On exit, the parent receives
+`CHILDINFO` on the original queue and resumes its own cleanup. The handoff
+covers one initial PM child. Independent documents and interactive new
+sessions use their existing host controls.
+
+### WarpIN error 43010
+
+The original 1.0.26 self-extractor reached the child program. Its splash
+window was created, then `GpiLoadBitmap` returned a null handle for
+`WPIRTL.DLL` resource 170. WarpIN destroyed the window and reported 43010
+from `dlghCreateDlg`. The missing input was a 207 × 56 indexed bitmap
+with a 12-byte OS/2 core header, 256 BGR triples and 208-byte padded rows.
+The old core resource reader accepted only four-bit artwork.
+
+The [indexed decoder](../runtime/bitmap_resource.go) validates the header,
+palette and pixel extent before allocating storage. GPI and standard PM
+controls use the same original indices and colors. Loading the bitmap lets
+WarpIN query its dimensions and start its own splash timer. The guest
+creates the wizard, draws the package tree and runs the installation.
+The [regression tests](verification.md#shared-installation-and-drive-modes)
+exercise the original binaries without a host implementation of WPI scripts.
+
 ## Shared system drive
 
 A normal archive launch remains isolated. For programs intended to share
@@ -1490,10 +1523,20 @@ shows the command sequence and the private inputs.
 
 For WebAssembly, use the [host adapter](../cmd/wasm/system_js.go) in a
 worker. `pmAction('loadInstalled', options, ...files)` accepts a `program`,
-optional `arguments` and an explicit `mode` of `pm`, `vio` or `command`.
-Each additional file is a relative name followed by a `Uint8Array`.
-Only command mode grants the VIO root permission to start programs on
-the guest drive. When a terminal response has `busy` set, send
+optional `arguments` and an explicit `mode`. Each additional file is a
+relative name followed by a `Uint8Array`.
+
+| Program | Ordinary session | Allow guest commands for this launch |
+| --- | --- | --- |
+| Presentation Manager | `pm` | `pm-command` |
+| Text mode | `vio` | `command` |
+
+For an installed PM program, the native equivalent of `pm-command` is
+`-guest-commands` with `-system-drive`. The grant enables the supplied
+OS/2 interpreter and guest tools. No host shell is involved. Command
+permissions do not persist in a saved drive.
+
+When a response has `busy` set, send
 `pmAction('resume')` on the next worker turn. For a pending timer, send
 `pmAction('workerWake')` after `workerDelay` milliseconds. Both paths keep
 the VIO rows and cursor. Finish the program before calling `pmAction('saveSystem')`.

@@ -57,6 +57,28 @@ The [1.3 checklist](os2-checks-1.3.md) covers the original control matrix.
 
 ## WarpIN comparison
 
+### WI01 · Graphical WarpIN and WIC
+
+Both installers produced identical 4OS/2 and JPOS2DLL binaries in native
+and WebAssembly tests. The graphical test registers the standalone
+installer on a fresh drive and opens the 4OS/2 WPI. A separate test opens
+the original self-extractor, reads the license page, goes back and cancels.
+It does not install WarpIN itself or accept any license.
+
+Compare the following with the original on eCS before claiming parity.
+
+- Record the splash and main frame bounds, menu layout, arrow glyphs,
+  paragraph wrapping, scroll position and navigation after Back.
+- Compare the first cursored package and its emphasis notifications on
+  insert. Check hit testing over the icon, label, empty area and a second
+  row. Compare the four columns and three rows of `SBMP_CHECKBOXES`,
+  particularly pressed and mixed states.
+- Toggle both configuration options independently. Check the resulting
+  guest boot file, backup, Workplace Shell objects, installer database and
+  progress dialog through the last worker notification.
+- Compare upgrade, existing configuration and uninstall behavior separately.
+  Record file hashes and profile changes for each path.
+
 ### WI02 and RX03 · Arca Noae Package Manager
 
 **Installation passed with two optional kLIBC settings disabled.**

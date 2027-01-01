@@ -320,6 +320,51 @@ files as explicit name and byte-array pairs. Save the system after each
 command and supply it to the next worker. The public desktop does not
 include the package, its installer or a shared drive by default.
 
+### Run the graphical installer
+
+To try the original WarpIN 1.0.26 self-extractor, open the unmodified
+`warpin-1-0-26.zip` in **Start → Open program…** on the browser desktop,
+or run `release/pm /path/to/warpin-1-0-26.zip`. The program extracts its
+own files on a temporary C: and opens its wizard. **Next** opens the
+license page. Use **Back** or **Cancel** to leave without accepting terms.
+This launch does not preserve an installation.
+
+To install the 4OS/2 package graphically, use your standalone `WARPIN.EXE`
+from WarpIN 1.0.26 alongside the [WIC inputs](#install-4os2-on-a-shared-system)
+and `CMD.EXE` above. Choose a separate empty system directory. The first
+launch registers the installer in the guest. Confirm registration and close
+the information dialog before the second launch.
+
+```sh
+input=./release/guest/warpin
+system=./release/guest/system-4os2-gui
+
+release/pm -system-drive "$system" \
+    -import "$input/WARPIN.EXE" -import "$input/WIC.EXE" \
+    -import "$input/WPIRTL.DLL" -import "$input/WARPIN.TMF" \
+    -import "$input/WARPIN.HLP" -import "$input/CMD.EXE" \
+    -import "$input/4os2_5.00.0.wpi"
+
+release/pm -system-drive "$system" warpin
+release/pm -system-drive "$system" -guest-commands \
+    -args 'C:\4os2_5.00.0.wpi' warpin
+```
+
+The command grant lasts for one launch. It lets this installed PM
+program run guest commands on the shared C: so the package can copy
+its sample configuration. Use trusted inputs only. Accept the default
+directory and leave **Modify CONFIG.SYS** and **Create Workplace Shell
+objects** selected. After the final **OK**, run
+`release/pm -system-drive "$system" -vio 4os2` to start the installed shell.
+
+The WebAssembly equivalent uses [the installed-program API](runtime.md#shared-system-drive).
+Start `warpin` in `pm` mode with the seven files above. Save the completed
+system, pass it back as `system` with `mode: 'pm-command'` and
+`arguments: 'C:\\4os2_5.00.0.wpi'`, and save again after installation.
+Start `4os2` in `command` mode from that snapshot. The public desktop
+opens the temporary installer. Shared-drive transfers require a host
+using the API.
+
 ## EMX and GCC tests
 
 [EMX 0.9d](https://www.os2site.com/sw/dev/emx/emx_v09d/index.html) provides

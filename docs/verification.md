@@ -206,7 +206,11 @@ go test -count=1 -exec 'node ../../scripts/wasm-exec.cjs' ./cmd/wasm
 ## Shared installation and drive modes
 
 Prepare the [private WarpIN inputs](text-browsers.md#install-4os2-on-a-shared-system).
-These tests run the unmodified WIC in the guest. They check the installed
+To include the wizard, add `warpin-1-0-26.zip` to that directory.
+[TestWarpINUI](../runtime/warpin_ui_test.go) checks the ZIP and extracted
+executable hashes. It opens the license page and cancels. It then uses
+the standalone program on a separate drive to install the 4OS/2 WPI.
+The graphical and WIC tests check the installed
 files and commands, the missing-interpreter case, backup of the boot file,
 Workplace Shell registrations, a fresh boot, dynamic DLL loading and shell
 redirection. The browser adapter tests check drive transfer, binary EAs,
@@ -214,10 +218,16 @@ malformed snapshots, conflicting imports and two launches of Editor+.
 
 ```sh
 export PMANYWHERE_TEST_WARPIN="$PWD/release/guest/warpin"
-go test -count=1 -run '^Test(WarpINInstallation|SystemDrive|InstalledLibrary|WorkspaceVolumeImage)' ./runtime ./cmd/pm
+go test -count=1 -run '^Test(WarpINUI|PresentationTransfer|WarpINInstallation|SystemDrive|InstalledLibrary|WorkspaceVolumeImage)' ./runtime ./cmd/pm
 GOOS=js GOARCH=wasm go test -count=1 -exec "node $PWD/scripts/wasm-exec.cjs" \
-    -run '^Test(WarpINInstallation|SystemTransfer|BrowserInstalledProgram|SystemDrive|InstalledLibrary)' ./runtime ./cmd/wasm
+    -run '^Test(WarpINUI|PresentationTransfer|WarpINInstallation|SystemTransfer|BrowserInstalledProgram|SystemDrive|InstalledLibrary)' ./runtime ./cmd/wasm
 ```
+
+With that environment and a regenerated `demo/`, run
+`PM_TEST_APPS=warpIN node scripts/test-offline.cjs demo --desktop` to check
+the wizard in an offline browser. It uses the local chooser, checks the
+centered guest frame, opens the license page, returns to the welcome page
+and confirms the exit. No installer is included in the demo.
 
 After building the web assets, run `node scripts/test-web.cjs` for JFS
 and `node scripts/test-web.cjs --hpfs` for the alternate geometry. The
