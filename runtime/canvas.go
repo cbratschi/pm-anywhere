@@ -619,7 +619,7 @@ func (p *Presentation) drawItem(v *ClientView, c dialogItem) {
                 return
             }
 
-            if kind == ssIcon {
+            if kind == ssIcon || kind == ssBitmap {
                 v.drawStaticIcon(c, x, y)
 
                 return
@@ -1001,7 +1001,7 @@ func (p *Presentation) drawPushButton(v *ClientView, c dialogItem, y int, presse
     }
 }
 
-// drawStaticIcon centers an SS_ICON resource and emits opaque horizontal runs.
+// drawStaticIcon centers a static image resource and emits opaque horizontal runs.
 // Each control clips to its own rectangle and preserves the background mask.
 func (v *ClientView) drawStaticIcon(item dialogItem, x, y int) {
     if item.icon == nil {

@@ -58,6 +58,7 @@ const (
     ssText         = 1  // SS_TEXT
     ssGroupBox     = 2  // SS_GROUPBOX
     ssIcon         = 3  // SS_ICON
+    ssBitmap       = 4  // SS_BITMAP
     ssFgndRect     = 5  // SS_FGNDRECT
     ssHalftoneRect = 6  // SS_HALFTONERECT
     ssBkgndRect    = 7  // SS_BKGNDRECT

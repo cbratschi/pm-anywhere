@@ -82,3 +82,40 @@ func TestCoreResourceScans(t *testing.T) {
         }
     }
 }
+
+// TestStaticBitmapOrdinal checks that SS_BITMAP loads binary resource IDs
+// from its template module and uses the native dimensions of the picture.
+func TestStaticBitmapOrdinal(t *testing.T) {
+    const (
+        itemBytes  = 30            // Packed DLGTITEM without any trailing text.
+        textLength = 4 * wordBytes // cchText follows status, children and class.
+        textOffset = textLength + wordBytes
+        width      = 3 // Dimensions of coreFixture in pels.
+        height     = 2
+    )
+
+    m := moduleResources(t)
+    module := m.Image.libraries[0].image
+    item := dialogItem{ID: moduleDlgButton, Class: wcStatic, Style: wsVisible | ssBitmap}
+    template := registryDialog([]dialogItem{item}, wsVisible)
+    ordinal := []byte{0xff, moduleResourceID, 0}
+    at := len(template) - itemBytes
+
+    le.PutUint16(template[at + textLength:], uint16(len(ordinal)))
+    le.PutUint16(template[at + textOffset:], uint16(len(template)))
+
+    template = append(template, ordinal...)
+
+    le.PutUint16(template, uint16(len(template)))
+
+    module.resources[resourceID{rtDialog, registryDialogID}] = template
+    module.resources[resourceID{rtBitmap, moduleResourceID}] = coreFixture(bitmapIndexed)
+
+    root := callOrdinal(t, m, "PMWIN.924", hwndDesktop, hwndDesktop, nullPointer, firstDLLHandle, registryDialogID)
+    handle := m.children[pair{root, item.ID}]
+    control, ok := m.activeDialogItem(handle)
+
+    if !ok || control.icon == nil || control.W != width || control.H != height || m.titles[handle] != "" {
+        t.Fatalf("SS_BITMAP did not use the module artwork and dimensions: %+v", control)
+    }
+}

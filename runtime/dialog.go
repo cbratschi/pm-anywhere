@@ -17,7 +17,7 @@ const pixelsPerDialogUnit = 2
 type dialogItem struct {
     ID, Handle, Class, Style int
     X, Y, W, H               int
-    icon                     *image.RGBA // Decoded RT_POINTER for an SS_ICON template item.
+    icon                     *image.RGBA // Decoded RT_POINTER or RT_BITMAP of a static template item.
 }
 
 // FixedDialog reports whether a template or the dialog frame determines
@@ -334,11 +334,19 @@ func (m *Machine) loadDialogTemplate(p params, source *Image, b []byte, associat
         if length > 0 {
             value := b[off : off + length]
 
-            if class == wcStatic && style & staticKindMask == ssIcon {
-                //SS_ICON stores a binary resource ordinal in the text slot
-                if len(value) >= 3 && value[0] == 0xff {
+            kind := style & staticKindMask
+
+            if class == wcStatic && (kind == ssIcon || kind == ssBitmap) {
+                const ordinalMarker = 0xff // Binary prefix before the USHORT resource ID.
+
+                if len(value) >= 1 + wordBytes && value[0] == ordinalMarker {
                     resource := int(le.Uint16(value[1:]))
-                    icon, _ = source.Icon(resource).(*image.RGBA)
+
+                    if kind == ssBitmap {
+                        icon = m.controlBitmap(source, resource)
+                    } else {
+                        icon, _ = source.Icon(resource).(*image.RGBA)
+                    }
                 }
             } else {
                 if i > 0 && bytes.IndexByte(value, substitutionMarker) >= 0 {
@@ -362,6 +370,9 @@ func (m *Machine) loadDialogTemplate(p params, source *Image, b []byte, associat
         //DLGTITEM.cx and cy are signed. Interpret -1 before mapping dialog units
         if class == wcEntryField && style & entryAutoSize != 0 {
             w, h = entryTextSize(text, w, h, pixelsPerDialogUnit)
+        } else if class == wcStatic && icon != nil && style & staticKindMask == ssBitmap {
+            //the dialog template specifies the origin of an unscaled resource
+            w, h = icon.Rect.Dx(), icon.Rect.Dy()
         } else {
             w *= pixelsPerDialogUnit
             h *= pixelsPerDialogUnit

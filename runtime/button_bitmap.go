@@ -50,16 +50,22 @@ func (p *Presentation) loadButtonBitmap(h int, im *Image) {
 
     button.setCaption(c.Style, p.titles[h])
 
-    key := buttonBitmapKey{c.bitmapSource, button.Resource}
+    p.controlBitmap(c.bitmapSource, button.Resource)
+}
 
-    if key.id == nullHandle || p.buttonImages[key] != nil || len(p.buttonImages) >= maxBitmaps {
-        return
+// controlBitmap decodes RT_BITMAP once per module and resource ID for
+// SS_BITMAP and BS_BITMAP. Both controls share the presentation budget.
+func (p *Presentation) controlBitmap(module *Image, resource int) *image.RGBA {
+    key := buttonBitmapKey{module, resource}
+
+    if module == nil || key.id == nullHandle || p.buttonImages[key] != nil || len(p.buttonImages) >= maxBitmaps {
+        return p.buttonImages[key]
     }
 
     source := key.source.ButtonIcon(key.id)
 
     if source == nil {
-        return
+        return nil
     }
 
     bounds := source.Bounds()
@@ -70,7 +76,7 @@ func (p *Presentation) loadButtonBitmap(h int, im *Image) {
     }
 
     if pixels > maxPicturePixels {
-        return
+        return nil
     }
 
     bitmap, ok := source.(*image.RGBA)
@@ -86,6 +92,8 @@ func (p *Presentation) loadButtonBitmap(h int, im *Image) {
     }
 
     p.buttonImages[key] = bitmap
+
+    return bitmap
 }
 
 // DisabledButtonIcon applies the shared grayscale and opacity treatment
