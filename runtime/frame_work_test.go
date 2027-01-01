@@ -156,3 +156,34 @@ func TestFrameWorkerDismissal(t *testing.T) {
         t.Fatal("the dismissed dialog allowed input during the pending commit")
     }
 }
+
+// TestModalSleeper gives a worker whose DosSleep expired inside a modal
+// loop a host turn. It must neither dismiss the dialog nor poll forever.
+func TestModalSleeper(t *testing.T) {
+    m := &Machine{
+        Presentation: newPresentation(),
+        canOpenModal: true,
+        blocked:      []worker{{wake: time.Now().Add(-hostSlice)}},
+    }
+    dialog := &modalDialog{}
+    m.modal = dialog
+    resumed := false
+    m.resume = func() (error, bool) {
+        resumed = len(m.workers) == 1 && m.workers[0].wake.IsZero() && len(m.blocked) == 0
+        m.workers = nil
+
+        return nil, true
+    }
+
+    if delay := m.WakeDelay(); delay != nextTurn {
+        t.Fatalf("expired modal sleep requested a %d ms delay", delay)
+    }
+
+    if _, err := m.WakeWorker(); err != nil {
+        t.Fatal(err)
+    }
+
+    if !resumed || m.modal != dialog || m.WakeDelay() != noWake {
+        t.Fatal("worker lost its wakeup, disturbed the modal owner or kept the host timer alive")
+    }
+}

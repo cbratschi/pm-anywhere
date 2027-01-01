@@ -52,12 +52,18 @@ func (m *Machine) WakeWorker() (bool, error) {
             return false, nil
         }
 
-        if m.Modal() && !m.timerReady(m.queueWait) {
-            //the sequencer belongs to the process even while WinDlgBox owns input
-            m.playElement(time.Now())
-            m.playMusic(time.Now())
+        if m.Modal() {
+            //WinProcessDlg suspends its caller, but other threads keep running
+            now := time.Now()
 
-            return false, nil
+            m.playElement(now)
+            m.playMusic(now)
+            m.pollTimers(now)
+            m.resumeSleepers(now, 0)
+
+            if !m.timerReady(m.queueWait) && (m.workerTIB != nullPointer || len(m.workers) == 0) {
+                return false, nil
+            }
         }
     }
 

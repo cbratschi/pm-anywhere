@@ -106,7 +106,7 @@ const noWake = 0
 // WakeDelay returns the delay in milliseconds until the next worker turn,
 // PM timer, socket completion, video or raster poll, audio refill or MIDI
 // event. Zero means no timer is needed. A modal loop keeps its own PM timers
-// and queued audio active while its owner's message loop is suspended.
+// and process workers active while its owner's message loop is suspended.
 func (m *Machine) WakeDelay() int {
     if m.stopped || m.Busy() {
         return noWake
@@ -161,7 +161,43 @@ func (m *Machine) WakeDelay() int {
         next = timer.next
     }
 
-    if m.Modal() {
+    modal := m.Modal()
+
+    for _, w := range m.blocked {
+        if w.suspended || modal && m.workerTIB != nullPointer {
+            continue
+        }
+
+        if !modal && w.queue != nil && w.queue == m.Presentation {
+            if w.queue.readyFor(w.filter) {
+                return nextTurn
+            }
+
+            if _, timer := w.queue.nextTimer(w.filter); !timer.next.IsZero() &&
+                (next.IsZero() || timer.next.Before(next)) {
+                next = timer.next
+            }
+        }
+
+        if w.pipe != nil && !w.pipe.deadline.IsZero() &&
+            (next.IsZero() || w.pipe.deadline.Before(next)) {
+            next = w.pipe.deadline
+        }
+
+        if !w.wake.IsZero() && (next.IsZero() || w.wake.Before(next)) {
+            next = w.wake
+        }
+
+        //ordinary events use the poll path. Timed mutexes and muxwaits
+        //need a host turn even while all of their peers are idle
+        if (m.mutex[w.event] != nil || m.muxes[w.event] != nil) &&
+            !w.until.IsZero() &&
+            (next.IsZero() || w.until.Before(next)) {
+            next = w.until
+        }
+    }
+
+    if modal {
         return wakeMilliseconds(next)
     }
 
@@ -186,36 +222,6 @@ func (m *Machine) WakeDelay() int {
     if m.mainPipe != nil && !m.mainPipe.deadline.IsZero() &&
         (next.IsZero() || m.mainPipe.deadline.Before(next)) {
         next = m.mainPipe.deadline
-    }
-
-    for _, w := range m.blocked {
-        if !w.suspended && w.queue != nil && w.queue == m.Presentation {
-            if w.queue.readyFor(w.filter) {
-                return nextTurn
-            }
-
-            if _, timer := w.queue.nextTimer(w.filter); !timer.next.IsZero() &&
-                (next.IsZero() || timer.next.Before(next)) {
-                next = timer.next
-            }
-        }
-
-        if !w.suspended && w.pipe != nil && !w.pipe.deadline.IsZero() &&
-            (next.IsZero() || w.pipe.deadline.Before(next)) {
-            next = w.pipe.deadline
-        }
-
-        if !w.suspended && !w.wake.IsZero() && (next.IsZero() || w.wake.Before(next)) {
-            next = w.wake
-        }
-
-        //ordinary events use the poll path. Timed mutexes and muxwaits
-        //need a host turn even while all of their peers are idle
-        if !w.suspended && (m.mutex[w.event] != nil || m.muxes[w.event] != nil) &&
-            !w.until.IsZero() &&
-            (next.IsZero() || w.until.Before(next)) {
-            next = w.until
-        }
     }
 
     return wakeMilliseconds(next)
