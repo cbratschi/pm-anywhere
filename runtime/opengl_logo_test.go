@@ -1,31 +1,39 @@
 package pm
 
 import (
-    "archive/zip"
     "bytes"
     "crypto/sha256"
     "fmt"
     "image"
     "image/color"
     "image/png"
-    "io"
     "os"
-    "runtime"
+    "path/filepath"
     "strings"
     "testing"
     "time"
+
+    "pmanywhere/program"
 )
 
 // TestOpenGLLogoWindow verifies IBM GLUT visual selection, an error-free
 // first frame and mouse-driven later frames through the normal host wake path.
 func TestOpenGLLogoWindow(t *testing.T) {
     const (
-        archive = "../../gllogo-ibm-glut.zip"
-        hash    = "01544daf1776ebbe29a62cb4de0866485e9078b3f0064945149444132965048d"
-        title   = "3D Logo"
+        fixtureFallback = "../.." // Private test archives outside the checkout.
+        archive         = "gllogo-ibm-glut.zip"
+        member          = "gllogo.exe"
+        hash            = "b82a5fbffcf5b7d1ba4189429e23d86ee0fe889072af1c576a5422efe88c8fa5"
+        title           = "3D Logo"
     )
 
-    raw, err := os.ReadFile(archive)
+    root := os.Getenv("PMANYWHERE_GL_FIXTURES")
+
+    if root == "" {
+        root = fixtureFallback
+    }
+
+    raw, err := os.ReadFile(filepath.Join(root, archive))
 
     if os.IsNotExist(err) {
         t.Skip("private original GL Logo/IBM GLUT archive unavailable")
@@ -39,33 +47,21 @@ func TestOpenGLLogoWindow(t *testing.T) {
         t.Fatal("different private original fixture")
     }
 
-    z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+    name, data, err := program.Decode(archive, raw, member)
 
     if err != nil {
         t.Fatal(err)
     }
 
-    files := map[string][]byte{}
+    files, err := program.ArchiveFolder(raw, member)
 
-    for _, member := range z.File {
-        input, err := member.Open()
-
-        if err != nil {
-            t.Fatal(err)
-        }
-
-        files[member.Name], err = io.ReadAll(input)
-
-        input.Close()
-
-        if err != nil {
-            t.Fatal(err)
-        }
+    if err != nil {
+        t.Fatal(err)
     }
 
     useTestEngine(t)
 
-    m, err := NewWithLibraries("GLLOGO.EXE", files["gllogo.exe"], "", map[string][]byte{"GLUT.DLL": files["GLUT.DLL"]})
+    m, err := NewWithDirectory(name, data, "", files.Libraries, files.Directory)
 
     if err != nil {
         t.Fatal(err)
@@ -73,9 +69,15 @@ func TestOpenGLLogoWindow(t *testing.T) {
 
     defer m.Close()
 
-    for _, name := range []string{"ENV.SRC", "FONT.SRC", "STRING.SRC"} {
-        if _, err = m.Drive.Put(name, files[name]); err != nil {
-            t.Fatal(err)
+    if err := files.ApplyMetadata(m.Drive); err != nil {
+        t.Fatal(err)
+    }
+
+    for _, file := range []string{"GLLOGO.EXE", "ENV.SRC", "FONT.SRC", "STRING.SRC", "README"} {
+        list := files.Attributes[file]
+
+        if len(list) == 0 || !bytes.Equal(m.Drive.ExtendedAttributes(file), list) {
+            t.Fatalf("missing or changed original attributes for %s", file)
         }
     }
 
@@ -124,7 +126,7 @@ func TestOpenGLLogoWindow(t *testing.T) {
     save := func(label string, picture *image.RGBA) {
         t.Helper()
 
-        path := "../../gllogo-phase7-" + runtime.GOOS + "-" + label + ".png"
+        path := filepath.Join(t.TempDir(), label + ".png")
         f, err := os.Create(path)
 
         if err != nil {

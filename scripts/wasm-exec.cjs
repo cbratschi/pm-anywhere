@@ -28,6 +28,7 @@ require(path.join(sdk, 'lib', 'wasm', 'wasm_exec.js'));
 async function runTests() {
     const cpu = path.join(__dirname, '../web/vendor/cpu.wasm');
     const fixtures = [
+        'PMANYWHERE_GL_FIXTURES',
         'PMANYWHERE_TEST_4OS2',
         'PMANYWHERE_TEST_BILLARDGL',
         'PMANYWHERE_TEST_BROWSERS',
