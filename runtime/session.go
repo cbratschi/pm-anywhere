@@ -305,10 +305,10 @@ func (d *Drive) PutSessionFile(name string, content, status []byte) error {
     return nil
 }
 
-// startSession handles related VIO commands, the virtual book reader, independent PM launches
-// and the VP debugger's preauthorized MAIN.EXE request. Independent
-// programs can only come from host-selected original images. No request
-// opens a host file.
+// startSession handles related PM startup and VIO commands, the virtual
+// book reader, independent PM launches and the VP debugger's preauthorized
+// MAIN.EXE request. Independent programs must come from host-selected
+// original images. No request opens a host file.
 func (m *Machine) startSession(p params) int {
     const (
         startSize     = 60 // STARTDATA.Length for the flat OS/2 request.
@@ -329,7 +329,11 @@ func (m *Machine) startSession(p params) int {
         return rcAccessDenied
     }
 
-    if m.term == nil && (m.process.sessionID < firstChildSession || m.process.source == nil) {
+    related := m.word(data) >> wordBits == ssfRelatedChild
+    canStartRelated := related && (m.command != nil || m.process.startingPM)
+
+    if m.term == nil && !canStartRelated &&
+        (m.process.sessionID < firstChildSession || m.process.source == nil) {
         return rcAccessDenied
     }
 
@@ -341,15 +345,15 @@ func (m *Machine) startSession(p params) int {
 
     name := m.Drive.resolve(program)
 
-    if m.term != nil {
-        if m.command != nil && m.word(data) >> wordBits == ssfRelatedChild {
-            if m.word(data) & wordMask != startSize || !m.guestBuffer(data, startSize, readAccess) {
-                return rcInvalidParameter
-            }
-
-            return m.startRelatedSession(p, program)
+    if canStartRelated {
+        if m.word(data) & wordMask != startSize || !m.guestBuffer(data, startSize, readAccess) {
+            return rcInvalidParameter
         }
 
+        return m.startRelatedSession(p, program)
+    }
+
+    if m.term != nil {
         if m.systemViewerAvailable(name) {
             if m.term.help != nil || m.word(data) != startSize || !m.guestBuffer(data, startSize, readAccess) {
                 return rcAccessDenied

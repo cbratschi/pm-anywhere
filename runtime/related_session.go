@@ -3,6 +3,8 @@ package pm
 import (
     "strings"
     "time"
+
+    "pmanywhere/internal/hostfile"
 )
 
 // ssfRelatedChild is SSF_RELATED_CHILD in STARTDATA.Related. Independent
@@ -39,9 +41,9 @@ func (m *Machine) relatedProgram(name string) *ChildProgram {
     return nil
 }
 
-// startRelatedSession starts a background VIO command on the virtual
-// drive. The parent owns the termination queue and explicitly authorized
-// command execution before startup. No host shell or path is consulted.
+// startRelatedSession validates a background request on the virtual drive.
+// The parent owns the termination queue. Only command sessions and the
+// initial PM presentation can supply a matching execution context.
 func (m *Machine) startRelatedSession(p params, program string) int {
     const (
         //flat STARTDATA offsets in bytes, including adjacent USHORT fields
@@ -88,6 +90,33 @@ func (m *Machine) startRelatedSession(p params, program string) int {
         return rcFileNotFound
     }
 
+    if m.process.startingPM {
+        //a PM root with command access may also be a graphical launcher
+        var views hostfile.Scope
+
+        defer views.Close()
+
+        image, err := m.Drive.fileView(tool.Name, &views)
+
+        if err != nil {
+            return rcReadFault
+        }
+
+        kind, err := lxAppType(image)
+
+        if err != nil {
+            return rcBadEXEFormat
+        }
+
+        if kind == app32Bit | windowAPI {
+            return m.launchPresentation(p, tool.Name, args, m.word(data + environmentOffset), queue)
+        }
+    }
+
+    if m.command == nil {
+        return rcAccessDenied
+    }
+
     child, rc := m.newTool(tool, args, m.word(data + environmentOffset))
 
     if rc != rcOK {
@@ -130,18 +159,7 @@ func (m *Machine) advanceSessions(waiting *dosQueue, block bool) {
             ready := child.advanceTool()
 
             if child.stopped {
-                if queue.owner == m {
-                    pid := child.word(pib)
-
-                    //CHILDINFO contains two USHORTs, session ID followed by return code
-                    info := pid & wordMask | (child.ExitCode & wordMask) << wordBits
-
-                    queue.enqueue(queueEntry{
-                        pid:        pid,
-                        size:       dwordBytes,
-                        completion: info,
-                    })
-                }
+                m.completeSession(child)
 
                 m.toolsRunning[slot] = nil
 
@@ -171,4 +189,24 @@ func (m *Machine) advanceSessions(waiting *dosQueue, block bool) {
             m.waitForMedia(wake)
         }
     }
+}
+
+// completeSession posts CHILDINFO to the original termination queue.
+// The two USHORTs are the session ID followed by the exit code. A queue
+// recreated under the same name cannot receive an earlier completion.
+func (m *Machine) completeSession(child *Machine) {
+    queue := child.process.termination
+
+    if queue == nil || queue.owner != m {
+        return
+    }
+
+    pid := child.word(pib)
+    info := pid & wordMask | (child.ExitCode & wordMask) << wordBits
+
+    queue.enqueue(queueEntry{
+        pid:        pid,
+        size:       dwordBytes,
+        completion: info,
+    })
 }

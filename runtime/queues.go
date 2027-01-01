@@ -188,6 +188,10 @@ func (m *Machine) readRequest(q *dosQueue, peek bool, p params) int {
         return rcQueueInvalidWait
     }
 
+    if len(q.entries) == 0 && p[5] == dcwwWait && m.waitPresentation(q) {
+        return wait
+    }
+
     if len(q.entries) == 0 && m.command != nil && m.command.related != 0 {
         m.advanceSessions(q, p[5] == dcwwWait)
     }

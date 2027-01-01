@@ -20,11 +20,14 @@ type commandSession struct {
     related int // Active background sessions with a termination queue.
 }
 
-// EnableCommandSession grants this unstarted VIO root access to OS/2 LX
-// programs on its virtual C: drive. Its children have no host file access.
+// EnableCommandSession grants an unstarted VIO root or installed PM root
+// access to guest commands on virtual C:. Only the selected program owns the
+// grant. It cannot be inherited by helpers or used to run host commands.
 func (m *Machine) EnableCommandSession() error {
-    if m.initialized || m.stopped || m.parent != nil || m.term == nil || m.command != nil {
-        return fmt.Errorf("select an unstarted VIO session for commands")
+    installedPM := m.process.boot != nil && m.process.relatedPM == nil && m.Image != nil && m.Image.kind == windowAPI
+
+    if m.initialized || m.stopped || m.parent != nil || m.command != nil || m.term == nil && !installedPM {
+        return fmt.Errorf("select an unstarted VIO session or installed PM program for commands")
     }
 
     m.command = &commandSession{

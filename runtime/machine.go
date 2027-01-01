@@ -368,10 +368,22 @@ func (m *Machine) Stopped() bool {
 }
 
 // Close releases an independent system window or the guest's socket operations,
-// atom tables, saved callback contexts and emulated processor. An application
-// drive may serve several machines. Its owner calls Drive.Close after the
-// last Machine.Close to release any temporary native files.
+// atom tables, saved callback contexts and emulated processor. Closing either
+// a PM startup launcher or its linked child releases both machines. An
+// application drive may serve several machines. Its owner calls Drive.Close
+// after the last Machine.Close to release any temporary native files.
 func (m *Machine) Close() {
+    if pair := m.process.relatedPM; pair != nil {
+        pair.launcher.process.relatedPM = nil
+        pair.child.process.relatedPM = nil
+
+        if m == pair.child {
+            pair.launcher.Close()
+        } else {
+            pair.child.Close()
+        }
+    }
+
     m.network.close()
 
     if m.Presentation != nil && m.find != nil {
@@ -498,10 +510,12 @@ type runLimits struct {
     worker   uintptr       // Root worker instructions per import, zero to use the ordinary limit.
 }
 
-// Run handles pending system window events or advances the guest until it needs a message, keyboard input
-// or a timer, exits or faults. A fault is terminal. Resume a busy tool or
-// startup with Run and a suspended console prompt with ConsoleKey. A PM
-// application gets extra time to build its first frame on a slow CPU.
+// Run handles pending system window events or advances the guest until it
+// needs a message, keyboard input or a timer, exits or faults. A fault is
+// terminal. Resume a busy tool with Run and a suspended console prompt
+// with ConsoleKey. Hosts using RunStartup must continue startup slices
+// with RunStartup. A PM application gets extra time to build its first
+// frame on a slow CPU.
 // A later event can use the same allowance if it creates new windows.
 // On return to the same interactive client, deliver any deferred mouse release.
 func (m *Machine) Run() error {
@@ -519,6 +533,10 @@ func (m *Machine) Run() error {
 
     if err := m.runStep(); err != nil {
         return err
+    }
+
+    if m.stopped && m.process.relatedPM != nil && m.process.relatedPM.child == m {
+        return m.finishPresentation()
     }
 
     if release := m.pendingRelease; release != nil && !m.Busy() {
@@ -1088,6 +1106,11 @@ func (m *Machine) execute() bool {
     commandBatch := limit == batchInstructions && m.command != nil && m.atMainRoot() &&
         m.parent == nil && m.toolUntil.IsZero() && !m.Profile.TimedJobs && m.outputWait > 0
 
+    //a synchronous PM startup may unpack its program before creating a
+    //message queue. Charge each slice to the same finite launch budget.
+    startup := m.process.startingPM && !m.interactive.enabled && !m.manualFrame &&
+        !m.Profile.TimedJobs && m.depth == rootDepth && m.atThreadRoot()
+
     if computing {
         limit = m.workerInstructions
     } else if consoleMain {
@@ -1354,9 +1377,8 @@ func (m *Machine) execute() bool {
         }
 
         if rc == ucSuccess && pc != nullPointer && !m.process.exiting {
-            //an explicit terminal command can compute across CPU slices
-            //each continuation spends another dispatch under the same job deadline
-            if commandBatch {
+            //the next iteration still checks the dispatch budget and deadline
+            if commandBatch || startup {
                 continue
             }
 

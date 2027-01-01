@@ -252,6 +252,14 @@ func (m *Machine) SnapshotSystem() (VolumeImage, error) {
         return VolumeImage{}, fmt.Errorf("finish an installed program before saving the system drive")
     }
 
+    if session := m.process.relatedPM; session != nil {
+        //a loader context for an extracted program does not turn an archive
+        //into an installed system. Its owner must have finished cleanup too.
+        if session.launcher.process.boot == nil || !session.launcher.Stopped() {
+            return VolumeImage{}, fmt.Errorf("finish the installed launcher before saving the system drive")
+        }
+    }
+
     return m.Drive.SnapshotVolume("C")
 }
 

@@ -288,7 +288,7 @@ func (m *Machine) resumePipeChild() {
 // toolSlotTaken checks the session-wide PID reservation, including the exit
 // results retained by each parent until DosWaitChild collects them.
 func (m *Machine) toolSlotTaken(slot int) bool {
-    if m.toolsRunning[slot] != nil {
+    if m.toolsRunning[slot] != nil || m.process.relatedPM != nil && slot == presentationSlot {
         return true
     }
 
