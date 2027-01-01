@@ -76,7 +76,7 @@ In File Browser, expand `C:\` and open `NOTES.TXT`. Switch to Bitmap Viewer and 
 - **Windows** — Drag the EXE onto `PMAnywhere.exe` in the [native package](#choose-a-package).
 - **Linux or macOS** — Run `./pm ./APP.EXE` in the extracted package.
 
-[Seamless mode](#seamless-mode) · [The story](#why-pm-anywhere-exists) · [Architecture](#how-it-works) · [Packages](#choose-a-package) · [Examples](#launch-the-examples) · [User guide](docs/guide.md) · [Build](#build-from-source) · [Contribute](#development) · [Licenses](#distribution-and-licenses)
+[Seamless mode](#seamless-mode) · [The story](#why-pm-anywhere-exists) · [Sponsoring](#sponsoring) · [Architecture](#how-it-works) · [Packages](#choose-a-package) · [Examples](#launch-the-examples) · [User guide](docs/guide.md) · [Build](#build-from-source) · [Contribute](#development) · [Licenses](#distribution-and-licenses)
 
 ## Why PM Anywhere exists
 
@@ -97,6 +97,12 @@ In 1999 and 2000, I was part of the [Odin32 team](https://github.com/netlabsorg/
 Take the little **+** next to a folder in File Browser. Windows counts pixels from the top left. OS/2 counts from the bottom left. As we found in Odin, [converting a point differs from converting a rectangle](https://github.com/netlabsorg/odin32/blob/master/doc/ChangeLog-1999#L40-L47). Get that wrong by one pixel and a click on the edge of the **+** can miss.
 
 That’s the kind of detail I love getting right. PM Anywhere is my project, from the original idea to the design of the runtime. Codex 6.3 Astra helped me with the implementation.
+
+## Sponsoring
+
+Thanks to [appamics](https://appamics.com/) for sponsoring PM Anywhere.
+
+If you’d like to sponsor the project, [email me](mailto:christoph@bratschi.net?subject=PM%20Anywhere%20sponsorship).
 
 ## How it works
 
