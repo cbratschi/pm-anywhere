@@ -5,8 +5,9 @@ import (
     "time"
 )
 
-// frameCalls bounds a manual frame's initial control notifications and each
-// subsequent interaction, including nested guest callbacks.
+// frameCalls bounds the first PM frame's registration and control
+// notifications, including nested callbacks. Manual frames retain this
+// budget on subsequent interactions.
 const frameCalls = 80000
 
 // manualFrameLimits allows for slower x86 translation in WebAssembly.
@@ -125,6 +126,7 @@ func (m *Machine) loadFrameResources(frame, flags, module, resource int) {
 // with four bytes of creation flags immediately after the two-byte size.
 func (m *Machine) attachFrame(handle, data int) {
     m.manualFrame = true
+    m.frameReserve = 0
     m.sizes[handle] = m.sizes[m.frameHWND]
     m.frameHWND = handle
 

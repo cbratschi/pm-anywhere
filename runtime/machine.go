@@ -117,6 +117,7 @@ type Machine struct {
     // Resource accounting spans all synchronous callbacks in a single Run.
     deadline           time.Time
     windowAllowance    time.Duration // Time reserved for the first window created during a PM input event.
+    frameReserve       int           // One-time dispatch reserve for creating the initial top-level PM frame.
     readAllowance      time.Duration // One first-read extension, cleared on input or growing output.
     outputWait         time.Duration // Additional time after a growing file write, zero for ordinary input.
     budget             int
@@ -488,6 +489,7 @@ type exited struct{}
 // between successive blocks. Background PM worker roots can use a larger
 // instruction count without granting more time to the host request.
 type runLimits struct {
+    frame    int           // Total call limit available if startup reaches WinCreateStdWindow.
     action   time.Duration // Time to reach the first input wait or output checkpoint.
     window   time.Duration // One extra interval for building controls after startup.
     read     time.Duration // One extra interval when a request reads data from a virtual file.
@@ -564,6 +566,7 @@ func (m *Machine) runStep() error {
         if m.initialized {
             limits.window = frameTime - limits.action
         } else {
+            limits.frame = frameCalls
             limits.action = frameTime
         }
     }
@@ -694,6 +697,7 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
         m.jobEnd = now.Add(jobLimit)
         m.deadline = now.Add(limits.action)
         m.windowAllowance = limits.window
+        m.frameReserve = max(0, limits.frame - calls)
         m.readAllowance = limits.read
         m.outputWait = limits.progress
         m.budget = calls

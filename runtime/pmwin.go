@@ -182,6 +182,12 @@ func (m *Machine) writeInitialPosition(address, handle, width, height int) {
 func (m *Machine) standardWindow(p params, class classReference) int {
     className, caption, resourceID, clientOut := p[3], p[4], p[7], p[8]
 
+    if m.frameReserve > 0 && !m.process.exiting {
+        //class registration and child creation share the same bounded first-frame budget
+        m.budget += m.frameReserve
+        m.frameReserve = 0
+    }
+
     if m.previous != nil && m.destroying[m.frameHWND] {
         m.previous.serial = m.serial
         m.previous.timerSerial = m.timerSerial

@@ -492,3 +492,35 @@ func TestDelegatedControl(t *testing.T) {
         }
     }
 }
+
+// TestFirstFrameReserve requires a successful top-level window request
+// before releasing the remaining first-frame allowance. A second request
+// cannot replenish the budget, even during the same startup turn.
+func TestFirstFrameReserve(t *testing.T) {
+    const (
+        calls   = 900                         // Remaining dispatches in a partly consumed startup turn.
+        reserve = 1600                        // Unused calls reserved for frame and control creation.
+        invalid = systemClassPrefix | wcFrame // Not a legal client class.
+    )
+
+    m := newAPIMachine(t)
+    m.Image.kind = windowAPI
+    m.budget = calls
+    m.frameReserve = reserve
+
+    if m.winCreateStdWindow(params{hwndDesktop, wsVisible, nullPointer, invalid}) != nullHandle ||
+        m.budget != calls || m.frameReserve != reserve {
+        t.Fatal("invalid frame request released the creation reserve")
+    }
+
+    if m.winCreateStdWindow(params{hwndDesktop}) == nullHandle ||
+        m.budget != calls + reserve || m.frameReserve != 0 {
+        t.Fatal("first frame did not release the outstanding creation reserve")
+    }
+
+    m.budget--
+
+    if m.winCreateStdWindow(params{hwndDesktop}) == nullHandle || m.budget != calls + reserve - 1 {
+        t.Fatal("subsequent frame changed the remaining dispatch budget")
+    }
+}
