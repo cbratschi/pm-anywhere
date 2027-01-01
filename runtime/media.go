@@ -1,6 +1,7 @@
 package pm
 
 import (
+    "fmt"
     "runtime"
     "strings"
     "time"
@@ -16,9 +17,13 @@ const (
     sectorsPerTrack = 128
     sectorBytes     = 512
 
-    diskRate = 32 << 20 // Bytes per second transferred by a virtual disk.
-    cdRate   = 8 << 20  // Bytes per second transferred by the optical drive.
-    portRate = 64 << 20 // Bytes per second on the programmed I/O bus.
+    diskRate = 32 * bytesPerMiB // Bytes per second transferred by a virtual disk.
+    cdRate   = 8 * bytesPerMiB  // Bytes per second transferred by the optical drive.
+    portRate = 64 * bytesPerMiB // Bytes per second on the programmed I/O bus.
+
+    diskSeek         = 8 * time.Millisecond  // Modeled seek beyond the adjacent cylinder.
+    adjacentCylinder = 1                     // No seek charge between neighbors in the optional model.
+    opticalSeek      = 60 * time.Millisecond // Modeled nonsequential CD seek.
 
     opticalDisk   = 4 // One-based number of D: when no user volume occupies it.
     cdManager     = 0x610
@@ -27,10 +32,22 @@ const (
     cdSectorBytes = 2048
 )
 
+// MediaPacingNotice describes the simulated rates for both host adapters.
+// Show it only when the host explicitly selects the compatibility model.
+func MediaPacingNotice() string {
+    return fmt.Sprintf(
+        "Virtual media pacing enabled. Disk %d MiB/s, CD %d MiB/s, programmed I/O %d MiB/s, simulated seeks.",
+        diskRate / bytesPerMiB,
+        cdRate / bytesPerMiB,
+        portRate / bytesPerMiB,
+    )
+}
+
 // virtualMedia tracks per-process device opens and the optical byte offset.
 // Reads share an empty extent. No guest writes can reach a mounted folder.
 type virtualMedia struct {
     disks   [diskCount]bool
+    warned  [diskCount]bool // The session owner reports each crossed boundary once.
     manager bool
     optical bool
     offset  int               // Byte offset in the read-only optical disc.
@@ -39,14 +56,19 @@ type virtualMedia struct {
     ready   map[int]time.Time // Pending read completion by guest thread ID.
 }
 
+// mediaChunkBytes bounds the reusable transfer buffer, never a CD read.
+// Its size must cover at least one complete disk track.
+const mediaChunkBytes = 128 << 10
+
 // emptyExtent supplies read-only zero sectors for all virtual devices.
 // Keep the buffer separate from the Go pointers in virtualMedia for cgo.
-var emptyExtent [128 * 1024]byte
+var emptyExtent [mediaChunkBytes]byte
 
-// scheduleRead paces guest transfers at virtual controller speeds. Without
-// device latency, memory copies can wrap a timed reader's 32-bit byte count.
+// scheduleRead optionally models controller throughput and seek latency.
+// Unpaced reads can wrap a timed reader's 32-bit byte count. Only the
+// host can opt into pacing, and regular file transfers never use it.
 func (m *Machine) scheduleRead(size, rate int, seek time.Duration) {
-    if !m.atThreadRoot() || (m.workerID == 0 && m.toolUntil.IsZero()) {
+    if !m.Profile.PaceMedia || m.media == nil || !m.atThreadRoot() || (m.workerID == mainThreadID && m.toolUntil.IsZero()) {
         return
     }
 
@@ -143,43 +165,65 @@ func (m *Machine) pauseForRead(now time.Time) bool {
 // physicalDisk counts the virtual disks, opens one by number or releases it.
 // The OS/2 interface passes 16-bit handles even for 32-bit callers.
 func (m *Machine) physicalDisk(p params) int {
+    const (
+        countPartitionableDisks = 1         // INFO_COUNT_PARTITIONABLE_DISKS
+        getIOCTLHandle          = 2         // INFO_GETIOCTLHANDLE
+        freeIOCTLHandle         = 3         // INFO_FREEIOCTLHANDLE
+        diskNameBytes           = len("1:") // One-based drive number and colon.
+        noDevices               = 0         // Ordinary sessions attach no disk controllers.
+    )
+
     switch p[0] {
-        case 1:
-            if p[1] == 0 || p[2] < 2 {
+        case countPartitionableDisks:
+            if p[1] == nullPointer || p[2] < wordBytes {
                 return rcInvalidParameter
             }
 
-            count := byte(0)
+            if !m.guestBuffer(p[1], wordBytes, writeAccess) {
+                return rcInvalidAddress
+            }
+
+            count := noDevices
 
             if m.media != nil {
                 count = diskCount
             }
 
-            m.write(p[1], []byte{count, 0})
+            m.putShort(p[1], count)
 
-        case 2:
-            if m.media == nil || p[1] == 0 || p[2] < 2 || p[3] == 0 || p[4] < 2 {
+        case getIOCTLHandle:
+            if m.media == nil ||
+                p[1] == nullPointer || p[2] < wordBytes ||
+                p[3] == nullPointer || p[4] < diskNameBytes {
                 return rcInvalidParameter
             }
 
-            name := m.read(p[3], 2)
+            if !m.guestBuffer(p[3], diskNameBytes, readAccess) ||
+                !m.guestBuffer(p[1], wordBytes, writeAccess) {
+                return rcInvalidAddress
+            }
+
+            name := m.read(p[3], diskNameBytes)
             index := int(name[0]) - '1'
 
             if index < 0 || index >= diskCount || name[1] != ':' {
                 return rcInvalidDrive
             }
 
-            handle := diskHandle + index
+            m.putShort(p[1], diskHandle + index)
+
             m.media.disks[index] = true
 
-            m.write(p[1], []byte{byte(handle), byte(handle >> 8)})
-
-        case 3:
-            if m.media == nil || p[3] == 0 || p[4] < 2 {
+        case freeIOCTLHandle:
+            if m.media == nil || p[3] == nullPointer || p[4] < wordBytes {
                 return rcInvalidParameter
             }
 
-            index := int(le.Uint16(m.read(p[3], 2))) - diskHandle
+            if !m.guestBuffer(p[3], wordBytes, readAccess) {
+                return rcInvalidAddress
+            }
+
+            index := int(le.Uint16(m.read(p[3], wordBytes))) - diskHandle
 
             if index < 0 || index >= diskCount || !m.media.disks[index] {
                 return rcInvalidHandle
@@ -191,7 +235,7 @@ func (m *Machine) physicalDisk(p params) int {
             return rcInvalidParameter
     }
 
-    return 0
+    return rcOK
 }
 
 // openDevice reserves the virtual CD manager and a direct-access D: handle
@@ -221,20 +265,48 @@ func (m *Machine) openDevice(name string, mode int) int {
     return nullHandle
 }
 
+// warnDiskEnd reports an out-of-range cylinder to the host even when the
+// child that requested it exits successfully. It never changes guest output.
+func (m *Machine) warnDiskEnd(index int, cylinder uint16) {
+    owner := m
+
+    for owner.parent != nil {
+        owner = owner.parent
+    }
+
+    if owner.MediaWarning == nil || owner.media == nil || owner.media.warned[index] {
+        return
+    }
+
+    owner.media.warned[index] = true
+
+    owner.MediaWarning(fmt.Sprintf(
+        "Read past the end of virtual disk %d. Requested cylinder %d, last cylinder %d. The transfer failed.",
+        index + 1,
+        cylinder,
+        diskCylinders - 1,
+    ))
+}
+
 // deviceControl answers the disk geometry, track read and CD identification
 // requests. Output lengths and pointers are checked before writing guest data.
 func (m *Machine) deviceControl(p params) int {
+    const (
+        physicalDisk = 0x09 // IOCTL_PHYSICALDISK
+        readTrack    = 0x64 // PDSK_READPHYSTRACK
+    )
+
     media := m.media
 
     if media == nil {
-        return 1
+        return rcInvalidFunction
     }
 
     var data []byte
     var track int
 
     switch p[1] {
-        case 9:
+        case physicalDisk:
             index := p[0] - diskHandle
 
             if index < 0 || index >= diskCount || !media.disks[index] {
@@ -252,20 +324,44 @@ func (m *Machine) deviceControl(p params) int {
                     le.PutUint16(data[4:], diskHeads)
                     le.PutUint16(data[6:], sectorsPerTrack)
 
-                case 0x64:
-                    if p[3] == 0 || p[4] < 9 {
+                case readTrack:
+                    //packed TRACKLAYOUT starts with a BYTE and four USHORTs
+                    const (
+                        headOffset     = 1 // Skip bCommand.
+                        cylinderOffset = headOffset + wordBytes
+                        firstOffset    = cylinderOffset + wordBytes
+                        countOffset    = firstOffset + wordBytes
+                        trackHeader    = countOffset + wordBytes
+                        sectorEntry    = 2 * wordBytes // Sector number and size in TrackTable.
+                    )
+
+                    if p[3] == nullPointer || p[4] < trackHeader {
                         return rcInvalidParameter
                     }
 
-                    layout := m.read(p[3], 9)
-                    head := le.Uint16(layout[1:])
-                    cylinder := le.Uint16(layout[3:])
-                    first := int(le.Uint16(layout[5:]))
-                    count := int(le.Uint16(layout[7:]))
+                    if !m.guestBuffer(p[3], trackHeader, readAccess) {
+                        return rcInvalidAddress
+                    }
 
-                    if head >= diskHeads || cylinder >= diskCylinders ||
-                        count < 1 || first + count > sectorsPerTrack || p[4] < 9 + 4 * (first + count) {
+                    layout := m.read(p[3], trackHeader)
+                    head := le.Uint16(layout[headOffset:])
+                    cylinder := le.Uint16(layout[cylinderOffset:])
+                    first := int(le.Uint16(layout[firstOffset:]))
+                    count := int(le.Uint16(layout[countOffset:]))
+                    required := trackHeader + sectorEntry * (first + count)
+
+                    if cylinder >= diskCylinders {
+                        m.warnDiskEnd(index, cylinder)
+
                         return rcInvalidParameter
+                    }
+
+                    if head >= diskHeads || count < 1 || first + count > sectorsPerTrack || p[4] < required {
+                        return rcInvalidParameter
+                    }
+
+                    if !m.guestBuffer(p[3] + trackHeader, required - trackHeader, readAccess) {
+                        return rcInvalidAddress
                     }
 
                     data = emptyExtent[:count * sectorBytes]
@@ -302,17 +398,23 @@ func (m *Machine) deviceControl(p params) int {
             return 1
     }
 
-    if p[6] == 0 || p[7] < len(data) {
+    if p[6] == nullPointer || p[7] < len(data) {
         return rcInvalidParameter
     }
 
-    if p[1] == 9 && p[2] == 0x64 {
+    //a rejected read must neither move the virtual head nor consume time
+    if !m.guestBuffer(p[6], len(data), writeAccess) ||
+        p[8] != nullPointer && !m.guestBuffer(p[8], dwordBytes, writeAccess) {
+        return rcInvalidAddress
+    }
+
+    if p[1] == physicalDisk && p[2] == readTrack {
         var seek time.Duration
 
         index := p[0] - diskHandle
 
-        if delta := track - media.track[index]; delta < -1 || delta > 1 {
-            seek = 8 * time.Millisecond
+        if delta := track - media.track[index]; delta < -adjacentCylinder || delta > adjacentCylinder {
+            seek = diskSeek
         }
 
         media.track[index] = track
@@ -322,11 +424,11 @@ func (m *Machine) deviceControl(p params) int {
 
     m.write(p[6], data)
 
-    if p[8] != 0 {
+    if p[8] != nullPointer {
         m.words(p[8], len(data))
     }
 
-    return 0
+    return rcOK
 }
 
 // opticalBytes is the total addressable size of the read-only CD in bytes.
@@ -395,8 +497,9 @@ func (m *Machine) seekOptical(p params) int {
     return rcOK
 }
 
-// readOptical reads at most one extent, stopping at the end of the disc and
-// scheduling the modeled transfer delay.
+// readOptical fills the guest buffer up to the end of the disc. One
+// request schedules at most one optional delay, regardless of chunk count.
+// Validate the whole destination before writing the first sector.
 func (m *Machine) readOptical(p params) int {
     if !m.validOptical(p[0]) {
         return rcInvalidHandle
@@ -404,15 +507,21 @@ func (m *Machine) readOptical(p params) int {
 
     media := m.media
 
-    const opticalSeek = 60 * time.Millisecond // Simulated nonsequential CD seek.
-
     count := min(p[2], opticalBytes - media.offset)
 
-    if count < 0 || count > len(emptyExtent) || p[1] == nullPointer || p[3] == nullPointer {
+    if count < 0 || p[1] == nullPointer || !m.guestBuffer(p[3], dwordBytes, writeAccess) ||
+        count > 0 && !m.guestBuffer(p[1], count, writeAccess) {
         return rcInvalidParameter
     }
 
-    m.write(p[1], emptyExtent[:count])
+    for offset := 0; offset < count; {
+        size := min(len(emptyExtent), count - offset)
+
+        m.write(p[1] + offset, emptyExtent[:size])
+
+        offset += size
+    }
+
     m.words(p[3], count)
 
     if count > 0 {

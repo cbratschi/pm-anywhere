@@ -14,10 +14,11 @@ import (
 // sysbenchResult preserves the guest's expanded rows and wall time. Startup,
 // result expansion and shutdown are outside the timed interval.
 type sysbenchResult struct {
-    Host    string   `json:"host"`
-    Title   string   `json:"title"`
-    Seconds float64  `json:"seconds"`
-    Rows    []string `json:"rows"`
+    Host        string   `json:"host"`
+    Title       string   `json:"title"`
+    Seconds     float64  `json:"seconds"`
+    Rows        []string `json:"rows"`
+    MediaPacing bool     `json:"mediaPacing"` // Only synthetic controllers are paced.
 }
 
 // TestSysbenchAll runs the original Do all tests command on the native CPU
@@ -50,6 +51,10 @@ func TestSysbenchAll(t *testing.T) {
         now := time.Now()
 
         if !now.Before(next) {
+            if strings.Contains(m.Console(), diskReadError) {
+                t.Fatal("a raw disk read failed, refusing to save scores")
+            }
+
             t.Logf("%s  %s", now.Sub(started).Round(time.Second), m.Title())
 
             next = now.Add(30 * time.Second)
@@ -76,11 +81,16 @@ func TestSysbenchAll(t *testing.T) {
         t.Fatal("unexpected notices", dialogs)
     }
 
+    if strings.Contains(m.Console(), diskReadError) {
+        t.Fatal("a raw disk read failed, refusing to save scores")
+    }
+
     result := sysbenchResult{
-        Host:    runtime.GOOS + "/" + runtime.GOARCH,
-        Title:   m.Title(),
-        Seconds: elapsed.Seconds(),
-        Rows:    sysbenchRows(t, m),
+        Host:        runtime.GOOS + "/" + runtime.GOARCH,
+        Title:       m.Title(),
+        Seconds:     elapsed.Seconds(),
+        Rows:        sysbenchRows(t, m),
+        MediaPacing: m.Profile.PaceMedia,
     }
 
     if err := result.validate(); err != nil {
@@ -117,6 +127,10 @@ func (r sysbenchResult) validate() error {
     values, totals := 0, 0
 
     for _, line := range r.Rows {
+        if failedDiskScore.MatchString(line) {
+            return fmt.Errorf("invalid simultaneous disk measurement: %s", line)
+        }
+
         match := numeric.FindStringSubmatch(line)
 
         if match == nil {
@@ -135,4 +149,27 @@ func (r sysbenchResult) validate() error {
     }
 
     return nil
+}
+
+// TestSysbenchDiskResults rejects a numeric-looking disk failure even if
+// the helper message is unavailable. Unrelated zeroes remain valid.
+func TestSysbenchDiskResults(t *testing.T) {
+    const (
+        failedRate  = "Disk 39-1:  1024 MB   :        0.000    Megabytes/second"
+        failedTotal = "Total                 :        0.000    Simultaneous I/O-marks"
+        validRate   = "Disk 39-1:  1024 MB   :       23.633    Megabytes/second"
+        validLoad   = "CD-ROM use CPU load   :        0.000    percent"
+    )
+
+    for _, row := range []string{failedRate, failedTotal} {
+        r := sysbenchResult{Rows: []string{row}}
+
+        if err := r.validate(); err == nil || !strings.Contains(err.Error(), row) {
+            t.Fatal("missed failed disk measurement", row, err)
+        }
+    }
+
+    if failedDiskScore.MatchString(validRate) || failedDiskScore.MatchString(validLoad) {
+        t.Fatal("valid measurement rejected")
+    }
 }

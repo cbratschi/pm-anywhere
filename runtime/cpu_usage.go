@@ -62,7 +62,8 @@ func (u cpuUsage) writeCounters(record []byte, now time.Time) {
 
 // cpuCounters enables or reads the virtual CPU counters for DosPerfSysCall.
 // Each processor contributes one CPUUTIL record. A child samples its parent.
-// Invalid arguments return ERROR_INVALID_PARAMETER without a write.
+// Invalid commands return ERROR_INVALID_PARAMETER. An inaccessible
+// destination returns ERROR_INVALID_ADDRESS without a partial record.
 func (m *Machine) cpuCounters(p params) int {
     const (
         enable = 0x60 // Enable CPU accounting for the calling session.
@@ -88,8 +89,14 @@ func (m *Machine) cpuCounters(p params) int {
         owner = m.parent
     }
 
+    size := owner.Processors() * cpuCounterBytes
+
+    if !m.guestBuffer(p[1], size, writeAccess) {
+        return rcInvalidAddress
+    }
+
     now := time.Now()
-    data := make([]byte, owner.Processors() * cpuCounterBytes)
+    data := make([]byte, size)
 
     owner.usage.writeCounters(data, now)
 

@@ -2,13 +2,19 @@ package pm
 
 import (
     "bytes"
+    "flag"
     "image"
+    "regexp"
     "strings"
     "testing"
     "time"
 
     "pmanywhere/program"
 )
+
+// paceBenchmarkMedia selects the launcher's optional controller timing
+// model for both focused SysBench checks and the complete benchmark.
+var paceBenchmarkMedia = flag.Bool("pace-media", false, "simulate virtual controller timing in SysBench tests")
 
 // sysbenchExpandAll and sysbenchAcceptSettings identify the commands in
 // the original SysBench results menu and configuration notebook.
@@ -30,6 +36,12 @@ func loadSysbench(t *testing.T) *Machine {
     }
 
     m.Profile = BenchmarkProfile()
+    m.Profile.PaceMedia = *paceBenchmarkMedia
+
+    if m.Profile.PaceMedia {
+        t.Log(MediaPacingNotice())
+    }
+
     m.Tools, err = program.SysbenchFiles(m.Drive, archive)
 
     if err != nil {
@@ -429,8 +441,19 @@ func TestSysbenchCounterHelper(t *testing.T) {
     }
 }
 
+// diskReadError is the original DISKIT.EXE message. A read past the
+// advertised geometry can still return a successful process exit code.
+const diskReadError = "Disk read error."
+
+// failedDiskScore recognizes the numeric placeholders printed by the
+// simultaneous I/O test on failure. A zero CPU load is still a valid score.
+var failedDiskScore = regexp.MustCompile(
+    `^\s*(Disk .+?:\s+0+\.0+\s+Megabytes/second|Total\s*:\s+0+\.0+\s+Simultaneous I/O-marks)\s*$`,
+)
+
 // TestSysbenchParallelIO checks that two real helpers run in overlapping
-// turns and that SysBench receives both exit codes and computes a total.
+// turns. On fast unpaced systems a helper may reach the end of a disk
+// before its timer fires. Verify that failure instead of accepting a zero.
 func TestSysbenchParallelIO(t *testing.T) {
     if testing.Short() {
         t.Skip("requires a ten-second guest measurement")
@@ -440,7 +463,16 @@ func TestSysbenchParallelIO(t *testing.T) {
 
     confirmSysbench(t, m)
 
-    if err := m.Command(5190); err != nil {
+    const simultaneousIO = 5190 // Disk I/O, Simultaneous I/O test.
+
+    warnings := 0
+    m.MediaWarning = func(message string) {
+        warnings++
+
+        t.Log(message)
+    }
+
+    if err := m.Command(simultaneousIO); err != nil {
         t.Fatal(err)
     }
 
@@ -467,21 +499,46 @@ func TestSysbenchParallelIO(t *testing.T) {
         t.Fatal(err)
     }
 
-    scores := 0
+    var rates, failed int
+
+    total, zeroTotal := false, false
 
     for _, line := range sysbenchRows(t, m) {
-        if (strings.HasPrefix(line, "Disk ") && strings.Contains(line, "Megabytes/second")) ||
-            strings.Contains(line, "Simultaneous I/O-marks") {
-            if strings.Contains(line, "--.---") {
-                t.Fatal("missing result", line)
-            }
+        switch {
+            case strings.HasPrefix(line, "Disk ") && strings.Contains(line, "Megabytes/second"):
+                rates++
 
-            scores++
+                if failedDiskScore.MatchString(line) {
+                    failed++
+                }
+
+            case strings.Contains(line, "Simultaneous I/O-marks"):
+                total = true
+                zeroTotal = failedDiskScore.MatchString(line)
+
+            default:
+                continue
         }
+
+        if strings.Contains(line, "--.---") {
+            t.Fatal("missing result", line)
+        }
+
+        t.Log(line)
     }
 
-    if scores != 3 {
-        t.Fatalf("found %d of 3 simultaneous I/O results", scores)
+    if rates != diskCount || !total || zeroTotal != (failed == rates) {
+        t.Fatal("inconsistent simultaneous I/O results", rates, total, failed, zeroTotal)
+    }
+
+    errors := strings.Count(m.Console(), diskReadError)
+
+    if failed != errors || errors != warnings || m.Profile.PaceMedia && failed != 0 {
+        t.Fatalf("%d zero disk rates, %d guest errors, %d boundary warnings", failed, errors, warnings)
+    }
+
+    if failed != 0 {
+        t.Log("Verified end-of-disk handling. No valid simultaneous I/O score.")
     }
 }
 

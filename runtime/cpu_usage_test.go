@@ -126,3 +126,41 @@ func TestVirtualCPUCounters(t *testing.T) {
         t.Fatal("invalid command or destination accepted")
     }
 }
+
+// TestCPUCounterTransfer checks the complete CPUUTIL destination before
+// writing the first field. No bytes may change when the final field is
+// on a read-only or reserved page, in either controller timing mode.
+func TestCPUCounterTransfer(t *testing.T) {
+    const (
+        readCPU = 0x63 // DosPerfSysCall CPU utilization query.
+        output  = rasterPage
+        span    = 2 * page   // A separate page for the last counter.
+        marker  = 0xcafefeed // Preserved on a rejected query.
+    )
+
+    m := newAPIMachine(t)
+
+    if m.dosAllocMem(params{output, span, dataPermissions | pagCommit}) != rcOK {
+        t.Fatal("could not allocate the CPU counter buffer")
+    }
+
+    boundary := m.word(output) + page
+    start := boundary + cpuValueBytes - cpuCounterBytes * m.Processors()
+
+    m.words(start, marker)
+
+    for _, rights := range []int{readAccess, pagDecommit} {
+        if m.dosSetMem(params{boundary, page, rights}) != rcOK {
+            t.Fatal("could not change CPU counter buffer protection")
+        }
+
+        for _, paced := range []bool{false, true} {
+            m.Profile.PaceMedia = paced
+
+            if rc := m.dosPerfSysCall(params{readCPU, start}); rc != rcInvalidAddress ||
+                m.word(start) != marker {
+                t.Fatalf("partial CPU counter write, rights %#x, paced=%v: %d", rights, paced, rc)
+            }
+        }
+    }
+}

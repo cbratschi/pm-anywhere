@@ -90,6 +90,9 @@ type Machine struct {
 
     // Trace receives API names and the first five raw stack words when set.
     Trace io.Writer
+    // MediaWarning receives at most one end-of-disk warning per virtual
+    // disk for this session and its helpers. Do not reenter the guest.
+    MediaWarning func(string)
     // Choose handles WinFileDlg. Return a virtual path or "" to cancel.
     // It may import a file into Drive but must not re-enter Run.
     Choose func() string
@@ -708,7 +711,7 @@ func (m *Machine) run(limits runLimits, calls int, instructions uintptr) error {
     }
 
     workerFrames := runtime.GOOS == "js" && m.AsyncFrames && (m.parallel != nil || m.rasterClient())
-    mediaWaits := runtime.GOOS == "js" && m.Profile.VirtualMedia
+    mediaWaits := runtime.GOOS == "js" && m.Profile.VirtualMedia && m.Profile.PaceMedia
 
     if !m.interactive.enabled && !m.canOpenModal && !m.AsyncStartup &&
         !workerFrames && !mediaWaits && !m.Profile.TimedJobs {

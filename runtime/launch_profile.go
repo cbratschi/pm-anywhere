@@ -10,12 +10,14 @@ import (
 // authorizes an executable or exposes a host file, drive or physical device.
 type LaunchProfile struct {
     TimedJobs       bool // Poll the host during long worker jobs and use finite per-job deadlines.
-    ExtendedScratch bool // Permit volatile guest writes up to twice the reported guest RAM per file.
+    ExtendedScratch bool // Raise the portable volatile file allowance to 128 MiB.
+    PaceMedia       bool // Opt into modeled seek and transfer delays on synthetic devices only.
     VirtualMedia    bool // Attach read-only simulated hard disks and an optical disc if D: is free.
 }
 
 // BenchmarkProfile returns the timed execution, storage and device settings
-// for benchmarks. The host must separately authorize any guest helpers.
+// for benchmarks. The host must separately authorize any guest helpers
+// and opt into simulated controller speeds.
 func BenchmarkProfile() LaunchProfile {
     return LaunchProfile{
         TimedJobs:       true,
