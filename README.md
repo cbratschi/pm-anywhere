@@ -6,13 +6,15 @@
 
 [![Launch desktop](docs/launch-desktop.svg)](https://cbratschi.github.io/pm-anywhere/) &ensp; [![Open Pascal Playground](docs/launch-playground.svg)](https://cbratschi.github.io/pm-anywhere/playground/)
 
+[<img src="docs/releases/pm-anywhere-1.4-box.webp" width="30%" align="right" alt="PM Anywhere 1.4 release notes — Warp-style box with a modern laptop running OS/2 programs" />](docs/releases/1.4.md)
+
 **Desktop** — Start here. Bitmap Viewer opens with two fractals. Use **Start** to open File Browser alongside it.
 
 **Pascal Playground** — Drag the sun in Afterglow, edit the source and click **Run**. The original Virtual Pascal compiler builds its libraries in your browser on first use. This can take a few minutes.
 
 **Seamless mode** — [Open File Browser in its own window](#seamless-mode) alongside your everyday apps. You can keep the Warp 4 title bar or use the one from your operating system.
 
-**[1.3 preview and performance results](docs/releases/1.3.md)** · [1.2 release notes](docs/releases/1.2.md) · [Latest published release](https://github.com/cbratschi/pm-anywhere/releases/latest) · [Compatibility](docs/compatibility.md)
+**[1.4 preview and performance results](docs/releases/1.4.md)** · [1.3 release notes](docs/releases/1.3.md) · [1.2 release notes](docs/releases/1.2.md) · [Latest published release](https://github.com/cbratschi/pm-anywhere/releases/latest) · [Compatibility](docs/compatibility.md)
 
 **[Play DOOM for OS/2 Warp](https://cbratschi.github.io/pm-anywhere/?launch=doom)** in the browser with music and effects. In a 1.2 native package, run `sh examples/run.sh doom` or open `examples\Doom.cmd`. Start Mixomat alongside it to adjust the balance. Version 1.2 also [selects multiple guest CPUs automatically](docs/performance.md#run-the-same-os2-program-on-multiple-cpus).
 
