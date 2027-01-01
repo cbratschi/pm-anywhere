@@ -280,9 +280,10 @@ PMANYWHERE_TEST_PROMPT="$PWD/release/guest" \
 Use a fresh private directory for the virtual system. Put the original
 `WIC.EXE`, `WPIRTL.DLL`, `WARPIN.TMF` and `WARPIN.HLP` from
 [WarpIN](https://trac.netlabs.org/warpin) 1.0.26 and the original
-`4os2_5.00.0.wpi` in a separate input directory. The last input is PM Cmd,
-built here under the name `CMD.EXE` so that the guest can run the package's
-own commands. Keep these inputs private. Check the original files against
+`4os2_5.00.0.wpi` in a separate input directory. The native command session
+builds PM Cmd from the bundled Pascal source and supplies a read-only
+`C:\OS2\CMD.EXE`. No separate interpreter import is needed.
+Keep the inputs private. Check the original files against
 the [installation test](../runtime/warpin_test.go) before running them.
 
 The following commands use a native source build. Set `input` to the
@@ -292,12 +293,11 @@ directory. Keep the input folder separate from the generated system.
 ```sh
 input=./release/guest/warpin
 system=./release/guest/system-4os2
-release/vpc -o "$input/CMD.EXE" examples/pascal/PMCMD.PAS
 
 release/pm -system-drive "$system" \
     -import "$input/WIC.EXE" -import "$input/WPIRTL.DLL" \
     -import "$input/WARPIN.TMF" -import "$input/WARPIN.HLP" \
-    -import "$input/4os2_5.00.0.wpi" -import "$input/CMD.EXE"
+    -import "$input/4os2_5.00.0.wpi"
 
 release/pm -system-drive "$system" -vio -headless \
     -args 'C:\4os2_5.00.0.wpi -g C:\INSTALL.XCD' wic
@@ -316,9 +316,10 @@ installed `4OS2.INI` and `4START.CMD`. At the first 4OS/2 prompt, press
 and `exit 0`. This installation uses the package's own startup files.
 
 The [WebAssembly adapter](runtime.md#shared-system-drive) accepts the same
-files as explicit name and byte-array pairs. Save the system after each
-command and supply it to the next worker. The public desktop does not
-include the package, its installer or a shared drive by default.
+files as explicit name and byte-array pairs. Use `mode: 'command'` and
+supply `commandArchive` with the verified VP distribution to build PM Cmd.
+Save the system after each command and supply it to the next worker.
+The public desktop leaves the installer and package to the user.
 
 ### Run the graphical installer
 
@@ -330,8 +331,8 @@ license page. Use **Back** or **Cancel** to leave without accepting terms.
 This launch does not preserve an installation.
 
 To install the 4OS/2 package graphically, use your standalone `WARPIN.EXE`
-from WarpIN 1.0.26 alongside the [WIC inputs](#install-4os2-on-a-shared-system)
-and `CMD.EXE` above. Choose a separate empty system directory. The first
+from WarpIN 1.0.26 alongside the five [WIC inputs](#install-4os2-on-a-shared-system)
+above. Choose a separate empty system directory. The first
 launch registers the installer in the guest. Confirm registration and close
 the information dialog before the second launch.
 
@@ -342,7 +343,7 @@ system=./release/guest/system-4os2-gui
 release/pm -system-drive "$system" \
     -import "$input/WARPIN.EXE" -import "$input/WIC.EXE" \
     -import "$input/WPIRTL.DLL" -import "$input/WARPIN.TMF" \
-    -import "$input/WARPIN.HLP" -import "$input/CMD.EXE" \
+    -import "$input/WARPIN.HLP" \
     -import "$input/4os2_5.00.0.wpi"
 
 release/pm -system-drive "$system" warpin
@@ -358,12 +359,55 @@ objects** selected. After the final **OK**, run
 `release/pm -system-drive "$system" -vio 4os2` to start the installed shell.
 
 The WebAssembly equivalent uses [the installed-program API](runtime.md#shared-system-drive).
-Start `warpin` in `pm` mode with the seven files above. Save the completed
-system, pass it back as `system` with `mode: 'pm-command'` and
+Start `warpin` in `pm` mode with the six files above. Save the completed
+system, pass it back as `system` with `mode: 'pm-command'`, `commandArchive` and
 `arguments: 'C:\\4os2_5.00.0.wpi'`, and save again after installation.
-Start `4os2` in `command` mode from that snapshot. The public desktop
-opens the temporary installer. Shared-drive transfers require a host
-using the API.
+Start `4os2` in `vio` mode from that snapshot. The browser Workplace
+manages this sequence and storage when you use **Shared C:…**.
+
+## Shared C: in the Workplace
+
+The native Workplace and the browser desktop each have their own shared
+drive. Use a test profile and trusted OS/2 programs. Files on this drive
+are visible to every program you start there. Native profiles stay on
+the host. Browser storage belongs to the current browser and site.
+Clearing site data removes the drive.
+
+In the native Workplace, **Files & Drives** lists private workspaces
+separately. For example, the regular Editor+ and File Browser shortcuts
+each use their own C: drive. To let them see the same guest files, import
+and register both programs on **Shared C:…** and use the new shortcuts.
+This leaves the original workspaces intact. Temporary sessions such as
+PM Cmd discard their files on exit.
+
+1. Prepare the six files shown in the [graphical example](#run-the-graphical-installer).
+   Keep the original WarpIN files together, including the matching DLL.
+   Leave the 4OS/2 package intact.
+2. Open **Shared C:…** on the native **Files & Drives** page or in the browser
+   **Start** menu. Choose **Import files…** and select the six files.
+3. Select `WARPIN.EXE` and choose **Open**. Confirm WarpIN's registration
+   prompt. Close its information dialog. Its program object now appears
+   in the Workplace.
+4. Reopen **Shared C:…**, choose `4os2_5.00.0.wpi` and enable
+   **Allow guest commands for this launch**. Choose **Open**. The file
+   association set by WarpIN supplies the handler. PM Anywhere builds
+   the command interpreter privately for this launch. Keep the default
+   destination, CONFIG.SYS update and program objects selected.
+5. Complete the wizard and close it. On the native Workplace choose
+   **Files & Drives → Installed programs**. This clears the search and
+   selects the **Installed** category in Programs. Double-click
+   **4OS/2 (Window)**. In the browser use the new desktop shortcut.
+   Skip editing the startup sample with **S** if prompted.
+   Try `dir C:\tools\4os2\*.exe` and `exit 0`.
+
+For an EXE without an installer, select the file, enter a program title
+and choose **Register**. A shortcut grants no automatic permission to
+execute other guest commands. Close the running shared program before
+opening another. The shared drive persists between launches. It does not
+provide a common list of running windows. Finish the program normally to
+save its changes. In a browser, avoid editing the drive in two tabs.
+A stale tab cannot overwrite
+a newer saved drive.
 
 ## EMX and GCC tests
 

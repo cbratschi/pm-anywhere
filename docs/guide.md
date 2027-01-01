@@ -10,7 +10,7 @@ I wrote Bitmap Viewer, File Browser, Editor+ and Mixomat for OS/2. I started wit
 
 ## Run in a browser
 
-1. [Open the PM Anywhere desktop](https://cbratschi.github.io/pm-anywhere/). For offline use, extract the [source ZIP](https://github.com/cbratschi/pm-anywhere/archive/refs/heads/main.zip) and double-click [`demo/index.html`](../demo/index.html). In the standalone offline package, open `index.html` at the top level.
+1. [Open the PM Anywhere desktop](https://cbratschi.github.io/pm-anywhere/). For offline use, [generate the local demo](release.md#repository-demo) from a checkout and open `demo/index.html`.
 2. **Bitmap Viewer** opens with a spiral. Click the right arrow to see the Julia set. The original `BITMAP.EXE` chooses the next image in the OS/2 bitmap array.
 3. Choose **Start → File Browser**. Click the **+** next to `C:\` and open `NOTES.TXT`. Append `#file-browser` to the desktop URL to start with File Browser.
 4. Try **Start → Editor+** to edit a copy of the notes. In **Start → Mixomat**, accept port **220H** and move the volume sliders. The mixer is virtual.
@@ -30,9 +30,13 @@ If a program expects data beside its executable, select **Start → Open ZIP as 
 
 ### Use a native package or a source build
 
-Extract the whole native package. On Windows, double-click **PMAnywhereWeb.exe**. On Linux or macOS, run `./pmweb`. The launcher serves the desktop on your computer. Keep its terminal open and press **Ctrl+C** to stop the server. On Windows, use `.\PMAnywhereWeb.exe -open=false` to open the printed URL in a browser of your choice.
-
-The PowerShell examples below assume a [source build](../README.md#build-from-source) with Windows executables in `release\`. In an extracted native package, omit `release\`. On Linux and macOS, use [the shell launcher](../examples/run.sh) from the package root.
+For native windows, [start the Workplace](desktop-package.md#start-the-native-launcher).
+For a local browser session, run `./scripts/build-web.ps1` from PowerShell
+in a checkout. Start `release/PMAnywhereWeb.exe` on Windows or
+`./release/pmweb` on Linux and macOS. Leave it running while you use
+the desktop. Press **Ctrl+C** to stop it. The command-line examples below
+use the Windows source build. In native packages, omit `release\` from
+native command paths.
 
 ### Clipboard and keyboard
 
@@ -51,7 +55,7 @@ long pages, including File Browser directories and settings.
 
 - Each launch gets its own Wasm runtime, CPU and in-memory drive. The desktop supports up to eight independently launched sessions, subject to available memory. Files and folder snapshots stay in the browser. The local server supplies static assets and an optional screen font.
 - Click a task button to minimize or restore its window. Use the adjacent window-list button or **Ctrl+Esc** to switch tasks. Drag the title bar to move a window. Drag its right edge, lower edge or bottom-right corner to resize it. Double-click the title bar to maximize and restore.
-- Warp 4 uses a WarpCenter-style strip at the top. Warp 3 uses a compact LaunchPad-style strip at the bottom. These are host controls. They do not provide Workplace Shell objects or services.
+- Warp 4 uses a WarpCenter-style strip at the top. Warp 3 uses a compact LaunchPad-style strip at the bottom. These are host controls. The shared drive can also list installed program objects. See [Shared C:](text-browsers.md#shared-c-in-the-workplace).
 - In File Browser, right-click a file and choose **New window…**. Both windows share the same process and virtual drive. Move them side by side and open a different file in each. Closing either window leaves the other open. The native system menu also lists the open documents.
 - To try the guest settings, enter `about:settings(color)` or `about:settings(replacelist)` in the address field. Hover over a bookmark category to open its submenu. Hold the pointer near a clipped menu's upper or lower edge to scroll.
 
@@ -241,7 +245,12 @@ affects only raw device timing. Always record the flag with your results.
 
 ## Virtual Pascal playground and original IDE
 
-Choose **Start → VP IDE** for the original text-mode editor or open [`demo/playground/index.html`](../demo/playground/index.html) from the extracted source ZIP. In the standalone offline package, use `playground/index.html`. Both work offline with the bundled Virtual Pascal 2.1 build 279 distribution. The [compiler guide](pascal.md) covers the original VPC.EXE, VP2.EXE and how to rebuild the included framework.
+Choose **Start → VP IDE** for the original text-mode editor or open
+[the Pascal Playground](https://cbratschi.github.io/pm-anywhere/playground/).
+For offline use, [build the demo from source](release.md#repository-demo)
+and open `demo/playground/index.html`. Both use the bundled Virtual Pascal
+2.1 build 279 distribution. The [compiler guide](pascal.md) covers the
+original VPC.EXE, VP2.EXE and how to rebuild the included framework.
 
 The following commands use a native Windows build.
 

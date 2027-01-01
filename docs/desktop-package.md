@@ -9,8 +9,9 @@ I wanted to see the OS/2 programs I remember from the ’90s running on the comp
 On macOS, open `pm-anywhere-macos-arm64.dmg`, drag **PM Anywhere** into
 **Applications** and double-click the app. On Windows, double-click
 `PMAnywhere.exe`. On Linux, run `./pm`.
-Open a program, double-click a favorite or right-click
-the notebook border to switch pages. Use **Files & Drives** to view or
+Double-click a program or favorite to run it. To open your own EXE or ZIP,
+choose **Open program…** in the search row. Right-click the notebook
+border to switch pages. Use **Files & Drives** to view or
 export a file, reveal the saved C: directory or mount a host folder.
 
 For an OS/2 command prompt, choose **Programs → PM Cmd** and type
@@ -19,41 +20,51 @@ For commands in PowerShell or Command Prompt, run `.\examples\pm.cmd -help`.
 The script connects the same executable to your terminal and waits for it.
 Use `.\examples\pm.cmd -vpc -help` for the Virtual Pascal compiler options.
 
-Each persistent program gets its own saved C: drive. Native files and
-SQLite metadata belong together. Back up the entire workspace before
-converting a legacy profile. Keep older launchers away from converted
-profiles. Folder mounts default to read-only. An explicit read-write
-mount synchronizes on request or normal exit. Resolve any conflicting
-host edits before retrying a save.
+## Where programs save files
+
+Read the drive label below each program name before you launch it.
+
+| Label | Who can see the files? | What survives exit? |
+| --- | --- | --- |
+| **Private C:** | Only this program | Its files, settings and folder mounts |
+| **Temporary C:** | Only this session | Nothing on the temporary drive |
+| **Shared C:** | All programs installed on this drive | Their files, settings, libraries and shortcuts |
+
+**Share a folder between private programs.** Close both, then open
+**Files & Drives**. Select each private workspace in turn and use
+**Mount folder…** to select the same host folder, for example as D:.
+Each guest sees a fresh copy on launch. The default is read-only.
+An explicit read-write mount synchronizes on request or normal exit.
+Resolve any conflicting host edits before retrying a save.
+
+**Install programs together.** Open **Files & Drives → Shared C:…**.
+Import files, then run an installer or register an EXE.
+Close the installer and choose **Files & Drives → Installed programs**.
+Double-click a shortcut. Choose **All** in Programs to see the full list again.
+See the [WarpIN walkthrough](https://github.com/cbratschi/pm-anywhere/blob/main/docs/text-browsers.md#shared-c-in-the-workplace).
+
+Shared C: is writable except for protected runtime files. Run one shared
+program at a time. The programs cannot see each other's running windows.
+The Shared C: dialog imports copies of files. Private host folder mounts
+stay in their original workspaces.
+
+Native files and SQLite metadata belong together. Back up the entire
+workspace before converting a legacy profile. Keep older launchers away
+from converted profiles.
 
 ## Open the desktop
 
-On Windows and Linux, extract the entire archive and keep its folders together.
-On macOS the app contains the same tools and examples. You can start with
-the browser desktop or open File Browser in a native window. Neither needs
-an OS/2 installation.
-
-| Your computer | Browser desktop | Native File Browser |
-| --- | --- | --- |
-| Windows x64 | Double-click `PMAnywhereWeb.exe`. | Double-click `examples\FileBrowser.cmd`. |
-| Linux x64 or Arm64 | Run `./pmweb`. | Run `sh examples/run.sh files`. |
-| Apple silicon Mac (macOS 26+) | Run `../MacOS/pmweb` from Resources. | Choose **File Browser** in the Workplace. |
-
-Run commands from the extracted folder. Linux requires a glibc desktop with X11 or XWayland and font libraries.
-
-For the Mac terminal examples, first run
-`cd "/Applications/PM Anywhere.app/Contents/Resources"`. The `sh examples/run.sh`
-commands below work there. Use `../MacOS/pm` in place of `./pm` and
-`../MacOS/vpc` in place of `./vpc`. Keep your own programs and output files
-outside the signed app.
+Keep the extracted folder together on Windows and Linux. On Linux, use a
+glibc desktop with X11 or XWayland and font libraries. On macOS, run
+`cd "/Applications/PM Anywhere.app/Contents/Resources"` first. You can use
+`sh examples/run.sh` from there. Substitute `../MacOS/pm` for `./pm` and
+save any output outside the signed app.
 
 On Windows and Linux, click the window icon at the top left of an OS/2 frame and choose **Scale**. **Automatic** follows your display. On macOS, open **PM Anywhere → Scale** in the Mac menu bar. The initial Mac scale is 150%. You can select 100% to 200% on all three systems. The application menus stay inside the OS/2 window.
 
-Leave the local server running while you use the browser desktop. **Bitmap Viewer** opens with a spiral. Click the right arrow for the Julia set. Choose **Start → File Browser** and expand `C:\`. The little **+** still calls my original OS/2 code.
-
-In **Start → Editor+**, edit a copy of `NOTES.TXT`. In **Start → Mixomat**, accept port **220H** and try the virtual mixer. **Virtual Pascal** is already included. Choose **Start → VP IDE** and press **F9** to compile the example. All five programs work offline. You can also open them in native windows.
-
-To keep documents from the browser, save them inside the program, then click its upper-left window icon and choose **Export…**. One file downloads directly. Select several files to download a single `PMAnywhere.zip` with their folders. Export before closing the session.
+For the [browser desktop](https://cbratschi.github.io/pm-anywhere/), open GitHub Pages. The optional
+local server and instructions for creating an offline copy are in the
+[repository](https://github.com/cbratschi/pm-anywhere#build-from-source).
 
 | Application | Windows launcher in `examples\` | Linux or macOS command |
 | --- | --- | --- |
@@ -107,9 +118,12 @@ PM Anywhere loads 32-bit OS/2 LX executables. Direct launches without a workspac
 
 ## Compile an OS/2 program
 
-1. On Windows, open `examples\PascalPlayground.cmd`. On Linux or macOS, run `sh examples/run.sh playground`. Leave the local server running.
-2. Drag the sun across the sky in Afterglow. Change `SkyTop = $251752` to `SkyTop = $092E54` and press **Ctrl+Enter**.
-3. Choose **Save EXE** and drop the new executable onto the browser desktop. The original Virtual Pascal compiler and the program it just built both run in your browser.
+Run `./pm -vpc -o ~/hello.exe web/demos/pascal/HELLO.PAS` on Linux
+or `.\examples\pm.cmd -vpc -o hello.exe web\demos\pascal\HELLO.PAS`
+in Windows PowerShell. On the Mac, run the Linux command with
+`../MacOS/pm` from Resources. Open the resulting EXE in the Workplace.
+The [browser playground](https://cbratschi.github.io/pm-anywhere/playground/) also
+compiles and runs Pascal.
 
 For the original text editor, use `examples\VPAfterglow.cmd` or `sh examples/run.sh vp-afterglow`. Press **F2** to save, **F9** to build, **Ctrl+F9** to run and **Alt+X** to exit. To open the prebuilt sunset in a native window, use `examples\Afterglow.cmd` or `sh examples/run.sh afterglow`.
 
@@ -117,14 +131,16 @@ For the original text editor, use `examples\VPAfterglow.cmd` or `sh examples/run
 
 The `apps/` folder contains my eleven original application archives and two sample bitmaps. Keep the ZIPs intact, including their manuals, credits and licenses. The archives preserve historical contact and payment information for reference. Mixomat 2.00 is the original 30-day shareware version.
 
-Open `docs/architecture.svg` for an overview and `docs/paint-path.svg` to follow a mouse movement through Afterglow. Extract `web/source/pm-anywhere-source.zip` into a separate directory for the README, illustrated guide, compatibility list and standalone desktop in `demo/index.html`. The native package’s `web/` directory uses the local server. In the separate offline browser package, open `index.html` directly.
+The native launcher uses `web/pascal/` and `web/demos/pascal/` for the
+original compiler and examples. It runs locally without a browser.
 
-The Mac app includes the engine sources in `web/source/unicorn-2.1.4-source.zip`.
-Only the precompiled `x86_vex` test executable is omitted. Its C source
-is included. For a checksum-verified rebuild, the project’s CMake script
-uses the [original upstream archive](https://codeload.github.com/unicorn-engine/unicorn/zip/refs/tags/2.1.4)
-listed in `third_party/unicorn/native.json` inside the project source ZIP.
-
-PM Anywhere source and PMApp use the MIT license. The combined build includes GPLv2 CPU engines. Keep `LICENSE`, `web/source/`, the notices in `web/vendor/`, the licenses in `web/pascal/` and the native library notices with this distribution. Virtual Pascal is separate freeware with its own license. The original OS/2 applications retain their own terms.
+Download `pm-anywhere-source.zip` from the
+[same release](https://github.com/cbratschi/pm-anywhere/releases) for
+the project source, Go dependencies, original Unicorn archive, patches
+and build scripts. Keep that source available alongside redistributed
+native packages. See `LICENSE`, `third_party/`, the native library notices
+and the licenses in `web/pascal/`. PM Anywhere source and PMApp use the
+MIT license. The combined build includes a GPLv2 CPU engine. Virtual
+Pascal and the original OS/2 applications retain their own terms.
 
 Christoph Bratschi
