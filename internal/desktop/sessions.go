@@ -80,6 +80,10 @@ func (s *nativeSession) close() {
 
     if s.owned {
         m.Close()
+
+        if m.Drive != nil {
+            m.Drive.Close()
+        }
     }
 }
 
@@ -317,6 +321,19 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
             err = w.dispatch(event)
     }
 
+    delivered := false
+
+    if len(requests) != 0 {
+        //a redraw or preference failure can discard an already reserved launch
+        defer func() {
+            if !delivered {
+                for _, request := range requests {
+                    request.Close()
+                }
+            }
+        }()
+    }
+
     if err != nil {
         return nil, false, err
     }
@@ -350,17 +367,29 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
         }
     }
 
+    delivered = true
+
     return requests, m.ExitCode >= 0, nil
 }
 
 // start opens an independently authorized guest without spawning a host
 // process. Loading failures release the new machine and leave its caller live.
 func (g *sessionGroup) start(request *pm.SessionStart, opts Options) error {
+    defer request.Close()
+
     m, err := request.Open()
 
     if err != nil {
         return err
     }
+
+    transferred := false
+
+    defer func() {
+        if !transferred && m.Drive != nil {
+            m.Drive.Close()
+        }
+    }()
 
     InitializeMixer(m)
 
@@ -392,6 +421,8 @@ func (g *sessionGroup) start(request *pm.SessionStart, opts Options) error {
     selectInterpreter(interp)
 
     opts.Workspace = nil // Independent guest sessions have their own transient drive.
+
+    transferred = true
 
     return g.open(m, opts, true)
 }

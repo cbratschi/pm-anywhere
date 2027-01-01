@@ -24,7 +24,10 @@ func TestIndependentSession(t *testing.T) {
     image := []byte("Original")
     library := []byte("Library")
 
-    m.process.source = sessionSource(module, image, map[string][]byte{"APP.DLL": library})
+    if err := m.setSessionSource(module, image, map[string][]byte{"APP.DLL": library}); err != nil {
+        t.Fatal(err)
+    }
+
     image[0] = 'X'
     library[0] = 'X'
 

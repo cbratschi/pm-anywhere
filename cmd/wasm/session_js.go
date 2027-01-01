@@ -51,6 +51,10 @@ func sessionBytes(data []byte) js.Value {
 // sessionResult consumes the successful reservations in one desktop action
 // and includes the ordered guest launches with the parent's current frame.
 func sessionResult(starts []*pm.SessionStart) map[string]any {
+    for _, start := range starts {
+        defer start.Close()
+    }
+
     nextSessionID += len(starts)
 
     result := view(false)

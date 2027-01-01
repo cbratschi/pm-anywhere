@@ -37,7 +37,10 @@ func TestFolderSessionPaths(t *testing.T) {
     }
 
     m.Name = folder + launcher
-    m.process.source = sessionSource(m.Name, parent, nil)
+
+    if err := m.setSessionSource(m.Name, parent, nil); err != nil {
+        t.Fatal(err)
+    }
 
     m.SetSessionPrograms(func() map[string][]byte {
         return map[string][]byte{companion: helper}

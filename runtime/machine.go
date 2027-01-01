@@ -296,7 +296,9 @@ func newMachineInFolder(
     m.canOpenModal = flags & mayOpenModal != 0
 
     if flags & startsSession != 0 && m.process.source == nil {
-        m.process.source = sessionSource(m.Name, data, libraries)
+        if err := m.setSessionSource(m.Name, data, libraries); err != nil {
+            return nil, err
+        }
     }
 
     m.setup(im, m.Name, args)
@@ -361,6 +363,11 @@ func (m *Machine) Close() {
 
         return
     }
+
+    m.process.sourceStorage.release()
+
+    m.process.sourceStorage = nil
+    m.process.source = nil
 
     if m.handle == 0 {
         return

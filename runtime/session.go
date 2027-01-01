@@ -10,30 +10,19 @@ import (
 // SessionStart carries an independent program or a Workplace Shell request.
 // Image and Libraries are read-only. Files contains only ordinary documents
 // from C:. A Find request carries virtual names alone, without file contents.
+// Call Close when the request has been opened or discarded.
 type SessionStart struct {
     ChildProgram
-    Find       *ObjectSearch // Non-nil only for a shell Find Objects window.
-    Files      map[string][]byte
-    Status     map[string][]byte // Read-only timestamps, flags and EAs for the copied documents.
-    Document   string            // Canonical virtual C: path, or empty for a blank window.
-    arguments  string            // Verbatim guest arguments for a sibling executable only.
-    processors int               // Inherit the launcher's selection across independent windows.
-}
-
-// sessionSource retains the trusted LX and its explicitly linked DLLs for
-// programs that import DosStartSession. Guest writes cannot change this code.
-func sessionSource(name string, data []byte, libraries map[string][]byte) *ChildProgram {
-    source := &ChildProgram{
-        Name:      name,
-        Image:     slices.Clone(data),
-        Libraries: make(map[string][]byte, len(libraries)),
-    }
-
-    for file, image := range libraries {
-        source.Libraries[file] = slices.Clone(image)
-    }
-
-    return source
+    Find          *ObjectSearch // Non-nil only for a shell Find Objects window.
+    Files         map[string][]byte
+    Status        map[string][]byte // Read-only timestamps, flags and EAs for the copied documents.
+    Document      string            // Canonical virtual C: path, or empty for a blank window.
+    arguments     string            // Verbatim guest arguments for a sibling executable only.
+    sourceStorage *sessionStorage   // Original code shared with the parent.
+    documents     *sessionStorage   // Frozen files shared by launches from one action.
+    filesystem    string            // Inherited attachment type and allocation geometry.
+    diskLimit     int               // Inherited optional writable-volume budget in bytes.
+    processors    int               // Inherit the launcher's selection across independent windows.
 }
 
 // MaxSessions bounds independent desktop sessions, including CPU-free
@@ -50,7 +39,7 @@ const (
 
 // SessionCommand delivers a user command with one independent launch slot.
 // A zero session ID denies a launch. An ordinary command returns nil.
-// Guest faults are returned to the caller.
+// Guest faults are returned to the caller. Close a non-nil request after use.
 func (m *Machine) SessionCommand(id, sessionID int) (*SessionStart, error) {
     starts, err := m.SessionStarts(id, sessionID, singleSession)
 
@@ -65,7 +54,8 @@ func (m *Machine) SessionCommand(id, sessionID int) (*SessionStart, error) {
 // per successful program or shell request. Program launches share a snapshot
 // of the input files. Open gives each instance a private drive.
 // Once the command returns, no later guest event can consume unused slots.
-// Guest faults are returned without starting any child sessions.
+// Guest faults are returned without starting any child sessions. Close each
+// request after Open or when discarding an unused reservation.
 func (m *Machine) SessionStarts(id, firstID, slots int) ([]*SessionStart, error) {
     return m.startFromControl(m.Command, id, firstID, slots)
 }
@@ -130,11 +120,23 @@ func (m *Machine) startFromControl(
     files := make(map[string][]byte)
     status := make(map[string][]byte)
 
-    for name, content := range m.Drive.files {
-        if m.sessionFile(name) {
-            files[name] = slices.Clone(content)
-            status[name] = m.Drive.sessionStatus(name)
+    documents := newSessionStorage()
+
+    defer documents.release()
+
+    for name := range m.Drive.files {
+        if !m.sessionFile(name) {
+            continue
         }
+
+        data, err := m.Drive.SnapshotFileIn(name, &documents.views)
+
+        if err != nil {
+            return nil, err
+        }
+
+        files[name] = data
+        status[name] = m.Drive.sessionStatus(name)
     }
 
     for _, start := range m.process.starts {
@@ -142,6 +144,10 @@ func (m *Machine) startFromControl(
             continue
         }
 
+        start.sourceStorage = m.process.sourceStorage.retain()
+        start.documents = documents.retain()
+        start.filesystem = m.Drive.filesystem
+        start.diskLimit = m.Drive.limit
         start.Files = files
         start.Status = status
         start.processors = m.Processors()
@@ -194,18 +200,31 @@ func (s *SessionStart) Open() (*Machine, error) {
         return nil, err
     }
 
-    if s.processors >= SingleProcessor {
-        if err := m.SetProcessors(s.processors); err != nil {
+    defer func() {
+        if err != nil {
             m.Close()
+            m.Drive.Close()
+        }
+    }()
 
+    if s.filesystem != "" {
+        if err = m.Drive.SetFileSystem(s.filesystem); err != nil {
+            return nil, err
+        }
+    }
+
+    if err = m.Drive.SetDiskLimit(s.diskLimit); err != nil {
+        return nil, err
+    }
+
+    if s.processors >= SingleProcessor {
+        if err = m.SetProcessors(s.processors); err != nil {
             return nil, err
         }
     }
 
     for name, content := range s.Files {
-        if err := m.Drive.PutSessionFile(name, content, s.Status[name]); err != nil {
-            m.Close()
-
+        if err = m.Drive.PutSessionFile(name, content, s.Status[name]); err != nil {
             return nil, err
         }
     }

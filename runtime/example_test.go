@@ -22,6 +22,7 @@ func ExampleNew() {
         log.Fatal(err)
     }
 
+    defer m.Drive.Close()
     defer m.Close()
 
     if err := m.Run(); err != nil {
@@ -42,6 +43,9 @@ func ExampleNew() {
 // ExampleDrive_Put demonstrates that the returned name is a guest path.
 func ExampleDrive_Put() {
     drive := pm.NewDrive()
+
+    defer drive.Close()
+
     name, err := drive.Put("docs/Grüße.txt", []byte("Hello"))
 
     if err != nil {

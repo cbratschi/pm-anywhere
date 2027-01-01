@@ -200,7 +200,10 @@ func TestPackagedSessionBoundary(t *testing.T) {
     le.PutUint32(original[lxModuleFlags:], appMode)
 
     m.Name = parent
-    m.process.source = sessionSource(parent, original, nil)
+
+    if err := m.setSessionSource(parent, original, nil); err != nil {
+        t.Fatal(err)
+    }
 
     m.SetSessionPrograms(func() map[string][]byte {
         return map[string][]byte{helper: image, "TEXT.EXE": bad}
