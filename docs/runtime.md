@@ -56,6 +56,68 @@ Import `fmt`, `pmanywhere/program` and `pm "pmanywhere/runtime"`. For a complete
 
 The `Choose` callback may present virtual filenames or import a user-selected host file. Return the canonical virtual name from `Drive.Put` or an empty string to cancel. Avoid calling `Run` inside this callback. Time spent in the picker is excluded from the guest budget.
 
+### OS/2 REXX and the System Object Model
+
+The [REXX provider](../runtime/rexx_provider.go) maps OS/2 SAA imports to
+named procedures in a guest interpreter. Supply the OS/2 `REGINA.DLL` and
+its dependencies to `NewWithLibraries`. A program can import procedures by
+name or ordinal or query an address with `DosQueryProcAddr`. An explicitly
+linked original `REXX.DLL` takes precedence. On an installed drive the
+loader searches the guest's `LIBPATH` for the interpreter and its DLLs.
+Guest x86 code runs the script and calls back into the application on its
+original thread. The loader never searches the host for these libraries.
+
+Regina supplies its own SAA services. With an OS/2 interpreter and no
+separate `REXXAPI.DLL`, the [process registry](../runtime/rexx_api.go)
+accepts external functions and system exits. Registrations can refer to
+guest routines or named DLL exports. Exit queries return the caller's
+saved eight bytes of user data. The built-in macrospace is empty and
+cannot load macros. A linked service DLL retains its own implementation.
+
+An in-store script can supply source and a tokenized image. If the tokens
+belong to another interpreter, the runtime passes the source to Regina.
+With only foreign tokens it reports error 3 so the caller can retry with
+source. Two null strings keep the macrospace lookup convention.
+
+The [SOM implementation](../runtime/som_classes.go) supports the older
+single-inheritance bindings. It provides per-process identifiers, class
+registration, object allocation, method and data tokens, parent calls and
+overrides. A replaceable callback such as `SOMFree` lives in a writable
+guest cell. Static LX fixups and dynamic address queries use the same cell.
+The implementation has no dependency on IBM's SOM DLLs. Multiple inheritance,
+interface repositories and distributed SOM remain outside this subset.
+
+The [calculator test](../runtime/vx_rexx_test.go) uses private copies of
+`CALC.EXE` from the VX-REXX example, `VROBJ.DLL` 2.1d, `REGINA.DLL` 3.9.7,
+`LIBCN0.DLL` and `GCC1.DLL`. Set `PMANYWHERE_TEST_VXREXX` to the directory
+containing these five files. The tests check the displayed results, all
+23 keys, shutdown, and source and token execution on the two CPU adapters.
+
+```sh
+go test ./runtime -run 'TestReginaInStore|TestVXREXXCalculator'
+GOOS=js GOARCH=wasm go test -exec "node $PWD/scripts/wasm-exec.cjs" ./runtime -run 'TestReginaInStore|TestVXREXXCalculator'
+```
+
+In a checkout, placing the files in `release/guest/vxcalc` enables
+`sh examples/run.sh vxcalc`. The optional `--web` route also needs a
+prepared private offline page. The public demo and packages omit the
+calculator, interpreter and supporting libraries.
+
+The optional [WarpIN script test](../runtime/warpin_rexx_test.go) uses
+`PMANYWHERE_TEST_WARPIN` for WIC 1.0.26, WPIRTL.DLL, WARPIN.HLP, WARPIN.TMF
+and PM Cmd as CMD.EXE. Set `PMANYWHERE_TEST_ANPM` to a separate private
+directory with `klibccfg_1_0_2_1.exe` and `anpm_1_1_2.exe`. Its `engine`
+subdirectory takes the tester's licensed May 1999 Object REXX files
+`REXX.DLL`, `REXXCRT.DLL`, `REXXSOM.DLL`, `REXXUTIL.DLL`, `REXX.IMG`,
+`REX.MSG` and `REXH.MSG`. The test checks the original file hashes and
+installs in memory without host mounts or network access. See the
+[installation options and outstanding UI check](os2-checks-1.4.md#warpin-comparison).
+
+```sh
+go test -count=1 ./runtime -run '^TestWarpINScriptedInstall$'
+GOOS=js GOARCH=wasm go test -count=1 -exec "node $PWD/scripts/wasm-exec.cjs" ./runtime -run '^TestWarpINScriptedInstall$'
+```
+
 ## Outgoing TCP/IP
 
 Native callers can grant a single guest Internet access with
@@ -104,8 +166,11 @@ use the normal timer path. A nested callback cannot suspend a second caller on t
 context. Closing a descriptor interrupts its pending operations. Closing
 the guest releases the connections without waiting on the server.
 
-The main thread of a standalone VIO program can use the existing bounded
-command-line instruction allowance between imports. PM callbacks, workers,
+The main thread of a windowed VIO program can return a busy screen while
+it computes. With interactive scheduling enabled, use `TerminalWakeDelay`
+and pass a zero key to `TerminalKey` on the next turn. A synchronous
+command session can continue through multiple CPU slices under the same
+batch deadline and dispatch budget. PM callbacks, workers,
 child tools and exit handlers keep their own limits. `DosDupHandle` can
 redirect a standard descriptor to an open virtual file, save console output
 under another number and restore it later. File aliases share the seek
@@ -808,6 +873,21 @@ The [browser](#webassembly-cpu) uses the pinned Unicorn.js build and its own blo
 
 ### Interactive PM queues
 
+Each secondary thread that creates a [message queue](../runtime/pm_threads.go)
+has a distinct HMQ. A post follows its window's queue or an explicit
+`WinPostQueueMsg` target. A thread retains its own pending message filter,
+last QMSG time and position, and code page. A queue timer with no HWND
+belongs to the creating thread. Destroying a queue discards its pending
+posts and timers. A main thread waiting for an event semaphore yields to
+the host while a PM worker handles input. A post followed by a reset still
+releases the waiting thread.
+
+During initial PM startup, the first top-level `WinCreateStdWindow` can use
+the remaining portion of the 80,000-call frame budget. Registering classes
+or making an invalid request does not replenish that budget. A private
+class that delegates `WM_CREATE` to a standard procedure keeps its class
+name and window words while acquiring the standard control's behavior.
+
 [Interactive scheduling](../runtime/interactive.go) lets an ordinary PM
 calculation resume after it uses its turn. The Mac, Windows and Linux
 desktop and the browser opt in when they can drive the suspended guest
@@ -1413,7 +1493,10 @@ worker. `pmAction('loadInstalled', options, ...files)` accepts a `program`,
 optional `arguments` and an explicit `mode` of `pm`, `vio` or `command`.
 Each additional file is a relative name followed by a `Uint8Array`.
 Only command mode grants the VIO root permission to start programs on
-the guest drive. Finish the program before calling `pmAction('saveSystem')`.
+the guest drive. When a terminal response has `busy` set, send
+`pmAction('resume')` on the next worker turn. For a pending timer, send
+`pmAction('workerWake')` after `workerDelay` milliseconds. Both paths keep
+the VIO rows and cursor. Finish the program before calling `pmAction('saveSystem')`.
 Pass that result as `options.system` at the next launch. The data supports
 structured cloning across workers. It contains binary file and status
 records for C: only. The recipient validates the full volume before use.
