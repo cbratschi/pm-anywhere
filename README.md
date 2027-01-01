@@ -112,7 +112,7 @@ I call PM Anywhere a **Presentation Manager replicator** because it recreates th
 
 Click that **+** and PM Anywhere passes the click to `FBROWSER.EXE`. My original code decides which folder to expand. PM Anywhere answers the directory query and displays the rows File Browser draws.
 
-[![The original EXE and its DLLs run in a PM Anywhere session with an x86 CPU, OS/2 services and a private drive. The desktop or browser displays the result and returns input.](docs/architecture.svg)](docs/architecture.svg)
+[![The LX loader links the original program and its DLLs. Unicorn runs the x86 code. Both the native and browser hosts use the same OS/2 services in Go.](docs/architecture.svg)](docs/architecture.svg)
 
 - **The program** contains the original instructions, resources and commands. It decides what a menu item does.
 - **The runtime** loads the program, dispatches messages, draws controls and provides files on a virtual `C:`. A new API implementation can help every application that calls it.
@@ -120,9 +120,11 @@ Click that **+** and PM Anywhere passes the click to `FBROWSER.EXE`. My original
 
 ### Follow one mouse movement
 
-Drag the sun in Afterglow. The [Pascal source](web/demos/pascal/COAST.PAS) captures the mouse. Its `WMMouseMove` handler calls `MoveSun`, updates the sun’s position and asks Presentation Manager to repaint the window. The program then builds the landscape out of colored rectangles.
+Drag the sun in Afterglow. The [Pascal program](web/demos/pascal/COAST.PAS) captures the mouse. Its `WMMouseMove` handler calls `MoveSun`. When the sun changes position, `RedrawAll` asks Presentation Manager to repaint the window.
 
-[![Afterglow receives WM_MOUSEMOVE, invalidates the view and paints with WinFillRect. The guest calls PMWIN ordinal 743, the Go handler reads the rectangle and the host presents the result.](docs/paint-path.svg)](docs/paint-path.svg)
+In the [640 × 480 drag test](runtime/afterglow_test.go), moving the pointer from (160, 240) to (480, 240) produced **205 calls to `WinFillRect`** on both native and WebAssembly builds. The sky and sea alone take 40 strips each.
+
+[![Afterglow receives WM_MOUSEMOVE and calls WinInvalidateRect. During WM_PAINT it draws 80 strips of sky and sea, 35 stars, 35 bands of sun, a horizon, 34 reflections and 20 rectangles for the headland and lighthouse.](docs/paint-path.svg)](docs/paint-path.svg)
 
 **Inside the call.** The [LX linker](runtime/link.go) resolves the program’s imports when the session starts. When the guest calls [`PMWIN.743`](runtime/ordinals.go), the CPU reaches a stub in guest memory. PM Anywhere uses the stub’s address to [select the bound Go method](runtime/imports.go). [`WinFillRect`](runtime/pm_paint.go) reads four coordinates from guest memory, applies the clip, and fills the rectangle. The guest resumes with the result. The host can present many rectangles together.
 
