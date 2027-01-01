@@ -9,6 +9,7 @@ import (
     "unicode"
 
     "pmanywhere/internal/drivequota"
+    "pmanywhere/internal/hostfile"
 )
 
 // STARTDATA uses USHORT fields for the session type and inheritance mode.
@@ -54,26 +55,27 @@ func (m *Machine) SetSessionPrograms(images func() map[string][]byte) {
     m.process.programs = programs
 }
 
-// lookupGuestFile returns the bytes visible to path, type and icon queries.
-// A real file or directory shadows a packaged sibling. Inspecting an image
-// never installs it on the writable drive or changes the launch allowlist.
-func (m *Machine) lookupGuestFile(key string) ([]byte, bool) {
-    data, ok := m.Drive.files[key]
-
-    if ok || m.Drive.dirs[key] {
-        return data, ok
+// programImage reads an icon or checks a program type without adding a
+// launch target. A local file or directory always hides a packaged sibling.
+// The caller keeps views open until the last use of the returned bytes.
+func (m *Machine) programImage(key string, views *hostfile.Scope) ([]byte, error) {
+    if m.Drive.HasPath(key) {
+        return m.Drive.fileView(key, views)
     }
 
-    data, ok = m.process.programs[key]
-
-    return data, ok
+    return m.process.programs[key], nil
 }
 
-// searchableFile includes the built-in terminal viewer, which has no LX bytes.
+// searchableFile checks names without loading images. A virtual directory
+// shadows a packaged sibling. The built-in viewer has no LX bytes.
 func (m *Machine) searchableFile(key string) bool {
-    _, found := m.lookupGuestFile(key)
+    if m.Drive.dirs[key] {
+        return false
+    }
 
-    return found || m.systemViewerAvailable(key)
+    _, file := m.Drive.files[key]
+
+    return file || m.process.programs[key] != nil || m.systemViewerAvailable(key)
 }
 
 // packagedProgram accepts only the original executable or an authorized

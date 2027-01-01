@@ -3,6 +3,8 @@ package pm
 import (
     "slices"
     "strings"
+
+    "pmanywhere/internal/hostfile"
 )
 
 // lookupByName is the ordinal sentinel for named OS/2 procedure queries.
@@ -220,7 +222,16 @@ func (m *Machine) dosQueryAppType(p params) int {
         return rcOK
     }
 
-    image, _ := m.lookupGuestFile(path)
+    var views hostfile.Scope
+
+    defer views.Close()
+
+    image, err := m.programImage(path, &views)
+
+    if err != nil {
+        return rcReadFault
+    }
+
     flags, err := lxAppType(image)
 
     if err != nil {

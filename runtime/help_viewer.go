@@ -25,7 +25,23 @@ func NewHelpViewerAt(name string, data []byte, keyword string) (*Machine, error)
         return nil, err
     }
 
-    book, err := ipf.Open(drive.files[file])
+    w := &helpWindow{}
+    opened := false
+
+    defer func() {
+        if !opened {
+            w.views.Close()
+            drive.Close()
+        }
+    }()
+
+    source, err := drive.fileView(file, &w.views)
+
+    if err != nil {
+        return nil, err
+    }
+
+    book, err := ipf.Open(source)
 
     if err != nil {
         return nil, err
@@ -37,7 +53,8 @@ func NewHelpViewerAt(name string, data []byte, keyword string) (*Machine, error)
         Image:        &Image{},
         ExitCode:     exitPending,
     }
-    w := &helpWindow{Machine: m, book: book}
+    w.Machine = m
+    w.book = book
     m.viewer = w
     m.frameFlags = fcfTitleBar | fcfSysMenu | fcfDlgBorder
     m.focus = m.clientHWND
@@ -56,6 +73,8 @@ func NewHelpViewerAt(name string, data []byte, keyword string) (*Machine, error)
     }
 
     w.prepare(title)
+
+    opened = true
 
     return m, nil
 }

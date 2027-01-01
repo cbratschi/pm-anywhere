@@ -6,6 +6,7 @@ import (
     "slices"
 
     "golang.org/x/image/draw"
+    "pmanywhere/internal/hostfile"
 )
 
 // winFreeFileIcon releases a previously loaded private file icon.
@@ -34,7 +35,7 @@ func (m *Machine) winLoadFileIcon(p params) int {
 
     key := m.Drive.resolve(m.pathText(p[0]))
 
-    if _, found := m.lookupGuestFile(key); !found && !m.Drive.dirs[key] {
+    if !m.Drive.HasPath(key) && m.process.programs[key] == nil {
         return nullHandle
     }
 
@@ -66,7 +67,16 @@ func (m *Machine) winLoadFileIcon(p params) int {
 // loadIconFile returns a 32-pixel color pointer with its transparency mask.
 // Packaged programs are parsed only for resources and are never started.
 func (m *Machine) loadIconFile(key string) *image.RGBA {
-    data, _ := m.lookupGuestFile(key)
+    var views hostfile.Scope
+
+    defer views.Close()
+
+    data, err := m.programImage(key, &views)
+
+    if err != nil {
+        return nil
+    }
+
     source := m.Image
 
     var art image.Image

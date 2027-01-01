@@ -6,6 +6,7 @@ import (
     "slices"
     "strings"
 
+    "pmanywhere/internal/hostfile"
     "pmanywhere/internal/ipf"
     "pmanywhere/internal/pmfont"
 )
@@ -66,6 +67,7 @@ type helpPosition struct {
 // helpWindow keeps the suspended application intact while the user follows
 // links. Each window owns its navigation history and decoded article.
 type helpWindow struct {
+    views hostfile.Scope // Standalone readers own the book until the window closes.
     *Machine
     book      *ipf.Book
     page      helpPage

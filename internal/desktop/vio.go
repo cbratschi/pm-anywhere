@@ -71,6 +71,7 @@ func runTerminalImage(image []byte, processors int) error {
         return err
     }
 
+    defer child.Drive.Close()
     defer child.Close()
 
     if err := child.SetProcessors(processors); err != nil {
@@ -103,6 +104,8 @@ func runTerminalWindow(child *pm.Machine) error {
 // runTerminalHelp opens the guest's book in the ordinary PM help viewer.
 func runTerminalHelp(book *pm.TerminalHelp) error {
     reader, err := pm.NewHelpViewerAt(book.Name, book.Data, book.Keyword)
+
+    book.Close()
 
     if err != nil {
         return err

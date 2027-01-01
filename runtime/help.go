@@ -3,6 +3,7 @@ package pm
 import (
     "strings"
 
+    "pmanywhere/internal/hostfile"
     "pmanywhere/internal/ipf"
 )
 
@@ -178,7 +179,11 @@ func (m *Machine) helpMessage(h *helpInstance, msg, a, b int) int {
         h.busy = false
     }()
 
-    data := m.helpLibrary(h.library)
+    var views hostfile.Scope
+
+    defer views.Close()
+
+    data := m.helpLibrary(h.library, &views)
 
     if data == nil {
         return helpOpenError
@@ -234,30 +239,34 @@ func (m *Machine) frameHelp(frame, msg, a, b int) int {
 
 // helpLibrary resolves a single quoted or unquoted path on the virtual drive.
 // The book references only bytes on the private drive or an imported snapshot.
-func (m *Machine) helpLibrary(name string) []byte {
+func (m *Machine) helpLibrary(name string, views *hostfile.Scope) []byte {
     name = strings.Trim(strings.TrimSpace(name), "\"")
 
     if name == "" || m.Drive == nil {
         return nil
     }
 
-    key := m.Drive.resolve(name)
+    key := m.Drive.VolumeFile(name)
 
-    if data, ok := m.Drive.files[key]; ok {
-        return data
-    }
-
-    if strings.ContainsAny(name, ":/\\") {
-        return nil
-    }
-
-    for _, root := range []string{"C:\\", "C:\\OS2\\HELP\\"} {
-        if data, ok := m.Drive.files[m.Drive.resolve(root + name)]; ok {
-            return data
+    if key == "" && !strings.ContainsAny(name, ":/\\") {
+        for _, root := range []string{"C:\\", "C:\\OS2\\HELP\\"} {
+            if key = m.Drive.VolumeFile(root + name); key != "" {
+                break
+            }
         }
     }
 
-    return nil
+    if key == "" {
+        return nil
+    }
+
+    data, err := m.Drive.fileView(key, views)
+
+    if err != nil {
+        return nil
+    }
+
+    return data
 }
 
 // helpTopic selects the original application's panel. The shortcut list

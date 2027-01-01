@@ -4,6 +4,7 @@ import (
     "strings"
     "time"
 
+    "pmanywhere/internal/hostfile"
     "pmanywhere/internal/midi"
 )
 
@@ -21,9 +22,10 @@ type mediaElement struct {
     alias        string
     device       int
     wave         waveform
-    cursor       int       // Byte offset of the next complete WAVE frame.
-    next, wake   time.Time // Playback frontier and next scheduler deadline.
-    notify, user int       // Pending callback HWND and USHORT user tag.
+    views        hostfile.Scope // Private mapped media, released when the alias closes.
+    cursor       int            // Byte offset of the next complete WAVE frame.
+    next, wake   time.Time      // Playback frontier and next scheduler deadline.
+    notify, user int            // Pending callback HWND and USHORT user tag.
     ready        []AudioPacket
 }
 
@@ -184,10 +186,24 @@ func (m *Machine) openElement(name, alias string) int {
         return mciAlreadyOpen
     }
 
-    raw, ok := m.Drive.files[m.Drive.resolve(name)]
+    path := m.Drive.VolumeFile(name)
 
-    if !ok {
+    if path == "" {
         return mciInvalidDevice
+    }
+
+    var views hostfile.Scope
+
+    defer func() {
+        if m.element.alias == "" {
+            views.Close()
+        }
+    }()
+
+    raw, err := m.Drive.fileView(path, &views)
+
+    if err != nil {
+        return mciInvalidBuffer
     }
 
     if len(raw) >= len(midiHeaderTag) && string(raw[:len(midiHeaderTag)]) == midiHeaderTag {
@@ -208,18 +224,25 @@ func (m *Machine) openElement(name, alias string) int {
         }
 
         m.sequence = sequencer{player: player, volume: fullVolumePercent, reset: m.sequence.reset}
-        m.element = mediaElement{alias: alias, device: sequenceDevice}
+        m.element = mediaElement{alias: alias, device: sequenceDevice, views: views}
 
         return rcOK
     }
 
-    wave, valid := readWave(raw)
+    read := readWave
+
+    if hostfile.OnDisk(len(raw)) {
+        //the file mapping is already immutable for the lifetime of the alias
+        read = waveView
+    }
+
+    wave, valid := read(raw)
 
     if !valid {
         return mciBadType
     }
 
-    m.element = mediaElement{alias: alias, device: waveDevice, wave: wave}
+    m.element = mediaElement{alias: alias, device: waveDevice, wave: wave, views: views}
 
     return rcOK
 }
@@ -273,6 +296,8 @@ func (m *Machine) stopElement(command int) {
     }
 
     if command == mciClose {
+        e.views.Close()
+
         m.element = mediaElement{}
     }
 }

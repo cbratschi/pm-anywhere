@@ -351,7 +351,9 @@ func (m *Machine) startSession(p params) int {
             return rcAccessDenied
         }
 
-        image, err := m.Drive.CopyFile(name)
+        m.term.launchViews.Close()
+
+        image, err := m.Drive.SnapshotFileIn(name, &m.term.launchViews)
 
         if err != nil {
             return rcFileNotFound

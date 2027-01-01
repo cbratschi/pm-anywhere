@@ -5,15 +5,19 @@ import (
     "fmt"
     "maps"
     "strings"
+
+    "pmanywhere/internal/hostfile"
 )
 
 // commandSession records the launcher's explicit authorization for a
-// guest interpreter to run synchronous programs from its volatile C:.
+// guest interpreter to run programs from its virtual C:.
 // Only the selected root gets this authority. A child receives the named
 // helper images for its original bytes and cannot start arbitrary files.
 type commandSession struct {
-    images map[string][]byte
-    tools  map[string]map[string][]byte
+    views   hostfile.Scope // Pinned original images, independent of writable C:.
+    images  map[string][]byte
+    tools   map[string]map[string][]byte
+    related int // Active background sessions with a termination queue.
 }
 
 // EnableCommandSession grants this unstarted VIO root access to OS/2 LX
@@ -47,7 +51,7 @@ func (m *Machine) AllowTool(caller, helper string) error {
         }
 
         key := m.Drive.resolve("C:\\" + name)
-        data, err := m.Drive.CopyFile(key)
+        data, err := m.Drive.SnapshotFileIn(key, &m.command.views)
 
         if err != nil {
             return err
@@ -72,17 +76,31 @@ func (m *Machine) AllowTool(caller, helper string) error {
     return nil
 }
 
+// matchesTool compares an authorized image to the current guest file.
+// A missing file, an I/O error or changed bytes revoke the grant.
+func (d *Drive) matchesTool(key string, image []byte) bool {
+    if file := d.large[key]; file != nil {
+        same, err := hostfile.Equal(file.stream, image)
+
+        return err == nil && same
+    }
+
+    data, exists := d.files[key]
+
+    return exists && len(image) > 0 && bytes.Equal(data, image)
+}
+
 // permitted returns the original helpers still present on the virtual drive.
 // An executable the user built or imported has no implicit child privileges.
 func (m *Machine) permitted(name string) map[string][]byte {
-    if m.command.tools[name] == nil || !bytes.Equal(m.command.images[name], m.Drive.files[name]) {
+    if m.command.tools[name] == nil || !m.Drive.matchesTool(name, m.command.images[name]) {
         return nil
     }
 
     tools := make(map[string][]byte)
 
     for key, image := range m.command.tools[name] {
-        if bytes.Equal(m.Drive.files[key], image) {
+        if m.Drive.matchesTool(key, image) {
             tools[key] = image
         }
     }
@@ -110,7 +128,7 @@ func (m *Machine) sessionProgram(name string) *ChildProgram {
     key := m.Drive.resolve(name)
 
     if !strings.HasPrefix(key, "C:\\") || !strings.HasSuffix(key, ".EXE") ||
-        key == m.Name || len(m.Drive.files[key]) == 0 {
+        key == m.Name || m.Drive.fileSize(key) == 0 {
         return nil
     }
 

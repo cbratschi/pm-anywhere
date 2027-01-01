@@ -331,7 +331,9 @@ func (m *Machine) Stopped() bool {
 }
 
 // Close releases an independent system window or the guest's socket operations,
-// atom tables, saved callback contexts and emulated processor.
+// atom tables, saved callback contexts and emulated processor. An application
+// drive may serve several machines. Its owner calls Drive.Close after the
+// last Machine.Close to release any temporary native files.
 func (m *Machine) Close() {
     m.network.close()
 
@@ -342,7 +344,13 @@ func (m *Machine) Close() {
         return
     }
 
-    if m.independentViewer() != nil {
+    if reader := m.independentViewer(); reader != nil {
+        reader.views.Close()
+
+        if m.Drive != nil {
+            m.Drive.Close()
+        }
+
         if m.viewer == nil {
             m.Presentation = m.previous
         }
@@ -377,6 +385,20 @@ func (m *Machine) Close() {
         if s != nil && s.named != nil {
             m.closePipe(handle, s)
         }
+    }
+
+    m.element.views.Close()
+
+    if m.term != nil {
+        m.term.launchViews.Close()
+
+        if m.term.help != nil {
+            m.term.help.Close()
+        }
+    }
+
+    if m.command != nil {
+        m.command.views.Close()
     }
 
     if m.releasePorts != nil {

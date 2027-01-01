@@ -15,7 +15,7 @@ func (m *Machine) gpiLoadMetaFile(p params) int {
         return m.pmFailure(pmerrDosOpenFailure)
     }
 
-    if len(data) == 0 {
+    if m.Drive.fileSize(key) == 0 {
         return m.pmFailure(pmerrDosReadFailure)
     }
 
@@ -23,7 +23,7 @@ func (m *Machine) gpiLoadMetaFile(p params) int {
         return m.pmFailure(pmerrTooManyMetafiles)
     }
 
-    if !m.canStoreMetafile(len(data)) {
+    if !m.canStoreMetafile(m.Drive.fileSize(key)) {
         return m.pmFailure(pmerrHeapExhausted)
     }
 

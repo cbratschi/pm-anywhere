@@ -12,9 +12,17 @@ type waveform struct {
     stride               int // Bytes per complete sample frame.
 }
 
-// readWave checks a RIFF WAVE container and extracts complete PCM frames.
-// Chunk lengths exclude the optional alignment byte following odd data.
+// readWave detaches the validated PCM frames from a mutable guest file.
 func readWave(raw []byte) (waveform, bool) {
+    wave, valid := waveView(raw)
+    wave.data = bytes.Clone(wave.data)
+
+    return wave, valid
+}
+
+// waveView checks a RIFF WAVE container and borrows its complete PCM frames.
+// Chunk lengths exclude the optional alignment byte following odd data.
+func waveView(raw []byte) (waveform, bool) {
     const (
         tagBytes    = 4 // RIFF FourCC length.
         chunkHeader = tagBytes + dwordBytes
@@ -88,8 +96,6 @@ func readWave(raw []byte) (waveform, bool) {
     if len(wave.data) == 0 || wave.stride == 0 || len(wave.data) % wave.stride != 0 {
         return waveform{}, false
     }
-
-    wave.data = bytes.Clone(wave.data)
 
     return wave, true
 }

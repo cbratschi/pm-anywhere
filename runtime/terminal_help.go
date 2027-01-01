@@ -1,8 +1,9 @@
 package pm
 
 import (
-    "slices"
     "strings"
+
+    "pmanywhere/internal/hostfile"
 )
 
 // systemViewer is the shell's built-in OS/2 IPF reader on the guest boot
@@ -74,9 +75,17 @@ func (m *Machine) applicationPath(name string) (string, int) {
 // TerminalHelp is an immutable snapshot of a guest-selected IPF book and
 // its optional lookup term. Only the leaf name is needed by a new reader.
 type TerminalHelp struct {
+    views   hostfile.Scope // Private mapping for larger native help files.
     Name    string
     Data    []byte
     Keyword string
+}
+
+// Close releases the pending book once the reader has copied its data.
+func (h *TerminalHelp) Close() {
+    h.views.Close()
+
+    h.Data = nil
 }
 
 // TakeTerminalHelp transfers a pending VIEW request to a separate PM
@@ -132,13 +141,25 @@ func (m *Machine) viewBook(line string) *TerminalHelp {
             case ".INF", ".HLP":
                 path := m.guestFilePath(name, "BOOKSHELF", "HELP", "DPATH")
 
-                if data, ok := m.Drive.files[path]; ok {
-                    return &TerminalHelp{
-                        Name:    path[strings.LastIndexByte(path, '\\') + 1:],
-                        Data:    slices.Clone(data),
-                        Keyword: keyword,
-                    }
+                if path == "" {
+                    continue
                 }
+
+                book := &TerminalHelp{
+                    Name:    path[strings.LastIndexByte(path, '\\') + 1:],
+                    Keyword: keyword,
+                }
+                data, err := m.Drive.SnapshotFileIn(path, &book.views)
+
+                if err != nil {
+                    book.Close()
+
+                    return nil
+                }
+
+                book.Data = data
+
+                return book
         }
     }
 

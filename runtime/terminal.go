@@ -3,6 +3,8 @@ package pm
 import (
     "fmt"
     "time"
+
+    "pmanywhere/internal/hostfile"
 )
 
 // terminal owns VIO keyboard, mouse and cursor state plus the 16-bit stub table.
@@ -29,11 +31,12 @@ type terminal struct {
     mouse        [mouseEventBytes]byte // Packed MOU event with flags, milliseconds, row and column.
     queued       bool
     buttons      int
-    debugSession bool          // A detached guest session can answer debugger lifecycle queries.
-    debugLoad    bool          // The next stop should announce the guest executable.
-    viewerStatus fileMetadata  // Read-only attributes of the virtual VIEW command.
-    help         *TerminalHelp // A VIEW request waiting for an independent reader.
-    launch       []byte        // Detached copy of the compiled program waiting for the host.
+    debugSession bool           // A detached guest session can answer debugger lifecycle queries.
+    debugLoad    bool           // The next stop should announce the guest executable.
+    viewerStatus fileMetadata   // Read-only attributes of the virtual VIEW command.
+    help         *TerminalHelp  // A VIEW request waiting for an independent reader.
+    launchViews  hostfile.Scope // Lives until the next terminal launch or close.
+    launch       []byte         // Detached copy of the compiled program waiting for the host.
 }
 
 // terminalPID identifies a terminal child running an IDE target or VIEW.
@@ -229,6 +232,7 @@ func (m *Machine) TerminalMouse(x, y, buttons int) error {
 
 // TakeTerminalLaunch transfers a pending OS/2 program to the host for
 // execution in a new sandbox. It returns nil when there is no pending image.
+// Large mapped images are valid until the next launch or machine close.
 func (m *Machine) TakeTerminalLaunch() []byte {
     if m.term == nil {
         return nil
