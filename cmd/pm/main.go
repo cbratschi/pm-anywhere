@@ -50,6 +50,8 @@ type options struct {
     libraryDir                      string   // Explicit private OS/2 dependency store.
     workspaceDir                    string
     systemDir                       string      // Opt-in persistent system shared by installed guest programs.
+    workplace                       bool        // Revalidate an installed WPProgram under the shared profile lock.
+    workplaceFile                   string      // Optional associated guest document, never a host path.
     guestCommands                   bool        // Explicit opt-in for an installed PM root to run guest commands.
     initialSize                     image.Point // Requested client extent in PM pels. The zero point preserves the guest's request.
     starterFiles                    bool        // Populate missing examples without replacing saved documents.
@@ -188,6 +190,8 @@ func main() {
         false,
         "let an installed PM program run guest commands on its virtual C: with -system-drive",
     )
+    flag.BoolVar(&o.workplace, "wp-program", false, "resolve a Workplace key on -system-drive")
+    flag.StringVar(&o.workplaceFile, "wp-document", "", "open a virtual document using -wp-program")
     flag.StringVar(&o.systemDir, "system-drive", "", "use a shared virtual C: in this directory, with a guest EXE name or -import to add files")
 
     parseMount := func(value string, rw bool) error {
@@ -324,8 +328,9 @@ func main() {
     o.Theme = strings.ToLower(o.Theme)
 
     if *launcher {
-        if flag.NArg() != 0 || o.systemDir != "" || o.guestCommands || o.example != "" ||
-            o.zipFolder || o.starterFiles || o.initialSize != (image.Point{}) ||
+        if flag.NArg() != 0 || o.systemDir != "" || o.workplace || o.workplaceFile != "" ||
+            o.guestCommands || o.example != "" || o.zipFolder || o.starterFiles ||
+            o.initialSize != (image.Point{}) ||
             len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 || len(o.environment) != 0 ||
             o.headless || o.apis || o.inspect || o.fileBrowser || o.bitmap ||
             o.stdin || o.terminal || o.internet || o.trace || *audit ||
@@ -556,6 +561,10 @@ func start(o options) (int, error) {
 
     if o.zipFolder && (o.example != "" || o.fileBrowser || !strings.EqualFold(filepath.Ext(o.path), ".zip")) {
         return launchFailure, fmt.Errorf("-zip-folder requires an explicit ZIP file")
+    }
+
+    if o.workplace && o.systemDir == "" || !o.workplace && o.workplaceFile != "" {
+        return launchFailure, fmt.Errorf("use -wp-program with -system-drive and an optional -wp-document")
     }
 
     if o.guestCommands && (o.systemDir == "" || o.path == "" || o.terminal) {
@@ -974,8 +983,24 @@ func runGuest(o options, m *pm.Machine, profile *workspace.Profile) (int, error)
         }
     }
 
-    if o.systemDir != "" && (o.terminal || o.guestCommands) {
+    if o.systemDir != "" && (o.terminal && !o.workplace || o.guestCommands) {
         if err := m.EnableCommandSession(); err != nil {
+            return launchFailure, err
+        }
+
+        executable, err := os.Executable()
+
+        if err != nil {
+            return launchFailure, err
+        }
+
+        image, err := localCommandProcessor(program.DataRoot(executable))
+
+        if err != nil {
+            return launchFailure, err
+        }
+
+        if err := m.SetCommandProcessor(image); err != nil {
             return launchFailure, err
         }
     }

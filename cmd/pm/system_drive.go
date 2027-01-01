@@ -35,33 +35,19 @@ func startInstalled(o options) (int, error) {
         return launchFailure, fmt.Errorf("select a guest program to use launch options with -system-drive")
     }
 
-    profile, err := workspace.Open(o.systemDir, systemIdentity)
+    if o.workplace && (o.path == "" || o.terminal || o.guestArgs != "" || len(o.mounts) != 0 ||
+        o.internet || len(o.imports) != 0 || len(o.environment) != 0 || o.stdin) {
+        return launchFailure, fmt.Errorf("a Workplace launch requires just a selection and an optional guest document")
+    }
+
+    profile, drive, err := openSystemDrive(o.systemDir, o.storageOptions)
 
     if err != nil {
         return launchFailure, err
     }
 
     defer profile.Close()
-
-    if len(profile.MountDescriptions()) != 0 {
-        return launchFailure, fmt.Errorf("a shared system cannot inherit saved host mappings")
-    }
-
-    drive, err := pm.NewSystemDrive()
-
-    if err != nil {
-        return launchFailure, err
-    }
-
     defer drive.Close()
-
-    if err := o.storageOptions.apply(drive, o.systemDir); err != nil {
-        return launchFailure, err
-    }
-
-    if err := profile.Restore(drive); err != nil {
-        return launchFailure, err
-    }
 
     if err := importSystemFiles(drive, o.imports, o.importDir, profile.Existing()); err != nil {
         return launchFailure, err
@@ -75,7 +61,16 @@ func startInstalled(o options) (int, error) {
         return launchSuccess, nil
     }
 
-    m, err := drive.StartProgram(o.path, o.guestArgs)
+    var m *pm.Machine
+
+    if o.workplace {
+        var selected pm.WorkplaceProgram
+
+        m, selected, err = drive.StartWorkplaceProgram(o.path, o.workplaceFile)
+        o.terminal = selected.Terminal
+    } else {
+        m, err = drive.StartProgram(o.path, o.guestArgs)
+    }
 
     if err != nil {
         return launchFailure, err
@@ -88,6 +83,44 @@ func startInstalled(o options) (int, error) {
     }
 
     return runGuest(o, m, profile)
+}
+
+// openSystemDrive locks a single shared guest profile and restores its C:
+// files and attributes. The caller owns the drive and profile on success.
+// Keep host mappings out of both file management and launch.
+func openSystemDrive(directory string, storage storageOptions) (*workspace.Profile, *pm.Drive, error) {
+    profile, err := workspace.Open(directory, systemIdentity)
+
+    if err != nil {
+        return nil, nil, err
+    }
+
+    if len(profile.MountDescriptions()) != 0 {
+        profile.Close()
+
+        return nil, nil, fmt.Errorf("a shared system cannot inherit saved host mappings")
+    }
+
+    drive, err := pm.NewSystemDrive()
+
+    if err != nil {
+        profile.Close()
+
+        return nil, nil, err
+    }
+
+    if err = storage.apply(drive, directory); err == nil {
+        err = profile.Restore(drive)
+    }
+
+    if err != nil {
+        drive.Close()
+        profile.Close()
+
+        return nil, nil, err
+    }
+
+    return profile, drive, nil
 }
 
 // importSystemFiles adds only explicitly selected files. An identical
