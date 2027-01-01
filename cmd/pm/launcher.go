@@ -7,7 +7,9 @@ import (
     "os"
     "os/exec"
     "path/filepath"
+    "slices"
     "strings"
+    "sync/atomic"
     "unicode"
 
     "pmanywhere/internal/desktop"
@@ -21,10 +23,11 @@ type launcherApp struct {
     key, name, detail, archive, member, example string
     category, tags                              string // Optional search labels supplied by a local catalog.
     fileBrowser, transient, demo, zipFolder     bool
-    terminal                                    bool   // Open an OS/2 VIO window for a text application.
-    prompt                                      bool   // Build the bundled command prompt on a transient C: drive.
-    starterFiles                                bool   // Supply the packaged documents and the selected ZIP's files.
-    clientSize                                  string // Optional initial client area in logical PM pels.
+    terminal                                    bool             // Open an OS/2 VIO window for a text application.
+    prompt                                      bool             // Build the bundled command prompt on a transient C: drive.
+    starterFiles                                bool             // Supply the packaged documents and the selected ZIP's files.
+    clientSize                                  string           // Optional initial client area in logical PM pels.
+    installed                                   *systemSelection // Revalidated on the shared guest drive.
     imports                                     []string
     importDir, guestArgs                        string
 }
@@ -208,6 +211,21 @@ func (app launcherApp) arguments(base string, opts desktop.Options) []string {
     }
 
     args := []string{"-lang", opts.Language, "-theme", opts.Theme}
+
+    if selection := app.installed; selection != nil {
+        args = append(args, "-system-drive", sharedDirectory(base), "-wp-program")
+
+        if selection.document != "" {
+            args = append(args, "-wp-document", selection.document)
+        }
+
+        if selection.commands {
+            args = append(args, "-guest-commands")
+        }
+
+        return append(args, selection.key)
+    }
+
     profile := filepath.Join(base, app.key)
 
     switch {
@@ -370,6 +388,31 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
         return nil
     }
 
+    var sharedRunning, reload atomic.Bool
+
+    launch := func(app launcherApp) error {
+        if app.installed == nil {
+            return app.launch(executable, base, opts, storage, nil)
+        }
+
+        if !sharedRunning.CompareAndSwap(false, true) {
+            return fmt.Errorf("close the current shared C: program first")
+        }
+
+        finished := func() {
+            sharedRunning.Store(false)
+            reload.Store(true)
+        }
+
+        if err := app.launch(executable, base, opts, storage, finished); err != nil {
+            finished()
+
+            return err
+        }
+
+        return nil
+    }
+
     open := func(action, key string) error {
         if action == "show-base" || action == "show-cache" {
             return showLauncherStorage(base, action)
@@ -389,10 +432,32 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
             return revealWorkspace(filepath.Join(base, key))
         }
 
-        return app.launch(executable, base, opts, storage)
+        return launch(app)
     }
 
+    reload.Store(true)
+
     for {
+        if !sharedRunning.Load() && reload.Swap(false) {
+            choices = slices.DeleteFunc(choices, func(choice desktop.ApplicationChoice) bool {
+                if available[choice.Key].installed == nil {
+                    return false
+                }
+
+                delete(available, choice.Key)
+
+                return true
+            })
+
+            installed, err := installedChoices(base, storage, available)
+
+            if err != nil {
+                desktop.Alert(err.Error())
+            } else {
+                choices = append(choices, installed...)
+            }
+        }
+
         if err = refresh(); err != nil {
             return err
         }
@@ -401,7 +466,7 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
             choices,
             opts,
             base,
-            desktop.LauncherEvents{Refresh: refresh, Open: open},
+            desktop.LauncherEvents{Refresh: refresh, Open: open, Reload: reload.Load},
         )
 
         if err != nil {
@@ -410,6 +475,32 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
 
         if action == "cancel" {
             return nil
+        }
+
+        if action == "reload" {
+            continue
+        }
+
+        if action == "system" {
+            if sharedRunning.Load() {
+                desktop.Alert("Close the current shared C: program first.")
+
+                continue
+            }
+
+            app, err := manageSystemDrive(base, opts.Theme, storage)
+
+            if err == nil && app.installed != nil {
+                err = launch(app)
+            } else {
+                reload.Store(true)
+            }
+
+            if err != nil {
+                desktop.Alert(err.Error())
+            }
+
+            continue
         }
 
         if action == "settings" {
@@ -491,7 +582,7 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
             choices = append(choices, launcherChoice(app, base, apps))
         }
 
-        if err := app.launch(executable, base, opts, storage); err != nil {
+        if err := launch(app); err != nil {
             desktop.Alert(err.Error())
         }
     }
@@ -530,7 +621,12 @@ func (o options) applicationLabel() string {
 
 // launch starts only the trusted PM Anywhere executable. Its arguments
 // are separate strings and the guest never supplies a host command.
-func (app launcherApp) launch(executable, base string, opts desktop.Options, storage storageOptions) error {
+func (app launcherApp) launch(
+    executable, base string,
+    opts desktop.Options,
+    storage storageOptions,
+    finished func(),
+) error {
     if app.archive != "" {
         if info, err := os.Stat(app.archive); err != nil || !info.Mode().IsRegular() {
             return fmt.Errorf("original program unavailable. Its saved workspace is unchanged")
@@ -555,6 +651,10 @@ func (app launcherApp) launch(executable, base string, opts desktop.Options, sto
     }
 
     go func() {
+        if finished != nil {
+            defer finished()
+        }
+
         if err := child.Wait(); err != nil {
             fmt.Fprintln(os.Stderr, "Application:", strings.TrimSpace(err.Error()))
         }

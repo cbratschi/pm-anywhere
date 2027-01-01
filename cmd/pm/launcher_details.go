@@ -177,14 +177,18 @@ func launcherChoice(app launcherApp, base, apps string) desktop.ApplicationChoic
 // launcherWorkspaceStatus reads only the presence of an existing saved
 // profile, so the center can refresh it when a guest closes.
 func launcherWorkspaceStatus(app launcherApp, base string) string {
-    status := "Private C: workspace (created on first launch)"
+    if app.installed != nil {
+        return "Shared C: · Files and settings are shared. Run one installed program at a time."
+    }
+
+    status := "Private C: · Created on first launch"
 
     if app.transient {
-        status = "Temporary session without a saved workspace"
+        status = "Temporary C: · Files are discarded on exit"
     } else if workspace.ProfileInitialized(filepath.Join(base, app.key)) {
-        status = "Saved C: workspace available"
+        status = "Private C: · Files and settings are saved for this program"
     } else if workspace.ProfileExists(filepath.Join(base, app.key)) {
-        status = "Mount choices saved; C: created on first launch"
+        status = "Private C: · Mounts saved. Drive created on first launch."
     }
 
     return status
