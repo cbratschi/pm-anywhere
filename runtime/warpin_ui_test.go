@@ -222,7 +222,7 @@ func TestWarpINUI(t *testing.T) {
         archive     = "warpin-1-0-26.zip"
         archiveHash = "87f68e4cce4a8a6d87505b7f90ed1c5b7dddfdf72a8e2cc0f8a9378d0b9b2199"
         welcome     = "Welcome to WarpIN!"
-        installer   = "C:\\WARPIN.EXE"
+        installer   = "C:\\TEMP\\WARPIN.EXE"
         binaryHash  = "34d0b4ed49d202add20b3a4c58377352b8768e437100abdf07393fac2394bc5b"
     )
 
@@ -322,7 +322,17 @@ func testGraphicalPackage(t *testing.T, dir string, executable []byte) {
 
     config := string(drive.files["C:\\CONFIG.SYS"])
     empty := len(drive.files[database])
-    m, err := drive.StartProgram("warpin", argument)
+
+    const oneHandler = 1 // Only the installer registered a WPI filename filter.
+
+    handlers, err := drive.WorkplacePrograms(argument)
+
+    if err != nil || len(handlers) != oneHandler || handlers[0].Title != "WarpIN" ||
+        handlers[0].Terminal || !strings.EqualFold(handlers[0].Arguments, argument) {
+        t.Fatalf("guest archive association: %+v %v", handlers, err)
+    }
+
+    m, _, err := drive.StartWorkplaceProgram(handlers[0].Key, argument)
 
     if err != nil {
         t.Fatal(err)
@@ -358,7 +368,15 @@ func testGraphicalPackage(t *testing.T, dir string, executable []byte) {
 func registerInstaller(t *testing.T, drive *Drive) {
     t.Helper()
 
-    setup, err := drive.StartProgram("warpin", "")
+    const application = "C:\\WARPIN.EXE"
+
+    launch, err := drive.WorkplacePrograms(application)
+
+    if err != nil || len(launch) == 0 {
+        t.Fatal("missing installer executable", err)
+    }
+
+    setup, _, err := drive.StartWorkplaceProgram(launch[0].Key, application)
 
     if err != nil {
         t.Fatal(err)
