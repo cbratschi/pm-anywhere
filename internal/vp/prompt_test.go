@@ -1,6 +1,7 @@
 package vp
 
 import (
+    "bytes"
     "os"
     "strings"
     "testing"
@@ -48,6 +49,25 @@ func compilePrompt(t *testing.T) []byte {
     }
 
     return result.EXE
+}
+
+// TestCommandProcessor compares the boot image with the one produced by
+// the ordinary IDE kit. Supply only the verified VP installation archive.
+func TestCommandProcessor(t *testing.T) {
+    if _, err := CommandProcessor(nil); err == nil {
+        t.Fatal("accepted missing compiler media")
+    }
+
+    expected := compilePrompt(t)
+    image, err := CommandProcessor(testDistribution(t))
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    if !bytes.Equal(image, expected) {
+        t.Fatal("standalone compilation changed the PM Cmd executable")
+    }
 }
 
 // TestPascalPrompt builds the OS/2 interpreter from source and exercises

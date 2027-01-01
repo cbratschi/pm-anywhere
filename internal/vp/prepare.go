@@ -170,6 +170,14 @@ func addFramework(files map[string][]byte, source fs.FS) error {
     return nil
 }
 
+// placeCompilerMessages puts the original catalog in VPC's relative COMMON
+// directory. Both full framework builds and standalone Make passes need it.
+func placeCompilerMessages(files map[string][]byte) {
+    files["COMMON/VP.STR"] = files["VP.STR"]
+
+    delete(files, "VP.STR")
+}
+
 // buildUnits compiles the framework inside an isolated OS/2 guest and packs
 // only the selected libraries, units and tools for a private installation.
 func buildUnits(
@@ -200,9 +208,7 @@ func compileUnits(
         return err
     }
 
-    files["COMMON/VP.STR"] = files["VP.STR"]
-
-    delete(files, "VP.STR")
+    placeCompilerMessages(files)
 
     m, err := compile(files, []byte(unitProgram), unitOptions)
 

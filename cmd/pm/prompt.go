@@ -78,34 +78,41 @@ func promptSource(root string) string {
     return filepath.Join(root, "examples", "pascal", "PMCMD.PAS")
 }
 
+// localCommandProcessor builds the shared boot command from the same
+// packaged VP archive used by the Pascal demos.
+func localCommandProcessor(root string) ([]byte, error) {
+    archive, err := program.ReadFile(filepath.Join(root, "web", "pascal", "vp21b279.zip"))
+
+    if err != nil {
+        return nil, err
+    }
+
+    return vp.CommandProcessor(archive)
+}
+
 // builtinPrompt compiles PM Cmd in a separate offline VP session. Only the
 // resulting LX image reaches the prompt, without creating a host executable.
 func builtinPrompt(root string, o options, tools, files []string) (*pm.Machine, error) {
-    const success = 0 // Virtual Pascal's successful compiler exit status.
-
-    source, err := program.ReadFile(promptSource(root))
+    image, err := localCommandProcessor(root)
 
     if err != nil {
         return nil, err
     }
 
-    kit, err := vp.LocalKit(filepath.Join(root, "web", "pascal", "vp21b279.zip"), "", false)
+    prompt, err := promptMachine("PMCMD.EXE", image, o, tools, files)
 
     if err != nil {
         return nil, err
     }
 
-    result, err := vp.Compile(kit, string(source))
+    if err := prompt.SetCommandProcessor(image); err != nil {
+        prompt.Drive.Close()
+        prompt.Close()
 
-    if err != nil {
         return nil, err
     }
 
-    if result.Code != success {
-        return nil, fmt.Errorf("PM Cmd compilation failed (%d): %s", result.Code, result.Output)
-    }
-
-    return promptMachine("PMCMD.EXE", result.EXE, o, tools, files)
+    return prompt, nil
 }
 
 // preparePrompt imports selected files by base name. Only explicit DLL

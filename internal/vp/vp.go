@@ -9,7 +9,7 @@ import (
     "io"
     "strings"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
     pm "pmanywhere/runtime"
 )
 
@@ -69,7 +69,13 @@ func Compile(pack []byte, source string) (Result, error) {
         return Result{}, err
     }
 
-    m, err := compile(files, src, "MAIN.PAS")
+    return buildProgram(files, src, "MAIN.PAS")
+}
+
+// buildProgram runs VPC and validates its linked output. A prepared kit
+// contains compiled interfaces. Original media requires the Make option.
+func buildProgram(files map[string][]byte, src []byte, options string) (Result, error) {
+    m, err := compile(files, src, options)
 
     if err != nil {
         return Result{}, err
@@ -198,14 +204,26 @@ func inputs(
         return nil, nil, err
     }
 
-    text := strings.ReplaceAll(strings.TrimPrefix(source, "\ufeff"), "\r\n", "\n")
-    src, err := charmap.CodePage850.NewEncoder().String(strings.ReplaceAll(text, "\n", "\r\n"))
+    src, err := encodeSource(source)
 
     if err != nil {
-        return nil, nil, fmt.Errorf("source contains characters outside OS/2 code page 850")
+        return nil, nil, err
     }
 
-    return files, []byte(src), nil
+    return files, src, nil
+}
+
+// encodeSource converts UTF-8 source and line endings to the OS/2 text
+// accepted by the original compiler, rejecting unrepresentable characters.
+func encodeSource(source string) ([]byte, error) {
+    text := strings.ReplaceAll(strings.TrimPrefix(source, "\ufeff"), "\r\n", "\n")
+    src, err := os2text.Page850.NewEncoder().String(strings.ReplaceAll(text, "\n", "\r\n"))
+
+    if err != nil {
+        return nil, fmt.Errorf("source contains characters outside OS/2 code page 850")
+    }
+
+    return []byte(src), nil
 }
 
 // OpenIDE opens VP2 in a fresh private session from a prepared kit or the
@@ -308,7 +326,7 @@ func IncludesIDE(pack []byte) bool {
 
 // DecodeSource converts a saved guest text file to a UTF-8 editor buffer.
 func DecodeSource(b []byte) string {
-    text, _ := charmap.CodePage850.NewDecoder().Bytes(b)
+    text, _ := os2text.Page850.NewDecoder().Bytes(b)
 
     return strings.ReplaceAll(string(text), "\r\n", "\n")
 }
