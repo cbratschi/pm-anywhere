@@ -60,6 +60,7 @@ const (
 // The virtual screen uses 96 logical pixels per inch. The input range
 // limits the em to two inches, independent of the current host scale.
 const (
+    decipoints    = 10 // FONTDLG and FONTMETRICS express point sizes in tenths.
     pointsPerInch = 72
     maximumPoints = 2 * pointsPerInch
     normalPoints  = 9 // PM's default screen size.
@@ -538,7 +539,6 @@ func (p *fontPicker) commit(points, style int) {
         normalWidth    = 5   // FWIDTH_NORMAL
         fontCodePage   = 850 // OS/2 multilingual screen code page.
         fontTypeAndUse = 0   // FATTRS.fsType and fsFontUse have no extra flags.
-        decipoints     = 10  // FONTDLG.sNominalPointSize uses tenths of a point.
     )
 
     b := p.address

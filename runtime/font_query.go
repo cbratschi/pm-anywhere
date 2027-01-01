@@ -5,8 +5,7 @@ import (
     "slices"
     "strings"
 
-    "golang.org/x/text/encoding/charmap"
-
+    "pmanywhere/internal/os2text"
     "pmanywhere/internal/pmfont"
 )
 
@@ -23,6 +22,9 @@ const (
 // The metric fields and flags use the packed 32-bit OS/2 FONTMETRICS ABI.
 const (
     maxMetricsBytes = 512    // Preserve the existing bounded extension area after FONTMETRICS.
+    fmNominalOffset = 138    // sNominalPointSize in tenths of a point.
+    fmMinimumOffset = 140    // sMinimumPointSize.
+    fmMaximumOffset = 142    // sMaximumPointSize.
     fmTypeOffset    = 144    // fsType.
     fmDefnOffset    = 146    // fsDefn.
     fmTypeFixed     = 0x0001 // FM_TYPE_FIXED.
@@ -37,7 +39,7 @@ const (
 func writeFaceIdentity(buf []byte, face pmfont.Face) {
     kind := le.Uint16(buf[fmTypeOffset:])
     definition := le.Uint16(buf[fmDefnOffset:]) | fmDefnGeneric
-    encoder := charmap.CodePage850.NewEncoder()
+    encoder := os2text.Page850.NewEncoder()
     family, _ := encoder.String(face.Family())
     name, _ := encoder.String(face.Name)
 
@@ -64,10 +66,20 @@ func matchesShortFace(name, full string) bool {
         return false
     }
 
-    encoded, err := charmap.CodePage850.NewEncoder().String(full)
+    encoded, err := os2text.Page850.NewEncoder().String(full)
 
     return err == nil && len(encoded) >= fontNameBytes &&
         strings.EqualFold(name, decode([]byte(encoded[:fontNameBytes - 1])))
+}
+
+// imageFont creates a logical screen strike. Keep the catalog size separately
+// because rounding to whole pels and back can change a requested 10 pt to 9.8.
+func imageFont(name string, points int) pmfont.Face {
+    em := (points * logicalDPI + pointsPerInch / 2) / pointsPerInch
+    face := logicalFace(name, em)
+    face.NominalPoints = points
+
+    return face
 }
 
 // screenFonts retains the established screen aliases first. An installed
@@ -79,12 +91,22 @@ func (c *fontCatalog) screenFonts() []pmfont.Face {
     }
 
     em := pmfont.Default.Size()
+    //image font sizes in points from Microsoft Systems Journal, March 1989,
+    //"Exploring Vector Fonts with the OS/2 Graphics Programming Interface",
+    //Figure 1. Keep one entry per alias before the remaining strikes.
     c.screen = []pmfont.Face{
         pmfont.Default,
         logicalFace("Helvetica", em),
-        logicalFace("Courier", em),
+        imageFont("Courier", 8),
         logicalFace("System VIO", em),
-        logicalFace("Helv", em),
+        imageFont("Helv", 8),
+        imageFont("Courier", 10),
+        imageFont("Courier", 12),
+        imageFont("Helv", 10),
+        imageFont("Helv", 12),
+        imageFont("Helv", 14),
+        imageFont("Helv", 18),
+        imageFont("Helv", 24),
     }
 
     type identity struct {

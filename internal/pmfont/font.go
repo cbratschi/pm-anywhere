@@ -23,16 +23,17 @@ import (
 // Face describes one logical character box. The zero value selects the
 // default 9 point PM face. Names are guest-visible even for substituted fonts.
 type Face struct {
-    Name       string
-    Em         int
-    Mono       bool
-    Vertical   bool      // Upright PM baseline rotated a quarter turn counterclockwise.
-    Italic     bool      // FATTR_SEL_ITALIC in the selected font.
-    Bold       bool      // FATTR_SEL_BOLD or a bold face name.
-    BoxWidth   int       // GpiSetCharBox width. Zero requests a square em.
-    Shear      int       // Horizontal displacement per 1024 vertical pixels, relative to the baseline.
-    Underscore bool      // FATTR_SEL_UNDERSCORE in the selected logical font.
-    selected   *userFace // Exact outline or strike chosen by the standard font dialog.
+    Name          string
+    Em            int
+    NominalPoints int `json:"-"` // Original whole-point strike size before rounding to logical pels.
+    Mono          bool
+    Vertical      bool      // Upright PM baseline rotated a quarter turn counterclockwise.
+    Italic        bool      // FATTR_SEL_ITALIC in the selected font.
+    Bold          bool      // FATTR_SEL_BOLD or a bold face name.
+    BoxWidth      int       // GpiSetCharBox width. Zero requests a square em.
+    Shear         int       // Horizontal displacement per 1024 vertical pixels, relative to the baseline.
+    Underscore    bool      // FATTR_SEL_UNDERSCORE in the selected logical font.
+    selected      *userFace // Exact outline or strike chosen by the standard font dialog.
 }
 
 // Default requests 9 point WarpSans on the logical 96 dpi display.

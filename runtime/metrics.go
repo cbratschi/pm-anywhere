@@ -518,9 +518,23 @@ func (m *Machine) writeFontMetrics(f pmfont.Face, size, out int) int {
     short(132, 255)
     short(134, '?')
     short(136, ' ')
-    short(138, (requested * 720 + 48) / 96)
-    short(140, 45)
-    short(142, 360)
+
+    const (
+        minimumDecipoints = 45  // Smallest logical em of 6 pels at 96 DPI.
+        maximumDecipoints = 360 // Largest logical em of 48 pels at 96 DPI.
+    )
+
+    nominal := (requested * pointsPerInch * decipoints + logicalDPI / 2) / logicalDPI
+    minimum, maximum := minimumDecipoints, maximumDecipoints
+
+    if f.NominalPoints != invalidPoints {
+        nominal = f.NominalPoints * decipoints
+        minimum, maximum = nominal, nominal
+    }
+
+    short(fmNominalOffset, nominal)
+    short(fmMinimumOffset, minimum)
+    short(fmMaximumOffset, maximum)
 
     if metrics.Fixed {
         short(fmTypeOffset, fmTypeFixed)

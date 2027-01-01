@@ -54,7 +54,7 @@ func TestFontCatalog(t *testing.T) {
         }
     }
 
-    for _, name := range []string{"Helv", "System VIO", "Go Mono Bold"} {
+    for _, name := range []string{"System VIO", "Go Mono Bold"} {
         m.putText(queryName, name, fontNameBytes)
 
         if count(qfPublic, queryName) != queryOne {
@@ -62,7 +62,7 @@ func TestFontCatalog(t *testing.T) {
         }
     }
 
-    m.putText(queryName, "Helv", fontNameBytes)
+    m.putText(queryName, "System VIO", fontNameBytes)
     m.words(queryCount, queryOne)
 
     if m.gpiQueryFonts(params{ps, qfPublic, queryName, queryCount, testFontMetricsBytes, queryRecords}) != queryNone ||
@@ -235,7 +235,7 @@ func TestFontQueryBounds(t *testing.T) {
     m.words(queryCount, badLong)
     checkGPIError(t, m, m.gpiQueryFonts(args), gpiAltError, pmerrInvLengthOrCount)
 
-    const name = "Helv"
+    const name = "System VIO"
 
     args[2] = last - len(name)
 
@@ -244,5 +244,51 @@ func TestFontQueryBounds(t *testing.T) {
 
     if m.gpiQueryFonts(args) != queryNone || m.text(queryRecords + fontNameBytes) != name {
         t.Fatal("valid name read past the terminating NUL")
+    }
+}
+
+// TestImageFontSizes checks exact FONTMETRICS point sizes and distinct
+// GPI matches including sizes that do not occupy an integral number of pels.
+func TestImageFontSizes(t *testing.T) {
+    const nominalOffset = 138 // PMDEV.H FONTMETRICS.sNominalPointSize.
+
+    m := newAPIMachine(t)
+    ps := m.winGetPS(params{m.clientHWND})
+    matches := make(map[int]bool)
+
+    //independent catalog fixture in tenths of a point
+    for name, expected := range map[string][]int{
+        "Courier": {80, 100, 120},
+        "Helv":    {80, 100, 120, 140, 180, 240},
+    } {
+        m.putText(queryName, name, fontNameBytes)
+        m.words(queryCount, queryNone)
+
+        args := params{ps, qfPublic, queryName, queryCount, testFontMetricsBytes, queryRecords}
+
+        if count := m.gpiQueryFonts(args); count != len(expected) {
+            t.Fatalf("%s reported %d screen sizes, want %d", name, count, len(expected))
+        }
+
+        m.words(queryCount, len(expected))
+
+        if m.gpiQueryFonts(args) != queryNone || m.word(queryCount) != len(expected) {
+            t.Fatalf("incomplete %s enumeration", name)
+        }
+
+        for index, size := range expected {
+            address := queryRecords + index * testFontMetricsBytes
+            match := m.word(address + queryMatch)
+            nominal := m.word(address + nominalOffset) & wordMask
+            face := m.matchedFonts.lookup(match, name, pmfont.Default.Size())
+
+            if nominal != size || match == nullHandle || matches[match] ||
+                face.NominalPoints * decipoints != size ||
+                m.word(address + fmDefnOffset) & fmDefnOutline != 0 {
+                t.Fatalf("%s at %d decipoints: size %d, match %d, face %v", name, size, nominal, match, face)
+            }
+
+            matches[match] = true
+        }
     }
 }
