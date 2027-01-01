@@ -616,6 +616,10 @@ func view(first bool) map[string]any {
         }
     }
 
+    if left, top, move := guest.TakeFramePosition(); move {
+        result["framePosition"] = map[string]any{"left": left, "top": top}
+    }
+
     if first || guest.Processors() > pm.SingleProcessor {
         result["processors"] = guest.Processors()
     }

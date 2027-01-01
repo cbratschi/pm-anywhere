@@ -69,6 +69,29 @@ func (p *Presentation) Placement() (DesktopPlacement, bool) {
     return placement, true
 }
 
+// TakeFramePosition consumes a manual frame's SWP_MOVE once. Use the final
+// guest size even when SWP_SIZE and SWP_MOVE came in separate calls. Return
+// fractions of free space so each host can include its own frame borders.
+// Later paints and size-only changes preserve a user's drag.
+func (p *Presentation) TakeFramePosition() (left, top float64, pending bool) {
+    if !p.moveFrame {
+        return 0, 0, false
+    }
+
+    p.moveFrame = false
+    window := p.windowRect(p.frameHWND)
+
+    if p.FixedDialog() || p.fullScreen || p.workerFrame || p.destroying[p.frameHWND] || window.Empty() {
+        return 0, 0, false
+    }
+
+    screen := p.windowRect(hwndDesktop)
+    left = desktopAnchor(window.Min.X - screen.Min.X, screen.Dx() - window.Dx())
+    top = desktopAnchor(screen.Max.Y - window.Max.Y, screen.Dy() - window.Dy())
+
+    return left, top, true
+}
+
 // detectDesktopClient projects a sole, unowned top-level guest class at
 // a main queue idle turn. Waiting for the queue to drain lets an
 // application create its frame after its helpers. Never pick a sibling by

@@ -1,5 +1,7 @@
 package pm
 
+import "image"
+
 // blankFrameLayout is read-only. Each WM_FORMATFRAME starts with the same
 // cleared SWP records and trailing rectangle in the guest scratch page.
 var blankFrameLayout [frameScratchSize]byte
@@ -354,6 +356,10 @@ func (m *Machine) setWindowPosition(p params) {
     if p[6] & swpMove != 0 {
         x, y := int(int32(p[2])), int(int32(p[3]))
         m.origins[p[0]] = pair{x, y}
+
+        if p[0] == m.frameHWND && m.manualFrame && !m.formatted && m.parents[p[0]] == hwndDesktop {
+            m.moveFrame = true
+        }
     }
 
     //a fixed dialog can resize itself and its child controls during WM_INITDLG
@@ -376,6 +382,11 @@ func (m *Machine) setWindowPosition(p params) {
             m.fullScreen = full
 
             m.resize(p[4], p[5])
+        } else if !full && !m.formatted && ValidClientSize(image.Pt(p[4], p[5])) &&
+            m.sizes[p[0]] != (pair{p[4], p[5]}) {
+            m.clientRequest = pair{p[4], p[5]}
+
+            m.resize(p[4], p[5])
         }
     }
 
@@ -388,7 +399,9 @@ func (m *Machine) setWindowPosition(p params) {
         m.resize(p[4], p[5])
     }
 
-    if p[6] & swpSize != 0 && (p[0] != m.clientHWND || desktop) && p[0] != m.frameHWND {
+    if p[6] & swpSize != 0 &&
+        (p[0] != m.clientHWND || desktop || m.manualFrame && !m.formatted) &&
+        p[0] != m.frameHWND {
         handle := p[0]
         old := m.sizes[handle]
         next := pair{p[4], p[5]}

@@ -690,6 +690,21 @@ proc sizeDocument {width height} {
     wm geometry . [winfo reqwidth .]x[winfo reqheight .]
 }
 
+# Apply a manual frame's explicit PM position after measuring its host trim.
+# Delay initial placement until the window has its final monitor and density.
+proc positionDocument {left top} {
+    if {![winfo ismapped .]} {
+        set ::documentPosition [list $left $top]
+        return
+    }
+    if {[frameMaximized]} {return}
+    update idletasks
+    lassign [monitorArea] x y width height
+    set x [expr {$x+round(max(0,$width-[winfo width .])*$left)}]
+    set y [expr {$y+round(max(0,$height-[winfo height .])*$top)}]
+    wm geometry . +$x+$y
+}
+
 # WinSetWindowPos can resize the client after WM_INITDLG has returned.
 proc resizeDialog {width height} {
     .paper.view configure -width [px $width] -height [px $height]
@@ -777,6 +792,10 @@ proc showWindow {} {
     update idletasks
     wm deiconify .
     update idletasks
+    if {[info exists ::documentPosition]} {
+        positionDocument {*}$::documentPosition
+        unset ::documentPosition
+    }
     raise .
     focus -force .
     focusMappedField

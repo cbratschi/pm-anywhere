@@ -215,6 +215,7 @@ type Presentation struct {
     queueSerial   uint64               // Monotonic post order even when several QMSG times are equal.
     queueSeen     uint64               // Last post visible to an inspection by WinGetMsg or WinPeekMsg.
     queueWait     messageFilter        // Active WinGetMsg or WinWaitMsg filter while the PM thread sleeps.
+    moveFrame     bool                 // Unconsumed SWP_MOVE for a manually positioned desktop frame.
     clientRequest pair                 // Pending logical client size requested by a PM window.
     visibility    map[int]bool         // WinSetVisibleRegionNotify subscriptions and their last enabled state.
     updates       map[int]windowUpdate // Pending PM damage survives removal of WM_PAINT.

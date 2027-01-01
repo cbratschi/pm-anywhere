@@ -1123,6 +1123,21 @@ function onSessionMessage(event) {
 
             break;
 
+        case 'framePosition': {
+            // PM positions a frame relative to the space left after its own resize.
+            fitWorkspace(node);
+
+            const { width, height } = node.getBoundingClientRect();
+
+            placeWindow(
+                node,
+                (workspace.clientWidth - width) * data.left,
+                (workspace.clientHeight - height) * data.top,
+            );
+
+            break;
+        }
+
         case 'fit':
             fitWindow(task, data);
 

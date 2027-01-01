@@ -1208,6 +1208,10 @@ func (w *window) refresh() {
         call("sizeDocument", num(width), num(height))
     }
 
+    if left, top, move := m.TakeFramePosition(); move {
+        call("positionDocument", fmt.Sprint(left), fmt.Sprint(top))
+    }
+
     if w.pendingSize && !m.Busy() {
         w.pendingSize = false
 

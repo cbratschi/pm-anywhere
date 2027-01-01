@@ -230,3 +230,44 @@ func TestFrameSizeQueue(t *testing.T) {
         t.Fatal("the guest's WM_SIZE was lost")
     }
 }
+
+// TestManualFrameMove keeps separate PM size and move messages together.
+// Polling a second time or resizing must not undo a host-side drag.
+func TestManualFrameMove(t *testing.T) {
+    const (
+        side    = 300 // A square drawing area smaller than the virtual screen.
+        center  = 0.5 // Fraction of free space on each axis.
+        farEdge = 1.0 // Right and bottom in top-down host coordinates.
+    )
+
+    m := newCallbackMachine(t, nil)
+    frame := m.frameHWND
+    m.manualFrame = true
+    m.parents[frame] = hwndDesktop
+    m.systemClasses[frame] = wcFrame
+    x := (systemValue(svCxScreen) - side) / 2
+    y := (systemValue(svCyScreen) - side) / 2
+
+    requestPosition(t, m, frame, unusedParam, unusedParam, side, side, swpSize)
+    requestPosition(t, m, frame, x, y, unusedParam, unusedParam, swpMove)
+
+    if left, top, pending := m.TakeFramePosition(); !pending || left != center || top != center {
+        t.Fatalf("missing center request: %g, %g, pending=%v", left, top, pending)
+    }
+
+    if _, _, pending := m.TakeFramePosition(); pending {
+        t.Fatal("position was replayed on refresh")
+    }
+
+    requestPosition(t, m, frame, unusedParam, unusedParam, side / 2, side, swpSize)
+
+    if _, _, pending := m.TakeFramePosition(); pending {
+        t.Fatal("size without SWP_MOVE reset the frame origin")
+    }
+
+    requestPosition(t, m, frame, systemValue(svCxScreen) - side, 0, side, side, swpMove | swpSize)
+
+    if left, top, pending := m.TakeFramePosition(); !pending || left != farEdge || top != farEdge {
+        t.Fatal("bottom-right placement did not follow the final frame size")
+    }
+}
