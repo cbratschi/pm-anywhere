@@ -105,6 +105,29 @@ func aliasSelector(index int) int {
     return selector
 }
 
+// freeAliasSelector finds a vacant GDT slot without assuming that linked
+// objects precede all live process selectors. DLL initializers can allocate
+// selectors and then fail, leaving a gap when the loader rolls back.
+func freeAliasSelector(aliases, segments map[int]int) int {
+    var used [aliasLimit / descriptorBytes]bool
+
+    for _, table := range []map[int]int{aliases, segments} {
+        for _, slot := range table {
+            if slot >= firstAliasSelector && slot < aliasLimit {
+                used[slot / descriptorBytes] = true
+            }
+        }
+    }
+
+    for index := 0; ; index++ {
+        slot := aliasSelector(index)
+
+        if !used[slot / descriptorBytes] {
+            return slot
+        }
+    }
+}
+
 // processAreaBytes spans the descriptor table, both information blocks,
 // arguments, environment and the reserved runtime scratch pages.
 const (
@@ -295,6 +318,32 @@ func segmentBytes(base, access, mode int) []byte {
     }
 }
 
+// installAliases writes selectors for newly linked objects before guest
+// initialization. Pass a nil previous table when starting a process.
+func (c *cpu) installAliases(im *Image, previous map[int]int) {
+    for base, slot := range im.aliases {
+        if previous[base] != nullHandle {
+            continue
+        }
+
+        bits := readableCode
+
+        for _, object := range im.objects {
+            if object.addr == base && object.flags & executeAccess == 0 {
+                bits = readOnlyData
+
+                if object.flags & writeAccess != 0 {
+                    bits = writableData
+                }
+
+                break
+            }
+        }
+
+        c.descriptor(slot, base, bits, tileMode)
+    }
+}
+
 // setup maps LX objects and builds the initial OS/2 process environment.
 // FS addresses the thread information block. The stack holds a return stub,
 // module handle, reserved word, environment and command line pointers.
@@ -336,23 +385,7 @@ func (c *cpu) setup(im *Image, name, args string) {
     c.descriptor(flatDataSelector, flatBase, writableData, flatMode)
     c.descriptor(threadInfoSelector, tib, writableData, flatMode)
 
-    for base, slot := range im.aliases {
-        bits := readableCode
-
-        for _, object := range im.objects {
-            if object.addr == base && object.flags & executeAccess == 0 {
-                bits = readOnlyData
-
-                if object.flags & writeAccess != 0 {
-                    bits = writableData
-                }
-
-                break
-            }
-        }
-
-        c.descriptor(slot, base, bits, tileMode)
-    }
+    c.installAliases(im, nil)
 
     c.segments = map[int]int{}
     //Unicorn's x86 memory register has a selector, base and inclusive limit

@@ -31,7 +31,7 @@ func (m *Machine) dosGetInfoSeg(a farArgs) int {
     thread := m.currentTIB() + tib2Offset
 
     if m.segments[base] == nullHandle {
-        slot := aliasSelector(len(m.Image.aliases) + len(m.segments))
+        slot := freeAliasSelector(m.Image.aliases, m.segments)
 
         m.segments[base] = slot
 

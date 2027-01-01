@@ -23,6 +23,7 @@ type linker struct {
 
     libraries        []library
     aliases          map[int]int
+    liveSegments     map[int]int // Borrowed process selectors during DosLoadModule planning only.
     imports          []string
     farImports       []int // Flat import indexes in the order of fixed 16:16 entry points.
     addresses        map[string]int
@@ -106,7 +107,7 @@ func (l *linker) farAddress(base, offset int) int {
     check(uint(offset) <= wordMask, "far offset too large")
 
     if l.aliases[base] == nullHandle {
-        l.aliases[base] = aliasSelector(len(l.aliases))
+        l.aliases[base] = freeAliasSelector(l.aliases, l.liveSegments)
     }
 
     return l.aliases[base] << wordBits | offset

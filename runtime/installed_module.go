@@ -76,7 +76,9 @@ func (m *Machine) loadInstalledModule(name string, output, failure, capacity int
 
     boot.loader = planned
     m.Image.libraries = planned.libraries
+    m.Image.aliases = planned.aliases
 
+    m.installAliases(m.Image, previous.aliases)
     m.appendImports(planned.imports[len(m.imports):])
 
     for _, lib := range added {
@@ -112,14 +114,23 @@ func (m *Machine) discardLibraries(previous linker, originalObjects int) {
 
     clear(added)
 
+    var empty [descriptorBytes]byte
+
+    for base, slot := range m.Image.aliases {
+        if previous.aliases[base] == nullHandle {
+            m.write(gdt + slot, empty[:])
+        }
+    }
+
+    m.Image.aliases = previous.aliases
     m.Image.objects = m.Image.objects[:originalObjects]
     m.Image.libraries = previous.libraries
     m.process.boot.loader = previous
 }
 
-// planModule relocates a flat DLL and its dependencies in a private copy
-// of the current link state. Reject new I/O hooks and segmented mappings
-// which cannot be installed while guest code is running.
+// planModule relocates a DLL and its dependencies in a private copy of
+// the link state. Object selectors can be installed before initialization.
+// New I/O hooks and segmented API stubs still require process startup.
 func (m *Machine) planModule(key, leaf, path string) (next linker, err error) {
     defer fault(&err)
 
@@ -167,12 +178,13 @@ func (m *Machine) planModule(key, leaf, path string) (next linker, err error) {
 
     check(len(next.files) + len(next.loaded) <= maxGuestLibraries, "too many guest libraries")
 
+    next.liveSegments = m.segments
+
     next.loadLibrary(guestModuleKey(leaf))
 
-    check(
-        len(next.aliases) == len(prev.aliases) && len(next.farImports) == len(prev.farImports),
-        "late segmented imports are unsupported",
-    )
+    next.liveSegments = nil
+
+    check(len(next.farImports) == len(prev.farImports), "late segmented API imports are unsupported")
 
     for i := len(prev.libraries); i < len(next.libraries); i++ {
         lib := &next.libraries[i]

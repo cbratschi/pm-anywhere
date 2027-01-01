@@ -71,7 +71,7 @@ func (m *Machine) tilePointer(addr int) int {
     }
 
     if m.segments[base] == 0 {
-        slot := aliasSelector(len(m.Image.aliases) + len(m.segments))
+        slot := freeAliasSelector(m.Image.aliases, m.segments)
 
         m.segments[base] = slot
         bits := writableData

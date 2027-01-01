@@ -139,8 +139,73 @@ func TestInstalledLibraryLookup(t *testing.T) {
     }
 }
 
+// TestFreeAliasSelector checks that a rolled-back selector can be reused
+// even when the import trap appears in both tables and a later slot is live.
+func TestFreeAliasSelector(t *testing.T) {
+    const (
+        trapSlot = firstAliasSelector
+        gap      = trapSlot + descriptorBytes
+        live     = gap + descriptorBytes
+        data     = tileBytes // Guest data tile issued after the failed load.
+    )
+
+    aliases := map[int]int{traps: trapSlot}
+    segments := map[int]int{traps: trapSlot, data: live}
+
+    if got := freeAliasSelector(aliases, segments); got != gap {
+        t.Fatalf("next selector = %#x, want %#x", got, gap)
+    }
+
+    aliases[data + tileBytes] = gap
+
+    if got := freeAliasSelector(aliases, segments); got != live + descriptorBytes {
+        t.Fatalf("occupied slot or duplicate trap counted twice: %#x", got)
+    }
+}
+
+// selectorDLL builds a two-object LX library whose initializer loads both
+// relocated selectors into ES before it returns the requested result.
+func selectorDLL(result uint32) []byte {
+    const (
+        internalTarget = 0 // LX internal reference with an object number and no offset.
+        textObject     = 1 // One-based LX object numbers in addressTestLX.
+        dataObject     = 2
+        fixupWord      = 0 // Patched by the loader before _DLL_InitTerm runs.
+    )
+
+    header, body := returningLX("RETRY", true, page, result)
+    pageTable := le.Uint32(header[lxPageTable:])
+    fixups := le.Uint32(header[lxFixupPages:])
+    records := len(header)
+    code := []byte{0x06} // PUSH ES
+
+    for _, target := range []byte{textObject, dataObject} {
+        code = append(code, 0x66, 0xb8) // MOV AX, imm16
+        header = append(header, lxSelector, internalTarget)
+        header = le.AppendUint16(header, uint16(len(code)))
+        header = append(header, target)
+        code = le.AppendUint16(code, fixupWord)
+        code = append(code, 0x8e, 0xc0) // MOV ES, AX
+    }
+
+    code = append(code, 0x07) // POP ES
+    code = append(code, body...)
+
+    le.PutUint32(header[lxFixupRecords:], uint32(records))
+    le.PutUint32(header[fixups + dwordBytes:], uint32(len(header) - records))
+    le.PutUint16(header[pageTable + dwordBytes:], uint16(len(code)))
+
+    image := make([]byte, page + len(code))
+
+    copy(image, header)
+    copy(image[page:], code)
+
+    return image
+}
+
 // TestInstalledLibraryInitialization exercises a real x86 initialization
 // failure, immediate retry and a successful replacement in the same process.
+// A selector issued before the load must survive both failure and success.
 func TestInstalledLibraryInitialization(t *testing.T) {
     const (
         name         = 2 * tileBytes // Writable second object of the application.
@@ -178,13 +243,7 @@ func TestInstalledLibraryInitialization(t *testing.T) {
     replace := func(result uint32) {
         t.Helper()
 
-        header, code := returningLX("RETRY", true, page, result)
-        data := make([]byte, page + len(code))
-
-        copy(data, header)
-        copy(data[page:], code)
-
-        if _, err := drive.Put(library, data); err != nil {
+        if _, err := drive.Put(library, selectorDLL(result)); err != nil {
             t.Fatal(err)
         }
     }
@@ -194,6 +253,8 @@ func TestInstalledLibraryInitialization(t *testing.T) {
     }
 
     previous := len(m.Image.objects)
+    live := m.tilePointer(name) >> wordBits
+    original := m.read(gdt + live, aliasLimit - live)
 
     replace(failure)
     m.words(output, sentinel)
@@ -207,11 +268,29 @@ func TestInstalledLibraryInitialization(t *testing.T) {
             m.moduleHandle("tool") != firstDLLHandle || len(m.Image.objects) != previous {
             t.Fatal("failed initialization changed the process module table")
         }
+
+        if len(m.Image.aliases) != 0 || !bytes.Equal(m.read(gdt + live, len(original)), original) {
+            t.Fatal("failed initialization retained or changed a selector")
+        }
     }
 
     replace(success)
 
     if rc := load("retry"); rc != rcOK || m.word(output) != firstDLLHandle + 1 {
         t.Fatalf("replacement failed, status %d, module %d", rc, m.word(output))
+    }
+
+    if m.segment(live) != name || !bytes.Equal(m.read(gdt + live, descriptorBytes), original[:descriptorBytes]) {
+        t.Fatal("loading a DLL replaced an existing DosFlatToSel selector")
+    }
+
+    for i, access := range []int{readableCode, writableData} {
+        base := m.Image.objects[previous + i].addr
+        slot := m.Image.aliases[base]
+
+        if slot == nullHandle || m.segment(slot) != base ||
+            !bytes.Equal(m.read(gdt + slot, descriptorBytes), segmentBytes(base, access, tileMode)) {
+            t.Fatalf("invalid late selector %#x for object at %#x", slot, base)
+        }
     }
 }
