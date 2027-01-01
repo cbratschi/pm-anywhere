@@ -155,7 +155,11 @@ func startPresentation() any {
 // frame. The host resumes a busy startup until the guest waits for input,
 // exits or returns an error. Each slice shares the original execution limits.
 func startupView() any {
-    if err := guest.Run(); err != nil {
+    var err error
+
+    guest, err = guest.RunStartup()
+
+    if err != nil {
         return err.Error()
     }
 
@@ -353,7 +357,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             return diagnostic.Failure(args[1].String(), fmt.Errorf("%s", args[2].String()), args[3].String())
 
         case "activateFrame":
-            if guest != nil && guest.Modal() && guest.HostFrame() != args[1].Int() {
+            if guest != nil && (guest.Busy() || guest.Modal()) && guest.HostFrame() != args[1].Int() {
                 return "blocked"
             }
 

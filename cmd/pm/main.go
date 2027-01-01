@@ -992,7 +992,7 @@ func runGuest(o options, m *pm.Machine, profile *workspace.Profile) (int, error)
 
         err = m.TerminalKey(idle)
     } else {
-        err = m.Run()
+        m, err = m.RunStartup()
     }
 
     if err != nil {
