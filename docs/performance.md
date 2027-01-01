@@ -141,7 +141,7 @@ and choose a new output path for each compile. Leave any prepared
 ./pm -workplace -headless -audit -file-browser
 ./pm -workplace -headless -audit apps/edp101b2.zip examples/NOTES.TXT
 ./pm -workplace -headless -audit -member MIXOMAT.EXE apps/mixom200.zip
-./vpc -o OUT.EXE web/demos/pascal/CONSOLE.PAS
+./pm -vpc -o OUT.EXE web/demos/pascal/CONSOLE.PAS
 ```
 
 ## Browser comparison of 1.0 and 1.1

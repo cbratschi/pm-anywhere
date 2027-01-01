@@ -74,6 +74,15 @@ guest routines or named DLL exports. Exit queries return the caller's
 saved eight bytes of user data. The built-in macrospace is empty and
 cannot load macros. A linked service DLL retains its own implementation.
 
+The [REXX utility adapter](../runtime/rexx_util.go) supplies named
+`SysIni` and `SysSearchPath` functions when a guest interpreter is present.
+An explicitly loaded or installed utility DLL on `LIBPATH` takes precedence.
+`SysIni` shares binary values with PM's profile APIs, including embedded
+NULs. It can read, write, enumerate names into REXX stem variables and
+delete keys or applications. See the [IBM REXX reference](https://www.bitsavers.org/pdf/ibm/pc/os2/OS2_2.x/IBM_OS2_2.0_Technical_Library_1992/S10G-6268-00_OS2_2.0_Procedures_Language_2_REXX_Reference_199203.pdf#page=139).
+`SysSearchPath` searches guest environment lists only. Other REXXUTIL
+functions still require a guest implementation.
+
 An in-store script can supply source and a tokenized image. If the tokens
 belong to another interpreter, the runtime passes the source to Regina.
 With only foreign tokens it reports error 3 so the caller can retry with
@@ -745,9 +754,18 @@ capacities include the terminator and count UniChars and bytes respectively.
 `UniMapCpToUcsCp` also counts UniChars. The streaming calls preserve the
 unconverted input when a buffer fills or a strict mapping fails.
 
-The supported tables are IBM-437, IBM-850 and IBM-1252. A process can open
-128 converters. Each call handles up to 1,048,576 elements. UTF-8, DBCS,
-stateful conversions and CDRA control mapping remain unsupported.
+The supported tables are IBM-437, IBM-850, IBM-1252 and IBM-1208 (UTF-8).
+A process can open 128 converters. Each call handles up to 1,048,576
+elements. The [UTF-8 converter](../runtime/uconv_utf8.go) maps one OS/2
+UCS-2 unit per character. Four-byte sequences, surrogate pairs, DBCS,
+stateful conversions and CDRA control mapping are outside this subset.
+
+Use `GpiSetCp` with code page 1208 to draw UTF-8 text in the default
+character set of a presentation space. The [Pascal sample](../web/demos/pascal/UTF8.PAS)
+spells multibyte sequences as byte constants in ASCII source. VP2, window
+messages and file names retain their existing code pages. The default
+CP850 maps byte `D5` to the euro sign following the
+[OS/2 euro update](https://www.borgendale.com/euro.htm).
 
 ## Bitmap transfers and clipping
 
@@ -1050,6 +1068,37 @@ infinite loops only in the bounded emulator tests.
 
 [Segmented imports](../runtime/segmented.go) use selectors for 64 KiB guest memory tiles. An interrupt stub decodes arguments at SS:SP, then a far return removes the Pascal arguments. Each invocation has its own import counter. This bridge supports mixed 16-bit and 32-bit calls from an LX application. It does not load standalone NE files.
 
+### Protected OS/2 files
+
+Each guest sees a [common system catalog](../runtime/system_catalog.go)
+under `C:\OS2`. The runtime resolves these names for DOS file searches,
+module loading and Workplace queries. Ordinary `DIR` lists these files as
+read-only. The catalog blocks writes, renames, replacement by imports and
+attribute changes. The entries use no space in a saved C: drive.
+Applications can still install separate files in the same directories.
+
+| Guest path | Available when | Contents |
+| --- | --- | --- |
+| `C:\OS2\DLL\*.DLL` | The loader provides the corresponding module | Callable exports. API-only entries have zero length and reject raw opens. |
+| `C:\OS2\SYSTEM\OSO001.MSG` | At startup | A readable OS/2 message file built from the runtime's localized DOS messages. |
+| `C:\OS2\VIEW.EXE` | A windowed VIO session requests the viewer | Built-in IPF reader with no executable image. |
+| `C:\OS2\CMD.EXE` | An authorized command session supplies an interpreter | An immutable OS/2 LX image. The Workplace builds PM Cmd from source with the verified VP distribution. |
+
+The command image supplies the default `COMSPEC` and `OS2_SHELL` in that
+session. Giving a file the same name never grants command execution.
+System DLL entries describe the supported API subset. A program that
+needs the original DLL's binary contents still needs its own guest copy.
+
+`CONFIG.SYS`, `OS2.INI` and `OS2SYS.INI` are writable files on the guest
+drive. The defaults set `TMP` and `TEMP` to `C:\TEMP`. An installed system
+can use [SET DESKTOP](https://www.edm2.com/index.php/DESKTOP) to move
+the default `C:\DESKTOP` to another directory on C:. The runtime resolves
+`<WP_DESKTOP>` through the Workplace object APIs and the user profile's
+`PM_Workplace:Location` entry. These directories exist before guest library
+initialization. No host desktop or temporary directory is mounted.
+
+### Windowed text sessions
+
 Use `pm -vio` for an interactive 80 by 25 text display. The guest gets
 an exclusive VIO screen and a private environment with `TERM=ansi`.
 `-env NAME=value` adds or replaces one CP850 entry before startup.
@@ -1061,8 +1110,9 @@ event notifications from keyboard workers and [named pipes](../runtime/pipe_even
 guest thread. A virtual PID never selects a host process.
 
 The [virtual VIEW command](../runtime/terminal_help.go) is visible to
-windowed VIO applications as a system entry at `C:\VIEW.EXE`. An existing
-guest file takes precedence. The runtime leaves the drive image untouched.
+windowed VIO applications as a system entry at `C:\OS2\VIEW.EXE`. A file
+called `VIEW.EXE` in the current directory wins a bare-name lookup.
+The runtime leaves the drive image untouched.
 `WinStartApp` and `DosStartSession` can request the shared IPF reader, with
 the first available INF or HLP volume in a plus-separated list. Bare book
 names use the current directory, then guest `BOOKSHELF`, `HELP` and `DPATH`.
@@ -1533,8 +1583,11 @@ relative name followed by a `Uint8Array`.
 
 For an installed PM program, the native equivalent of `pm-command` is
 `-guest-commands` with `-system-drive`. The grant enables the supplied
-OS/2 interpreter and guest tools. No host shell is involved. Command
-permissions do not persist in a saved drive.
+OS/2 interpreter and guest tools. A custom WebAssembly host can include
+`commandArchive` as a `Uint8Array` containing the unchanged `vp21b279.zip`.
+The browser Workplace supplies it automatically when commands are allowed.
+The host shell is never involved. Command permissions do not persist in
+a saved drive.
 
 When a response has `busy` set, send
 `pmAction('resume')` on the next worker turn. For a pending timer, send
@@ -1543,7 +1596,22 @@ the VIO rows and cursor. Finish the program before calling `pmAction('saveSystem
 Pass that result as `options.system` at the next launch. The data supports
 structured cloning across workers. It contains binary file and status
 records for C: only. The recipient validates the full volume before use.
-The public desktop never shares or persists this data automatically.
+Transient desktop launches stay separate. **Shared C:…** is an explicit
+opt-in. See [installing programs](text-browsers.md#shared-c-in-the-workplace).
+On native hosts the launcher locks the shared workspace and reopens it
+between processes. It never inherits application-specific host mounts.
+The browser saves a shortcut catalog and volume in one IndexedDB transaction.
+Only a matching revision can replace the volume. Guest commands are disabled
+by default and each grant expires when its program exits.
+
+The shared [program catalog](../runtime/workplace_program.go) reads
+WPProgram objects on the current system. It resolves document associations
+using the shell's file filters and the file's .TYPE extended attribute.
+Multiple matches require a choice. The launcher revalidates the selected
+object, startup directory and arguments at launch. Program names and
+arguments never become native shell commands. Shadows do not create extra
+program entries.
+
 Browser folders arrive as explicit file selections. Host directory snapshots
 require a stable directory handle. On JavaScript and Plan 9, [Go's directory
 roots](https://pkg.go.dev/os#Root) follow a reused name after a rename, so

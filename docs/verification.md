@@ -6,7 +6,7 @@ notes separate specific checks from work still needed for a release.
 
 ## DOOM launch and playback
 
-Open `demo/index.html?launch=doom` in a fresh browser profile. Check for the original program icon and one launch prompt. Canceling it must leave an empty desktop without an external request. Reopen the link, choose **Download and start** and verify a single `DOOM.EXE` session. A truncated or modified download must open the manual file picker. Reload the offline demo with networking disabled. When browser storage is available, the cached ZIP must start without a second request.
+After [building a local demo](release.md#repository-demo), open `demo/index.html?launch=doom` in a fresh browser profile. Check for the original program icon and one launch prompt. Canceling it must leave an empty desktop without an external request. Reopen the link, choose **Download and start** and verify a single `DOOM.EXE` session. A truncated or modified download must open the manual file picker. Reload the offline demo with networking disabled. When browser storage is available, the cached ZIP must start without a second request.
 
 In a new game, switch between **1** and **2**, fire with **Ctrl** and the left mouse button, and open and close **Options** and **About**. Check that music continues and the pistol still produces sound. Use **Mixomat** at **220H** to test **Voice** and **MIDI** separately. The [performance procedure](performance.md#measure-indexed-video) measures DIVE delivery with muted audio. Keep the optional archive and render captures outside the test fixtures.
 
@@ -206,7 +206,10 @@ go test -count=1 -exec 'node ../../scripts/wasm-exec.cjs' ./cmd/wasm
 ## Shared installation and drive modes
 
 Prepare the [private WarpIN inputs](text-browsers.md#install-4os2-on-a-shared-system).
-To include the wizard, add `warpin-1-0-26.zip` to that directory.
+To include the wizard, add `WARPIN.EXE` and `warpin-1-0-26.zip` to that directory.
+The low-level tests exercise a separately supplied interpreter and its
+absence. Build the fixture with `release/pm -vpc -o release/guest/warpin/CMD.EXE examples/pascal/PMCMD.PAS`.
+The Workplace tests use the protected interpreter and omit this file.
 [TestWarpINUI](../runtime/warpin_ui_test.go) checks the ZIP and extracted
 executable hashes. It opens the license page and cancels. It then uses
 the standalone program on a separate drive to install the 4OS/2 WPI.
@@ -227,7 +230,11 @@ With that environment and a regenerated `demo/`, run
 `PM_TEST_APPS=warpIN node scripts/test-offline.cjs demo --desktop` to check
 the wizard in an offline browser. It uses the local chooser, checks the
 centered guest frame, opens the license page, returns to the welcome page
-and confirms the exit. No installer is included in the demo.
+and confirms the exit. Use `PM_TEST_APPS=warpINWorkplace` and
+`node scripts/test-offline.cjs demo --desktop` for registration, WPI
+association, the install wizard, startup from the saved program object,
+and rejected writes from a stale browser tab. No installer is included
+in the demo.
 
 After building the web assets, run `node scripts/test-web.cjs` for JFS
 and `node scripts/test-web.cjs --hpfs` for the alternate geometry. The

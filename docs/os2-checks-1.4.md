@@ -151,3 +151,49 @@ member in an archive does not establish that it belongs in the target.
 - Test cancellation and an unavailable target in a disposable copy.
   Record which files and installer database entries survive. Restore the
   VM snapshot before comparing another installation.
+
+## Text and installed programs
+
+- Compile the ASCII [UTF-8 example](../web/demos/pascal/UTF8.PAS) with VP2.
+  Record the original `UniCreateUconvObject` and `GpiSetCp` results for
+  IBM-1208. Compare byte counts, glyph widths and missing-glyph behavior
+  using the same font. Record the queue code page before and after painting.
+- Install 4OS/2 with WarpIN. Check the windowed and full-screen program
+  objects, their shadows, names, working directories and parameters after
+  restarting the Workplace. Record the default handler and secondary choices
+  for a WPI file when multiple objects match its file name and type.
+
+### System files and profile services
+
+- Record `SET TEMP`, `SET TMP`, `SET DESKTOP`, `PATH`, `DPATH` and `LIBPATH`
+  on Warp and eCS. Compare `WinQueryObject` and `WinQueryObjectPath` for
+  `<WP_DESKTOP>` with the corresponding `PM_Workplace:Location` value.
+- Compare `DosFindFirst` attribute masks, `DosSearchPath` and module names
+  for `PMWIN.DLL`, `VIEW.EXE`, `CMD.EXE` and `OSO001.MSG`. PM Anywhere
+  represents API-only services without executable bytes. Use a scratch
+  folder for write tests and leave the OS/2 installation unchanged.
+- Open a copy of each profile in IBM INIEdit. Check stem enumeration,
+  `USER`, `SYSTEM` and `BOTH` lookup order, binary values and return codes
+  for missing keys. Use a new scratch INI for deletion tests.
+- On an installation with the euro update, compare the byte in a 4OS/2
+  redirected file with the displayed character and reported code page.
+
+## Open32 in a later release
+
+Keep Win32 compatibility separate from native PM message semantics. Capture
+paired traces on Windows and on OS/2 with the original Open32 libraries.
+Identify the library and version used by each test. Record the thread,
+owner, active frame, focus, capture, message order and nested callbacks.
+
+- Change focus between two children and activate a second frame, both in
+  the same queue and across queues. Trace `WM_ACTIVATE`, `WM_KILLFOCUS`
+  and `WM_SETFOCUS`, including callbacks that redirect focus.
+- Dismiss a menu with Escape, a click outside and a command that opens a
+  modal dialog. Check capture release and the next click.
+- Open and close a modal dialog while its owner is inactive. Check stacking,
+  owner reactivation and keyboard focus. Repeat with a nested dialog.
+- Start a drag, cross a window boundary and complete or cancel the drop.
+  Verify capture, the target and continued keyboard and mouse delivery.
+
+Compare native and browser event traces with the same guest scenarios
+before enabling the compatibility layer.
