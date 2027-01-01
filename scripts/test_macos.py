@@ -1,11 +1,13 @@
 """Check Mac packaging on any host, without a signing identity or uploads."""
 
+import hashlib
 import io
 import json
 import plistlib
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -57,6 +59,36 @@ class MacPackageChecks(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, 'entry'):
                         macos.unpack(archive, digest, folder)
+
+    def test_engine_source(self):
+        """Keep the regression source and refuse an unknown prebuilt test binary."""
+        source = self.package / 'web/source'
+        source.mkdir(parents=True)
+        archive = source / 'unicorn-2.1.4.zip'
+        executable = 'unicorn-2.1.4/tests/regress/x86_vex'
+        binary = b'test executable'
+        members = {executable + '.c': b'test source', 'unicorn-2.1.4/COPYING': b'license'}
+
+        with zipfile.ZipFile(archive, 'w') as output:
+            for name, data in members.items():
+                output.writestr(name, data)
+
+            output.writestr(executable, binary)
+
+        with self.assertRaisesRegex(ValueError, 'upstream'):
+            macos.stage_engine_source(self.package)
+
+        with patch.dict(macos.SOURCE, sha256=macos.sha256(archive)):
+            with self.assertRaisesRegex(ValueError, 'regression'):
+                macos.stage_engine_source(self.package)
+
+            with patch.object(macos, 'TEST_SHA256', hashlib.sha256(binary).hexdigest()):
+                macos.stage_engine_source(self.package)
+
+        self.assertFalse(archive.exists())
+
+        with zipfile.ZipFile(source / 'unicorn-2.1.4-source.zip') as result:
+            self.assertEqual({name: result.read(name) for name in result.namelist()}, members)
 
     def prepare_app(self):
         """Supply the three tools, five libraries and a representative resource."""

@@ -120,6 +120,13 @@ receive the [JIT entitlement](https://developer.apple.com/documentation/bundlere
 The signed library hash goes into the copy of `unicorn-build.json` in
 Resources before the outer signature seals it.
 
+The upstream Unicorn 2.1.4 source archive also contains a compiled Mac
+test, `tests/regress/x86_vex`. Apple checks nested ZIPs during notarization.
+The app builder verifies the upstream archive and this one executable,
+then packages every other member as `unicorn-2.1.4-source.zip`. It compares
+every retained file with the original, including `x86_vex.c`. The original
+build archive and the engine checksum requirements stay unchanged.
+
 With approval to submit to Apple, use an existing Keychain profile.
 For each submission wait for **Accepted**, review the log and stop if it
 reports issues. Attach the app ticket before building the image so a

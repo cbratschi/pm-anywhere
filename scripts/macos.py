@@ -1,6 +1,7 @@
 """Turn the checked Apple silicon build into a signed app. Never upload it."""
 
 import argparse
+import copy
 import hashlib
 import json
 import plistlib
@@ -9,9 +10,10 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import zipfile
 from pathlib import Path, PurePosixPath
 
-from native_cpu import LIBRARIES, RECORD, check_launcher, matches_host, native_cpu
+from native_cpu import LIBRARIES, RECORD, SOURCE, VERSION, check_launcher, matches_host, native_cpu
 from release_checks import ARCHIVES, SAMPLES, check_archive
 from unix_runtime import LOCK, PREFIX, TOOLS, libraries, package_mode
 
@@ -28,6 +30,11 @@ IMAGE_SCALES = ((1, ''), (2, '@2x'))
 # Point sizes required by Apple's iconset format.
 ICON_POINTS = (16, 32, 128, 256, 512)
 JIT = 'com.apple.security.cs.allow-jit'
+
+# Unicorn 2.1.4 includes a prebuilt Mac regression executable alongside its C source.
+# It is not used to build or run the engine. Never sign third-party test binaries.
+TEST_EXECUTABLE = f'unicorn-{VERSION}/tests/regress/x86_vex'
+TEST_SHA256 = '1c1da30fbd9b8834f10a30ffef01baf209e7c7960a585d8a97795b25a0c4ce1b'
 
 
 def sha256(path):
@@ -101,6 +108,42 @@ def check_input(folder):
     ):
         if not (folder / name).is_file():
             raise ValueError(f'Missing Mac resource: {name}')
+
+
+def stage_engine_source(folder):
+    """Retain every source member while removing the unused tool from the staging copy."""
+    source = folder / 'web/source'
+    original = source / f'unicorn-{VERSION}.zip'
+    target = source / f'unicorn-{VERSION}-source.zip'
+
+    if sha256(original) != SOURCE['sha256']:
+        raise ValueError('Unexpected upstream Unicorn source archive')
+
+    with zipfile.ZipFile(original) as upstream:
+        names = upstream.namelist()
+
+        if (
+            len(names) != len(set(names)) or TEST_EXECUTABLE not in names or
+            TEST_EXECUTABLE + '.c' not in names or
+            hashlib.sha256(upstream.read(TEST_EXECUTABLE)).hexdigest() != TEST_SHA256
+        ):
+            raise ValueError('Unexpected Unicorn regression test layout')
+
+        members = [entry for entry in upstream.infolist() if entry.filename != TEST_EXECUTABLE]
+
+        with zipfile.ZipFile(target, 'x') as output:
+            output.comment = upstream.comment
+
+            for entry in members:
+                output.writestr(copy.copy(entry), upstream.read(entry))
+
+        with zipfile.ZipFile(target) as result:
+            if result.namelist() != [entry.filename for entry in members] or any(
+                result.read(entry.filename) != upstream.read(entry) for entry in members
+            ):
+                raise ValueError('Mac source package verification failed')
+
+    original.unlink()
 
 
 def layout(folder, app, version, build):
@@ -218,6 +261,7 @@ def main():
         folder = temporary / 'package'
         unpack(args.archive, args.sha256, folder)
         check_input(folder)
+        stage_engine_source(folder)
         layout(folder, app, args.version, args.build)
         make_icon(app / 'Contents' / 'Resources', temporary)
         sign(app, args.identity, temporary)

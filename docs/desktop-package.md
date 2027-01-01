@@ -119,6 +119,12 @@ The `apps/` folder contains my eleven original application archives and two samp
 
 Open `docs/architecture.svg` for an overview and `docs/paint-path.svg` to follow a mouse movement through Afterglow. Extract `web/source/pm-anywhere-source.zip` into a separate directory for the README, illustrated guide, compatibility list and standalone desktop in `demo/index.html`. The native package’s `web/` directory uses the local server. In the separate offline browser package, open `index.html` directly.
 
+The Mac app includes the engine sources in `web/source/unicorn-2.1.4-source.zip`.
+Only the precompiled `x86_vex` test executable is omitted. Its C source
+is included. For a checksum-verified rebuild, the project’s CMake script
+uses the [original upstream archive](https://codeload.github.com/unicorn-engine/unicorn/zip/refs/tags/2.1.4)
+listed in `third_party/unicorn/native.json` inside the project source ZIP.
+
 PM Anywhere source and PMApp use the MIT license. The combined build includes GPLv2 CPU engines. Keep `LICENSE`, `web/source/`, the notices in `web/vendor/`, the licenses in `web/pascal/` and the native library notices with this distribution. Virtual Pascal is separate freeware with its own license. The original OS/2 applications retain their own terms.
 
 Christoph Bratschi
