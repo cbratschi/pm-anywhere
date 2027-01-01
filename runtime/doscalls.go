@@ -10,6 +10,9 @@ import (
 // lookupByName is the ordinal sentinel for named OS/2 procedure queries.
 const lookupByName = 0
 
+// noFailureBytes accompanies a null DosLoadModule failure-name buffer.
+const noFailureBytes = 0
+
 // dosCall1Module and its peers are stable virtual handles. Keep the dynamic
 // allowlist separate from the static registry. No host library is loaded.
 const (
@@ -72,11 +75,21 @@ func (m *Machine) dosLoadModule(p params) int {
         return rcInvalidParameter
     }
 
+    if !m.guestBuffer(p[3], dwordBytes, writeAccess) {
+        return rcInvalidAddress
+    }
+
     name := m.pathText(p[2])
     handle := m.moduleHandle(name)
 
     if handle == nullHandle && m.process.boot != nil {
-        return m.loadInstalledModule(name, p[3], p[0], p[1])
+        var rc int
+
+        handle, rc = m.loadInstalledModule(name, p[0], p[1])
+
+        if rc != rcOK {
+            return rc
+        }
     }
 
     if handle == nullHandle {

@@ -258,3 +258,89 @@ func TestLocalInfoSelector(t *testing.T) {
         t.Fatal("resumed caller read the worker's thread ID")
     }
 }
+
+// TestInstalledFarImports loads a DLL after DosFlatToSel has issued a
+// Pascal entry. Failed initialization must preserve both the original far
+// pointer and the slot already assigned to the failed DLL's system import.
+func TestInstalledFarImports(t *testing.T) {
+    const (
+        name          = 2 * tileBytes // Second object holds the requested module name.
+        output        = name + guestPathBytes
+        getInfoSeg    = 8  // DOSCALLS.DosGetInfoSeg.
+        getStatus     = 10 // KBDCALLS.KbdGetStatus.
+        getMode       = 21 // VIOCALLS.VioGetMode.
+        success       = 1  // Nonzero DLL initializer return value.
+        failure       = 0  // Reject the first load.
+        operand       = 1  // MOV EAX immediate starts after the opcode.
+        noAddend      = 0  // Address the first byte of the return stub.
+        secondStub    = 1  // The first stub was obtained with DosFlatToSel.
+        thirdStub     = secondStub + 1
+        expectedCalls = thirdStub + 1
+        loaderBudget  = 5 * time.Second // Limit the synthetic guest initializers.
+    )
+
+    drive := installedTestDrive(t)
+
+    defer drive.Close()
+
+    m, err := drive.StartProgram("app", "")
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    defer m.Close()
+
+    m.budget = interactiveCallLimit
+    m.instructions = interactiveInstructions
+    m.deadline = time.Now().Add(loaderBudget)
+
+    if rc := m.dosQueryProcAddr(params{dosModule, getInfoSeg, nullPointer, output}); rc != rcOK {
+        t.Fatal("DosGetInfoSeg lookup", rc)
+    }
+
+    flat := m.word(output)
+    original := m.flatToSel(flat)
+    selector := original >> wordBits
+    descriptor := m.read(gdt + selector, descriptorBytes)
+
+    load := func(module string, ordinal uint16, result uint32) int {
+        t.Helper()
+
+        header, body := returningLX("LATE", true, page, result)
+
+        //load a far address, then return the desired initializer status
+        code := append(bytes.Clone(body[:len(body) - 1]), body...)
+        dll := addressFixupLX(header, code, module, ordinal, lxPointer16, noAddend)
+
+        if _, err := drive.Put("C:\\LIB\\LATE.DLL", dll); err != nil {
+            t.Fatal(err)
+        }
+
+        m.putText(name, "late", guestPathBytes)
+
+        return m.dosLoadModule(params{nullPointer, noFailureBytes, name, output})
+    }
+
+    if rc := load("KBDCALLS", getStatus, failure); rc != rcInitRoutineFailed {
+        t.Fatal("unexpected initialization status", rc)
+    }
+
+    if !bytes.Equal(m.read(gdt + selector, descriptorBytes), descriptor) || m.flatToSel(flat) != original {
+        t.Fatal("failed load invalidated a published Pascal entry")
+    }
+
+    if rc := load("VIOCALLS", getMode, success); rc != rcOK {
+        t.Fatal("segmented DLL load", rc)
+    }
+
+    entry := m.Image.libraries[0].image.entry
+    pointer := m.word(entry + operand)
+    expected := selector << wordBits | (farStubBase + thirdStub * farStubBytes)
+
+    if pointer != expected || m.segment(selector) != traps || m.flatToSel(flat) != original ||
+        len(m.console.calls) != expectedCalls || m.console.calls[secondStub].spec.name != "KbdGetStatus" ||
+        m.console.calls[thirdStub].spec.name != "VioGetMode" || m.term != nil {
+        t.Fatalf("late call table disagrees with fixup %#x, expected %#x", pointer, expected)
+    }
+}

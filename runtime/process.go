@@ -93,8 +93,12 @@ func (m *Machine) extLibraryPath(p params, query bool) int {
 // queryProcType distinguishes 16-bit and 32-bit LX exports and recognizes
 // the same virtual system modules as DosQueryProcAddr.
 func (m *Machine) queryProcType(p params) int {
-    if p[3] == 0 {
+    if p[3] == nullPointer {
         return rcInvalidParameter
+    }
+
+    if !m.guestBuffer(p[3], dwordBytes, writeAccess) {
+        return rcInvalidAddress
     }
 
     const (

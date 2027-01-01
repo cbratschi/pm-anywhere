@@ -15,15 +15,19 @@ func (m *Machine) librarySearch() string {
     return strings.Join([]string{m.process.extPath[0], m.process.boot.libpath, m.process.extPath[1]}, ";")
 }
 
-// loadInstalledModule resolves an explicit DosLoadModule request inside
-// the opted-in C: drive. Never inspect, map or initialize adjacent DLLs
-// unless a checked LX import or the guest names them.
-func (m *Machine) loadInstalledModule(name string, output, failure, capacity int) int {
+// loadInstalledModule returns the HMODULE and OS/2 status for a named
+// guest DLL on the selected C: drive. An optional failure buffer receives
+// the name of a DLL that declined initialization.
+func (m *Machine) loadInstalledModule(name string, failure, capacity int) (int, int) {
     const initFailed = 0 // A DLL initialization routine returns FALSE on failure.
 
-    if !m.guestBuffer(output, dwordBytes, writeAccess) ||
-        failure != nullPointer && capacity != 0 && !m.guestBuffer(failure, min(capacity, guestPathBytes), writeAccess) {
-        return rcInvalidAddress
+    if m.process.boot == nil {
+        return nullHandle, rcModuleNotFound
+    }
+
+    if failure != nullPointer && capacity != noFailureBytes &&
+        !m.guestBuffer(failure, min(capacity, guestPathBytes), writeAccess) {
+        return nullHandle, rcInvalidAddress
     }
 
     name = strings.ToUpper(name)
@@ -37,14 +41,14 @@ func (m *Machine) loadInstalledModule(name string, output, failure, capacity int
     key := m.Drive.installedFile(name, path)
 
     if key == "" || !guestPathFits(key) {
-        return rcModuleNotFound
+        return nullHandle, rcModuleNotFound
     }
 
     leaf := key[strings.LastIndexByte(key, '\\') + 1:]
     stem := guestModuleKey(leaf)
 
     if stem == "" || systemLibraryNames()[stem] || boot.loader.loaded[stem] != nil {
-        return rcModuleNotFound
+        return nullHandle, rcModuleNotFound
     }
 
     planned, err := m.planModule(key, leaf, path)
@@ -54,7 +58,7 @@ func (m *Machine) loadInstalledModule(name string, output, failure, capacity int
             fmt.Fprintf(m.Trace, "Cannot load %s: %v\n", key, err)
         }
 
-        return rcBadEXEFormat
+        return nullHandle, rcBadEXEFormat
     }
 
     previous := boot.loader
@@ -62,7 +66,7 @@ func (m *Machine) loadInstalledModule(name string, output, failure, capacity int
     added := planned.libraries[len(m.Image.libraries):]
 
     if !m.mapLibraries(added) {
-        return rcNotEnoughMemory
+        return nullHandle, rcNotEnoughMemory
     }
 
     //initializers may call DosLoadModule themselves, including on a dependency
@@ -80,6 +84,13 @@ func (m *Machine) loadInstalledModule(name string, output, failure, capacity int
 
     m.installAliases(m.Image, previous.aliases)
     m.appendImports(planned.imports[len(m.imports):])
+    m.installFarImports(planned.farImports)
+
+    for _, lib := range added {
+        if !m.bindImageData(lib.image) {
+            return nullHandle, rcNotEnoughMemory
+        }
+    }
 
     for _, lib := range added {
         if lib.image.entry != nullPointer && m.invoke(lib.image.entry, lib.handle, nullHandle) == initFailed {
@@ -87,15 +98,13 @@ func (m *Machine) loadInstalledModule(name string, output, failure, capacity int
                 m.writePath(failure, capacity, lib.name)
             }
 
-            return rcInitRoutineFailed
+            return nullHandle, rcInitRoutineFailed
         }
     }
 
-    m.words(output, added[len(added) - 1].handle)
-
     accepted = true
 
-    return rcOK
+    return added[len(added) - 1].handle, rcOK
 }
 
 // discardLibraries rolls back a failed initialization, including modules
@@ -117,7 +126,8 @@ func (m *Machine) discardLibraries(previous linker, originalObjects int) {
     var empty [descriptorBytes]byte
 
     for base, slot := range m.Image.aliases {
-        if previous.aliases[base] == nullHandle {
+        //the process owns the system call selector even if this DLL requested it first
+        if previous.aliases[base] == nullHandle && m.segments[base] != slot {
             m.write(gdt + slot, empty[:])
         }
     }
@@ -130,7 +140,8 @@ func (m *Machine) discardLibraries(previous linker, originalObjects int) {
 
 // planModule relocates a DLL and its dependencies in a private copy of
 // the link state. Object selectors can be installed before initialization.
-// New I/O hooks and segmented API stubs still require process startup.
+// Include selectors and far calls issued at run time. New I/O hooks
+// still require process startup.
 func (m *Machine) planModule(key, leaf, path string) (next linker, err error) {
     defer fault(&err)
 
@@ -159,8 +170,12 @@ func (m *Machine) planModule(key, leaf, path string) (next linker, err error) {
     next.aliases = maps.Clone(prev.aliases)
     next.addresses = maps.Clone(prev.addresses)
     next.libraries = slices.Clone(prev.libraries)
-    next.farImports = slices.Clone(prev.farImports)
+    next.farImports = m.liveFarImports()
     next.imports = make([]string, len(m.imports))
+
+    if selector := m.segments[traps]; selector != nullHandle {
+        next.aliases[traps] = selector
+    }
 
     //preserve addresses obtained through DosQueryProcAddr since the last load
     for i, slot := range m.imports {
@@ -183,8 +198,6 @@ func (m *Machine) planModule(key, leaf, path string) (next linker, err error) {
     next.loadLibrary(guestModuleKey(leaf))
 
     next.liveSegments = nil
-
-    check(len(next.farImports) == len(prev.farImports), "late segmented API imports are unsupported")
 
     for i := len(prev.libraries); i < len(next.libraries); i++ {
         lib := &next.libraries[i]
