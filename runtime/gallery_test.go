@@ -83,6 +83,34 @@ func TestGallery(t *testing.T) {
         }
     }
 
+    //repeat the click at each end of the array while the arrow is disabled
+    for _, id := range []int{nextButton, nextButton, previousButton, previousButton} {
+        handle := m.winWindowFromID(params{m.toolbarHandle(), id})
+        button, ok := m.toolbarControl(handle)
+
+        if !ok {
+            t.Fatalf("missing gallery arrow %#x", id)
+        }
+
+        for _, phase := range []string{"enter", "down", "up", "leave"} {
+            if err := m.ToolbarPointer(handle, phase, button.W / 2, button.H / 2); err != nil {
+                t.Fatal(err)
+            }
+        }
+
+        if dialogs := m.TakeDialogs(); len(dialogs) != 0 {
+            t.Fatalf("unexpected bitmap prompt after %#x: %v", id, dialogs)
+        }
+
+        if m.Drawing == nil || (m.Drawing.Image.At(0, 0) == initial) != (id == previousButton) {
+            t.Fatalf("wrong gallery image after pointer click on %#x", id)
+        }
+
+        if m.toolbarEnabled(handle) {
+            t.Fatalf("gallery arrow %#x stayed enabled past the last image in that direction", id)
+        }
+    }
+
     if err = m.Quit(); err != nil {
         t.Fatal(err)
     }
