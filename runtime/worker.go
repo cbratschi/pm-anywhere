@@ -88,6 +88,7 @@ type worker struct {
     frameClock            glFrameClock  // GL rendering and idle time since the last frame wake.
     serialAt              int           // Resume this thread on the process CPU at a known conflicting instruction.
     queue                 *Presentation // PM queue whose next message resumes this thread.
+    filter                messageFilter // Window, range and HMQ captured when the worker blocked.
     suspended             bool
     input                 terminalWait // Far keyboard, mouse or monitor read awaiting input.
     pipe                  *pipeRequest // Private pipe request to resume after a state change.
@@ -118,6 +119,16 @@ func (m *Machine) WakeDelay() int {
 
         if next.IsZero() || poll.Before(next) {
             next = poll
+        }
+    }
+
+    if r := m.mainEvent; r != nil {
+        if r.posted {
+            return nextTurn
+        }
+
+        if !r.until.IsZero() && (next.IsZero() || r.until.Before(next)) {
+            next = r.until
         }
     }
 
@@ -178,6 +189,17 @@ func (m *Machine) WakeDelay() int {
     }
 
     for _, w := range m.blocked {
+        if !w.suspended && w.queue != nil && w.queue == m.Presentation {
+            if w.queue.readyFor(w.filter) {
+                return nextTurn
+            }
+
+            if _, timer := w.queue.nextTimer(w.filter); !timer.next.IsZero() &&
+                (next.IsZero() || timer.next.Before(next)) {
+                next = timer.next
+            }
+        }
+
         if !w.suspended && w.pipe != nil && !w.pipe.deadline.IsZero() &&
             (next.IsZero() || w.pipe.deadline.Before(next)) {
             next = w.pipe.deadline
@@ -345,6 +367,10 @@ func (m *Machine) resumeWorker(id int) int {
 // signalWorkers wakes every thread waiting on event, even if another
 // thread resets it before the next dispatch.
 func (m *Machine) signalWorkers(event int) {
+    if r := m.mainEvent; r != nil && r.handle == event {
+        r.posted = true
+    }
+
     m.notifyMainMux(event)
 
     pending := m.blocked[:0]
@@ -460,6 +486,8 @@ func (m *Machine) waitThread(addr, option int) int {
 // releaseWorker cancels pending reads and frees a thread's socket results,
 // saved registers and stack mapping.
 func (m *Machine) releaseWorker(w worker) {
+    m.retireQueue(w.id)
+
     if thread := m.network.threads[w.id]; thread != nil && thread.records != nullPointer {
         m.freePages(thread.records)
     }
@@ -748,6 +776,11 @@ func (m *Machine) runWorker() {
         check(m.LastAPI == "WinGetMsg" || m.LastAPI == "WinWaitMsg", "unsupported worker wait")
 
         w.queue = m.Presentation
+        w.filter = m.queueWait
+
+        if queue := m.workerQueues[w.id]; queue != nil {
+            w.filter = queue.filter
+        }
     }
 
     uc(ctxSave(m.handle, w.ctx))
@@ -756,24 +789,31 @@ func (m *Machine) runWorker() {
     yielded = true
 }
 
-// waitingForMessage gives the owning worker first access to its frame queue.
-// The main thread stays suspended while another thread owns the active frame.
+// waitingForMessage wakes the first eligible receiver. A worker taking
+// over the implicit frame queue suspends its previous owner. An explicit
+// secondary queue can sleep independently while the initial thread runs.
 func (m *Machine) waitingForMessage() bool {
+    ownsFrame := false
+
     for i, w := range m.blocked {
         if w.queue != m.Presentation || w.suspended {
             continue
         }
 
-        if w.queue.queueReady() {
+        if w.filter.hmq == nullHandle {
+            ownsFrame = true
+        }
+
+        if w.queue.readyFor(w.filter) {
             w.queue = nil
             m.blocked = append(m.blocked[:i], m.blocked[i + 1:]...)
             m.workers = append(m.workers, w)
-        }
 
-        return true
+            return true
+        }
     }
 
-    return false
+    return ownsFrame
 }
 
 // runWaitingWorker runs a peer while the owner waits for a post or a thread

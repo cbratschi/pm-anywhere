@@ -21,10 +21,21 @@ const (
 // windowTimer is the PM queue's recurring deadline for one HWND and
 // USHORT identifier. A nonremoving WinPeekMsg leaves the timer pending.
 type windowTimer struct {
+    hmq      int // Creating queue for a timer with no target window.
     next     time.Time
     interval time.Duration
     serial   int  // Changes after a delivery or a restart.
     seen     bool // WinWaitMsg ignores a pending timer already inspected.
+}
+
+// timerQueue follows the target window or the creating HMQ for a timer
+// posted directly to a queue.
+func (p *Presentation) timerQueue(key pair, timer windowTimer) int {
+    if timer.hmq != nullHandle {
+        return timer.hmq
+    }
+
+    return p.windowQueue(key[0])
 }
 
 // nextTimer selects the oldest timer matching the current queue filter.
@@ -40,6 +51,10 @@ func (p *Presentation) nextTimer(filter messageFilter) (pair, windowTimer) {
 
     for key, timer := range p.windowTimers {
         h := key[0]
+
+        if filter.hmq != nullHandle && p.timerQueue(key, timer) != filter.hmq {
+            continue
+        }
 
         if filter.unseen && timer.seen || p.destroying[h] ||
             !p.matchesMessage(filter, h, wmTimer) {
@@ -95,7 +110,7 @@ func (m *Machine) readTimer(remove bool) event {
     timer := m.windowTimers[key]
     now := time.Now()
     timer.seen = !remove
-    m.lastMessage = messageSample{time: m.uptimeMS(now), at: m.pointer}
+    m.callerInput().lastMessage = messageSample{time: m.uptimeMS(now), at: m.pointer}
 
     if remove {
         m.timerSerial++
@@ -169,10 +184,16 @@ func (m *Machine) winStartTimer(p params) int {
     }
 
     interval := max(pmClockTick, time.Duration(uint32(p[3])) * time.Millisecond)
+    hmq := nullHandle
+
+    if h == nullHandle {
+        hmq = m.currentQueue()
+    }
 
     m.timerSerial++
 
     owner.windowTimers[key] = windowTimer{
+        hmq:      hmq,
         next:     time.Now().Add(interval),
         interval: interval,
         serial:   m.timerSerial,
@@ -205,7 +226,9 @@ func (m *Machine) winStopTimer(p params) int {
 
     key := pair{h, p[2] & wordMask}
 
-    if _, running := owner.windowTimers[key]; !running {
+    timer, running := owner.windowTimers[key]
+
+    if !running || h == nullHandle && owner.timerQueue(key, timer) != m.currentQueue() {
         return pmFalse
     }
 

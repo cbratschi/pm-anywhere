@@ -208,6 +208,10 @@ func (m *Machine) standardWindow(p params, class classReference) int {
 
     //object windows such as Help Manager instances can predate a visible frame
     m.parents[m.frameHWND] = hwndDesktop
+
+    m.bindWindowQueue(m.frameHWND)
+    m.bindWindowQueue(m.clientHWND)
+
     m.ResourceID = resourceID
     m.values[pair{m.frameHWND, qwlStyle}] = p[1]
     m.systemClasses[m.frameHWND] = wcFrame
@@ -302,6 +306,8 @@ func (m *Machine) childWindow(p params) int {
     }
 
     m.parents[handle] = parent
+
+    m.bindWindowQueue(handle)
 
     m.clipRevision++
 
@@ -526,7 +532,7 @@ func (m *Machine) nextMessage(p params, blocking bool) int {
     const reserved = 0 // QMSG.reserved is private to PM.
 
     msg := m.readMessageAt(index, blocking || flags & pmRemove != 0)
-    sample := m.lastMessage
+    sample := m.callerInput().lastMessage
 
     m.words(qmsg, msg[0], msg[1], msg[2], msg[3], sample.time, sample.at[0], sample.at[1], reserved)
 
@@ -542,6 +548,8 @@ func (m *Machine) nextMessage(p params, blocking bool) int {
 // callback. Resource dialogs expose their client as the guest window, so
 // closing that client also retires the synthetic frame and its shortcuts.
 func (m *Machine) releaseWindowBindings(hwnd int) {
+    delete(m.windowQueues, hwnd)
+
     closedFrame := hwnd == m.frameHWND || hwnd == m.clientHWND && m.destroying[m.frameHWND]
 
     for handle, entry := range m.services.switches {

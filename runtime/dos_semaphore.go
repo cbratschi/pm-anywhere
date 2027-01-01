@@ -82,13 +82,60 @@ func (m *Machine) dosPostEventSem(p params) int {
     return rcOK
 }
 
+// eventWait keeps an initial-thread wait alive across PM dispatch and
+// host input. A post releases the waiter even if a peer resets the event
+// before this thread next receives the CPU.
+type eventWait struct {
+    handle int
+    until  time.Time // Zero for SEM_INDEFINITE_WAIT.
+    posted bool
+}
+
+// waitMainEvent starts or resumes a blocking DosWaitEventSem. A retry
+// never restarts the original timeout.
+func (m *Machine) waitMainEvent(handle, timeout int) int {
+    if request := m.mainEvent; request != nil {
+        check(request.handle == handle, "event changed during a suspended wait")
+
+        if request.posted || m.events[handle] != 0 {
+            m.mainEvent = nil
+
+            return rcOK
+        }
+
+        if !request.until.IsZero() && !time.Now().Before(request.until) {
+            m.mainEvent = nil
+
+            return rcTimeout
+        }
+
+        return wait
+    }
+
+    m.mainEvent = &eventWait{handle: handle}
+
+    if timeout != semIndefinite {
+        m.mainEvent.until = time.Now().Add(time.Duration(uint32(timeout)) * time.Millisecond)
+    }
+
+    return wait
+}
+
 // dosWaitEventSem waits cooperatively for a post and preserves the retry state of a
 // suspended caller.
 func (m *Machine) dosWaitEventSem(p params) int {
     count, ok := m.events[p[0]]
 
     if !ok {
+        if m.atMainRoot() {
+            m.mainEvent = nil
+        }
+
         return rcInvalidHandle
+    }
+
+    if m.atMainRoot() && (m.mainEvent != nil || count == 0 && p[1] != semImmediate) {
+        return m.waitMainEvent(p[0], p[1])
     }
 
     if count == 0 && p[1] != semImmediate && m.workerID != mainThreadID && m.atThreadRoot() {

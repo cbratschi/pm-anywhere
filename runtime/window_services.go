@@ -476,7 +476,7 @@ func (m *Machine) broadcast(p params) int {
     }
 
     if flags & queue != 0 {
-        return m.winPostQueueMsg(params{pmQueue, p[1], p[2], p[3]})
+        return m.winPostQueueMsg(params{hmqCurrent, p[1], p[2], p[3]})
     }
 
     targets := m.windowChildren(parent)
@@ -643,13 +643,15 @@ func (m *Machine) TakeAlarm() int {
     return alarm - 1
 }
 
-// winPostQueueMsg posts a thread message only to the current PM queue.
+// winPostQueueMsg targets one live HMQ without requiring a window.
 func (m *Machine) winPostQueueMsg(p params) int {
-    if p[0] != pmQueue || len(m.queue) >= maxQueuedMessages {
+    handle, _ := m.resolveQueue(p[0])
+
+    if handle == nullHandle || len(m.queue) >= maxQueuedMessages {
         return pmFalse
     }
 
-    m.post(event{nullHandle, p[1], p[2], p[3]})
+    m.enqueueFor(event{nullHandle, p[1], p[2], p[3]}, m.pointer, handle)
 
     return pmTrue
 }

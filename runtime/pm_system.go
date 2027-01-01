@@ -27,7 +27,12 @@ const pcCodePage = 437
 // queueEncoding returns the PM keyboard and control code page. DOS files
 // use the process encoding. The VIO display has its own fixed OEM page.
 func (m *Machine) queueEncoding() int {
-    if m.queuePage == pcCodePage {
+    return m.callerInput().encoding()
+}
+
+// encoding supplies the session default until this queue selects CP437.
+func (input *queueInput) encoding() int {
+    if input.queuePage == pcCodePage {
         return pcCodePage
     }
 
@@ -37,11 +42,13 @@ func (m *Machine) queueEncoding() int {
 // winQueryCp returns the code page of the session's PM message queue.
 // A null handle denotes the calling thread's queue.
 func (m *Machine) winQueryCp(p params) int {
-    if p[0] != pmQueue && p[0] != nullHandle {
+    input := m.queueForInput(p[0])
+
+    if input == nil {
         return m.pmFailure(pmerrInvalidHMQ)
     }
 
-    return m.queueEncoding()
+    return input.encoding()
 }
 
 // winQueryCpList reports the total count of PM queue encodings. The caller's
@@ -64,15 +71,17 @@ func (m *Machine) winQueryCpList(p params) int {
 // winSetCp selects the encoding for subsequent PM input and control text.
 // Invalid handles and unavailable pages leave the previous choice intact.
 func (m *Machine) winSetCp(p params) int {
-    if m.winQueryCp(p) == pmFalse {
-        return pmFalse
+    input := m.queueForInput(p[0])
+
+    if input == nil {
+        return m.pmFailure(pmerrInvalidHMQ)
     }
 
     if p[1] != guestCodePage && p[1] != pcCodePage {
         return m.pmFailure(pmerrResourceNotFound)
     }
 
-    m.queuePage = p[1]
+    input.queuePage = p[1]
 
     return pmTrue
 }

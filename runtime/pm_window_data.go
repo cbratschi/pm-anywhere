@@ -448,9 +448,20 @@ func (m *Machine) winSetWindowPtr(p params) int {
     return m.winSetWindowULong(p)
 }
 
-// winQueryWindowPtr returns a flat guest address. An installed procedure
-// identifies its window until WM_DESTROY finishes, including in callbacks.
+// winQueryWindowPtr returns the owning queue handle for QWL_HMQ or a flat
+// guest address for pointer fields. An installed procedure identifies its
+// window until WM_DESTROY finishes, including in callbacks.
 func (m *Machine) winQueryWindowPtr(p params) int {
+    if uint32(p[1]) == qwlHMQ {
+        view := m.messageFrame(p[0])
+
+        if !view.liveWindow(p[0]) {
+            return m.pmFailure(pmerrInvalidHWND)
+        }
+
+        return view.windowQueue(p[0])
+    }
+
     if uint32(p[1]) != qwpProc {
         return m.readWindowField(p[0], p[1], dwordBytes)
     }

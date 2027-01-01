@@ -254,7 +254,7 @@ func (m *Machine) winQueryMsgPos(p params) int {
         return pmFalse
     }
 
-    at := m.lastMessage.at
+    at := m.callerInput().lastMessage.at
 
     m.words(p[1], at[0], at[1])
 

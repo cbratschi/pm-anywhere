@@ -109,7 +109,7 @@ type Machine struct {
     fileReply    string // Path passed back to the suspended WinFileDlg call.
 
     media       *virtualMedia  // Read-only disks available to an explicit benchmark tool session.
-    lastMessage messageSample  // Last retrieved QMSG position and virtual millisecond count.
+    queueInput                 // Initial PM queue's message sample and code page.
     wallClock   guestWallClock // Private date and zone, independent of scheduler deadlines.
     timerOrigin time.Time      // Monotonic boot time shared by the guest process tree.
     usage       cpuUsage       // Guest CPU activity across host requests.
@@ -142,7 +142,6 @@ type Machine struct {
     workers         []worker
     blocked         []worker // Suspended or waiting for a semaphore.
     pmErrors        pmErrorState
-    queuePage       int         // WinSetCp encoding of the virtual PM queue, defaulting to CP850.
     matchedFonts    fontCatalog // Process-local identities returned in FONTMETRICS.lMatch.
     storage         threadStorage
     nls             unicodeState
@@ -158,6 +157,8 @@ type Machine struct {
     pendingPipe     *pipeRequest          // Worker pipe wait, transferred to its saved context on yield.
     mainPipe        *pipeRequest          // Main-thread pipe import to retry on the next turn.
     waitEvent       int                   // Semaphore that stopped the current worker.
+    mainEvent       *eventWait            // Event semaphore blocking the initial thread.
+    workerQueues    map[int]*threadQueue  // Private HMQ state by secondary guest thread ID.
     waitUntil       time.Time             // Current worker's semaphore timeout or DosSleep deadline.
     shortYields     int                   // Remaining one-millisecond worker yields in this turn.
     mutexNames      map[string]int        // Named mutexes are private to this guest.
@@ -901,6 +902,11 @@ func (m *Machine) runSlice() (err error) {
 
         if m.pump.workerPending {
             break
+        }
+
+        //the initial thread can post to a sleeping PM thread and wait for its reply in one turn
+        if len(m.workers) == 0 && m.mainEvent != nil && len(m.blocked) != 0 {
+            m.waitingForMessage()
         }
 
         if len(m.workers) == 0 {

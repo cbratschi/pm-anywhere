@@ -209,6 +209,8 @@ type Presentation struct {
     attributes    map[int]int         // PM menu flags keyed by command ID.
     dialogs       []Dialog
     queue         []queuedMessage
+    windowQueues  map[int]int          // HWND to creating thread's HMQ when several PM threads share a frame.
+    workerSeen    map[int]uint64       // Last inspected posting serial for each secondary HMQ.
     startupSize   uint64               // Synthetic startup WM_SIZE serial until the first explicit resize.
     queueSerial   uint64               // Monotonic post order even when several QMSG times are equal.
     queueSeen     uint64               // Last post visible to an inspection by WinGetMsg or WinPeekMsg.
@@ -418,9 +420,19 @@ func (p *Presentation) post(e event) {
 // enqueue coalesces paints and quits before checking the queue budget.
 // An existing paint can still cover a larger area when the queue is full.
 func (p *Presentation) enqueue(e event, at pair) {
+    p.enqueueFor(e, at, nullHandle)
+}
+
+// enqueueFor preserves the target HMQ for posts without a window. The
+// default queue's thread messages use the same route as host requests.
+func (p *Presentation) enqueueFor(e event, at pair, target int) {
+    if target == pmQueue {
+        target = nullHandle
+    }
+
     if e[1] == paint || e[1] == quit {
         for _, old := range p.queue {
-            if old.event == e {
+            if old.event == e && old.target == target {
                 return
             }
         }
@@ -430,7 +442,9 @@ func (p *Presentation) enqueue(e event, at pair) {
 
     p.queueSerial++
 
-    p.queue = append(p.queue, stampMessage(e, at, p.queueSerial))
+    item := stampMessage(e, at, p.queueSerial)
+    item.target = target
+    p.queue = append(p.queue, item)
 }
 
 // noSizeMessage marks the absence of a queued size. Queue serials start at one.

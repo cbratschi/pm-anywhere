@@ -86,12 +86,14 @@ func (m *Machine) winQueryWindow(p params) int {
 // winQueryWindowProcess writes optional virtual process and thread identifiers for a
 // guest window.
 func (m *Machine) winQueryWindowProcess(p params) int {
+    _, tid := m.resolveQueue(m.messageFrame(p[0]).windowQueue(p[0]))
+
     if p[1] != nullPointer {
         m.words(p[1], pmProcessID)
     }
 
     if p[2] != nullPointer {
-        m.words(p[2], pmThreadID)
+        m.words(p[2], tid)
     }
 
     return pmTrue

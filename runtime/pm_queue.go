@@ -6,6 +6,7 @@ const noMessage = -1
 // messageFilter represents the PMWIN.H HWND and ULONG bounds. WinWaitMsg
 // considers only posts since the last queue inspection (PM2.INF, topic 3548).
 type messageFilter struct {
+    hmq         int // Zero when the presentation has only its implicit queue.
     window      int
     first, last uint32
     unseen      bool
@@ -57,7 +58,11 @@ func (p *Presentation) messageIndex(filter messageFilter) int {
     }
 
     for i := range p.queue {
-        if filter.unseen && p.queue[i].serial <= p.queueSeen {
+        if filter.hmq != nullHandle && p.messageQueue(i) != filter.hmq {
+            continue
+        }
+
+        if filter.unseen && p.queue[i].serial <= p.seenByQueue(filter.hmq) {
             continue
         }
 
@@ -80,8 +85,13 @@ func (p *Presentation) validFilter(filter messageFilter) bool {
 // queueReady reports whether retrying a blocked import can return a message
 // or a window error. Unrelated queued input must not spin a sleeping worker.
 func (p *Presentation) queueReady() bool {
-    return !p.validFilter(p.queueWait) || p.messageIndex(p.queueWait) != noMessage ||
-        p.timerReady(p.queueWait)
+    return p.readyFor(p.queueWait)
+}
+
+// readyFor tests one suspended PM call without changing any peer's filter.
+func (p *Presentation) readyFor(filter messageFilter) bool {
+    return !p.validFilter(filter) || p.messageIndex(filter) != noMessage ||
+        p.timerReady(filter)
 }
 
 // selectMessage returns a queue index or timerMessage and TRUE for a
@@ -89,6 +99,10 @@ func (p *Presentation) queueReady() bool {
 // wait tells the interpreter to retry a blocking call.
 // A posted message outside the requested range remains pending throughout.
 func (m *Machine) selectMessage(filter messageFilter, blocking bool) (int, int) {
+    if len(m.workerQueues) != 0 {
+        filter.hmq = m.currentQueue()
+    }
+
     if m.depth == rootDepth {
         m.retainDialog()
     }
@@ -103,7 +117,11 @@ func (m *Machine) selectMessage(filter messageFilter, blocking bool) (int, int) 
     }
 
     if blocking {
-        m.queueWait = messageFilter{}
+        if queue := m.workerQueues[m.workerID]; queue != nil {
+            queue.filter = messageFilter{}
+        } else {
+            m.queueWait = messageFilter{}
+        }
     }
 
     if len(m.queue) == 0 && m.atMainRoot() && m.validFilter(filter) {
@@ -134,7 +152,7 @@ func (m *Machine) selectMessage(filter messageFilter, blocking bool) (int, int) 
 
         if index != noMessage || !blocking {
             if !filter.unseen {
-                m.queueSeen = m.queueSerial
+                m.markQueueSeen(filter.hmq)
             }
 
             if index == noMessage {
@@ -145,7 +163,11 @@ func (m *Machine) selectMessage(filter messageFilter, blocking bool) (int, int) 
         }
 
         if m.atThreadRoot() || m.yieldUI == nil {
-            m.queueWait = filter
+            if queue := m.workerQueues[m.workerID]; queue != nil {
+                queue.filter = filter
+            } else {
+                m.queueWait = filter
+            }
 
             if m.AsyncWorkers && (m.parallel != nil || m.interactiveTurn()) {
                 m.yieldWorkers()

@@ -70,5 +70,8 @@ func (m *Machine) wakeInputReaders() {
 // ConsoleIOWaiting reports a background operation that can release a
 // redirected console thread without host keyboard or mouse input.
 func (m *Machine) ConsoleIOWaiting() bool {
-    return m.NetworkWaiting() || !m.stopped && m.mainMux != nil && m.term == nil && m.WakeDelay() > noWake
+    consoleWait := m.Image != nil && m.Image.kind != windowAPI && (m.mainMux != nil || m.mainEvent != nil)
+
+    return m.NetworkWaiting() || !m.stopped && consoleWait &&
+        m.term == nil && m.WakeDelay() > noWake
 }

@@ -5,7 +5,7 @@ import (
     "time"
 )
 
-// pmAnchor and pmQueue are the virtual HAB and HMQ for a PM session.
+// pmAnchor and pmQueue are the virtual HAB and initial HMQ for a PM session.
 // hwndObject and hwndDesktop are the OS/2 object and desktop windows.
 const (
     pmAnchor          = 16
@@ -21,6 +21,7 @@ type queuedMessage struct {
     posted time.Time
     at     pair
     serial uint64 // Queue-local insertion order for WinWaitMsg.
+    target int    // Explicit secondary HMQ for a message posted without an HWND.
 }
 
 // messageSample holds the fields shared by QMSG, WinQueryMsgPos and
@@ -51,7 +52,7 @@ func (m *Machine) readMessageAt(index int, remove bool) event {
 
     item := m.queue[index]
     msg := m.eventAt(index)
-    m.lastMessage = messageSample{time: m.uptimeMS(item.posted), at: item.at}
+    m.callerInput().lastMessage = messageSample{time: m.uptimeMS(item.posted), at: item.at}
 
     if remove {
         if index == 0 {
@@ -66,7 +67,7 @@ func (m *Machine) readMessageAt(index int, remove bool) event {
 
 // winQueryMsgTime returns the time of the last successful PM queue read.
 func (m *Machine) winQueryMsgTime(_ params) int {
-    return m.lastMessage.time
+    return m.callerInput().lastMessage.time
 }
 
 // winInitialize returns the private anchor block shared by the session.
@@ -84,13 +85,27 @@ func (m *Machine) winTerminate(_ params) int {
     return pmTrue
 }
 
-// winCreateMsgQueue returns the process-local PM message queue.
+// winCreateMsgQueue assigns each secondary PM thread an independent HMQ.
 func (m *Machine) winCreateMsgQueue(_ params) int {
-    return pmQueue
+    if m.workerID != mainThreadID && m.workerQueues[m.workerID] == nil {
+        if m.workerQueues == nil {
+            m.workerQueues = make(map[int]*threadQueue)
+        }
+
+        m.workerQueues[m.workerID] = &threadQueue{handle: m.next()}
+    }
+
+    return m.currentQueue()
 }
 
-// winDestroyMsgQueue acknowledges release of the session queue.
-func (m *Machine) winDestroyMsgQueue(_ params) int {
+// winDestroyMsgQueue retires the caller's HMQ without affecting other threads.
+func (m *Machine) winDestroyMsgQueue(p params) int {
+    if p[0] != m.currentQueue() && p[0] != hmqCurrent {
+        return m.pmFailure(pmerrInvalidHMQ)
+    }
+
+    m.retireQueue(m.workerID)
+
     return pmTrue
 }
 
@@ -99,11 +114,13 @@ func (m *Machine) winDestroyMsgQueue(_ params) int {
 func (m *Machine) winQueryQueueInfo(p params) int {
     const infoBytes = 5 * dwordBytes // MQINFO.cb, pid, tid, cmsgs, and pReserved.
 
-    if p[0] != pmQueue || p[1] == nullPointer || p[2] < infoBytes {
+    hmq, tid := m.resolveQueue(p[0])
+
+    if hmq == nullHandle || p[1] == nullPointer || p[2] < infoBytes {
         return pmFalse
     }
 
-    m.words(p[1], infoBytes, pmProcessID, pmThreadID, len(m.queue), nullPointer)
+    m.words(p[1], infoBytes, pmProcessID, tid, m.queueCount(hmq), nullPointer)
 
     return pmTrue
 }
@@ -156,6 +173,10 @@ func (m *Machine) winSendMsg(p params) int {
 
 // winPostMsg appends a message for later delivery on the owning queue.
 func (m *Machine) winPostMsg(p params) int {
+    if p[0] == nullHandle {
+        return m.winPostQueueMsg(params{hmqCurrent, p[1], p[2], p[3]})
+    }
+
     m.post(event{p[0], p[1], p[2], p[3]})
 
     return pmTrue
@@ -163,14 +184,12 @@ func (m *Machine) winPostMsg(p params) int {
 
 // winShutdownSystem requests shutdown of the originating guest queue only.
 func (m *Machine) winShutdownSystem(p params) int {
-    if p[0] != pmAnchor || p[1] != pmQueue {
+    if p[0] != pmAnchor || p[1] != m.currentQueue() && p[1] != hmqCurrent {
         return pmFalse
     }
 
     //only the originating virtual PM session can receive this request
-    m.post(event{nullHandle, quit})
-
-    return pmTrue
+    return m.winPostQueueMsg(params{p[1], quit})
 }
 
 // winCancelShutdown acknowledges a cancellation without affecting the host session.
