@@ -3909,7 +3909,7 @@ async function checkFailedBuild(frame) {
 
     await screen.press('x');
     await screen.press('F9');
-    await frame.waitForFunction(() => !vpWindow.pending);
+    await frame.waitForFunction(() => !terminalWindow.pending);
     assert.match(await screen.textContent(), /Error 36: BEGIN expected/);
     assert.equal(await screen.getAttribute('aria-busy'), null);
 
@@ -3918,7 +3918,7 @@ async function checkFailedBuild(frame) {
     await screen.press('Delete');
     await checkMake(frame);
     await screen.press('Escape');
-    await frame.waitForFunction(() => !vpWindow.pending);
+    await frame.waitForFunction(() => !terminalWindow.pending);
 }
 
 /**
@@ -3969,7 +3969,7 @@ async function checkMake(frame) {
 
     await screen.press('Escape');
     await screen.press('x');
-    await frame.waitForFunction(() => !vpWindow.pending);
+    await frame.waitForFunction(() => !terminalWindow.pending);
     await frame.page().waitForFunction(() => !document.querySelector('#tasks button[aria-busy]'));
     assert.match(await screen.textContent(), /Success\./);
     assert.equal(await screen.getAttribute('aria-busy'), null);
@@ -3995,7 +3995,7 @@ async function vpIDE(page, frame) {
     await screen.focus();
     await screen.press('Space');
     await screen.press('F2');
-    await frame.waitForFunction(() => !vpWindow.pending);
+    await frame.waitForFunction(() => !terminalWindow.pending);
 
     //the IDE keeps its saved source in a worker and uses the desktop download path
     await frame.locator('#system').click();
@@ -4435,6 +4435,200 @@ async function warpIN(page) {
 
     await clickLabel(frame, 'Yes');
     await closed;
+}
+
+/**
+ * Installs a real WPI through the guest's own file association, reloads
+ * the desktop and uses the installer-created VIO program shortcut.
+ * @param {import('playwright').Page} page Private offline browser context.
+ */
+async function warpINWorkplace(page) {
+    const fixtures = {
+        'WARPIN.EXE': '34d0b4ed49d202add20b3a4c58377352b8768e437100abdf07393fac2394bc5b',
+        'WPIRTL.DLL': '2824232892b1e7096cdd160c15dd7850b2a7e0532e3a64427f9f598d16c29764',
+        'WARPIN.HLP': 'c87e594a05d37d5fd24317bb93c8bdefb392244418b439bda3ce4ec120c87414',
+        'WARPIN.TMF': '7634bed02b5b19e0c8d99c76b3d3f7c1befec0ac1ee2c7e94e775d21bffebf5d',
+        'WIC.EXE': '8885b4edca2804b6316aaa51c52c07b7fd6168f44fd338a897de47b775c6a426',
+        '4os2_5.00.0.wpi': '5acb2ae5d456ae0f0cf5f680581493224d90094ccba4dac83d4daa1cd6599fc4',
+    };
+    const shell = '4OS/2 (Window)';
+    const slowGuest = 90000; // Milliseconds for cold Wasm startup and guest disk operations.
+    const euro = 0xd5; // CP850 with the Warp Euro update.
+
+    /** Verifies each original before presenting it to the browser's file picker. */
+    function fixtureFile([name, hash]) {
+        const buffer = fs.readFileSync(path.join(process.env.PMANYWHERE_TEST_WARPIN, name));
+
+        assert.equal(createHash('sha256').update(buffer).digest('hex'), hash);
+
+        return { name, buffer, mimeType: 'application/octet-stream' };
+    }
+
+    const source = Object.entries(fixtures).map(fixtureFile);
+    const list = page.locator('#systemFiles');
+    const installed = page.locator('#installedShortcuts');
+
+    page.setDefaultTimeout(slowGuest);
+
+    /** Opens the desktop picker and waits for the idle OS/2 inspector. */
+    async function manage() {
+        await page.locator('#start').click();
+        await page.locator('#sharedDrive').click();
+        await page.waitForFunction(() => !document.querySelector('#systemImport').disabled);
+        assert.equal(await page.locator('#systemCommands').isChecked(), false);
+    }
+
+    /** Chooses one guest file using the standard Open action. */
+    async function open(file, commands = false) {
+        await list.selectOption('C:\\' + file);
+
+        if (commands) {
+            await page.locator('#systemCommands').check();
+        }
+
+        const [frame] = await Promise.all([
+            page.waitForEvent('frameattached'),
+            page.locator('#systemOpen').click(),
+        ]);
+
+        return frame;
+    }
+
+    /** Clicks a painted button only after the requested guest page appears. */
+    async function press(frame, phrase, button) {
+        /** Waits for a complete guest turn and the target page's text. */
+        function pageVisible(text) {
+            return (
+                typeof guest !== 'undefined' &&
+                !guest?.busy &&
+                guest?.canvas?.runs
+                    .map((run) => run[3])
+                    .join('')
+                    .includes(text)
+            );
+        }
+
+        await frame.waitForFunction(pageVisible, phrase);
+        await clickLabel(frame, button);
+    }
+
+    await manage();
+    await page.locator('#systemInputs').setInputFiles(source);
+
+    await list.selectOption('C:\\WIC.EXE');
+    await page.locator('#systemName').fill('Installer command line');
+    await page.locator('#systemRegister').click();
+    await installed
+        .getByText('Installer command line', { exact: true })
+        .waitFor({ state: 'attached' });
+
+    const priorRevision = await page.evaluate(async () => (await workplaceStorage(false)).revision);
+    const setup = await open('WARPIN.EXE');
+
+    await press(setup, 'registered as the active WarpIN installation', 'Yes');
+    await press(setup, 'Workplace Shell folder and objects', 'OK');
+    await installed.getByText('WarpIN', { exact: true }).waitFor();
+    await manage();
+
+    const installer = await open('4OS2_5.00.0.WPI', true);
+
+    await press(installer, '4OS/2 Base', 'Next \x10');
+    await press(installer, 'Yes', 'Yes');
+    await press(installer, 'Modify CONFIG.SYS', 'Next \x10');
+    await press(installer, 'Install \x10', 'Install \x10');
+    await press(installer, 'Yes', 'Yes');
+    await press(installer, 'Installation has completed', 'OK');
+    await installed.getByText(shell, { exact: true }).waitFor();
+    await page.reload();
+    await installed.getByText(shell, { exact: true }).click();
+
+    // The default desktop application can attach its frame after the shortcut click.
+    // Follow the installed VIO window through changes to its guest title.
+    const terminal = page.locator('.vioWindow > iframe');
+    const screen = terminal.contentFrame().locator('#vio');
+
+    await screen.filter({ hasText: '4OS2 5.00.0' }).waitFor();
+
+    if ((await screen.textContent()).includes('[E/A/S]')) {
+        await screen.press('s');
+    }
+
+    await screen.pressSequentially('dir c:\\tools\\4os2\\*.exe');
+    await screen.press('Enter');
+    await screen.filter({ hasText: 'KEYSTACK.EXE' }).waitFor();
+    await screen.pressSequentially('echo ');
+    await screen.dispatchEvent('keydown', {
+        key: '€',
+        code: 'KeyE',
+        ctrlKey: true,
+        altKey: true,
+        bubbles: true,
+    });
+    await screen.filter({ hasText: 'echo €' }).waitFor();
+    await screen.pressSequentially(' > %TEMP%\\euro.txt');
+    await screen.press('Enter');
+    await screen.pressSequentially('echo %DESKTOP% > c:\\desktop.txt');
+    await screen.press('Enter');
+    await screen.pressSequentially('echo verified > c:\\check.txt');
+    await screen.press('Enter');
+    await screen.pressSequentially('exit 0');
+    await screen.press('Enter');
+    await terminal.waitFor({ state: 'detached' });
+
+    /** Waits for the guest's marker to reach IndexedDB after the terminal closes. */
+    async function markerSaved() {
+        const saved = await workplaceStorage(true);
+
+        return saved.system?.entries.some(
+            (name) => typeof name === 'string' && name.endsWith('CHECK.TXT'),
+        );
+    }
+
+    await page.waitForFunction(markerSaved);
+
+    // A tab still holding the pre-install revision cannot replace either
+    // the new desktop entries or the bytes just saved by 4OS/2.
+    await assert.rejects(
+        page.evaluate(
+            (revision) => workplaceStorage(false, { revision, programs: [], system: {} }),
+            priorRevision,
+        ),
+        /Another tab changed|Ein anderer Tab/,
+    );
+
+    /** Reads the committed guest bytes after a rejected stale write. */
+    async function installedFiles() {
+        const contents = 1; // Data follows the name in each name/data/status triple.
+        const current = await workplaceStorage(true);
+        const entries = current.system.entries;
+        const index = entries.indexOf('TEMP/EURO.TXT');
+
+        /** Reads only the requested relative name from the shared guest snapshot. */
+        function file(name) {
+            const offset = entries.indexOf(name);
+
+            return offset < 0 ? undefined : entries[offset + contents];
+        }
+
+        return {
+            firstByte: index < 0 ? undefined : entries[index + contents]?.[0],
+            desktop: new TextDecoder().decode(file('DESKTOP.TXT')).trim(),
+            interpreter: Boolean(file('OS2/CMD.EXE') || file('CMD.EXE')),
+            startup: file('TOOLS/4OS2/4START.CMD'),
+            sample: file('TOOLS/4OS2/4START.CMD.SAMPLE'),
+            titles: current.programs.map((program) => program.title),
+        };
+    }
+
+    const saved = await page.evaluate(installedFiles);
+
+    assert.equal(saved.firstByte, euro);
+    assert.equal(saved.desktop, 'C:\\DESKTOP');
+    assert.equal(saved.interpreter, false);
+    assert(saved.startup?.length);
+    assert.deepEqual(saved.startup, saved.sample);
+    assert(saved.titles.includes(shell));
+    assert(saved.titles.includes('Installer command line'));
 }
 
 /**
@@ -4885,7 +5079,17 @@ async function exercise(browser, check, locale) {
             );
         }
 
-        if (![playground, fileBrowser, bitmapViewer, pmWorkers, pmCheck, warpIN].includes(check)) {
+        if (
+            ![
+                playground,
+                fileBrowser,
+                bitmapViewer,
+                pmWorkers,
+                pmCheck,
+                warpIN,
+                warpINWorkplace,
+            ].includes(check)
+        ) {
             const sessions = await page.locator('iframe').count();
             const action = touch ? 'tap' : 'click';
 
@@ -4919,7 +5123,7 @@ async function exercise(browser, check, locale) {
                 typeof guest !== 'undefined' &&
                 guest?.title &&
                 !guest.busy &&
-                (!ideFrame || vpWindow?.ready),
+                (!ideFrame || terminalWindow?.ready),
         );
 
         if (check !== playground) {
@@ -5033,6 +5237,10 @@ async function main() {
                 fs.existsSync(path.join(process.env.PMANYWHERE_TEST_WARPIN, 'warpin-1-0-26.zip'))
             ) {
                 checks.push(warpIN);
+
+                if (fs.existsSync(path.join(process.env.PMANYWHERE_TEST_WARPIN, 'WARPIN.EXE'))) {
+                    checks.push(warpINWorkplace);
+                }
             }
         }
 
