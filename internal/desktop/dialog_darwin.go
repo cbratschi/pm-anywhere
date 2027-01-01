@@ -173,13 +173,7 @@ func (d *macDialog) restore(w *window) {
     *w = *d.parent
     w.owners = stack
 
-    if call("set", "::pmPercent") != percent {
-        call("set", "::pmPercent", percent)
-        call("beginScale")
-        w.updateScale()
-        w.controls()
-        call("finishScale")
-    }
+    w.restoreScale(percent)
 
     if w.Options != options {
         w.Options = options

@@ -22,7 +22,10 @@ if {[tk windowingsystem] eq "aqua" && [info exists pmDisplayFamily]} {
     set pmOutlines [expr {$warpOutlines || ([tk windowingsystem] eq "aqua" && "Workplace Sans" in [font families])}]
 }
 # Mac windows start at 150% in logical points. Retina then scales to pixels.
-set pmPercent 150
+# Windows and X11 follow the monitor until a user chooses a percentage.
+set macDefaultPercent 150
+set pmScaleChoices {100 125 150 175 200}
+set pmPercent [expr {[tk windowingsystem] eq "aqua" ? $macDefaultPercent : "auto"}]
 # The default 9-point PM face has a 12-pel em on a 96 dpi display.
 set pmFontEm 12
 set pmFamily [expr {$pmOutlines ? "Workplace Sans" : "Arial"}]
@@ -373,7 +376,7 @@ proc themeChoices {host} {
     return [list warp4 "OS/2 Warp 4" warp3 "OS/2 Warp 3" candybarz CandyBarZ ecs eComStation native $host]
 }
 
-proc setTheme {theme lang host minimize maximize restore close windowLabel} {
+proc setTheme {theme lang host minimize maximize restore close windowLabel scaleLabel automaticLabel} {
     pmMenu::close
     closeChoices
     unset -nocomplain ::drag ::menuDefault
@@ -425,15 +428,18 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel} {
         $::hostMenu add radiobutton -label $caption -variable ::themeCheck -value $id -command [list post theme $id]
     }
     $::hostMenu add separator
-    if {[tk windowingsystem] eq "aqua"} {
-        menu $::hostMenu.scale -tearoff 0
-        foreach percent {100 125 150 175 200} {
-            $::hostMenu.scale add radiobutton -label "$percent %" -variable ::pmPercent \
-                -value $percent -command {post scale}
-        }
-        $::hostMenu add cascade -label [expr {$lang eq "de" ? "Skalierung" : "Scale"}] -menu $::hostMenu.scale
-        $::hostMenu add separator
+    menu $::hostMenu.scale -tearoff 0
+    if {[tk windowingsystem] ne "aqua"} {
+        $::hostMenu.scale add radiobutton -label $automaticLabel -variable ::pmPercent \
+            -value auto -command {post scale}
+        $::hostMenu.scale add separator
     }
+    foreach percent $::pmScaleChoices {
+        $::hostMenu.scale add radiobutton -label "$percent %" -variable ::pmPercent \
+            -value $percent -command {post scale}
+    }
+    $::hostMenu add cascade -label $scaleLabel -menu $::hostMenu.scale
+    $::hostMenu add separator
     foreach {id caption} {en English de Deutsch} {
         $::hostMenu add radiobutton -label $caption -variable ::language -value $id -command [list post language $id]
     }

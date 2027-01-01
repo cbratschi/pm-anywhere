@@ -36,7 +36,7 @@ func launcherFolderLabel() string {
 // newLauncherArtwork fits the logical minimum inside the current work
 // area without letting a Retina scale change the size of a hit target.
 func newLauncherArtwork(minWidth, minHeight int) *launcherArtwork {
-    requested := min(maxDPI, max(logicalDPI, monitorDPI()))
+    requested := displayDPI(monitorDPI(), call("set", "::pmPercent"))
     dpi := number(call("launcherDensity", num(requested), num(logicalDPI), num(minWidth), num(minHeight)))
 
     //reserve the complete PM scrollbar before Tk packs the owner

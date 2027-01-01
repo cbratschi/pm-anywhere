@@ -150,11 +150,10 @@ func checkDocumentPair(closeFirst bool) error {
 // menus. Both interpreters must update while keeping different documents.
 func (g *sessionGroup) checkSharedOptions(s *nativeSession, first, second documentWindow) error {
     const (
-        percent     = "125"              // An Aqua scale distinct from the launch default.
+        percent     = "125"              // A fractional scale from the host menu.
         expectedDPI = logicalDPI * 5 / 4 // 125 percent of PM's baseline pixel density.
     )
 
-    mac := call("tk", "windowingsystem") == "aqua"
     steps := []struct {
         event, caption string
     }{
@@ -173,10 +172,6 @@ func (g *sessionGroup) checkSharedOptions(s *nativeSession, first, second docume
     }
 
     for _, step := range steps {
-        if step.event == "scale" && !mac {
-            continue
-        }
-
         selectInterpreter(first.interp)
         call("set", "::pending", "")
         selectInterpreter(second.interp)
@@ -204,7 +199,7 @@ func (g *sessionGroup) checkSharedOptions(s *nativeSession, first, second docume
         selectInterpreter(document.interp)
 
         if call("set", "::theme") != "warp3" || call("set", "::language") != "de" ||
-            mac && (call("set", "::pmPercent") != percent || document.window.dpi != expectedDPI) {
+            call("set", "::pmPercent") != percent || document.window.dpi != expectedDPI {
             return fmt.Errorf("document %d has stale host settings", document.window.frameID)
         }
 

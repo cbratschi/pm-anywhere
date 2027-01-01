@@ -28,10 +28,48 @@ func pixels(value, dpi int) int {
 // maxDPI matches the upper bound of the shared control rasterizer.
 const maxDPI = 4 * logicalDPI
 
+// displayDPI resolves an absolute PM percentage independently of the
+// monitor's current scaling. Automatic mode follows the host display.
+func displayDPI(monitor int, selection string) int {
+    const (
+        whole = 100 // Percent of PM's unscaled 96 DPI display.
+        limit = maxDPI * whole / logicalDPI
+    )
+
+    percent, err := strconv.Atoi(selection)
+
+    if err != nil || percent < whole || percent > limit {
+        return min(maxDPI, max(logicalDPI, monitor))
+    }
+
+    return logicalDPI * percent / whole
+}
+
+// applyScale keeps the visible logical client size stable when a menu
+// selection changes the window density or returns to automatic scaling.
+func (w *window) applyScale() {
+    call("beginScale")
+
+    if w.updateScale() {
+        w.controls()
+    }
+
+    call("finishScale")
+}
+
+// restoreScale carries a dialog's selection back to its suspended owner.
+// Each window has its own Tk interpreter and menu variables.
+func (w *window) restoreScale(percent string) {
+    if call("set", "::pmPercent") != percent {
+        call("set", "::pmPercent", percent)
+        w.applyScale()
+    }
+}
+
 // updateScale changes only the host presentation. Guest dimensions and input
 // stay in logical pixels so resources keep their original relative positions.
 func (w *window) updateScale() bool {
-    dpi := min(maxDPI, max(logicalDPI, monitorDPI()))
+    dpi := displayDPI(monitorDPI(), call("set", "::pmPercent"))
 
     if placement, ok := w.guest.Placement(); ok && placement.Visible {
         dpi = number(call("desktopDensity", num(dpi), num(logicalDPI), num(placement.Width), num(placement.Height)))

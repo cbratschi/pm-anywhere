@@ -111,6 +111,7 @@ func (w *window) openDialogWindow(view *pm.Presentation) dialogHost {
     }
 
     bounds := call("mappedFrameBounds")
+    percent := call("set", "::pmPercent")
     original := *w
     original.owners = nil
 
@@ -133,6 +134,7 @@ func (w *window) openDialogWindow(view *pm.Presentation) dialogHost {
     }
 
     call("wm", "attributes", ".", "-toolwindow", "1")
+    call("set", "::pmPercent", percent)
 
     //the owner's fit to the work area does not constrain the new dialog
     if original.placement.Visible {
@@ -222,6 +224,7 @@ func (d *ownedDialog) preview(drawing *pm.Drawing) {
 // Windows return input directly to the parent without activating a bystander.
 func (d *ownedDialog) restore(w *window) {
     child := tk.interp
+    percent := call("set", "::pmPercent")
     current, _, _ := activeWindow.Call()
 
     enableParent.Call(d.hwnd, 1)
@@ -241,6 +244,7 @@ func (d *ownedDialog) restore(w *window) {
     w.owners = stack
 
     w.retainSurface()
+    w.restoreScale(percent)
 
     if current == d.child {
         focusContent(d.hwnd)

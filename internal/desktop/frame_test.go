@@ -517,11 +517,29 @@ proc doubleClick {time} {
     }
     update
 }
-setTheme warp4 en Host Min Max Restore Close Window
+setTheme warp4 en Host Min Max Restore Close Window Scale Automatic
 finishControls
 showWindow
 update
 set original [wm geometry .]
+
+# Host preferences must be reachable through the PM system icon on Windows
+# and X11. Preserve the independent Aqua menu and its default percentage.
+if {[$::hostMenu entrycget Scale -menu] ne "$::hostMenu.scale"} {
+    error "Scale menu missing"
+}
+if {[tk windowingsystem] ne "aqua"} {
+    if {$::hostMenu ne ".system" || $::pmPercent ne "auto"} {
+        error "Expected the monitor default in the PM system menu"
+    }
+    foreach {item expected} {"150 %" 150 Automatic auto} {
+        set ::pending {}
+        .system.scale invoke $item
+        if {$::pmPercent ne $expected || [nextEvent false] ne "scale"} {
+            error "Scale choice $item was lost"
+        }
+    }
+}
 
 # The flat resize grips cover the full document edge. A single recessed
 # title uses the same active and inactive colors as the web package.
@@ -629,7 +647,7 @@ doubleClick 2600
 event generate .caption.title <B1-Motion> -time 2790 -x 91 -y 9
 update
 if {$::zoomed || [wm geometry .] ne $original} {error "restore failed"}
-setTheme native de Systemfenster Min Max Restore Close Fenster
+setTheme native de Systemfenster Min Max Restore Close Fenster Skalierung Automatisch
 finishControls
 update
 if {[.menubar index "Fenster"] eq "none"} {error "missing native Window menu"}
@@ -651,7 +669,7 @@ set menu [.menubar entrycget "Fenster" -menu]
 if {[tk windowingsystem] eq "aqua"} {set menu [.menubar entrycget "PM Anywhere" -menu]}
 $menu invoke "OS/2 Warp 4"
 if {$::pending ne {{theme warp4}}} {error "failed to request Warp 4"}
-setTheme warp4 de Systemfenster Min Max Restore Close Fenster
+setTheme warp4 de Systemfenster Min Max Restore Close Fenster Skalierung Automatisch
 finishControls
 update
 if {![winfo ismapped .caption.title]} {error "frame hidden"}
@@ -724,7 +742,7 @@ set ::pending {}
 
 # A very small dialog retains both dimensions when dragged or restyled.
 frameMode 1 0 10
-setTheme warp4 en Host Min Max Restore Close Window
+setTheme warp4 en Host Min Max Restore Close Window Scale Automatic
 clientTools 1 194 88 0 0
 finishControls
 update

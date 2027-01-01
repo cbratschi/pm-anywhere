@@ -354,13 +354,7 @@ func (w *window) dispatch(event []string) error {
             }
 
         case "scale":
-            call("beginScale")
-
-            if w.updateScale() {
-                w.controls()
-            }
-
-            call("finishScale")
+            w.applyScale()
 
         case "density":
             if w.dialogHost() == nil {
@@ -762,6 +756,8 @@ func (w *window) controls() {
         w.label("Restore"),
         w.label("Close"),
         w.label("Window"),
+        w.label("Scale"),
+        w.label("Automatic"),
     )
 
     w.menuImages.clearBranch("")

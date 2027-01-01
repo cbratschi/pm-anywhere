@@ -5,15 +5,14 @@ package desktop
 // enableDPI leaves platform display negotiation to Tk on Unix hosts.
 func enableDPI() {}
 
-// monitorDPI applies the selected Mac UI percentage in logical points.
-// Cocoa handles Retina backing pixels independently of this setting.
+// monitorDPI refreshes the Mac work area and uses logical points before
+// applying the selected scale. Cocoa handles Retina pixels separately.
+// X11 uses the toolkit density when the user selects automatic scaling.
 func monitorDPI() int {
     if call("tk", "windowingsystem") == "aqua" {
-        const whole = 100 // Percent for an unscaled logical display.
-
         updateMacMonitor()
 
-        return logicalDPI * number(call("set", "::pmPercent")) / whole
+        return logicalDPI
     }
 
     return toolkitDPI()
