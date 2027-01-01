@@ -43,6 +43,7 @@ The [1.3 checklist](os2-checks-1.3.md) covers the original control matrix.
 | MM01 | Reserve high memory with `OBJ_ANY`, with and without `OBJ_TILE`, under different `VIRTUALADDRESSLIMIT` settings. | Compare the selected regions, `QSV` values, commit and decommit behavior and selector aliases. |
 | NLS01 | Call `DosGetMessage` for a missing executable with a guest catalog and with `OSO001.MSG`. Try short buffers and an invalid substitution count. | Save the byte count, provider prefix, code page, line endings, fallback order and return code. |
 | WI01 | In a disposable OS/2 VM, install the 4OS/2 5.00.0 WPI once with a fresh target and once with an existing 4OS2.INI and 4START.CMD. Uninstall in each case. | Compare installed files, EAs, preserved user settings, CONFIG.SYS paths, program objects, shadows and the WarpIN database before and after each step. |
+| WI02 | In an offline VM, run the original kLIBC Pathrewriters 1.0.2.1 and Arca Noae Package Manager 1.1.2 installers. Stop before downloading an RPM environment. | Compare the generated CID scripts, LIBPATH changes, VROBJ.DLL initialization, first-run prompts and the first visible ANPM window. Record the installed SOM and REXX versions. |
 | SH01 | Run the same 4OS2 version with and without its demo INI. Try `DIR`, `MD TEST`, `HISTORY /?` and `HELP`. Set a title, change drives and return to the original prompt. | System version, locale, date order, spacing, filename colors, command recall, title and the viewer executable and topic. Compare `CLS` with scrollback. A full-screen VIO editor should keep control of its own viewport. |
 | SH02 | Compare CMD.EXE and PM Cmd in a directory with a long name, times before and after noon, hidden files, zero-byte files and a subdirectory. | Capture all 80 columns, blank lines, separators, totals, wildcard behavior and free space. Use the same locale and drive type. |
 | PM01 | Run an ordinary worker and a PM owner. Repeat during a nested `DosEnterCritSec`, matching exits and termination of the worker. | Record ordering, return codes, ownership and whether another thread gets a turn after the last exit. Keep any intentionally blocked program in a disposable VM. |
@@ -50,6 +51,21 @@ The [1.3 checklist](os2-checks-1.3.md) covers the original control matrix.
 | GL02 | Use IBM OpenGL 1.1 to submit signed integer colors and normals, vertex arrays, immediate vectors and a display list with a modified source buffer. | Compare current attribute values, vector widths, driver errors, edge coverage, wrapping and bilinear sampling. The emulated renderer has a finite texture pool. |
 
 ## WarpIN comparison
+
+**WI02 progress.** On native and WebAssembly, WIC 1.0.26 listed both
+installers, read their scripts and extracted the kLIBC configuration
+package and all nine ANPM packages on disposable guest drives. CID
+generation reached `RexxStart` (REXX.1). Starting the extracted ANPM
+executable loaded VROBJ.DLL and reached `somBeginPersistentIds` (SOM.24).
+Both calls are missing. Neither a complete installation nor the ANPM
+window has been verified. No RPM repository was contacted.
+
+The [ANPM download page](https://www.arcanoae.com/resources/downloadables/arca-noae-package-manager/)
+lists the prerequisites. The OS/2 Toolkit import libraries identify
+[the REXX entry point](https://github.com/bitwiseworks/os2tk45/blob/c0ec7250eded133e9152416a7ae8906c319f7dd6/lib/rexx.lib)
+and [the SOM entry point](https://github.com/bitwiseworks/os2tk45/blob/c0ec7250eded133e9152416a7ae8906c319f7dd6/som/lib/somtk.lib).
+
+### 4OS/2 and PMView
 
 A read-only archive probe checked both local installers against their known
 SHA-256 digests and decoded all members in memory. The sizes below are sums

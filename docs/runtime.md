@@ -1168,8 +1168,17 @@ and point modes use clipped boundaries instead of exposing triangulation
 diagonals.
 
 Phase four runs the original GL Logo executable with the unmodified IBM GLUT
-guest DLL and its three original source-data files. The documented historical
-IBM OpenGL implementation was not thread-aware. The shared renderer accepts
+guest DLL and its three original source-data files. For a private test,
+copy the original `gllogo.zip` and append `GLUT.DLL` from the IBM kit to
+the copy. Keep the original local ZIP headers. OS/2 stores compressed
+extended attributes there and only a size in the central directory.
+Recreating local headers from that directory loses all five attribute lists.
+Set `PMANYWHERE_GL_FIXTURES` to the folder containing the resulting
+`gllogo-ibm-glut.zip`. `TestOpenGLLogoWindow` verifies the fixture hash,
+loads the full folder, checks all five lists and exercises mouse input.
+
+The historical IBM OpenGL implementation was not thread-aware.
+The shared renderer accepts
 GL operations from a legacy unbound worker when the main thread owns the only
 current context; explicit worker unbind and ambiguous context bindings prevent
 this fallback. Explicit context queries remain thread-bound. The original
@@ -1381,8 +1390,12 @@ Each boot reads `C:\CONFIG.SYS` in the guest code page. Bare programs
 search the current directory and `PATH`. The loader uses `LIBPATH`,
 including a dot for the current directory, for imports and for
 [DosLoadModule](../runtime/installed_module.go). OS/2 system modules
-use the built-in registry. A failed initialization reports the guest
-error and leaves the library available for a later load attempt.
+use the built-in registry. A dynamically loaded DLL can reference its
+own object selectors. The loader installs these before the initializer
+runs, preserving live process selectors and each object's access rights.
+Failed initialization removes the new descriptors and allows a retry.
+New segmented API stubs and port I/O hooks still require process startup.
+
 `SET USER_INI` and `SET SYSTEM_INI` select separate files, initially
 `C:\OS2\OS2.INI` and `C:\OS2\OS2SYS.INI`. `VIRTUALADDRESSLIMIT` can
 reduce the native high memory range. Startup processing does not execute
