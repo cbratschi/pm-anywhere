@@ -14,6 +14,8 @@ type somRuntime struct {
     unused      []int          // Released cells available for the next caller.
     hooks       map[string]int // Writable cells for replaceable system callbacks.
     initializer int            // Conventional SOMInitModule export name.
+
+    classes somClasses
 }
 
 // somState creates the process-local name tables on first use.
