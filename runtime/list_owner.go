@@ -225,9 +225,9 @@ func (m *Machine) drawListPage(c *standardControl) {
         return
     }
 
-    space := m.spaces[ps]
+    serial := m.cachedSpaces[ps].serial
 
-    defer m.releaseOwnerPS(ps, space)
+    defer m.releaseOwnerPS(ps, serial)
 
     for _, selecting := range []bool{false, true} {
         for i := range page.rows {
@@ -253,7 +253,7 @@ func (m *Machine) drawListPage(c *standardControl) {
                 return
             }
 
-            if m.spaces[ps] != space || m.controlOwner(h) != owner {
+            if m.cachedSpaces[ps].serial != serial || m.controlOwner(h) != owner {
                 c.port.page = nil
 
                 return
@@ -273,8 +273,8 @@ func (m *Machine) drawListPage(c *standardControl) {
 // releaseOwnerPS returns the list's borrowed PS only while it still
 // identifies the original graphics state. An owner can destroy the list
 // and obtain the recycled handle for another window during WM_DRAWITEM.
-func (p *Presentation) releaseOwnerPS(h int, space *graphicsSpace) {
-    if p.spaces[h] == space {
+func (p *Presentation) releaseOwnerPS(h int, serial uint64) {
+    if ps, live := p.cachedSpaces[h]; live && ps.serial == serial {
         p.freeCachedPS(h)
     }
 }

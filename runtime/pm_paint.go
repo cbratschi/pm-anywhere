@@ -46,6 +46,7 @@ func (m *Machine) winGetPS(p params) int {
 // windowPS separates the target and system clipping from an application's
 // own clip region. A nil limit is unrestricted. An empty slice hides all.
 type windowPS struct {
+    serial   uint64 // Identifies this loan across nested owner callbacks.
     target   int
     relative int
     flags    int
@@ -79,7 +80,20 @@ func (p *Presentation) borrowWindowPS(ps windowPS) int {
     }
 
     size := p.clientRect(hwnd).Size()
-    space := defaultSpace(hwnd, pair{size.X, size.Y})
+    space := p.sparePS
+
+    if space == nil {
+        space = new(graphicsSpace)
+    }
+
+    p.sparePS = nil
+
+    p.psSerial++
+
+    ps.serial = p.psSerial
+
+    space.initialize(hwnd, pair{size.X, size.Y})
+
     space.options |= microSpace
     p.spaces[h] = space
     p.cachedSpaces[h] = ps
@@ -90,11 +104,18 @@ func (p *Presentation) borrowWindowPS(ps windowPS) int {
 // freeCachedPS releases the logical colors, selected clip and fonts
 // of one borrowed presentation space without disturbing the target.
 func (p *Presentation) freeCachedPS(h int) {
+    space := p.spaces[h]
+
     p.discardSpace(h)
     p.clearDrawingAttributes(h)
     delete(p.values, pair{h, psAttrMode})
     delete(p.values, pair{h, psBitmap})
     delete(p.cachedSpaces, h)
+
+    if space != nil && p.sparePS == nil {
+        *space = graphicsSpace{}
+        p.sparePS = space
+    }
 
     p.cacheFree = append(p.cacheFree, h)
 }

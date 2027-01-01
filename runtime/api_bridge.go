@@ -20,6 +20,7 @@ var nativeAPITurn func(*Machine, int, uint64, uintptr) (int32, nativeAPIFrame)
 type apiBridgeState struct {
     configured, enabled bool
     turns, frames       int
+    frame               nativeAPIFrame // Pointer-free scratch copied by value before dispatch or reentry.
 }
 
 // nativeBridgeEnabled caches the host selection once per process rather

@@ -966,6 +966,12 @@ func (m *Machine) extendRaster(limit, maximum uintptr) bool {
     return m.display.uninterrupted <= maximum - limit
 }
 
+// traceImport formats a copy of the guest parameters only when tracing is
+// active. Ordinary calls keep their parameter array on the stack.
+func (m *Machine) traceImport(name string, p params) {
+    fmt.Fprintf(m.Trace, "%s%s %x\n", strings.Repeat("  ", m.depth), name, p[:traceArgumentCount])
+}
+
 // execute runs the current thread until a return or wait. Interactive frames
 // and bounded workers can resume across multiple instruction slices without
 // losing registers or extending the enclosing execution deadline.
@@ -1351,7 +1357,7 @@ func (m *Machine) execute() bool {
         }
 
         if m.Trace != nil {
-            fmt.Fprintf(m.Trace, "%s%s %x\n", strings.Repeat("  ", m.depth), slot.name, p[:traceArgumentCount])
+            m.traceImport(slot.name, p)
         }
 
         if m.apiThunk.mapped {

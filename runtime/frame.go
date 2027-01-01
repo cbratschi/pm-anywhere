@@ -1,5 +1,9 @@
 package pm
 
+// blankFrameLayout is read-only. Each WM_FORMATFRAME starts with the same
+// cleared SWP records and trailing rectangle in the guest scratch page.
+var blankFrameLayout [frameScratchSize]byte
+
 // frameTrim returns the border on each side and the total header height in
 // guest pixels. A vertical scrollbar already occupies space inside the client.
 func (p *Presentation) frameTrim() (pair, int) {
@@ -644,7 +648,7 @@ func (m *Machine) framePositions(frame int) int {
         return invalidLayout
     }
 
-    m.write(frameSWP, make([]byte, frameScratchSize))
+    m.write(frameSWP, blankFrameLayout[:])
 
     n := m.send(frame, formatFrame, frameSWP, frameRect) & wordMask
 

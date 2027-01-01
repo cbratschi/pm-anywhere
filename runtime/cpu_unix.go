@@ -494,15 +494,24 @@ func loadCPU(path string) {
     }
 
     nativeAPITurn = func(m *Machine, pc int, timeout uint64, count uintptr) (int32, nativeAPIFrame) {
-        var frame nativeAPIFrame
-
-        rc := C.start_engine_frame(C.uintptr_t(m.handle), C.uint64_t(pc), C.uint64_t(timeout), C.size_t(count),
-            C.uint32_t(traps), C.uint(len(m.imports)), C.uint32_t(m.Image.stack),
-            C.int(ip), C.int(sp), C.int(cs), C.uint32_t(flatCodeSelector), (*C.pm_api_frame)(unsafe.Pointer(&frame)))
+        rc := C.start_engine_frame(
+            C.uintptr_t(m.handle),
+            C.uint64_t(pc),
+            C.uint64_t(timeout),
+            C.size_t(count),
+            C.uint32_t(traps),
+            C.uint(len(m.imports)),
+            C.uint32_t(m.Image.stack),
+            C.int(ip),
+            C.int(sp),
+            C.int(cs),
+            C.uint32_t(flatCodeSelector),
+            (*C.pm_api_frame)(unsafe.Pointer(&m.apiBridge.frame)),
+        )
 
         check(rc >= 0, "native API bridge could not read EIP")
 
-        return int32(rc), frame
+        return int32(rc), m.apiBridge.frame
     }
 
     nativeGLBatch = func(m *Machine, pc int, count uintptr, whitelist []byte, arrays *[glFastArrays]glFastArray, calls []glFastCall) (int32, int, int, bool) {

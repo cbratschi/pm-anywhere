@@ -52,11 +52,21 @@ type graphicsSpace struct {
 
 // defaultSpace uses the associated device's pel dimensions for an implicit PS.
 func defaultSpace(device int, size pair) *graphicsSpace {
+    space := new(graphicsSpace)
+
+    space.initialize(device, size)
+
+    return space
+}
+
+// initialize replaces all saved and current attributes with the device
+// defaults. A recycled micro PS starts with the same state as a new one.
+func (s *graphicsSpace) initialize(device int, size pair) {
     if size[0] <= 0 || size[1] <= 0 {
         size = pair{deviceCaps[capWidth], deviceCaps[capHeight]}
     }
 
-    return &graphicsSpace{
+    *s = graphicsSpace{
         drawingState: drawingState{
             model:       identityTransform,
             defaultView: identityTransform,

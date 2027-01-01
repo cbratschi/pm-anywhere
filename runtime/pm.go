@@ -190,6 +190,8 @@ type Presentation struct {
     cachedSpaces  map[int]windowPS           // Borrowed window PS handles and system clips.
     clipRevision  uint64                     // Geometry revision for cached PS visibility.
     cacheFree     []int                      // Reuse PM cache handles across redraws.
+    sparePS       *graphicsSpace             // One cleared micro PS, local to this presentation.
+    psSerial      uint64                     // Distinguish consecutive loans of the same handle.
     spaces        map[int]*graphicsSpace     // Extended GPI state, allocated on first use.
     pictureBudget pictureBudget              // Retained segments across this presentation's spaces.
     palettes      map[int][]int              // Guest RGB entries with high-byte palette flags.
