@@ -107,11 +107,12 @@ func (m *Machine) masterAudio(p params) int {
     return 0
 }
 
-// rexxEntry identifies a guest DLL and its exported REXX function by name.
-// Registration never loads a native DLL or starts a script interpreter.
+// rexxEntry identifies an external function by guest address or DLL export.
+// Registration never loads native code or calls the function.
 type rexxEntry struct {
-    module string
-    export string
+    module  string
+    export  string
+    address int // Flat guest callback for RexxRegisterFunctionExe.
 }
 
 // rexxDuplicate and related SAA registration codes describe the private
@@ -128,9 +129,21 @@ const (
     rexxExportBytes = 255 // LX length-prefixed export.
 )
 
-// rexxRegisterFunctionDll registers a validated external function name inside the
-// guest.
+// rexxRegisterFunctionDll registers a guest module and an exported name.
 func (m *Machine) rexxRegisterFunctionDll(p params) int {
+    return m.registerRexxFunction(p, false)
+}
+
+// rexxRegisterFunctionExe registers a callback in the caller's address space.
+func (m *Machine) rexxRegisterFunctionExe(p params) int {
+    return m.registerRexxFunction(p, true)
+}
+
+// registerRexxFunction shares one case-insensitive table between DLL and
+// executable functions. Preserve the first definition on a duplicate.
+func (m *Machine) registerRexxFunction(p params, callback bool) int {
+    const instructionByte = 1 // Probe the first opcode of the guest handler.
+
     name := strings.ToUpper(m.text(p[0]))
 
     if name == "" || len(name) > rexxNameBytes {
@@ -148,14 +161,25 @@ func (m *Machine) rexxRegisterFunctionDll(p params) int {
         return rexxFull
     }
 
-    module, export := m.text(p[1]), m.text(p[2])
+    var entry rexxEntry
 
-    if module == "" || len(module) > guestPathBytes {
-        return rexxBadModule
-    }
+    if callback {
+        if p[1] == nullPointer || !m.guestBuffer(p[1], instructionByte, executeAccess) {
+            return rexxBadExport
+        }
 
-    if export == "" || len(export) > rexxExportBytes {
-        return rexxBadExport
+        entry.address = p[1]
+    } else {
+        entry.module = m.text(p[1])
+        entry.export = m.text(p[2])
+
+        if entry.module == "" || len(entry.module) > guestPathBytes {
+            return rexxBadModule
+        }
+
+        if entry.export == "" || len(entry.export) > rexxExportBytes {
+            return rexxBadExport
+        }
     }
 
     if functions == nil {
@@ -163,28 +187,43 @@ func (m *Machine) rexxRegisterFunctionDll(p params) int {
         m.services.rexx = functions
     }
 
-    functions[name] = rexxEntry{module: module, export: export}
+    functions[name] = entry
 
     return rcOK
+}
+
+// rexxQueryFunction reports whether the process registered this function.
+func (m *Machine) rexxQueryFunction(p params) int {
+    _, rc := m.registeredRexxFunction(p[0])
+
+    return rc
+}
+
+// registeredRexxFunction returns the canonical key and its REXX status.
+func (m *Machine) registeredRexxFunction(address int) (string, int) {
+    name := strings.ToUpper(m.text(address))
+
+    if name == "" || len(name) > rexxNameBytes {
+        return "", rexxBadName
+    }
+
+    if _, exists := m.services.rexx[name]; !exists {
+        return "", rexxMissing
+    }
+
+    return name, rcOK
 }
 
 // rexxDeregisterFunction removes a private function or reports a missing
 // registration.
 func (m *Machine) rexxDeregisterFunction(p params) int {
-    name := strings.ToUpper(m.text(p[0]))
+    name, rc := m.registeredRexxFunction(p[0])
 
-    if name == "" || len(name) > rexxNameBytes {
-        return rexxBadName
+    if rc != rcOK {
+        return rc
     }
 
-    functions := m.services.rexx
-    _, exists := functions[name]
-
-    if !exists {
-        return rexxMissing
-    }
-
-    delete(functions, name)
+    delete(m.services.rexx, name)
 
     return rcOK
 }

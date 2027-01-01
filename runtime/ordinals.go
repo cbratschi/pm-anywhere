@@ -718,7 +718,9 @@ func (c exportCatalog) registerServices() {
     rexxapi := c.module("REXXAPI")
 
     rexxapi.add(17, "RexxRegisterFunctionDll", (*Machine).rexxRegisterFunctionDll)
+    rexxapi.add(18, "RexxRegisterFunctionExe", (*Machine).rexxRegisterFunctionExe)
     rexxapi.add(19, "RexxDeregisterFunction", (*Machine).rexxDeregisterFunction)
+    rexxapi.add(20, "RexxQueryFunction", (*Machine).rexxQueryFunction)
 }
 
 // registerUnicode maps locale and character conversion services to their guest ordinals.

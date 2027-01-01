@@ -49,6 +49,47 @@ func TestPrivateServices(t *testing.T) {
     }
 }
 
+// TestRexxExecutableFunction checks process ownership, the shared DLL and
+// executable namespace, and validation of the guest callback address.
+func TestRexxExecutableFunction(t *testing.T) {
+    const (
+        registerDLL = "REXXAPI.17"
+        registerExe = "REXXAPI.18"
+        deregister  = "REXXAPI.19"
+        query       = "REXXAPI.20"
+        callback    = rasterPage
+        name        = callback + dwordBytes
+        capacity    = rexxNameBytes + singleUnit
+    )
+
+    m := newCallbackMachine(t, []byte{nearReturn})
+    other := newAPIMachine(t)
+
+    m.putText(name, "GetValue", capacity)
+    other.putText(name, "GetValue", capacity)
+
+    if callOrdinal(t, m, registerExe, name, nullPointer) != rexxBadExport ||
+        callOrdinal(t, other, registerExe, name, pib) != rexxBadExport ||
+        callOrdinal(t, m, registerExe, name, callback) != rcOK {
+        t.Fatal("expected only the executable guest pointer to register")
+    }
+
+    m.putText(name, "getvalue", capacity)
+
+    if callOrdinal(t, m, query, name) != rcOK || callOrdinal(t, other, query, name) != rexxMissing ||
+        callOrdinal(t, m, registerDLL, name, name, name) != rexxDuplicate ||
+        m.services.rexx["GETVALUE"].address != callback {
+        t.Fatal("an executable registration was lost, replaced or shared across guests")
+    }
+
+    if callOrdinal(t, m, deregister, name) != rcOK || callOrdinal(t, m, query, name) != rexxMissing ||
+        callOrdinal(t, m, registerDLL, name, name, name) != rcOK ||
+        callOrdinal(t, m, registerExe, name, callback) != rexxDuplicate ||
+        m.services.rexx["GETVALUE"].address != nullPointer {
+        t.Fatal("an executable callback outlived deregistration or replaced a DLL")
+    }
+}
+
 // TestMasterVolume checks saved and transient MCI settings and rejection
 // of invalid levels, devices and unsupported playback commands.
 func TestMasterVolume(t *testing.T) {
