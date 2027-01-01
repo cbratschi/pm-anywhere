@@ -505,6 +505,12 @@ function render(first, restoring = false, keepFields = false) {
         delete guest.clientRequest;
     }
 
+    if (guest.framePosition) {
+        notifyDesktop('framePosition', guest.framePosition);
+
+        delete guest.framePosition;
+    }
+
     if (guest.rect) {
         positionBitmap();
     }
@@ -538,7 +544,9 @@ function connectEngine(engine) {
          * Selects the requested guest frame before forwarding an engine call.
          */
         engine.invoke = (id, args) => {
-            if (id && !['chrome', 'caption', 'menuCaptions'].includes(args[0])) {
+            // A suspended callback can create a new frame. Resume its current stack
+            // before selecting the previous desktop window for another action.
+            if (id && !['chrome', 'caption', 'menuCaptions', 'resume'].includes(args[0])) {
                 const state = invoke('activateFrame', id);
 
                 if (state === 'blocked') {
@@ -571,8 +579,9 @@ function reconcileFrame(result) {
 
     const id = frameElement.handle;
 
-    // Initialization can yield while a temporary frame owns the CPU.
-    if (!id && result.busy) {
+    // Selecting a sibling to recover its snapshot would switch the presentation
+    // underneath a pending PM callback. Reconcile at the next input boundary.
+    if (result.busy) {
         return result;
     }
 
