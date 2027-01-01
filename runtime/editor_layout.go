@@ -6,8 +6,7 @@ import (
     "strings"
     "unicode/utf8"
 
-    "golang.org/x/text/encoding/charmap"
-
+    "pmanywhere/internal/os2text"
     "pmanywhere/internal/pmfont"
 )
 
@@ -207,7 +206,7 @@ func (e *EditorLayout) index(spec editorSpec, text string, limit int) bool {
         return false
     }
 
-    cp, err := charmap.CodePage850.NewEncoder().String(text)
+    cp, err := os2text.Page850.NewEncoder().String(text)
 
     if err != nil {
         return false

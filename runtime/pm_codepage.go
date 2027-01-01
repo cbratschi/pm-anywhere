@@ -5,6 +5,7 @@ import (
     "unicode/utf8"
 
     "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // PM country functions accept these IBM code page IDs independently of
@@ -64,18 +65,21 @@ func newPMBytePage(base *charmap.Charmap, changes map[byte]rune, casing unicode.
 }
 
 // pmTextPages uses the IBM PC assignments. The byte catalogs for CP857
-// and CP861 list differences from CP850 and CP437 respectively. CPGID
-// 01004 (1996) assigns accents in the C0 range and predates the Euro.
+// and CP861 list differences from CP850 and CP437 respectively. CP1004
+// retains its C0 accents. The Warp Euro update assigns 0xd5 on CP850
+// and CP857, and 0x80 on CP1004 and CP1252.
+// https://www.borgendale.com/euro.htm
 // https://public.dhe.ibm.com/software/globalization/gcoc/attachments/CP01004.txt
 var pmTextPages = map[int]*pmBytePage{
     pcCodePage:       newPMBytePage(charmap.CodePage437, nil, nil),
-    guestCodePage:    newPMBytePage(charmap.CodePage850, nil, nil),
+    guestCodePage:    newPMBytePage(os2text.Page850, nil, nil),
+    windowsWestern:   newPMBytePage(charmap.Windows1252, nil, nil),
     pcLatinTwo:       newPMBytePage(charmap.CodePage852, nil, nil),
     pcPortuguese:     newPMBytePage(charmap.CodePage860, nil, nil),
     pcCanadianFrench: newPMBytePage(charmap.CodePage863, nil, nil),
     pcNordic:         newPMBytePage(charmap.CodePage865, nil, nil),
 
-    pcTurkish: newPMBytePage(charmap.CodePage850, map[byte]rune{
+    pcTurkish: newPMBytePage(os2text.Page850, map[byte]rune{
         0x8d: 'ı',
         0x98: 'İ',
         0x9e: 'Ş',
@@ -84,7 +88,6 @@ var pmTextPages = map[int]*pmBytePage{
         0xa7: 'ğ',
         0xd0: 'º',
         0xd1: 'ª',
-        0xd5: utf8.RuneError,
         0xe7: utf8.RuneError,
         0xe8: '×',
         0xec: 'ì',
@@ -115,7 +118,6 @@ var pmTextPages = map[int]*pmBytePage{
         0x0a: '˝',
         0x0b: '˛',
         0x0c: 'ˇ',
-        0x80: utf8.RuneError,
         0x83: utf8.RuneError,
         0x8e: utf8.RuneError,
         0x9e: utf8.RuneError,

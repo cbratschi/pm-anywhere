@@ -6,7 +6,7 @@ import (
     "strconv"
     "strings"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // The standard location table contains little-endian HOBJECT values. Save
@@ -46,7 +46,7 @@ func encodeWorkplaceObject(obj *workplaceObject) ([]byte, bool) {
         fields = append(fields, key, obj.properties[key])
     }
 
-    record, err := charmap.CodePage850.NewEncoder().Bytes([]byte(strings.Join(fields, "\x00") + "\x00"))
+    record, err := os2text.Page850.NewEncoder().Bytes([]byte(strings.Join(fields, "\x00") + "\x00"))
 
     return record, err == nil && len(record) <= maxProfileValue
 }

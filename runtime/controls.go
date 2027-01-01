@@ -7,7 +7,7 @@ import (
     "strings"
     "unicode/utf8"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // standardControl retains PM class state for template, system and dynamic
@@ -946,7 +946,7 @@ func (m *Machine) setMultiline(handle int, value string, anchor, cursor int, act
         return nil
     }
 
-    text, err := charmap.CodePage850.NewEncoder().String(strings.ReplaceAll(value, "\r\n", "\n"))
+    text, err := os2text.Page850.NewEncoder().String(strings.ReplaceAll(value, "\r\n", "\n"))
 
     if err != nil || len(text) + strings.Count(text, "\n") > entry.limit || strings.IndexByte(text, '\x00') >= 0 {
         return fmt.Errorf("invalid OS/2 multiline text")

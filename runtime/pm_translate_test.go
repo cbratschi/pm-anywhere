@@ -26,8 +26,12 @@ func TestPMTranslateChar(t *testing.T) {
         {guestCodePage, pcCodePage, 0x9b, 0xff},     // Missing o with stroke.
         {pcLatinTwo, desktopPublishing, 0xf4, 0x05}, // Breve accent.
         {desktopPublishing, pcLatinTwo, 0x05, 0xf4},
-        {pcTurkish, pcLatinTwo, 0x9e, 0xb8},      // S with cedilla.
-        {pcTurkish, pcTurkish, 0xd5, 0xff},       // Unassigned.
+        {pcTurkish, pcLatinTwo, 0x9e, 0xb8},    // S with cedilla.
+        {pcTurkish, pcTurkish, 0xe7, 0xff},     // Unassigned.
+        {pcTurkish, guestCodePage, 0xd5, 0xd5}, // Euro on the Warp service level.
+        {guestCodePage, desktopPublishing, 0xd5, 0x80},
+        {windowsWestern, guestCodePage, 0x80, 0xd5},
+        {guestCodePage, pcCodePage, 0xd5, 0xff},  // No Euro in the original US PC page.
         {pcIcelandic, guestCodePage, 0x8d, 0xe8}, // Thorn.
         {guestCodePage, ebcdicUS, '[', 0xba},
         {guestCodePage, ebcdicInternational, '[', 0x4a},

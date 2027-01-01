@@ -4,7 +4,7 @@ import (
     "sort"
     "unicode"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // nearest resolves both halves of a glyph using the same edges as the caret.
@@ -99,7 +99,7 @@ func (p *EditorLayout) move(draft EditorDraft) {
 // editorWordClass groups letters, digits and underscores into words,
 // whitespace into one interval and punctuation into individual characters.
 func editorWordClass(code byte) rune {
-    r := charmap.CodePage850.DecodeByte(code)
+    r := os2text.Page850.DecodeByte(code)
 
     switch {
         case unicode.IsSpace(r):

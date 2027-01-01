@@ -3,7 +3,7 @@ package pm
 import (
     "time"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // dosQueryNPHState returns the endpoint's access-independent pipe mode.
@@ -80,7 +80,7 @@ func (m *Machine) dosQueryNPipeInfo(p params) int {
 
     switch p[1] {
         case pipeInfoLevel:
-            name, err := charmap.CodePage850.NewEncoder().Bytes([]byte(s.name))
+            name, err := os2text.Page850.NewEncoder().Bytes([]byte(s.name))
 
             if err != nil {
                 return rcInvalidName

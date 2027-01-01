@@ -5,7 +5,7 @@ import (
     "image"
     "math"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // maxMetafileRecorders bounds concurrent OD_METAFILE contexts. Divide the
@@ -124,7 +124,7 @@ func (page *metafilePage) text(run TextRun, underline bool) {
         return
     }
 
-    encoded, err := charmap.CodePage850.NewEncoder().Bytes([]byte(run.Text))
+    encoded, err := os2text.Page850.NewEncoder().Bytes([]byte(run.Text))
 
     if err != nil {
         page.failed = true

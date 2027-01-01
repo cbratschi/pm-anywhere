@@ -6,7 +6,7 @@ import (
     "time"
     "unsafe"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // Unicorn 2 C ABI. Guest values are offsets, never host pointers.
@@ -245,7 +245,7 @@ func (c *cpu) word(addr int) int {
 
 // decode converts guest code page 850 strings to UTF-8 for the host interface.
 func decode(b []byte) string {
-    text, _ := charmap.CodePage850.NewDecoder().Bytes(b)
+    text, _ := os2text.Page850.NewDecoder().Bytes(b)
 
     return string(text)
 }
@@ -307,7 +307,7 @@ func (c *cpu) putText(p int, s string, limit int) int {
         return 0
     }
 
-    b, err := charmap.CodePage850.NewEncoder().Bytes([]byte(s))
+    b, err := os2text.Page850.NewEncoder().Bytes([]byte(s))
 
     must(err)
 
@@ -420,11 +420,11 @@ func (c *cpu) setup(im *Image, name, args string) {
     c.set(fs, threadInfoSelector)
     c.initializeThread(tib, im.stackBottom(), im.stack, pmThreadID)
 
-    path, err := charmap.CodePage850.NewEncoder().Bytes([]byte(name + "\x00"))
+    path, err := os2text.Page850.NewEncoder().Bytes([]byte(name + "\x00"))
 
     must(err)
 
-    arguments, err := charmap.CodePage850.NewEncoder().Bytes([]byte(args + "\x00\x00"))
+    arguments, err := os2text.Page850.NewEncoder().Bytes([]byte(args + "\x00\x00"))
 
     must(err)
 

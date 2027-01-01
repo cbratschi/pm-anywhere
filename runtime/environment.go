@@ -6,7 +6,7 @@ import (
     "slices"
     "strings"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // SetEnvironment builds the initial CP850 variable block from the virtual
@@ -63,7 +63,7 @@ func (m *Machine) SetEnvironment(entries []string) (err error) {
     }
 
     block := strings.Join(variables, "\x00") + "\x00\x00"
-    data, err := charmap.CodePage850.NewEncoder().Bytes([]byte(block))
+    data, err := os2text.Page850.NewEncoder().Bytes([]byte(block))
 
     if err != nil || len(data) > page {
         return fmt.Errorf("guest environment must fit in one %d-byte CP850 page", page)

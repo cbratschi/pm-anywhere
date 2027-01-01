@@ -7,6 +7,7 @@ import (
     "golang.org/x/text/encoding/charmap"
 
     "pmanywhere/internal/drivequota"
+    "pmanywhere/internal/os2text"
 )
 
 // pathEncoding converts between Unicode storage keys and OS/2 filenames.
@@ -20,7 +21,7 @@ type pathEncoding struct {
 // pathPages contains the two prepared OEM encodings. The host filesystem
 // and other guests do not change when one process switches code pages.
 var pathPages = map[int]pathEncoding{
-    guestCodePage: newPathEncoding(charmap.CodePage850),
+    guestCodePage: newPathEncoding(os2text.Page850),
     pcCodePage:    newPathEncoding(charmap.CodePage437),
 }
 
@@ -94,7 +95,7 @@ func (c pathEncoding) encode(name string) ([]byte, bool) {
 // guestPathFits validates program paths before the first process starts.
 // Unlike data files, these paths must also fit the initial CP850 PIB.
 func guestPathFits(name string) bool {
-    _, err := charmap.CodePage850.NewEncoder().String(name)
+    _, err := os2text.Page850.NewEncoder().String(name)
 
     return err == nil
 }
@@ -112,7 +113,12 @@ func (m *Machine) pathText(address int) string {
 
 // pathTextLimit preserves the capacity of inline fields such as szFullFile.
 func (m *Machine) pathTextLimit(address, limit int) string {
-    text, _ := m.fileEncoding().table.NewDecoder().Bytes(m.stringBytes(address, limit))
+    return m.fileEncoding().decode(m.stringBytes(address, limit))
+}
+
+// decode reads a counted guest file name in the active DOS encoding.
+func (c pathEncoding) decode(data []byte) string {
+    text, _ := c.table.NewDecoder().Bytes(data)
 
     return string(text)
 }

@@ -3,7 +3,7 @@ package pm
 import (
     "strings"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // lxModuleName returns the optional first resident name of an LX module.
@@ -54,7 +54,7 @@ func (im *Image) addressInModule(address, handle int, path string) (moduleAddres
 
             var err error
 
-            name, err = charmap.CodePage850.NewEncoder().String(leaf)
+            name, err = os2text.Page850.NewEncoder().String(leaf)
 
             if err != nil {
                 return moduleAddress{}, false

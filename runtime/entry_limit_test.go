@@ -449,7 +449,7 @@ func TestEntryOverflowValidation(t *testing.T) {
         }
     }
 
-    for _, invalid := range []string{"abc\n", "abc\x00", "abc€"} {
+    for _, invalid := range []string{"abc\n", "abc\x00", "abc東"} {
         if err := m.SetField(h, invalid, litNone); err == nil || errors.Is(err, ErrEntryOverflow) {
             t.Fatalf("invalid CP850 field %q returned %v", invalid, err)
         }

@@ -4,7 +4,7 @@ import (
     "bytes"
     "strings"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // filQueryEASize selects EAOP2 on write. FIL_QUERYEASFROMLIST consumes
@@ -41,7 +41,7 @@ type fileAttribute struct {
 
 // key folds a guest name in its own code page without interpreting value bytes.
 func (a fileAttribute) key() string {
-    decoded, _ := charmap.CodePage850.NewDecoder().String(a.name)
+    decoded, _ := os2text.Page850.NewDecoder().String(a.name)
 
     return strings.ToUpper(decoded)
 }

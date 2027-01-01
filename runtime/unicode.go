@@ -7,6 +7,7 @@ import (
     "unicode/utf16"
 
     "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // The OS/2 Universal Language Support library has its own error namespace.
@@ -191,7 +192,7 @@ const windowsWestern = 1252
 // singleBytePages maps the guest's PC and Western Windows code pages.
 var singleBytePages = map[int]*charmap.Charmap{
     pcCodePage:     charmap.CodePage437,
-    guestCodePage:  charmap.CodePage850,
+    guestCodePage:  os2text.Page850,
     windowsWestern: charmap.Windows1252,
 }
 

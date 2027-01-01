@@ -1,6 +1,6 @@
 package pm
 
-import "golang.org/x/text/encoding/charmap"
+import "pmanywhere/internal/os2text"
 
 // mciSuccessMessage is the IBM Multimedia Programming Reference catalog
 // entry for success. The command result itself is zero. MCIERR_OUTOFRANGE
@@ -94,7 +94,7 @@ func (m *Machine) mciGetErrorString(p params) int {
         return mciOutOfRange
     }
 
-    data, err := charmap.CodePage850.NewEncoder().Bytes([]byte(text))
+    data, err := os2text.Page850.NewEncoder().Bytes([]byte(text))
 
     if err != nil || len(data) >= mciMaxErrorBytes {
         return mciOutOfRange
