@@ -23,6 +23,7 @@ func runViewer() error {
         return err
     }
 
+    defer machine.Drive.Close()
     defer machine.Close()
 
     if _, err := program.Import(machine.Drive, "apps/SPIRAL.BMP"); err != nil {
@@ -51,7 +52,7 @@ Import `fmt`, `pmanywhere/program` and `pm "pmanywhere/runtime"`. For a complete
 2. **Initialize.** `pm.New` maps the LX objects and process structures. Give it only guest arguments. Import selected input files into `Machine.Drive` before starting. Bitmap Viewer 1.20 expects a full guest path so it can construct the next Open mask.
 3. **Run.** `Run` returns when the program exits, waits for a message, or faults. Handle errors first. A nonnegative `ExitCode` is final. An idle guest retains its CPU context and private drive.
 4. **Interact.** Read `Title()`, `Menu`, `MenuState(id)`, `Buttons` and `Drawing`. Drain `TakeDialogs()` once. Submit menu IDs through `Command` and new client dimensions through `Resize`. They resume the guest synchronously and return at the next idle or exit boundary.
-5. **Close.** `Quit` delivers WM_CLOSE. `Close` frees CPU memory and saved callback contexts, including on error paths. Keep each machine on one goroutine.
+5. **Close.** `Quit` delivers WM_CLOSE. `Machine.Close` frees CPU memory and saved callback contexts, including on error paths. Keep each machine on one goroutine. The drive owner calls `Drive.Close` after the last machine closes to release temporary native files. The example registers the drive cleanup first because deferred calls run in reverse order.
 
 The `Choose` callback may present virtual filenames or import a user-selected host file. Return the canonical virtual name from `Drive.Put` or an empty string to cancel. Avoid calling `Run` inside this callback. Time spent in the picker is excluded from the guest budget.
 
@@ -232,15 +233,19 @@ Each fatal runtime diagnostic preserves the guest name, raw failure and last OS/
 
 ## File Browser and mounted folders
 
-A: and B: are empty removable devices. Their drive types identify a 3½-inch and a 5¼-inch diskette drive respectively. Opening a disk without media returns `ERROR_NOT_READY`. C: supplies the virtual HPFS volume. D: through Z: are available for snapshots.
+A: and B: are empty removable devices. Their drive types identify a 3½-inch and a 5¼-inch diskette drive respectively. Opening a disk without media returns `ERROR_NOT_READY`. C: is a virtual JFS volume by default. D: through Z: are available for snapshots.
 
 ### Unicode volume names
 
 [OS/2 JFS](https://en.ecomstation.ru/showarticle.php?id=94) stores names
 in Unicode. PM Anywhere follows that distinction between storage and a
-program's code page on both native and web drives. The emulator still
-reports HPFS through `DosQueryFSAttach` and retains the existing allocation
-model. It does not read JFS disk images or implement a journal.
+program's code page on both native and web drives. `DosQueryFSAttach`
+reports JFS by default. The guest sees 4 KiB allocation blocks with
+512-byte sectors, following the [IBM JFS default](https://retro.kab00m.ru/Operating%20Systems/OS2/eCS%201.00/CD2/ecs/books/WSeb-sg245393.pdf#page=163).
+Use `-filesystem HPFS` or `?filesystem=hpfs` for HPFS identity and
+512-byte allocation units. Both choices share the same name handling,
+metadata and permissions. Changing the choice leaves all stored files in
+place. Neither choice formats a disk, reads disk images or runs a journal.
 
 The [volume key](../internal/drivequota/paths.go) uses NFC and simple Unicode
 uppercase. A decomposed host accent and its precomposed form resolve to
@@ -281,7 +286,7 @@ For an active session call `m.Mount(letter, entries)`. File Browser builds its t
 
 [File status](../runtime/file_status.go) records creation, last access and last write times separately. The guest sees local `FDATE` and `FTIME` fields in two-second steps. Files extracted from supported ZIP archives retain their modification time. Generated files such as `AUTOEXEC.BAT` start at the session clock. A successful transfer updates access time. Writes also update the last write time and archive bit.
 
-Directory searches and file status queries report the data length and allocated size separately. Allocation rounds up to a 512-byte HPFS sector. Empty files use no data sectors. File status changes validate the dates and attributes before applying them. A zero timestamp leaves the corresponding field unchanged.
+Directory searches and file status queries report the data length and allocated size separately. Allocation rounds up to a whole block of the selected file system. Empty files use no data sectors. File status changes validate the dates and attributes before applying them. A zero timestamp leaves the corresponding field unchanged.
 
 The [virtual drive](../runtime/drive.go) keeps packed OS/2 extended attribute lists alongside guest files. File status queries report the list size. [DosEnumAttribute](../runtime/extended_attributes.go) returns names and value lengths by handle or guest path, with a one-based starting index and a caller-supplied byte limit. A move carries the list to the new name. Deleting a file removes the list.
 
@@ -321,7 +326,7 @@ OS/2 tools using the [comparison checklist](os2-checks-1.4.md).
 
 ### File Browser system information
 
-`about:system` reads [virtual system values](../runtime/dos_system.go). The guest reports 64 MiB of RAM, including 16 MiB reserved for the system. Free physical memory bottoms out at zero after 48 MiB of allocations. The largest available private or shared block also takes the remaining virtual address gaps into account. `QSV_VIRTUALADDRESSLIMIT` uses MiB, so a value of 512 represents 512 MiB even if the guest labels it as bytes. `QSV_MS_COUNT` counts milliseconds since virtual boot. The two wall-clock fields hold seconds since the Unix epoch.
+`about:system` reads [virtual system values](../runtime/dos_system.go). The native runtime reports host RAM up to the 3 GiB guest address ceiling. The browser reports 64 MiB. Both reserve 16 MiB for the system. Committed pages reduce free physical memory. An uncommitted reservation only consumes address space. The largest private or shared block also depends on the remaining virtual address gaps. `QSV_VIRTUALADDRESSLIMIT` uses MiB, including when the application displays the number as bytes. `QSV_MS_COUNT` counts milliseconds since virtual boot. The two wall-clock fields hold seconds since the Unix epoch.
 
 `about:pm` reads [PM system values](../runtime/metrics.go). Timer availability, cursor and pointer visibility and insert mode reflect session state. Input assignments describe the supported virtual mouse and keyboard. Unsupported settings can read as zero. These pages report the virtual environment independently of the host hardware.
 
@@ -630,7 +635,7 @@ Context menus track the clicked child. File information can open above the selec
 
 The [graphics state](../runtime/graphics_space.go) separates draw controls and path brackets from the stack saved by GpiSavePS. Each snapshot includes the model transform, page viewport, primitive attributes, local IDs, clip and selected palette. Bitmap readback supports bottom-up 1-, 4-, 8-, 16-, 24- and 32-bit rows. The [shared font painter](../internal/pmfont/font.go) applies character shear at the requested DPI while preserving the baseline advance.
 
-The OS/2 C runtime uses absolute TIB and global information selectors, CP850 conversion and the Unicode character predicates. The sandbox provides a partial system environment. It supports up to 16 worker stacks, an 80 MiB virtual heap with a 32 MiB limit per allocation, and bounded execution for manually assembled frames. A worker waiting indefinitely for an event keeps its own stack and registers. Posting the semaphore makes it runnable at the next idle point. Synchronous window messages use the receiving main thread's stack and information block. Full thread preemption and persistent OS/2 system profiles remain outside this implementation.
+The OS/2 C runtime uses absolute TIB and global information selectors, CP850 conversion and the Unicode character predicates. The sandbox provides a partial system environment. It supports up to 16 worker stacks, [separate memory arenas](#guest-memory-and-native-file-mappings) and bounded execution for manually assembled frames. A worker waiting indefinitely for an event keeps its own stack and registers. Posting the semaphore makes it runnable at the next idle point. Synchronous window messages use the receiving main thread's stack and information block. The scheduler is cooperative. The selected workspace or system drive owns the guest profiles.
 
 [GpiErase](../runtime/graphics_erase.go) resolves CLR_BACKGROUND through the current color table. The default follows SYSCLR_WINDOW. A loaded palette uses index zero and RGB mode uses literal black. The device clip limits the affected area. An explicit erase takes effect immediately, even during segment recording. DCTL_ERASE controls clearing before retained playback. An erase during a recording does not become a retained order. [GpiQueryPel](../runtime/graphics_pel.go) samples painted bitmap layers before underlying marks. See GP13 through GP18 in the [eCS comparison log](os2-checks-1.3.md#graphics-and-system-interfaces) for the outstanding palette, metafile, text and error checks.
 
@@ -642,7 +647,18 @@ The OS/2 C runtime uses absolute TIB and global information selectors, CP850 con
 
 [WinNextChar and WinPrevChar](../runtime/pm_translate.go) advance or retreat one byte on the installed pages. An unknown page uses the same single-byte behavior as the PM queue. The functions stop at NUL and at the start respectively. The reserved country field is ignored. DBCS and nonzero country behavior remain open for GP24.
 
-[DosInsertMessage](../runtime/message_insert.go) accepts a counted byte string and a table of guest pointers. The substitutions described in the [OS/2 Control Program reference](https://www.edm2.com/index.php/DosInsertMessage) apply only to the original format. The runtime leaves unknown fields intact and adds no implicit line ending or NUL. On truncation, the implementation reports the number of bytes copied. It bounds each insert at one MiB including the terminator and the format and expanded output at 16 MiB each. An excessive count returns the English [SYS0320 diagnostic](https://www.bitsavers.org/communications/3Com/3%2BOpen/5150-00_3%2BOpen_Messages_Guide_Aug89.pdf#page=40). Localized catalogs, DBCS substitutions and message retrieval from files remain outside this implementation. See [GP11 and GP12](os2-checks-1.3.md#graphics-and-system-interfaces) for the comparison with an installed system.
+[DosInsertMessage](../runtime/message_insert.go) accepts a counted byte string and a table of guest pointers. The substitutions described in the [OS/2 Control Program reference](https://www.edm2.com/index.php/DosInsertMessage) apply only to the original format. The runtime leaves unknown fields intact and adds no implicit line ending or NUL. On truncation, the implementation reports the number of bytes copied. It bounds each insert at one MiB including the terminator and the format and expanded output at 16 MiB each. An excessive count uses the localized [SYS0320 diagnostic](https://www.bitsavers.org/communications/3Com/3%2BOpen/5150-00_3%2BOpen_Messages_Guide_Aug89.pdf#page=40). For [DosGetMessage](../runtime/message_catalog.go), a guest MKMSGF v2 catalog takes precedence over the built-in subset of `OSO001.MSG`. Bare names search the boot root, current directory and guest `DPATH`. Records of class E or W include the provider and four-digit number. DBCS substitutions still need verification. See [GP11 and GP12](os2-checks-1.3.md#graphics-and-system-interfaces) for the comparison with an installed system.
+
+### Runtime translations
+
+The [embedded catalogs](../internal/nls/catalog.go) provide OS/2 system
+messages, standard controls and host menu labels. Add a key with the same
+mnemonic and substitution fields to [English](../internal/nls/en.json) and
+[German](../internal/nls/de.json). Regional language tags select the base
+language, with English as the fallback. `go test ./internal/nls` checks
+both sets. Each guest still owns its original strings, dialog resources,
+accelerators and message catalogs. New host labels should use stable keys.
+Only the host's known menu captions use the reverse lookup.
 
 ### Full client raster copies
 
@@ -905,15 +921,33 @@ of the loading screen, table and text. Check both single-axis values of
 `BenchmarkStartup` includes LX decoding, processor initialization, first idle and teardown. `BenchmarkPMCommand` toggles Stretch. `BenchmarkBitmapResize` alternates the client width by one pixel with a bitmap loaded. The latter two exclude Tk drawing and display refresh. Use the same host, CPU library and guest version when comparing results.
 ## OS/2 tools and VIO
 
-[Application library selection](../program/libraries.go) collects regular DLL entries in the selected ZIP directory. For a raw program, supply its DLLs in the same drop, selection or command. The native CLI also accepts one explicit [shared DLL directory](text-browsers.md#use-shared-dlls-with-another-program) with `-libpath`. The runtime never searches the host's own library paths. It validates leaf names, rejects duplicates and caps the module set at 32 files and 16 MiB. System API imports go to runtime handlers.
+[Application library selection](../program/libraries.go) collects regular DLL entries in the selected ZIP directory. For a raw program, supply its DLLs in the same drop, selection or command. The native CLI also accepts one explicit [shared DLL directory](text-browsers.md#use-shared-dlls-with-another-program) with `-libpath`. The runtime never searches the host's own library paths. It validates leaf names and rejects duplicates. The module count is limited to 32. Archive and browser input budgets remain in effect. Native raw LX files can use larger private mappings. System API imports go to runtime handlers.
 
 [The linker](../runtime/link.go) resolves explicit LX DLLs by ordinal or name, rebases their objects in a common guest address space and calls initializers in dependency order. A module remains pinned for the process lifetime. `DosLoadModule` can locate these prelinked application modules and the [virtual system modules](../runtime/doscalls.go) named `DOSCALLS`, `DOSCALL1`, `HELPMGR`, `PMCTLS`, `PMWIN`, `PMSHAPI`, `DIVE`, `TCPIP32`, `SO32DLL` and `TCP32DLL`. `DosQueryProcAddr` supplies interrupt stubs for supported exports by ordinal or name. Missing exports and unapproved library paths fail inside the guest. A module handle alone says nothing about how much of the API is implemented. Ordinary sessions keep their interactive budgets.
+
+### Guest memory and native file mappings
 
 The [LX loader](../runtime/lx.go) places executable objects, zero-filled
 sections and relocated DLLs below 64 MiB. The former descriptor table at
 32 MiB overlapped large fixed-address images. The [process map](../runtime/cpu.go)
 places descriptors, import traps and the other reserved areas above those
-objects. The 80 MiB heap starts at 80 MiB. The [Lynx and Links examples](text-browsers.md)
+objects. [Native file views](../internal/hostfile/file.go) can read a page
+from a file offset beyond that region. File length and guest memory footprint
+are independent. The loader maps a private read-only snapshot of a large
+native LX file. Truncating or replacing the original cannot change executable
+bytes during loading. Only the selected LX pages reach the guest CPU.
+
+The low arena starts at 80 MiB. Native hosts reserve space below 512 MiB
+for DIVE and worker stacks. A flat program can request `OBJ_ANY` to use
+the [high arena](../runtime/memory_capacity.go) up to 3 GiB. `OBJ_TILE`
+keeps a request in the low arena for 16-bit selectors. A guest
+`VIRTUALADDRESSLIMIT` directive can lower the upper boundary on an
+installed system. Reserve and commit are separate, including across
+decommit, recommit and worker snapshots. Host RAM, guest rights and
+available contiguous ranges constrain each allocation. The browser keeps
+an 80 MiB heap, 32 MiB per allocation and a 512 MiB address ceiling.
+
+The [Lynx and Links examples](text-browsers.md)
 exercise this layout with the original EMX runtime. Their 16-bit thunks
 can form local selectors for stack tiles. The [suballocator](../runtime/suballoc.go)
 supports aligned blocks, sparse pages, growth and coalescing within an
@@ -1042,7 +1076,14 @@ by the separate prelinked IDE session.
 
 Each new machine starts with synthetic `CONFIG.SYS`, `STARTUP.CMD` and `AUTOEXEC.BAT` files on virtual C:. Changes last for that session. The host never executes these scripts. [Configuration drivers](../runtime/config_device.go) report only virtual resources. `TESTCFG$` reports an ISA bus and a bounded, blank adapter ROM. `OEMHLP$` reports the virtual display buffer, an unknown chip and an empty PCI bus. `RESMGR$` enumerates an empty list of registered resource nodes. Unsupported queries return an OS/2 error.
 
-The host can set [Machine.Profile](../runtime/launch_profile.go) before the first `Run` or `RunBatch`. Its zero value uses ordinary limits. The three options are independent. `TimedJobs` selects bounded worker scheduling and job deadlines. `ExtendedScratch` reserves another 128 MiB of volatile capacity for guest writes and permits a single file up to that size. The normal 16 MiB import limit stays in effect. `VirtualMedia` attaches simulated read-only disks. The SysBench launchers use `pm.BenchmarkProfile()` to request all three. SysBench sizes its scratch file at twice the reported 64 MiB of guest RAM.
+The host can set [Machine.Profile](../runtime/launch_profile.go) before
+the first `Run` or `RunBatch`. `TimedJobs` selects worker scheduling and
+job deadlines. `ExtendedScratch` lets the browser reserve another 128 MiB
+for temporary files and create a single scratch file up to that size.
+Native files use [host capacity](#native-storage-limits). `VirtualMedia`
+attaches read-only devices. The SysBench launchers request these three
+options through `pm.BenchmarkProfile()`. Selecting a benchmark never
+enables `PaceMedia`.
 
 `Machine.Tools` authorizes helper images by absolute virtual path. A profile
 alone grants no executable access. The host can supply guest DLL images in
@@ -1063,14 +1104,33 @@ environment, host process access or network permission.
 
 [Child execution](../runtime/child.go) supports up to four outstanding tools. `EXEC_SYNC` waits for the requested child and stores its result in the caller's buffer. A result from `EXEC_ASYNCRESULT` remains available for `DosWaitChild`. Each process has a private CPU, threads, handles and process ID. Only a direct child with an explicit helper grant can launch a further tool. While the parent calls `DosWaitChild`, the scheduler advances runnable children in turn. The parent can collect their exit codes separately, in any order. Closing the session also closes uncollected children. Ordinary helpers stay within the launching action’s time and dispatch limits. Timed jobs use one overall deadline and finite dispatch budgets. Native sessions allow 45 minutes per job and five minutes per helper. Timed WebAssembly sessions allow two hours per job and ten minutes per helper. The extra wall time accommodates slower guest CPU loops. It does not change the guest clock, test durations or scoring formulas. A helper cannot outlive the job deadline.
 
-[Virtual media](../runtime/media.go) supplies zero-filled, read-only sectors when `LaunchProfile.VirtualMedia` is enabled. Two 1 GiB disks each have 1,024 cylinders, 16 heads and 128 sectors of 512 bytes per track. The 625 MiB optical device is available when D: is free. A mounted D: takes precedence. File I/O uses the separate in-memory file system.
+[Virtual media](../runtime/media.go) supplies zero-filled, read-only sectors when `LaunchProfile.VirtualMedia` is enabled. Two 1 GiB disks each have 1,024 cylinders, 16 heads and 128 sectors of 512 bytes per track. The 625 MiB optical device is available when D: is free. A mounted D: takes precedence. Regular file I/O uses the separate virtual file system.
+
+**Raw reads have no artificial delay by default.** The disk and CD
+serve zeroes from memory. A legacy benchmark can overflow its own
+32-bit counters at these speeds. To reproduce the earlier timing model,
+pass `-pace-media` to the native launcher or add `pace-media=1` to the
+desktop URL. An embedding host must explicitly set `LaunchProfile.PaceMedia`.
+The flag cannot attach devices or change normal file I/O. A native
+diagnostic or browser console message reports when the model is active.
+
+The controller rejects a read beyond the last cylinder and warns the
+host once per disk per session. This preserves the guest error code.
+On a fast host the two original `DISKIT.EXE` helpers each read a 512-byte
+probe and 16,384 blocks of 64 KiB before their ten-second timers expired.
+The next read requested cylinder 1,024 on a disk numbered from 0 to 1,023.
+Both helpers reported `Disk read error.` and exited with status zero.
+SysBench displayed `0.000` for both rates. This particular failure occurred
+at the end of the disk, well before a 32-bit byte counter could wrap.
+
+The following timings apply only with pacing enabled.
 
 | Device | Transfer limit | Additional seek time |
 | --- | --- | --- |
 | Disk | 32 MiB/s | 8 ms for moves of more than one cylinder |
 | CD | 8 MiB/s | 60 ms for nonsequential reads |
 
-The controller paces timed reads to keep memory-copy speeds from overflowing legacy 32-bit counters. When threads compete for CPU time, the model reserves the port transfer time at 64 MiB/s for programmed I/O. Other threads can run during the remaining device wait. The browser schedules delayed resumes through its event loop. The guest uses its own timers and calculates every score. Scheduling, browser throttling and other host workloads can change the results, especially the CPU-load estimate. No physical device is opened.
+When threads compete for CPU time, the model reserves the port transfer time at 64 MiB/s for programmed I/O. Other threads can run during the remaining device wait. A single CD read can fill a buffer larger than the 128 KiB transfer window. Pacing is charged once per read. The browser schedules delayed resumes through its event loop. The guest uses its own timers and calculates every score. Scheduling, browser throttling and other host workloads can change the results, especially the CPU-load estimate. No physical device is opened.
 
 ## Experimental IBM OpenGL 1.1 PGL
 
@@ -1306,6 +1366,55 @@ should decouple rendering from synchronous display waits and measure
 completed frames separately. Direct GPU presentation remains unimplemented;
 it must preserve the CPU reference image and required synchronous readback.
 
+## Shared system drive
+
+A normal archive launch remains isolated. For programs intended to share
+one installation, create a [system drive](../runtime/system_drive.go) with
+`pm.NewSystemDrive()`. Call `drive.StartProgram(name, args)` for each
+launch, close the machine before starting another and close the drive last.
+Each process has its own current directory, file handles and loader. The
+guest sees the preceding program's C: files, binary extended attributes,
+profile data and installation records. Use different drives for unrelated
+trust domains.
+
+Each boot reads `C:\CONFIG.SYS` in the guest code page. Bare programs
+search the current directory and `PATH`. The loader uses `LIBPATH`,
+including a dot for the current directory, for imports and for
+[DosLoadModule](../runtime/installed_module.go). OS/2 system modules
+use the built-in registry. A failed initialization reports the guest
+error and leaves the library available for a later load attempt.
+`SET USER_INI` and `SET SYSTEM_INI` select separate files, initially
+`C:\OS2\OS2.INI` and `C:\OS2\OS2SYS.INI`. `VIRTUALADDRESSLIMIT` can
+reduce the native high memory range. Startup processing does not execute
+`RUN`, install host drivers or start host commands.
+
+On a native host, `-system-drive <directory>` locks a separate workspace
+for one launch. Supply `-import` once for each file. Subsequent launches
+resolve a **guest name** rather than a host executable. Conflicting
+reimports fail. Writable host mounts are unavailable in this mode.
+The [4OS/2 installation example](text-browsers.md#install-4os2-on-a-shared-system)
+shows the command sequence and the private inputs.
+
+For WebAssembly, use the [host adapter](../cmd/wasm/system_js.go) in a
+worker. `pmAction('loadInstalled', options, ...files)` accepts a `program`,
+optional `arguments` and an explicit `mode` of `pm`, `vio` or `command`.
+Each additional file is a relative name followed by a `Uint8Array`.
+Only command mode grants the VIO root permission to start programs on
+the guest drive. Finish the program before calling `pmAction('saveSystem')`.
+Pass that result as `options.system` at the next launch. The data supports
+structured cloning across workers. It contains binary file and status
+records for C: only. The recipient validates the full volume before use.
+The public desktop never shares or persists this data automatically.
+Browser folders arrive as explicit file selections. Host directory snapshots
+require a stable directory handle. On JavaScript and Plan 9, [Go's directory
+roots](https://pkg.go.dev/os#Root) follow a reused name after a rename, so
+the snapshot API returns `errors.ErrUnsupported` on those targets.
+
+The [Workplace Shell object store](../runtime/workplace_store.go) preserves
+the supported `WPFolder`, `WPProgram` and `WPShadow` registrations across
+boots. They describe guest objects only. An installer creating objects
+does not establish that the desktop can activate every target.
+
 ## Native persistent profiles
 
 The [native launcher](guide.md#native-application-launcher-and-saved-workspaces)
@@ -1315,7 +1424,7 @@ launches or management of the same profile. A prepared profile may hold
 mount choices before first launch. The [command-line host](../cmd/pm/main.go)
 binds it to the executable name and a SHA-256 digest covering the selected
 input and linked DLL names and bytes. Each launch loads the original program,
-restores C: into memory, applies explicit imports and reads the mounts.
+restores C: into private storage, applies explicit imports and reads the mounts.
 An explicit mount replaces the saved choice for its drive letter unless
 that letter has pending changes.
 
@@ -1332,16 +1441,30 @@ and mount choices out of the child session.
 
 ### Native storage limits
 
-Ordinary sessions share 128 files and 256 directories across
-volumes, including startup files, roots and implicit parents. The
-[mount validator](../runtime/mount.go) checks 16 MiB per file and 32 MiB
-of combined file data when adding a snapshot. C: and writable mounts also
-share 32 MiB of allocated space in 512-byte units. Relative paths must fit
-230 UTF-16 units after [normalization](#unicode-volume-names). A supplementary
-character uses two units. Host filesystem component limits also apply
-when writing a private C: tree or a writable mount.
-Each packed EA list is limited to 64 KiB. Benchmark scratch space is
-temporary and the SysBench example does not accept `-workspace`.
+Ordinary sessions share 128 files and 256 directories across volumes,
+including startup files, roots and implicit parents. Native regular files
+have no configured per-file byte cap. Above 16 MiB, the [drive](../runtime/file_storage.go)
+switches to private temporary files. Guest reads and writes transfer
+bounded chunks. The `L` variants of open, seek, resize and status APIs
+preserve high words, including on sparse files above 4 GiB. File length
+is limited by signed 64-bit offsets, allocation rounding, host storage
+and the guest API in use. Formats and decoders such as ZIP still enforce
+their own input and expansion budgets.
+
+`DosQueryFSInfo` uses the space available to the current host account on
+the workspace, the selected mount or the temporary volume. If a volume
+has too many blocks for the two 32-bit `FSALLOCATE` counts, the reporting
+unit doubles until the counts fit. Per-file allocation still uses the
+selected block size. `-disk-limit-mib N` sets an optional shared budget
+for C: and writable mounts. The default of zero uses host space alone.
+A temporary snapshot can also need free space on the scratch volume.
+A sparse file can have a much larger logical length than the RAM in use.
+The browser keeps its portable per-file and total byte budgets.
+
+Relative paths must fit 230 UTF-16 units after [normalization](#unicode-volume-names).
+A supplementary character uses two units. Host filesystem component
+limits also apply when writing C: or a writable mount. Each packed EA list
+is limited to 64 KiB. The SysBench example does not accept `-workspace`.
 
 ### Files and metadata
 

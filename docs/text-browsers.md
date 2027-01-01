@@ -170,9 +170,14 @@ command-line example for the optional offline compiler.
 
 For plain `dir`, the columns follow [IBM's directory listing](https://www.redbooks.ibm.com/redbooks/pdfs/sg245626.pdf#page=161).
 The label, serial, times, sizes, EA counts and free space come from the
-selected virtual volume. Verify the exact spacing, other country settings,
-large byte counts and empty results on OS/2. Warp 4.52 reports 20.45 through
-the API, displayed as 4.50 by the shell.
+selected virtual volume. PM Cmd reads 64-bit lengths with
+`FIL_QUERYEASIZEL` and falls back to `FIL_QUERYEASIZE` if an older kernel
+rejects that level. It multiplies the unsigned `FSALLOCATE` fields and adds
+file sizes without truncating either total to 32 bits. Use
+`-vio -headless -args '/C DIR' release/guest/pmcmd/PMCMD.EXE` with the
+native launcher to print the final text screen. Verify the exact spacing,
+other country settings, large byte counts and empty results on OS/2.
+Warp 4.52 reports 20.45 through the API, displayed as 4.50 by the shell.
 
 Try `dir`, `type config.sys`, `set` and `help`. With the private compiler
 files below, try these commands at the `[C:\]` prompt.
@@ -275,6 +280,51 @@ PMANYWHERE_TEST_PROMPT="$PWD/release/guest" \
     PMANYWHERE_TEST_INTERPRETER="$work/PMCMD.EXE" \
     go test -count=1 -run '^TestPrompt' ./cmd/pm
 ```
+
+## Install 4OS/2 on a shared system
+
+Use a fresh private directory for the virtual system. Put the original
+`WIC.EXE`, `WPIRTL.DLL`, `WARPIN.TMF` and `WARPIN.HLP` from
+[WarpIN](https://trac.netlabs.org/warpin) 1.0.26 and the original
+`4os2_5.00.0.wpi` in a separate input directory. The last input is PM Cmd,
+built here under the name `CMD.EXE` so that the guest can run the package's
+own commands. Keep these inputs private. Check the original files against
+the [installation test](../runtime/warpin_test.go) before running them.
+
+The following commands use a native source build. Set `input` to the
+directory containing those five original files and choose a new `system`
+directory. Keep the input folder separate from the generated system.
+
+```sh
+input=./release/guest/warpin
+system=./release/guest/system-4os2
+release/vpc -o "$input/CMD.EXE" examples/pascal/PMCMD.PAS
+
+release/pm -system-drive "$system" \
+    -import "$input/WIC.EXE" -import "$input/WPIRTL.DLL" \
+    -import "$input/WARPIN.TMF" -import "$input/WARPIN.HLP" \
+    -import "$input/4os2_5.00.0.wpi" -import "$input/CMD.EXE"
+
+release/pm -system-drive "$system" -vio -headless \
+    -args 'C:\4os2_5.00.0.wpi -g C:\INSTALL.XCD' wic
+release/pm -system-drive "$system" -vio -headless -args '-i C:\INSTALL.XCD' wic
+release/pm -system-drive "$system" -vio -headless -args 'C:\4os2_5.00.0.wpi -q' wic
+
+release/pm -system-drive "$system" -vio 4os2
+```
+
+WIC generates its configuration script, installs into `C:\TOOLS\4OS2`,
+backs up `CONFIG.SYS` as `CONFIG.001` and updates the guest profiles.
+The next process reads the new `PATH` and `LIBPATH`. WIC can return zero
+even when an individual command fails. Check the query output and the
+installed `4OS2.INI` and `4START.CMD`. At the first 4OS/2 prompt, press
+**S** to skip editing the sample if asked. Try `ver`, `dir c:\tools\4os2`
+and `exit 0`. This installation uses the package's own startup files.
+
+The [WebAssembly adapter](runtime.md#shared-system-drive) accepts the same
+files as explicit name and byte-array pairs. Save the system after each
+command and supply it to the next worker. The public desktop does not
+include the package, its installer or a shared drive by default.
 
 ## EMX and GCC tests
 

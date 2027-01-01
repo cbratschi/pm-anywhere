@@ -203,7 +203,42 @@ $env:GOARCH = 'wasm'
 go test -count=1 -exec 'node ../../scripts/wasm-exec.cjs' ./cmd/wasm
 ```
 
+## Shared installation and drive modes
+
+Prepare the [private WarpIN inputs](text-browsers.md#install-4os2-on-a-shared-system).
+These tests run the unmodified WIC in the guest. They check the installed
+files and commands, the missing-interpreter case, backup of the boot file,
+Workplace Shell registrations, a fresh boot, dynamic DLL loading and shell
+redirection. The browser adapter tests check drive transfer, binary EAs,
+malformed snapshots, conflicting imports and two launches of Editor+.
+
+```sh
+export PMANYWHERE_TEST_WARPIN="$PWD/release/guest/warpin"
+go test -count=1 -run '^Test(WarpINInstallation|SystemDrive|InstalledLibrary|WorkspaceVolumeImage)' ./runtime ./cmd/pm
+GOOS=js GOARCH=wasm go test -count=1 -exec "node $PWD/scripts/wasm-exec.cjs" \
+    -run '^Test(WarpINInstallation|SystemTransfer|BrowserInstalledProgram|SystemDrive|InstalledLibrary)' ./runtime ./cmd/wasm
+```
+
+After building the web assets, run `node scripts/test-web.cjs` for JFS
+and `node scripts/test-web.cjs --hpfs` for the alternate geometry. The
+original File Browser displays the same logical size on both. Its
+40-byte startup script occupies 4 KiB on JFS or 512 bytes on HPFS.
+Set `PMANYWHERE_SKIP_SYSBENCH_SCORES=1` for startup checks without
+the longer performance measurements.
+
 ## SysBench 0.9.5d
+
+**Interpreting the recorded results.** The historical comparisons below
+used the earlier virtual-media model. Current development builds default
+to unpaced reads. The optional [controller timings](runtime.md#benchmark-devices-and-processes)
+can be selected with `-pace-media` or `?launch=sysbench&pace-media=1`.
+Keep results from the two modes separate. Neither measures physical
+hardware. In a fast unpaced run, each helper reached the end of its
+1 GiB disk and reported a read error despite a successful exit status.
+The native and browser checks reject these failures before saving a full
+run. The comparison also rejects a zero transfer rate or total in the
+simultaneous disk group. Zero CPU use remains valid. Guest counter overflow
+is a separate risk.
 
 The [dialog regression test](../runtime/sysbench_test.go) compares the
 scrolled result tree pixel by pixel after **File → Machine data** and
@@ -271,7 +306,7 @@ These are single runs. Fixed test intervals and virtual media affect the
 totals. Access time and CPU load favor lower values. The memory-backed
 drive and the [virtual counters](runtime.md#benchmark-devices-and-processes)
 do not measure the host's hardware. A zero CPU load caused infinite scores
-in an older build. Disk 1, Disk 2 and CD-ROM now report 0.14%, 0.10% and
+in an older build. In that comparison, Disk 1, Disk 2 and CD-ROM reported 0.14%, 0.10% and
 0.19% on Windows and 6.45%, 6.22% and 2.85% in Edge.
 
 An early offline run stopped during the 64 KiB file test because each memory
@@ -396,9 +431,10 @@ They predate the System VIO cell correction.
 
 ### How to interpret the numbers
 
-All drives are private to the [virtual media model](runtime.md#benchmark-devices-and-processes).
-File I/O uses the in-memory drive. Disk and CD scores include virtual seek,
-transfer and controller delays. The current runtime runs `SBCPUSE.RUN`
+The recorded runs used an in-memory drive for File I/O. Disk and CD scores
+in those runs include [virtual seek, transfer and controller delays](runtime.md#benchmark-devices-and-processes).
+Today, large native files can use disk-backed storage. The separate virtual
+disk and CD timing model is optional. The current runtime runs `SBCPUSE.RUN`
 before and after each virtual disk and CD CPU-load interval. Each guest CPU
 has its own counter record. The helper reports the average utilization
 across the processors. A single busy thread accounts for a smaller share
@@ -425,8 +461,11 @@ available to exercise the pixel checks. With the local archive present,
 two disk helpers overlap and the parent collects both results. The
 `TestSysbenchCounterHelper` test starts the original RUN file twice, checks
 the per-CPU record sizes and average load, and rejects a renamed copy. The Node suite checks
-WebAssembly Dhrystone, simultaneous disk I/O and CD CPU load. The automated
-tests do not require a particular transfer speed.
+WebAssembly Dhrystone, simultaneous disk I/O and CD CPU load. Run
+`node scripts/test-web.cjs` and `node scripts/test-web.cjs --pace-media`
+to verify that the browser adapter requests delays only when enabled.
+The short tests can verify the end-of-disk error without reporting a
+valid speed. A paced test must finish with positive disk rates.
 
 A separate Virtual Pascal probe called `DosOpen` in eComStation 2.0 Silver
 and PM Anywhere. The seven return codes agreed. An absent file in an
@@ -468,7 +507,25 @@ results. The [comparison](../scripts/sysbench.cjs) requires all ten groups,
 105 measurements and ten finite totals, then pairs values by label and
 unit. The CD speed multiplier is another representation of the measured
 rate. It varies between runs and is excluded from the unit. A zero native
-baseline leaves the ratio empty. The JSON files preserve the guest's text.
+baseline leaves the ratio empty. The JSON files preserve the guest's text
+and record the `mediaPacing` setting. The CSV includes a `virtual_media`
+column. The comparison rejects mixed modes. A pair of older files without
+this field is marked `unspecified`.
+
+For a shorter native check, run only the two simultaneous I/O helpers.
+Each measurement lasts up to about ten seconds and can end early at the
+device boundary. These results describe memory-backed virtual devices.
+
+```sh
+go test -v -count=1 -run '^TestSysbenchParallelIO$' ./runtime
+go test -v -count=1 -run '^TestSysbenchParallelIO$' ./runtime -args -pace-media
+```
+
+For a comparison with simulated controller delays, append
+`-args -pace-media` to the native `go test` command and `--pace-media` to
+the offline browser command. Leave both off to run unpaced. In either
+case use new result paths. Check for guest byte counter overflow before
+drawing conclusions from a high transfer rate or an unexpectedly low score.
 
 ## Distribution
 

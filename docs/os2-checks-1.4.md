@@ -38,6 +38,10 @@ The [1.3 checklist](os2-checks-1.3.md) covers the original control matrix.
 | IN02 | Query both profile paths with zero, short and full capacities. In PM INI Editor alternate User and System, then open a private copy. | Compare returned sizes and terminators, active paths and selected values. Record PM_ControlPanel, PM_SPOOLER and PM_SPOOLER_PORT defaults on a fresh installation without changing the live profiles. |
 | EA01 | Extract a PM Anywhere ZIP on HPFS or JFS using OS/2 Info-ZIP. Repack the files there, then use Import ZIP as folder. | Compare DosEnumAttribute results, flags, .TYPE, .LONGNAME, icon data and directory EAs. Confirm compressed and stored fields, including an EA with embedded zeros. |
 | FS01 | Query the initial write verification switch. Set it to 1, then 2, then 0, and query it after each call. Write through a duplicate handle and check the shared file offset. | Record return codes and the switch in a second process. Check whether the invalid value changes the previous setting. |
+| FS02 | Compare `DosQueryFSAttach` and `FSALLOCATE` on JFS and HPFS with small files and files crossing a block boundary. | Note sector size, sectors per unit, allocation rounding, raw free counts and the sizes shown by File Browser. |
+| FS03 | Create a sparse file beyond 4 GiB on JFS. Query find records and file status with both legacy and large-file levels. | Record high and low words, allocation and the exact errors returned to older callers. |
+| MM01 | Reserve high memory with `OBJ_ANY`, with and without `OBJ_TILE`, under different `VIRTUALADDRESSLIMIT` settings. | Compare the selected regions, `QSV` values, commit and decommit behavior and selector aliases. |
+| NLS01 | Call `DosGetMessage` for a missing executable with a guest catalog and with `OSO001.MSG`. Try short buffers and an invalid substitution count. | Save the byte count, provider prefix, code page, line endings, fallback order and return code. |
 | WI01 | In a disposable OS/2 VM, install the 4OS/2 5.00.0 WPI once with a fresh target and once with an existing 4OS2.INI and 4START.CMD. Uninstall in each case. | Compare installed files, EAs, preserved user settings, CONFIG.SYS paths, program objects, shadows and the WarpIN database before and after each step. |
 | SH01 | Run the same 4OS2 version with and without its demo INI. Try `DIR`, `MD TEST`, `HISTORY /?` and `HELP`. Set a title, change drives and return to the original prompt. | System version, locale, date order, spacing, filename colors, command recall, title and the viewer executable and topic. Compare `CLS` with scrollback. A full-screen VIO editor should keep control of its own viewport. |
 | SH02 | Compare CMD.EXE and PM Cmd in a directory with a long name, times before and after noon, hidden files, zero-byte files and a subdirectory. | Capture all 80 columns, blank lines, separators, totals, wildcard behavior and free space. Use the same locale and drive type. |
@@ -57,6 +61,15 @@ test, not a claim that PM Anywhere can install arbitrary WarpIN packages.
 | 4OS/2 5.00.0 WPI | 1 | 0 | 16 | 1,185,868 |
 | PMView Pro 3.23 English trial EXE | 1 | 49 | 14 | 4,832,136 |
 | PMView Pro 3.23 English trial EXE | 30000 | 0 | 4 | 843,496 |
+
+In PM Anywhere, the original WIC 1.0.26 generated and ran the 4OS/2
+configuration script on a fresh system in native and browser tests.
+The shell and its DLL matched the package. The installed startup files
+matched the samples, the original `CONFIG.SYS` survived as `CONFIG.001`
+and six Workplace Shell identifiers were present after a new boot. With
+`CMD.EXE` missing, WIC printed `SYS0002` and still returned zero. Compare
+the same failure on OS/2 and record the exact output, installer database,
+`PM_Workplace:Location` entries, shadow targets and return status.
 
 Use the [WarpIN command-line utility](https://trac.netlabs.org/warpin/wiki/WarpIn%20Project%20Information)
 to inspect the script and extract a reference tree before installing.

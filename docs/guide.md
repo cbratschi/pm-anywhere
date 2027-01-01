@@ -113,7 +113,7 @@ Right-click the tree, file list, text document or Address label for the correspo
 
 Choose a folder you are comfortable sharing. The guest can read every included file. Browser sessions and native launches without a workspace use temporary read-only snapshots. Start a new session to pick up host edits. Native snapshots skip symbolic links and special files. The browser requires a directory picker, omits empty directories and keeps the selection on your device. A [native workspace](#native-application-launcher-and-saved-workspaces) can remember folders and synchronize changes if you enable write access.
 
-Allow space for startup files and samples. An ordinary session supports 128 files and 256 directories, including drive roots. Each file can hold up to 16 MiB. The [storage limits](runtime.md#native-storage-limits) include a 32 MiB check when adding a snapshot. See [compatibility](compatibility.md) for other limits.
+Allow space for startup files and samples. An ordinary session supports 128 files and 256 directories, including drive roots. In the browser the ordinary limits are 16 MiB per file and 32 MiB per drive snapshot. Native files use [available host space](runtime.md#native-storage-limits). Pass `-disk-limit-mib 512` to share a 512 MiB quota across writable volumes. ZIP input and expansion limits are separate. Both hosts default to JFS. Choose `-filesystem HPFS` on native or `?filesystem=hpfs` in the browser to use HPFS allocation units. See [compatibility](compatibility.md) for other limits.
 
 Virtual drives keep [Unicode filenames](runtime.md#unicode-volume-names).
 An OS/2 program sees names it can reopen in its process code page, usually
@@ -227,6 +227,17 @@ On Windows run [Sysbench.cmd](../examples/Sysbench.cmd). On Linux or macOS run `
 Confirm **Machine Info** with **OK**. For a short test, choose **CPU-int → Dhrystone**, wait for **Ready** and choose **File → Expand All**. For the full suite, choose **File → Do all tests** and leave the tab in the foreground. Leave D: free for the virtual CD. See the [verification notes](verification.md#sysbench-095d) for the tested features.
 
 To try simultaneous disk I/O, start a fresh session, confirm **Machine Info** and select **Disk I/O → Simultaneous I/O test**. The original `DISKIT.EXE` runs once per drive in overlapping time slices. The disk and CD tests use [read-only virtual devices](runtime.md#benchmark-devices-and-processes). Their results describe the simulation. They cannot measure the host disk or optical drive.
+
+**Timing in development builds.** Raw virtual disk and CD reads run
+without added waits. A fast run can exhaust a virtual disk before the
+ten-second timer expires. If **Simultaneous I/O** shows `0.000` for a
+disk, discard that result. Check the terminal or browser console for a
+read past the last cylinder. Legacy counters can also overflow.
+
+Use `sh examples/run.sh sysbench -pace-media` or
+`examples\Sysbench.cmd -pace-media` to reproduce the older controller
+model. In the browser use `?launch=sysbench&pace-media=1`. The model
+affects only raw device timing. Always record the flag with your results.
 
 ## Virtual Pascal playground and original IDE
 
@@ -356,6 +367,24 @@ The importer reads four 9-point bitmap resources, regular and bold at 96 and 120
 With a valid cache, PM Anywhere builds scalable strokes locally from the four IBM screen fonts. The curves are reconstructions. The original bitmaps supply each character's advance and baseline. Small adjustments within a character cell improve pairs such as `at` and `Ta` without moving the caret or changing the line width. The local web launcher and native app use the same spacing. The Warp 4 title uses the bold face. The guest sees a 96 dpi display.
 
 On macOS, the themed frame uses process-local outlines for common PM fonts on Retina displays. The standard font dialog lists physical families and styles from the bundled fonts, explicit session fonts and supported Mac system fonts. The browser lists bundled and session fonts. Other proportional requests can use Go Regular and monospaced requests use Go Mono. See [text measurement](runtime.md#text-measurement-and-popup-windows) for the supported character boxes.
+
+## Sharing an installed system
+
+Use `-system-drive` when two trusted OS/2 programs should share files,
+`CONFIG.SYS`, DLL search paths and both OS/2 profiles. Choose a **new**
+directory for the system. Only one process can use it at a time. These
+commands import a program and a document, then open the installed program
+in a separate launch.
+
+```sh
+pm -system-drive ./guest-system -import ./EDITOR.EXE -import ./NOTES.TXT
+pm -system-drive ./guest-system -args 'C:\NOTES.TXT' EDITOR
+```
+
+Use `-vio` for an installed text-mode command interpreter or installer.
+Choose a separate system directory for each set of programs that should
+see one another's data. For a complete installation, see
+[WarpIN and 4OS/2](text-browsers.md#install-4os2-on-a-shared-system).
 
 ## Native application launcher and saved workspaces
 
