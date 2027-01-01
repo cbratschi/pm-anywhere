@@ -131,6 +131,7 @@ func initialize() error {
 // the first mapped frame. Avoid installing both icons on guest startup.
 // Normalize CRLF so Tcl continuation lines work with Windows checkouts.
 var initializeToolkit = sync.OnceValue(func() error {
+    prepareApplicationMenu()
     enableDPI()
     registerDisplayFonts()
 
