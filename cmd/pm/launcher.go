@@ -269,7 +269,7 @@ func (app launcherApp) arguments(base string, opts desktop.Options) []string {
 // runLauncher presents a native catalog and starts the selected program
 // with its own durable profile. Only host UI selections can start a process;
 // guest DosStartSession cannot invoke this route.
-func runLauncher(opts desktop.Options, base, catalogFile string) error {
+func runLauncher(opts desktop.Options, base, catalogFile string, storage storageOptions) error {
     executable, err := os.Executable()
 
     if err != nil {
@@ -389,7 +389,7 @@ func runLauncher(opts desktop.Options, base, catalogFile string) error {
             return revealWorkspace(filepath.Join(base, key))
         }
 
-        return app.launch(executable, base, opts)
+        return app.launch(executable, base, opts, storage)
     }
 
     for {
@@ -491,7 +491,7 @@ func runLauncher(opts desktop.Options, base, catalogFile string) error {
             choices = append(choices, launcherChoice(app, base, apps))
         }
 
-        if err := app.launch(executable, base, opts); err != nil {
+        if err := app.launch(executable, base, opts, storage); err != nil {
             desktop.Alert(err.Error())
         }
     }
@@ -499,14 +499,15 @@ func runLauncher(opts desktop.Options, base, catalogFile string) error {
 
 // launch starts only the trusted PM Anywhere executable. Its arguments
 // are separate strings and the guest never supplies a host command.
-func (app launcherApp) launch(executable, base string, opts desktop.Options) error {
+func (app launcherApp) launch(executable, base string, opts desktop.Options, storage storageOptions) error {
     if app.archive != "" {
         if info, err := os.Stat(app.archive); err != nil || !info.Mode().IsRegular() {
             return fmt.Errorf("original program unavailable. Its saved workspace is unchanged")
         }
     }
 
-    child := exec.Command(executable, app.arguments(base, opts)...)
+    args := append(storage.arguments(), app.arguments(base, opts)...)
+    child := exec.Command(executable, args...)
     child.Stdout, child.Stderr = os.Stdout, os.Stderr
     child.Env = append(
         os.Environ(),

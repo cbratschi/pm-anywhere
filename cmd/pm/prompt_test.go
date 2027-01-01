@@ -7,6 +7,7 @@ import (
     "testing"
     "time"
 
+    "pmanywhere/internal/desktop"
     "pmanywhere/internal/vio"
     pm "pmanywhere/runtime"
 )
@@ -135,6 +136,60 @@ func TestPromptCompiler(t *testing.T) {
 
     if screen := runPromptCommand(t, p, "hello"); !strings.Contains(screen, greeting) {
         t.Fatalf("cannot resume after an error\n%s", screen)
+    }
+}
+
+// TestCompletedVIOCommand verifies that -headless prints a VIO program's
+// final screen even when it exits before requesting a keyboard event.
+func TestCompletedVIOCommand(t *testing.T) {
+    executable := os.Getenv("PMANYWHERE_TEST_INTERPRETER")
+
+    if executable == "" {
+        t.Skip("set PMANYWHERE_TEST_INTERPRETER to the local Pascal command interpreter")
+    }
+
+    useNativeTestEngine(t)
+
+    path := filepath.Join(t.TempDir(), "screen.txt")
+    screen, err := os.Create(path)
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    o := options{
+        Options: desktop.Options{
+            Theme:    "warp4",
+            Language: "en",
+        },
+        path:      executable,
+        guestArgs: "/C DIR",
+        headless:  true,
+        terminal:  true,
+    }
+    original := os.Stdout
+
+    defer func() {
+        os.Stdout = original
+    }()
+
+    os.Stdout = screen
+
+    code, err := start(o)
+    os.Stdout = original
+
+    if closeErr := screen.Close(); closeErr != nil {
+        t.Fatal(closeErr)
+    }
+
+    if err != nil || code != launchSuccess {
+        t.Fatalf("VIO command returned %d: %v", code, err)
+    }
+
+    data, err := os.ReadFile(path)
+
+    if err != nil || strings.Count(string(data), " bytes free") != 1 {
+        t.Fatalf("expected one final VIO screen, got %q: %v", data, err)
     }
 }
 

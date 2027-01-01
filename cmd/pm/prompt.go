@@ -7,6 +7,7 @@ import (
     "strings"
 
     "pmanywhere/internal/desktop"
+    "pmanywhere/internal/hostfile"
     "pmanywhere/program"
     pm "pmanywhere/runtime"
 )
@@ -22,7 +23,7 @@ func runPrompt(executable string, o options, tools []string) error {
 
     flag.Visit(func(f *flag.Flag) {
         switch f.Name {
-            case "prompt", "cpus", "import", "mount", "env", "tool":
+            case "prompt", "cpus", "import", "mount", "env", "tool", "filesystem", "disk-limit-mib", "pace-media":
                 return
 
             default:
@@ -40,6 +41,7 @@ func runPrompt(executable string, o options, tools []string) error {
         return err
     }
 
+    defer prompt.Drive.Close()
     defer prompt.Close()
 
     if err := prompt.Run(); err != nil {
@@ -53,10 +55,14 @@ func runPrompt(executable string, o options, tools []string) error {
     return desktop.RunTerminal(prompt)
 }
 
-// preparePrompt imports bounded files by base name. Only explicit DLL
+// preparePrompt imports selected files by base name. Only explicit DLL
 // imports supply library images. No guest input can request a host read.
 func preparePrompt(executable string, o options, tools, files []string) (*pm.Machine, error) {
-    image, err := program.ReadFile(executable)
+    var views hostfile.Scope
+
+    defer views.Close()
+
+    image, err := views.Open(executable)
 
     if err != nil {
         return nil, err
@@ -86,6 +92,10 @@ func preparePrompt(executable string, o options, tools, files []string) (*pm.Mac
 // configurePrompt selects the terminal and virtual files before the first
 // instruction. Guest library images are copied only from explicit inputs.
 func configurePrompt(p *pm.Machine, o options, tools, files []string) error {
+    if err := o.storageOptions.apply(p.Drive, ""); err != nil {
+        return err
+    }
+
     if o.processors != nil {
         if err := p.SetProcessors(*o.processors); err != nil {
             return err
@@ -108,13 +118,8 @@ func configurePrompt(p *pm.Machine, o options, tools, files []string) error {
 
     for _, spec := range o.mounts {
         letter, folder, _ := strings.Cut(spec, "=")
-        entries, err := program.Snapshot(folder)
 
-        if err != nil {
-            return err
-        }
-
-        if err := p.Drive.Mount(letter, entries); err != nil {
+        if err := mountSnapshot(p.Drive, letter, folder); err != nil {
             return err
         }
     }

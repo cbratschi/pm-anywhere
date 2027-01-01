@@ -27,12 +27,17 @@ import (
 // The Windows GUI build reports launch errors in a dialog.
 var windowed string
 
-// launchFailure reports a host error before the guest starts.
-const launchFailure = 1
+// launchSuccess and launchFailure are host exit statuses for operations
+// completed without running a guest or terminated before guest startup.
+const (
+    launchSuccess = 0
+    launchFailure = 1
+)
 
 // options separates host file selections from the command line seen by OS/2.
 type options struct {
     desktop.Options
+    storageOptions
     path, member, guestArgs, export string
     importDir                       string // Optional relative guest directory for the selected documents.
     exportZIP                       bool   // Explicit ZIP export including OS/2 extended attributes.
@@ -42,6 +47,7 @@ type options struct {
     environment                     []string // Explicit guest-only environment entries.
     libraryDir                      string   // Explicit private OS/2 dependency store.
     workspaceDir                    string
+    systemDir                       string      // Opt-in persistent system shared by installed guest programs.
     initialSize                     image.Point // Requested client extent in PM pels. The zero point preserves the guest's request.
     starterFiles                    bool        // Populate missing examples without replacing saved documents.
     headless, inspect, apis, trace  bool
@@ -151,6 +157,7 @@ func main() {
     launcherCatalog := flag.String("launcher-catalog", "", "optional local guest catalog JSON for -launcher")
 
     flag.StringVar(&o.workspaceDir, "workspace", "", "persist guest C: and mount choices in an explicitly selected profile directory")
+    flag.StringVar(&o.systemDir, "system-drive", "", "use a shared virtual C: in this directory, with a guest EXE name or -import to add files")
 
     parseMount := func(value string, rw bool) error {
         letter, folder, ok := strings.Cut(value, "=")
@@ -192,12 +199,18 @@ func main() {
 
     var fonts pmfont.Options
 
+    o.storageOptions.register(flag.CommandLine)
     fonts.Flags(flag.CommandLine)
 
     fontInfo := flag.Bool("font-info", false, "report the active PM screen font and exit")
     license := flag.Bool("font-license", false, "print the bundled Workplace Sans notice and exit")
 
     flag.Parse()
+
+    if err := o.storageOptions.validate(); err != nil {
+        fmt.Fprintln(os.Stderr, err)
+        os.Exit(launchFailure)
+    }
 
     if o.exportZIP && o.export == "" {
         fmt.Fprintln(os.Stderr, "-export-zip requires -export")
@@ -280,7 +293,7 @@ func main() {
     o.Theme = strings.ToLower(o.Theme)
 
     if *launcher {
-        if flag.NArg() != 0 || o.example != "" || o.zipFolder || o.starterFiles || o.initialSize != (image.Point{}) ||
+        if flag.NArg() != 0 || o.systemDir != "" || o.example != "" || o.zipFolder || o.starterFiles || o.initialSize != (image.Point{}) ||
             len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 || len(o.environment) != 0 ||
             o.headless || o.apis || o.inspect || o.fileBrowser || o.stdin || o.terminal || o.internet || o.trace || *audit ||
             o.libraryDir != "" || o.member != "" || o.guestArgs != "" || o.export != "" || o.importDir != "" || o.commands != "" {
@@ -288,7 +301,7 @@ func main() {
             os.Exit(launchFailure)
         }
 
-        if err := runLauncher(o.Options, o.workspaceDir, *launcherCatalog); err != nil {
+        if err := runLauncher(o.Options, o.workspaceDir, *launcherCatalog, o.storageOptions); err != nil {
             fmt.Fprintln(os.Stderr, err)
             os.Exit(launchFailure)
         }
@@ -493,6 +506,10 @@ func start(o options) (int, error) {
         return 1, fmt.Errorf("-commands requires -audit -headless")
     }
 
+    if o.systemDir != "" {
+        return startInstalled(o)
+    }
+
     if o.audit != nil && (o.apis || o.inspect || o.export != "") {
         return 1, fmt.Errorf("-audit cannot be combined with -apis, -inspect or -export")
     }
@@ -688,7 +705,12 @@ func start(o options) (int, error) {
         return 1, err
     }
 
+    defer m.Drive.Close()
     defer m.Close()
+
+    if err := o.storageOptions.apply(m.Drive, ""); err != nil {
+        return launchFailure, err
+    }
 
     m.SetSessionPrograms(inputs.SessionImages)
 
@@ -766,6 +788,10 @@ func start(o options) (int, error) {
 
         defer profile.Close()
 
+        if err = m.Drive.SetVolumeDirectory("C", o.workspaceDir); err != nil {
+            return launchFailure, err
+        }
+
         if profile.Existing() {
             if err = profile.Restore(m.Drive); err != nil {
                 return launchFailure, err
@@ -812,6 +838,26 @@ func start(o options) (int, error) {
         }
     }
 
+    return runGuest(o, m, profile)
+}
+
+// runGuest runs an already loaded guest with the host options for this
+// launch. A selected persistent profile stays locked until final save.
+func runGuest(o options, m *pm.Machine, profile *workspace.Profile) (int, error) {
+    var err error
+
+    if m.Profile.VirtualMedia {
+        m.MediaWarning = func(message string) {
+            fmt.Fprintln(os.Stderr, message)
+        }
+    }
+
+    if o.paceMedia && m.Profile.VirtualMedia {
+        m.Profile.PaceMedia = true
+
+        fmt.Fprintln(os.Stderr, pm.MediaPacingNotice())
+    }
+
     for _, group := range []struct {
         specs []string
         rw    bool
@@ -819,7 +865,7 @@ func start(o options) (int, error) {
         for _, spec := range group.specs {
             letter, folder, _ := strings.Cut(spec, "=")
 
-            if profile != nil {
+            if profile != nil && o.systemDir == "" {
                 if err = profile.MountFolder(m.Drive, letter, folder, group.rw); err != nil {
                     return launchFailure, err
                 }
@@ -827,13 +873,7 @@ func start(o options) (int, error) {
                 continue
             }
 
-            entries, err := program.Snapshot(folder)
-
-            if err != nil {
-                return launchFailure, err
-            }
-
-            if err = m.Drive.Mount(letter, entries); err != nil {
+            if err = mountSnapshot(m.Drive, letter, folder); err != nil {
                 return launchFailure, err
             }
         }
@@ -864,6 +904,12 @@ func start(o options) (int, error) {
         if err := m.EnableWindowedTerminal(); err != nil {
             return launchFailure, err
         }
+
+        if o.systemDir != "" {
+            if err := m.EnableCommandSession(); err != nil {
+                return launchFailure, err
+            }
+        }
     }
 
     if len(o.environment) != 0 {
@@ -880,7 +926,15 @@ func start(o options) (int, error) {
         desktop.InitializeMixer(m)
     }
 
-    if err := m.Run(); err != nil {
+    if o.terminal && o.headless && o.systemDir != "" {
+        const idle = 0 // No keyboard input while running a VIO command.
+
+        err = m.TerminalKey(idle)
+    } else {
+        err = m.Run()
+    }
+
+    if err != nil {
         return 1, err
     }
 
@@ -914,7 +968,8 @@ func start(o options) (int, error) {
 
     interactive := m.ExitCode < 0
 
-    if interactive && o.terminal {
+    //a short VIO command can finish before its first keyboard poll
+    if o.terminal && (interactive || o.headless) {
         if o.headless {
             err = printTerminal(m, os.Stdout)
         } else {
