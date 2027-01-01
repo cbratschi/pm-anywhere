@@ -98,6 +98,46 @@ func TestOriginal4OS2(t *testing.T) {
         t.Fatal(screen)
     }
 
+    //ordinary directory searches must include runtime files without /A
+    submit("dir c:\\os2\\dll")
+
+    if !strings.Contains(shellScreen(t, m), "PMWIN.DLL") {
+        t.Fatal("missing DLL in ordinary DIR", shellScreen(t, m))
+    }
+
+    submit("dir c:\\os2\\system")
+
+    if !strings.Contains(shellScreen(t, m), "OSO001.MSG") {
+        t.Fatal("missing message catalog in ordinary DIR", shellScreen(t, m))
+    }
+
+    //exercise the shell's own environment expansion and redirection
+    const (
+        tempFile = "C:\\TEMP\\PRICE.TXT"
+        euroByte = "\xd5" // CP850 with the Warp Euro update.
+        altGr    = 12     // VIO Ctrl+Alt state for a translated key.
+    )
+
+    submit("echo %temp%")
+
+    if !strings.Contains(shellScreen(t, m), "C:\\TEMP") {
+        t.Fatal("unexpected TEMP", shellScreen(t, m))
+    }
+
+    for _, ch := range "echo " {
+        press(string(ch))
+    }
+
+    if err := m.TerminalKey(vio.Key("€", altGr)); err != nil {
+        t.Fatal(err)
+    }
+
+    submit(" > %tmp%\\price.txt")
+
+    if data, err := m.Drive.CopyFile(tempFile); err != nil || strings.TrimSpace(string(data)) != euroByte {
+        t.Fatalf("4OS2 temporary file contains %x, %v", data, err)
+    }
+
     submit("md test")
     submit("cd test")
 
