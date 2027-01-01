@@ -34,6 +34,7 @@ async function runTests() {
         'PMANYWHERE_TEST_CONTROLS',
         'PMANYWHERE_TEST_GLUT',
         'PMANYWHERE_TEST_PMTREE',
+        'PMANYWHERE_TEST_WARPIN',
     ];
 
     if (existsSync(cpu)) {

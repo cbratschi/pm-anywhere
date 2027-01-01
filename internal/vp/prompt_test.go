@@ -5,6 +5,7 @@ import (
     "strings"
     "testing"
 
+    "pmanywhere/internal/drivequota"
     "pmanywhere/internal/vio"
     pm "pmanywhere/runtime"
 )
@@ -28,10 +29,11 @@ func enterCommand(t *testing.T, m *pm.Machine, line string) {
     }
 }
 
-// TestPascalPrompt builds the OS/2 interpreter from source and exercises
-// keyboard input, VIO, file handles, drive selection and batch processing.
-func TestPascalPrompt(t *testing.T) {
-    const success = 0 // Virtual Pascal and PM Cmd normal exit code.
+// compilePrompt builds PM Cmd with the OS/2 compiler from the bundled kit.
+func compilePrompt(t *testing.T) []byte {
+    t.Helper()
+
+    const success = 0 // Normal compiler exit status.
 
     source, err := os.ReadFile("../../examples/pascal/PMCMD.PAS")
 
@@ -45,7 +47,16 @@ func TestPascalPrompt(t *testing.T) {
         t.Fatal(err, result.Output)
     }
 
-    m, err := pm.New("PMCMD.EXE", result.EXE, "")
+    return result.EXE
+}
+
+// TestPascalPrompt builds the OS/2 interpreter from source and exercises
+// keyboard input, VIO, file handles, drive selection and batch processing.
+func TestPascalPrompt(t *testing.T) {
+    const success = 0 // PM Cmd normal exit code.
+
+    image := compilePrompt(t)
+    m, err := pm.New("PMCMD.EXE", image, "")
 
     if err != nil {
         t.Fatal(err)
@@ -78,6 +89,8 @@ func TestPascalPrompt(t *testing.T) {
     if m.Title() != "PM Cmd" || !strings.HasPrefix(ideText(t, m), "PM Cmd 1.0") {
         t.Fatal("command prompt caption or welcome line", m.Title(), ideText(t, m))
     }
+
+    checkPromptConditions(t, image)
 
     for _, line := range []string{
         "md work", "cd work", "set msg=kept", "cmd /c test",
@@ -114,10 +127,85 @@ func TestPascalPrompt(t *testing.T) {
     }
 
     checkPromptHistory(t, m)
+    checkPromptLongName(t, m)
     enterCommand(t, m, "exit")
 
     if !m.Stopped() || m.ExitCode != success {
         t.Fatal("interpreter did not exit cleanly", m.ExitCode)
+    }
+}
+
+// checkPromptConditions runs separate noninteractive shells with the
+// original OS/2 command tail. A skipped branch must not truncate a file.
+func checkPromptConditions(t *testing.T, image []byte) {
+    t.Helper()
+
+    const (
+        source  = "settings file.sample"
+        target  = "settings.ini"
+        sample  = "from template"
+        edited  = "user settings"
+        success = 0 // A completed or skipped condition exits normally.
+    )
+
+    drive, err := pm.NewSystemDrive()
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    for name, data := range map[string][]byte{
+        "CMD.EXE": image,
+        source:    []byte(sample),
+    } {
+        if _, err := drive.Put(name, data); err != nil {
+            t.Fatal(err)
+        }
+    }
+
+    run := func(line string) {
+        t.Helper()
+
+        shell, err := drive.StartProgram("cmd", "/C " + line)
+
+        if err != nil {
+            t.Fatal(err)
+        }
+
+        defer shell.Close()
+
+        if err := shell.EnableTerminal(); err != nil {
+            t.Fatal(err)
+        }
+
+        if err := shell.RunBatch(); err != nil || !shell.Stopped() || shell.ExitCode != success {
+            t.Fatalf("%s returned %d: %v", line, shell.ExitCode, err)
+        }
+    }
+
+    const copyIfMissing = `if not exist settings.ini copy "settings file.sample" settings.ini`
+
+    run(copyIfMissing)
+
+    if data, err := drive.CopyFile(target); err != nil || string(data) != sample {
+        t.Fatal("initial copy", string(data), err)
+    }
+
+    if _, err := drive.Put(target, []byte(edited)); err != nil {
+        t.Fatal(err)
+    }
+
+    run(copyIfMissing)
+    run("if exist missing.txt echo skipped > settings.ini")
+
+    if data, err := drive.CopyFile(target); err != nil || string(data) != edited {
+        t.Fatal("a skipped command replaced the user's file", string(data), err)
+    }
+
+    run("if exist *.ini del settings.ini")
+
+    if drive.HasPath(target) {
+        t.Fatal("wildcard condition did not execute the command")
     }
 }
 
@@ -146,6 +234,28 @@ func checkPromptListing(t *testing.T, m *pm.Machine) {
         !strings.Contains(listing, "        3 file(s)         18 bytes used\r\n") ||
         !strings.HasSuffix(listing, " bytes free\r\n\r\n") {
         t.Fatalf("DIR %q: %v", listing, err)
+    }
+}
+
+// checkPromptLongName checks the longest portable root name. DIR must
+// preserve the entire length-prefixed name after the FILEFINDBUF4L fields.
+func checkPromptLongName(t *testing.T, m *pm.Machine) {
+    t.Helper()
+
+    const suffix = ".DAT"
+
+    name := strings.Repeat("A", drivequota.RelativePathUnits - len(suffix)) + suffix
+
+    if _, err := m.Drive.Put(name, nil); err != nil {
+        t.Fatal(err)
+    }
+
+    enterCommand(t, m, "dir *.dat > names.txt")
+
+    data, err := m.Drive.CopyFile("NAMES.TXT")
+
+    if err != nil || !strings.Contains(string(data), "  " + name + "\r\n") {
+        t.Fatalf("DIR lost a long name %q: %v", data, err)
     }
 }
 

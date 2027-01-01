@@ -20,6 +20,10 @@ const
     EmptyFile = 0;
     FirstByte = 0;
     OneEntry = 1;
+    { FSALLOCATE multiplies two unsigned ULONGs and one USHORT. The same
+      accumulator also holds the sum of the 64-bit FILEFINDBUF4L lengths. }
+    CountWords = (2 * SizeOf(ULong) + SizeOf(SmallWord)) div SizeOf(SmallWord);
+    WordBase = LongInt(High(SmallWord)) + 1;
     LineLimit = 255; { Maximum short string in Virtual Pascal. }
     HistoryLimit = 24; { Recall the last commands in this session. }
     EntriesLimit = 64; { Maximum guest environment variables. }
@@ -55,6 +59,14 @@ const
 type
     TPath = array[0..cchMaxPath - 1] of Char;
     TEnvironment = array[1..EntriesLimit] of String;
+    TByteCount = array[1..CountWords] of SmallWord; { Least significant word first. }
+    { Both search levels return a length-prefixed name followed by a NUL.
+      The VP records stop at the last character of a full-length name. }
+    TFindBuffer = packed record
+        case Boolean of
+            True: (Wide: FileFindBuf4L; Terminator: Char);
+            False: (Legacy: FileFindBuf4);
+    end;
 
 var
     History: array[1..HistoryLimit] of String;
@@ -490,9 +502,67 @@ begin
     ListPath := RC;
 end;
 
+{ Virtual Pascal defines ULong as signed LongInt and QWord as two of
+  those fields. Keep file sizes unsigned without a floating-point conversion. }
+procedure AddBytes(var Total: TByteCount; const Amount: TByteCount);
+var
+    I: Integer;
+    Sum: LongInt;
+begin
+    Sum := 0;
+    for I := Low(Total) to High(Total) do
+    begin
+        Sum := Sum + Total[I] + Amount[I];
+        Total[I] := Sum mod WordBase;
+        Sum := Sum div WordBase;
+    end;
+end;
+
+{ Treat every bit of an FSALLOCATE field as part of the unsigned factor. }
+procedure MultiplyBytes(var Value: TByteCount; Factor: ULong);
+var
+    Part: TByteCount;
+begin
+    Part := Value;
+    FillChar(Value, SizeOf(Value), 0);
+    while Factor <> 0 do
+    begin
+        if Odd(Factor) then AddBytes(Value, Part);
+        Factor := Factor shr 1;
+        if Factor <> 0 then AddBytes(Part, Part);
+    end;
+end;
+
+{ Divide from the most significant word. The carry is one decimal digit. }
+function ByteText(Value: TByteCount): String;
+const
+    DecimalBase = 10;
+var
+    I: Integer;
+    Carry: LongInt;
+    S: String;
+    More: Boolean;
+begin
+    S := '';
+    repeat
+        Carry := 0;
+        More := False;
+        for I := High(Value) downto Low(Value) do
+        begin
+            Carry := Carry * WordBase + Value[I];
+            Value[I] := Carry div DecimalBase;
+            Carry := Carry mod DecimalBase;
+            if Value[I] <> 0 then More := True;
+        end;
+        S := Chr(Ord('0') + Carry) + S;
+    until not More;
+    ByteText := S;
+end;
+
 { The US CMD.EXE listing aligns size, EA bytes and name at fixed columns.
   Use separate writes so a long name can wrap without losing its tail. }
-procedure ListEntry(var Info: FileFindBuf4; const Format: CountryInfo);
+procedure ListEntry(var Info: FileFindBuf4L; const Format: CountryInfo;
+    var Used: TByteCount);
 const
     SizeWidth = 10; { Last size digit at column 26. }
     EAWidth = 12; { Last EA digit at column 38. }
@@ -500,13 +570,20 @@ const
 var
     Size: String;
     EABytes: ULong;
+    LengthBytes: TByteCount;
 begin
     if Info.attrFile and file_Directory <> 0 then Size := '<DIR>'
-    else Size := Number(Info.cbFile);
+    else
+    begin
+        FillChar(LengthBytes, SizeOf(LengthBytes), 0);
+        Move(Info.cbFile, LengthBytes, SizeOf(Info.cbFile));
+        AddBytes(Used, LengthBytes);
+        Size := ByteText(LengthBytes);
+    end;
     EABytes := Info.cbList;
     if EABytes <= EmptyEAList then EABytes := 0;
     OutputText(FileStamp(Info.fdateLastWrite, Info.ftimeLastWrite, Format) +
-        Padded(Size, SizeWidth, ' ') + Padded(Number(EABytes), EAWidth, ' ') + '  ');
+        Padded(' ' + Size, SizeWidth, ' ') + Padded(Number(EABytes), EAWidth, ' ') + '  ');
     OutputText(Info.achName);
     OutputText(CRLF);
 end;
@@ -522,11 +599,14 @@ var
     Name: TPath;
     Folder: String;
     Search: HDir;
-    Info: FileFindBuf4;
+    Buffer: TFindBuffer;
+    Converted: FileFindBuf4L;
+    LargeFiles: Boolean;
     Format: CountryInfo;
     Volume: FsInfo;
     Space: FsAllocate;
-    Disk, Count, Files, Used, FreeBytes, RC: ULong;
+    Disk, Count, Files, RC: ULong;
+    Used, FreeBytes: TByteCount;
 begin
     RC := ListPath(Mask, Folder);
     if RC = no_Error then
@@ -548,28 +628,50 @@ begin
     OutputText(CRLF + CRLF);
     DirectoryFormat(Format);
     Files := 0;
-    Used := 0;
+    FillChar(Used, SizeOf(Used), 0);
     Search := hdir_Create;
     Count := OneEntry;
     RC := DosFindFirst(StrPCopy(Name, Mask), Search, file_Directory or file_ReadOnly,
-        Info, SizeOf(Info), Count, fil_QueryEaSize);
+        Buffer, SizeOf(Buffer), Count, fil_QueryEaSizeL);
+    LargeFiles := RC <> error_Invalid_Level;
+    if not LargeFiles then
+    begin
+        { Older OS/2 kernels implement only the original FILEFINDBUF4. }
+        Search := hdir_Create;
+        Count := OneEntry;
+        RC := DosFindFirst(Name, Search, file_Directory or file_ReadOnly,
+            Buffer, SizeOf(Buffer), Count, fil_QueryEaSize);
+    end;
     if RC = no_Error then
     begin
         repeat
-            ListEntry(Info, Format);
+            if LargeFiles then ListEntry(Buffer.Wide, Format, Used)
+            else
+            begin
+                Converted.fdateLastWrite := Buffer.Legacy.fdateLastWrite;
+                Converted.ftimeLastWrite := Buffer.Legacy.ftimeLastWrite;
+                Converted.cbFile.Lo := Buffer.Legacy.cbFile;
+                Converted.cbFile.Hi := 0;
+                Converted.attrFile := Buffer.Legacy.attrFile;
+                Converted.cbList := Buffer.Legacy.cbList;
+                Converted.achName := Buffer.Legacy.achName;
+                ListEntry(Converted, Format, Used);
+            end;
             Inc(Files);
-            if Info.attrFile and file_Directory = 0 then Inc(Used, Info.cbFile);
             Count := OneEntry;
-            RC := DosFindNext(Search, Info, SizeOf(Info), Count);
+            RC := DosFindNext(Search, Buffer, SizeOf(Buffer), Count);
         until RC <> no_Error;
         DosFindClose(Search);
         if RC = error_No_More_Files then
         begin
-            FreeBytes := Space.cUnitAvail * Space.cSectorUnit * Space.cbSector;
+            FillChar(FreeBytes, SizeOf(FreeBytes), 0);
+            FreeBytes[Low(FreeBytes)] := Space.cbSector;
+            MultiplyBytes(FreeBytes, Space.cSectorUnit);
+            MultiplyBytes(FreeBytes, Space.cUnitAvail);
             OutputText(Padded(Number(Files), CountWidth, ' ') + CountLabel +
-                Padded(Number(Used), SummaryWidth - CountWidth - Length(CountLabel), ' ') +
+                Padded(' ' + ByteText(Used), SummaryWidth - CountWidth - Length(CountLabel), ' ') +
                 ' bytes used' + CRLF);
-            OutputText(Padded(Number(FreeBytes), SummaryWidth, ' ') + ' bytes free' + CRLF + CRLF);
+            OutputText(Padded(ByteText(FreeBytes), SummaryWidth, ' ') + ' bytes free' + CRLF + CRLF);
             RC := no_Error;
         end;
     end;
@@ -744,7 +846,7 @@ begin
     OutputText('DIR [mask]   TYPE file   COPY source target   REN source target   DEL file' + CRLF);
     OutputText('CD [dir]   MD dir   RD dir   C:   CLS   SET [name=value]   ECHO text   EXIT' + CRLF);
     OutputText('Run a text EXE or a short .CMD file. Use %NAME% for variables.' + CRLF);
-    OutputText('CMD /C command   < input   > output   >> append' + CRLF);
+    OutputText('CMD /C command   IF [NOT] EXIST mask command   < input   > output   >> append' + CRLF);
     OutputText('Up/Down recall matching commands. Esc clears the line.' + CRLF);
 end;
 
@@ -883,11 +985,54 @@ begin
     DosSetCurrentDir(Dir);
 end;
 
+{ Evaluate conditions before opening redirected files. The filesystem
+  supplies wildcard matching and distinguishes missing files from errors. }
+function Conditions(var Line: String): ULong;
+const
+    Attributes = file_Directory or file_ReadOnly or file_Hidden or file_System;
+var
+    Tail, Token, Mask: String;
+    Name: TPath;
+    Search: HDir;
+    Info: FileFindBuf4;
+    Count, RC: ULong;
+    Negate, Found: Boolean;
+begin
+    Conditions := no_Error;
+    repeat
+        Tail := Line;
+        if Upper(WordOf(Tail)) <> 'IF' then Exit;
+        Token := Upper(WordOf(Tail));
+        Negate := Token = 'NOT';
+        if Negate then Token := Upper(WordOf(Tail));
+        Mask := WordOf(Tail);
+        if (Token <> 'EXIST') or (Mask = '') or (Tail = '') then
+        begin
+            Conditions := error_Invalid_Parameter;
+            Exit;
+        end;
+        Search := hdir_Create;
+        Count := OneEntry;
+        RC := DosFindFirst(StrPCopy(Name, Mask), Search, Attributes,
+            Info, SizeOf(Info), Count, fil_QueryEaSize);
+        Found := RC = no_Error;
+        if Found then DosFindClose(Search)
+        else if (RC <> error_File_Not_Found) and (RC <> error_Path_Not_Found)
+            and (RC <> error_No_More_Files) then
+        begin
+            Conditions := RC;
+            Exit;
+        end;
+        if Found = Negate then Line := '' else Line := Tail;
+    until Line = '';
+end;
+
 function RunLine(Line: String): ULong;
 var
     I, CutAt: Integer;
     Quoted, Input, AppendMode: Boolean;
     Name, Args, Cmd: String;
+    RC: ULong;
 begin
     LastCode := no_Error;
     RunLine := no_Error;
@@ -903,6 +1048,12 @@ begin
     end;
     RunLine := error_Invalid_Parameter;
     if not Expand(Line) then Exit;
+    RC := Conditions(Line);
+    if (RC <> no_Error) or (Line = '') then
+    begin
+        RunLine := RC;
+        Exit;
+    end;
     Quoted := False;
     CutAt := NoRedirect;
     for I := 1 to Length(Line) do
@@ -936,11 +1087,30 @@ begin
     end;
 end;
 
+{ The PIB contains the program name followed by the original command tail.
+  Reject an oversized tail instead of executing a truncated command. }
+procedure RunStartupCommand;
+var
+    T: PTib;
+    P: PPib;
+    Tail: PChar;
+    Args: String;
+begin
+    if DosGetInfoBlocks(T, P) <> no_Error then Exit;
+    Tail := P^.Pib_pchCmd;
+    if Tail = nil then Exit;
+    Inc(Tail, StrLen(Tail) + 1);
+    if StrLen(Tail) > LineLimit then Halt(error_Invalid_Parameter);
+    Args := Trim(StrPas(Tail));
+    if Args <> '' then Halt(SubCommand(Args));
+end;
+
 var
     Line: String;
     RC: ULong;
 begin
     LoadEnvironment;
+    RunStartupCommand;
     WinSetTitle(AppName);
     Display(Title + CRLF);
     Display('Type HELP for commands. Use EXIT to close the session.' + CRLF + CRLF);
