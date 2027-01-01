@@ -9,6 +9,7 @@ import (
     "strings"
 
     "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // errBook identifies unsupported or inconsistent HSP records.
@@ -140,7 +141,7 @@ func codePage(nls []byte) *charmap.Charmap {
         }
     }
 
-    return charmap.CodePage850
+    return os2text.Page850
 }
 
 // decode interprets length-delimited OEM text and stops at a padded NUL.

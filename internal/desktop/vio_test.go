@@ -157,6 +157,17 @@ set ::vioTimeout [after 25000 {set ::vioKey close}]
 
     call("trace", "remove", "variable", "::vioBusy", "write", "checkVioBusy")
 
+    const (
+        altEuro     = "8 €" // VIO Alt modifier with translated text.
+        altShortcut = "8 e" // Alt with only a physical letter key.
+    )
+
+    alt := call("set", "::pmInput::altMask")
+
+    if call("vioInput", "e", "€", alt) != altEuro || call("vioInput", "e", "", alt) != altShortcut {
+        return fmt.Errorf("VIO lost translated Option text or the Alt+E shortcut")
+    }
+
     if call("set", "::vioFit") != "1" {
         return fmt.Errorf("VP2 lost the last cell after resizing")
     }

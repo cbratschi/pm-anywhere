@@ -13,7 +13,7 @@ import (
 
     _ "golang.org/x/image/bmp"
     "golang.org/x/image/draw"
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // ViewWorkspaceFile displays an explicitly selected virtual file without
@@ -60,7 +60,7 @@ func ViewWorkspaceFile(name string, data []byte, theme string) error {
             if utf8.Valid(limited) {
                 contents = string(limited)
             } else {
-                contents, _ = charmap.CodePage850.NewDecoder().String(string(limited))
+                contents, _ = os2text.Page850.NewDecoder().String(string(limited))
             }
 
             contents = strings.ReplaceAll(contents, "\r\n", "\n")

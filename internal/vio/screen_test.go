@@ -56,3 +56,32 @@ func TestKeys(t *testing.T) {
         t.Fatal("bad keyboard translation")
     }
 }
+
+// TestEuroKey covers Option and the Ctrl+Alt state sent for AltGr. The
+// character byte must also render correctly when VIO echoes it.
+func TestEuroKey(t *testing.T) {
+    const (
+        option      = 8          // KBDINFO Alt state.
+        altGr       = 4 | option // Windows reports Ctrl+Alt.
+        optionEuro  = 0x0800d5   // Shift state, zero scan code, CP850 character.
+        altGrEuro   = 0x0c00d5
+        altE        = 0x081200    // Physical Alt+E, without a Euro translation.
+        normal      = 0x07        // Gray on black.
+        screenBytes = 80 * 25 * 2 // Text mode character and attribute pairs.
+        euro        = 0xd5        // Euro-enabled multilingual page.
+        noCursor    = -1
+    )
+
+    if Key("€", option) != optionEuro || Key("€", altGr) != altGrEuro || Key("e", option) != altE {
+        t.Fatal("VIO lost a translated key or replaced the Alt+E shortcut")
+    }
+
+    cells := make([]byte, screenBytes)
+    cells[0], cells[1] = euro, normal
+
+    runs := Render(cells, noCursor)
+
+    if len(runs) == 0 || runs[0].Text != "€" {
+        t.Fatalf("Euro display: %v", runs)
+    }
+}

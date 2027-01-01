@@ -9,7 +9,7 @@ import (
     "unicode"
     "unicode/utf8"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // Run is a contiguous span with common VGA foreground and background colors.
@@ -90,7 +90,7 @@ func Render(cells []byte, cursor int) []Run {
         r, display := DisplaySymbol(b)
 
         if !display {
-            r = charmap.CodePage850.DecodeByte(b)
+            r = os2text.Page850.DecodeByte(b)
         }
 
         span.WriteRune(r)
@@ -152,7 +152,7 @@ func Key(name string, mods int) int {
         value = (base + n) << 8
     } else if utf8.RuneCountInString(name) == 1 {
         r, _ := utf8.DecodeRuneInString(name)
-        ch, ok := charmap.CodePage850.EncodeRune(r)
+        ch, ok := os2text.Page850.EncodeRune(r)
 
         if !ok {
             return 0

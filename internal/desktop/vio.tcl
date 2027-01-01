@@ -157,15 +157,14 @@ foreach {button mask} {1 1 3 2 2 4} {
     bind .terminal.vio <ButtonRelease-$button> {vioMouse %x %y 0; break}
 }
 
-bind .terminal.vio <KeyPress> {
-    if {$::vioBusy} {break}
-
-    set key [regsub {^KP_(Left|Right|Up|Down)$} %K {\1}]
-    set ch %A
+# Keep layout-translated text separate from the physical keysym. Return
+# the modifier mask and key name expected by the shared VIO adapter.
+proc vioInput {symbol ch state} {
+    set key [regsub {^KP_(Left|Right|Up|Down)$} $symbol {\1}]
     # Windows Tk reports Alt as 0x20000 and X11 uses Mod1.
     set shiftControlMask 0x05
     set vioAlt 0x08
-    set mods [expr {(%s & $shiftControlMask) | (%s & $::pmInput::altMask ? $vioAlt : 0)}]
+    set mods [expr {($state & $shiftControlMask) | ($state & $::pmInput::altMask ? $vioAlt : 0)}]
     switch -- $key {
         Return - KP_Enter {set key Enter}
         BackSpace {set key Backspace}
@@ -173,12 +172,19 @@ bind .terminal.vio <KeyPress> {
         Next {set key PageDown}
         Left - Right - Up - Down {set key Arrow$key}
         default {
-            if {[string length $ch] == 1 && [scan $ch %%c] >= 32 && !($mods & 12)} {
+            # Option and AltGr can generate text even with Alt or Ctrl
+            # held. Keep the keysym for control bytes and Alt shortcuts.
+            if {[string length $ch] == 1 && [string is print $ch]} {
                 set key $ch
             }
         }
     }
-    set ::vioKey "$mods $key"
+    return "$mods $key"
+}
+
+bind .terminal.vio <KeyPress> {
+    if {$::vioBusy} {break}
+    set ::vioKey [vioInput %K %A %s]
     break
 }
 
