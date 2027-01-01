@@ -305,8 +305,10 @@ func initTk() error {
 func loadToolkit(dir, ext string) error {
     var err error
 
+    scripts := hostlib.ScriptDirectory(dir)
+
     if dir != "" {
-        if _, err := evalWords("set", "tcl_library", filepath.Join(dir, "tcl9.0")); err != nil {
+        if _, err := evalWords("set", "tcl_library", filepath.Join(scripts, "tcl9.0")); err != nil {
             return fmt.Errorf("locate Tcl scripts: %w", err)
         }
     }
@@ -326,7 +328,7 @@ func loadToolkit(dir, ext string) error {
     if dir == "" {
         _, err = evalScript("package require Tk 8.6 9")
     } else {
-        if _, err := evalWords("set", "tk_library", filepath.Join(dir, "tk9.0")); err != nil {
+        if _, err := evalWords("set", "tk_library", filepath.Join(scripts, "tk9.0")); err != nil {
             return fmt.Errorf("locate Tk scripts: %w", err)
         }
 

@@ -9,6 +9,24 @@ import (
     "time"
 )
 
+// TestDataRoot checks that all Mac app tools see the same resources while
+// ordinary installations can still use a directory named MacOS.
+func TestDataRoot(t *testing.T) {
+    root := t.TempDir()
+    contents := filepath.Join(root, "PM Anywhere.app", "Contents")
+    flat := filepath.Join(root, "Contents", "MacOS")
+
+    for _, name := range []string{"pm", "pmweb", "vpc"} {
+        if got := DataRoot(filepath.Join(contents, "MacOS", name)); got != filepath.Join(contents, "Resources") {
+            t.Fatalf("unexpected resources for %s: %s", name, got)
+        }
+    }
+
+    if got := DataRoot(filepath.Join(flat, "pm")); got != flat {
+        t.Fatalf("ordinary host resolved to %s", got)
+    }
+}
+
 // TestMemberSelection checks ambiguous archives and nested EXE display names.
 func TestMemberSelection(t *testing.T) {
     var buf bytes.Buffer

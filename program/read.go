@@ -13,6 +13,7 @@ import (
 
     "pmanywhere/internal/drivequota"
     "pmanywhere/internal/hostfile"
+    "pmanywhere/internal/hostlib"
 )
 
 // maxFile bounds portable files, in-memory archives and expanded ZIP inputs.
@@ -88,9 +89,13 @@ func readBoundedFile(f *os.File) ([]byte, time.Time, error) {
     return b, st.ModTime().Local(), err
 }
 
-// DataRoot finds application data next to an installed executable or one
-// directory above a local release build in a PM Anywhere source checkout.
+// DataRoot finds application data in a macOS app's Resources directory,
+// next to an unpacked host, or above a local release build in a checkout.
 func DataRoot(exe string) string {
+    if contents := hostlib.BundleContents(exe); contents != "" {
+        return filepath.Join(contents, "Resources")
+    }
+
     dir := filepath.Dir(exe)
     parent := filepath.Dir(dir)
 

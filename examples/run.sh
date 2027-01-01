@@ -15,6 +15,9 @@ if [ -f "$root/go.mod" ] && [ -d "$root/release" ]; then
     if [ -f "$bin/run.sh" ]; then
         local_examples=$bin/run.sh
     fi
+elif [ "${root##*/}" = Resources ] && [ -x "$root/../MacOS/pm" ]; then
+    # A macOS app keeps its executables next to the signed resources.
+    bin=$root/../MacOS
 fi
 
 # Check local inputs for guests without an on-demand launcher.
