@@ -4,11 +4,13 @@ package main
 import (
     "errors"
     "fmt"
+    "os"
     "strings"
     "syscall/js"
 
     "pmanywhere/internal/chrome"
     "pmanywhere/internal/diagnostic"
+    "pmanywhere/internal/drivequota"
     "pmanywhere/internal/pmfont"
     "pmanywhere/internal/vio"
     "pmanywhere/internal/vp"
@@ -18,6 +20,49 @@ import (
 
 // guest holds the active OS/2 process for this WebAssembly instance.
 var guest *pm.Machine
+
+// configureFileSystem applies the host selection before checking storage
+// requirements. HPFS can fit more small files in the same byte budget.
+func configureFileSystem(drive *pm.Drive) error {
+    if os.Getenv("PMANYWHERE_FILESYSTEM") == pm.HPFS {
+        return drive.SetFileSystem(pm.HPFS)
+    }
+
+    return nil
+}
+
+// configureStorage applies only explicit compatibility switches set by
+// the browser host. Guest environment strings cannot change these values.
+func configureStorage(m *pm.Machine) error {
+    if err := configureFileSystem(m.Drive); err != nil {
+        return err
+    }
+
+    configureMedia(m)
+
+    return nil
+}
+
+// configureMedia reports virtual disk boundary errors to the browser
+// console in both timing modes. Only an explicit request enables simulated
+// delays. The switch never attaches devices to an ordinary guest.
+func configureMedia(m *pm.Machine) {
+    const enabled = "1" // Explicit URL flag value accepted by the desktop.
+
+    if !m.Profile.VirtualMedia {
+        return
+    }
+
+    m.MediaWarning = func(message string) {
+        js.Global().Get("console").Call("warn", message)
+    }
+
+    if os.Getenv("PMANYWHERE_PACE_MEDIA") == enabled {
+        m.Profile.PaceMedia = true
+
+        js.Global().Get("console").Call("info", pm.MediaPacingNotice())
+    }
+}
 
 // preparedKit holds the first compiler setup result until the worker receives
 // its next complete IDE screen. It never contains MAIN.PAS or its executable.
@@ -46,7 +91,7 @@ func browserBytes(data []byte) js.Value {
 
 // bytesFrom copies a user-selected file out of a browser Uint8Array.
 func bytesFrom(value js.Value) []byte {
-    if value.Length() > 16 << 20 {
+    if value.Length() > drivequota.FileBytes {
         panic("file larger than 16 MiB")
     }
 
@@ -88,6 +133,20 @@ func showCompilerScreen() {
     if err == nil {
         js.Global().Call("pmProgress", view["runs"])
     }
+}
+
+// startPresentation enables the regular browser input, dialog and paint
+// policies before either an archive or installed PM program starts.
+func startPresentation() any {
+    guest.AsyncFiles = true
+    guest.StandardDialogs = true
+
+    guest.EnableInteractiveScheduling()
+
+    guest.AsyncFrames = true
+    guest.AsyncStartup = true
+
+    return startupView()
 }
 
 // startupView advances the initial guest call without publishing a partial
@@ -151,6 +210,12 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "decode":
             return vp.DecodeSource(bytesFrom(args[1]))
 
+        case "loadInstalled":
+            return loadInstalled(args)
+
+        case "saveSystem":
+            return saveSystem()
+
         case "vio-scroll":
             return terminalScroll(args)
 
@@ -171,6 +236,10 @@ func action(_ js.Value, args []js.Value) (result any) {
                         KitReady:  keepKit,
                     },
                 )
+
+                if err == nil {
+                    err = configureStorage(guest)
+                }
 
                 if err == nil && js.Global().Get("pmProgress").Type() == js.TypeFunction {
                     guest.TerminalRefresh = showCompilerScreen
@@ -210,6 +279,8 @@ func action(_ js.Value, args []js.Value) (result any) {
                     "data":    browserBytes(book.Data),
                     "keyword": book.Keyword,
                 }
+
+                book.Close()
             }
 
             if image := guest.TakeTerminalLaunch(); image != nil {
@@ -603,9 +674,6 @@ func action(_ js.Value, args []js.Value) (result any) {
                 return err.Error()
             }
 
-            guest.AsyncFiles = true
-            guest.StandardDialogs = true
-
             if !independent && strings.EqualFold(args[1].String(), program.PMViewInstaller) {
                 if err := program.PMViewFiles(guest.Drive, archive); err != nil {
                     return err.Error()
@@ -619,6 +687,14 @@ func action(_ js.Value, args []js.Value) (result any) {
                 if err != nil {
                     return err.Error()
                 }
+            }
+
+            if err := configureStorage(guest); err != nil {
+                guest.Close()
+
+                guest = nil
+
+                return err.Error()
             }
 
             if example == "bitmap" && len(args) == galleryArgs {
@@ -668,12 +744,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                 }
             }
 
-            guest.EnableInteractiveScheduling()
-
-            guest.AsyncFrames = true
-            guest.AsyncStartup = true
-
-            return startupView()
+            return startPresentation()
 
         case "export":
             b, e := guest.Drive.CopyFile(args[1].String())

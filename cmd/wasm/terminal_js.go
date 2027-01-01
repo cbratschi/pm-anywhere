@@ -49,6 +49,10 @@ func openTerminalArchive(args []js.Value) error {
         }
     }()
 
+    if err := configureStorage(next); err != nil {
+        return err
+    }
+
     if err := inputs.ApplyMetadata(next.Drive); err != nil {
         return err
     }
