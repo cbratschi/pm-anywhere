@@ -9,6 +9,7 @@ import (
     "io"
     "net/http"
     "os"
+    "path/filepath"
     "time"
 )
 
@@ -64,8 +65,8 @@ func Known(name string) bool {
     return ok
 }
 
-// Save verifies or adds an optional archive in the existing apps directory.
-// It returns the archive filename and never replaces an existing file.
+// Save returns the path to a verified archive in apps or, when apps is empty,
+// the private user cache. It never replaces an existing file.
 func Save(ctx context.Context, apps, name string) (string, error) {
     item, ok := entries[name]
 
@@ -77,7 +78,7 @@ func Save(ctx context.Context, apps, name string) (string, error) {
         return "", err
     }
 
-    root, err := os.OpenRoot(apps)
+    root, err := saveRoot(apps)
 
     if err != nil {
         return "", err
@@ -85,12 +86,14 @@ func Save(ctx context.Context, apps, name string) (string, error) {
 
     defer root.Close()
 
+    dest := filepath.Join(root.Name(), item.file)
+
     if _, err := root.Lstat(item.file); !os.IsNotExist(err) {
         if item.read(root) == nil {
             return "", fmt.Errorf("cannot verify existing %s, left untouched", item.file)
         }
 
-        return item.file, nil
+        return dest, nil
     }
 
     archive, err := Load(ctx, apps, name)
@@ -103,13 +106,16 @@ func Save(ctx context.Context, apps, name string) (string, error) {
         return "", err
     }
 
-    store(root, archive.Name, archive.Data)
-
-    if item.read(root) == nil {
-        return "", fmt.Errorf("cannot save a verified copy of %s in apps", item.file)
+    //Load already attempts to store every download in the private cache
+    if apps != "" {
+        store(root, archive.Name, archive.Data)
     }
 
-    return item.file, nil
+    if item.read(root) == nil {
+        return "", fmt.Errorf("cannot save a verified copy of %s", dest)
+    }
+
+    return dest, nil
 }
 
 // Load checks the installed apps directory and the user cache for name.

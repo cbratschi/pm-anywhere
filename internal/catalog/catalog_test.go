@@ -228,6 +228,58 @@ func TestSaveLocal(t *testing.T) {
     }
 }
 
+// TestSaveCache keeps a read-only install's explicit download in the same
+// verified cache as a normal launch. A conflicting file must survive intact.
+func TestSaveCache(t *testing.T) {
+    const (
+        key         = "offline-test"
+        privateMode = 0o600
+    )
+
+    home := t.TempDir()
+
+    for _, variable := range []string{"HOME", "XDG_CACHE_HOME", "LocalAppData"} {
+        t.Setenv(variable, home)
+    }
+
+    entries[key] = testEntry()
+
+    defer delete(entries, key)
+
+    dir, err := CacheDirectory()
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    root, err := saveRoot("")
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    store(root, entries[key].file, []byte("abc"))
+    root.Close()
+
+    want := filepath.Join(dir, entries[key].file)
+
+    if got, err := Save(t.Context(), "", key); err != nil || got != want {
+        t.Fatalf("cached path = %q, want %q: %v", got, want, err)
+    }
+
+    if err := os.WriteFile(want, []byte("user"), privateMode); err != nil {
+        t.Fatal(err)
+    }
+
+    if _, err := Save(t.Context(), "", key); err == nil {
+        t.Fatal("unverified cache hit")
+    }
+
+    if data, err := os.ReadFile(want); err != nil || string(data) != "user" {
+        t.Fatalf("existing cache file changed: %q, %v", data, err)
+    }
+}
+
 // TestDownloadProgress verifies actual byte reporting with an offline response.
 func TestDownloadProgress(t *testing.T) {
     item := testEntry()

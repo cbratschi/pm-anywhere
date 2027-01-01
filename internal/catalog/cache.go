@@ -2,6 +2,7 @@ package catalog
 
 import (
     "crypto/rand"
+    "fmt"
     "os"
     "path/filepath"
     "runtime"
@@ -9,6 +10,28 @@ import (
 
 // cacheFolder is the private archive directory inside the user's cache.
 const cacheFolder = "pm-anywhere"
+
+// saveRoot opens an explicit apps directory or, for a read-only distribution,
+// the private cache. The caller closes the root after verifying the saved file.
+func saveRoot(apps string) (*os.Root, error) {
+    if apps != "" {
+        return os.OpenRoot(apps)
+    }
+
+    base, err := os.UserCacheDir()
+
+    if err != nil {
+        return nil, err
+    }
+
+    root := openCache(base, true)
+
+    if root == nil {
+        return nil, fmt.Errorf("cannot open a private archive cache in %s", base)
+    }
+
+    return root, nil
+}
 
 // openCache opens the private archive directory or returns nil if unsafe or
 // unavailable. Previewing metadata never creates a cache directory.

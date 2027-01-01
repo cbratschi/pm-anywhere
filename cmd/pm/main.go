@@ -18,6 +18,7 @@ import (
     "pmanywhere/internal/desktop"
     "pmanywhere/internal/diagnostic"
     "pmanywhere/internal/hostfile"
+    "pmanywhere/internal/hostlib"
     "pmanywhere/internal/pmfont"
     "pmanywhere/internal/vpcli"
     "pmanywhere/internal/workspace"
@@ -89,7 +90,7 @@ func main() {
     var o options
 
     migrateWorkspace := flag.String("migrate-workspace", "", "convert one explicitly selected legacy workspace to native files and SQLite")
-    download := flag.String("download", "", "save a verified example in apps without running it")
+    download := flag.String("download", "", "save a verified example in apps or the Mac app's cache without running it")
 
     flag.StringVar(&o.example, "example", "", "get and run a verified example (doom, pmview or sysbench)")
     flag.BoolVar(&o.bitmap, "bitmap", false, "open Bitmap Viewer with the gallery or selected documents")
@@ -389,7 +390,7 @@ func main() {
 }
 
 // saveExample handles the standalone download command before any guest
-// runtime or host fonts are initialized. A checkout keeps files in apps.
+// runtime or host fonts are initialized. Downloads stay outside signed apps.
 func saveExample(key string) error {
     const downloadOnly = 1 // No launch options accompany a download.
 
@@ -404,13 +405,18 @@ func saveExample(key string) error {
     }
 
     apps := filepath.Join(program.DataRoot(exe), "apps")
-    name, err := catalog.Save(context.Background(), apps, key)
+
+    if hostlib.BundleContents(exe) != "" {
+        apps = ""
+    }
+
+    saved, err := catalog.Save(context.Background(), apps, key)
 
     if err != nil {
         return err
     }
 
-    fmt.Println("Verified", filepath.Join(apps, name))
+    fmt.Println("Verified", saved)
 
     return nil
 }
