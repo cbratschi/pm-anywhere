@@ -86,6 +86,7 @@ const
     FieldHeight = 20;
     ButtonHeight = 24;
     LabelHeight = 16;
+
     { PMApp selects ES_MARGIN. Reserve half a cell horizontally and a
       quarter vertically around one line of text in the 8 by 16 grid. }
     EntryMargin = 4;
@@ -120,7 +121,7 @@ const
 
     { Control ranges and the two-dimensional color grid. }
     FirstIndex = 0;
-    PMTrue = 1;  { TRUE for the BOOL parameters of PM messages. }
+    PMTrue = 1; { TRUE for the BOOL parameters of PM messages. }
     Checked = 1;
     Mixed = 2;
     RangeMin = 0;
@@ -131,21 +132,31 @@ const
     MiddleStep = SliderSteps div 2;
     ColorRows = 2;
     ColorColumns = 4;
-    Swatches: array[1..ColorRows, 1..ColorColumns] of Long =
-        ((clr_Red, clr_Green, clr_Blue, clr_Yellow),
-         (clr_Cyan, clr_Pink, clr_White, clr_Black));
+    Swatches: array[1..ColorRows, 1..ColorColumns] of Long = (
+        (clr_Red, clr_Green, clr_Blue, clr_Yellow),
+        (clr_Cyan, clr_Pink, clr_White, clr_Black)
+    );
     OneRecord = 1;
     MaxCaption = 255;
     EditorLimit = 4096; { Bytes available for editing the multiline sample. }
+
     { BKS_TABBEDDIALOG was added to PM after these VP headers. }
     TabbedDialog = $0800;
-    StyleMask = bks_MajorTabRight or bks_MajorTabLeft or bks_MajorTabTop or
-        bks_MajorTabBottom or bks_SpiralBind or TabbedDialog;
+    StyleMask = bks_MajorTabRight or
+        bks_MajorTabLeft or
+        bks_MajorTabTop or
+        bks_MajorTabBottom or
+        bks_SpiralBind or
+        TabbedDialog;
     RightTabs = 0;
     SpiralTabs = 4;
-    BookStyles: array[RightTabs..SpiralTabs] of ULong =
-        (bks_MajorTabRight, bks_MajorTabLeft, TabbedDialog or bks_MajorTabTop,
-         TabbedDialog or bks_MajorTabBottom, bks_MajorTabRight or bks_SpiralBind);
+    BookStyles: array[RightTabs..SpiralTabs] of ULong = (
+        bks_MajorTabRight,
+        bks_MajorTabLeft,
+        TabbedDialog or bks_MajorTabTop,
+        TabbedDialog or bks_MajorTabBottom,
+        bks_MajorTabRight or bks_SpiralBind
+    );
 
 type
     { PMApp owns the child objects and creates their windows in tab order. }
@@ -170,8 +181,7 @@ type
 
     TDemoMenu = object(TMenu)
         constructor InitPopup(Id, Style: ULong);
-        procedure AddCascade(Id: SmallWord; Caption: PChar; var Sub: TMenu;
-            ExtraStyle: SmallWord);
+        procedure AddCascade(Id: SmallWord; Caption: PChar; var Sub: TMenu; ExtraStyle: SmallWord);
     end;
 
     PControlsView = ^TControlsView;
@@ -213,6 +223,7 @@ type
     PControlsFrame = ^TControlsFrame;
     TControlsFrame = object(TFrameWindow)
         Tests: TDemoMenu;
+
         constructor Init;
         destructor Done; virtual;
         procedure InitClientWindow; virtual;
@@ -232,6 +243,7 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Number := S;
 end;
 
@@ -270,27 +282,93 @@ var
     Button: PButton;
 begin
     Panel('Buttons and notebook', LeftPanel, PanelY, PanelHeight);
-    New(CheckBox, Init(@Self, IdCheck, '~Check box',
-        FirstX, FirstRow, InnerWidth, FieldHeight, nil));
-    ThreeState := New(P3State, Init(@Self, IdThree, '~Three-state check box',
-        FirstX, FirstRow - RowHeight, InnerWidth, FieldHeight, nil));
-    RadioA := New(PRadioButton, Init(@Self, IdRadioA, 'Radio button ~A',
-        FirstX, FirstRow - 2 * RowHeight, InnerWidth, FieldHeight, nil));
+    New(CheckBox, Init(@Self, IdCheck, '~Check box', FirstX, FirstRow, InnerWidth, FieldHeight, nil));
+
+    ThreeState := New(
+        P3State,
+        Init(
+            @Self,
+            IdThree,
+            '~Three-state check box',
+            FirstX,
+            FirstRow - RowHeight,
+            InnerWidth,
+            FieldHeight,
+            nil
+        )
+    );
+    RadioA := New(
+        PRadioButton,
+        Init(
+            @Self,
+            IdRadioA,
+            'Radio button ~A',
+            FirstX,
+            FirstRow - 2 * RowHeight,
+            InnerWidth,
+            FieldHeight,
+            nil
+        )
+    );
     RadioA^.Attr.Style := RadioA^.Attr.Style or ws_Group;
-    RadioB := New(PRadioButton, Init(@Self, IdRadioB, 'Radio button ~B',
-        FirstX, FirstRow - 3 * RowHeight, InnerWidth, FieldHeight, nil));
+    RadioB := New(
+        PRadioButton,
+        Init(
+            @Self,
+            IdRadioB,
+            'Radio button ~B',
+            FirstX,
+            FirstRow - 3 * RowHeight,
+            InnerWidth,
+            FieldHeight,
+            nil
+        )
+    );
     RadioB^.Attr.Style := RadioB^.Attr.Style and not ws_TabStop;
-    Button := New(PButton, Init(@Self, IdPush, '~Push button',
-        FirstX, FirstRow - 4 * RowHeight, InnerWidth, ButtonHeight, True));
+    Button := New(
+        PButton,
+        Init(
+            @Self,
+            IdPush,
+            '~Push button',
+            FirstX,
+            FirstRow - 4 * RowHeight,
+            InnerWidth,
+            ButtonHeight,
+            True
+        )
+    );
     Button^.Attr.Style := Button^.Attr.Style or ws_Group;
-    Button := New(PButton, Init(@Self, IdDisabled, 'Disabled button',
-        FirstX, FirstRow - 5 * RowHeight - ButtonGap, InnerWidth, ButtonHeight, False));
+    Button := New(
+        PButton,
+        Init(
+            @Self,
+            IdDisabled,
+            'Disabled button',
+            FirstX,
+            FirstRow - 5 * RowHeight - ButtonGap,
+            InnerWidth,
+            ButtonHeight,
+            False
+        )
+    );
     Button^.Attr.Style := (Button^.Attr.Style and not ws_TabStop) or ws_Disabled;
 
     LabelAt('Notebook style', FirstX, PanelY + Margin + FieldHeight);
-    BookStyle := New(PComboBox, Init(@Self, IdBookStyle,
-        FirstX, PanelY + Margin + FieldHeight - DropHeight,
-        InnerWidth, DropHeight, cbs_DropDownList, MaxCaption));
+
+    BookStyle := New(
+        PComboBox,
+        Init(
+            @Self,
+            IdBookStyle,
+            FirstX,
+            PanelY + Margin + FieldHeight - DropHeight,
+            InnerWidth,
+            DropHeight,
+            cbs_DropDownList,
+            MaxCaption
+        )
+    );
 end;
 
 procedure FillChoices(Choices: PListBox);
@@ -306,20 +384,56 @@ procedure TControlsView.MakeFields;
 begin
     Panel('Text and lists', MidPanel, PanelY, PanelHeight);
     LabelAt('Entry field', SecondX, FirstRow);
-    Entry := New(PEntryField, Init(@Self, IdEntry, 'Edit this text',
-        SecondX + EntryMargin, FirstRow - EntryHeight - EntryMargin,
-        EntryWidth, EntryHeight, MaxCaption));
+
+    Entry := New(
+        PEntryField,
+        Init(
+            @Self,
+            IdEntry,
+            'Edit this text',
+            SecondX + EntryMargin,
+            FirstRow - EntryHeight - EntryMargin,
+            EntryWidth,
+            EntryHeight,
+            MaxCaption
+        )
+    );
+
     LabelAt('Drop-down list', SecondX, FirstRow - FieldStep);
-    Planets := New(PComboBox, Init(@Self, IdCombo,
-        SecondX, FirstRow - FieldStep - DropHeight,
-        InnerWidth, DropHeight, cbs_DropDownList, MaxCaption));
+
+    Planets := New(
+        PComboBox,
+        Init(
+            @Self,
+            IdCombo,
+            SecondX,
+            FirstRow - FieldStep - DropHeight,
+            InnerWidth,
+            DropHeight,
+            cbs_DropDownList,
+            MaxCaption
+        )
+    );
+
     LabelAt('Editable combo box', SecondX, FirstRow - 2 * FieldStep);
-    Editable := New(PComboBox, Init(@Self, IdEditCombo,
-        SecondX, FirstRow - 2 * FieldStep - DropHeight,
-        InnerWidth, DropHeight, cbs_DropDown, MaxCaption));
+
+    Editable := New(
+        PComboBox,
+        Init(
+            @Self,
+            IdEditCombo,
+            SecondX,
+            FirstRow - 2 * FieldStep - DropHeight,
+            InnerWidth,
+            DropHeight,
+            cbs_DropDown,
+            MaxCaption
+        )
+    );
+
     LabelAt('List box', SecondX, FirstRow - 3 * FieldStep);
-    List := New(PListBox, Init(@Self, IdList,
-        SecondX, PanelY + Margin, InnerWidth, ListHeight));
+
+    List := New(PListBox, Init(@Self, IdList, SecondX, PanelY + Margin, InnerWidth, ListHeight));
 end;
 
 procedure TControlsView.MakeRanges;
@@ -328,21 +442,50 @@ var
 begin
     Panel('Values', RightPanel, PanelY, PanelHeight);
     LabelAt('Spin button', ThirdX, FirstRow);
-    Spin := New(PSpinButton, Init(@Self, IdSpin, ThirdX, SpinY, InnerWidth, FieldHeight,
-        spbs_NumericOnly or spbs_Master));
+
+    Spin := New(
+        PSpinButton,
+        Init(@Self, IdSpin, ThirdX, SpinY, InnerWidth, FieldHeight, spbs_NumericOnly or spbs_Master)
+    );
 
     LabelAt('Slider', ThirdX, SliderY + SliderHeight);
-    Scale := New(PSlider, Init(@Self, IdSlider, ThirdX, SliderY, InnerWidth, SliderHeight,
-        SliderSteps, AutoSpacing, True, True));
+
+    Scale := New(
+        PSlider,
+        Init(
+            @Self,
+            IdSlider,
+            ThirdX,
+            SliderY,
+            InnerWidth,
+            SliderHeight,
+            SliderSteps,
+            AutoSpacing,
+            True,
+            True
+        )
+    );
     Scale^.Attr.Style := Scale^.Attr.Style or sls_Bottom;
 
     LabelAt('Value set', ThirdX, PaletteY + PaletteHeight);
-    Palette := New(PValueSet, Init(@Self, IdPalette, ThirdX, PaletteY, InnerWidth, PaletteHeight,
-        ColorRows, ColorColumns, vs_ColorIndex or vs_ItemBorder));
+
+    Palette := New(
+        PValueSet,
+        Init(
+            @Self,
+            IdPalette,
+            ThirdX,
+            PaletteY,
+            InnerWidth,
+            PaletteHeight,
+            ColorRows,
+            ColorColumns,
+            vs_ColorIndex or vs_ItemBorder
+        )
+    );
 
     LabelAt('Horizontal scroll bar', ThirdX, PanelY + Margin + ScrollHeight);
-    New(Scroll, Init(@Self, IdScroll, ThirdX, PanelY + Margin,
-        InnerWidth, ScrollHeight, True));
+    New(Scroll, Init(@Self, IdScroll, ThirdX, PanelY + Margin, InnerWidth, ScrollHeight, True));
 end;
 
 procedure TDemoScrollBar.SetupWindow;
@@ -364,8 +507,10 @@ var
     Page: Long;
 begin
     Page := InsertPage(NoPage, bka_Major or bka_StatusTextOn, bka_Last);
+
     SetTabText(Page, Caption);
     SetStatusLineText(Page, Description);
+
     AddPage := Page;
 end;
 
@@ -375,7 +520,9 @@ var
 begin
     inherited SetupWindow;
     SetDimensions(TabWidth, TabHeight, bka_MajorTab);
+
     FirstPage := AddPage('One', 'First page');
+
     AddPage('Two', 'Second page');
     AddPage('Three', 'Third page');
     TurnToPage(FirstPage);
@@ -394,16 +541,21 @@ var
     Data: RecordInsert;
 begin
     Item := AllocRecord(NoExtraBytes, OneRecord);
+
     if Item = nil then
         Exit;
+
     Item^.pszIcon := Caption;
     Item^.pszText := Caption;
+
     FillChar(Data, SizeOf(Data), 0);
+
     Data.cb := SizeOf(Data);
     Data.pRecordOrder := PRecordCore(cma_End);
     Data.zOrder := cma_Top;
     Data.cRecordsInsert := OneRecord;
     Data.fInvalidateRecord := PMTrue;
+
     InsertRecord(Item, @Data);
 end;
 
@@ -417,18 +569,23 @@ end;
 
 procedure TControlsView.MakeViews;
 begin
-    Book := New(PDemoBook, Init(@Self, IdBook,
-        LeftPanel, DetailY, PanelWidth, DetailHeight, bka_Major));
+    Book := New(PDemoBook, Init(@Self, IdBook, LeftPanel, DetailY, PanelWidth, DetailHeight, bka_Major));
     Book^.Attr.Style := Book^.Attr.Style or BookStyles[RightTabs];
 
     Panel('Multiline entry', MidPanel, DetailY, DetailHeight);
-    Editor := New(PMLE, Init(@Self, IdEditor, nil,
-        SecondX, DetailY + Margin, InnerWidth, DetailInnerHeight, EditorLimit));
+
+    Editor := New(
+        PMLE,
+        Init(@Self, IdEditor, nil, SecondX, DetailY + Margin, InnerWidth, DetailInnerHeight, EditorLimit)
+    );
     Editor^.Attr.Style := (Editor^.Attr.Style and not (mls_HScroll or mls_VScroll)) or mls_WordWrap;
 
     Panel('Container', RightPanel, DetailY, DetailHeight);
-    Records := New(PDemoContainer, Init(@Self, IdRecords, nil,
-        ThirdX, DetailY + Margin, InnerWidth, DetailInnerHeight));
+
+    Records := New(
+        PDemoContainer,
+        Init(@Self, IdRecords, nil, ThirdX, DetailY + Margin, InnerWidth, DetailInnerHeight)
+    );
     Records^.Attr.Style := Records^.Attr.Style or ccs_SingleSel;
 end;
 
@@ -436,8 +593,10 @@ procedure TControlsView.Action(Index: Long; Caption: PChar; Id: ULong);
 var
     Button: PButton;
 begin
-    New(Button, Init(@Self, Id, Caption, Margin + Index * ActionStep,
-        ActionsY, ButtonWidth, ButtonHeight, False));
+    New(
+        Button,
+        Init(@Self, Id, Caption, Margin + Index * ActionStep, ActionsY, ButtonWidth, ButtonHeight, False)
+    );
 end;
 
 procedure TControlsView.WMPurpose(var Msg: TMessage);
@@ -445,9 +604,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -460,7 +622,6 @@ var
 
     { PMApp creates each child at HWND_TOP. Restore declaration order so the
       WS_GROUP marker on Radio A precedes Radio B and ends at Push button. }
-
     procedure OrderChild(Child: PWindowsObject);
     begin
         Child^.SetZOrderBottom;
@@ -476,12 +637,33 @@ begin
     Action(2, '~Font...', IdFont);
     Action(3, '~Message...', IdMessage);
     Action(4, 'Close', IdClose);
-    StatusLine := New(PStatic, Init(@Self, IdStatus, nil,
-        Margin, StatusY, ClientWidth - 2 * Margin - ActionStep, LabelHeight, MaxCaption));
 
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        ClientWidth - Margin - ButtonWidth, StatusY - (ButtonHeight - LabelHeight) div 2,
-        ButtonWidth, ButtonHeight));
+    StatusLine := New(
+        PStatic,
+        Init(
+            @Self,
+            IdStatus,
+            nil,
+            Margin,
+            StatusY,
+            ClientWidth - 2 * Margin - ActionStep,
+            LabelHeight,
+            MaxCaption
+        )
+    );
+
+    New(
+        Purpose,
+        Init(
+            @Self,
+            IdPurpose,
+            '~Help',
+            ClientWidth - Margin - ButtonWidth,
+            StatusY - (ButtonHeight - LabelHeight) div 2,
+            ButtonWidth,
+            ButtonHeight
+        )
+    );
 
     { Create all child handles before selecting an item or sending notifications. }
     inherited SetupWindow;
@@ -502,12 +684,14 @@ begin
     Spin^.SetLimits(RangeMax, RangeMin);
     Spin^.SetCurrentValue(InitialValue);
     Scale^.SetSliderInfo(sma_SliderArmPosition, sma_IncrementValue, MiddleStep);
+
     for Row := 1 to ColorRows do
         for Col := 1 to ColorColumns do
             Palette^.SetItem(Row, Col, Swatches[Row, Col]);
 
     Sample := 'First line'#13#10'Second line';
     ImportAt := FirstIndex;
+
     Editor^.SetImportExport(Sample, StrLen(Sample));
     Editor^.Import(@ImportAt, StrLen(Sample));
     Report('Ready. Choose a control to see its notification.');
@@ -517,35 +701,52 @@ end;
   resource compiler. PM sizes each popup when its cascade opens. }
 constructor TDemoMenu.InitPopup(Id, Style: ULong);
 begin
-    inherited InitHandle(WinCreateWindow(hwnd_Object, wc_Menu, nil, Style,
-        Origin, Origin, ClientWidth, ClientHeight, NoHandle, hwnd_Top, Id, nil, nil));
+    inherited InitHandle(
+        WinCreateWindow(
+            hwnd_Object,
+            wc_Menu,
+            nil,
+            Style,
+            Origin,
+            Origin,
+            ClientWidth,
+            ClientHeight,
+            NoHandle,
+            hwnd_Top,
+            Id,
+            nil,
+            nil
+        )
+    );
 end;
 
-procedure TDemoMenu.AddCascade(Id: SmallWord; Caption: PChar; var Sub: TMenu;
-    ExtraStyle: SmallWord);
+procedure TDemoMenu.AddCascade(Id: SmallWord; Caption: PChar; var Sub: TMenu; ExtraStyle: SmallWord);
 var
     Item: MenuItem;
 begin
     FillChar(Item, SizeOf(Item), 0);
+
     Item.iPosition := mit_End;
     Item.afStyle := mis_Text or mis_SubMenu or ExtraStyle;
     Item.id := Id;
     Item.HWndSubMenu := Sub.HMenu;
+
     Insert(@Item, Caption);
 end;
 
 constructor TControlsFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;
     Attr.Y := Origin;
     Attr.W := ClientWidth + FrameSides * WinQuerySysValue(hwnd_Desktop, sv_CxDlgFrame);
     Attr.H := ClientHeight + FrameSides * WinQuerySysValue(hwnd_Desktop, sv_CyDlgFrame) +
-        WinQuerySysValue(hwnd_Desktop, sv_CyTitleBar) +
-        WinQuerySysValue(hwnd_Desktop, sv_CyMenu) +
+        WinQuerySysValue(hwnd_Desktop, sv_CyTitleBar) + WinQuerySysValue(hwnd_Desktop, sv_CyMenu) +
         WinQuerySysValue(hwnd_Desktop, sv_CyBorder);
+
     Tests.InitPopup(IdTestMenu, PlainPopup);
 end;
 
@@ -564,9 +765,23 @@ procedure TControlsFrame.SetupWindow;
 var
     Bar, Files, Sub, Defaults, Help: TDemoMenu;
 begin
-    Bar.InitHandle(WinCreateWindow(HWindow, wc_Menu, nil, ws_Visible or ms_ActionBar,
-        Origin, Origin, ClientWidth, WinQuerySysValue(hwnd_Desktop, sv_CyMenu),
-        HWindow, hwnd_Top, fid_Menu, nil, nil));
+    Bar.InitHandle(
+        WinCreateWindow(
+            HWindow,
+            wc_Menu,
+            nil,
+            ws_Visible or ms_ActionBar,
+            Origin,
+            Origin,
+            ClientWidth,
+            WinQuerySysValue(hwnd_Desktop, sv_CyMenu),
+            HWindow,
+            hwnd_Top,
+            fid_Menu,
+            nil,
+            nil
+        )
+    );
     Files.InitPopup(IdFileMenu, PlainPopup);
     Files.AddText(IdOpen, '~Open...');
     Files.AddText(IdSave, '~Save as...');
@@ -614,7 +829,8 @@ begin
         begin
             UnCheck(IdToggle);
             Report('Menu check mark: off');
-        end else
+        end
+        else
         begin
             Check(IdToggle);
             Report('Menu check mark: on');
@@ -623,10 +839,15 @@ end;
 
 procedure TControlsView.MenuHelp;
 begin
-    WinMessageBox(hwnd_Desktop, HWindow,
+    WinMessageBox(
+        hwnd_Desktop,
+        HWindow,
         'Choose Menu tests. Click Default action to run the first command. ' +
-        'Click its framed arrow to choose either command. Press Esc to cancel.',
-        AppTitle, NoHelpID, mb_Ok or mb_Information);
+            'Click its framed arrow to choose either command. Press Esc to cancel.',
+        AppTitle,
+        NoHelpID,
+        mb_Ok or mb_Information
+    );
 end;
 
 procedure TControlsView.FileDialog(Save: Boolean);
@@ -650,6 +871,7 @@ var
 begin
     FillChar(Font, SizeOf(Font), 0);
     StrCopy(Font.szFaceName, 'WarpSans');
+
     if PMApp.GetFontName(HWindow, Font) then
         Report('Font: ' + StrPas(Font.szFaceName))
     else
@@ -660,13 +882,24 @@ procedure TControlsView.MessageDialog;
 var
     Answer: ULong;
 begin
-    Answer := WinMessageBox(hwnd_Desktop, HWindow, 'Do the controls look right?',
-        'PM Controls', NoHelpID, mb_YesNoCancel or mb_IconQuestion or mb_DefButton2);
+    Answer := WinMessageBox(
+        hwnd_Desktop,
+        HWindow,
+        'Do the controls look right?',
+        'PM Controls',
+        NoHelpID,
+        mb_YesNoCancel or mb_IconQuestion or mb_DefButton2
+    );
+
     case Answer of
-        mbid_Yes: Report('Message box: Yes');
-        mbid_No: Report('Message box: No');
-    else
-        Report('Message box: Cancel');
+        mbid_Yes:
+            Report('Message box: Yes');
+
+        mbid_No:
+            Report('Message box: No');
+
+        else
+            Report('Message box: Cancel');
     end;
 end;
 
@@ -675,13 +908,19 @@ var
     Caption: String;
 begin
     Caption := StrPas(Button^.Attr.Title);
+
     if Pos('~', Caption) > 0 then
         Delete(Caption, Pos('~', Caption), 1);
+
     case Button^.GetCheck of
-        Checked: Report(Caption + ': checked');
-        Mixed: Report(Caption + ': mixed');
-    else
-        Report(Caption + ': unchecked');
+        Checked:
+            Report(Caption + ': checked');
+
+        Mixed:
+            Report(Caption + ': mixed');
+
+        else
+            Report(Caption + ': unchecked');
     end;
 end;
 
@@ -695,38 +934,47 @@ begin
     case Msg.Param1Lo of
         IdCheck, IdThree, IdRadioA, IdRadioB:
             ReportCheck(PCheckBox(ChildWithID(Msg.Param1Lo)));
+
         IdList:
             if List^.GetSelIndex >= FirstIndex then
             begin
                 List^.GetSelString(Text, SizeOf(Text));
                 Report('List box: ' + StrPas(Text));
             end;
+
         IdCombo:
-        begin
-            Planets^.GetText(Text, SizeOf(Text));
-            Report('Drop-down list: ' + StrPas(Text));
-        end;
+            begin
+                Planets^.GetText(Text, SizeOf(Text));
+                Report('Drop-down list: ' + StrPas(Text));
+            end;
+
         IdEditCombo:
-        begin
-            Editable^.GetText(Text, SizeOf(Text));
-            Report('Editable combo box: ' + StrPas(Text));
-        end;
+            begin
+                Editable^.GetText(Text, SizeOf(Text));
+                Report('Editable combo box: ' + StrPas(Text));
+            end;
+
         IdEntry:
-        begin
-            Entry^.GetText(Text, SizeOf(Text));
-            Report('Entry field: ' + StrPas(Text));
-        end;
+            begin
+                Entry^.GetText(Text, SizeOf(Text));
+                Report('Entry field: ' + StrPas(Text));
+            end;
+
         IdSpin:
-        begin
-            Spin^.GetValue(PChar(@Value), NumericResult, spbq_UpdateIfValid);
-            Report('Spin button: ' + Number(Value));
-        end;
+            begin
+                Spin^.GetValue(PChar(@Value), NumericResult, spbq_UpdateIfValid);
+                Report('Spin button: ' + Number(Value));
+            end;
+
         IdSlider:
-            Report('Slider step: ' +
-                Number(Scale^.GetSliderInfo(sma_SliderArmPosition, sma_IncrementValue)));
+            Report(
+                'Slider step: ' + Number(Scale^.GetSliderInfo(sma_SliderArmPosition, sma_IncrementValue))
+            );
+
         IdPalette:
             if Palette^.GetSelIndex(Row, Col) then
                 Report('Value set: row ' + Number(Row) + ', column ' + Number(Col));
+
         IdBookStyle:
             if Msg.Param1Hi = cbn_LbSelect then
             begin
@@ -734,21 +982,25 @@ begin
                 BookStyle^.GetText(Text, SizeOf(Text));
                 Report('Notebook style: ' + StrPas(Text));
             end;
+
         IdBook:
             if Msg.Param1Hi = bkn_PageSelected then
                 Report('Notebook page: ' + Number(Book^.GetPageID(NoPage, bka_Top, NoPageStyle)));
+
         IdRecords:
             if Msg.Param1Hi = cn_Emphasis then
             begin
                 Selected := Records^.GetRecordEmphasis(PRecordCore(cma_First), cra_Selected);
+
                 if Selected <> nil then
                     Report('Container selection: ' + StrPas(Selected^.pszIcon));
             end;
+
         IdEditor:
             if Msg.Param1Hi = mln_Change then
                 Report('Multiline entry: ' + Number(Editor^.GetNumLines) + ' lines');
-    else
-        inherited WMControl(Msg);
+            else
+                inherited WMControl(Msg);
     end;
 end;
 
@@ -761,19 +1013,41 @@ end;
 procedure TControlsView.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdPush: Report('Push button: default action');
-        IdOpen: FileDialog(False);
-        IdSave: FileDialog(True);
-        IdFont: FontDialog;
-        IdMessage: MessageDialog;
-        IdToggle: ToggleMenu;
-        IdFirst: Report('Menu: first command (default)');
-        IdSecond: Report('Menu: second command');
-        IdHelp: MenuHelp;
-        IdPurpose: ShowMessage(HWindow, PurposeText, AppTitle);
-        IdClose: Application^.Quit(True);
-    else
-        inherited WMCommand(Msg);
+        IdPush:
+            Report('Push button: default action');
+
+        IdOpen:
+            FileDialog(False);
+
+        IdSave:
+            FileDialog(True);
+
+        IdFont:
+            FontDialog;
+
+        IdMessage:
+            MessageDialog;
+
+        IdToggle:
+            ToggleMenu;
+
+        IdFirst:
+            Report('Menu: first command (default)');
+
+        IdSecond:
+            Report('Menu: second command');
+
+        IdHelp:
+            MenuHelp;
+
+        IdPurpose:
+            ShowMessage(HWindow, PurposeText, AppTitle);
+
+        IdClose:
+            Application^.Quit(True);
+
+        else
+            inherited WMCommand(Msg);
     end;
 end;
 

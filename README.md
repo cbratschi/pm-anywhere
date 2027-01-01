@@ -150,7 +150,7 @@ Change `SkyTop = $251752` to `SkyTop = $092E54` and press **Ctrl+Enter**. Watch 
 
 [Virtual Pascal](https://ecsoft2.org/virtual-pascal) was a 32-bit development system for programmers familiar with Borland Pascal or Delphi. It combined an optimizing compiler, linker, runtime libraries and a text-mode IDE with a debugger. The playground uses [Virtual Pascal 2.1 build 279](https://www.softpedia.com/get/Programming/Coding-languages-Compilers/Virtual-Pascal.shtml), released as freeware under its [own license](web/pascal/VP-LICENCE.txt).
 
-When you drag the sun, you’re using code I wrote in the ’90s. I called my Pascal framework for OS/2 Presentation Manager [**PMApp**](internal/vp/pmapp/README.md). It shipped with Virtual Pascal. In Afterglow, PMApp passes each mouse movement to [this little method in `COAST.PAS`](web/demos/pascal/COAST.PAS#L136-L139).
+When you drag the sun, you’re using code I wrote in the ’90s. I called my Pascal framework for OS/2 Presentation Manager [**PMApp**](internal/vp/pmapp/README.md). It shipped with Virtual Pascal. In Afterglow, PMApp passes each mouse movement to [this little method in `COAST.PAS`](web/demos/pascal/COAST.PAS#L184-L188).
 
 1. A browser worker runs the original OS/2 compiler `VPC.EXE` and `VPCOMP21.DLL`. They compile the edited Pascal source with PMApp and link an OS/2 LX executable on a virtual drive.
 2. A fresh PM Anywhere session loads the resulting bytes. The OS/2 program you just built receives the mouse movements and paints the new sky.
