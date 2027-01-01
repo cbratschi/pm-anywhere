@@ -95,6 +95,12 @@ func (m *Machine) queryProfile(p params) ([]byte, int) {
         return nil, pmerrInvalidParm
     }
 
+    return m.profileData(path, name, p[0] == hiniProfile)
+}
+
+// profileData is the common binary profile lookup used by PM and REXX.
+// A combined read checks the user profile before the system profile.
+func (m *Machine) profileData(path string, name profileName, combined bool) ([]byte, int) {
     first, code := m.loadProfile(path)
 
     if code != rcOK {
@@ -107,7 +113,7 @@ func (m *Machine) queryProfile(p params) ([]byte, int) {
 
     var second profileValues
 
-    if p[0] == hiniProfile {
+    if combined {
         second, code = m.loadProfile(m.process.profiles.profilePath(hiniSystemProfile))
 
         if code != rcOK {
@@ -179,10 +185,20 @@ func (m *Machine) writeProfile(p params, data []byte) int {
         return m.pmFailure(pmerrInvalidParm)
     }
 
+    if code := m.updateProfile(path, name, data); code != rcOK {
+        return m.pmFailure(code)
+    }
+
+    return pmTrue
+}
+
+// updateProfile applies a validated write or deletion and returns a status
+// without changing the PM error state of non-PM callers.
+func (m *Machine) updateProfile(path string, name profileName, data []byte) int {
     current, code := m.loadProfile(path)
 
     if code != rcOK {
-        return m.pmFailure(code)
+        return code
     }
 
     values := maps.Clone(current)
@@ -200,7 +216,7 @@ func (m *Machine) writeProfile(p params, data []byte) int {
     }
 
     if len(values) > maxProfileEntries {
-        return m.pmFailure(pmerrMemoryAlloc)
+        return pmerrMemoryAlloc
     }
 
     remaining := maxProfileStorage
@@ -209,13 +225,9 @@ func (m *Machine) writeProfile(p params, data []byte) int {
         remaining -= len(entry.app) + len(entry.key) + len(value)
 
         if remaining < 0 {
-            return m.pmFailure(pmerrMemoryAlloc)
+            return pmerrMemoryAlloc
         }
     }
 
-    if code := m.saveProfile(path, values); code != rcOK {
-        return m.pmFailure(code)
-    }
-
-    return pmTrue
+    return m.saveProfile(path, values)
 }

@@ -142,6 +142,18 @@ func (module exportModule) install(spec *flatExport) {
     module.catalog.byOrdinal[key] = spec
 }
 
+// externalFunction registers an SAA utility by name without assigning an
+// invented ordinal. Dynamic lookup and the flat trap share the same key.
+func (module exportModule) externalFunction(name string, call importHandler) {
+    symbol := strings.ToUpper(name)
+
+    module.installName(symbol, &flatExport{
+        key:  module.prefix + symbol,
+        name: name,
+        call: call,
+    })
+}
+
 // installName rejects case and alias collisions within the same module.
 func (module exportModule) installName(name string, spec *flatExport) {
     key := module.prefix + name

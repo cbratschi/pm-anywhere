@@ -775,6 +775,14 @@ func (c exportCatalog) registerServices() {
     rexxapi.add(20, "RexxQueryFunction", (*Machine).rexxQueryFunction)
     rexxapi.add(21, "RexxCallFunction", (*Machine).rexxCallFunction)
     rexxapi.add(26, "RexxQueryMacro", (*Machine).rexxQueryMacro)
+
+    //RxFuncAdd uses procedure names. REGUTIL and REXXUTIL do not share ordinals.
+    for _, module := range []string{systemModules[rexxUtilModule], systemModules[regUtilModule]} {
+        library := c.module(module)
+
+        library.externalFunction("SysIni", (*Machine).rexxSysIni)
+        library.externalFunction("SysSearchPath", (*Machine).rexxSysSearchPath)
+    }
 }
 
 // registerUnicode maps locale and character conversion services to their guest ordinals.

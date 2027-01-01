@@ -85,6 +85,16 @@ func TestREXXModuleLookup(t *testing.T) {
 // TestReginaInStore runs a script, reuses the returned token image and
 // checks the response to a token image from a different interpreter.
 func TestReginaInStore(t *testing.T) {
+    const script = "/* REXX */" + "\r\n" + "return 6 * 7\r\n"
+
+    checkReginaSource(t, script)
+}
+
+// checkReginaSource verifies the same script with and without its source.
+// Tests return 42 to cross-check RexxStart's SHORT and RXSTRING results.
+func checkReginaSource(t *testing.T, script string) {
+    t.Helper()
+
     const (
         start      = 1             // REXX.LIB ordinal for RexxStart.
         unmodified = 0             // Exact start address with no LX fixup addend.
@@ -100,7 +110,6 @@ func TestReginaInStore(t *testing.T) {
         output     = code + dwordBytes
         capacity   = 256 // OS/2 RXAUTOBUFLEN.
         source     = output + capacity
-        script     = "/* REXX */" + "\r\n" + "return 6 * 7\r\n"
         expected   = 42 // Both the SHORT and RXSTRING results must agree.
         foreign    = "Unknown token image"
         empty      = 0               // Empty RXSTRING or zero arguments.
@@ -163,7 +172,7 @@ func TestReginaInStore(t *testing.T) {
         t.Fatal("foreign image without source was not rejected intact", rc)
     }
 
-    m.putText(source + capacity, script, capacity)
+    m.putText(source + capacity, script, len(script) + singleUnit)
     m.words(input, len(script), source + capacity)
 
     for _, pass := range []string{"source with foreign tokens", "interpreter tokens alone"} {

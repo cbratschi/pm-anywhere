@@ -125,13 +125,28 @@ func (m *Machine) rexxCallFunction(p params) int {
         return rexxBadType
     }
 
-    address, rc := m.rexxHandler(m.services.rexx[name])
+    entry := m.services.rexx[name]
 
-    if rc != rcOK {
-        return rc
+    var code int
+
+    if handle := m.moduleHandle(entry.module); entry.address == nullPointer && utilityModule(handle) {
+        //only the two utility libraries register SAA-compatible system functions
+        spec := exports.byName[systemModules[handle] + "." + strings.ToUpper(entry.export)]
+
+        if spec == nil {
+            return rexxBadExport
+        }
+
+        code = spec.call(m, params{p[0], count, arguments, queue, result})
+    } else {
+        address, rc := m.rexxHandler(entry)
+
+        if rc != rcOK {
+            return rc
+        }
+
+        code = m.invoke(address, p[0], count, arguments, queue, result)
     }
-
-    code := m.invoke(address, p[0], count, arguments, queue, result)
 
     //a guest callback may free the caller's buffer
     if !m.guestBuffer(status, wordBytes, writeAccess) {

@@ -13,8 +13,11 @@ var systemLibraryNames = sync.OnceValue(collectSystemLibraries)
 func collectSystemLibraries() map[string]bool {
     names := make(map[string]bool)
 
-    for _, name := range systemModules {
-        names[name] = true
+    for handle, name := range systemModules {
+        //a linked utility provider owns its exports
+        if !utilityModule(handle) {
+            names[name] = true
+        }
     }
 
     for key := range exports.byOrdinal {

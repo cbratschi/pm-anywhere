@@ -29,6 +29,8 @@ const (
     rexxModule     = 0xff0b // SAA interpreter and services require a linked provider.
     rexxAPIModule  = 0xff0c
     somModule      = 0xff0d // System Object Model runtime.
+    rexxUtilModule = 0xff0e // OS/2 external utilities, when an interpreter is linked.
+    regUtilModule  = 0xff0f // Regina uses this module name for the same SAA functions.
 )
 
 // systemModules restricts dynamic OS/2 module probes to supported handles.
@@ -46,6 +48,8 @@ var systemModules = map[int]string{
     rexxModule:     "REXX",
     rexxAPIModule:  "REXXAPI",
     somModule:      "SOM",
+    rexxUtilModule: "REXXUTIL",
+    regUtilModule:  "REGUTIL",
 }
 
 // moduleHandle resolves a virtual system DLL or an explicitly supplied LX
@@ -67,6 +71,10 @@ func (m *Machine) moduleHandle(name string) int {
 
     for handle, module := range systemModules {
         if name == module + ".DLL" || name == systemLibraryPath(module) {
+            if utilityModule(handle) && !m.useRexxUtilities(name) {
+                return nullHandle
+            }
+
             if rexxSymbols[module] != nil && !m.useREXXServices(handle) && m.rexxProvider() == nil {
                 return nullHandle
             }
