@@ -7,16 +7,98 @@ const (
     valueSetDataSize   = valueSetGridOffset + dwordBytes
 )
 
+// controlProcedures holds a stable, callable PM procedure per control
+// class. A superclass client obtains this address through WinQueryClassInfo
+// before creating any windows of its own.
+var controlProcedures map[int]*flatExport
+
+// init keeps delegated procedures distinct even when their normal messages
+// use the same default handler. The WM_CREATE handler needs the class.
+func init() {
+    controlProcedures = map[int]*flatExport{
+        wcButton:     controlProcedure(wcButton, "BUTTON", "Button", (*Machine).winDefWindowProc),
+        wcComboBox:   controlProcedure(wcComboBox, "COMBOBOX", "ComboBox", (*Machine).winDefWindowProc),
+        wcStatic:     staticWindowProc,
+        wcEntryField: entryWindowProc,
+        wcListBox:    listWindowProc,
+        wcScrollbar:  controlProcedure(wcScrollbar, "SCROLLBAR", "Scrollbar", (*Machine).winDefWindowProc),
+        wcMLE:        controlProcedure(wcMLE, "MLE", "MLE", (*Machine).winDefWindowProc),
+        wcSpinButton: controlProcedure(wcSpinButton, "SPINBUTTON", "SpinButton", (*Machine).winDefWindowProc),
+        wcContainer:  controlProcedure(wcContainer, "CONTAINER", "Container", (*Machine).winDefWindowProc),
+        wcSlider:     controlProcedure(wcSlider, "SLIDER", "Slider", (*Machine).winDefWindowProc),
+        wcValueSet:   controlProcedure(wcValueSet, "VALUESET", "ValueSet", (*Machine).winDefWindowProc),
+        wcNotebook:   controlProcedure(wcNotebook, "NOTEBOOK", "Notebook", (*Machine).winDefWindowProc),
+    }
+}
+
+// controlProcedure creates the callable base procedure of a standard class.
+// A private class delegates WM_CREATE explicitly. Register its stock state
+// once while preserving the private class, window words and override.
+func controlProcedure(class int, symbol, name string, dispatch importHandler) *flatExport {
+    return &flatExport{
+        key:  "PMWIN.WC_" + symbol,
+        name: name + "WndProc",
+        call: func(m *Machine, p params) int {
+            hwnd := p[0]
+
+            if p[1] == create && m.controls[hwnd] == nil &&
+                m.fields[hwnd].class != "" && m.liveWindow(hwnd) {
+                m.initializeControl(hwnd, class, m.owners[hwnd], p[2])
+            }
+
+            return dispatch(m, p)
+        },
+    }
+}
+
 // standardControlClass reports which predefined PM classes share control
 // state. Frames, menus and guest classes have their own window procedures.
 func standardControlClass(class int) bool {
-    switch class {
-        case wcButton, wcStatic, wcComboBox, wcEntryField, wcListBox, wcMLE,
-            wcScrollbar, wcSpinButton, wcContainer, wcSlider, wcValueSet, wcNotebook:
-            return true
+    return controlProcedures[class] != nil
+}
+
+// initializeControl installs the initial state and control data for a
+// WinCreateWindow request or an explicitly delegated WM_CREATE.
+func (m *Machine) initializeControl(handle, classID, owner, data int) {
+    item := dialogItem{
+        ID:     m.windowID(handle),
+        Handle: handle,
+        Class:  classID,
+        Style:  m.values[pair{handle, qwlStyle}],
+        X:      m.origins[handle][0],
+        Y:      m.origins[handle][1],
+        W:      m.sizes[handle][0],
+        H:      m.sizes[handle][1],
     }
 
-    return false
+    c := m.registerControl(item, owner)
+
+    //a scrollbar subclass can paint its entire track before accepting any input
+    if classID == wcScrollbar && !m.hiddenWindow(handle) &&
+        m.parents[handle] != hwndObject && !m.clientRect(handle).Empty() {
+        m.post(event{handle, paint})
+    }
+
+    if classID == wcListBox {
+        m.measureListItem(c, litNone)
+    }
+
+    if classID == wcButton {
+        m.loadButtonBitmap(handle, m.Image)
+    }
+
+    if classID == wcEntryField && data != nullPointer &&
+        int(le.Uint16(m.read(data, wordBytes))) >= entryDataBytes {
+        c.initEntry(m.read(data, entryDataBytes))
+    }
+
+    if classID == wcSlider && data != nullPointer && m.word(data) >= sliderDataSize {
+        m.readSliderData(handle, data)
+    }
+
+    if classID == wcValueSet && data != nullPointer && m.word(data) & wordMask >= valueSetDataSize {
+        c.initCells(m.word(data + valueSetGridOffset))
+    }
 }
 
 // registerControl installs class, owner and style before the first guest

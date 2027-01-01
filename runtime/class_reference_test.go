@@ -197,8 +197,9 @@ func TestSystemClassInfo(t *testing.T) {
 
     m.putText(name, button, len(button) + singleUnit)
 
-    if callOrdinal(t, m, query, pmAnchor, name, info) != pmTrue || m.word(proc) != m.defaultProc {
-        t.Fatal("decimal button class returned a different default procedure")
+    if callOrdinal(t, m, query, pmAnchor, name, info) != pmTrue ||
+        m.word(proc) == m.defaultProc || m.word(proc) != m.procedureAddress(systemClassProcedure(wcButton)) {
+        t.Fatal("decimal button class did not return the WC_BUTTON procedure")
     }
 }
 
@@ -415,4 +416,79 @@ func TestInvalidAtomArguments(t *testing.T) {
     }
 
     classTestError(t, m, pmerrInvalidIntegerAtom)
+}
+
+// TestDelegatedControl creates private classes whose original procedures
+// forward to a stock class. PM must keep the private identity and window
+// storage while initializing standard messages and control data exactly once.
+func TestDelegatedControl(t *testing.T) {
+    const (
+        name      = rasterPage + page / 2 // Leave the callback area and stack clear.
+        nameBytes = 32                  // Space for one private class name and its terminator.
+        info      = name + nameBytes
+        proc      = info + dwordBytes   // CLASSINFO.pfnWindowProc.
+        data      = info + 3 * dwordBytes // CLASSINFO ends with cbWindowData.
+        marker    = 0x13572468          // Detect replacement of the private window word.
+        limit     = 14                  // First entry field's configured character limit.
+        width     = 82                  // Client pels for a visible field and button.
+        height    = 20
+        firstID   = 32   // Reserve consecutive sibling IDs.
+        jump      = 0xe9 // JMP rel32 delegates the original PM call frame.
+        jumpBytes = 1 + dwordBytes
+        noStyle   = 0 // No additional registered class styles.
+    )
+
+    for _, test := range []struct {
+        name         string
+        class, style int
+    }{
+        {"OptionButton", wcButton, bsAutoCheckbox},
+        {"InputField", wcEntryField, entryMargin},
+        {"TextLabel", wcStatic, noStyle},
+    } {
+        m := newCallbackMachine(t, []byte{nearReturn})
+
+        if m.winQueryClassInfo(params{pmAnchor, systemClassPrefix | test.class, info}) != pmTrue {
+            t.Fatal("missing CLASSINFO", test.name)
+        }
+
+        entry := m.word(proc)
+        displacement := entry - (rasterPage + jumpBytes)
+
+        m.write(rasterPage, le.AppendUint32([]byte{jump}, uint32(displacement)))
+        m.putText(name, test.name, nameBytes)
+        m.words(data, entryDataBytes | limit << wordBits, unusedParam)
+
+        if m.winRegisterClass(params{pmAnchor, name, rasterPage, noStyle, dwordBytes}) != pmTrue {
+            t.Fatal("class registration failed", test.name)
+        }
+
+        h := m.winCreateWindow(params{
+            m.clientHWND, name, nullPointer, wsVisible | test.style,
+            0, 0, width, height, m.clientHWND, hwndTop, firstID, data,
+        })
+        control := m.controls[h]
+
+        if h == nullHandle || control == nil || control.Class != test.class || control.ID != firstID ||
+            m.winQueryClassName(params{h, nameBytes, name}) != len(test.name) || m.text(name) != test.name ||
+            m.winQueryWindowPtr(params{h, qwpProc}) != rasterPage ||
+            m.winSetWindowULong(params{h, qwlUser, marker}) != pmTrue {
+            t.Fatalf("delegating WM_CREATE lost a window field, class or procedure for %s", test.name)
+        }
+
+        if test.class == wcButton && (m.send(h, bmSetCheck, checked, unusedParam) != unchecked ||
+            m.send(h, bmQueryCheck, unusedParam, unusedParam) != checked) {
+            t.Fatal("private button lost standard BM_SETCHECK behavior")
+        }
+
+        if test.class == wcEntryField && control.limit != limit {
+            t.Fatal("private entry field lost ENTRYFDATA", control.limit)
+        }
+
+        m.invoke(entry, h, create, nullPointer, nullPointer)
+
+        if m.controls[h] != control || m.winQueryWindowULong(params{h, qwlUser}) != marker {
+            t.Fatal("delegation recreated the private control", test.name)
+        }
+    }
 }

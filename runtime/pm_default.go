@@ -85,11 +85,7 @@ func (m *Machine) frameMessage(p params) int {
 
 // staticWindowProc is the WC_STATIC class procedure returned to a subclass
 // as a callable guest address. WinDefWindowProc has its own hit behavior.
-var staticWindowProc = &flatExport{
-    key:  "PMWIN.WC_STATIC",
-    name: "StaticWndProc",
-    call: (*Machine).staticMessage,
-}
+var staticWindowProc = controlProcedure(wcStatic, "STATIC", "Static", (*Machine).staticMessage)
 
 // staticMessage dispatches a message passed back to the original WC_STATIC
 // procedure. A guest can still override WM_HITTEST in its own subclass.

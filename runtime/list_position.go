@@ -2,11 +2,7 @@ package pm
 
 // listWindowProc is the callable WC_LISTBOX class procedure. A subclass
 // can delegate WM_ADJUSTWINDOWPOS here or bypass it with WinDefWindowProc.
-var listWindowProc = &flatExport{
-    key:  "PMWIN.WC_LISTBOX",
-    name: "ListBoxWndProc",
-    call: (*Machine).listWindowMessage,
-}
+var listWindowProc = controlProcedure(wcListBox, "LISTBOX", "ListBox", (*Machine).listWindowMessage)
 
 // listWindowMessage handles a message delegated to WC_LISTBOX.
 func (m *Machine) listWindowMessage(p params) int {

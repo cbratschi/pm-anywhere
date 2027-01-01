@@ -379,27 +379,17 @@ func (m *Machine) winSetWindowUShort(p params) int {
 
 // systemClassProcedure returns the original callable PM procedure for a
 // predefined class, even before the first window of that class exists.
-// The other standard controls dispatch through WinDefWindowProc.
+// Standard control procedures also initialize delegated WM_CREATE calls.
 func systemClassProcedure(class int) *flatExport {
-    switch class {
-        case wcFrame:
-            return frameWindowProc
-
-        case wcListBox:
-            return listWindowProc
-
-        case wcEntryField:
-            return entryWindowProc
-
-        case wcStatic:
-            return staticWindowProc
+    if class == wcFrame {
+        return frameWindowProc
     }
 
-    if standardControlClass(class) || class == wcMenu || class == wcTitleBar {
+    if class == wcMenu || class == wcTitleBar {
         return exports.resolve("PMWIN.WinDefWindowProc")
     }
 
-    return nil
+    return controlProcedures[class]
 }
 
 // windowProcedure resolves the installed subclass or the built-in

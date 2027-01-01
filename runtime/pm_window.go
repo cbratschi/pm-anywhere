@@ -336,7 +336,7 @@ func (m *Machine) winQueryClassName(p params) int {
 
     name := view.fields[p[0]].class
 
-    if id := view.systemClasses[p[0]]; id != registeredClass {
+    if id := view.systemClasses[p[0]]; name == "" && id != registeredClass {
         name = integerAtomName(id)
     }
 

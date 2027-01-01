@@ -386,46 +386,7 @@ func (m *Machine) childWindow(p params) int {
     }
 
     if control {
-        item := dialogItem{
-            ID:     id,
-            Handle: handle,
-            Class:  classID,
-            Style:  p[3],
-            X:      m.origins[handle][0],
-            Y:      m.origins[handle][1],
-            W:      m.sizes[handle][0],
-            H:      m.sizes[handle][1],
-        }
-
-        c := m.registerControl(item, p[8])
-        data := p[11]
-
-        //a scrollbar subclass can paint its entire track before accepting any input
-        if classID == wcScrollbar && !m.hiddenWindow(handle) &&
-            parent != hwndObject && !m.clientRect(handle).Empty() {
-            m.post(event{handle, paint})
-        }
-
-        if classID == wcListBox {
-            m.measureListItem(c, litNone)
-        }
-
-        if classID == wcButton {
-            m.loadButtonBitmap(handle, m.Image)
-        }
-
-        if classID == wcEntryField && data != nullPointer &&
-            int(le.Uint16(m.read(data, wordBytes))) >= entryDataBytes {
-            c.initEntry(m.read(data, entryDataBytes))
-        }
-
-        if classID == wcSlider && data != nullPointer && m.word(data) >= sliderDataSize {
-            m.readSliderData(handle, data)
-        }
-
-        if classID == wcValueSet && data != nullPointer && m.word(data) & wordMask >= valueSetDataSize {
-            c.initCells(m.word(data + valueSetGridOffset))
-        }
+        m.initializeControl(handle, classID, p[8], p[11])
 
         if inClient || isFieldClass(classID) && m.manualFrame {
             return handle

@@ -50,11 +50,7 @@ func entryWindowBounds(style, flags, x, y, width, height int) (int, int, int, in
 
 // entryWindowProc lets a subclass delegate to the saved WC_ENTRYFIELD
 // procedure. Calling WinDefWindowProc instead bypasses class adjustment.
-var entryWindowProc = &flatExport{
-    key:  "PMWIN.WC_ENTRYFIELD",
-    name: "EntryFieldWndProc",
-    call: (*Machine).entryWindowMessage,
-}
+var entryWindowProc = controlProcedure(wcEntryField, "ENTRYFIELD", "EntryField", (*Machine).entryWindowMessage)
 
 // entryWindowMessage handles messages delegated to the stock entry field.
 func (m *Machine) entryWindowMessage(p params) int {
