@@ -90,32 +90,79 @@ unchanged. Include the VP and PMApp notices in `pascal/`.
 
 ### Signed Mac packages
 
-Verify each original archive and its Unicorn build record before signing a
-separate copy. Sign all five libraries in `lib/pm-anywhere/` and the three
-programs with the same Developer ID Application identity, a secure timestamp
-and the hardened runtime. Only `pm` and `vpc` run the CPU emulator and need
-the [JIT entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-jit).
-Keep library validation enabled.
+The build target remains `darwin-arm64` for Go and the Unicorn build
+record. The unsigned handoff is `pm-anywhere-macos-arm64.tar.gz`. Replace it
+with `pm-anywhere-macos-arm64.dmg` before publishing. Keep the original
+archive, its checksum and its engine record for comparison.
 
-After signing, update `library_sha256` in `unicorn-build.json` to match
-the distributed library. Retain the original build record separately.
-Repack each Mac archive with the original file modes, regenerate
-`SHA256SUMS` and test a fresh extraction on Apple silicon.
-
-Verify every signature with `codesign --verify --strict`. Run the following
-checks inside each extracted package with no library overrides. The font
-query checks startup. File Browser and the Pascal compiler also exercise
-the translator's first allocation under the hardened runtime.
+Use an Apple silicon Mac with Xcode command-line tools, Python 3.14,
+`rsvg-convert` and the Python `dmgbuild` module. MacPorts provides
+`librsvg` and `py314-dmgbuild`. Start with the matching checkout and a new
+output folder. Supply the verified archive SHA-256, full Developer ID
+Application identity, release version and positive internal build number.
+The signing scripts never submit software.
 
 ```sh
-./pm -font-info
+out="$PWD/release/mac-signing"
+app="$out/PM Anywhere.app"
+image="$out/pm-anywhere-macos-arm64.dmg"
+
+python3.14 -B scripts/macos.py release/packages/pm-anywhere-macos-arm64.tar.gz \
+    --sha256 "$archive_sha256" --identity "$identity" \
+    --version "$version" --build "$build" --output "$out"
+ditto -c -k --keepParent "$app" "$out/app.zip"
+```
+
+[The app builder](../scripts/macos.py) verifies the input and signs the
+five libraries, the web server, the compiler and finally the app. The
+hardened runtime and library validation stay enabled. Only `pm` and `vpc`
+receive the [JIT entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-jit).
+The signed library hash goes into the copy of `unicorn-build.json` in
+Resources before the outer signature seals it.
+
+With approval to submit to Apple, use an existing Keychain profile.
+For each submission wait for **Accepted**, review the log and stop if it
+reports issues. Attach the app ticket before building the image so a
+copied app can pass the check without a network connection.
+
+```sh
+xcrun notarytool submit "$out/app.zip" --keychain-profile "$profile" --wait
+xcrun stapler staple "$app"
+xcrun stapler validate "$app"
+
+python3.14 -B scripts/macos_dmg.py "$app" --identity "$identity" --output "$out"
+xcrun notarytool submit "$image" --keychain-profile "$profile" --wait
+xcrun stapler staple "$image"
+xcrun stapler validate "$image"
+hdiutil verify "$image"
+spctl --assess --type open --context context:primary-signature -vv "$image"
+```
+
+[The image builder](../scripts/macos_dmg.py) puts only the app and an
+Applications shortcut in the visible Finder window. Check the read-only
+image on a fresh mount. The background alias must refer only to that
+volume. Inspect the Finder metadata for host paths before distribution.
+Copy the app with `ditto` to a clean test directory and set `copy` to its
+full path. Use no library overrides.
+
+```sh
+codesign --verify --deep --strict "$copy"
+xcrun stapler validate "$copy"
+spctl --assess --type execute -vv "$copy"
+syspolicy_check distribution "$copy"
+
+cd "$copy/Contents/Resources"
+../MacOS/pm -font-info
 sh examples/run.sh files -headless -audit
 sh examples/run.sh controls -headless -audit
 ```
 
-Both applications should reach `idle` with zero unmapped calls. Record
-[notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
-separately from signature verification.
+Both guests should reach `idle` with zero unmapped calls. Double-click
+the copied app to verify Workplace startup. Recheck the signature and
+regenerate `SHA256SUMS` using the stapled disk image. Keep the signing ZIP
+and unsigned handoff out of published assets. Switch the README's Mac links
+to the new image when it is available in the published release. Keep earlier
+versioned filenames intact. See [Apple's notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
 
 ### Repository demo
 

@@ -6,7 +6,9 @@ I wanted to see the OS/2 programs I remember from the ’90s running on the comp
 
 ## Start the native launcher
 
-Double-click `PMAnywhere.exe` in Windows or run `./pm` on macOS or Linux.
+On macOS, open `pm-anywhere-macos-arm64.dmg`, drag **PM Anywhere** into
+**Applications** and double-click the app. On Windows, double-click
+`PMAnywhere.exe`. On Linux, run `./pm`.
 Open a program, double-click a favorite or right-click
 the notebook border to switch pages. Use **Files & Drives** to view or
 export a file, reveal the saved C: directory or mount a host folder.
@@ -26,15 +28,24 @@ host edits before retrying a save.
 
 ## Open the desktop
 
-Extract the entire package and keep its folders together. You can start with the browser desktop or open File Browser in a native window. Neither needs an OS/2 installation.
+On Windows and Linux, extract the entire archive and keep its folders together.
+On macOS the app contains the same tools and examples. You can start with
+the browser desktop or open File Browser in a native window. Neither needs
+an OS/2 installation.
 
 | Your computer | Browser desktop | Native File Browser |
 | --- | --- | --- |
 | Windows x64 | Double-click `PMAnywhereWeb.exe`. | Double-click `examples\FileBrowser.cmd`. |
 | Linux x64 or Arm64 | Run `./pmweb`. | Run `sh examples/run.sh files`. |
-| Apple silicon Mac (macOS 26+) | Run `./pmweb`. | Run `sh examples/run.sh files`. |
+| Apple silicon Mac (macOS 26+) | Run `../MacOS/pmweb` from Resources. | Choose **File Browser** in the Workplace. |
 
 Run commands from the extracted folder. Linux requires a glibc desktop with X11 or XWayland and font libraries.
+
+For the Mac terminal examples, first run
+`cd "/Applications/PM Anywhere.app/Contents/Resources"`. The `sh examples/run.sh`
+commands below work there. Use `../MacOS/pm` in place of `./pm` and
+`../MacOS/vpc` in place of `./vpc`. Keep your own programs and output files
+outside the signed app.
 
 On Windows and Linux, click the window icon at the top left of an OS/2 frame and choose **Scale**. **Automatic** follows your display. On macOS, open **PM Anywhere → Scale** in the Mac menu bar. The initial Mac scale is 150%. You can select 100% to 200% on all three systems. The application menus stay inside the OS/2 window.
 
@@ -70,7 +81,13 @@ Choose the program's desktop icon or its entry under **Start**. PM Anywhere veri
 | DOOM for OS/2 Warp 1.9b | `dmos219s.zip` | `Doom.cmd` | `sh examples/run.sh doom` |
 | SysBench 0.9.5d | `sysb095d.zip` | `Sysbench.cmd` | `sh examples/run.sh sysbench` |
 
-The native launchers check `apps/` and your user cache before downloading and verifying a missing file. To work offline, put the original files in `apps/` before running the launchers. See the [publisher’s license](https://pmview.com/help/pmview/license_agreement.html) for the 31-day PMView trial.
+The native launchers check `apps/` and your user cache before downloading and
+verifying a missing file. To prepare for offline use on Mac, run
+`../MacOS/pm -download pmview` from Resources. Use `doom` or `sysbench`
+for the other downloads. The Mac app saves them in
+`~/Library/Caches/pm-anywhere/`. Never add files inside the signed app.
+On Windows and Linux you can also put the originals in `apps/`.
+See the [publisher’s license](https://pmview.com/help/pmview/license_agreement.html) for the 31-day PMView trial.
 
 In DOOM use the arrow keys to move, **Ctrl** or the left mouse button to fire and **Space** to open a door. Press **1** for fists and **2** for the pistol. Use **Options** for the two original window sizes.
 

@@ -18,7 +18,7 @@
 
 **[Play DOOM for OS/2 Warp](https://cbratschi.github.io/pm-anywhere/?launch=doom)** in the browser with music and effects. In a 1.2 native package, run `sh examples/run.sh doom` or open `examples\Doom.cmd`. Start Mixomat alongside it to adjust the balance. Version 1.2 also [selects multiple guest CPUs automatically](docs/performance.md#run-the-same-os2-program-on-multiple-cpus).
 
-**Latest published downloads** — [Windows x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-windows-amd64.zip) · [macOS 26+ (Apple silicon)](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-darwin-arm64.tar.gz) · [Linux x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-amd64.tar.gz) · [Linux ARM64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-arm64.tar.gz) · [Offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-offline.zip)
+**Latest published downloads** — [Windows x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-windows-amd64.zip) · [macOS 26+ (Apple silicon)](https://github.com/cbratschi/pm-anywhere/releases/download/v1.3/pm-anywhere-darwin-arm64.tar.gz) · [Linux x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-amd64.tar.gz) · [Linux ARM64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-arm64.tar.gz) · [Offline browser ZIP](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-offline.zip)
 
 ## Back to the ’90s
 
@@ -164,21 +164,26 @@ To try the original text-mode IDE, choose **VP IDE**. Press **F2** to save, **F9
 
 ## Choose a package
 
-The links below follow the [latest published release](https://github.com/cbratschi/pm-anywhere/releases/latest). Check the version on that page before trying a new feature. The DOOM launcher requires 1.2 or later. Verify the archive against [SHA256SUMS](https://github.com/cbratschi/pm-anywhere/releases/latest/download/SHA256SUMS) before extracting it.
+See the [latest published release](https://github.com/cbratschi/pm-anywhere/releases/latest) for all available downloads. Check the version on that page before trying a new feature. The DOOM launcher requires 1.2 or later. Verify the archive against [SHA256SUMS](https://github.com/cbratschi/pm-anywhere/releases/latest/download/SHA256SUMS) before extracting it.
 
 **Use a 64-bit host for native packages.** Extract the whole archive and start with its [package README](docs/desktop-package.md). Unicorn and Tcl/Tk are bundled. Keep `tk` and `unicorn.dll` beside the Windows executables, or `lib/pm-anywhere/` beside the Unix tools.
 
-**Starting with 1.4**, double-click `PMAnywhere.exe` in Windows or run `./pm` on macOS or Linux to open the Workplace. Choose **Programs → PM Cmd** for an OS/2 command prompt. On 1.3, use `PMAnywhere.exe -launcher` or `./pm -launcher` to open the Workplace.
+**Starting with 1.4**, open the Workplace by double-clicking **PM Anywhere** in Applications on macOS, double-clicking `PMAnywhere.exe` on Windows or running `./pm` on Linux. Choose **Programs → PM Cmd** for an OS/2 command prompt. On 1.3, use `PMAnywhere.exe -launcher` or `./pm -launcher` to open the Workplace.
 
 | Platform | Download | Start with your own program | Tested on |
 | --- | --- | --- | --- |
 | Browser, offline | [pm-anywhere-offline.zip](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-offline.zip) | Open `index.html` and drop an EXE or ZIP | Edge, Firefox and WebKit on Windows |
 | Windows x64 | [pm-anywhere-windows-amd64.zip](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-windows-amd64.zip) | Drag an EXE onto `PMAnywhere.exe` | Windows x64 |
 | Linux x64 or ARM64 | [x64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-amd64.tar.gz) · [ARM64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-linux-arm64.tar.gz) | Run `./pm ./APP.EXE` | Debian x64 with Xvfb and ARM64 under QEMU |
-| macOS 26 or later (Apple silicon) | [ARM64](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-darwin-arm64.tar.gz) | Run `./pm ./APP.EXE` | [Apple silicon](docs/verification.md#distribution) |
+| macOS 26 or later (Apple silicon) | [ARM64](https://github.com/cbratschi/pm-anywhere/releases/download/v1.3/pm-anywhere-darwin-arm64.tar.gz) | Run `./pm ./APP.EXE` | [Apple silicon](docs/verification.md#distribution) |
 | Browser, hosted | [pm-anywhere-web.zip](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-web.zip) | Serve the extracted folder over HTTP or HTTPS | Edge and Node.js |
 
-Starting with 1.3, native Mac builds target Apple silicon (ARM64) and macOS 26.0 or later. Earlier Intel packages remain in their historical releases; the browser desktop remains available on compatible browsers. Starting with 1.1, the Mac programs and bundled libraries are signed with Developer ID. The archives are unnotarized. On an older Mac, try the [browser desktop](https://cbratschi.github.io/pm-anywhere/).
+Native builds from 1.3 onward require Apple silicon and macOS 26 or later.
+Apple has notarized the original 1.3 Mac binaries. Connect to the internet
+on first launch so macOS can retrieve the ticket. The [1.4 preview](docs/releases/1.4.md#on-a-mac)
+uses a signed disk image and a double-clickable app. Older Intel releases
+remain available in the release history. On an older Mac, try the
+[browser desktop](https://cbratschi.github.io/pm-anywhere/).
 
 Linux requires a glibc desktop with X11 or XWayland and font libraries. Browser builds need WebAssembly, BigInt and Canvas 2D. See [package verification](docs/verification.md#distribution) and [offline tests](docs/verification.md#offline-application-checks) for the exact coverage.
 
