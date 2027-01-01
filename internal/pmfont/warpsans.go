@@ -6,7 +6,7 @@ import (
     "fmt"
     "strings"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // A local cache contains only the metrics and CP850 glyphs needed by PM.
@@ -221,7 +221,7 @@ func (set *fontSet) addBitmap(raw []byte) error {
         registryOffset = 92 // First field after the two fixed names.
     )
 
-    decoder := charmap.CodePage850.NewDecoder()
+    decoder := os2text.Page850.NewDecoder()
     family, _ := decoder.String(string(bytes.TrimRight(raw[familyOffset:faceOffset], "\x00")))
     full, _ := decoder.String(string(bytes.TrimRight(raw[faceOffset:registryOffset], "\x00")))
 

@@ -8,7 +8,7 @@ import (
     "strings"
     "unicode/utf16"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // sfntWord and sfntLong specify the size of big-endian OpenType fields.
@@ -140,7 +140,7 @@ func warpCmap() fontTable {
     codes := make([]int, 0, cpCount + 1)
 
     for index := range cpCount {
-        code := int(charmap.CodePage850.DecodeByte(byte(index)))
+        code := int(os2text.Page850.DecodeByte(byte(index)))
         glyphs[code] = index + warpFirstGlyph
         codes = append(codes, code)
     }

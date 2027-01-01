@@ -8,7 +8,7 @@ import (
     "golang.org/x/image/font"
     "golang.org/x/image/font/sfnt"
     "golang.org/x/image/math/fixed"
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // syntheticWarpCache supplies the four PMAFONT1 records with deliberately
@@ -47,7 +47,7 @@ func syntheticWarpCache(t *testing.T) []byte {
 
             //leave room for both positive and negative optical adjustments
             for _, r := range "HOTaotfvWä" {
-                code, _ := charmap.CodePage850.EncodeRune(r)
+                code, _ := os2text.Page850.EncodeRune(r)
 
                 s.Rows[code] = [16]uint16{
                     4: 0x3800, 0x4400, 0x4400, 0x4400,
@@ -120,7 +120,7 @@ func checkWarpGlyphs(t *testing.T, m *Metrics) {
 
     for i, width := range m.bitmap.Advances {
         code := byte(i)
-        r := charmap.CodePage850.DecodeByte(code)
+        r := os2text.Page850.DecodeByte(code)
         id, err := face.GlyphIndex(&buf, r)
 
         if err != nil || int(id) != i + warpFirstGlyph {
@@ -287,7 +287,7 @@ func checkWarpSpacing(t *testing.T, f Face, sourceWidth int) {
 
     m := f.Metrics()
     pairs := m.positioning
-    accented, _ := charmap.CodePage850.EncodeRune('ä')
+    accented, _ := os2text.Page850.EncodeRune('ä')
 
     if pairs['a']['t'] >= 0 || pairs['a']['v'] <= 0 || pairs['T']['a'] <= pairs['W']['a'] ||
         pairs['W']['a'] <= 0 || pairs['T'][accented] != pairs['T']['a'] ||

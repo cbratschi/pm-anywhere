@@ -5,7 +5,7 @@ import (
     "os"
     "testing"
 
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // TestMeasurements checks the same CP850 advances on both sides of the API.
@@ -23,7 +23,7 @@ func TestMeasurements(t *testing.T) {
     }
 
     for _, text := range []string{"Öffnen", "größer", "Address: ", "Unregistered", "C:\\SDK"} {
-        data, err := charmap.CodePage850.NewEncoder().Bytes([]byte(text))
+        data, err := os2text.Page850.NewEncoder().Bytes([]byte(text))
 
         if err != nil || m.Measure(data) != m.Width(text) {
             t.Fatal(text, err)

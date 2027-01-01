@@ -6,8 +6,8 @@ import (
     "math/bits"
     "slices"
 
-    "golang.org/x/text/encoding/charmap"
     "golang.org/x/text/unicode/norm"
+    "pmanywhere/internal/os2text"
 )
 
 // warpPen fits the stems, counters and curves of one screen character
@@ -53,7 +53,7 @@ func (s *strike) inkBounds(code byte) image.Rectangle {
 // corresponding weight's reference strokes. Return false for symbols
 // whose topology is best preserved by tracing each connected component.
 func (s *strike) fittedContours(code byte) ([][]outlinePoint, bool) {
-    letter := charmap.CodePage850.DecodeByte(code)
+    letter := os2text.Page850.DecodeByte(code)
     components := []rune(norm.NFD.String(string(letter)))
 
     const withAccent = 2 // One base character and one combining mark.
@@ -73,7 +73,7 @@ func (s *strike) accentedContours(code byte, base, accent rune) ([][]outlinePoin
         base = 'l'
     }
 
-    index, ok := charmap.CodePage850.EncodeRune(base)
+    index, ok := os2text.Page850.EncodeRune(base)
 
     if !ok {
         return nil, false

@@ -6,8 +6,8 @@ import (
     "strings"
     "unicode/utf8"
 
-    "golang.org/x/text/encoding/charmap"
     "golang.org/x/text/unicode/norm"
+    "pmanywhere/internal/os2text"
 )
 
 // warpPairs holds optical offsets for the first glyph of a pair in
@@ -68,7 +68,7 @@ func (s *strike) spacing() warpPairs {
             continue
         }
 
-        base, _ := utf8.DecodeRuneInString(norm.NFD.String(string(charmap.CodePage850.DecodeByte(code))))
+        base, _ := utf8.DecodeRuneInString(norm.NFD.String(string(os2text.Page850.DecodeByte(code))))
 
         letters = append(letters, letter{base, code, box.Min.X > 0})
     }

@@ -7,7 +7,7 @@ import (
     "sync"
 
     "golang.org/x/image/font/sfnt"
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // The unmodified fonts carry both scalable outlines and hand-tuned screen
@@ -119,7 +119,7 @@ func (f embeddedFace) screen(em, ascent int) *strike {
     fallback, _ := f.font().GlyphIndex(&buf, '?')
 
     for c := range s.Advances {
-        id, _ := f.font().GlyphIndex(&buf, charmap.CodePage850.DecodeByte(byte(c)))
+        id, _ := f.font().GlyphIndex(&buf, os2text.Page850.DecodeByte(byte(c)))
         g := glyph(int(id))
 
         if len(g) < 5 {

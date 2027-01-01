@@ -16,7 +16,7 @@ import (
     "golang.org/x/image/font/sfnt"
     "golang.org/x/image/math/fixed"
     "golang.org/x/image/vector"
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
     "pmanywhere/internal/vio"
 )
 
@@ -291,7 +291,7 @@ func (m *Metrics) measureFace(face *sfnt.Font, width int) {
         if m.bitmap != nil {
             m.widths[j] = int(m.bitmap.Advances[j])
         } else {
-            id, _ := face.GlyphIndex(&buf, charmap.CodePage850.DecodeByte(byte(j)))
+            id, _ := face.GlyphIndex(&buf, os2text.Page850.DecodeByte(byte(j)))
             inc, _ := face.GlyphAdvance(&buf, id, horizontal, font.HintingFull)
             m.glyphs[j], m.widths[j] = id, min(128, max(1, inc.Round()))
         }
@@ -361,7 +361,7 @@ func (m *Metrics) cell(r rune) textCell {
         pcLeft  = 0x11 // CP850 left-pointing triangle, U+25C4.
     )
 
-    b, ok := charmap.CodePage850.EncodeRune(r)
+    b, ok := os2text.Page850.EncodeRune(r)
     cell := textCell{code: b, advance: m.widths[b]}
 
     if ok {
@@ -686,7 +686,7 @@ func (p *Painter) Draw(f Face, text string, ink, dpi, limit int) *image.RGBA {
             if len(text) > 0 {
                 next, _ := utf8.DecodeRuneInString(text)
 
-                if code, ok := charmap.CodePage850.EncodeRune(next); ok {
+                if code, ok := os2text.Page850.EncodeRune(next); ok {
                     shift = m.positioning[cell.code][code]
                 }
             }

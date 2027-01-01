@@ -15,7 +15,7 @@ import (
     "golang.org/x/image/font/gofont/goregular"
     "golang.org/x/image/font/gofont/gosmallcaps"
     "golang.org/x/image/font/gofont/gosmallcapsitalic"
-    "golang.org/x/text/encoding/charmap"
+    "pmanywhere/internal/os2text"
 )
 
 // PickerFace describes a physical screen face. A system face keeps a private
@@ -160,7 +160,7 @@ func ScreenFaces() []Face {
             }
         }
 
-        if _, err := charmap.CodePage850.NewEncoder().String(entry.Family + face.Name); err != nil {
+        if _, err := os2text.Page850.NewEncoder().String(entry.Family + face.Name); err != nil {
             continue
         }
 
@@ -199,7 +199,7 @@ func PickerFaces() []PickerFace {
     result := candidates[:0]
 
     for _, item := range candidates {
-        name, err := charmap.CodePage850.NewEncoder().String(item.Family)
+        name, err := os2text.Page850.NewEncoder().String(item.Family)
         key := strings.ToLower(item.Family + "\x00" + item.Style)
 
         if err != nil || name == "" || len(name) >= familyBytes || seen[key] {
