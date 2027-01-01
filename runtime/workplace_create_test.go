@@ -130,3 +130,100 @@ func TestWorkplaceRefusal(t *testing.T) {
         t.Fatal("a failed profile write created a partial folder")
     }
 }
+
+// TestSystemSetupShadow checks the standard WPS System Setup location
+// and the link to a program in a different folder across a profile reload.
+func TestSystemSetupShadow(t *testing.T) {
+    const (
+        configuration = "<WP_CONFIG>"
+        setupPath     = desktopFolder + "\\OS!2 SYSTEM\\SYSTEM SETUP"
+        programID     = "<DEMO_PROGRAM>"
+        shadowID      = "<DEMO_LINK>"
+        properties    = "SHADOWID=" + programID + ";OBJECTID=" + shadowID + ";"
+    )
+
+    m := newAPIMachine(t)
+    folder := m.queryObject(configuration)
+
+    if folder == nullHandle || m.workplace[folder].path != setupPath ||
+        m.queryObject(setupPath) != folder || validObjectID(configuration) {
+        t.Fatal("missing or replaceable System Setup folder")
+    }
+
+    if createShellObject(t, m, wpProgram, "Demo", "OBJECTID=" + programID, "<WP_DESKTOP>", coFailIfExists) == nullHandle ||
+        createShellObject(t, m, wpShadow, "Demo", properties, configuration, coReplaceIfExists) == nullHandle {
+        t.Fatal("cannot link a program into System Setup")
+    }
+
+    m.workplace = nil
+    link := m.queryObject(shadowID)
+
+    if link == nullHandle || m.workplace[link].properties["SHADOWID"] != programID ||
+        m.workplace[link].path != setupPath {
+        t.Fatal("lost the shadow or its destination after reopening the profile")
+    }
+}
+
+// TestWorkplaceClassList follows the OS/2 OBJCLASS chain using only the
+// buffer size returned by the first call. A short buffer must remain intact.
+func TestWorkplaceClassList(t *testing.T) {
+    const (
+        enumerate    = "PMWP.205"
+        size         = rasterPage
+        buffer       = size + dwordBytes
+        classOffset  = dwordBytes // The first field points to the next record.
+        moduleOffset = classOffset + dwordBytes
+        record       = moduleOffset + dwordBytes
+        marker       = 0xabababab // Detect writes to an undersized buffer or past the end.
+    )
+
+    m := newAPIMachine(t)
+
+    if callOrdinal(t, m, enumerate, nullPointer, size) != pmTrue {
+        t.Fatal("size query failed")
+    }
+
+    required := m.word(size)
+    expected := []string{"WPFolder", "WPProgram", "WPShadow"}
+
+    if required < len(expected) * record || required > page - 2 * dwordBytes {
+        t.Fatalf("unexpected OBJCLASS size %d", required)
+    }
+
+    m.words(size, required - 1, marker)
+
+    if callOrdinal(t, m, enumerate, buffer, size) != pmFalse || m.word(buffer) != marker ||
+        m.takePMError(false) & wordMask != wperrBufferOverflow || m.word(size) != required {
+        t.Fatal("short class buffer was not rejected atomically")
+    }
+
+    m.words(buffer + required, marker)
+
+    if callOrdinal(t, m, enumerate, buffer, size) != pmTrue || m.word(buffer + required) != marker {
+        t.Fatal("exact-size buffer failed")
+    }
+
+    address := buffer
+    end := buffer + required
+
+    for _, want := range expected {
+        if address < buffer || address > end - record {
+            t.Fatalf("invalid OBJCLASS link %#x", address)
+        }
+
+        name := m.word(address + classOffset)
+        module := m.word(address + moduleOffset)
+
+        if name < buffer || name >= end || module < buffer || module >= end ||
+            m.textLimit(name, end - name) != want || m.textLimit(module, end - module) != "PMWP" {
+            t.Fatalf("invalid class or module for %s", want)
+        }
+
+        address = m.word(address)
+    }
+
+    if address != nullPointer || callOrdinal(t, m, enumerate, buffer, nullPointer) != pmFalse ||
+        m.takePMError(false) & wordMask != wperrInvalidBuffer {
+        t.Fatal("incorrect list termination or size pointer validation")
+    }
+}

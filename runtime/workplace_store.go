@@ -71,7 +71,7 @@ func (m *Machine) decodeWorkplaceObject(record []byte) *workplaceObject {
 
     class, path := fields[0], fields[1]
 
-    if class != wpFolder && class != wpProgram && class != wpShadow ||
+    if !slices.Contains(workplaceClasses, class) ||
         !strings.HasPrefix(path, "C:\\") || m.Drive.resolve(path) != path || !m.Drive.dirs[path] {
         return nil
     }

@@ -3,6 +3,7 @@ package pm
 import (
     "cmp"
     "maps"
+    "slices"
     "strings"
 )
 
@@ -25,12 +26,83 @@ const (
     wpShadow  = "WPShadow"
 )
 
+// workplaceClasses lists the built-in classes accepted by WinCreateObject.
+// Keep the reported order stable across separate size and data queries.
+var workplaceClasses = []string{wpFolder, wpProgram, wpShadow}
+
+// winEnumObjectClasses writes the PMWP.H OBJCLASS chain and its ASCIIZ
+// strings in one caller-owned buffer. A null buffer asks for the byte count.
+func (m *Machine) winEnumObjectClasses(p params) int {
+    const (
+        module      = "PMWP"         // The virtual shell supplies the built-in classes.
+        recordBytes = 3 * dwordBytes // POBJCLASS pNext, PSZ pszClassName and PSZ pszModName.
+    )
+
+    buffer, size := p[0], p[1]
+
+    if !m.guestBuffer(size, dwordBytes, writeAccess) {
+        return m.pmFailure(wperrInvalidBuffer)
+    }
+
+    records := len(workplaceClasses) * recordBytes
+    moduleBytes := len(module) + singleUnit
+    required := records + moduleBytes
+
+    for _, class := range workplaceClasses {
+        required += len(class) + singleUnit
+    }
+
+    if buffer == nullPointer {
+        m.words(size, required)
+
+        return pmTrue
+    }
+
+    if !m.guestBuffer(size, dwordBytes, readAccess) {
+        return m.pmFailure(wperrInvalidBuffer)
+    }
+
+    if m.word(size) < required {
+        m.words(size, required)
+
+        return m.pmFailure(wperrBufferOverflow)
+    }
+
+    if !m.guestBuffer(buffer, required, writeAccess) {
+        return m.pmFailure(wperrInvalidBuffer)
+    }
+
+    moduleName := buffer + records
+    name := moduleName + moduleBytes
+
+    m.putText(moduleName, module, moduleBytes)
+
+    for i, class := range workplaceClasses {
+        record := buffer + i * recordBytes
+        next := record + recordBytes
+
+        if i == len(workplaceClasses) - 1 {
+            next = nullPointer
+        }
+
+        m.words(record, next, name, moduleName)
+        m.putText(name, class, len(class) + singleUnit)
+
+        name += len(class) + singleUnit
+    }
+
+    m.words(size, required)
+
+    return pmTrue
+}
+
 // workplaceFolders supplies standard object IDs on demand. The paths are
 // private virtual directories. Their titles are independent of host folders.
 var workplaceFolders = map[string]string{
     "<WP_DESKTOP>":    desktopFolder,
     "<WP_APPSFOLDER>": desktopFolder + "\\INSTALLED SOFTWARE",
     "<WP_OS2SYS>":     desktopFolder + "\\OS!2 SYSTEM",
+    "<WP_CONFIG>":     desktopFolder + "\\OS!2 SYSTEM\\SYSTEM SETUP",
     "<WP_PROMPTS>":    desktopFolder + "\\OS!2 SYSTEM\\COMMAND PROMPTS",
 }
 
@@ -145,7 +217,7 @@ func (m *Machine) winCreateObject(p params) int {
         return m.pmFailure(wperrInvalidFlags)
     }
 
-    if class != wpFolder && class != wpProgram && class != wpShadow || strings.TrimSpace(title) == "" {
+    if !slices.Contains(workplaceClasses, class) || strings.TrimSpace(title) == "" {
         return m.pmFailure(wperrInvalidTargetObject)
     }
 

@@ -692,6 +692,7 @@ func (c exportCatalog) registerServices() {
     pmwp := c.module("PMWP")
 
     pmwp.add(149, "WinShutdownSystem", (*Machine).winShutdownSystem)
+    pmwp.add(205, "WinEnumObjectClasses", (*Machine).winEnumObjectClasses)
     pmwp.add(207, "WinStoreWindowPos", (*Machine).winStoreWindowPos)
     pmwp.add(208, "WinRestoreWindowPos", (*Machine).winRestoreWindowPos)
     pmwp.add(209, "WinLoadFileIcon", (*Machine).winLoadFileIcon)
