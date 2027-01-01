@@ -7,6 +7,8 @@ import (
     "os"
     "slices"
     "strings"
+
+    "pmanywhere/internal/hostfile"
 )
 
 // SharedLibraries reads only statically referenced DLLs from one explicit
@@ -18,6 +20,18 @@ func SharedLibraries(
     executable []byte,
     local Libraries,
     scan func([]byte) ([]string, error),
+) (Libraries, error) {
+    return SharedLibrariesIn(dir, executable, local, scan, nil)
+}
+
+// SharedLibrariesIn uses the given scope for large DLLs on native hosts.
+// The loader must finish reading the returned modules before closing it.
+func SharedLibrariesIn(
+    dir string,
+    executable []byte,
+    local Libraries,
+    scan func([]byte) ([]string, error),
+    views *hostfile.Scope,
 ) (Libraries, error) {
     root, err := os.OpenRoot(dir)
 
@@ -65,7 +79,7 @@ func SharedLibraries(
                 return nil, fmt.Errorf("ambiguous shared guest DLL %q", key)
             }
 
-            data, err := readSharedLibrary(root, files[0])
+            data, err := readSharedLibrary(root, files[0], views)
 
             if err != nil {
                 return nil, err
@@ -120,7 +134,7 @@ func sharedIndex(root *os.Root) (map[string][]string, error) {
 
 // readSharedLibrary checks the file identity across the confined open.
 // Reject symlinks and device files even if their target is inside the store.
-func readSharedLibrary(root *os.Root, name string) ([]byte, error) {
+func readSharedLibrary(root *os.Root, name string, views *hostfile.Scope) ([]byte, error) {
     before, err := root.Lstat(name)
 
     if err != nil {
@@ -147,6 +161,12 @@ func readSharedLibrary(root *os.Root, name string) ([]byte, error) {
 
     if !os.SameFile(before, after) {
         return nil, fmt.Errorf("shared DLL %q changed during open", name)
+    }
+
+    if views != nil {
+        data, _, err := views.Read(file)
+
+        return data, err
     }
 
     data, _, err := readBoundedFile(file)

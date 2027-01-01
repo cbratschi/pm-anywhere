@@ -1,8 +1,10 @@
 package program
 
 import (
+    "errors"
     "os"
     "path/filepath"
+    "runtime"
     "testing"
 )
 
@@ -34,6 +36,14 @@ func TestSnapshot(t *testing.T) {
 
     data, err := Snapshot(root)
 
+    if runtime.GOOS == "js" || runtime.GOOS == "plan9" {
+        if !errors.Is(err, errors.ErrUnsupported) || data != nil {
+            t.Fatal("host folder snapshot available without stable directory handles", err)
+        }
+
+        return
+    }
+
     if err != nil {
         t.Fatal(err)
     }
@@ -51,6 +61,7 @@ func TestSnapshot(t *testing.T) {
 
 // TestSnapshotOpenRoot checks that probing file identity and reading data
 // both use the caller's open directory after its original name is reused.
+// A host that tracks only the name must refuse the snapshot entirely.
 func TestSnapshotOpenRoot(t *testing.T) {
     const (
         privateTree = 0700 // Disposable owner-only fixture directory.
@@ -91,6 +102,14 @@ func TestSnapshotOpenRoot(t *testing.T) {
     }
 
     files, err := SnapshotRoot(root)
+
+    if runtime.GOOS == "js" || runtime.GOOS == "plan9" {
+        if !errors.Is(err, errors.ErrUnsupported) || files != nil {
+            t.Fatal("unrelated replacement directory accepted", err)
+        }
+
+        return
+    }
 
     if err != nil || string(files[document]) != "selected" {
         t.Fatal("snapshot did not follow the open directory", err)

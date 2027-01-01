@@ -3,6 +3,7 @@
 package program
 
 import (
+    "bytes"
     "fmt"
     "io"
     "os"
@@ -11,9 +12,10 @@ import (
     "time"
 
     "pmanywhere/internal/drivequota"
+    "pmanywhere/internal/hostfile"
 )
 
-// maxFile caps each archive and the selected uncompressed executable.
+// maxFile bounds portable files, in-memory archives and expanded ZIP inputs.
 const maxFile = drivequota.FileBytes
 
 // IsHelpFile identifies a selected OS/2 book by its file extension. The
@@ -112,12 +114,20 @@ func Read(path, member string) (string, []byte, error) {
     return Decode(filepath.Base(path), b, member)
 }
 
+// validImageSize permits a large raw executable or DLL on native hosts.
+// Only the LX decoder accepts the actual tables. An MZ stub cannot
+// bypass the separate ZIP limits or the trial installer verification.
+func validImageSize(data []byte) bool {
+    return len(data) <= maxFile || hostfile.Native &&
+        (bytes.HasPrefix(data, []byte("MZ")) || bytes.HasPrefix(data, []byte("LX")))
+}
+
 // Decode returns the display name and executable data from a local buffer.
 // ZIP auto-selection considers only EXEs. Callers can select a RUN helper
 // explicitly. A selected member requires a regular, unambiguous ZIP path.
 // Reject invalid or oversized inputs before reading any executable data.
 func Decode(name string, b []byte, member string) (string, []byte, error) {
-    if len(b) > maxFile {
+    if !validImageSize(b) || len(b) > maxFile && strings.EqualFold(name, PMViewInstaller) {
         return "", nil, fmt.Errorf("file too large")
     }
 

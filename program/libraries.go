@@ -7,6 +7,8 @@ import (
     "path"
     "strings"
     "time"
+
+    "pmanywhere/internal/hostfile"
 )
 
 // Libraries maps explicitly supplied OS/2 module names to private LX bytes.
@@ -40,8 +42,10 @@ func (libs Libraries) Add(name string, data []byte) error {
         size += len(b)
     }
 
-    if len(data) == 0 || len(data) > maxFile || size > maxFile || len(libs) >= 32 {
-        return fmt.Errorf("application DLLs must fit in 16 MiB and 32 modules")
+    const moduleLimit = 32 // Bound explicit guest modules independently of their size.
+
+    if len(data) == 0 || !validImageSize(data) || !hostfile.Native && size > maxFile || len(libs) >= moduleLimit {
+        return fmt.Errorf("invalid application DLL size or too many modules")
     }
 
     libs[key] = data

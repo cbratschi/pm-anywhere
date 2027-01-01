@@ -1,18 +1,37 @@
 package program
 
 import (
+    "errors"
     "fmt"
-    "io"
     "io/fs"
     "os"
+    "runtime"
 
     "pmanywhere/internal/drivequota"
+    "pmanywhere/internal/hostfile"
 )
+
+// stableDirectoryRoots excludes platforms where os.Root resolves the
+// directory by its original name after a rename. A replacement folder
+// at that path must never inherit the user's selection.
+const stableDirectoryRoots = runtime.GOOS != "js" && runtime.GOOS != "plan9"
 
 // Snapshot copies regular files below an explicitly selected directory.
 // Only relative paths cross into the runtime. Reject oversized snapshots,
 // skip symlinks and devices, and confine reads to this root even on renames.
+// Platforms without stable directory handles return errors.ErrUnsupported.
+// Browser callers transfer explicitly selected files instead.
 func Snapshot(folder string) (map[string][]byte, error) {
+    return SnapshotIn(folder, nil)
+}
+
+// SnapshotIn captures a host-selected folder. A non-nil scope permits
+// native large files. The caller must finish mounting before closing it.
+func SnapshotIn(folder string, views *hostfile.Scope) (map[string][]byte, error) {
+    if !stableDirectoryRoots {
+        return nil, errors.ErrUnsupported
+    }
+
     root, err := os.OpenRoot(folder)
 
     if err != nil {
@@ -21,7 +40,7 @@ func Snapshot(folder string) (map[string][]byte, error) {
 
     defer root.Close()
 
-    return SnapshotRoot(root)
+    return SnapshotRootIn(root, nil, nil, views)
 }
 
 // SnapshotRoot copies a selected directory through its already open root.
@@ -45,6 +64,22 @@ func SnapshotRootChecked(
     exclude func(string, fs.DirEntry) bool,
     observe func(string, *os.File, os.FileInfo) error,
 ) (map[string][]byte, error) {
+    return SnapshotRootIn(root, exclude, observe, nil)
+}
+
+// SnapshotRootIn captures regular files through a confined root. The
+// optional read-only views remain valid only until their owner closes
+// them. File count, path, identity and type checks apply in either mode.
+func SnapshotRootIn(
+    root *os.Root,
+    exclude func(string, fs.DirEntry) bool,
+    observe func(string, *os.File, os.FileInfo) error,
+    views *hostfile.Scope,
+) (map[string][]byte, error) {
+    if !stableDirectoryRoots {
+        return nil, errors.ErrUnsupported
+    }
+
     //keep the folder budget and reserve room for a guest drive prefix
     //and a local name below the longest mounted directory
     const (
@@ -127,20 +162,26 @@ func SnapshotRootChecked(
             return observe(rel + "/", f, info)
         }
 
-        limit := int64(min(maxFile, maxSnapshotBytes - total))
-
-        if !info.Mode().IsRegular() || info.Size() > limit {
-            return fmt.Errorf("cannot mount %q (regular files up to 16 MiB each and 32 MiB total)", rel)
+        if !info.Mode().IsRegular() {
+            return fmt.Errorf("cannot mount nonregular file %q", rel)
         }
 
-        data, err := io.ReadAll(io.LimitReader(f, limit + 1))
+        if views == nil || !hostfile.Native {
+            limit := int64(min(maxFile, maxSnapshotBytes - total))
+
+            if info.Size() > limit {
+                return fmt.Errorf("cannot mount %q in a bounded snapshot", rel)
+            }
+        }
+
+        data, _, err := views.Read(f)
 
         if err != nil {
             return err
         }
 
-        if int64(len(data)) > limit {
-            return fmt.Errorf("file grew while mounting %q", rel)
+        if int64(len(data)) != info.Size() {
+            return fmt.Errorf("file size changed while mounting %q", rel)
         }
 
         if observe != nil {

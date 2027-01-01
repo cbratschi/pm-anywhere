@@ -2,9 +2,14 @@ package program
 
 import (
     "fmt"
+    "io"
+    "math"
+    "os"
     "path/filepath"
     "strings"
     "time"
+
+    "pmanywhere/internal/hostfile"
 )
 
 // Destination receives a private copy of a selected file under its base name.
@@ -61,6 +66,10 @@ func ImportInto(dst Destination, path, directory string) (string, error) {
         return "", err
     }
 
+    if target, ok := dst.(streamDestination); ok && hostfile.Native {
+        return importRegular(target, path, name)
+    }
+
     data, modified, err := readDatedFile(path)
 
     if err != nil {
@@ -68,4 +77,42 @@ func ImportInto(dst Destination, path, directory string) (string, error) {
     }
 
     return putDated(dst, name, data, modified)
+}
+
+// streamDestination accepts a snapshot from the explicitly selected file
+// descriptor. It retains no host pathname or live view of the source.
+type streamDestination interface {
+    PutReader(string, io.ReaderAt, int) (string, error)
+    SetModified(string, time.Time)
+}
+
+// importRegular keeps the source open from stat through the final read.
+func importRegular(dst streamDestination, path, name string) (string, error) {
+    file, err := os.Open(path)
+
+    if err != nil {
+        return "", err
+    }
+
+    defer file.Close()
+
+    info, err := file.Stat()
+
+    if err != nil {
+        return "", err
+    }
+
+    if !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > math.MaxInt {
+        return "", fmt.Errorf("expected a regular file addressable on this host")
+    }
+
+    key, err := dst.PutReader(name, file, int(info.Size()))
+
+    if err != nil {
+        return "", err
+    }
+
+    dst.SetModified(key, info.ModTime().Local())
+
+    return key, nil
 }

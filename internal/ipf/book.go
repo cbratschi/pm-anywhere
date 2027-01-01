@@ -5,6 +5,7 @@ package ipf
 import (
     "encoding/binary"
     "errors"
+    "math"
     "strings"
 
     "golang.org/x/text/encoding/charmap"
@@ -67,7 +68,8 @@ func Open(data []byte) (*Book, error) {
         documentFlag = 0x01 // IPFC online document (INF), as opposed to application help.
     )
 
-    if len(data) < headerSize || len(data) > 16 << 20 ||
+    //IPFC stores file offsets in unsigned 32-bit fields
+    if len(data) < headerSize || int64(len(data)) > math.MaxUint32 ||
         string(data[:3]) != "HSP" || data[6] != 2 {
         return nil, errBook
     }

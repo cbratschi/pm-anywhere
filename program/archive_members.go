@@ -42,7 +42,7 @@ func archiveProgramKey(name string) string {
 // its libraries and its working directory. A raw image has no ZIP entry.
 // Recheck the actual input even if a picker already inspected an earlier copy.
 func selectedImage(data []byte, member string) (*zip.Reader, *zip.File, error) {
-    if len(data) > maxFile {
+    if !validImageSize(data) {
         return nil, nil, fmt.Errorf("file too large")
     }
 
