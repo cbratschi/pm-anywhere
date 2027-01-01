@@ -30,6 +30,7 @@ async function runTests() {
     const fixtures = [
         'PMANYWHERE_GL_FIXTURES',
         'PMANYWHERE_TEST_4OS2',
+        'PMANYWHERE_TEST_ANPM',
         'PMANYWHERE_TEST_BILLARDGL',
         'PMANYWHERE_TEST_BROWSERS',
         'PMANYWHERE_TEST_CONTROLS',

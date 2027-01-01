@@ -11,6 +11,41 @@ import (
     "pmanywhere/internal/vio"
 )
 
+// checkedInstallerFile reads a private test file and verifies its SHA-256
+// before any installer or interpreter code is loaded into a guest.
+func checkedInstallerFile(t *testing.T, dir, name, hash string) []byte {
+    t.Helper()
+
+    data := privateGuestFile(t, dir, name)
+
+    if fmt.Sprintf("%x", sha256.Sum256(data)) != hash {
+        t.Fatalf("unexpected %s fixture", name)
+    }
+
+    return data
+}
+
+// installerTools prepares WIC 1.0.26 and the project-built PM Cmd shell
+// for installation on a disposable drive.
+func installerTools(t *testing.T, dir string) map[string][]byte {
+    t.Helper()
+
+    files := map[string][]byte{
+        "C:\\CMD.EXE": privateGuestFile(t, dir, "CMD.EXE"),
+    }
+
+    for name, hash := range map[string]string{
+        "WIC.EXE":    "8885b4edca2804b6316aaa51c52c07b7fd6168f44fd338a897de47b775c6a426",
+        "WPIRTL.DLL": "2824232892b1e7096cdd160c15dd7850b2a7e0532e3a64427f9f598d16c29764",
+        "WARPIN.HLP": "c87e594a05d37d5fd24317bb93c8bdefb392244418b439bda3ce4ec120c87414",
+        "WARPIN.TMF": "7634bed02b5b19e0c8d99c76b3d3f7c1befec0ac1ee2c7e94e775d21bffebf5d",
+    } {
+        files["C:\\WIC\\" + name] = checkedInstallerFile(t, dir, name, hash)
+    }
+
+    return files
+}
+
 // TestWarpINInstallation runs the original WIC 1.0.26 and 4OS/2 5.00.0
 // on a disposable guest drive. No WPI parsing or installer actions take
 // place on the host. The private directory also needs PM Cmd as CMD.EXE.
@@ -30,37 +65,17 @@ func TestWarpINInstallation(t *testing.T) {
     defer drive.Close()
 
     const (
-        config    = "REM WarpIN test\r\nSET PATH=C:\\;C:\\WIC;\r\nLIBPATH=C:\\WIC;\r\n"
-        archive   = "4os2_5.00.0.wpi"
-        installed = "C:\\TOOLS\\4OS2\\"
-        shellHash = "a1e3aa5c821fbc73b3ad6f064d607bd8cb0a441c8c3d9ed9025687d4d915387a"
-        dllHash   = "5d40ba3b505ee06a6c7b477803824e7f140fff1961d1f1c5fc109fcdda505bfd"
+        config      = "REM WarpIN test\r\nSET PATH=C:\\;C:\\WIC;\r\nLIBPATH=C:\\WIC;\r\n"
+        archive     = "4os2_5.00.0.wpi"
+        archiveHash = "5acb2ae5d456ae0f0cf5f680581493224d90094ccba4dac83d4daa1cd6599fc4"
+        installed   = "C:\\TOOLS\\4OS2\\"
+        shellHash   = "a1e3aa5c821fbc73b3ad6f064d607bd8cb0a441c8c3d9ed9025687d4d915387a"
+        dllHash     = "5d40ba3b505ee06a6c7b477803824e7f140fff1961d1f1c5fc109fcdda505bfd"
     )
 
-    files := map[string][]byte{
-        "C:\\CONFIG.SYS": []byte(config),
-        "C:\\CMD.EXE":    privateGuestFile(t, dir, "CMD.EXE"),
-    }
-
-    for name, hash := range map[string]string{
-        "WIC.EXE":    "8885b4edca2804b6316aaa51c52c07b7fd6168f44fd338a897de47b775c6a426",
-        "WPIRTL.DLL": "2824232892b1e7096cdd160c15dd7850b2a7e0532e3a64427f9f598d16c29764",
-        "WARPIN.HLP": "c87e594a05d37d5fd24317bb93c8bdefb392244418b439bda3ce4ec120c87414",
-        "WARPIN.TMF": "7634bed02b5b19e0c8d99c76b3d3f7c1befec0ac1ee2c7e94e775d21bffebf5d",
-        archive:      "5acb2ae5d456ae0f0cf5f680581493224d90094ccba4dac83d4daa1cd6599fc4",
-    } {
-        data := privateGuestFile(t, dir, name)
-
-        if fmt.Sprintf("%x", sha256.Sum256(data)) != hash {
-            t.Fatalf("unexpected %s fixture", name)
-        }
-
-        if name == archive {
-            files["C:\\4OS2.WPI"] = data
-        } else {
-            files["C:\\WIC\\" + name] = data
-        }
-    }
+    files := installerTools(t, dir)
+    files["C:\\CONFIG.SYS"] = []byte(config)
+    files["C:\\4OS2.WPI"] = checkedInstallerFile(t, dir, archive, archiveHash)
 
     for name, data := range files {
         if _, err := drive.Put(name, data); err != nil {
