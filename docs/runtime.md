@@ -129,7 +129,7 @@ Help while waiting and closing during an incomplete response.
 
 ## Execution path
 
-The [architecture overview](architecture.svg) follows an executable into a private session. The [Afterglow sequence diagram](paint-path.svg) follows one mouse movement through the window procedure and back to the host. In the bundled `COAST.EXE`, `PMWIN.743` resolves to `WinFillRect`. Run `./pm -apis web/demos/pascal/COAST.EXE` in an extracted Unix package, or `.\pm.exe -apis web\demos\pascal\COAST.EXE` in PowerShell, to inspect its other imports.
+The [architecture overview](architecture.svg) follows an executable into a private session. The [Afterglow sequence diagram](paint-path.svg) follows one mouse movement through the window procedure and back to the host. In the bundled `COAST.EXE`, `PMWIN.743` resolves to `WinFillRect`. Run `./pm -apis web/demos/pascal/COAST.EXE` in an extracted Unix package, or `.\examples\pm.cmd -apis web\demos\pascal\COAST.EXE` in PowerShell, to inspect its other imports.
 
 The first `Machine.Run` call gives a Presentation Manager application ten seconds to reach its first wait. The LX header identifies a windowed application with the `WINDOWAPI` flag. A standard frame can create a directory tree and draw its contents during that call. Startup still has a limit of 12,000 dispatch iterations. A guest that builds its own frame with `WinCreateWindow` uses the [manual frame limits](#pmview-pro) described below.
 
@@ -787,7 +787,7 @@ and [runtime limits](../runtime/limits.go) describe implementation choices.
 The [LX offsets](../runtime/lx_layout.go) are shared by the executable and
 font resource readers.
 
-1. Use `pm.exe -trace -member FBROWSER.EXE apps\fbrowser.zip` to reproduce a missing call. The trace prints five raw stack words for context. Some words can belong to the caller.
+1. Use `.\examples\pm.cmd -trace -member FBROWSER.EXE apps\fbrowser.zip` to reproduce a missing call. The trace prints five raw stack words for context. Some words can belong to the caller.
 2. Verify the module, ordinal, exported spelling, and argument layout against the OS/2 import library and the calling code. Check the size and signedness of every field. The same ordinal can mean different things in two DLLs.
 3. Implement a method on `*Machine` next to the operations it uses. A flat adapter takes `params` and returns the guest result as an `int`. Validate output capacities and keep all pointers in guest address space. Route file operations through `Drive`.
 4. Register the method in the appropriate module in [ordinals.go](../runtime/ordinals.go). For example, `pmwin.add(743, "WinFillRect", (*Machine).winFillRect)` connects the export to [its implementation](../runtime/pm_paint.go). The catalog checks duplicate ordinals and ambiguous names during initialization. Use a binding flag only if startup, message tracing, or procedure lookup needs it.

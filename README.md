@@ -168,6 +168,8 @@ The links below follow the [latest published release](https://github.com/cbratsc
 
 **Use a 64-bit host for native packages.** Extract the whole archive and start with its [package README](docs/desktop-package.md). Unicorn and Tcl/Tk are bundled. Keep `tk` and `unicorn.dll` beside the Windows executables, or `lib/pm-anywhere/` beside the Unix tools.
 
+**Starting with 1.4**, double-click `PMAnywhere.exe` in Windows or run `./pm` on macOS or Linux to open the Workplace. Choose **Programs → PM Cmd** for an OS/2 command prompt. On 1.3, use `PMAnywhere.exe -launcher` or `./pm -launcher` to open the Workplace.
+
 | Platform | Download | Start with your own program | Tested on |
 | --- | --- | --- | --- |
 | Browser, offline | [pm-anywhere-offline.zip](https://github.com/cbratschi/pm-anywhere/releases/latest/download/pm-anywhere-offline.zip) | Open `index.html` and drop an EXE or ZIP | Edge, Firefox and WebKit on Windows |
@@ -189,7 +191,7 @@ Use these commands from the extracted Windows package, with options before the p
 ```powershell
 .\PMAnywhere.exe -theme warp4 -lang en .\APP.EXE .\HELPER.DLL
 .\PMAnywhere.exe -member FBROWSER.EXE -mount "D=C:\Pictures" .\fbrowser.zip
-.\pm.exe -inspect .\APP.EXE
+.\examples\pm.cmd -inspect .\APP.EXE
 ```
 
 On macOS, use **PM Anywhere** in the macOS menu bar for display scale, frame style, language and file import. The initial scale is 150%. The themed frame keeps the guest menus and the OS/2 system icon inside the window.
@@ -203,6 +205,7 @@ The packages include [my eleven original ZIPs](apps/README.md), the two sample i
 | Example | Windows | Linux and macOS | Program files |
 | --- | --- | --- | --- |
 | Web desktop | `examples\WebDesktop.cmd` | `sh examples/run.sh web` | None |
+| PM Cmd (1.4) | `examples\CommandPrompt.cmd` | `sh examples/run.sh cmd` | Built offline from the included source |
 | Bitmap Viewer | `examples\BitmapViewer.cmd` | `sh examples/run.sh bitmap` | Included with both images |
 | File Browser | `examples\FileBrowser.cmd` | `sh examples/run.sh files` | Included · `fbrowser.zip` |
 | Editor+ | `examples\EditorPlus.cmd` | `sh examples/run.sh editor` | Included · `edp101b2.zip` |
@@ -279,8 +282,8 @@ The build script also runs [build-tk.ps1](scripts/build-tk.ps1). It checks the p
 
 | Launcher | Use |
 | --- | --- |
-| `PMAnywhere.exe` | Desktop window. Double-click for Bitmap Viewer or use `-file-browser`. |
-| `pm.exe` | Same native runtime with a console for VIO programs, diagnostics and tracing. |
+| `PMAnywhere.exe` | Opens the Workplace. Use `-bitmap`, `-file-browser` or `-cmd` for a direct start. |
+| `examples\pm.cmd` | Runs the same executable with `-console`, waits and returns its exit status. Use `-vpc` for the Pascal compiler. |
 | `PMAnywhereWeb.exe` | Starts a loopback server and opens the browser. Keep the adjacent `web` directory. |
 
 ### Native desktop on Linux and macOS
@@ -360,7 +363,7 @@ Include the program version, host OS or browser, frame style, display scaling, `
 
 Use `python scripts/assess.py apps --inventory` to scan a whole folder of EXEs and ZIPs without executing guest code. It lists each unresolved import with its callers. [Inventory mode](docs/assessment.md#scan-an-application-collection) explains how to supply a companion DLL and get a JSON report.
 
-Run `release/pm.exe -apis web/demos/pascal/COAST.EXE` for a static list or `release/pm.exe -audit -headless web/demos/pascal/COAST.EXE` for JSON with observed dispatch counts. [Assess an application](docs/assessment.md) shows how to check independent menu paths, identify shared blockers and estimate the work remaining.
+On Windows, run `.\examples\pm.cmd -apis web/demos/pascal/COAST.EXE` for a static list or `.\examples\pm.cmd -audit -headless web/demos/pascal/COAST.EXE` for JSON with observed dispatch counts. [Assess an application](docs/assessment.md) shows how to check independent menu paths, identify shared blockers and estimate the work remaining.
 
 ## Distribution and licenses
 
@@ -369,7 +372,7 @@ Run `release/pm.exe -apis web/demos/pascal/COAST.EXE` for a static list or `rele
 - **Virtual Pascal 2.1 build 279** is separate freeware. Keep the [complete original ZIP](web/pascal/vp21b279.zip) unchanged with its [own license](web/pascal/VP-LICENCE.txt). The reduced installation is created locally and must stay private.
 - **PM Anywhere** source code is available under the [MIT License](LICENSE). Keep the copyright and permission notice with copies and substantial portions of the code. Third-party software, guest applications and fonts retain their own terms.
 - **Unicorn and Unicorn.js** use [GPLv2](third_party/unicorn/COPYING). For releases that include the engines, distribute the combined builds under GPLv2 and provide complete corresponding source alongside the downloads, including the exact engine sources, local changes and build scripts. This includes the CPU module delivered to browsers. The [runtime guide](docs/runtime.md#webassembly-cpu) describes the engine changes.
-- **Workplace Sans** comes from the author's [bitmap-enabled 1.04 archive](https://www.altsan.org/creative/fonts/workplace/wpsu_bit_104.zip). The two TTFs are unmodified. Keep the [copyright notice and SIL Open Font License 1.1](internal/pmfont/workplace/wpsu.txt) with distributions. Use `pm.exe -font-license` to read it. The web build also writes `web/vendor/workplace-sans.txt`.
+- **Workplace Sans** comes from the author's [bitmap-enabled 1.04 archive](https://www.altsan.org/creative/fonts/workplace/wpsu_bit_104.zip). The two TTFs are unmodified. Keep the [copyright notice and SIL Open Font License 1.1](internal/pmfont/workplace/wpsu.txt) with distributions. Use `.\examples\pm.cmd -font-license` to read it. The web build also writes `web/vendor/workplace-sans.txt`.
 - **Other dependencies** include the [Go fonts](third_party/go-fonts.txt), [Go libraries](go.mod) and Tcl/Tk. Keep their notices with distributions. The Windows `tk` directory includes `distribution-license.txt` and a `license.terms` file in each script archive. See [native dependencies](docs/runtime.md#native-dependency) for build inputs and verification.
 - **Original applications** are distributed as [unchanged ZIPs](apps/README.md) with their own licenses, manuals and credits. The original DOOM, PMView Pro and SysBench icons identify separate downloads. GitHub Pages serves the complete, unchanged PMView Pro 3.23 English installer from Hobbes on demand. The [publisher’s license](https://pmview.com/help/pmview/license_agreement.html) covers the 31-day trial. Keep the installer out of Git and all distribution packages.
 - **Private files** include `DSPRES.DLL`, extracted WarpSans data, disk images, local compiler kits, additional installers and personal documents. Keep them outside public releases.

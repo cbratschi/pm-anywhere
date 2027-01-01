@@ -58,8 +58,8 @@ The WebAssembly CPU previously trapped during startup after DosReleaseMutExSem. 
 
 ```powershell
 .\scripts\get-apps.ps1 -More
-.\release\pm.exe -headless -file-browser -mount "D=.\examples"
-.\release\pm.exe -member SDK/XMLCHECK.EXE .\apps\fbrowser.zip .\examples\hello.xml
+.\examples\pm.cmd -headless -file-browser -mount "D=.\examples"
+.\examples\pm.cmd -member SDK/XMLCHECK.EXE .\apps\fbrowser.zip .\examples\hello.xml
 go test -count=1 ./runtime -run 'TestGallery|TestFileBrowser|TestMount|TestEditor|TestMixer|TestSoundBlaster|TestMail'
 .\scripts\build-web.ps1 -Demo
 node .\scripts\test-web.cjs

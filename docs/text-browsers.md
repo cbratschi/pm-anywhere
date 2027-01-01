@@ -126,8 +126,9 @@ network transport and does not distribute these browsers.
 
 ## Interactive command prompt
 
-In a development checkout, open the native VIO window with
-`sh examples/run.sh cmd`. Run `sh examples/run.sh cmd path/to/source.c`
+Open **Programs → PM Cmd** in the native Workplace. You can also run
+`examples\CommandPrompt.cmd` on Windows or `sh examples/run.sh cmd` on
+macOS and Linux. Run `sh examples/run.sh cmd path/to/source.c`
 to copy a file into the session. The interpreter starts offline. Closing
 the window or typing `exit` discards all changes, including new executables.
 The original host files are never updated.
@@ -156,26 +157,19 @@ The format tables cover Switzerland, Germany, Austria, the United Kingdom
 and the United States. Other regions fall back to US English. The guest
 code page and the launcher's display language are separate settings.
 
-For a **Development → PM Cmd** entry under Programs, build the interpreter
-once from the checkout root. Rebuild it after editing the Pascal source.
-
-```sh
-mkdir -p release/guest/pmcmd
-release/vpc -o release/guest/pmcmd/PMCMD.EXE examples/pascal/PMCMD.PAS
-sh examples/run.sh launcher
-```
-
-The workplace session has no compiler grants or host mounts. Use the
-command-line example for the optional offline compiler.
+The Workplace builds PM Cmd in memory on each launch. The prompt runs on a
+separate temporary drive without compiler grants or host mounts. Use the
+command-line example in a checkout for the optional offline C compiler.
 
 For plain `dir`, the columns follow [IBM's directory listing](https://www.redbooks.ibm.com/redbooks/pdfs/sg245626.pdf#page=161).
 The label, serial, times, sizes, EA counts and free space come from the
 selected virtual volume. PM Cmd reads 64-bit lengths with
 `FIL_QUERYEASIZEL` and falls back to `FIL_QUERYEASIZE` if an older kernel
 rejects that level. It multiplies the unsigned `FSALLOCATE` fields and adds
-file sizes without truncating either total to 32 bits. Use
-`-vio -headless -args '/C DIR' release/guest/pmcmd/PMCMD.EXE` with the
-native launcher to print the final text screen. Verify the exact spacing,
+file sizes without truncating either total to 32 bits. For a headless test
+in a checkout, build the shell with `release/pm -vpc -o release/PMCMD.EXE examples/pascal/PMCMD.PAS`
+and run `release/pm -vio -headless -args '/C DIR' release/PMCMD.EXE`.
+Verify the exact spacing,
 other country settings, large byte counts and empty results on OS/2.
 Warp 4.52 reports 20.45 through the API, displayed as 4.50 by the shell.
 

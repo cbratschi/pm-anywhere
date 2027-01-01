@@ -225,11 +225,11 @@ Run these commands from the repository root. The original OS/2 Virtual Pascal co
 ### Windows
 
 ```powershell
-.\release\vpc.exe -o release\THREADS.EXE examples\pascal\THREADS.PAS
-.\release\vpc.exe -o release\PMTHREAD.EXE examples\pascal\PMTHREAD.PAS
+.\examples\pm.cmd -vpc -o release\THREADS.EXE examples\pascal\THREADS.PAS
+.\examples\pm.cmd -vpc -o release\PMTHREAD.EXE examples\pascal\PMTHREAD.PAS
 
 foreach ($count in 1, 2, 4, 8) {
-    .\release\pm.exe -headless -cpus $count release\THREADS.EXE
+    .\examples\pm.cmd -headless -cpus $count release\THREADS.EXE
 }
 
 .\release\PMAnywhere.exe -cpus 4 release\PMTHREAD.EXE

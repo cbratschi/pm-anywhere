@@ -1,4 +1,4 @@
-# PM Anywhere 1.3
+# PM Anywhere 1.4
 
 I wanted to see the OS/2 programs I remember from the ’90s running on the computers we use today. I started with my own applications because I know how they should behave. This package runs their original, unmodified OS/2 executables.
 
@@ -6,10 +6,16 @@ I wanted to see the OS/2 programs I remember from the ’90s running on the comp
 
 ## Start the native launcher
 
-Run `PMAnywhere.exe -launcher` on Windows or `sh examples/run.sh launcher`
-on macOS or Linux. Open a program, double-click a favorite or right-click
+Double-click `PMAnywhere.exe` in Windows or run `./pm` on macOS or Linux.
+Open a program, double-click a favorite or right-click
 the notebook border to switch pages. Use **Files & Drives** to view or
 export a file, reveal the saved C: directory or mount a host folder.
+
+For an OS/2 command prompt, choose **Programs → PM Cmd** and type
+`dir` or `help`. Its temporary drive lasts until you type `exit`.
+For commands in PowerShell or Command Prompt, run `.\examples\pm.cmd -help`.
+The script connects the same executable to your terminal and waits for it.
+Use `.\examples\pm.cmd -vpc -help` for the Virtual Pascal compiler options.
 
 Each persistent program gets its own saved C: drive. Native files and
 SQLite metadata belong together. Back up the entire workspace before
@@ -30,7 +36,7 @@ Extract the entire package and keep its folders together. You can start with the
 
 Run commands from the extracted folder. Linux requires a glibc desktop with X11 or XWayland and font libraries.
 
-On macOS, open **PM Anywhere** in the Mac menu bar to change the display scale, frame style or language, or to import a file. The initial scale is 150%. With an OS/2 frame, click the icon at the top left of the window to open the guest system menu. The application menus stay inside the window.
+On Windows and Linux, click the window icon at the top left of an OS/2 frame and choose **Scale**. **Automatic** follows your display. On macOS, open **PM Anywhere → Scale** in the Mac menu bar. The initial Mac scale is 150%. You can select 100% to 200% on all three systems. The application menus stay inside the OS/2 window.
 
 Leave the local server running while you use the browser desktop. **Bitmap Viewer** opens with a spiral. Click the right arrow for the Julia set. Choose **Start → File Browser** and expand `C:\`. The little **+** still calls my original OS/2 code.
 
@@ -41,6 +47,7 @@ To keep documents from the browser, save them inside the program, then click its
 | Application | Windows launcher in `examples\` | Linux or macOS command |
 | --- | --- | --- |
 | Bitmap Viewer | `BitmapViewer.cmd` | `sh examples/run.sh bitmap` |
+| PM Cmd | `CommandPrompt.cmd` | `sh examples/run.sh cmd` |
 | File Browser | `FileBrowser.cmd` | `sh examples/run.sh files` |
 | Editor+ | `EditorPlus.cmd` | `sh examples/run.sh editor` |
 | Mixomat | `Mixomat.cmd` | `sh examples/run.sh mixomat` |
@@ -51,7 +58,7 @@ The **PM Controls** launcher uses the included compiler to build a temporary exe
 
 ## Check the screen font
 
-A private WarpSans cache enables the experimental outline renderer introduced in 1.1. Some curves and letter pairs still differ from OS/2. Run `./pm -font-info` on macOS or Linux, or `pm.exe -font-info` on Windows, to check the active font. To compare the bundled fallback, try `sh examples/run.sh files -workplace` or `pm.exe -file-browser -workplace`. The package includes no IBM font data.
+A private WarpSans cache enables the experimental outline renderer introduced in 1.1. Some curves and letter pairs still differ from OS/2. Run `./pm -font-info` on macOS or Linux, or `.\examples\pm.cmd -font-info` on Windows, to check the active font. To compare the bundled fallback, try `sh examples/run.sh files -workplace` or `.\examples\pm.cmd -file-browser -workplace`. The package includes no IBM font data.
 
 ## Try DOOM, PMView Pro or SysBench
 
@@ -71,11 +78,11 @@ To adjust sound, run `sh examples/run.sh mixomat` in another terminal, open `exa
 
 ## Use more than one processor
 
-PM Anywhere automatically selects up to 16 guest processors on native hosts and up to four in a browser with Web Workers. A program needs independent worker threads to benefit. To compare the same program on one CPU, run `./pm -cpus 1 ./APP.EXE` or `pm.exe -cpus 1 APP.EXE`. See the [1.2 measurements](https://github.com/cbratschi/pm-anywhere/blob/main/docs/performance.md#native-comparison-of-11-and-12).
+PM Anywhere automatically selects up to 16 guest processors on native hosts and up to four in a browser with Web Workers. A program needs independent worker threads to benefit. To compare the same program on one CPU, run `./pm -cpus 1 ./APP.EXE` or `.\examples\pm.cmd -cpus 1 APP.EXE`. See the [1.2 measurements](https://github.com/cbratschi/pm-anywhere/blob/main/docs/performance.md#native-comparison-of-11-and-12).
 
 ## Open your own program
 
-- On Windows, drag a trusted OS/2 EXE onto `PMAnywhere.exe`. Use `pm.exe` for console output.
+- On Windows, drag a trusted OS/2 EXE onto `PMAnywhere.exe`. Use `.\examples\pm.cmd` for console output.
 - On Linux or macOS, run `./pm ./APP.EXE`.
 - In the browser, drop an EXE or ZIP onto the desktop. Choose the executable if the archive contains several programs.
 

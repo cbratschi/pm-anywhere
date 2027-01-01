@@ -7,11 +7,11 @@ Start with the executable you plan to support. The controls, optional DLLs and m
 In a source checkout, see `docs/coverage-1.3.md` for the Toolkit comparison
 and a list of Hobbes programs with measured import gaps.
 
-The native `pm` tool lists static host imports without starting the guest or opening a window. In an extracted package use `./pm` on Unix or `.\pm.exe` on Windows. These examples use a Windows checkout.
+The native `pm` tool lists static host imports without starting the guest or opening a window. In an extracted package use `./pm` on Unix or `.\examples\pm.cmd` on Windows. These examples use a Windows checkout.
 
 ```powershell
-.\release\pm.exe -apis .\web\demos\pascal\COAST.EXE
-.\release\pm.exe -audit -member FBROWSER.EXE .\apps\fbrowser.zip
+.\examples\pm.cmd -apis .\web\demos\pascal\COAST.EXE
+.\examples\pm.cmd -audit -member FBROWSER.EXE .\apps\fbrowser.zip
 ```
 
 Use `-member` to choose an EXE or RUN file in a ZIP. Automatic selection considers only EXE files. For example, `pm -audit -member SBCPUSE.RUN apps/sysb095d.zip` inspects the LX helper SysBench uses for CPU load. Pass additional guest DLLs with `-import path\to\library.dll`. The loader resolves calls between guest modules and counts distinct host entry points across the linked set. A module may have been supplied for dynamic loading and never actually used. `-inspect` is the short LX metadata view.
@@ -39,9 +39,9 @@ Run without the companion to see the two unresolved FBCHOOK ordinals. The runtim
 ## Observe trusted guest code
 
 ```powershell
-.\release\pm.exe -audit -headless .\web\demos\pascal\COAST.EXE
-.\release\pm.exe -audit -headless -commands 999 .\apps\edp101b2.zip
-.\release\pm.exe -audit -headless -commands 1,5260 -member SYSBENCH.EXE .\apps\sysb095d.zip
+.\examples\pm.cmd -audit -headless .\web\demos\pascal\COAST.EXE
+.\examples\pm.cmd -audit -headless -commands 999 .\apps\edp101b2.zip
+.\examples\pm.cmd -audit -headless -commands 1,5260 -member SYSBENCH.EXE .\apps\sysb095d.zip
 ```
 
 The first command runs the guest to its first idle point or exit. Start without `-commands` to read the initial menu tree and its numeric IDs in the JSON result. Commands go through the PM command dispatcher. This bypasses mouse hit testing. A guest can ignore a command and return to idle. Always check the expected state.

@@ -19,4 +19,4 @@ I took these four units and their matching resources from my PMApp project. The 
 
 [prepare.go](../prepare.go) puts these units and the resource on a private OS/2 drive. The original guest compiler builds them. The linker includes the required PMApp code in the resulting LX executable. Existing third-party EXEs keep the code with which they were built. No sibling checkout, Git submodule or resource compiler is needed.
 
-To try a local change, run `release/vpc.exe -pmapp internal/vp/pmapp -o release/test.exe web/demos/pascal/HELLO.PAS` from the project root. Rebuild the native tools and WebAssembly to refresh the embedded copy. Regenerate the [standalone demo](../../../docs/pascal.md) after rebuilding WebAssembly.
+To try a local change, run `examples/pm.cmd -vpc -pmapp internal/vp/pmapp -o release/test.exe web/demos/pascal/HELLO.PAS` from the project root. Rebuild the native tools and WebAssembly to refresh the embedded copy. Regenerate the [standalone demo](../../../docs/pascal.md) after rebuilding WebAssembly.

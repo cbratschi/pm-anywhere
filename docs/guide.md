@@ -141,9 +141,9 @@ Choose **Start → Editor+** or **Start → Mixomat** on the browser desktop. Th
 For native Windows examples, run these commands from the project directory after building the launchers.
 
 ```powershell
-.\release\pm.exe -member MIXOMAT.EXE -args '/CHECK' .\apps\mixom200.zip
-.\release\pm.exe -member MIXOMAT.EXE .\apps\mixom200.zip
-.\release\pm.exe -export 'C:\HELLO.XML=edited.xml' .\apps\edp101b2.zip .\examples\hello.xml
+.\examples\pm.cmd -member MIXOMAT.EXE -args '/CHECK' .\apps\mixom200.zip
+.\examples\pm.cmd -member MIXOMAT.EXE .\apps\mixom200.zip
+.\examples\pm.cmd -export 'C:\HELLO.XML=edited.xml' .\apps\edp101b2.zip .\examples\hello.xml
 ```
 
 **Editor+ 1.00 and 1.01 beta 2** use the original text buffer, menu commands and GPI drawing. In 1.01 beta 2, open **Tools → Calc** or select a notebook page from **Options**. Press F2 to save. The example exports the virtual file to a new `edited.xml`. Choose a fresh destination on each run. The source XML stays untouched. For a new document, choose **File → Save as** and give it a virtual filename.
@@ -177,7 +177,7 @@ sh examples/run.sh doom
 sh examples/run.sh mixomat
 ```
 
-The native launcher looks in `apps/`, then the user cache, then downloads the verified archive on demand. To keep a copy in `apps/`, run `./pm -download doom` from the package root or `./release/pm -download doom` from a checkout. In PowerShell, use `pm.exe` or the checkout’s `./scripts/get-apps.ps1 -Doom`.
+The native launcher looks in `apps/`, then the user cache, then downloads the verified archive on demand. To keep a copy in `apps/`, run `./pm -download doom` from the package root or `./release/pm -download doom` from a checkout. In PowerShell, use `.\examples\pm.cmd -download doom` or the checkout’s `./scripts/get-apps.ps1 -Doom`.
 
 To use an existing ZIP outside the package, run `./pm -member DOOM.EXE /path/to/dmos219s.zip` or drop the ZIP on the browser desktop and choose `DOOM.EXE`. The guest sees the original files in `C:\DOOM`. Each launch gets a fresh working directory. Changes made in the guest last for that session. The cached ZIP remains unchanged.
 
@@ -247,9 +247,9 @@ The following commands use a native Windows build.
 
 ```powershell
 .\release\PMAnywhereWeb.exe -playground
-.\release\vpc.exe -ide .\web\demos\pascal\HELLO.PAS
-.\release\vpc.exe -o .\release\hello.exe .\web\demos\pascal\CONSOLE.PAS
-.\release\pm.exe .\release\hello.exe
+.\examples\pm.cmd -vpc -ide .\web\demos\pascal\HELLO.PAS
+.\examples\pm.cmd -vpc -o .\release\hello.exe .\web\demos\pascal\CONSOLE.PAS
+.\examples\pm.cmd .\release\hello.exe
 ```
 
 [Launch VP IDE](https://cbratschi.github.io/pm-anywhere/#vp-ide) to open the original VP2.EXE in its own desktop window. You can also start it from the **VP IDE** shortcut. Press **F2** to save and **F9** to build. The first build prepares PMApp and can take a minute or more. Check the task button for progress. After **Success**, right-click the title bar and choose **Run EXE**. The program opens in a separate window while the IDE stays open. Export saved source from the same menu before closing the IDE.
@@ -262,34 +262,34 @@ Open a terminal in the repository folder and put options before the program name
 
 ```powershell
 # Show the demo using German controls and eComStation styling.
-.\release\pm.exe -lang de -theme ecs
+.\examples\pm.cmd -bitmap -lang de -theme ecs
 
 # Launch a raw OS/2 executable with a selected local image.
-.\release\pm.exe -theme warp3 C:\OS2Apps\BITMAP.EXE C:\Pictures\sample.bmp
+.\examples\pm.cmd -theme warp3 C:\OS2Apps\BITMAP.EXE C:\Pictures\sample.bmp
 
 # Start with the host window manager and a blank viewer.
-.\release\pm.exe -theme native .\apps\bitmap.zip
+.\examples\pm.cmd -theme native .\apps\bitmap.zip
 
 # Run the original console XML parser on a private copy of hello.xml.
-.\release\pm.exe -member SDK/XMLCHECK.EXE .\apps\fbrowser.zip .\examples\hello.xml
+.\examples\pm.cmd -member SDK/XMLCHECK.EXE .\apps\fbrowser.zip .\examples\hello.xml
 
 # Mount examples as D: and open it in File Browser. Repeat -mount for more drives.
-.\release\pm.exe -file-browser -mount "D=.\examples"
+.\examples\pm.cmd -file-browser -mount "D=.\examples"
 
 # Load File Browser without sample documents.
-.\release\pm.exe -member FBROWSER.EXE .\apps\fbrowser.zip
+.\examples\pm.cmd -member FBROWSER.EXE .\apps\fbrowser.zip
 
 # Compare two private copies with different base names.
-.\release\pm.exe -args 'C:\' .\apps\dupefinder.zip .\one.txt .\two.txt
+.\examples\pm.cmd -args 'C:\' .\apps\dupefinder.zip .\one.txt .\two.txt
 
 # Convert two PMMail messages and export a new mailbox.
-.\release\pm.exe -args 'C:\*.MSG C:\INBOX' -export 'C:\INBOX=converted.mbox' .\apps\pmm2ns.zip .\one.msg .\two.msg
+.\examples\pm.cmd -args 'C:\*.MSG C:\INBOX' -export 'C:\INBOX=converted.mbox' .\apps\pmm2ns.zip .\one.msg .\two.msg
 
 # Or answer the program's Source and Dest prompts over standard input.
-.\release\pm.exe -stdin -export 'C:\INBOX=prompted.mbox' .\apps\pmm2ns.zip .\one.msg .\two.msg
+.\examples\pm.cmd -stdin -export 'C:\INBOX=prompted.mbox' .\apps\pmm2ns.zip .\one.msg .\two.msg
 
 # Inspect a program without executing any instructions.
-.\release\pm.exe -inspect -member FBROWSER.EXE .\apps\fbrowser.zip
+.\examples\pm.cmd -inspect -member FBROWSER.EXE .\apps\fbrowser.zip
 ```
 
 Additional documents go to the root of C: by default. Use `-import` to add files before the program name. File Browser opens the first explicit `-mount` drive or `C:\`. Other programs receive the first document as an argument, for example `C:\HELLO.XML`. Use `-args` to override the command line or open a remembered or writable drive. Use `-headless` to stop at the first idle PM message wait, `-trace` to log API calls and `-h` to list flags.
@@ -306,9 +306,11 @@ DupeFinder and PMM2NS request read/write handles. Import their inputs into virtu
 | [ecs](ecs.png) | eComStation 1.2 style with smooth, DPI-scaled metallic buttons |
 | native | Host decorations, menu and themed toolbar buttons |
 
-In a current macOS source build, open **PM Anywhere** in the top menu bar
-to change the scale, window style or language, or to import a file. Scale
-starts at 150% and can be set from 100% to 200%. In the OS/2 themes the
+In 1.4, click the window icon at the top left of an OS/2 frame on Windows or
+Linux and choose **Scale**. Select **Automatic** to follow the display or
+choose a fixed percentage from 100% to 200%. On macOS, open **PM Anywhere**
+in the top menu bar to change the scale, window style or language, or to
+import a file. The initial Mac scale is 150%. In the OS/2 themes the
 window icon opens the system menu. The application keeps its own menus in
 the window. Select the caption of a conditional cascade to run its default
 command or the framed arrow to open its submenu. Press Esc to dismiss one
@@ -338,7 +340,7 @@ PM Anywhere bundles **[Workplace Sans](https://www.altsan.org/creative/fonts/wor
 Supply font files with `-font` before launching a guest. The first family replaces the default WarpSans request for this session. Repeat the option for a matching bold or italic face or for other families that a program requests by name. The launchers read only files you select. A guest cannot open a host font path.
 
 ```powershell
-.\release\pm.exe -font "$env:WINDIR\Fonts\arial.ttf" -font-info
+.\examples\pm.cmd -font "$env:WINDIR\Fonts\arial.ttf" -font-info
 .\release\PMAnywhere.exe -font "$env:WINDIR\Fonts\arial.ttf" -font "$env:WINDIR\Fonts\arialbd.ttf" -file-browser
 .\release\PMAnywhereWeb.exe -font "$env:WINDIR\Fonts\cambria.ttc" -file-browser
 ```
@@ -349,20 +351,20 @@ Supported inputs include TrueType, OpenType outlines supported by Go's sfnt read
 
 ### Optional original WarpSans
 
-**First test version in 1.1.** The scalable outlines can still show differences in letter shapes and spacing at small sizes. To compare the same File Browser window with the bundled fallback, run `./pm -workplace -file-browser` on macOS or Linux, or `pm.exe -workplace -file-browser` on Windows. This leaves your private font cache intact.
+**First test version in 1.1.** The scalable outlines can still show differences in letter shapes and spacing at small sizes. To compare the same File Browser window with the bundled fallback, run `./pm -workplace -file-browser` on macOS or Linux, or `.\examples\pm.cmd -workplace -file-browser` on Windows. This leaves your private font cache intact.
 
 If you have a licensed OS/2 or eComStation installation with the supported display resources, copy its `DSPRES.DLL` to a private folder outside this repository. Run the importer once, then restart the native application or the local web launcher.
 
 ```powershell
 go run ./cmd/warpfont "C:\OS2Files\DSPRES.DLL"
-.\release\pm.exe -font-info
+.\examples\pm.cmd -font-info
 .\release\PMAnywhere.exe -file-browser
 .\release\PMAnywhereWeb.exe -file-browser
 ```
 
 The importer reads four 9-point bitmap resources, regular and bold at 96 and 120 dpi. It saves CP850 glyphs and metrics to `PM Anywhere/warpsans.bin` under the user's configuration directory. On Windows this is `%APPDATA%\PM Anywhere\warpsans.bin`. It never runs the DLL. A missing or invalid cache selects the bundled fallback.
 
-`pm.exe -font-info` shows the selected family. The local web launcher prints its selection and the browser console reports the family actually loaded. Only the loopback launcher offers the validated cache to its page. The build never copies it into `web`. Use `-workplace` on any launcher to force the bundled font for one run.
+`.\examples\pm.cmd -font-info` shows the selected family. The local web launcher prints its selection and the browser console reports the family actually loaded. Only the loopback launcher offers the validated cache to its page. The build never copies it into `web`. Use `-workplace` on any launcher to force the bundled font for one run.
 
 With a valid cache, PM Anywhere builds scalable strokes locally from the four IBM screen fonts. The curves are reconstructions. The original bitmaps supply each character's advance and baseline. Small adjustments within a character cell improve pairs such as `at` and `Ta` without moving the caret or changing the line width. The local web launcher and native app use the same spacing. The Warp 4 title uses the bold face. The guest sees a 96 dpi display.
 
@@ -388,8 +390,9 @@ see one another's data. For a complete installation, see
 
 ## Native application launcher and saved workspaces
 
-Run `pm -launcher` directly, `sh examples/run.sh launcher` from a macOS or
-Linux checkout, or `.\release\PMAnywhere.exe -launcher` from a Windows build.
+Run `./pm` in an extracted macOS or Linux package or double-click
+`PMAnywhere.exe` on Windows. From a checkout, use `sh examples/run.sh launcher`
+or `.\release\PMAnywhere.exe`. Use `-launcher` when adding launcher options.
 The launcher uses the PM notebook, push buttons, scrollbars and drop-down
 frames. Original program icons share one display size. On macOS the
 workplace caption and system menu use the selected PM theme. At small

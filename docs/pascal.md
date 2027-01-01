@@ -117,7 +117,7 @@ Use **Save PAS** for the source and **Save EXE** for the compiled OS/2 program. 
 
 ### Local Afterglow launchers
 
-On Windows, open `examples\VPAfterglow.cmd` to load the source in VP2 or `examples\Afterglow.cmd` to run the same bundled demo as the browser preview. To try a private build in a checkout, run `.\release\PMAnywhere.exe .\apps\COAST.EXE` explicitly. The IDE launcher uses `VPIDE.exe` in the package root or the checkout's `release/` folder so Windows opens only the VIO editor. The separate `vpc.exe` keeps its command-line output.
+On Windows, open `examples\VPAfterglow.cmd` to load the source in VP2 or `examples\Afterglow.cmd` to run the same bundled demo as the browser preview. To try a private build in a checkout, run `.\release\PMAnywhere.exe .\apps\COAST.EXE` explicitly. The IDE launcher opens the VIO editor through `PMAnywhere.exe -vpc -ide`. Use `.\examples\pm.cmd -vpc` for compiler output in your terminal.
 
 On Linux and macOS the extracted native package includes the toolchain. Both example launchers use the bundled files, even when a previous build is present in `apps/`. To try your own build, run the last three commands from an extracted package. In a checkout, use `./release/vpc` and `./release/pm`.
 
@@ -145,8 +145,8 @@ Inside the playground, choose **VP IDE** to open the current buffer. **F2** save
 The native host opens VP2 from the bundled distribution and waits for the first build to prepare any missing units. Its title bar shows elapsed time during compilation. Close the host window after saving and compiling to export the named files. The export switches are optional and accept new destinations only.
 
 ```powershell
-.\release\vpc.exe -ide -save-source .\edited.pas -o .\release\edited.exe .\web\demos\pascal\HELLO.PAS
-.\release\pm.exe .\release\edited.exe
+.\examples\pm.cmd -vpc -ide -save-source .\edited.pas -o .\release\edited.exe .\web\demos\pascal\HELLO.PAS
+.\examples\pm.cmd .\release\edited.exe
 ```
 
 Press **Alt+X** in VP2 to exit. If you edited the current file, VP2 asks whether to save it. **Escape** cancels the exit. **F2** saves to the virtual drive. Export the source before leaving if you need the file outside the session.
@@ -158,9 +158,9 @@ PM Anywhere 1.0 supports editing, building and running the supplied examples in 
 ## Command line
 
 ```powershell
-.\release\vpc.exe -o .\release\hello.exe .\web\demos\pascal\CONSOLE.PAS
-.\release\pm.exe .\release\hello.exe
-.\release\vpc.exe -o .\release\coast.exe .\web\demos\pascal\COAST.PAS
+.\examples\pm.cmd -vpc -o .\release\hello.exe .\web\demos\pascal\CONSOLE.PAS
+.\examples\pm.cmd .\release\hello.exe
+.\examples\pm.cmd -vpc -o .\release\coast.exe .\web\demos\pascal\COAST.PAS
 .\release\PMAnywhere.exe .\release\coast.exe
 ```
 
@@ -179,7 +179,7 @@ After a successful setup, the online desktop and playground can reuse the compil
 
 ## Optional developer overrides
 
-Run `release\vpc.exe -pmapp internal\vp\pmapp -o release\example.exe web\demos\pascal\HELLO.PAS` to compile against working files. The directory can contain `src/` and `res/` or the original flat layout.
+Run `.\examples\pm.cmd -vpc -pmapp internal\vp\pmapp -o release\example.exe web\demos\pascal\HELLO.PAS` to compile against working files. The directory can contain `src/` and `res/` or the original flat layout.
 
 On Windows, `scripts\setup-vp.ps1 -IDE` creates an optional reusable `apps/vp21-local.zip` after the native dependencies are built. It refuses to overwrite an existing cache. Omit `-IDE` for the compiler alone. Use `-pack FILE` with vpc to select a private kit or the original archive explicitly. Native launchers skip an outdated automatic cache, leaving it untouched. Kits prepared explicitly from an extracted compiler or a PMApp override remain local development installations. To use an older kit, select its path explicitly.
 
