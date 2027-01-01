@@ -292,26 +292,35 @@ func BenchmarkDiveIndexedBlit(b *testing.B) {
     )
 
     cases := []struct {
-        name  string
-        scale int
+        name    string
+        scale   int
+        release bool
     }{{
         name:  "original",
         scale: original,
     }, {
         name:  "doubled",
         scale: doubled,
+    }, {
+        name:    "upload-original",
+        scale:   original,
+        release: true,
+    }, {
+        name:    "upload-doubled",
+        scale:   doubled,
+        release: true,
     }}
 
     for _, tc := range cases {
         b.Run(tc.name, func(b *testing.B) {
-            benchmarkDiveScale(b, tc.scale)
+            benchmarkDiveScale(b, tc.scale, tc.release)
         })
     }
 }
 
 // benchmarkDiveScale measures one indexed VGA blit at the given integer
-// scale. Buffer allocation and palette index setup precede the timed loop.
-func benchmarkDiveScale(b *testing.B, scale int) {
+// scale. A synchronous display can release its source after each upload.
+func benchmarkDiveScale(b *testing.B, scale int, release bool) {
     const (
         width     = 320 // Standard low-resolution VGA mode, in pixels.
         height    = 200
@@ -351,11 +360,28 @@ func benchmarkDiveScale(b *testing.B, scale int) {
         visible: []image.Rectangle{target},
     }
 
+    //prepare the current and previous frames before timing steady-state blits
+    const warmupFrames = 2
+
+    for range warmupFrames {
+        if rc := m.diveBlitImage(params{handle, id, diveScreenBuffer}); rc != rcOK {
+            b.Fatalf("warmup DiveBlitImage returned %#x", rc)
+        }
+
+        if release {
+            m.ReleaseVideoFrame(m.Drawing)
+        }
+    }
+
     b.ReportAllocs()
 
     for b.Loop() {
         if rc := m.diveBlitImage(params{handle, id, diveScreenBuffer}); rc != rcOK {
             b.Fatalf("DiveBlitImage returned %#x", rc)
+        }
+
+        if release {
+            m.ReleaseVideoFrame(m.Drawing)
         }
     }
 }

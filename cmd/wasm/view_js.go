@@ -819,6 +819,8 @@ func view(first bool) map[string]any {
         if d.Image != lastBitmap {
             result["pixels"] = uploadPixels(d.Image, d.Opaque)
             lastBitmap = d.Image
+
+            guest.ReleaseVideoFrame(d)
         }
 
         result["rect"] = []any{d.X, d.Y, d.W, d.H}

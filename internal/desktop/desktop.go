@@ -1295,7 +1295,10 @@ func (w *window) paintFrame() {
 
     w.surface.video = w.videoInput
 
-    w.surface.render(m.DisplayDrawing(), w.dpi, worker)
+    drawing := m.DisplayDrawing()
+
+    w.surface.render(drawing, w.dpi, worker)
+    m.ReleaseVideoFrame(drawing)
     w.renderClient()
     w.updateClientPointer()
     w.renderTool()

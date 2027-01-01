@@ -34,7 +34,7 @@ func (m *Machine) batchDiveIndexed(
     src, dst *diveImage,
     pixels, line []byte,
     frame *image.RGBA,
-    opaque divePalette,
+    opaque *divePalette,
     contiguous, doubled bool,
 ) {
     const (
@@ -44,6 +44,7 @@ func (m *Machine) batchDiveIndexed(
     )
 
     first, repeat := 0, scaled
+    scratch := &m.display.scratch
 
     var columns []int32
 
@@ -55,14 +56,17 @@ func (m *Machine) batchDiveIndexed(
             first, repeat = b.source.Min.X, double
 
         default:
-            columns = make([]int32, bounds.Dx())
+            scratch.nativeColumns = scratchSpace(scratch.nativeColumns, bounds.Dx())
+            columns = scratch.nativeColumns
+            scratch.columns = b.sourceColumns(bounds, scratch.columns)
 
-            for i, x := range b.sourceColumns(bounds) {
+            for i, x := range scratch.columns {
                 columns[i] = int32(x)
             }
     }
 
-    rows := make([]int32, bounds.Dy())
+    scratch.nativeRows = scratchSpace(scratch.nativeRows, bounds.Dy())
+    rows := scratch.nativeRows
 
     for i := range rows {
         rows[i] = int32(b.sourceRow(bounds.Min.Y + i))
@@ -82,7 +86,7 @@ func (m *Machine) batchDiveIndexed(
         line:         line,
         rgba:         frame.Pix,
         source:       &m.display.source,
-        opaque:       &opaque,
+        opaque:       opaque,
     }))
 
     m.display.indexedBatches++

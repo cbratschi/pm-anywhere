@@ -32,6 +32,8 @@ type diveDisplay struct {
     uninterrupted       uintptr   // Instructions since the last main-thread import.
     indexedBatches      int       // Successful single-crossing indexed screen writes.
     blitter             diveBlitter
+    scratch             diveWorkspace
+    frames              videoFrames
     held                map[int]event       // WM_CHAR presses awaiting release, keyed by PC scan code.
     buttons             [mouseButtons]event // Button releases owed to the video client.
     motionSerial        uint64              // Last physical WM_MOUSEMOVE queued during a render turn.
@@ -273,7 +275,7 @@ func (m *Machine) presentVideo() {
     }
 
     w, h := systemValue(svCxScreen), systemValue(svCyScreen)
-    frame := image.NewRGBA(image.Rect(0, 0, w, h))
+    frame := d.frames.next(image.Pt(w, h), m.Drawing, true)
     pixels := frame.Pix
 
     uc(memRead(m.handle, diveBase, &pixels[0], uintptr(len(pixels))))
@@ -284,7 +286,7 @@ func (m *Machine) presentVideo() {
 
     size := m.sizes[m.clientHWND]
 
-    m.setClientDrawing(&Drawing{
+    m.publishVideoFrame(&Drawing{
         Image:   frame,
         W:       min(w, size[0]),
         H:       min(h, size[1]),
@@ -333,6 +335,7 @@ func (m *Machine) stopVideo() {
 
     d.preparing = nullHandle
     d.videoID = nullHandle
+    d.frames = videoFrames{}
     d.motionSerial = 0
     d.presented = false
     d.polls = 0

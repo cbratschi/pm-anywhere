@@ -251,8 +251,17 @@ func (m *Machine) diveBlitImage(p params) int {
         b.visible = []image.Rectangle{bounds}
     }
 
-    pixels := m.read(src.address, src.stride * src.size.Y)
-    line := make([]byte, bounds.Dx() * divePixelBytes)
+    scratch := &d.scratch
+    size := src.stride * src.size.Y
+
+    check(size > 0 && size <= maxFile, "oversize DIVE source")
+
+    scratch.pixels = scratchSpace(scratch.pixels, size)
+    scratch.line = scratchSpace(scratch.line, bounds.Dx() * divePixelBytes)
+    pixels, line := scratch.pixels, scratch.line
+
+    uc(memRead(m.handle, uint64(src.address), &pixels[0], uintptr(size)))
+
     complete := b.full || len(b.visible) == 1 && bounds.In(b.visible[0])
     indexed := screen && src.format == diveLUT8
     forward := indexed && b.invert & diveFlipX == 0
@@ -261,19 +270,13 @@ func (m *Machine) diveBlitImage(p params) int {
         b.target.Dx() == doubleWidth * b.source.Dx()
 
     var frame *image.RGBA
-    var opaque divePalette
+
+    opaque := &scratch.palette
+
     var columns []int
 
     if screen {
-        frame = image.NewRGBA(image.Rectangle{Max: bounds.Size()})
-
-        if !complete && m.Drawing != nil {
-            previous, ok := m.Drawing.Image.(*image.RGBA)
-
-            if ok && previous.Bounds() == frame.Bounds() {
-                copy(frame.Pix, previous.Pix)
-            }
-        }
+        frame = d.frames.next(bounds.Size(), m.Drawing, complete)
     }
 
     if indexed {
@@ -287,7 +290,8 @@ func (m *Machine) diveBlitImage(p params) int {
         m.batchDiveIndexed(b, bounds, src, dst, pixels, line, frame, opaque, contiguous, doubled)
     } else {
         if !contiguous && !doubled {
-            columns = b.sourceColumns(bounds)
+            scratch.columns = b.sourceColumns(bounds, scratch.columns)
+            columns = scratch.columns
         }
 
         for _, visible := range b.visible {
@@ -329,13 +333,13 @@ func (m *Machine) diveBlitImage(p params) int {
                         first := b.source.Min.X + part.Min.X - b.target.Min.X
                         indices := data[first : first + part.Dx()]
 
-                        diveIndexedLine(row, client, indices, &d.source, &opaque)
+                        diveIndexedLine(row, client, indices, &d.source, opaque)
                     } else if doubled {
                         indices := data[b.source.Min.X:b.source.Max.X]
 
-                        diveDoubledLine(row, client, indices, &d.source, &opaque)
+                        diveDoubledLine(row, client, indices, &d.source, opaque)
                     } else if indexed {
-                        diveScaledLine(row, client, data, span, &d.source, &opaque)
+                        diveScaledLine(row, client, data, span, &d.source, opaque)
                     } else {
                         diveBufferLine(row, data, span, src.format, dst.format, &d.source)
 
@@ -360,7 +364,7 @@ func (m *Machine) diveBlitImage(p params) int {
         d.videoID = p[1]
         d.presented = true
 
-        m.setClientDrawing(&Drawing{
+        m.publishVideoFrame(&Drawing{
             Image:  frame,
             video:  d.images[p[1]],
             Opaque: complete,
@@ -376,8 +380,8 @@ func (m *Machine) diveBlitImage(p params) int {
 
 // sourceColumns computes horizontal samples once for the entire target.
 // Clipping must preserve the original scale and reflection origin.
-func (b *diveBlitter) sourceColumns(bounds image.Rectangle) []int {
-    columns := make([]int, bounds.Dx())
+func (b *diveBlitter) sourceColumns(bounds image.Rectangle, buffer []int) []int {
+    columns := scratchSpace(buffer, bounds.Dx())
 
     for i := range columns {
         left := (bounds.Min.X + i - b.target.Min.X) * b.source.Dx() / b.target.Dx()
