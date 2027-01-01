@@ -2,6 +2,7 @@
 
 // Exercise public or private desktops through normal mouse and keyboard events.
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
@@ -4356,6 +4357,87 @@ async function checkListArrow(frame, overflow) {
 }
 
 /**
+ * Opens the optional original self-extractor in an offline browser. The
+ * temporary splash must give way to a live, centered wizard. Go back from
+ * the license page without accepting terms and confirm only the exit.
+ * @param {import('playwright').Page} page Offline demo desktop.
+ */
+async function warpIN(page) {
+    const file = 'warpin-1-0-26.zip';
+    const expected = '87f68e4cce4a8a6d87505b7f90ed1c5b7dddfdf72a8e2cc0f8a9378d0b9b2199';
+    const data = fs.readFileSync(path.join(process.env.PMANYWHERE_TEST_WARPIN, file));
+    const startupTimeout = 90000; // Milliseconds for cold guest decompression and splash timers.
+    const rounding = 1; // One CSS pixel for opposite edges rounded to device pixels.
+
+    assert.equal(createHash('sha256').update(data).digest('hex'), expected);
+
+    const [frame] = await Promise.all([
+        page.waitForEvent('frameattached'),
+        page
+            .locator('#file')
+            .setInputFiles({ name: file, mimeType: 'application/zip', buffer: data }),
+    ]);
+
+    /**
+     * Waits for guest text on a stable page before dispatching any clicks.
+     * @param {string} text Visible phrase in the expected prompt.
+     */
+    async function shown(text) {
+        await frame.waitForFunction(
+            /**
+             * Checks the current paint runs after the guest finishes a startup slice.
+             * @param {string} phrase Expected text in the guest window.
+             * @returns {boolean} Whether the guest has painted the requested page.
+             */
+            (phrase) =>
+                typeof guest !== 'undefined' &&
+                !guest?.busy &&
+                guest?.canvas?.runs
+                    .map((run) => run[3])
+                    .join('')
+                    .includes(phrase),
+            text,
+            { timeout: startupTimeout },
+        );
+    }
+
+    const welcome = 'Welcome to WarpIN!';
+
+    await shown(welcome);
+
+    const host = await frame.frameElement();
+    const area = await page.locator('#workspace').boundingBox();
+
+    await page.waitForFunction(
+        /**
+         * Compares the frame center with the workspace center after the splash closes.
+         * @param {object} geometry Frame element, workspace bounds and CSS pixel tolerance.
+         * @returns {boolean} Whether both center coordinates match within that tolerance.
+         */
+        ({ host, area, rounding }) => {
+            const box = host.getBoundingClientRect();
+
+            return (
+                Math.abs(box.x - area.x + (box.width - area.width) / 2) <= rounding &&
+                Math.abs(box.y - area.y + (box.height - area.height) / 2) <= rounding
+            );
+        },
+        { host, area, rounding },
+    );
+    await clickLabel(frame, 'Next \x10');
+    await shown('GNU GENERAL PUBLIC LICENSE');
+    await clickLabel(frame, '\x11 Back');
+    await shown(welcome);
+    await clickLabel(frame, 'Cancel');
+    await shown('Are you sure you wish');
+
+    const closed = page.waitForEvent('framedetached', (removed) => removed === frame);
+
+    await clickLabel(frame, 'Yes');
+    await closed;
+}
+
+/**
  * Imports a local PMCHECK.EXE and tests list navigation and SHORT boundaries.
  * @param {import('playwright').Page} page Offline demo desktop.
  */
@@ -4803,7 +4885,7 @@ async function exercise(browser, check, locale) {
             );
         }
 
-        if (![playground, fileBrowser, bitmapViewer, pmWorkers, pmCheck].includes(check)) {
+        if (![playground, fileBrowser, bitmapViewer, pmWorkers, pmCheck, warpIN].includes(check)) {
             const sessions = await page.locator('iframe').count();
             const action = touch ? 'tap' : 'click';
 
@@ -4944,6 +5026,13 @@ async function main() {
 
             if (process.env.PMANYWHERE_TEST_PMCHECK) {
                 checks.push(pmCheck);
+            }
+
+            if (
+                process.env.PMANYWHERE_TEST_WARPIN &&
+                fs.existsSync(path.join(process.env.PMANYWHERE_TEST_WARPIN, 'warpin-1-0-26.zip'))
+            ) {
+                checks.push(warpIN);
             }
         }
 

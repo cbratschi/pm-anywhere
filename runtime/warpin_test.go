@@ -46,6 +46,15 @@ func installerTools(t *testing.T, dir string) map[string][]byte {
     return files
 }
 
+// shellInstallPath is the expected guest destination. shellPackage and
+// shellPackageHash identify the private, unmodified WPI used for both
+// command-line and graphical installations.
+const (
+    shellInstallPath = "C:\\TOOLS\\4OS2\\"
+    shellPackage     = "4os2_5.00.0.wpi"
+    shellPackageHash = "5acb2ae5d456ae0f0cf5f680581493224d90094ccba4dac83d4daa1cd6599fc4"
+)
+
 // TestWarpINInstallation runs the original WIC 1.0.26 and 4OS/2 5.00.0
 // on a disposable guest drive. No WPI parsing or installer actions take
 // place on the host. The private directory also needs PM Cmd as CMD.EXE.
@@ -64,18 +73,11 @@ func TestWarpINInstallation(t *testing.T) {
 
     defer drive.Close()
 
-    const (
-        config      = "REM WarpIN test\r\nSET PATH=C:\\;C:\\WIC;\r\nLIBPATH=C:\\WIC;\r\n"
-        archive     = "4os2_5.00.0.wpi"
-        archiveHash = "5acb2ae5d456ae0f0cf5f680581493224d90094ccba4dac83d4daa1cd6599fc4"
-        installed   = "C:\\TOOLS\\4OS2\\"
-        shellHash   = "a1e3aa5c821fbc73b3ad6f064d607bd8cb0a441c8c3d9ed9025687d4d915387a"
-        dllHash     = "5d40ba3b505ee06a6c7b477803824e7f140fff1961d1f1c5fc109fcdda505bfd"
-    )
+    const config = "REM WarpIN test\r\nSET PATH=C:\\;C:\\WIC;\r\nLIBPATH=C:\\WIC;\r\n"
 
     files := installerTools(t, dir)
     files["C:\\CONFIG.SYS"] = []byte(config)
-    files["C:\\4OS2.WPI"] = checkedInstallerFile(t, dir, archive, archiveHash)
+    files["C:\\4OS2.WPI"] = checkedInstallerFile(t, dir, shellPackage, shellPackageHash)
 
     for name, data := range files {
         if _, err := drive.Put(name, data); err != nil {
@@ -108,7 +110,7 @@ func TestWarpINInstallation(t *testing.T) {
 
         screen := runInstaller(t, empty, install)
 
-        if !strings.Contains(screen, "SYS0002:") || empty.HasPath(installed + "4START.CMD") {
+        if !strings.Contains(screen, "SYS0002:") || empty.HasPath(shellInstallPath + "4START.CMD") {
             t.Fatal("failed package command did not produce the expected diagnostic", screen)
         }
     })
@@ -118,16 +120,29 @@ func TestWarpINInstallation(t *testing.T) {
     runInstaller(t, drive, "-L")
     runInstaller(t, drive, "-?")
 
+    verifyShellInstallation(t, drive, config)
+}
+
+// verifyShellInstallation checks extracted binaries, command actions, the
+// boot configuration and the installed interpreter after a snapshot restore.
+func verifyShellInstallation(t *testing.T, drive *Drive, config string) {
+    t.Helper()
+
+    const (
+        shellHash = "a1e3aa5c821fbc73b3ad6f064d607bd8cb0a441c8c3d9ed9025687d4d915387a"
+        dllHash   = "5d40ba3b505ee06a6c7b477803824e7f140fff1961d1f1c5fc109fcdda505bfd"
+    )
+
     for name, hash := range map[string]string{"4OS2.EXE": shellHash, "JPOS2DLL.DLL": dllHash} {
-        if fmt.Sprintf("%x", sha256.Sum256(drive.files[installed + name])) != hash {
+        if fmt.Sprintf("%x", sha256.Sum256(drive.files[shellInstallPath + name])) != hash {
             t.Fatalf("installed %s differs from the original", name)
         }
     }
 
     for _, name := range []string{"4OS2.INI", "4START.CMD"} {
-        data := drive.files[installed + name]
+        data := drive.files[shellInstallPath + name]
 
-        if len(data) == 0 || !bytes.Equal(data, drive.files[installed + name + ".SAMPLE"]) {
+        if len(data) == 0 || !bytes.Equal(data, drive.files[shellInstallPath + name + ".SAMPLE"]) {
             t.Fatalf("the command interpreter did not copy %s", name)
         }
     }
@@ -208,7 +223,6 @@ func checkInstalledShell(t *testing.T, drive *Drive) {
     const (
         modifiers    = 0 // Plain VIO keys.
         success      = 0 // Explicit EXIT status.
-        installed    = "C:\\TOOLS\\4OS2\\"
         libraryCount = 1 // The shell loads JPOS2DLL on demand.
     )
 
@@ -220,7 +234,7 @@ func checkInstalledShell(t *testing.T, drive *Drive) {
 
     defer m.Close()
 
-    if m.Name != installed + "4OS2.EXE" || len(m.Image.libraries) != 0 {
+    if m.Name != shellInstallPath + "4OS2.EXE" || len(m.Image.libraries) != 0 {
         t.Fatal("unexpected executable path or premature DLL initialization", m.Name)
     }
 
@@ -244,7 +258,7 @@ func checkInstalledShell(t *testing.T, drive *Drive) {
     screen := shellScreen(t, m)
 
     if !strings.Contains(screen, "4OS2 5.00.0") || strings.Contains(screen, "Warning:") ||
-        len(m.Image.libraries) != libraryCount || m.Image.libraries[0].name != installed + "JPOS2DLL.DLL" {
+        len(m.Image.libraries) != libraryCount || m.Image.libraries[0].name != shellInstallPath + "JPOS2DLL.DLL" {
         t.Fatal("installed shell failed to initialize", screen)
     }
 

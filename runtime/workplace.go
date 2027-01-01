@@ -130,7 +130,8 @@ func (m *Machine) objectProperties(obj *workplaceObject, setup string, replaced 
                     return nil, false
                 }
 
-            case "EXENAME", "PARAMETERS", "PROGTYPE", "STARTUPDIR":
+            case "EXENAME", "PARAMETERS", "PROGTYPE", "STARTUPDIR", "ASSOCFILTER", "ASSOCTYPE":
+                //WPProgram associations stay with the virtual object
                 if obj.class != wpProgram {
                     return nil, false
                 }
