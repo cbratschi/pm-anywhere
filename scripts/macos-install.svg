@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="620" height="290" viewBox="0 0 620 290">
+    <title>Drag PM Anywhere to Applications</title>
+    <rect width="620" height="290" fill="#f3f3f5"/>
+    <!-- The raised edge uses the same light and dark strokes as the PM caption. -->
+    <path fill="#555" d="M273 114h44V98l32 29-32 29v-16h-44z"/>
+    <path fill="#fff" d="M274 115h44v-15l29 27-29 27v-15h-44z"/>
+    <path fill="#77779b" d="M276 117h44v-12l24 22-24 22v-12h-44z"/>
+    <path fill="#454565" d="M344 127l-24 22v-12h-44v-2h46v10l20-18z"/>
+</svg>
