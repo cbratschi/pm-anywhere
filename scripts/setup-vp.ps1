@@ -34,13 +34,13 @@ Push-Location -LiteralPath $root
 try {
     New-Item -ItemType Directory -Path release, apps -Force | Out-Null
 
-    go build -trimpath -o release/vpc.exe ./cmd/vpc
+    go build -trimpath -ldflags '-H=windowsgui -X main.windowed=yes' -o release/PMAnywhere.exe ./cmd/pm
 
     if ($LASTEXITCODE) {
-        throw 'Could not build vpc.exe'
+        throw 'Could not build PMAnywhere.exe'
     }
 
-    .\release\vpc.exe @options
+    & "$root\examples\pm.cmd" -vpc @options
 
     if ($LASTEXITCODE) {
         throw 'Could not prepare the private VP cache'

@@ -44,13 +44,13 @@ STATIC = (
     'vendor/go-fonts.txt', 'vendor/go-license.txt', 'vendor/workplace-sans.txt',
 )
 WINDOWS = (
-    'PMAnywhere.exe', 'PMAnywhereWeb.exe', 'pm.exe', 'vpc.exe', 'VPIDE.exe',
+    'PMAnywhere.exe', 'PMAnywhereWeb.exe',
     'tk/libtk9.0.3.zip', 'tk/tcl_library.zip', 'tk/tcl90.dll', 'tk/tcl9tk90.dll',
     'tk/libtommath.dll', 'tk/zlib1.dll', 'tk/distribution-license.txt',
 )
 LAUNCHERS = (
-    'Afterglow', 'BitmapViewer', 'Controls', 'Doom', 'EditorPlus', 'FileBrowser', 'Mixomat', 'PascalPlayground',
-    'PMView', 'SoundBlasterCheck', 'Sysbench', 'VirtualPascal', 'VPAfterglow', 'WebDesktop',
+    'Afterglow', 'BitmapViewer', 'CommandPrompt', 'Controls', 'Doom', 'EditorPlus', 'FileBrowser', 'Mixomat', 'PascalPlayground',
+    'pm', 'PMView', 'SoundBlasterCheck', 'Sysbench', 'VirtualPascal', 'VPAfterglow', 'WebDesktop',
 )
 ENGINES = {
     f'unicorn-{VERSION}.zip': (SOURCE['url'], SOURCE['sha256']),
@@ -325,7 +325,7 @@ def main():
 
         common.update(examples)
 
-        for name in ('NOTES.TXT', 'hello.xml'):
+        for name in ('NOTES.TXT', 'hello.xml', 'pascal/PMCMD.PAS'):
             common['examples/' + name] = ROOT / 'examples' / name
 
         windows = {name: BUILD / name for name in WINDOWS}

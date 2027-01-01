@@ -8,12 +8,12 @@ if exist "%root%\go.mod" (
     set "bin=%root%\release"
 )
 
-if not exist "%bin%\VPIDE.exe" (
-    echo VPIDE.exe is missing. In a source checkout, run scripts\build.ps1 first.
+if not exist "%bin%\PMAnywhere.exe" (
+    echo PMAnywhere.exe is missing. In a source checkout, run scripts\build.ps1 first.
 
     pause
 
     exit /b 1
 )
 
-"%bin%\VPIDE.exe" -launch %* -ide "%root%\web\demos\pascal\COAST.PAS"
+"%bin%\PMAnywhere.exe" -launch -vpc %* -ide "%root%\web\demos\pascal\COAST.PAS"

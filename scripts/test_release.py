@@ -20,6 +20,32 @@ from release_checks import (
 class ReleaseChecks(unittest.TestCase):
     """Keep the public archive, demo and upload directory independent of the build host."""
 
+    def test_windows_entry_points(self):
+        """Ship a single native program, the web server and working command shortcuts."""
+        executables = {name for name in package.WINDOWS if name.endswith('.exe')}
+
+        self.assertEqual(executables, {'PMAnywhere.exe', 'PMAnywhereWeb.exe'})
+        self.assertTrue({'pm', 'CommandPrompt', 'BitmapViewer', 'Controls', 'VirtualPascal'} <= set(package.LAUNCHERS))
+
+        for name in package.LAUNCHERS:
+            with self.subTest(launcher=name):
+                script = (package.ROOT / 'examples' / f'{name}.cmd').read_bytes()
+
+                self.assertNotIn(b'\n', script.replace(b'\r\n', b''))
+                self.assertNotRegex(script.lower(), rb'\\(?:pm|vpide|vpc)\.exe\b')
+
+        for name, mode in {
+            'pm': '-console',
+            'CommandPrompt': '-cmd',
+            'BitmapViewer': '-bitmap',
+            'VirtualPascal': '-vpc',
+            'VPAfterglow': '-vpc',
+        }.items():
+            script = (package.ROOT / 'examples' / f'{name}.cmd').read_text()
+
+            self.assertIn('PMAnywhere.exe', script)
+            self.assertIn(mode, script)
+
     def test_hosted_build_links(self):
         """Changing only a dependency must invalidate every page's script URLs."""
         pages = {

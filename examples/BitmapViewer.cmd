@@ -24,4 +24,4 @@ if not exist "%root%\apps\bitmap.zip" (
     exit /b 1
 )
 
-"%bin%\PMAnywhere.exe" -launch %*
+"%bin%\PMAnywhere.exe" -launch -bitmap %*

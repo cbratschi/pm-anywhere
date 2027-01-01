@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 def runtime_path():
     """Locate the packaged host or the checkout's native build."""
-    name = 'pm.exe' if os.name == 'nt' else 'pm'
+    name = 'PMAnywhere.exe' if os.name == 'nt' else 'pm'
     folder = ROOT / 'release' if (ROOT / 'go.mod').exists() else ROOT
 
     return folder / name
@@ -36,7 +36,12 @@ def scenario(value):
 
 def probe(args, commands):
     """Collect a JSON report or retain a timeout or loader error as evidence."""
-    command = [str(args.pm), '-audit']
+    command = [str(args.pm)]
+
+    if args.pm.name.casefold() == 'pmanywhere.exe':
+        command.append('-console')
+
+    command.append('-audit')
 
     if args.member:
         command.extend(['-member', args.member])

@@ -1,4 +1,4 @@
-# Build both Windows launchers and run all tests using the local guest engine.
+# Build the shared Windows launcher and run all tests using the local guest engine.
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -19,24 +19,6 @@ try {
 
     if ($LASTEXITCODE) {
         throw 'Tests failed'
-    }
-
-    go build -trimpath -o release/vpc.exe ./cmd/vpc
-
-    if ($LASTEXITCODE) {
-        throw 'Pascal launcher build failed'
-    }
-
-    go build -trimpath -ldflags '-H=windowsgui -X main.windowed=yes' -o release/VPIDE.exe ./cmd/vpc
-
-    if ($LASTEXITCODE) {
-        throw 'Virtual Pascal IDE launcher build failed'
-    }
-
-    go build -trimpath -o release/pm.exe ./cmd/pm
-
-    if ($LASTEXITCODE) {
-        throw 'Console build failed'
     }
 
     go build -trimpath -ldflags '-H=windowsgui -X main.windowed=yes' -o release/PMAnywhere.exe ./cmd/pm

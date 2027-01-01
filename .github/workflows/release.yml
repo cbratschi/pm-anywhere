@@ -129,13 +129,13 @@ jobs:
           $env:PMANYWHERE_UNICORN = Join-Path $package 'unicorn.dll'
           $env:PMANYWHERE_TEST_CONTROLS = Join-Path $env:RUNNER_TEMP 'CONTROLS.EXE'
 
-          & "$package/vpc.exe" -o $env:PMANYWHERE_TEST_CONTROLS "$package/web/demos/pascal/CONTROLS.PAS"
+          & "$package/examples/pm.cmd" -vpc -o $env:PMANYWHERE_TEST_CONTROLS "$package/web/demos/pascal/CONTROLS.PAS"
 
           if ($LASTEXITCODE) {
               throw 'PM Controls did not compile with the packaged launcher'
           }
 
-          $audit = & "$package/pm.exe" -headless -audit $env:PMANYWHERE_TEST_CONTROLS | ConvertFrom-Json
+          $audit = & "$package/examples/pm.cmd" -headless -audit $env:PMANYWHERE_TEST_CONTROLS | ConvertFrom-Json
 
           if ($LASTEXITCODE -or !$audit -or $audit.failure -or $audit.reachedUnmapped -or
               $audit.title -ne 'PM Controls 1.0') {

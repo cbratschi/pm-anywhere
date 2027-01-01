@@ -125,6 +125,23 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(result['lookupFailures'], ['DosLoadModule "test" rc=126'])
 
     @mock.patch('assess.subprocess.run')
+    def test_console_mode(self, run):
+        """The combined Windows host must return its diagnostics to the caller."""
+        success = 0
+
+        run.return_value = subprocess.CompletedProcess([], success, b'{"stage":"static"}')
+
+        for host, mode in [('PMAnywhere.exe', ['-console']), ('pm', [])]:
+            args = ['assess.py', 'test.exe', '--pm', host, '--json']
+
+            with mock.patch.object(sys, 'argv', args), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(assess.main(), success)
+
+            command = run.call_args.args[0]
+
+            self.assertEqual(command[:command.index('--')], [host, *mode, '-audit'])
+
+    @mock.patch('assess.subprocess.run')
     def test_static_default(self, run):
         """Inspect only unless the caller requests execution."""
         run.return_value = subprocess.CompletedProcess([], 0, b'{"stage":"static"}')
