@@ -328,6 +328,16 @@ function windowBounds(node) {
 }
 
 /**
+ * Aligns a moved or resized edge with the same device pixel it will occupy
+ * when a suspended owner is restored after a dialog closes.
+ * @param {number} offset Position relative to the workspace in CSS pixels.
+ * @returns {number} Closest physical pixel position in CSS units.
+ */
+function snapWindowEdge(offset) {
+    return Math.round(offset * devicePixelRatio) / devicePixelRatio;
+}
+
+/**
  * Places a window on physical pixel boundaries, accounting for any scaling.
  * Explicit moves commit a new position. Automatic layout keeps the last one.
  * @param {HTMLElement} node Live session or suspended owner to position.
@@ -347,12 +357,13 @@ function placeWindow(node, left, top) {
 
     const origin = windowBounds(node);
     const { width, height } = node.getBoundingClientRect();
-    const snap = (n) => Math.round(n * devicePixelRatio) / devicePixelRatio;
     const x = left ?? parseFloat(origin.left);
     const y = top ?? parseFloat(origin.top);
 
-    node.style.left = snap(Math.max(0, Math.min(workspace.clientWidth - width, x))) + 'px';
-    node.style.top = snap(Math.max(0, Math.min(workspace.clientHeight - height, y))) + 'px';
+    node.style.left =
+        snapWindowEdge(Math.max(0, Math.min(workspace.clientWidth - width, x))) + 'px';
+    node.style.top =
+        snapWindowEdge(Math.max(0, Math.min(workspace.clientHeight - height, y))) + 'px';
 
     if (left !== undefined) {
         windowPositions.set(node, { left: node.style.left, top: node.style.top });
@@ -535,7 +546,7 @@ function resizeGrip(task, edge) {
         // Read the actual CSS minimum after layout to keep the opposite edge still.
         if (direction.includes('w')) {
             node.style.width = Math.max(0, Math.min(drag.width - dx, right)) + 'px';
-            node.style.left = Math.max(0, right - node.offsetWidth) + 'px';
+            node.style.left = snapWindowEdge(Math.max(0, right - node.offsetWidth)) + 'px';
         } else if (direction.includes('e')) {
             node.style.width =
                 Math.max(0, Math.min(drag.width + dx, workspace.clientWidth - drag.left)) + 'px';
@@ -543,7 +554,7 @@ function resizeGrip(task, edge) {
 
         if (direction.includes('n')) {
             node.style.height = Math.max(0, Math.min(drag.height - dy, bottom)) + 'px';
-            node.style.top = Math.max(0, bottom - node.offsetHeight) + 'px';
+            node.style.top = snapWindowEdge(Math.max(0, bottom - node.offsetHeight)) + 'px';
         } else if (direction.includes('s')) {
             node.style.height =
                 Math.max(0, Math.min(drag.height + dy, workspace.clientHeight - drag.top)) + 'px';

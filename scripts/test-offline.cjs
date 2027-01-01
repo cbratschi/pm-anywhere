@@ -20,6 +20,7 @@ const site = online && new URL(target || 'https://cbratschi.github.io/pm-anywher
 const root = path.resolve(online ? '.' : target || (desktop ? 'demo' : 'release/private/Browser'));
 const selected = process.env.PM_TEST_APPS && process.env.PM_TEST_APPS.split(',');
 const fullSuite = process.argv.includes('--sysbench-all');
+const paceMedia = process.argv.includes('--pace-media');
 const touch = process.argv.includes('--touch');
 const resultPath = process.env.PMANYWHERE_SYSBENCH_RESULT;
 const trialURL = 'https://cbratschi.github.io/pm-anywhere/downloads/pmvos2e_323.exe';
@@ -1919,6 +1920,7 @@ function sysbenchState() {
         code: guest.code,
         modal: guest.modal,
         notice: notice?.innerText.trim(),
+        readError: guest.output?.includes('Disk read error.'),
     };
 }
 
@@ -1943,6 +1945,7 @@ async function completeSysbench(page, frame) {
         state = await frame.evaluate(sysbenchState);
 
         assert.equal(state.code, -1, 'SysBench exited during a test');
+        assert.ok(!state.readError, 'A raw disk read failed. No benchmark scores saved.');
         assert.ok(!state.modal && !state.notice, state.notice || state.title);
 
         if (!state.busy) {
@@ -2112,19 +2115,34 @@ async function checkDialogStyles(frame) {
 async function checkResultsRedraw(frame) {
     const host = await frame.frameElement();
     const bounds = await host.boundingBox();
-    const mouse = frame.page().mouse;
+    const page = frame.page();
+    const workspace = await page.locator('#workspace').boundingBox();
+    const mouse = page.mouse;
     //grab the frame itself, leaving the adjacent down arrow to the guest
     const inset = 2;
-    const x = bounds.x + bounds.width - inset;
-    const y = bounds.y + bounds.height - inset;
+    //unequal, odd growth in CSS pixels exposes a stale clip on either axis
+    const growWidth = 73;
+    const growHeight = 41;
+    //a tall guest window can already touch the bottom of the workspace
+    const right = bounds.x + bounds.width;
+    const bottom = bounds.y + bounds.height;
+    const fromLeft = right + growWidth > workspace.x + workspace.width;
+    const fromTop = bottom + growHeight > workspace.y + workspace.height;
+    const x = fromLeft ? bounds.x + inset : right - inset;
+    const y = fromTop ? bounds.y + inset : bottom - inset;
+    const enlarged = [bounds.width + growWidth, bounds.height + growHeight];
 
     await mouse.move(x, y);
     await mouse.down();
-    await mouse.move(x + 73, y + 41);
+    await mouse.move(
+        x + (fromLeft ? -growWidth : growWidth),
+        y + (fromTop ? -growHeight : growHeight),
+    );
     await mouse.up();
-    await frame.waitForFunction(hasGuestSize, [bounds.width + 73, bounds.height + 41]);
+    await frame.waitForFunction(hasGuestSize, enlarged);
 
     const pane = frame.locator('#filePane');
+    const clientBox = await pane.boundingBox();
     const pixels = await pane.screenshot();
 
     for (const command of ['About', 'Machine data']) {
@@ -2138,8 +2156,9 @@ async function checkResultsRedraw(frame) {
 
         await clickLabel(frame, 'OK');
         await frame.waitForFunction(() => !guest.modal && guest.title.includes('Ready'));
-        await frame.waitForFunction(hasGuestSize, [bounds.width + 73, bounds.height + 41]);
+        await frame.waitForFunction(hasGuestSize, enlarged);
 
+        assert.deepEqual(await pane.boundingBox(), clientBox, command + ' moved the results');
         assert.ok(pixels.equals(await pane.screenshot()), command + ' changed the results');
     }
 }
@@ -4671,6 +4690,11 @@ async function exercise(browser, check, locale) {
     const started = Date.now();
 
     let requested = false;
+    let mediaPacing = false;
+
+    if (check === sysbench && paceMedia) {
+        url.searchParams.set('pace-media', '1');
+    }
 
     //cold toolkit builds include the first compilation of the PMApp units
     page.setDefaultTimeout([vpIDE, playground].includes(check) ? 7 * 60 * 1000 + 10000 : 35000);
@@ -4681,14 +4705,19 @@ async function exercise(browser, check, locale) {
     }
 
     page.on('pageerror', (error) => errors.push(error.message));
-    page.on('console', recordConsoleError);
+    page.on('console', recordConsoleMessage);
     page.on('request', recordNetworkAttempt);
 
     /**
-     * Records browser errors such as an invalid HTML validation pattern.
+     * Records the enabled media model and any browser errors, such as
+     * an invalid HTML validation pattern.
      * @param {import('playwright').ConsoleMessage} message Browser console event.
      */
-    function recordConsoleError(message) {
+    function recordConsoleMessage(message) {
+        if (message.text().startsWith('Virtual media pacing enabled.')) {
+            mediaPacing = true;
+        }
+
         if (message.type() === 'error') {
             errors.push(message.text());
         }
@@ -4820,6 +4849,10 @@ async function exercise(browser, check, locale) {
             await checkFirstPaint(page);
         }
 
+        if (check === sysbench) {
+            assert.equal(mediaPacing, paceMedia, 'Unexpected virtual media pacing mode');
+        }
+
         console.log('Ready', check.name, Date.now() - started, 'ms');
 
         const result = touch
@@ -4833,7 +4866,9 @@ async function exercise(browser, check, locale) {
         assert.deepEqual(errors, []);
 
         if (fullSuite) {
-            fs.writeFileSync(resultPath, JSON.stringify(result) + '\n', { flag: 'wx' });
+            fs.writeFileSync(resultPath, JSON.stringify({ ...result, mediaPacing }) + '\n', {
+                flag: 'wx',
+            });
             console.log('Saved 105 measurements and 10 totals in', resultPath);
         }
 

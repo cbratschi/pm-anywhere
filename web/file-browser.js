@@ -246,6 +246,32 @@ function trackGlyphFrame() {
 }
 
 /**
+ * Publishes the text layer's origin once per layout. When an owner returns
+ * from a dialog, the old menu may wrap until the iframe regains its width.
+ * Existing glyph canvases can then realign without repainting the guest.
+ * @param {HTMLElement} layer Connected layer containing PM labels.
+ * @returns {DOMRect} Current layout rectangle for editor placement.
+ */
+function measureGlyphLayer(layer) {
+    const bounds = layer.getBoundingClientRect();
+
+    layer.style.setProperty('--pm-layer-x', String(Math.round(bounds.left)));
+    layer.style.setProperty('--pm-layer-y', String(Math.round(bounds.top)));
+
+    return bounds;
+}
+
+/**
+ * Refreshes the position of a visible text layer at fractional density.
+ * @param {HTMLElement} layer Client pane or status line after a frame resize.
+ */
+function realignGlyphLayer(layer) {
+    if (!layer.hidden && layer.style.getPropertyValue('--pm-layer-x')) {
+        measureGlyphLayer(layer);
+    }
+}
+
+/**
  * Preserve one physical pixel per guest sample. A fractional CSS canvas
  * width can round before device scaling and filter the original ink twice.
  * Keep the canvas at its intrinsic size and the parent at the logical size
@@ -253,8 +279,8 @@ function trackGlyphFrame() {
  * @param {HTMLElement} run Label or command containing the canvas.
  * @param {HTMLCanvasElement} canvas Guest rasterized at the display scale.
  * @param {number} scale Number of physical pixels per CSS pixel.
- * @param {number} x Horizontal CSS coordinate inside the iframe.
- * @param {number} y Vertical CSS coordinate inside the iframe.
+ * @param {number} x Horizontal CSS coordinate inside the layer.
+ * @param {number} y Vertical CSS coordinate inside the layer.
  */
 function placeGlyphCanvas(run, canvas, scale, x, y) {
     run.style.width = canvas.style.width;
@@ -267,11 +293,12 @@ function placeGlyphCanvas(run, canvas, scale, x, y) {
     /**
      * Compute the fractional correction for one axis in CSS pixels.
      * @param {string} axis Coordinate name.
-     * @param {number} coordinate Absolute position in the session document.
+     * @param {number} coordinate Position inside the text layer.
      * @returns {string} CSS length tracking future desktop moves.
      */
     function correction(axis, coordinate) {
-        const point = `(var(--pm-frame-${axis}, 0) + ${Math.round(coordinate)})`;
+        const origin = `var(--pm-frame-${axis}, 0) + var(--pm-layer-${axis}, 0)`;
+        const point = `(${origin} + ${Math.round(coordinate)})`;
 
         return `calc((round(nearest, ${point} * ${scale}, 1) / ${scale} - ${point}) * 1px)`;
     }
@@ -294,11 +321,13 @@ function textLayer(parent, runs, action, pane) {
         container.isConnected &&
         CSS.supports('left', 'round(nearest, 1px, 1px)');
 
-    if (fractional) {
-        trackGlyphFrame();
-    }
-
     let bounds;
+
+    if (fractional && runs.length) {
+        trackGlyphFrame();
+
+        bounds = measureGlyphLayer(container);
+    }
 
     for (const [x, y, ink, text, rgb, art] of runs) {
         const owner = art?.editorOwner;
@@ -320,9 +349,7 @@ function textLayer(parent, runs, action, pane) {
             const canvas = glyphCanvas(art, text);
 
             if (alignCanvas) {
-                bounds ??= container.getBoundingClientRect();
-
-                placeGlyphCanvas(run, canvas, scale, bounds.left + x, bounds.top + y);
+                placeGlyphCanvas(run, canvas, scale, x, y);
             }
 
             run.append(canvas);

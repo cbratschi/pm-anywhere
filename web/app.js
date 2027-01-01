@@ -1480,6 +1480,10 @@ function applyClientSize() {
         }
     }
 
+    //the owner can regain its exact guest size after a temporary menu wrap
+    realignGlyphLayer(el('filePane'));
+    realignGlyphLayer(el('fileStatus'));
+
     // Replay the final measurement after a CPU slice or file picker yields.
     pendingResize = !!(guest?.busy || guest?.starting || guest?.fileRequest);
 
@@ -2211,6 +2215,22 @@ async function createCPU() {
     return cpu;
 }
 
+/**
+ * Applies host-only storage choices to the Go runtime on this desktop.
+ * Each application inherits the desktop URL, including independent windows.
+ * @param {Go} go New WebAssembly runtime, before startup.
+ * @param {URLSearchParams} launch Explicit launch parameters.
+ */
+function configureStorage(go, launch) {
+    if (launch.get('filesystem')?.toUpperCase() === 'HPFS') {
+        go.env.PMANYWHERE_FILESYSTEM = 'HPFS';
+    }
+
+    if (launch.get('pace-media') === '1') {
+        go.env.PMANYWHERE_PACE_MEDIA = '1';
+    }
+}
+
 // Initialize both Wasm modules locally. Never send selected files to a server.
 /**
  * Initializes the CPU and Go runtime for the selected launch mode.
@@ -2256,6 +2276,10 @@ async function boot() {
     }
 
     const go = new Go();
+    const launch = new URLSearchParams(desktop ? parent.location.search : location.search);
+
+    configureStorage(go, launch);
+
     const instance = await instantiatePM(go, runtime);
 
     go.run(instance);

@@ -60,8 +60,11 @@ function checkRowMatching() {
 
     assert.equal(scores(native.rows).size, 115);
     assert.equal(lines.length, 116);
-    assert.equal(lines[1], '"PM Graphics","Image ""red, green""","pixels",0.000,0.000,');
-    assert.equal(lines[3], '"PM Graphics","Item 2","points",2.000,1.000,50.000');
+    assert.equal(
+        lines[1],
+        '"PM Graphics","Image ""red, green""","pixels",0.000,0.000,,unspecified',
+    );
+    assert.equal(lines[3], '"PM Graphics","Item 2","points",2.000,1.000,50.000,unspecified');
     assert.match(lines.at(-3), /"Kilobytes\/second",6313\.000,7000\.000,/);
 }
 
@@ -99,6 +102,38 @@ function checkMissingScores() {
 }
 
 /**
+ * Uses the disk rows produced when the helper reaches the last cylinder
+ * before its timer expires. A positive rate and an idle CPU remain valid.
+ */
+function checkDiskFailures() {
+    const { rows } = fixture();
+    const group = rows.findIndex((row) => row.trim() === 'Simultaneous Disk I/O');
+    const first = group + 1;
+    const second = first + 1;
+    const total = rows.findIndex((row, index) => index > group && row.startsWith('Total'));
+    const lastMeasurement = rows.findLastIndex((row) => row.startsWith('Item '));
+
+    rows[first] = 'Disk 39-1:  1024 MB   :       23.633    Megabytes/second';
+    rows[second] = 'Disk 39-2:  1024 MB   :       23.633    Megabytes/second';
+    rows[total] = 'Total                 :       47.266    Simultaneous I/O-marks';
+    rows[lastMeasurement] = 'CD-ROM use CPU load   :        0.000    percent';
+
+    const valid = { ...fixture(), rows };
+
+    assert.doesNotThrow(() => compare(valid, valid));
+
+    for (const index of [first, second, total]) {
+        const failed = { ...valid, rows: rows.slice() };
+
+        failed.rows[index] = rows[index].replace(/\d+\.\d+/, '0.000');
+
+        assert.throws(() => scores(failed.rows), /Invalid simultaneous disk/);
+        assert.throws(() => compare(valid, failed), /Invalid simultaneous disk/);
+        assert.throws(() => compare(failed, valid), /Invalid simultaneous disk/);
+    }
+}
+
+/**
  * Rejects mismatched units, nonpositive durations and unfinished sessions.
  */
 function checkInvalidPairs() {
@@ -112,6 +147,25 @@ function checkInvalidPairs() {
     assert.throws(() => compare({ ...native, seconds: 0 }, native), /Invalid run duration/);
 }
 
+/**
+ * Verifies that a recorded mode survives export and cannot be silently
+ * combined with the other setting or an older unmarked result.
+ */
+function checkMediaPacing() {
+    const legacy = fixture();
+    const unpaced = { ...legacy, mediaPacing: false };
+    const paced = { ...legacy, mediaPacing: true };
+    const invalid = { ...legacy, mediaPacing: 'false' };
+
+    assert.match(compare(unpaced, unpaced), /,unpaced\n$/);
+    assert.match(compare(paced, paced), /,paced\n$/);
+    assert.throws(() => compare(unpaced, paced), /Incompatible virtual media/);
+    assert.throws(() => compare(legacy, unpaced), /Incompatible virtual media/);
+    assert.throws(() => compare(invalid, invalid), /Invalid virtual media/);
+}
+
+test('identify pacing and keep simulated device speeds separate', checkMediaPacing);
 test('compare by group, name and unit while preserving zeroes and CSV fields', checkRowMatching);
 test('reject incomplete or ambiguous measurements even at Ready', checkMissingScores);
+test('reject failed disk measurements even at Ready', checkDiskFailures);
 test('reject incompatible units, unfinished runs and missing durations', checkInvalidPairs);

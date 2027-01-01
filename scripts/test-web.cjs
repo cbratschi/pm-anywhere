@@ -11,6 +11,8 @@ const { checkIntegerCPU } = require('./check-x86.cjs');
 const { resultHeight } = require('./sysbench.cjs');
 const path = require('node:path');
 const root = path.join(__dirname, '..');
+const paceMedia = process.argv.includes('--pace-media');
+
 /**
  * Reads a fixture relative to the repository root.
  * @param {string} file Relative file name.
@@ -490,7 +492,7 @@ function checkInstructionBudget(cpu) {
  * Runs one SysBench command through its last cooperative turn. Notices
  * from a helper count as failures even if the parent returns to Ready.
  * @param {number} command Menu command from the original application.
- * @returns {Promise<boolean>} Whether the session yielded for virtual I/O.
+ * @returns {Promise<object>} Whether a delay was requested and the final guest log.
  */
 async function runBenchmark(command) {
     let job = run('command', command);
@@ -516,20 +518,31 @@ async function runBenchmark(command) {
 
     assert.match(job.title, /SysBench.*Ready/);
 
-    return waited;
+    return { waited, output: job.output || '' };
 }
 
 /**
  * Verifies CPU throughput, parallel virtual disks and a separate interval
  * measurement made by two synchronous launches of the original RUN helper.
- * @returns {Promise<void>} Resolves after checking all five reported values.
+ * @returns {Promise<boolean>} True if all disk rates are usable.
  */
 async function checkSysbenchScores() {
-    await runBenchmark(5121);
-    assert.ok(await runBenchmark(5190));
-    assert.ok(await runBenchmark(5308));
-
+    //original SysBench 0.9.5d commands, two virtual disks and percent CPU load
+    const dhrystoneTest = 5121;
+    const simultaneousIO = 5190;
+    const cdProcessorUsage = 5308;
     const expandAll = 5108;
+    const diskCount = 2;
+    const fullLoad = 100;
+
+    await runBenchmark(dhrystoneTest);
+
+    const diskJob = await runBenchmark(simultaneousIO);
+    const cdJob = await runBenchmark(cdProcessorUsage);
+
+    assert.equal(diskJob.waited, paceMedia, 'Unexpected disk delay');
+    assert.equal(cdJob.waited, paceMedia, 'Unexpected CD delay');
+
     const tree = run('command', expandAll).canvas;
     const rows = run('resize', tree.width, resultHeight).canvas.runs.map((row) => row[3]);
     const dhrystone = rows.find((row) => row.includes('Dhrystone'));
@@ -538,15 +551,29 @@ async function checkSysbenchScores() {
     const cdLoad = rows.find((row) => row.includes('CD-ROM use CPU load'));
 
     assert.match(dhrystone, /\d+\.\d+\s+VAX/);
-    assert.equal(disks.length, 2);
+    assert.equal(disks.length, diskCount);
+
+    let failed = 0;
 
     for (const disk of disks) {
-        assert.match(disk, /\d+\.\d+\s+Megabytes\/second/);
+        assert.match(disk, /:\s+\d+\.\d+\s+Megabytes\/second\s*$/);
+
+        if (/:\s+0+\.0+\s+Megabytes\/second/.test(disk)) {
+            failed++;
+        }
     }
 
-    assert.match(total, /\d+\.\d+\s+Simultaneous I\/O-marks/);
+    const errors = diskJob.output.match(/Disk read error\./g)?.length ?? 0;
+    const zeroTotal = /:\s+0+\.0+\s+Simultaneous I\/O-marks/.test(total);
+
+    assert.equal(failed, errors, 'Zero disk rates must match the guest read errors');
+    assert.equal(zeroTotal, failed === diskCount, 'Inconsistent simultaneous disk total');
+    assert.ok(!paceMedia || !failed, 'A paced disk test failed');
+    assert.match(total, /:\s+\d+\.\d+\s+Simultaneous I\/O-marks\s*$/);
     assert.match(cdLoad, /:\s+\d+\.\d+\s+percent\s*$/);
-    assert.ok(Number.parseFloat(cdLoad.split(':')[1]) <= 100);
+    assert.ok(Number.parseFloat(cdLoad.split(':')[1]) <= fullLoad);
+
+    return failed === 0;
 }
 
 /**
@@ -564,6 +591,16 @@ async function test() {
     checkIntegerCPU(pmCPU);
 
     const go = new Go();
+    const hpfs = process.argv.includes('--hpfs');
+
+    if (paceMedia) {
+        go.env.PMANYWHERE_PACE_MEDIA = '1';
+    }
+
+    if (hpfs) {
+        go.env.PMANYWHERE_FILESYSTEM = 'HPFS';
+    }
+
     const instance = await instantiatePM(go, read('web/vendor/pm.wasm'));
 
     go.run(instance);
@@ -608,8 +645,14 @@ async function test() {
         assert.match(main.title, /SysBench.*Ready/);
 
         if (!process.env.PMANYWHERE_SKIP_SYSBENCH_SCORES) {
-            await checkSysbenchScores();
-            console.log('SysBench Dhrystone, simultaneous disk I/O and CD CPU usage passed.');
+            const validRates = await checkSysbenchScores();
+
+            console.log('SysBench Dhrystone and CD CPU usage passed.');
+            console.log(
+                validRates
+                    ? 'SysBench simultaneous disk I/O passed.'
+                    : 'Verified the disk boundary error. No valid simultaneous I/O score.',
+            );
         }
 
         assert.equal(run('quit').code, 0);
@@ -723,7 +766,7 @@ async function test() {
 
     await pascal();
     gallery();
-    await fileBrowser();
+    await fileBrowser(hpfs);
     gallery();
     console.log('WebAssembly Bitmap Viewer and File Browser passed.');
 }
@@ -732,9 +775,10 @@ async function test() {
 // satisfy the paint, history, XML and reload checks.
 /**
  * Drives File Browser through the same actions as a browser session.
+ * @param {boolean} hpfs Check the optional HPFS allocation unit instead of JFS.
  * @returns {Promise<void>} Resolves once window and filesystem checks pass.
  */
-async function fileBrowser() {
+async function fileBrowser(hpfs) {
     const asset = (name) => read('web/demos/file-browser/' + name);
     const open = run(
         'load',
@@ -1118,11 +1162,15 @@ async function fileBrowser() {
     // File Browser formats these values from FILESTATUS3 inside the guest.
     const startup = run('address', 'about:file(C:\\AUTOEXEC.BAT)').browser;
     const library = run('address', 'about:file(C:\\FBCHOOK.DLL)').browser;
+    const startupAllocation = hpfs ? '512 bytes' : '4 KB';
+    const libraryAllocation = hpfs ? '36.500 KB' : '40 KB';
 
-    assert.ok(startup.runs.some((row) => row[3] === '512 bytes'));
+    assert.ok(startup.runs.some((row) => row[3] === '40 bytes'));
+    assert.ok(startup.runs.some((row) => row[3] === startupAllocation));
     assert.ok(!startup.runs.some((row) => row[3].includes('-1980 ')));
     assert.ok(library.runs.some((row) => row[3] === '2-10-2001 5:47:48 pm'));
-    assert.ok(library.runs.some((row) => row[3] === '36.500 KB'));
+    assert.ok(library.runs.some((row) => row[3] === '36.381 KB'));
+    assert.ok(library.runs.some((row) => row[3] === libraryAllocation));
     assert.equal(run('quit').code, 0);
     run('release');
 }

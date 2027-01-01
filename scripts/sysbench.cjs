@@ -25,7 +25,8 @@ const sections = [
 
 /**
  * Reads the stock 0.9.5d result tree from a session with the default devices.
- * Each group must supply all measurements and a numeric total.
+ * Each group must supply all measurements and a numeric total. DISKIT
+ * can exit successfully after a failed raw read and report zero throughput.
  * @param {string[]} rows Text runs collected after Expand All.
  * @returns {Map<string, string>} Original decimal scores by group, test and unit.
  * @throws {Error} On a missing, duplicate, malformed or nonfinite score.
@@ -68,6 +69,13 @@ function scores(rows) {
                 : units;
         const key = JSON.stringify([group, name, unit]);
 
+        if (
+            group === 'Simultaneous I/O' &&
+            (unit === 'Megabytes/second' || unit === 'Simultaneous I/O-marks')
+        ) {
+            assert.ok(Number(value) > 0, 'Invalid simultaneous disk measurement ' + text);
+        }
+
         assert.equal(result.has(key), false, 'Duplicate result ' + text);
         result.set(key, value);
 
@@ -96,10 +104,29 @@ function quote(text) {
 }
 
 /**
- * Compares timing runs using guest labels, not row positions. A zero native
+ * Identifies the virtual device model for a pair of runs. Old recordings
+ * did not identify the mode, so only compare them with other unmarked runs.
+ * @param {boolean|undefined} native Native controller pacing flag.
+ * @param {boolean|undefined} offline Browser controller pacing flag.
+ * @returns {string} Mode included with each measurement in the CSV.
+ */
+function mediaMode(native, offline) {
+    assert.equal(native, offline, 'Incompatible virtual media pacing modes');
+
+    if (native === undefined) {
+        return 'unspecified';
+    }
+
+    assert.equal(typeof native, 'boolean', 'Invalid virtual media pacing mode');
+
+    return native ? 'paced' : 'unpaced';
+}
+
+/**
+ * Compares timing runs by guest label and virtual media setting. A zero native
  * baseline has no defined ratio, so its ratio cell stays empty.
- * @param {{rows: string[], title: string, seconds: number}} native Native result.
- * @param {{rows: string[], title: string, seconds: number}} offline Browser result.
+ * @param {{rows: string[], title: string, seconds: number, mediaPacing?: boolean}} native Native result.
+ * @param {{rows: string[], title: string, seconds: number, mediaPacing?: boolean}} offline Browser result.
  * @returns {string} A CSV table with one record per original measurement or total.
  */
 function compare(native, offline) {
@@ -110,9 +137,10 @@ function compare(native, offline) {
         assert.ok(Number.isFinite(run.seconds) && run.seconds > 0, 'Invalid run duration');
     }
 
+    const mode = mediaMode(native.mediaPacing, offline.mediaPacing);
     const baseline = scores(native.rows);
     const browser = scores(offline.rows);
-    const lines = ['group,test,unit,native,offline_wasm,offline_percent_of_native'];
+    const lines = ['group,test,unit,native,offline_wasm,offline_percent_of_native,virtual_media'];
 
     for (const [key, left] of baseline) {
         assert.ok(browser.has(key), 'Missing browser result for ' + key);
@@ -121,7 +149,7 @@ function compare(native, offline) {
         const ratio = Number(left) > 0 ? ((Number(right) * 100) / Number(left)).toFixed(3) : '';
         const fields = JSON.parse(key).map(quote);
 
-        lines.push([...fields, left, right, ratio].join(','));
+        lines.push([...fields, left, right, ratio, mode].join(','));
     }
 
     return lines.join('\n') + '\n';
