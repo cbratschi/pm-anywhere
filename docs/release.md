@@ -1,8 +1,9 @@
 # Release preparation
 
 The first release is [PM Anywhere 1.0](releases/1.0.md). Its Git tag is `v1.0`.
-See the [1.1 release notes](releases/1.1.md), [1.2 release notes](releases/1.2.md)
-and [1.3 preview notes](releases/1.3.md) for each version's scope and measurements.
+See the [1.1 release notes](releases/1.1.md), [1.2 release notes](releases/1.2.md),
+[1.3 release notes](releases/1.3.md) and [1.4 preview notes](releases/1.4.md)
+for each version's scope and measurements.
 
 Local builds and GitHub publication are separate steps. Neither building nor
 packaging updates a remote. The public site and all desktop packages include
@@ -195,7 +196,9 @@ dispatch. A branch run produces package artifacts for testing. A run on
 keeps the release unpublished until the maintainer reviews and publishes it.
 Check the seven archives against the checksum file from that same build.
 For later versions the workflow uses `docs/releases/<version>.md` when present
-and falls back to generated notes.
+and falls back to generated notes. Store release artwork beside the notes.
+Start the image line with `<img src="./` so the draft workflow can point it
+to the same file at the release commit. The repository copy stays relative.
 
 For a branch build, select `windows_ui` to exercise the native Windows
 desktop. This step extracts the Windows archive and uses its compiler,

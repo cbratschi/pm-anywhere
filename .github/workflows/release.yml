@@ -192,7 +192,12 @@ jobs:
           fi
 
           if [[ "$version" =~ ^[0-9]+[.][0-9]+([.][0-9]+)?$ && -f "$notes" ]]; then
-              options=(--notes-file "$notes")
+              # A release body has no source directory for relative images.
+              image_root="https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/releases"
+              draft_notes="$RUNNER_TEMP/release-notes.md"
+
+              sed "s|^<img src=\"\\./|<img src=\"$image_root/|" "$notes" > "$draft_notes"
+              options=(--notes-file "$draft_notes")
           fi
 
           gh release create "$TAG" --verify-tag --draft \
