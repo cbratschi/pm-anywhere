@@ -216,6 +216,12 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "decode":
             return vp.DecodeSource(bytesFrom(args[1]))
 
+        case "workplace":
+            return workplaceAction(args)
+
+        case "saveWorkplace":
+            return saveWorkplace()
+
         case "loadInstalled":
             return loadInstalled(args)
 
@@ -225,7 +231,7 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "vio-scroll":
             return terminalScroll(args)
 
-        case "vio", "vio-key", "ide", "ide-key", "ide-mouse":
+        case "vio", "vio-key", "vio-mouse", "ide", "ide-key", "ide-mouse":
             if args[0].String() == "ide" {
                 if guest != nil {
                     guest.Close()
@@ -257,7 +263,7 @@ func action(_ js.Value, args []js.Value) (result any) {
                     return "Terminal unavailable"
                 }
 
-                if args[0].String() == "ide-mouse" {
+                if args[0].String() == "ide-mouse" || args[0].String() == "vio-mouse" {
                     err = guest.TerminalMouse(args[1].Int(), args[2].Int(), args[3].Int())
                 } else {
                     err = guest.TerminalKey(vio.Key(args[1].String(), args[2].Int()))

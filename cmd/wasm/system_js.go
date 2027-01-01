@@ -10,6 +10,7 @@ import (
     "syscall/js"
 
     "pmanywhere/internal/drivequota"
+    "pmanywhere/internal/vp"
     pm "pmanywhere/runtime"
 )
 
@@ -173,7 +174,9 @@ func installedProgram(selection js.Value, inputs []js.Value) (*pm.Machine, error
 
     graphical := mode == "pm" || mode == "pm-command"
 
-    if name == "" || !graphical && mode != "vio" && mode != "command" {
+    registered := !selection.Get("key").IsUndefined()
+
+    if !registered && (name == "" || !graphical && mode != "vio" && mode != "command") {
         return nil, errors.New("select an installed program and pm, pm-command, vio or command mode")
     }
 
@@ -189,11 +192,23 @@ func installedProgram(selection js.Value, inputs []js.Value) (*pm.Machine, error
         return nil, err
     }
 
+    if registered {
+        return workplaceLaunch(drive, selection)
+    }
+
     m, err := drive.StartProgram(name, launchOption(selection, "arguments"))
 
     if err != nil {
         return nil, err
     }
+
+    return prepareInstalled(m, graphical, mode == "command" || mode == "pm-command", selection)
+}
+
+// prepareInstalled applies the same media, terminal and guest command
+// policy to direct and registered system launches. Close on setup failure.
+func prepareInstalled(m *pm.Machine, graphical, commands bool, selection js.Value) (*pm.Machine, error) {
+    var err error
 
     configureMedia(m)
 
@@ -201,8 +216,12 @@ func installedProgram(selection js.Value, inputs []js.Value) (*pm.Machine, error
         err = m.EnableWindowedTerminal()
     }
 
-    if err == nil && (mode == "command" || mode == "pm-command") {
+    if err == nil && commands {
         err = m.EnableCommandSession()
+
+        if archive := selection.Get("commandArchive"); err == nil && !archive.IsUndefined() {
+            err = attachCommandProcessor(m, archive)
+        }
     }
 
     if err != nil {
@@ -212,6 +231,24 @@ func installedProgram(selection js.Value, inputs []js.Value) (*pm.Machine, error
     }
 
     return m, nil
+}
+
+// attachCommandProcessor builds PM Cmd from the bundled VP distribution.
+// The archive and the executable never enter the saved virtual drive.
+func attachCommandProcessor(m *pm.Machine, archive js.Value) error {
+    distribution, err := transferBytes(archive, vp.DistributionSize)
+
+    if err != nil {
+        return err
+    }
+
+    image, err := vp.CommandProcessor(distribution)
+
+    if err != nil {
+        return err
+    }
+
+    return m.SetCommandProcessor(image)
 }
 
 // loadInstalled starts a new VIO or PM program in an otherwise idle engine.
