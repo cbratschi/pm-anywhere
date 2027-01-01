@@ -14,6 +14,17 @@ LOCK = Path(__file__).with_name('unix-runtime.json')
 PREFIX = 'lib/pm-anywhere/'
 SCRIPTS = ('lib/tcl9/', 'lib/tcl9.0/', 'lib/tk9.0/')
 
+# The Unix launchers and example script must run after extraction. Only the
+# owner can modify files, and data resources never need execute permission.
+TOOLS = ('pm', 'pmweb', 'vpc')
+EXECUTABLE_MODE = 0o755
+RESOURCE_MODE = 0o644
+
+
+def package_mode(name):
+    """Return the same permissions for the Unix archive and the Mac app."""
+    return EXECUTABLE_MODE if name in TOOLS or name == 'examples/run.sh' else RESOURCE_MODE
+
 
 def download(entry, cache):
     """Cache one verified archive, including when the build is fully offline."""

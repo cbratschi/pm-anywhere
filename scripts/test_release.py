@@ -165,7 +165,10 @@ class ReleaseChecks(unittest.TestCase):
                 patch.object(package, 'native_cpu', return_value={}),
                 patch.object(package, 'runtime_files', return_value={}),
             ):
-                self.assertTrue(package.make_unix(target, {}).is_file())
+                archive = package.make_unix(target, {})
+
+                self.assertEqual(archive.name, 'pm-anywhere-macos-arm64.tar.gz')
+                self.assertTrue(archive.is_file())
 
                 for tool in tools:
                     tool.write_bytes(intel)
@@ -382,6 +385,23 @@ class ReleaseChecks(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 check_offline(encoded(), expected)
+
+    def test_unix_archive_names(self):
+        """Publish only the current macOS and Linux download names."""
+        with tempfile.TemporaryDirectory() as temp, patch.object(package, 'PACKAGES', Path(temp)):
+            for name in (
+                'pm-anywhere-linux-amd64.tar.gz',
+                'pm-anywhere-linux-arm64.tar.gz',
+                'pm-anywhere-macos-arm64.tar.gz',
+            ):
+                (Path(temp) / name).touch()
+
+            package.check_package_directory(False)
+
+            (Path(temp) / 'pm-anywhere-darwin-arm64.tar.gz').touch()
+
+            with self.assertRaisesRegex(ValueError, 'darwin-arm64'):
+                package.check_package_directory(False)
 
     def test_upload_directory(self):
         """A stale private archive must stop a build before the upload step."""

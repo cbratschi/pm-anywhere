@@ -20,14 +20,19 @@ from release_checks import (
     ARCHIVES, DESKTOP_APPS, PUBLIC_MANIFEST, SAMPLES, VP_SHA256,
     check_archive, check_binary, check_offline, check_source_name,
 )
-from unix_runtime import PREFIX, runtime_files
+from unix_runtime import PREFIX, TOOLS, package_mode, runtime_files
 
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / 'release'
 SITE = BUILD / 'site'
 PACKAGES = BUILD / 'packages'
-TARGETS = ('linux-amd64', 'linux-arm64', 'darwin-arm64')
+# Build directories and engine manifests use Go targets. Downloads use platform names.
+TARGETS = {
+    'linux-amd64': 'pm-anywhere-linux-amd64.tar.gz',
+    'linux-arm64': 'pm-anywhere-linux-arm64.tar.gz',
+    'darwin-arm64': 'pm-anywhere-macos-arm64.tar.gz',
+}
 STATIC = (
     'app.js', 'audio.js', 'center.js', 'chrome.js', 'cpu-worker.js', 'processors.js', 'client.js',
     'desktop.css', 'desktop.js', 'dialog.css', 'file-browser.js',
@@ -250,9 +255,9 @@ def make_zip(name, files):
 
 def make_unix(target, files):
     """Preserve executable permissions when packaging Unix programs on Windows."""
-    path = PACKAGES / f'pm-anywhere-{target}.tar.gz'
+    path = PACKAGES / TARGETS[target]
     host = BUILD / 'hosts' / target
-    tools = {name: host / name for name in ('pm', 'pmweb', 'vpc')}
+    tools = {name: host / name for name in TOOLS}
     engine = {PREFIX + name: file for name, file in native_cpu(target, host).items()}
 
     for binary in tools.values():
@@ -263,7 +268,7 @@ def make_unix(target, files):
 
         for key, file in (files | tools | engine | libraries).items():
             info = archive.gettarinfo(str(file), arcname=key)
-            info.mode = 0o755 if key in tools or key == 'examples/run.sh' else 0o644
+            info.mode = package_mode(key)
             info.uid = info.gid = 0
             info.uname = info.gname = ''
 
@@ -279,7 +284,7 @@ def check_package_directory(web_only):
 
     if not web_only:
         allowed.add('pm-anywhere-windows-amd64.zip')
-        allowed.update(f'pm-anywhere-{target}.tar.gz' for target in TARGETS)
+        allowed.update(TARGETS.values())
 
     if PACKAGES.is_symlink():
         raise ValueError('Release packages must use a local directory')
