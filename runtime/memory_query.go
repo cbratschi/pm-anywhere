@@ -21,14 +21,25 @@ type memoryPages struct {
     grant     int // Maximum access on a copied shared block, zero for the allocating process.
 }
 
-// recordAllocation saves the access and commit state requested by DosAllocMem
-// or DosAllocSharedMem. Internal PM buffers use the committed read/write default.
+// effectivePageFlags accounts for x86 PAG_WRITE on OS/2 private memory.
+// A writable page is readable, including a stack allocated with PAG_WRITE
+// alone. Do not infer execution rights or widen a shared memory grant.
+func effectivePageFlags(flags int) int {
+    if flags & (writeAccess | pagShared) == writeAccess {
+        flags |= readAccess
+    }
+
+    return flags
+}
+
+// recordAllocation saves effective access and commit state for DosAllocMem
+// and DosAllocSharedMem. Internal buffers use the committed read/write default.
 func (m *Machine) recordAllocation(base, flags int) {
     if m.process.pages == nil {
         m.process.pages = make(map[int]memoryPages)
     }
 
-    m.process.pages[base] = memoryPages{initial: flags}
+    m.process.pages[base] = memoryPages{initial: effectivePageFlags(flags)}
 }
 
 // allocationPages returns the OS/2 access flags for a known heap object.
@@ -138,7 +149,7 @@ func (m *Machine) changePages(base, size, first, end, options int) int {
         }
 
         flags |= options & pagCommit
-        block.values[i] = uint16(flags)
+        block.values[i] = uint16(effectivePageFlags(flags))
 
         if wasCommitted && flags & pagCommit == 0 {
             block.committed -= page

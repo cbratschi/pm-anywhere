@@ -327,7 +327,9 @@ func TestAPIThunkGLProtectionChange(t *testing.T) {
     code = thunkTestCall(m, code, beginSlot, glPoints)
     code = thunkTestCall(m, code, elementSlot, 0)
     code = thunkTestCall(m, code, endSlot)
-    code = thunkTestCall(m, code, protectSlot, vertex, page, pagCommit | writeAccess)
+
+    //use a guard to invalidate the cached span because PAG_WRITE still allows reads on x86
+    code = thunkTestCall(m, code, protectSlot, vertex, page, pagCommit | pagGuard | writeAccess)
     code = thunkTestCall(m, code, beginSlot, glPoints)
     code = thunkTestCall(m, code, elementSlot, 0)
     code = thunkTestCall(m, code, endSlot)

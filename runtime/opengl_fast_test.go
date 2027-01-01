@@ -176,7 +176,9 @@ func TestOpenGLFastProtectionChange(t *testing.T) {
     code = glTestAppendFastCall(code, beginSlot, glPoints)
     code = glTestAppendFastCall(code, elementSlot, 0)
     code = glTestAppendFastCall(code, endSlot)
-    code = glTestAppendFastCall(code, protectionSlot, vertex, page, pagCommit | writeAccess)
+
+    //use a guard to invalidate the cached span because PAG_WRITE still allows reads on x86
+    code = glTestAppendFastCall(code, protectionSlot, vertex, page, pagCommit | pagGuard | writeAccess)
     code = glTestAppendFastCall(code, beginSlot, glPoints)
     code = glTestAppendFastCall(code, elementSlot, 0)
     code = glTestAppendFastCall(code, endSlot)

@@ -139,3 +139,63 @@ func TestDosGetMessage(t *testing.T) {
     checkText(defaultFile, first, len("TST0007"), rcMessageTooLong, "TST0007")
     checkText(defaultFile, fileNotFound, capacity, rcMessageNotFound, "SYS0317: Die angeforderte Nachricht wurde nicht gefunden.\r\n")
 }
+
+// TestWritableGuestStack verifies the hidden argument removal on an OS/2
+// stack allocated with PAG_WRITE alone. Intel data writes imply reads.
+func TestWritableGuestStack(t *testing.T) {
+    const (
+        address    = rasterPage
+        name       = address + dwordBytes
+        actual     = name + guestPathBytes
+        target     = actual + dwordBytes
+        capacity   = 256         // Space for the localized system diagnostic.
+        hidden     = nullPointer // No linked message segment.
+        noValues   = 0
+        stackBytes = 2 * dwordBytes // Return address and hidden argument.
+    )
+
+    m := newAPIMachine(t)
+
+    if rc := m.dosAllocMem(params{address, page, objTile | pagCommit | writeAccess}); rc != rcOK {
+        t.Fatalf("allocate writable stack: %d", rc)
+    }
+
+    stack := m.word(address) + page - stackBytes
+
+    m.putText(name, "OSO001.MSG", guestPathBytes)
+    m.set(sp, stack)
+    m.words(stack, traps, hidden)
+
+    rc := callOrdinal(
+        t,
+        m,
+        "MSG.6",
+        hidden,
+        nullPointer,
+        noValues,
+        target,
+        capacity,
+        rcFileNotFound,
+        name,
+        actual,
+    )
+
+    if rc != rcOK || m.word(actual) <= 0 || m.reg(sp) != stack + dwordBytes || m.word(m.reg(sp)) != traps {
+        t.Fatalf("message status %d, length %d, return stack %#x", rc, m.word(actual), m.reg(sp))
+    }
+
+    if m.guestBuffer(stack, stackBytes, executeAccess) ||
+        m.setMemory(params{m.word(address), page, readAccess}) != rcOK ||
+        m.guestBuffer(stack, stackBytes, writeAccess) ||
+        m.setMemory(params{m.word(address), page, writeAccess}) != rcOK ||
+        !m.guestBuffer(stack, stackBytes, dataPermissions) ||
+        m.guestBuffer(stack, stackBytes, executeAccess) {
+        t.Fatal("private write permission should allow data reads without instruction fetch")
+    }
+
+    if m.setMemory(params{m.word(address), page, writeAccess | pagGuard}) != rcOK ||
+        m.guestBuffer(stack, stackBytes, readAccess) ||
+        effectivePageFlags(pagShared | writeAccess) & readAccess != 0 {
+        t.Fatal("private data permissions bypassed a guard or widened a shared grant")
+    }
+}
