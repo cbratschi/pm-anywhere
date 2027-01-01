@@ -51,6 +51,18 @@ launch() {
 example=${1:---help}
 
 if [ -n "$local_examples" ]; then
+    # A prepared private page accepts the same two argument orders as the other examples.
+    if [ "$#" -eq 2 ] && [ "$2" = --web ]; then
+        case "$example" in
+            ''|*[!a-z0-9-]*) ;;
+            *)
+                if [ -f "$bin/guest/$example/browser/index.html" ]; then
+                    exec sh "$local_examples" --web "$example"
+                fi
+                ;;
+        esac
+    fi
+
     case "$example" in
         pmcalc|pmtree|qplay|wave|gllogo|mesh|mdiedit|fbthumb|fbcenter|controls|pmcheck|pmtrace|pmentry|pmpane|pmps|pmorder|pmkeys|pmstack|pmclip|pmlist|pmbook|pmstrip|pmpage|pmband|pmdesk|pmbound|pmdlg|pmlimit|pmsbmp|pmsize|pmerase|pmrgn|pmpipe|pmtext|pmthread|help|hlp|--web)
             exec sh "$local_examples" "$@"
@@ -65,6 +77,18 @@ fi
 case "$example" in
     launcher)
         launch pm -launcher "$@"
+        ;;
+
+    vxcalc)
+        # Keep the original calculator and its interpreter on the private guest drive.
+        vx=$bin/guest/vxcalc
+
+        for file in CALC.EXE VROBJ.DLL REGINA.DLL LIBCN0.DLL GCC1.DLL; do
+            require_file "$vx/$file"
+        done
+
+        launch pm "$@" "$vx/CALC.EXE" "$vx/VROBJ.DLL" "$vx/REGINA.DLL" \
+            "$vx/LIBCN0.DLL" "$vx/GCC1.DLL"
         ;;
 
     bitmap)
@@ -229,6 +253,10 @@ case "$example" in
         if [ -n "$local_examples" ]; then
             printf '%s\n' '  pmcalc  pmtree  qplay [audio]  help [book]' \
                 '  wave  gllogo  mesh  (OpenGL)'
+        fi
+
+        if [ -f "$bin/guest/vxcalc/CALC.EXE" ]; then
+            printf '%s\n' '  vxcalc  (VX-REXX Calculator)'
         fi
 
         if [ -f "$bin/guest/billardgl/bgl-ibm.zip" ]; then
