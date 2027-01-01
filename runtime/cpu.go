@@ -250,14 +250,14 @@ func decode(b []byte) string {
     return string(text)
 }
 
-// guestTemp uses the existing private root even for restored C: drives
-// without a scratch directory. It never names a host directory.
-const guestTemp = `C:\`
+// guestTemp names the default writable folder on the private OS/2 drive.
+// Never pass the host's temporary directory to a guest.
+const guestTemp = "C:\\TEMP"
 
 // initialEnvironment is the private OS/2 environment, including the
 // second NUL that terminates the list of strings.
-const initialEnvironment = "PATH=C:\\\x00TMP=" + guestTemp + "\x00TEMP=" + guestTemp +
-    "\x00USER_INI=" + userProfilePath + "\x00SYSTEM_INI=" + systemProfilePath + "\x00\x00"
+const initialEnvironment = "PATH=" + defaultProgramPath + "\x00TMP=" + guestTemp + "\x00TEMP=" + guestTemp +
+    "\x00DESKTOP=" + desktopFolder + "\x00USER_INI=" + userProfilePath + "\x00SYSTEM_INI=" + systemProfilePath + "\x00\x00"
 
 // maxGuestText limits a scalar ASCIIZ argument in guest bytes.
 const maxGuestText = 1024

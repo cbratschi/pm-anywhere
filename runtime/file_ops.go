@@ -68,7 +68,7 @@ func (d *Drive) removeDirectory(name string) int {
         return rcPathNotFound
     }
 
-    if len(key) <= 3 || !d.writablePath(key) {
+    if len(key) <= len("C:\\") || !d.writablePath(key) || systemDirectory(key) {
         return rcAccessDenied
     }
 
@@ -98,7 +98,11 @@ func (d *Drive) removeDirectory(name string) int {
 // copyAttributes preserves the source file status and gives a new or
 // replaced entry its own copy of the packed FEA2 list.
 func (d *Drive) copyAttributes(from, to string) {
-    d.metadata[to] = d.metadata[from]
+    if d.systemImages[from] != nil {
+        d.metadata[to] = systemStatus
+    } else {
+        d.metadata[to] = d.metadata[from]
+    }
 
     if ea := d.ea[from]; ea != nil {
         d.ea[to] = slices.Clone(ea)
@@ -112,11 +116,11 @@ func (d *Drive) copyAttributes(from, to string) {
 func (d *Drive) copyVirtualFile(from, to string, flags int) int {
     _, ok := d.files[from]
 
-    if !ok {
+    if !ok && d.systemImages[from] == nil {
         return rcFileNotFound
     }
 
-    if from == to || to == "" || !d.writablePath(to) || d.dirs[to] {
+    if from == to || to == "" || !d.writableFile(to) {
         return rcAccessDenied
     }
 
@@ -232,6 +236,10 @@ func (d *Drive) copyTree(from, to string, flags int) int {
 
         if dest == "" {
             return rcNameTooLong
+        }
+
+        if !next.writablePath(dest) {
+            return rcAccessDenied
         }
 
         if _, occupied := d.files[dest]; occupied {

@@ -121,6 +121,7 @@ func (d *Drive) processDrive() *Drive {
     drive := *d
     drive.handles = make(map[int]*file)
     drive.cwd = maps.Clone(d.cwd)
+    drive.systemImages = maps.Clone(d.systemImages)
 
     return &drive
 }
@@ -137,7 +138,7 @@ func (m *Machine) sessionProgram(name string) *ChildProgram {
 
     return &ChildProgram{
         Name:      key,
-        Image:     m.Drive.files[key],
+        Image:     m.Drive.fileData(key),
         Libraries: m.ToolLibraries,
     }
 }

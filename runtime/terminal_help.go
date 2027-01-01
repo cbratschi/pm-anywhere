@@ -6,14 +6,11 @@ import (
     "pmanywhere/internal/hostfile"
 )
 
-// systemViewer is the shell's built-in OS/2 IPF reader on the guest boot
-// path. It has no executable bytes and never becomes a saved document.
-const systemViewer = "C:\\VIEW.EXE"
-
-// systemViewerAvailable leaves a real file or directory at this path in
-// charge. An arbitrary guest executable is never run as a system service.
+// systemViewerAvailable accepts only the virtual IPF reader in this session.
 func (m *Machine) systemViewerAvailable(path string) bool {
-    return path == systemViewer && m.WindowedTerminal() && !m.Drive.HasPath(path)
+    _, available := m.systemResource(path)
+
+    return available && path == systemViewer
 }
 
 // guestFilePath searches the current directory and then the named guest
@@ -25,7 +22,13 @@ func (m *Machine) guestFilePath(name string, lists ...string) string {
         return path
     }
 
-    if path == "" || strings.ContainsAny(name, "\\/:") {
+    return m.searchGuestLists(name, lists...)
+}
+
+// searchGuestLists searches only the named guest environment lists. A
+// drive-qualified or relative path never falls back to a different file.
+func (m *Machine) searchGuestLists(name string, lists ...string) string {
+    if name == "" || strings.ContainsAny(name, "\\/:") {
         return ""
     }
 

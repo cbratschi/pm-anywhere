@@ -212,7 +212,7 @@ func (m *Machine) dosRead(p params) int {
                 done += len(chunk)
             }
         } else {
-            m.write(p[1], drive.files[f.key][f.pos:f.pos + n])
+            m.write(p[1], drive.fileData(f.key)[f.pos:f.pos + n])
         }
 
         drive.touchFile(f.key, false)

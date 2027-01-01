@@ -48,9 +48,9 @@ func (m *Machine) fileInfo(k string, p params) int {
         return rc
     }
 
-    viewer := m.systemViewerAvailable(k)
+    _, service := m.systemResource(k)
 
-    if _, ok := m.Drive.files[k]; !ok && !m.Drive.dirs[k] && !viewer {
+    if _, ok := m.Drive.files[k]; !ok && !m.Drive.dirs[k] && !service {
         return rcFileNotFound
     }
 
@@ -69,8 +69,8 @@ func (m *Machine) fileInfo(k string, p params) int {
 
     entry := m.Drive.directoryEntry(k, "")
 
-    if viewer {
-        entry.fileMetadata = m.term.viewerStatus
+    if service {
+        entry.fileMetadata = systemStatus
     }
 
     if p[1] == filStandard && p[3] == shortStatus && p[2] != nullPointer {
@@ -151,6 +151,10 @@ func (m *Machine) writeFileStatus(address, level int, entry directoryEntry) {
 func (m *Machine) setFileInfo(key string, p params) int {
     if key == "" {
         return rcPathNotFound
+    }
+
+    if systemReserved(key) {
+        return rcAccessDenied
     }
 
     if _, exists := m.Drive.files[key]; !exists && !m.Drive.dirs[key] {
@@ -258,6 +262,8 @@ func (m *Machine) findFirst(p params) int {
         sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
     }
 
+    firstFile := len(entries)
+
     for _, name := range m.Drive.Names() {
         unix := strings.ReplaceAll(name, "\\", "/")
 
@@ -266,14 +272,23 @@ func (m *Machine) findFirst(p params) int {
         }
     }
 
-    if m.systemViewerAvailable(systemViewer) && m.term.viewerStatus.matchesAttributes(p[2]) {
-        unix := strings.ReplaceAll(systemViewer, "\\", "/")
+    if systemStatus.matchesAttributes(p[2]) {
+        physical := len(entries)
 
-        if matches(unix) {
-            entries = append(entries, directoryEntry{
-                name:         path.Base(unix),
-                fileMetadata: m.term.viewerStatus,
-            })
+        for name := range systemCatalog {
+            unix := strings.ReplaceAll(name, "\\", "/")
+
+            if _, visible := m.systemResource(name); visible && matches(unix) {
+                entry := m.Drive.directoryEntry(name, path.Base(unix))
+                entry.fileMetadata = systemStatus
+                entries = append(entries, entry)
+            }
+        }
+
+        if len(entries) != physical {
+            files := entries[firstFile:]
+
+            sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
         }
     }
 

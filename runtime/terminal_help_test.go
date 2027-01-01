@@ -20,7 +20,7 @@ func TestTerminalHelpIsolation(t *testing.T) {
     m := newAPIMachine(t)
     start := params{nullHandle, details, input, nullPointer, unusedParam}
 
-    m.write(env, []byte("PATH=C:\\\x00BOOKSHELF=C:\\BOOKS\x00\x00"))
+    m.write(env, []byte("PATH=C:\\;C:\\OS2;\x00BOOKSHELF=C:\\BOOKS\x00\x00"))
     m.words(details, length)
     m.words(details + executable, program)
     m.putText(program, "view.exe", guestPathBytes)
@@ -60,7 +60,7 @@ func TestTerminalHelpIsolation(t *testing.T) {
 
     m.putText(program, "view", guestPathBytes)
 
-    if _, err := m.Drive.Put(systemViewer, []byte("guest-owned")); err != nil {
+    if _, err := m.Drive.Put("C:\\VIEW.EXE", []byte("guest-owned")); err != nil {
         t.Fatal(err)
     }
 

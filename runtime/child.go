@@ -55,13 +55,20 @@ func (m *Machine) execGuest(p params) int {
 
     tool := m.Child
     synchronous := tool == nil && p[2] == execSync
+    name := m.text(p[6])
+    requested := m.Drive.resolve(name)
 
     if synchronous && m.command != nil {
-        tool = m.sessionProgram(m.text(p[6]))
+        tool = m.relatedProgram(name)
+
+        if tool != nil {
+            //the session resolver already checked the resulting path against the grant
+            requested = tool.Name
+        }
     }
 
     if tool == nil && len(m.Tools) > 0 {
-        path := m.Drive.resolve(m.text(p[6]))
+        path := requested
 
         if data := m.Tools[path]; path != "" && data != nil {
             tool = &ChildProgram{
@@ -76,7 +83,7 @@ func (m *Machine) execGuest(p params) int {
         (!synchronous && p[2] != execAsyncResult) ||
         p[5] == 0 ||
         m.childPending || m.Child != nil && m.toolsRunning[prelinkedSlot] != nil ||
-        m.Drive.resolve(m.text(p[6])) != m.Drive.resolve(tool.Name) {
+        requested != m.Drive.resolve(tool.Name) {
         return rcAccessDenied
     }
 

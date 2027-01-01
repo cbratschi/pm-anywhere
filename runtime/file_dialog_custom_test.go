@@ -94,7 +94,7 @@ func TestFileDialogDirectoryRows(t *testing.T) {
         folder = root + "WORK"
         inner  = folder + "\\INNER"
         first  = 0 // The root is always first.
-        next   = 1 // WORK is the only child under the root.
+        next   = 1 // WORK follows the root when it is the active folder.
     )
 
     m := multipleFileDialog(t)
@@ -112,7 +112,13 @@ func TestFileDialogDirectoryRows(t *testing.T) {
         t.Fatal("import path", picker.folder, picker.directories)
     }
 
-    for row, target := range []string{root, folder} {
+    for _, target := range []string{root, folder} {
+        row := slices.Index(picker.directories, target)
+
+        if row < 0 {
+            t.Fatal("missing directory", target, picker.directories)
+        }
+
         if err := m.SetField(list, "", row); err != nil || picker.folder == target {
             t.Fatal("single click navigated or lost the row", row, err)
         }

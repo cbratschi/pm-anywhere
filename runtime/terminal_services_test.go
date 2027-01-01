@@ -39,6 +39,8 @@ func TestTerminalEnvironment(t *testing.T) {
         "grösse":  "klein",
         "LAST":    "end",
         "TERMCAP": "C:\\TERMCAP.DAT",
+        "TMP":     "C:\\TEMP",
+        "TEMP":    "C:\\TEMP",
     } {
         m.putText(name, key, maxGuestText)
 

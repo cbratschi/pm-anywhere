@@ -221,13 +221,14 @@ func lxWindowKind(flags int) int {
 }
 
 // app32Bit is FAPPTYP_32BIT for both LX programs and virtual PM services.
-const app32Bit = 0x4000
+const (
+    app32Bit = 0x4000
+    appDLL   = 0x0010 // FAPPTYP_DLL excludes DLLs from runnable Workplace entries.
+)
 
 // lxAppType reads the OS/2 application flags from a bounded LX header.
 // A malformed file produces an error without faulting the calling guest.
 func lxAppType(data []byte) (result int, err error) {
-    const appDLL = 0x0010 // FAPPTYP_DLL
-
     defer fault(&err)
 
     flags := int(le.Uint32(lxHeader(data)[lxModuleFlags:]))

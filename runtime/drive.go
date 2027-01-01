@@ -36,6 +36,7 @@ type Drive struct {
     scratch      int                     // Extra volatile bytes reserved by LaunchProfile.ExtendedScratch.
     ea           map[string][]byte       // Packed FEA2 lists owned by the virtual C: drive.
     metadata     map[string]fileMetadata // OS/2 timestamps and DOS attributes by canonical name.
+    systemImages map[string][]byte       // Borrowed read-only service images, excluded from volume snapshots.
     files        map[string][]byte       // File keys and in-memory data. Large file contents live in large.
     large        map[string]*diskFile
     filesystem   string                                  // Attachment name shared by regular virtual volumes.
@@ -184,8 +185,11 @@ func NewDrive() *Drive {
 // search order after restarting the virtual system.
 const startupConfig = "REM PM Anywhere\r\n" +
     "LIBPATH=.;C:\\OS2\\DLL;C:\\;\r\n" +
-    "SET PATH=C:\\;C:\\OS2;\r\n" +
-    "SET DPATH=C:\\;C:\\OS2;\r\n" +
+    "SET PATH=" + defaultProgramPath + "\r\n" +
+    "SET DPATH=" + defaultDataPath + "\r\n" +
+    "SET TMP=" + guestTemp + "\r\n" +
+    "SET TEMP=" + guestTemp + "\r\n" +
+    "SET DESKTOP=" + desktopFolder + "\r\n" +
     "SET USER_INI=" + userProfilePath + "\r\n" +
     "SET SYSTEM_INI=" + systemProfilePath + "\r\n"
 
@@ -276,7 +280,7 @@ func (d *Drive) Put(name string, b []byte) (string, error) {
 func (d *Drive) PutReader(name string, source io.ReaderAt, size int) (string, error) {
     k := d.resolve(name)
 
-    if k == "" || k[0] != 'C' || d.dirs[k] || source == nil || !d.fits(k, size) {
+    if k == "" || k[0] != 'C' || d.dirs[k] || protectedFileName(k) || source == nil || !d.fits(k, size) {
         return "", fmt.Errorf("invalid virtual path or drive limit exceeded")
     }
 
@@ -301,7 +305,7 @@ func (d *Drive) PutReader(name string, source io.ReaderAt, size int) (string, er
             return "", fmt.Errorf("too many directories in this session")
         }
 
-        if _, exists := d.files[p]; exists {
+        if _, exists := d.files[p]; exists || systemReserved(p) {
             return "", fmt.Errorf("file already occupies %s", p)
         }
     }
@@ -476,6 +480,12 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
 
     k := d.resolve(name)
 
+    serviceImage := d.systemImages[k] != nil
+
+    if protectedFileName(k) && !serviceImage {
+        return rcAccessDenied, nullHandle, fileActionFailed
+    }
+
     readOnly := k != "" && (!d.writablePath(k) || d.metadata[k].attributes & fileReadOnly != 0)
 
     if k == "" || d.dirs[k] ||
@@ -489,7 +499,7 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
 
     action := fileExisted
 
-    if _, ok := d.files[k]; !ok {
+    if _, ok := d.files[k]; !ok && !serviceImage {
         if !d.dirs[parentDir(k)] {
             return rcPathNotFound, 0, 0
         }
@@ -566,7 +576,7 @@ func (d *Drive) changeFile(name, dest string, move bool) int {
     if move {
         target := d.resolve(dest)
 
-        if !d.writablePath(target) || target[0] != key[0] || d.dirs[target] {
+        if !d.writableFile(target) || target[0] != key[0] {
             return rcAccessDenied
         }
 

@@ -28,8 +28,6 @@ func (m *Machine) EnableWindowedTerminal() error {
         return err
     }
 
-    m.term.viewerStatus = newFileMetadata(fileReadOnly | fileSystem)
-
     //the windowed session already has the PM control library loaded
     if m.process.loadedModules == nil {
         m.process.loadedModules = make(map[int]bool)

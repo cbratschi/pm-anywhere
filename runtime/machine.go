@@ -863,6 +863,10 @@ func (m *Machine) runSlice() (err error) {
     defer m.finishProcessExit()
 
     if !m.initialized {
+        if err := m.prepareGuestDirectories(); err != nil {
+            return err
+        }
+
         m.initialized = true
 
         if m.Profile.ExtendedScratch && !nativeHeap {

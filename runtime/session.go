@@ -354,7 +354,7 @@ func (m *Machine) startSession(p params) int {
     }
 
     if m.term != nil {
-        if m.systemViewerAvailable(name) {
+        if path, rc := m.applicationPath(program); rc == rcOK && m.systemViewerAvailable(path) {
             if m.term.help != nil || m.word(data) != startSize || !m.guestBuffer(data, startSize, readAccess) {
                 return rcAccessDenied
             }

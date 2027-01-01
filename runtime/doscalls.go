@@ -66,7 +66,7 @@ func (m *Machine) moduleHandle(name string) int {
     }
 
     for handle, module := range systemModules {
-        if name == module + ".DLL" || name == "C:\\OS2\\DLL\\" + module + ".DLL" {
+        if name == module + ".DLL" || name == systemLibraryPath(module) {
             if rexxSymbols[module] != nil && !m.useREXXServices(handle) && m.rexxProvider() == nil {
                 return nullHandle
             }
@@ -166,7 +166,7 @@ func (m *Machine) dosQueryModuleName(p params) int {
     name := m.Name
 
     if module := systemModules[p[0]]; module != "" {
-        name = "C:\\OS2\\DLL\\" + module + ".DLL"
+        name = systemLibraryPath(module)
     } else if p[0] >= firstDLLHandle {
         if p[0] - firstDLLHandle >= len(m.Image.libraries) {
             return rcInvalidHandle
@@ -267,8 +267,8 @@ func (m *Machine) dosQueryAppType(p params) int {
         return rc
     }
 
-    if m.systemViewerAvailable(path) {
-        m.words(p[1], app32Bit | windowAPI)
+    if service, ok := m.systemResource(path); ok && service.flags != 0 {
+        m.words(p[1], service.flags)
 
         return rcOK
     }

@@ -31,7 +31,7 @@ func (d *Drive) fileSize(key string) int {
         return file.length
     }
 
-    return len(d.files[key])
+    return len(d.fileData(key))
 }
 
 // extent borrows the current contents for a synchronous read or copy.
@@ -40,7 +40,7 @@ func (d *Drive) extent(key string) fileExtent {
         return fileExtent{file.stream, file.length}
     }
 
-    data := d.files[key]
+    data := d.fileData(key)
 
     return fileExtent{bytes.NewReader(data), len(data)}
 }
@@ -52,7 +52,7 @@ func (d *Drive) fileView(key string, views *hostfile.Scope) ([]byte, error) {
         return views.Snapshot(file.stream, file.length)
     }
 
-    return d.files[key], nil
+    return d.fileData(key), nil
 }
 
 // releaseStorage closes only files not retained by the next table. A

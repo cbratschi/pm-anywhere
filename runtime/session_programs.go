@@ -44,6 +44,10 @@ func (m *Machine) SetSessionPrograms(images func() map[string][]byte) {
 
         key := folder + name
 
+        if protectedFileName(key) {
+            continue
+        }
+
         if programs[key] != nil || key == source {
             return
         }
@@ -59,7 +63,7 @@ func (m *Machine) SetSessionPrograms(images func() map[string][]byte) {
 // launch target. A local file or directory always hides a packaged sibling.
 // The caller keeps views open until the last use of the returned bytes.
 func (m *Machine) programImage(key string, views *hostfile.Scope) ([]byte, error) {
-    if m.Drive.HasPath(key) {
+    if m.Drive.HasPath(key) || m.Drive.systemImages[key] != nil {
         return m.Drive.fileView(key, views)
     }
 
@@ -75,7 +79,9 @@ func (m *Machine) searchableFile(key string) bool {
 
     _, file := m.Drive.files[key]
 
-    return file || m.process.programs[key] != nil || m.systemViewerAvailable(key)
+    _, service := m.systemResource(key)
+
+    return file || m.process.programs[key] != nil || service
 }
 
 // packagedProgram accepts only the original executable or an authorized

@@ -278,9 +278,12 @@ func TestMixer(t *testing.T) {
 // TestMailAndDuplicates uses two identical input messages in a volatile
 // volume. Both command lines run without a keyboard or a host file handle.
 func TestMailAndDuplicates(t *testing.T) {
+    //limit the size comparison to the test inputs, independent of the boot volume
+    const inbox = "C:\\MAIL\\"
+
     cases := []struct{ zip, line, want string }{
-        {"dupefinder.zip", "C:\\", "1 duplicate found"},
-        {"pmm2ns.zip", "C:\\*.MSG C:\\INBOX", "2/2 converted"},
+        {"dupefinder.zip", inbox, "1 duplicate found"},
+        {"pmm2ns.zip", inbox + "*.MSG C:\\INBOX", "2/2 converted"},
     }
 
     for _, c := range cases {
@@ -288,7 +291,7 @@ func TestMailAndDuplicates(t *testing.T) {
             m := loadTest(t, c.zip, "", c.line)
 
             for _, name := range []string{"ONE.MSG", "TWO.MSG"} {
-                if _, err := m.Drive.Put(name, []byte("Subject: Test\r\n\r\nMail text\r\n")); err != nil {
+                if _, err := m.Drive.Put(inbox + name, []byte("Subject: Test\r\n\r\nMail text\r\n")); err != nil {
                     t.Fatal(err)
                 }
             }

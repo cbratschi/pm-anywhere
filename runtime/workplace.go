@@ -91,7 +91,9 @@ func (m *Machine) queryObject(name string) int {
 func (m *Machine) objectExists(name string) bool {
     _, file := m.Drive.files[name]
 
-    return file || m.Drive.dirs[name]
+    _, service := m.systemResource(name)
+
+    return file || m.Drive.dirs[name] || service
 }
 
 // objectProperties validates a setup string without mutating the live object.

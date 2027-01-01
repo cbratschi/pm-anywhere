@@ -199,6 +199,10 @@ func (d *Drive) installTree(root string, entries map[string][]byte, attributes i
         return fmt.Errorf("too many directories in this session")
     }
 
+    if systemReserved(root) {
+        return fmt.Errorf("protected system path %q", root)
+    }
+
     prefix := strings.TrimSuffix(root, "\\") + "\\"
     maxRelative := maxRelativePathUnits - (drivequota.PathUnits(prefix) - len("C:\\"))
     files := make(map[string][]byte)
@@ -237,6 +241,10 @@ func (d *Drive) installTree(root string, entries map[string][]byte, attributes i
 
         k := prefix + strings.ReplaceAll(upper, "/", "\\")
 
+        if systemReserved(k) || name == rel && systemDirectory(k) {
+            return fmt.Errorf("protected system path %q", k)
+        }
+
         if name == rel {
             if _, ok := files[k]; ok || dirs[k] != "" {
                 return fmt.Errorf("duplicate OS/2 path %q", name)
@@ -274,7 +282,7 @@ func (d *Drive) installTree(root string, entries map[string][]byte, attributes i
         for {
             dir := prefix + drivequota.PathKey(strings.ReplaceAll(rel, "/", "\\"))
 
-            if _, exists := files[dir]; exists || dirs[dir] != "" && dirs[dir] != rel {
+            if _, exists := files[dir]; exists || systemReserved(dir) || dirs[dir] != "" && dirs[dir] != rel {
                 return fmt.Errorf("duplicate OS/2 path %q", rel)
             }
 
@@ -380,7 +388,14 @@ func (m *Machine) Mount(letter string, entries map[string][]byte) error {
 
 // writablePath reports whether a resolved path belongs to a host-authorized writable virtual volume.
 func (d *Drive) writablePath(key string) bool {
-    return len(key) >= 3 && key[0] >= 'C' && key[0] <= 'Z' && d.writableMask & (1 << (key[0] - 'A')) != 0
+    return len(key) >= len("C:\\") && key[0] >= 'C' && key[0] <= 'Z' &&
+        d.writableMask & (1 << (key[0] - 'A')) != 0 && !systemReserved(key)
+}
+
+// writableFile checks a destination for a regular file, including before
+// the initial boot has created the system directories.
+func (d *Drive) writableFile(key string) bool {
+    return d.writablePath(key) && !d.dirs[key] && !systemDirectory(key)
 }
 
 // Writable reports the guest volume mode without exposing its host mapping.
@@ -397,7 +412,7 @@ func (d *Drive) SavePath(name string) string {
 
     key := d.resolve(name)
 
-    if !d.writablePath(key) || d.dirs[key] || !d.dirs[parentDir(key)] || strings.ContainsAny(key, "*?") {
+    if !d.writableFile(key) || !d.dirs[parentDir(key)] || strings.ContainsAny(key, "*?") {
         return ""
     }
 

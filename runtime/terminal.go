@@ -33,7 +33,6 @@ type terminal struct {
     buttons      int
     debugSession bool           // A detached guest session can answer debugger lifecycle queries.
     debugLoad    bool           // The next stop should announce the guest executable.
-    viewerStatus fileMetadata   // Read-only attributes of the virtual VIEW command.
     help         *TerminalHelp  // A VIEW request waiting for an independent reader.
     launchViews  hostfile.Scope // Lives until the next terminal launch or close.
     launch       []byte         // Detached copy of the compiled program waiting for the host.

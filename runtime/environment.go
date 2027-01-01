@@ -9,6 +9,58 @@ import (
     "pmanywhere/internal/os2text"
 )
 
+// prepareGuestDirectories creates the desktop and scratch folder on the final C:
+// tree, including a workspace restored after the executable was loaded.
+// Leave custom settings and existing contents alone. A regular file at the
+// default path must never be truncated or silently replaced by a directory.
+func (m *Machine) prepareGuestDirectories() error {
+    if m.Drive == nil {
+        return nil
+    }
+
+    for _, folder := range []string{systemLibraries, systemMessages} {
+        if !m.ensureSystemFolder(folder) {
+            return fmt.Errorf("cannot create guest system directory %s", folder)
+        }
+    }
+
+    messages, err := bootMessages(m.SystemLanguage)
+
+    if err != nil {
+        return err
+    }
+
+    m.Drive.supplySystemImage(systemPath, messages)
+
+    desktop := m.desktopDirectory()
+
+    if !m.ensureSystemFolder(desktop) {
+        return fmt.Errorf("cannot create guest desktop directory %s", desktop)
+    }
+
+    if m.Drive.dirs[guestTemp] {
+        return nil
+    }
+
+    for _, name := range []string{"TMP", "TEMP"} {
+        value := m.environmentValue(name)
+
+        if value == nullPointer || !strings.EqualFold(m.text(value), guestTemp) {
+            continue
+        }
+
+        const noAttributes = 0 // No EA list for an empty directory.
+
+        if rc := m.createDirectory(guestTemp, noAttributes); rc != rcOK {
+            return fmt.Errorf("cannot create guest temporary directory %s (OS/2 error %d)", guestTemp, rc)
+        }
+
+        break
+    }
+
+    return nil
+}
+
 // SetEnvironment builds the initial CP850 variable block from the virtual
 // defaults and explicit NAME=value entries before the first guest call.
 // Names are case insensitive. Later entries supersede earlier ones.
@@ -26,9 +78,17 @@ func (m *Machine) SetEnvironment(entries []string) (err error) {
         variables = append(variables, "TERM=ansi", "TERMCAP=C:\\TERMCAP.DAT")
     }
 
+    dataPath := defaultDataPath
+
     //keep the program's message catalogs reachable after a change of directory
     if separator := strings.LastIndexByte(m.Name, '\\'); m.WindowedTerminal() && separator >= 0 {
-        variables = append(variables, "DPATH=" + m.Name[:separator + 1])
+        dataPath = m.Name[:separator + 1] + ";" + dataPath
+    }
+
+    variables = append(variables, "DPATH=" + dataPath)
+
+    if m.Drive != nil && m.Drive.systemImages[systemCommand] != nil {
+        variables = append(variables, "COMSPEC=" + systemCommand, "OS2_SHELL=" + systemCommand)
     }
 
     positions := make(map[string]int)

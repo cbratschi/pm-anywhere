@@ -314,7 +314,7 @@ func (m *Machine) loadProfile(path string) (profileValues, int) {
 func (m *Machine) saveProfile(path string, values profileValues) int {
     d := m.Drive
 
-    if d == nil || !d.writablePath(path) || d.dirs[path] || d.metadata[path].attributes & fileReadOnly != 0 {
+    if d == nil || !d.writableFile(path) || d.metadata[path].attributes & fileReadOnly != 0 {
         return pmerrOpeningINIFile
     }
 

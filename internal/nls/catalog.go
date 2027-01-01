@@ -5,6 +5,7 @@ package nls
 import (
     "embed"
     "encoding/json"
+    "strconv"
     "strings"
 )
 
@@ -24,6 +25,7 @@ var resources embed.FS
 // dictionary keeps host caption lookups separate from system string IDs.
 // Guest-provided text never participates in general resource fallback.
 type dictionary struct {
+    tag      string // Normalized embedded resource name.
     messages map[string]string
     captions map[string]string
 }
@@ -56,7 +58,7 @@ func readDictionaries() map[string]dictionary {
         }
 
         tag := strings.TrimSuffix(file.Name(), ".json")
-        loaded[tag] = dictionary{messages: entries, captions: make(map[string]string)}
+        loaded[tag] = dictionary{tag: tag, messages: entries, captions: make(map[string]string)}
     }
 
     english := loaded[defaultLanguage].messages
@@ -92,6 +94,38 @@ func dictionaryFor(tag string) dictionary {
     }
 
     return languages[strings.ToLower(tag)]
+}
+
+// Language returns the supported resource name for a requested locale.
+// Unknown tags select English, so callers can cache one image per dictionary.
+func Language(tag string) string {
+    if name := dictionaryFor(tag).tag; name != "" {
+        return name
+    }
+
+    return defaultLanguage
+}
+
+// SystemMessages returns the numeric SYS catalog with the same English
+// fallback as Lookup. Callers own the result, not the embedded dictionaries.
+func SystemMessages(language string) map[int]string {
+    messages := make(map[int]string)
+
+    for key := range languages[defaultLanguage].messages {
+        number, found := strings.CutPrefix(key, "system.")
+
+        if !found {
+            continue
+        }
+
+        id, err := strconv.Atoi(number)
+
+        if err == nil {
+            messages[id] = Lookup(language, key)
+        }
+    }
+
+    return messages
 }
 
 // Lookup returns a localized string or its English fallback. An unknown
