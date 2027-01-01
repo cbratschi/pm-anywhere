@@ -111,15 +111,6 @@ func (m *Machine) bitmapInfo(handle, out int, legacy bool) int {
     var width, height, depth int
 
     switch {
-        case m.services.bitmapCopies[handle] == checkBoxes:
-            //only the atlas dimensions are known for this system bitmap
-            const (
-                columns = 4 // Button states across the original cell strip.
-                rows    = 3 // Button styles along the vertical axis.
-            )
-
-            width, height, depth = columns * choiceSide, rows * choiceSide, bitmapVGA
-
         case m.bitmaps[handle] != nil:
             bounds := m.bitmaps[handle].Bounds()
             width, height, depth = bounds.Dx(), bounds.Dy(), m.bitmapDepth(handle)

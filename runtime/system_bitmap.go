@@ -23,7 +23,8 @@ func (m *Machine) releasedSystemBitmap(handle int) bool {
 }
 
 // copySystemBitmap allocates an independent guest handle in the system
-// bitmap range. The check box atlas currently provides only header metrics.
+// bitmap range. The color choice sheet and monochrome glyphs share the same
+// storage limit and can be selected into a memory presentation space.
 func (m *Machine) copySystemBitmap(kind int) int {
     s := &m.services
 
@@ -43,18 +44,25 @@ func (m *Machine) copySystemBitmap(kind int) int {
             continue
         }
 
-        if kind != checkBoxes {
-            glyph := systemBitmapGlyph(kind)
-            size := glyph.Bounds().Size()
+        var pixels image.Image
 
-            if !m.canStoreBitmap(size.X, size.Y) {
-                return m.pmFailure(pmerrHeapExhausted)
-            }
+        depth := bitmapMono
 
-            m.bitmaps[handle] = glyph
-            m.bitmapDepths[handle] = bitmapMono
+        if kind == checkBoxes {
+            pixels = m.choiceSheet()
+            depth = bitmapVGA
+        } else {
+            pixels = systemBitmapGlyph(kind)
         }
 
+        size := pixels.Bounds().Size()
+
+        if !m.canStoreBitmap(size.X, size.Y) {
+            return m.pmFailure(pmerrHeapExhausted)
+        }
+
+        m.bitmaps[handle] = pixels
+        m.bitmapDepths[handle] = depth
         s.bitmapCopies[handle] = kind
 
         return handle
@@ -101,4 +109,52 @@ func systemBitmapGlyph(kind int) systemGlyph {
     }
 
     return systemGlyph{dst}
+}
+
+// choiceSheet draws SBMP_CHECKBOXES with the WC_BUTTON renderer. From
+// the top, the rows contain boxes, radios and three-state indicators.
+// Columns pair normal and selected states, first raised and then pressed.
+// GPI converts its bottom-left source coordinates when reading the sheet.
+func (p *Presentation) choiceSheet() *image.RGBA {
+    const (
+        boxRow = iota
+        radioRow
+        mixedRow
+        rowCount
+    )
+
+    columns := [...]int{unchecked, checked, unchecked, checked}
+    sheet := image.NewRGBA(image.Rect(0, 0, len(columns) * choiceSide, rowCount * choiceSide))
+    face := image.NewUniform(rasterColor(p.controlFace()))
+
+    draw.Draw(sheet, sheet.Bounds(), face, image.Point{}, draw.Src)
+
+    for row := range rowCount {
+        const pressedColumn = 2 // First of the two depressed variants.
+
+        for column, state := range columns {
+            glyph := choiceIndicator{
+                radio: row == radioRow,
+                state: state,
+                ink:   pmColor(clrBlack),
+                dark:  pmColor(sysClrButtonDark),
+                light: pmColor(sysClrButtonLight),
+            }
+
+            if column >= pressedColumn {
+                glyph.light, glyph.dark = glyph.dark, glyph.light
+            }
+
+            if row == mixedRow && state == checked {
+                glyph.state = mixed
+            }
+
+            start := image.Pt(column * choiceSide, row * choiceSide)
+            end := start.Add(image.Pt(choiceSide, choiceSide))
+
+            glyph.draw(sheet, image.Rectangle{Min: start, Max: end}, start, end, logicalDPI)
+        }
+    }
+
+    return sheet
 }

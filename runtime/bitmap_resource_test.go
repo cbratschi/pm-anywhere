@@ -119,3 +119,44 @@ func TestStaticBitmapOrdinal(t *testing.T) {
         t.Fatalf("SS_BITMAP did not use the module artwork and dimensions: %+v", control)
     }
 }
+
+// TestChoiceSheetCopies checks the OS/2 row orientation and independent
+// copies. A source-only blit of either check cell must yield WC_BUTTON pels.
+func TestChoiceSheetCopies(t *testing.T) {
+    const (
+        columns  = 4
+        rows     = 3
+        checkRow = 2 // Top row in bottom-up PM coordinates.
+    )
+
+    m := newAPIMachine(t)
+    first := m.winGetSysBitmap(params{hwndDesktop, sbmpCheckBoxes})
+    second := m.winGetSysBitmap(params{hwndDesktop, sbmpCheckBoxes})
+    sheet := m.bitmaps[first]
+    other := m.bitmaps[second]
+
+    if first == second || sheet == nil || other == nil || sheet == other || m.bitmapDepth(first) != bitmapVGA ||
+        sheet.Bounds().Size() != image.Pt(columns * choiceSide, rows * choiceSide) {
+        t.Fatal("invalid SBMP_CHECKBOXES copies")
+    }
+
+    for column, state := range []int{unchecked, checked} {
+        view := &ClientView{Width: choiceSide, Height: choiceSide}
+        expected := image.NewRGBA(image.Rect(0, 0, choiceSide, choiceSide))
+
+        view.fillControl(0, 0, choiceSide, choiceSide, m.controlFace())
+        view.choiceButton(0, 0, choiceSide, bsCheckbox, state, false)
+        view.PaintAtDPI(expected, logicalDPI)
+
+        origin := image.Pt(column * choiceSide, checkRow * choiceSide)
+        cell := bitmapRows(expected.Bounds().Add(origin), sheet.Bounds().Dy())
+
+        for y := range choiceSide {
+            for x := range choiceSide {
+                if packedRGB(sheet.At(cell.Min.X + x, cell.Min.Y + y)) != packedRGB(expected.At(x, y)) {
+                    t.Fatalf("choice state %d differs from WC_BUTTON at %d,%d", state, x, y)
+                }
+            }
+        }
+    }
+}
