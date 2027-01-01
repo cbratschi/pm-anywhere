@@ -387,7 +387,7 @@ func (p *Profile) loadRecovery(name string) (*Pending, error) {
 
         defer dir.Close()
 
-        entries, err := program.SnapshotRoot(dir)
+        entries, err := program.SnapshotRootIn(dir, nil, nil, &p.views)
 
         if err != nil {
             return nil, err

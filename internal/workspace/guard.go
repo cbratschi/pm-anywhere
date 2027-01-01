@@ -140,7 +140,7 @@ func snapshotFiles(root *os.Root, files fileGuards) (map[string][]byte, error) {
 
 // snapshotMount reads only after binding an explicit selection or checking
 // the saved identity of a remembered folder.
-func snapshotMount(mount *Mount, selecting bool) (map[string][]byte, os.FileInfo, error) {
+func (p *Profile) snapshotMount(mount *Mount, selecting bool) (map[string][]byte, os.FileInfo, error) {
     root, info, err := openMount(mount, selecting)
 
     if err != nil {
@@ -150,13 +150,13 @@ func snapshotMount(mount *Mount, selecting bool) (map[string][]byte, os.FileInfo
     defer root.Close()
 
     if !mount.ReadWrite {
-        entries, err := program.SnapshotRoot(root)
+        entries, err := program.SnapshotRootIn(root, nil, nil, &p.views)
 
         return entries, info, err
     }
 
     sources := make(fileGuards)
-    entries, err := snapshotFiles(root, sources)
+    entries, err := program.SnapshotRootIn(root, nil, sources.record, &p.views)
     mount.sources = sources
 
     return entries, info, err
@@ -188,7 +188,7 @@ func (p *Profile) selectMount(folder string, rw bool) (Mount, map[string][]byte,
     }
 
     mount := Mount{Folder: abs, ReadWrite: rw}
-    data, identity, err := snapshotMount(&mount, true)
+    data, identity, err := p.snapshotMount(&mount, true)
 
     return mount, data, identity, err
 }

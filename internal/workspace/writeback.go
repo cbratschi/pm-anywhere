@@ -15,6 +15,8 @@ import (
     "strings"
 
     "pmanywhere/internal/drivequota"
+    "pmanywhere/internal/hostfile"
+    "pmanywhere/program"
 )
 
 // hostNames maps canonical OS/2 entry names to the exact current host names.
@@ -117,7 +119,7 @@ func (files fileGuards) checkFile(root *os.Root, name string, expected []byte) (
 
     const writeBits = 0222 // Owner, group and other write permissions.
 
-    if !info.Mode().IsRegular() || info.Size() > drivequota.FileBytes ||
+    if !info.Mode().IsRegular() ||
         info.Mode().Perm() & writeBits == 0 {
         return nil, fmt.Errorf("mount file is not a writable regular file: %q", name)
     }
@@ -153,13 +155,13 @@ func (files fileGuards) checkFile(root *os.Root, name string, expected []byte) (
         return nil, fmt.Errorf("host file identity or metadata changed: %q", name)
     }
 
-    got, err := io.ReadAll(io.LimitReader(f, int64(drivequota.FileBytes) + 1))
+    same, err := hostfile.Equal(f, expected)
 
     if err != nil {
         return nil, err
     }
 
-    if !bytes.Equal(got, expected) {
+    if !same {
         return nil, fmt.Errorf("host file changed: %q", name)
     }
 
@@ -175,7 +177,7 @@ func stageReplacement(file *os.File, data []byte, original *checkedFile) error {
         }
     }
 
-    if _, err := file.Write(data); err != nil {
+    if err := hostfile.WriteSnapshot(file, data); err != nil {
         return err
     }
 
@@ -326,7 +328,13 @@ func syncMount(mount Mount, selected os.FileInfo) error {
         return fmt.Errorf("host mount directory changed since selection")
     }
 
-    return syncRoot(root, mount.Pending, snapshotFiles)
+    var views hostfile.Scope
+
+    defer views.Close()
+
+    return syncRoot(root, mount.Pending, func(dir *os.Root, guard fileGuards) (map[string][]byte, error) {
+        return program.SnapshotRootIn(dir, nil, guard.record, &views)
+    })
 }
 
 // syncDirectory orders directory entries before the SQLite transaction that

@@ -7,6 +7,7 @@ import (
     "strconv"
     "strings"
 
+    "pmanywhere/internal/hostfile"
     "pmanywhere/internal/pmfont"
     "pmanywhere/program"
     pm "pmanywhere/runtime"
@@ -842,12 +843,16 @@ func (w *window) chooseDrive() error {
     if w.Options.Workspace != nil && w.Options.Workspace.MountFolder != nil {
         err = w.Options.Workspace.MountFolder(w.guest.Drive, letter, folder, rw)
     } else {
+        var views hostfile.Scope
+
+        defer views.Close()
+
         var entries map[string][]byte
 
-        entries, err = program.Snapshot(folder)
+        entries, err = program.SnapshotIn(folder, &views)
 
         if err == nil {
-            err = w.guest.Mount(letter, entries)
+            err = w.guest.Drive.MountFolderSnapshot(letter, folder, entries, false)
         }
     }
 

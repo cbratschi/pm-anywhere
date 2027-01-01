@@ -56,6 +56,8 @@ func (p *Profile) MountDirectory(letter string) (string, error) {
 // pending write. A missing mount still permits export of its verified copy.
 // The returned drive is for the manager only and must never be checkpointed.
 func (p *Profile) Preview() (*pm.Drive, []error, error) {
+    defer p.releaseSnapshots()
+
     return p.managerDrive("", nil)
 }
 
@@ -66,6 +68,14 @@ func (p *Profile) managerDrive(replace string, imported *pm.VolumeImage) (*pm.Dr
     var warnings []error
 
     drive := pm.NewDrive()
+    ready := false
+
+    defer func() {
+        if !ready {
+            drive.Close()
+        }
+    }()
+
     validate := replace != "" || imported != nil
 
     if imported != nil {
@@ -104,7 +114,7 @@ func (p *Profile) managerDrive(replace string, imported *pm.VolumeImage) (*pm.Dr
 
             warnings = append(warnings, fmt.Errorf("%s: showing pending guest files for export. Preview does not write to the drive.", letter))
         } else {
-            snapshot, _, err := snapshotMount(&mount, false)
+            snapshot, _, err := p.snapshotMount(&mount, false)
 
             if err != nil {
                 warnings = append(warnings, fmt.Errorf("%s: %w. Select the folder again to relink", letter, err))
@@ -126,6 +136,8 @@ func (p *Profile) managerDrive(replace string, imported *pm.VolumeImage) (*pm.Dr
         }
     }
 
+    ready = true
+
     return drive, warnings, nil
 }
 
@@ -135,6 +147,8 @@ func (p *Profile) RememberMount(letter, folder string, rw bool) error {
     if !validLetter(letter) {
         return fmt.Errorf("invalid mount letter")
     }
+
+    defer p.releaseSnapshots()
 
     mount, data, _, err := p.selectMount(folder, rw)
 
@@ -162,7 +176,9 @@ func (p *Profile) RememberMount(letter, folder string, rw bool) error {
         return err
     }
 
-    if err = drive.MountMode(letter, data, rw); err != nil {
+    defer drive.Close()
+
+    if err = drive.MountFolderSnapshot(letter, mount.Folder, data, rw); err != nil {
         return err
     }
 
@@ -196,7 +212,7 @@ func (p *Profile) ForgetMount(letter string) error {
 // uses the C: drive alone so it cannot synchronize the validation snapshots.
 func (p *Profile) ImportFile(name string, data []byte) error {
     return p.importIntoDrive(func(d *pm.Drive) error {
-        if _, err := d.CopyFile(name); err == nil {
+        if d.HasPath(name) {
             return fmt.Errorf("virtual file already exists: %s", name)
         }
 
@@ -229,6 +245,8 @@ func (p *Profile) importIntoDrive(add func(*pm.Drive) error) error {
 
     d := pm.NewDrive()
 
+    defer d.Close()
+
     if err := p.Restore(d); err != nil {
         return err
     }
@@ -238,15 +256,19 @@ func (p *Profile) importIntoDrive(add func(*pm.Drive) error) error {
     }
 
     if len(p.state.Mounts) != 0 {
-        image, err := d.SnapshotVolume("C")
+        image, err := d.SnapshotVolumeIn("C", &p.views)
 
         if err != nil {
             return err
         }
 
-        if _, _, err = p.managerDrive("", &image); err != nil {
+        check, _, err := p.managerDrive("", &image)
+
+        if err != nil {
             return err
         }
+
+        check.Close()
     }
 
     return p.Checkpoint(d, false)

@@ -15,6 +15,7 @@ import (
     "time"
 
     "pmanywhere/internal/drivequota"
+    "pmanywhere/internal/hostfile"
     "pmanywhere/program"
     pm "pmanywhere/runtime"
 )
@@ -40,14 +41,14 @@ type nativeDriveState struct {
 
 // nativeSnapshot ignores Finder's local view metadata without treating it
 // as guest data. No other native user file is excluded by name.
-func nativeSnapshot(root *os.Root) (map[string][]byte, error) {
-    return program.SnapshotRootExcept(root, skipNativeEntry)
+func nativeSnapshot(root *os.Root, views *hostfile.Scope) (map[string][]byte, error) {
+    return program.SnapshotRootIn(root, skipNativeEntry, nil, views)
 }
 
 // snapshotNativeFiles binds the original C: entries to the same host
 // handles used for reading, applying the file policy used during recovery.
-func snapshotNativeFiles(root *os.Root, files fileGuards) (map[string][]byte, error) {
-    return program.SnapshotRootChecked(root, skipNativeEntry, files.record)
+func (p *Profile) snapshotNativeFiles(root *os.Root, files fileGuards) (map[string][]byte, error) {
+    return program.SnapshotRootIn(root, skipNativeEntry, files.record, &p.views)
 }
 
 // skipNativeEntry applies the same host-only policy to ordinary and guarded reads.
@@ -195,7 +196,11 @@ func readNativeMetadata(
 // separately in the manifest. It never places OS/2 metadata in another
 // application's file or changes unrelated extended attributes.
 func writeNativeMetadata(root *os.Root, state *nativeDriveState, mirrorXattrs bool) error {
-    entries, err := nativeSnapshot(root)
+    var views hostfile.Scope
+
+    defer views.Close()
+
+    entries, err := nativeSnapshot(root, &views)
 
     if err != nil {
         return err
@@ -306,7 +311,7 @@ func (p *Profile) restoreNative(d *pm.Drive, checkpoint bool) error {
     }
 
     sources := make(fileGuards)
-    entries, err := snapshotNativeFiles(root, sources)
+    entries, err := p.snapshotNativeFiles(root, sources)
 
     if err != nil {
         return err
@@ -410,7 +415,7 @@ func (p *Profile) flushNative(checkpoint bool) error {
         return fmt.Errorf("C drive directory changed")
     }
 
-    if err = syncRoot(root, native.Pending, snapshotNativeFiles); err != nil {
+    if err = syncRoot(root, native.Pending, p.snapshotNativeFiles); err != nil {
         return fmt.Errorf("C drive conflict: guest changes retained for recovery: %w", err)
     }
 
@@ -421,7 +426,7 @@ func (p *Profile) flushNative(checkpoint bool) error {
     }
 
     sources := make(fileGuards)
-    actual, err := snapshotNativeFiles(root, sources)
+    actual, err := p.snapshotNativeFiles(root, sources)
 
     if err != nil || !sameTree(actual, native.Pending.Desired) {
         return fmt.Errorf("C drive changed during save; recovery retained")
@@ -434,7 +439,7 @@ func (p *Profile) flushNative(checkpoint bool) error {
     if p.state.Version == nativeJSONVersion {
         //legacy metadata writes change the file attributes after content verification
         sources = make(fileGuards)
-        actual, err = snapshotNativeFiles(root, sources)
+        actual, err = p.snapshotNativeFiles(root, sources)
 
         if err != nil || !sameTree(actual, native.Pending.Desired) {
             return fmt.Errorf("C drive changed during legacy metadata update")
@@ -670,7 +675,11 @@ func (p *Profile) verifyMigration(original pm.VolumeImage, prior state) error {
 
     defer root.Close()
 
-    actual, err := nativeSnapshot(root)
+    var views hostfile.Scope
+
+    defer views.Close()
+
+    actual, err := nativeSnapshot(root, &views)
 
     if err != nil || !sameTree(actual, original.Entries) {
         return fmt.Errorf("migrated C: file contents differ from original")

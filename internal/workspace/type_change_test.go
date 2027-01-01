@@ -104,7 +104,10 @@ func TestWorkspaceTypeChangeHiddenChild(t *testing.T) {
             node := filepath.Join(folder, "Node")
             document := filepath.Join(node, "DOC")
             marker := filepath.Join(node, ".DS_Store")
-            snapshot := snapshotNativeFiles
+            profile := &Profile{}
+            snapshot := profile.snapshotNativeFiles
+
+            defer profile.Close()
 
             requireStep(t, os.Mkdir(node, fixtureFolderMode))
             requireStep(t, os.WriteFile(document, []byte("original"), fixtureFileMode))

@@ -16,6 +16,7 @@ import (
     "sort"
 
     "pmanywhere/internal/drivequota"
+    "pmanywhere/internal/hostfile"
     pm "pmanywhere/runtime"
 )
 
@@ -69,6 +70,7 @@ type state struct {
 
 // Profile holds an exclusive host lock for one private drive across a launch.
 type Profile struct {
+    views          hostfile.Scope // Private immutable baselines and pending writeback copies.
     dir            string
     root           *os.Root
     lock           *os.File
@@ -265,6 +267,8 @@ func openProfile(dir, application string, existing bool) (p *Profile, err error)
 
 // Close releases the profile lock; caller decides whether to checkpoint.
 func (p *Profile) Close() {
+    p.views.Close()
+
     if p.database != nil {
         p.database.Close()
 
@@ -286,6 +290,10 @@ func (p *Profile) Close() {
 
 // Restore restores C: only, before any host drive mapping.
 func (p *Profile) Restore(d *pm.Drive) error {
+    if err := d.SetVolumeDirectory("C", p.dir); err != nil {
+        return err
+    }
+
     if p.state.Native != nil {
         return p.restoreNative(d, true)
     }
@@ -314,13 +322,15 @@ func (p *Profile) MountFolder(d *pm.Drive, letter, folder string, rw bool) error
         return fmt.Errorf("mount %s: has unsynchronized guest changes", letter)
     }
 
+    defer p.releaseSnapshots()
+
     mount, data, identity, err := p.selectMount(folder, rw)
 
     if err != nil {
         return err
     }
 
-    if err = d.MountMode(letter, data, rw); err != nil {
+    if err = d.MountFolderSnapshot(letter, mount.Folder, data, rw); err != nil {
         return err
     }
 
@@ -350,6 +360,8 @@ func (p *Profile) MountFolder(d *pm.Drive, letter, folder string, rw bool) error
 // Missing or conflicted folders remain explicitly unresolved; no silent
 // remapping occurs. Pending RW changes remain recoverable in the profile.
 func (p *Profile) RestoreMounts(d *pm.Drive, skip ...string) []error {
+    defer p.releaseSnapshots()
+
     letters := make([]string, 0, len(p.state.Mounts))
 
     for letter := range p.state.Mounts {
@@ -366,7 +378,7 @@ func (p *Profile) RestoreMounts(d *pm.Drive, skip ...string) []error {
         }
 
         mount := p.state.Mounts[letter]
-        data, identity, err := snapshotMount(&mount, false)
+        data, identity, err := p.snapshotMount(&mount, false)
 
         if err == nil && mount.Pending != nil {
             // A prior failed sync stays in the virtual copy until explicitly
@@ -391,7 +403,7 @@ func (p *Profile) RestoreMounts(d *pm.Drive, skip ...string) []error {
                 p.state.Mounts[letter] = mount
             }
 
-            err = d.MountMode(letter, data, mount.ReadWrite)
+            err = d.MountFolderSnapshot(letter, mount.Folder, data, mount.ReadWrite)
 
             if err == nil && mount.ReadWrite {
                 err = d.RestoreVolumeStatus(letter, mount.Metadata, mount.RootStatus)
@@ -410,7 +422,9 @@ func (p *Profile) RestoreMounts(d *pm.Drive, skip ...string) []error {
 // exit the caller also requests guarded host synchronization. A failure
 // leaves the intended guest bytes in the profile for later recovery.
 func (p *Profile) Checkpoint(d *pm.Drive, syncMounts bool) error {
-    image, err := d.SnapshotVolume("C")
+    defer p.releaseSnapshots()
+
+    image, err := d.SnapshotVolumeIn("C", &p.views)
 
     if err != nil {
         return err
@@ -431,7 +445,7 @@ func (p *Profile) Checkpoint(d *pm.Drive, syncMounts bool) error {
             return fmt.Errorf("mount %s requires a verified folder before saving", letter)
         }
 
-        volume, e := d.SnapshotVolume(letter)
+        volume, e := d.SnapshotVolumeIn(letter, &p.views)
 
         if e != nil {
             return e
@@ -476,7 +490,7 @@ func (p *Profile) Checkpoint(d *pm.Drive, syncMounts bool) error {
             continue
         }
 
-        actual, _, e := snapshotMount(&mount, false)
+        actual, _, e := p.snapshotMount(&mount, false)
 
         if e != nil || !sameTree(actual, mount.Pending.Desired) {
             failures = append(failures, fmt.Errorf("mount %s changed during save, recovery retained", letter))
@@ -497,6 +511,30 @@ func (p *Profile) Checkpoint(d *pm.Drive, syncMounts bool) error {
     }
 
     return errors.Join(failures...)
+}
+
+// releaseSnapshots keeps only bytes reachable from a current baseline
+// or recovery record. Call after the last temporary comparison is complete.
+func (p *Profile) releaseSnapshots() {
+    tables := []map[string][]byte{p.nativeBaseline}
+
+    if p.state.Drive != nil {
+        tables = append(tables, p.state.Drive.Entries)
+    }
+
+    if native := p.state.Native; native != nil && native.Pending != nil {
+        tables = append(tables, native.Pending.Base, native.Pending.Desired)
+    }
+
+    for letter, mount := range p.state.Mounts {
+        tables = append(tables, p.baseline[letter])
+
+        if mount.Pending != nil {
+            tables = append(tables, mount.Pending.Base, mount.Pending.Desired)
+        }
+    }
+
+    p.views.Retain(tables...)
 }
 
 // canonicalTree converts source spelling to guest OS/2 names without
