@@ -84,8 +84,8 @@ type
     TEntry = object(TEntryField)
         BaseY, Adjustments, Changes, ChangedFlags, AdjustResult: Long;
         Old: Swp;
-        constructor InitEntry(Owner: PWindowsObject; Row: Long; Text: PChar;
-            W, H, Style: Long);
+
+        constructor InitEntry(Owner: PWindowsObject; Row: Long; Text: PChar; W, H, Style: Long);
         procedure WMAdjustWindowPos(var Msg: TMessage); virtual wm_First + wm_AdjustWindowPos;
         procedure WMWindowPosChanged(var Msg: TMessage); virtual wm_First + wm_WindowPosChanged;
         function Position(Action: Long): Bool;
@@ -109,6 +109,7 @@ type
         StatusLine: PLine;
         Same, Reuse: PAction;
         Serial: Long;
+
         procedure Add(Row: Long; Caption, Value: PChar; W, H, Style: Long);
         procedure ShowBounds(Action: String; Errors: Long);
         procedure Apply(Action: Long);
@@ -136,6 +137,7 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
@@ -144,12 +146,12 @@ begin
     Geometry := Num(X) + ',' + Num(Y) + ' ' + Num(W) + 'x' + Num(H);
 end;
 
-constructor TEntry.InitEntry(Owner: PWindowsObject; Row: Long; Text: PChar;
-    W, H, Style: Long);
+constructor TEntry.InitEntry(Owner: PWindowsObject; Row: Long; Text: PChar; W, H, Style: Long);
 begin
-    inherited Init(Owner, IdField + Row, Text, FieldX,
-        FirstY - (Row - FirstRow) * RowPitch, W, H, Limit);
+    inherited Init(Owner, IdField + Row, Text, FieldX, FirstY - (Row - FirstRow) * RowPitch, W, H, Limit);
+
     BaseY := Attr.Y;
+
     { PMApp enables ES_MARGIN and ES_AUTOSCROLL by default. }
     Attr.Style := (Attr.Style and not (es_Margin or es_AutoSize)) or Style;
     Adjustments := NoRecord;
@@ -169,11 +171,14 @@ begin
     if Msg.Param1 <> NoHandle then
     begin
         States := PStates(Msg.Param1);
+
         Inc(Changes);
+
         ChangedFlags := States^.Current.fl;
         AdjustResult := Msg.Param2;
         Old := States^.Previous;
     end;
+
     inherited WMWindowPosChanged(Msg);
 end;
 
@@ -184,25 +189,45 @@ begin
     { PMApp supplies UpdateWindowRect. A specific SWP flag combination
       needs WinSetWindowPos, including the per-request SWP_NOADJUST. }
     MoveFlags := swp_Move or swp_Size;
+
     case Action of
         IdSame, IdReuse:
             begin
                 UpdateWindowRect;
+
                 X := Attr.X;
                 W := Attr.W;
+
                 if Action = IdReuse then
                 begin
                     Inc(X, ReuseStep);
                     Inc(W, ReuseStep);
                 end;
+
                 Position := WinSetWindowPos(HWindow, NoHandle, X, Attr.Y, W, Attr.H, MoveFlags);
             end;
+
         IdPlace:
-            Position := WinSetWindowPos(HWindow, NoHandle, FieldX + MoveStep, BaseY,
-                FieldWidth + MoveStep, FieldHeight, MoveFlags);
-    else
-        Position := WinSetWindowPos(HWindow, NoHandle, FieldX, BaseY,
-            FieldWidth, FieldHeight, MoveFlags or swp_NoAdjust);
+            Position := WinSetWindowPos(
+                HWindow,
+                NoHandle,
+                FieldX + MoveStep,
+                BaseY,
+                FieldWidth + MoveStep,
+                FieldHeight,
+                MoveFlags
+            );
+
+        else
+            Position := WinSetWindowPos(
+                HWindow,
+                NoHandle,
+                FieldX,
+                BaseY,
+                FieldWidth,
+                FieldHeight,
+                MoveFlags or swp_NoAdjust
+            );
     end;
 end;
 
@@ -211,11 +236,13 @@ var
     S: String;
 begin
     UpdateWindowRect;
-    S := Geometry(Attr.X, Attr.Y, Attr.W, Attr.H) +
-        '   A' + Num(Adjustments) + ' C' + Num(Changes);
+
+    S := Geometry(Attr.X, Attr.Y, Attr.W, Attr.H) + '   A' + Num(Adjustments) + ' C' + Num(Changes);
+
     if Changes > NoRecord then
         S := S + ' F' + Num(ChangedFlags) + ' R' + Num(AdjustResult) +
             '   old ' + Geometry(Old.X, Old.Y, Old.cx, Old.cy);
+
     Reading := S;
 end;
 
@@ -228,8 +255,17 @@ end;
 
 constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Caption: PChar);
 begin
-    inherited Init(Owner, Id, Caption, Edge + (Id - IdRead) * ButtonStep,
-        ButtonY, ButtonWidth, ButtonHeight, False);
+    inherited Init(
+        Owner,
+        Id,
+        Caption,
+        Edge + (Id - IdRead) * ButtonStep,
+        ButtonY,
+        ButtonWidth,
+        ButtonHeight,
+        False
+    );
+
     Attr.Style := Attr.Style or bs_NoPointerFocus;
 end;
 
@@ -239,10 +275,14 @@ var
     Y: Long;
 begin
     Y := FirstY - (Row - FirstRow) * RowPitch;
+
     New(Line, Init(@Self, IdName + Row, Caption, Edge, Y, LabelWidth, LineHeight, CaptionLimit));
+
     Entries[Row] := New(PEntry, InitEntry(@Self, Row, Value, W, H, Style));
-    Readings[Row] := New(PLine, Init(@Self, IdValue + Row, nil,
-        ResultX, Y, ResultWidth, LineHeight, CaptionLimit));
+    Readings[Row] := New(
+        PLine,
+        Init(@Self, IdValue + Row, nil, ResultX, Y, ResultWidth, LineHeight, CaptionLimit)
+    );
 end;
 
 procedure TBounds.ShowBounds(Action: String; Errors: Long);
@@ -250,11 +290,15 @@ var
     Row: Long;
 begin
     Inc(Serial);
+
     for Row := FirstRow to LastRow do
         Readings[Row]^.Display(Entries[Row]^.Reading);
-    StatusLine^.Display(Action + ' ' + Num(Serial) + '   Errors ' + Num(Errors) +
-        '   Base x ' + Num(FieldX) + '   Fixed ' + Num(FieldWidth) + 'x' + Num(FieldHeight) +
-        '   Row step ' + Num(RowPitch));
+
+    StatusLine^.Display(
+        Action + ' ' + Num(Serial) + '   Errors ' + Num(Errors) +
+            '   Base x ' + Num(FieldX) + '   Fixed ' + Num(FieldWidth) +
+            'x' + Num(FieldHeight) + '   Row step ' + Num(RowPitch)
+    );
 end;
 
 procedure TBounds.Apply(Action: Long);
@@ -262,22 +306,36 @@ var
     Row, Errors: Long;
 begin
     Errors := NoErrors;
+
     for Row := FirstRow to LastRow do
-        if not Entries[Row]^.Position(Action) then Inc(Errors);
+        if not Entries[Row]^.Position(Action) then
+            Inc(Errors);
 
     { Limit repeated outsets that could cover a neighboring row. }
     case Action of
-        IdSame: Same^.Disable;
-        IdReuse: Reuse^.Disable;
-    else
-        Same^.Enable;
-        Reuse^.Enable;
+        IdSame:
+            Same^.Disable;
+
+        IdReuse:
+            Reuse^.Disable;
+
+        else
+            Same^.Enable;
+            Reuse^.Enable;
     end;
+
     case Action of
-        IdPlace: ShowBounds('Place', Errors);
-        IdBypass: ShowBounds('No adjust', Errors);
-        IdSame: ShowBounds('Same', Errors);
-        IdReuse: ShowBounds('Reuse', Errors);
+        IdPlace:
+            ShowBounds('Place', Errors);
+
+        IdBypass:
+            ShowBounds('No adjust', Errors);
+
+        IdSame:
+            ShowBounds('Same', Errors);
+
+        IdReuse:
+            ShowBounds('Reuse', Errors);
     end;
 end;
 
@@ -286,16 +344,25 @@ var
     Row: Long;
 begin
     case Msg.Param1Lo of
-        IdRead: ShowBounds('Read', NoErrors);
+        IdRead:
+            ShowBounds('Read', NoErrors);
+
         IdText:
             begin
-                for Row := FirstRow to LastRow do Entries[Row]^.SetText(WideText);
+                for Row := FirstRow to LastRow do
+                    Entries[Row]^.SetText(WideText);
+
                 ShowBounds('Text', NoErrors);
             end;
-        IdPlace, IdBypass, IdSame, IdReuse: Apply(Msg.Param1Lo);
-        IdClose: Application^.Quit(True);
-    else
-        inherited WMCommand(Msg);
+
+        IdPlace, IdBypass, IdSame, IdReuse:
+            Apply(Msg.Param1Lo);
+
+        IdClose:
+            Application^.Quit(True);
+
+        else
+            inherited WMCommand(Msg);
     end;
 end;
 
@@ -309,9 +376,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -322,10 +392,22 @@ var
     Purpose: PHelpButton;
 begin
     Serial := NoRecord;
+
     New(Line, Init(@Self, IdHeading, 'Sizing', Edge, HeaderY, LabelWidth, LineHeight, CaptionLimit));
     New(Line, Init(@Self, IdEntry, 'Entry field', FieldX, HeaderY, FieldWidth, LineHeight, CaptionLimit));
-    New(Line, Init(@Self, IdColumns, 'x,y w x h   Adjust / Change   Flags   Result   Old rectangle',
-        ResultX, HeaderY, ResultWidth, LineHeight, CaptionLimit));
+    New(
+        Line,
+        Init(
+            @Self,
+            IdColumns,
+            'x,y w x h   Adjust / Change   Flags   Result   Old rectangle',
+            ResultX,
+            HeaderY,
+            ResultWidth,
+            LineHeight,
+            CaptionLimit
+        )
+    );
     Add(1, 'Fixed', FileName, FieldWidth, FieldHeight, NoStyle);
     Add(2, 'Fixed + margin', FileName, FieldWidth, FieldHeight, es_Margin);
     Add(3, 'Width', FileName, Measure, FieldHeight, es_AutoSize);
@@ -338,17 +420,25 @@ begin
     Add(10, 'Wide', WideText, Measure, Measure, es_AutoSize);
     Add(11, 'Empty', '', Measure, Measure, es_AutoSize);
 
-    StatusLine := New(PLine, Init(@Self, IdStatus, nil, Edge, StatusY, InnerWidth, LineHeight, CaptionLimit));
+    StatusLine := New(
+        PLine,
+        Init(@Self, IdStatus, nil, Edge, StatusY, InnerWidth, LineHeight, CaptionLimit)
+    );
+
     New(Button, InitAction(@Self, IdRead, '~Read'));
     New(Button, InitAction(@Self, IdText, '~Text'));
     New(Button, InitAction(@Self, IdPlace, '~Place'));
     New(Button, InitAction(@Self, IdBypass, '~No adjust'));
+
     Same := New(PAction, InitAction(@Self, IdSame, '~Same'));
     Reuse := New(PAction, InitAction(@Self, IdReuse, 'Re~use +1'));
+
     New(Button, InitAction(@Self, IdClose, 'Close'));
 
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Edge + ColumnCount * ButtonStep, ButtonY, ButtonWidth, ButtonHeight));
+    New(
+        Purpose,
+        Init(@Self, IdPurpose, '~Help', Edge + ColumnCount * ButtonStep, ButtonY, ButtonWidth, ButtonHeight)
+    );
     inherited SetupWindow;
     ShowBounds('Initial', NoErrors);
 end;
@@ -356,6 +446,7 @@ end;
 constructor TBoundsFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

@@ -23,9 +23,17 @@ const
     FirstColor = 0; { GpiQueryPel returns a negative result on an error. }
     FailedHandle = -1;
     DeviceFields = 2; { DEVOPENSTRUC through pszDriverName. }
-    DisplayDevice: DevOpenStruc = (pszLogAddress: nil; pszDriverName: 'DISPLAY';
-        pDriv: nil; pszDataType: nil; pszComment: nil; pszQueueProcName: nil;
-        pszQueueProcParams: nil; pszSpoolerParams: nil; pszNetworkParams: nil);
+    DisplayDevice: DevOpenStruc = (
+        pszLogAddress: nil;
+        pszDriverName: 'DISPLAY';
+        pDriv: nil;
+        pszDataType: nil;
+        pszComment: nil;
+        pszQueueProcName: nil;
+        pszQueueProcParams: nil;
+        pszSpoolerParams: nil;
+        pszNetworkParams: nil
+    );
     IdRefresh = 101;
     IdClose = 102;
 
@@ -97,12 +105,16 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
 function Flag(Value: Bool): String;
 begin
-    if Value then Flag := '1' else Flag := '0';
+    if Value then
+        Flag := '1'
+    else
+        Flag := '0';
 end;
 
 function FormatInfo(W, H, Planes, Bits: Long): String;
@@ -119,9 +131,9 @@ begin
     Box.xRight := X + Width;
     Box.yBottom := Y;
     Box.yTop := Y + TextH;
+
     StrPCopy(Buffer, Copy(Text, 1, CaptionLimit));
-    WinDrawText(PS, StrLen(Buffer), Buffer, Box, clr_Black, sysclr_DialogBackground,
-        dt_Left or dt_VCenter);
+    WinDrawText(PS, StrLen(Buffer), Buffer, Box, clr_Black, sysclr_DialogBackground, dt_Left or dt_VCenter);
 end;
 
 function ShowImage(PS: HPS; Bitmap: HBitmap; X, Y, W, H, Ink, Paper, Flags: Long): String;
@@ -129,7 +141,10 @@ var
     Point: PointL;
 begin
     ShowImage := '-';
-    if (W <= NoSize) or (H <= NoSize) or (W > SampleW) or (H > SampleH) then Exit;
+
+    if (W <= NoSize) or (H <= NoSize) or (W > SampleW) or (H > SampleH) then
+        Exit;
+
     Point.x := X + (SampleW - W) div Sides;
     Point.y := Y + (SampleH - H) div Sides;
     ShowImage := Flag(WinDrawBitmap(PS, Bitmap, nil, @Point, Ink, Paper, Flags));
@@ -145,17 +160,23 @@ begin
     Point.y := Origin;
     Corner := GpiQueryPel(PS, Point);
     Contrast := Num(Corner);
-    if Corner < FirstColor then Exit;
+
+    if Corner < FirstColor then
+        Exit;
+
     Contrast := Num(Corner) + ' / same';
+
     for Y := Origin to H - 1 do
         for X := Origin to W - 1 do
         begin
             Point.x := X;
             Point.y := Y;
             Value := GpiQueryPel(PS, Point);
+
             if Value <> Corner then
             begin
                 Contrast := Num(Corner) + ' / ' + Num(Value) + ' at ' + Num(X) + ',' + Num(Y);
+
                 Exit;
             end;
         end;
@@ -170,21 +191,29 @@ var
 begin
     ReadPels := '-';
     DC := DevOpenDC(HAnchor, od_Memory, '*', DeviceFields, @DisplayDevice, NoHandle);
-    if (DC = NoHandle) or (Long(DC) = FailedHandle) then Exit;
+
+    if (DC = NoHandle) or (Long(DC) = FailedHandle) then
+        Exit;
+
     Size.cx := W;
     Size.cy := H;
     PS := GpiCreatePS(HAnchor, DC, Size, pu_Pels or gpit_Normal or gpia_Assoc);
+
     if PS <> NoHandle then
     begin
         Previous := GpiSetBitmap(PS, Bitmap);
+
         if Long(Previous) <> FailedHandle then
         begin
             ReadPels := Contrast(PS, W, H);
+
             GpiSetBitmap(PS, Previous);
         end;
+
         GpiAssociate(PS, NoHandle);
         GpiDestroyPS(PS);
     end;
+
     DevCloseDC(DC);
 end;
 
@@ -194,29 +223,40 @@ var
     Row, Column, Copied: Long;
 begin
     Copied := 0;
+
     for Column := 1 to Columns do
         Caption(PS, GridX + (Column - 1) * Pitch, GridTop, Tile, Num(Column));
+
     for Row := 1 to Rows do
     begin
         Source.yTop := H - (Row - 1) * H div Rows;
         Source.yBottom := H - Row * H div Rows;
         Target.yBottom := GridTop - Row * Pitch;
         Target.yTop := Target.yBottom + Tile;
+
         Caption(PS, GridX - Pitch, Target.yBottom, Tile, Num(Row));
+
         for Column := 1 to Columns do
         begin
             Source.xLeft := (Column - 1) * W div Columns;
             Source.xRight := Column * W div Columns;
             Target.xLeft := GridX + (Column - 1) * Pitch;
             Target.xRight := Target.xLeft + Tile;
-            if WinDrawBitmap(PS, Bitmap, @Source, @Target, clr_Black, clr_White,
-                dbm_Stretch) then Inc(Copied);
+
+            if WinDrawBitmap(PS, Bitmap, @Source, @Target, clr_Black, clr_White, dbm_Stretch) then
+                Inc(Copied);
         end;
     end;
+
     Caption(PS, Edge, GridTop, StartX - Edge, 'CHECKBOXES');
     Caption(PS, Edge, GridTop - TextH, StartX - Edge, 'PM stretch');
-    Caption(PS, Edge, GridTop - 2 * TextH, StartX - Edge,
-        Num(Copied) + '/' + Num(Rows * Columns) + ' drawn');
+    Caption(
+        PS,
+        Edge,
+        GridTop - 2 * TextH,
+        StartX - Edge,
+        Num(Copied) + '/' + Num(Rows * Columns) + ' drawn'
+    );
 end;
 
 procedure Inspect(PS: HPS; Index, Y: Long; Name: String);
@@ -243,13 +283,15 @@ begin
     if A <> NoHandle then
     begin
         FillChar(Core, SizeOf(Core), EmptyByte);
+
         Core.cbFix := SizeOf(Core);
+
         if GpiQueryBitmapParameters(A, Core) then
         begin
             SizeA := FormatInfo(Core.cx, Core.cy, Core.cPlanes, Core.cBitCount);
-            DrawA := ShowImage(PS, A, StartX, Y, Core.cx, Core.cy,
-                clr_Black, clr_White, dbm_Normal);
+            DrawA := ShowImage(PS, A, StartX, Y, Core.cx, Core.cy, clr_Black, clr_White, dbm_Normal);
         end;
+
         DropA := Flag(GpiDeleteBitmap(A));
     end;
 
@@ -257,28 +299,71 @@ begin
     if (B <> NoHandle) and (B <> A) then
     begin
         FillChar(Info, SizeOf(Info), EmptyByte);
+
         Info.cbFix := SizeOf(Info);
+
         if GpiQueryBitmapInfoHeader(B, Info) then
         begin
             SizeB := FormatInfo(Info.cx, Info.cy, Info.cPlanes, Info.cBitCount);
-            DrawB := ShowImage(PS, B, StartX + SampleW, Y, Info.cx, Info.cy,
-                clr_Black, clr_White, dbm_Normal);
-            Invert := ShowImage(PS, B, StartX + 2 * SampleW, Y, Info.cx, Info.cy,
-                clr_Black, clr_White, dbm_Invert);
-            Colors := ShowImage(PS, B, StartX + 3 * SampleW, Y, Info.cx, Info.cy,
-                clr_Red, clr_Green, dbm_Normal);
-            Reverse := ShowImage(PS, B, StartX + 4 * SampleW, Y, Info.cx, Info.cy,
-                clr_Red, clr_Green, dbm_Invert);
+            DrawB := ShowImage(
+                PS,
+                B,
+                StartX + SampleW,
+                Y,
+                Info.cx,
+                Info.cy,
+                clr_Black,
+                clr_White,
+                dbm_Normal
+            );
+            Invert := ShowImage(
+                PS,
+                B,
+                StartX + 2 * SampleW,
+                Y,
+                Info.cx,
+                Info.cy,
+                clr_Black,
+                clr_White,
+                dbm_Invert
+            );
+            Colors := ShowImage(
+                PS,
+                B,
+                StartX + 3 * SampleW,
+                Y,
+                Info.cx,
+                Info.cy,
+                clr_Red,
+                clr_Green,
+                dbm_Normal
+            );
+            Reverse := ShowImage(
+                PS,
+                B,
+                StartX + 4 * SampleW,
+                Y,
+                Info.cx,
+                Info.cy,
+                clr_Red,
+                clr_Green,
+                dbm_Invert
+            );
+
             if Index = sbmp_ComboDown then
             begin
-                Zero := ShowImage(PS, B, ZeroX, GridY, Info.cx, Info.cy,
-                    ZeroColor, ZeroColor, dbm_Normal);
+                Zero := ShowImage(PS, B, ZeroX, GridY, Info.cx, Info.cy, ZeroColor, ZeroColor, dbm_Normal);
+
                 Caption(PS, ZeroX, GridTop, ReadX - ZeroX, 'COMBODOWN');
                 Caption(PS, ZeroX, GridTop - TextH, ReadX - ZeroX, 'Both colors 0   draw=' + Zero);
             end;
-            if Index = sbmp_CheckBoxes then Atlas(PS, B, Info.cx, Info.cy);
+
+            if Index = sbmp_CheckBoxes then
+                Atlas(PS, B, Info.cx, Info.cy);
+
             Pels := ReadPels(B, Info.cx, Info.cy);
         end;
+
         DropB := Flag(GpiDeleteBitmap(B));
     end;
 
@@ -287,15 +372,19 @@ begin
     Caption(PS, Edge, Y + TextH, StartX - Edge, 'B   ' + SizeB);
     Caption(PS, ReadX, Y + 3 * TextH, ReadW, 'A=' + Num(A) + '    B=' + Num(B));
     Caption(PS, ReadX, Y + 2 * TextH, ReadW, 'Delete A=' + DropA + '    Delete B=' + DropB);
-    Caption(PS, ReadX, Y + TextH, ReadW, 'Draw    ' + DrawA + '/' + DrawB + '/' +
-        Invert + '/' + Colors + '/' + Reverse);
+    Caption(
+        PS,
+        ReadX,
+        Y + TextH,
+        ReadW,
+        'Draw    ' + DrawA + '/' + DrawB + '/' + Invert + '/' + Colors + '/' + Reverse
+    );
     Caption(PS, ReadX, Y, ReadW, 'Pels    ' + Pels);
 end;
 
 constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Text: PChar);
 begin
-    inherited Init(Owner, Id, Text, Edge + (Id - IdRefresh) * ButtonStep,
-        Edge, ButtonW, ButtonH, False);
+    inherited Init(Owner, Id, Text, Edge + (Id - IdRefresh) * ButtonStep, Edge, ButtonW, ButtonH, False);
 end;
 
 procedure TProbe.WMPurpose(var Msg: TMessage);
@@ -303,9 +392,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -316,18 +408,21 @@ var
 begin
     New(Button, InitAction(@Self, IdRefresh, '~Refresh'));
     New(Button, InitAction(@Self, IdClose, '~Close'));
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Edge + 2 * ButtonStep, Edge, ButtonW, ButtonH));
+    New(Purpose, Init(@Self, IdPurpose, '~Help', Edge + 2 * ButtonStep, Edge, ButtonW, ButtonH));
     inherited SetupWindow;
 end;
 
 procedure TProbe.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdRefresh: RedrawAll;
-        IdClose: Application^.Quit(True);
-    else
-        inherited WMCommand(Msg);
+        IdRefresh:
+            RedrawAll;
+
+        IdClose:
+            Application^.Quit(True);
+
+        else
+            inherited WMCommand(Msg);
     end;
 end;
 
@@ -355,6 +450,7 @@ end;
 constructor TProbeFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

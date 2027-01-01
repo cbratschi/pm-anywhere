@@ -71,8 +71,7 @@ type
 
     PSample = ^TSample;
     TSample = object(TStatic)
-        constructor InitSample(Owner: PWindowsObject; Id: Long; Caption: PChar;
-            Kind: Long);
+        constructor InitSample(Owner: PWindowsObject; Id: Long; Caption: PChar; Kind: Long);
         function Hits(X, Y: Long): String;
     end;
 
@@ -140,12 +139,16 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
 function Flag(Value: Bool): String;
 begin
-    if Value then Flag := '1' else Flag := '0';
+    if Value then
+        Flag := '1'
+    else
+        Flag := '0';
 end;
 
 function Pair(X, Y: Long): String;
@@ -160,16 +163,19 @@ const
     Mask = $F;
     Width = 8;
     Digits: String[Mask + 1] = '0123456789ABCDEF';
+
 var
     I: Long;
     S: String;
 begin
     S := '';
+
     for I := 1 to Width do
     begin
         S := Digits[1 + (Value and Mask)] + S;
         Value := Value shr Nibble;
     end;
+
     Hex32 := S;
 end;
 
@@ -180,11 +186,10 @@ begin
     SetText(StrPCopy(Buffer, Copy(Text, 1, MaxCaption)));
 end;
 
-constructor TSample.InitSample(Owner: PWindowsObject; Id: Long; Caption: PChar;
-    Kind: Long);
+constructor TSample.InitSample(Owner: PWindowsObject; Id: Long; Caption: PChar; Kind: Long);
 begin
-    inherited Init(Owner, Id, Caption, (Id - IdX) * CellStep, Origin,
-        CellWidth, SampleHeight, MaxCaption);
+    inherited Init(Owner, Id, Caption, (Id - IdX) * CellStep, Origin, CellWidth, SampleHeight, MaxCaption);
+
     Attr.Style := ws_Visible or ws_SyncPaint or Kind;
 end;
 
@@ -198,25 +203,31 @@ begin
     Msg.Param1 := mpFrom2Short(X, Y);
     Msg.Param2 := NoParameter;
     Sent := Num(WinSendMsg(HWindow, Msg.Message, Msg.Param1, Msg.Param2));
+
     { PMApp's TWindow.Create saves WinSubclassWindow's result in OldWndProc.
       DefWndProc calls that saved routine. DefSysWndProc calls WinDefWindowProc. }
     Saved := 'none';
+
     if OldWndProc <> nil then
     begin
         DefWndProc(Msg);
+
         Saved := Num(Msg.Result);
     end;
+
     DefSysWndProc(Msg);
+
     Hits := '   at ' + Pair(X, Y) + '   sent ' + Sent +
         '   saved ' + Saved + '   default ' + Num(Msg.Result);
 end;
 
 constructor TChoice.InitChoice(Owner: PWindowsObject; Id: Long; Caption: PChar);
 begin
-    inherited Init(Owner, Id, Caption, (Id - IdA) * CellStep, Origin,
-        CellWidth, ButtonHeight, nil);
+    inherited Init(Owner, Id, Caption, (Id - IdA) * CellStep, Origin, CellWidth, ButtonHeight, nil);
+
     { Keep keyboard processing in the stock WC_BUTTON procedure. }
     DisableSubclass;
+
     if Id = IdB then
         Attr.Style := Attr.Style and not ws_TabStop
     else
@@ -225,8 +236,17 @@ end;
 
 constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Caption: PChar);
 begin
-    inherited Init(Owner, Id, Caption, Edge + (Id - IdEnum) * ButtonStep,
-        Edge, ButtonWidth, ButtonHeight, False);
+    inherited Init(
+        Owner,
+        Id,
+        Caption,
+        Edge + (Id - IdEnum) * ButtonStep,
+        Edge,
+        ButtonWidth,
+        ButtonHeight,
+        False
+    );
+
     { Mouse Read can sample the current keyboard focus without taking it. }
     Attr.Style := Attr.Style or bs_NoPointerFocus;
 end;
@@ -234,6 +254,7 @@ end;
 constructor TPanel.InitPanel(Owner: PWindowsObject; Id, Y, H: Long);
 begin
     inherited Init(Owner, nil);
+
     Attr.ID := Id;
     Attr.X := Edge;
     Attr.Y := Y;
@@ -254,10 +275,10 @@ end;
 
 procedure TPanel.WMControl(var Msg: TMessage);
 begin
-    if (Attr.ID = IdRadioPanel) and (Msg.Param1Lo >= IdA) and
-        (Msg.Param1Lo <= IdC) then
+    if (Attr.ID = IdRadioPanel) and (Msg.Param1Lo >= IdA) and (Msg.Param1Lo <= IdC) then
     begin
         WinPostMsg(GetHParent, RefreshMsg, NoParameter, NoParameter);
+
         Msg.Result := NoParameter;
     end
     else
@@ -269,6 +290,7 @@ begin
     if Count < RowCount then
     begin
         Inc(Count);
+
         Readings[Count] := Text;
     end
     else
@@ -284,7 +306,9 @@ begin
             Rows[I]^.Display(Readings[I])
         else
             Rows[I]^.Display('');
+
     Count := 0;
+
     Status^.Display('Latest   ' + Selection);
 end;
 
@@ -292,23 +316,30 @@ function TOrder.Tag(W: HWnd): String;
 var
     Id: Long;
 begin
-    if W = NoHandle then Tag := 'NULL'
-    else if W = hwnd_Top then Tag := 'TOP'
-    else if W = hwnd_Bottom then Tag := 'BOTTOM'
+    if W = NoHandle then
+        Tag := 'NULL'
+    else if W = hwnd_Top then
+        Tag := 'TOP'
+    else if W = hwnd_Bottom then
+        Tag := 'BOTTOM'
     else
     begin
         for Id := IdX to IdZ do
             if W = Sample[Id]^.HWindow then
             begin
                 Tag := Chr(Ord('X') + Id - IdX);
+
                 Exit;
             end;
+
         for Id := IdA to IdC do
             if W = Choice[Id]^.HWindow then
             begin
                 Tag := Chr(Ord('A') + Id - IdA);
+
                 Exit;
             end;
+
         Tag := Num(W);
     end;
 end;
@@ -321,12 +352,18 @@ var
 begin
     S := '';
     W := WinQueryWindow(Panel^.HWindow, qw_Top);
+
     for I := 1 to MaxSteps do
     begin
         S := S + ' ' + Tag(W);
-        if W = NoHandle then Break;
-        if I < MaxSteps then W := WinQueryWindow(W, qw_Next);
+
+        if W = NoHandle then
+            Break;
+
+        if I < MaxSteps then
+            W := WinQueryWindow(W, qw_Next);
     end;
+
     Chain := S;
 end;
 
@@ -338,16 +375,18 @@ var
     S: String;
 begin
     Log(When + '   QW_TOP / QW_NEXT' + Chain(Statics));
+
     for Id := IdX to IdZ do
     begin
         W := Sample[Id]^.HWindow;
         S := 'SWP ' + Tag(W) + '   hwnd ' + Num(W);
+
         if WinQueryWindowPos(W, Pos) then
-            S := S + '   fl ' + Hex32(Pos.fl) + '   behind ' +
-                Tag(Pos.HWndInsertBehind) + '   xy ' + Pair(Pos.X, Pos.Y) +
-                '   size ' + Pair(Pos.cX, Pos.cY)
+            S := S + '   fl ' + Hex32(Pos.fl) + '   behind ' + Tag(Pos.HWndInsertBehind) +
+                '   xy ' + Pair(Pos.X, Pos.Y) + '   size ' + Pair(Pos.cX, Pos.cY)
         else
             S := S + '   query failed';
+
         Log(S);
     end;
 end;
@@ -360,12 +399,18 @@ var
 begin
     S := '';
     W := First;
+
     for I := 1 to MaxSteps do
     begin
         S := S + ' ' + Tag(W);
-        if W = NoHandle then Break;
-        if I < MaxSteps then W := WinGetNextWindow(E);
+
+        if W = NoHandle then
+            Break;
+
+        if I < MaxSteps then
+            W := WinGetNextWindow(E);
     end;
+
     Pass := S;
 end;
 
@@ -377,10 +422,16 @@ var
     Moved: String;
 begin
     Positions('Before');
+
     E := WinBeginEnumWindows(Statics^.HWindow);
+
     Log('WinBeginEnumWindows   ' + Num(E));
-    if E = NoHandle then Exit;
+
+    if E = NoHandle then
+        Exit;
+
     First := WinGetNextWindow(E);
+
     if First = Sample[IdX]^.HWindow then
     begin
         Front := Sample[IdX];
@@ -391,15 +442,20 @@ begin
         Front := Sample[IdZ];
         Back := Sample[IdX];
     end;
+
     Moved := 'First returned ' + Tag(First) + '   move ' + Tag(Front^.HWindow) +
         ' to bottom=' + Flag(Front^.SetZOrderBottom);
+
     Log(Moved + '   ' + Tag(Back^.HWindow) + ' to top=' + Flag(Back^.SetZOrderTop));
     Positions('After');
     Log('Pass one' + Pass(E, First));
     Log('Pass two' + Pass(E, WinGetNextWindow(E)));
     Log('WinEndEnumWindows=' + Flag(WinEndEnumWindows(E)));
+
     E := WinBeginEnumWindows(Statics^.HWindow);
+
     Log('Fresh handle   ' + Num(E));
+
     if E <> NoHandle then
     begin
         Log('Fresh pass' + Pass(E, WinGetNextWindow(E)));
@@ -414,9 +470,11 @@ var
 begin
     Log('WM_HITTEST   local x,y   WinSendMsg   saved WC_STATIC   WinDefWindowProc');
     Log('X SS_TEXT    Y SS_FGNDFRAME    Z SS_GROUPBOX');
+
     for Id := IdX to IdZ do
     begin
         S := Tag(Sample[Id]^.HWindow);
+
         Log(S + Sample[Id]^.Hits(Origin, Origin));
         Log(S + Sample[Id]^.Hits(CellWidth div 2, SampleHeight div 2));
     end;
@@ -429,11 +487,13 @@ var
 begin
     Checks := '';
     Indices := '';
+
     for I := IdA to IdC do
     begin
         Checks := Checks + ' ' + Num(Choice[I]^.GetCheck);
         Indices := Indices + ' ' + Num(Choice[I]^.GetCheckIndex);
     end;
+
     Selection := 'Focus ' + Tag(WinQueryFocus(hwnd_Desktop)) +
         '    checks A/B/C' + Checks + '    group indices A/B/C' + Indices;
 end;
@@ -452,58 +512,86 @@ var
 begin
     Log('Before   QW_TOP / QW_NEXT' + Chain(Radios));
     Log('Before   ' + Selection);
+
     if (Action = IdBottom) or (Action = IdTop) then
     begin
-        if Action = IdBottom then S := 'HWND_BOTTOM' else S := 'HWND_TOP';
+        if Action = IdBottom then
+            S := 'HWND_BOTTOM'
+        else
+            S := 'HWND_TOP';
+
         for Id := IdA to IdC do
         begin
             W := Choice[Id]^.HWindow;
             S := S + '   ' + Tag(W) + '=';
+
             if Action = IdBottom then
                 S := S + Flag(Choice[Id]^.SetZOrderBottom)
             else
                 S := S + Flag(Choice[Id]^.SetZOrderTop);
         end;
+
         Log(S);
     end;
+
     if Action = IdMove then
         Log('B behind C=' + Flag(Choice[IdB]^.SetZOrder(Choice[IdC])));
+
     Log('Current   QW_TOP / QW_NEXT' + Chain(Radios));
     Log('WinEnumDlgItem   first, next and last in group    previous and next tab');
     Log('Style is QWL_STYLE in hex. A and C start with WS_GROUP and WS_TABSTOP.');
+
     for Id := IdA to IdC do
     begin
         W := Choice[Id]^.HWindow;
-        S := Tag(W) + '   group ' + Item(edi_FirstGroupItem) + ' ' +
-            Item(edi_NextGroupItem) + ' ' + Item(edi_LastGroupItem);
-        Log(S + '    tab ' + Item(edi_PrevTabItem) + ' ' + Item(edi_NextTabItem) +
-            '    style ' + Hex32(WinQueryWindowULong(W, qwl_Style)));
+        S := Tag(W) + '   group ' + Item(edi_FirstGroupItem) +
+            ' ' + Item(edi_NextGroupItem) + ' ' + Item(edi_LastGroupItem);
+
+        Log(
+            S + '    tab ' + Item(edi_PrevTabItem) + ' ' + Item(edi_NextTabItem) +
+                '    style ' + Hex32(WinQueryWindowULong(W, qwl_Style))
+        );
     end;
+
     Log('Click a radio. After each arrow key or Tab, click Read for a fresh sample.');
 end;
 
 procedure TOrder.WMRefresh(var Msg: TMessage);
 begin
-    if Ready then Status^.Display('Latest   ' + Selection);
+    if Ready then
+        Status^.Display('Latest   ' + Selection);
+
     Msg.Result := NoParameter;
 end;
 
 procedure TOrder.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdEnum: Enumerate;
-        IdHit: HitTests;
-        IdBottom, IdTop, IdMove, IdRead: RadioPage(Msg.Param1Lo);
-        IdClear: Count := 0;
+        IdEnum:
+            Enumerate;
+
+        IdHit:
+            HitTests;
+
+        IdBottom, IdTop, IdMove, IdRead:
+            RadioPage(Msg.Param1Lo);
+
+        IdClear:
+            Count := 0;
+
         IdClose:
             begin
                 Application^.Quit(True);
+
                 Exit;
             end;
-    else
-        inherited WMCommand(Msg);
-        Exit;
+
+        else
+            inherited WMCommand(Msg);
+
+            Exit;
     end;
+
     Flush;
 end;
 
@@ -512,9 +600,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -534,11 +625,23 @@ begin
     Choice[IdA] := New(PChoice, InitChoice(Radios, IdA, 'Radio A'));
     Choice[IdB] := New(PChoice, InitChoice(Radios, IdB, 'Radio B'));
     Choice[IdC] := New(PChoice, InitChoice(Radios, IdC, 'Radio C'));
-    Status := New(PLine, Init(@Self, IdStatus, nil,
-        Edge, StatusY, PageWidth, RowHeight, MaxCaption));
+    Status := New(PLine, Init(@Self, IdStatus, nil, Edge, StatusY, PageWidth, RowHeight, MaxCaption));
+
     for I := 1 to RowCount do
-        Rows[I] := New(PLine, Init(@Self, IdRows + I - 1, nil,
-            Edge, FirstY - (I - 1) * RowHeight, PageWidth, RowHeight, MaxCaption));
+        Rows[I] := New(
+            PLine,
+            Init(
+                @Self,
+                IdRows + I - 1,
+                nil,
+                Edge,
+                FirstY - (I - 1) * RowHeight,
+                PageWidth,
+                RowHeight,
+                MaxCaption
+            )
+        );
+
     New(Button, InitAction(@Self, IdEnum, '~Enum'));
     New(Button, InitAction(@Self, IdHit, '~Hit'));
     New(Button, InitAction(@Self, IdBottom, '~Bottom'));
@@ -547,10 +650,14 @@ begin
     New(Button, InitAction(@Self, IdRead, '~Read'));
     New(Button, InitAction(@Self, IdClear, 'C~lear'));
     New(Button, InitAction(@Self, IdClose, 'Close'));
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Edge + ActionCount * ButtonStep, Edge, ButtonWidth, ButtonHeight));
+    New(
+        Purpose,
+        Init(@Self, IdPurpose, '~Help', Edge + ActionCount * ButtonStep, Edge, ButtonWidth, ButtonHeight)
+    );
     inherited SetupWindow;
+
     Ready := True;
+
     Log('Enum compares two passes across NULL with a fresh enumeration.');
     Log('Hit queries X text, Y frame and Z group at the corner and center.');
     Log('Bottom and Top reorder A, B and C in that sequence. Move B places B behind C.');
@@ -567,6 +674,7 @@ end;
 constructor TOrderFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

@@ -84,6 +84,7 @@ const
     BY = 20;
     PairButtonW = 222;
     PairButtonH = 48;
+
     { The negative left edge of E falls in the empty gap beside its panel. }
     EdgeW = 148;
     EdgeX = Edge + PageWidth - EdgeW;
@@ -116,8 +117,7 @@ type
         Host: PStack;
         Color: Long;
 
-        constructor InitPanel(Owner: PWindowsObject; View: PStack;
-            Id, X, Y, W, H, Fill: Long);
+        constructor InitPanel(Owner: PWindowsObject; View: PStack; Id, X, Y, W, H, Fill: Long);
         function GetClassName: PChar; virtual;
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
         procedure WMCommand(var Msg: TMessage); virtual wm_First + wm_Command;
@@ -126,8 +126,7 @@ type
 
     PPush = ^TPush;
     TPush = object(TButton)
-        constructor InitPush(Owner: PWindowsObject; Id: Long; Text: PChar;
-            X, Y, W, H: Long);
+        constructor InitPush(Owner: PWindowsObject; Id: Long; Text: PChar; X, Y, W, H: Long);
     end;
 
     PChoice = ^TChoice;
@@ -186,18 +185,22 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
 function Flag(Value: Bool): String;
 begin
-    if Value then Flag := '1' else Flag := '0';
+    if Value then
+        Flag := '1'
+    else
+        Flag := '0';
 end;
 
-constructor TPanel.InitPanel(Owner: PWindowsObject; View: PStack;
-    Id, X, Y, W, H, Fill: Long);
+constructor TPanel.InitPanel(Owner: PWindowsObject; View: PStack; Id, X, Y, W, H, Fill: Long);
 begin
     inherited Init(Owner, nil);
+
     Host := View;
     Color := Fill;
     Attr.ID := Id;
@@ -223,6 +226,7 @@ begin
     if Host^.Ready and (Msg.Param1Lo >= IdA) and (Msg.Param1Lo <= IdE) then
     begin
         Host^.Command(Attr.ID, Msg);
+
         Msg.Result := NoResult;
     end
     else
@@ -238,17 +242,18 @@ begin
             Inc(Host^.Clicks);
             Host^.ShowState;
         end;
+
         Msg.Result := NoResult;
     end
     else
         inherited WMControl(Msg);
 end;
 
-constructor TPush.InitPush(Owner: PWindowsObject; Id: Long; Text: PChar;
-    X, Y, W, H: Long);
+constructor TPush.InitPush(Owner: PWindowsObject; Id: Long; Text: PChar; X, Y, W, H: Long);
 begin
     inherited Init(Owner, Id, Text, X, Y, W, H, False);
     DisableSubclass;
+
     Attr.Style := Attr.Style or ws_ClipSiblings;
 end;
 
@@ -256,13 +261,22 @@ constructor TChoice.InitChoice(Owner: PWindowsObject);
 begin
     inherited Init(Owner, IdRadio, 'Radio', RadioX, RadioBottom, RadioW, RadioH, nil);
     DisableSubclass;
+
     Attr.Style := Attr.Style or ws_Group or ws_ClipSiblings;
 end;
 
 constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Text: PChar);
 begin
-    inherited Init(Owner, Id, Text, Edge + (Id - IdTopA) * ActionStep,
-        Edge, ActionWidth, ActionHeight, False);
+    inherited Init(
+        Owner,
+        Id,
+        Text,
+        Edge + (Id - IdTopA) * ActionStep,
+        Edge,
+        ActionWidth,
+        ActionHeight,
+        False
+    );
 end;
 
 constructor TLine.InitLine(Owner: PWindowsObject; Id, Y: Long);
@@ -283,18 +297,27 @@ var
 
     function Name(W: HWnd): String;
     begin
-        if W = A^.HWindow then Name := 'A'
-        else if W = B^.HWindow then Name := 'B'
-        else if W = Copper^.HWindow then Name := 'C'
-        else if W = Denim^.HWindow then Name := 'D'
-        else if W = NoHandle then Name := 'NULL'
-        else Name := Num(W);
+        if W = A^.HWindow then
+            Name := 'A'
+        else if W = B^.HWindow then
+            Name := 'B'
+        else if W = Copper^.HWindow then
+            Name := 'C'
+        else if W = Denim^.HWindow then
+            Name := 'D'
+        else if W = NoHandle then
+            Name := 'NULL'
+        else
+            Name := Num(W);
     end;
 
 begin
     First := WinQueryWindow(Panel^.HWindow, qw_Top);
-    if First = NoHandle then Chain := Name(First)
-    else Chain := Name(First) + ' ' + Name(WinQueryWindow(First, qw_Next));
+
+    if First = NoHandle then
+        Chain := Name(First)
+    else
+        Chain := Name(First) + ' ' + Name(WinQueryWindow(First, qw_Next));
 end;
 
 procedure TStack.ShowState;
@@ -302,15 +325,21 @@ var
     I: Long;
     S: String;
 begin
-    Order^.Display('QW_TOP / QW_NEXT    pair ' + Chain(Pair) + '    panels ' +
-        Chain(Box) + '    enabled A B   ' + Flag(WinIsWindowEnabled(A^.HWindow)) +
-        ' ' + Flag(WinIsWindowEnabled(B^.HWindow)));
+    Order^.Display(
+        'QW_TOP / QW_NEXT    pair ' + Chain(Pair) +
+            '    panels ' + Chain(Box) + '    enabled A B   ' + Flag(WinIsWindowEnabled(A^.HWindow)) +
+            ' ' + Flag(WinIsWindowEnabled(B^.HWindow))
+    );
+
     S := 'WM_COMMAND   total ' + Num(Total);
+
     for I := IdA to IdE do
         S := S + '     ' + Chr(Ord('A') + I - IdA) + ' ' + Num(Commands[I]);
+
     Counts^.Display(S);
-    RadioLine^.Display('WM_CONTROL    Radio BN_CLICKED ' + Num(Clicks) +
-        '    checked ' + Num(Radio^.GetCheck));
+    RadioLine^.Display(
+        'WM_CONTROL    Radio BN_CLICKED ' + Num(Clicks) + '    checked ' + Num(Radio^.GetCheck)
+    );
 end;
 
 procedure TStack.Clear;
@@ -319,7 +348,10 @@ var
 begin
     Total := 0;
     Clicks := 0;
-    for I := IdA to IdE do Commands[I] := 0;
+
+    for I := IdA to IdE do
+        Commands[I] := 0;
+
     MessageLine^.Display('Last command    none');
 end;
 
@@ -327,9 +359,10 @@ procedure TStack.Command(Owner: Long; var Msg: TMessage);
 begin
     Inc(Total);
     Inc(Commands[Msg.Param1Lo]);
-    MessageLine^.Display('Last command    owner ' + Num(Owner) +
-        '    id ' + Num(Msg.Param1Lo) + '    source ' + Num(Msg.Param2Lo) +
-        '    pointer ' + Num(Msg.Param2Hi));
+    MessageLine^.Display(
+        'Last command    owner ' + Num(Owner) + '    id ' + Num(Msg.Param1Lo) +
+            '    source ' + Num(Msg.Param2Lo) + '    pointer ' + Num(Msg.Param2Hi)
+    );
     ShowState;
 end;
 
@@ -338,9 +371,13 @@ var
     W: HWnd;
 begin
     W := WinQueryWindow(Pair^.HWindow, qw_Top);
-    if W = A^.HWindow then BlockFront := 'Disable A   ' + Flag(A^.Disable)
-    else if W = B^.HWindow then BlockFront := 'Disable B   ' + Flag(B^.Disable)
-    else BlockFront := 'Unknown top handle   ' + Num(W);
+
+    if W = A^.HWindow then
+        BlockFront := 'Disable A   ' + Flag(A^.Disable)
+    else if W = B^.HWindow then
+        BlockFront := 'Disable B   ' + Flag(B^.Disable)
+    else
+        BlockFront := 'Unknown top handle   ' + Num(W);
 end;
 
 function TStack.Align: String;
@@ -351,8 +388,10 @@ begin
     if not WinQueryWindowPos(B^.HWindow, Pos) then
     begin
         Align := 'B position query failed';
+
         Exit;
     end;
+
     if (Pos.X = AX) and (Pos.Y = AY) then
     begin
         X := BX;
@@ -363,9 +402,10 @@ begin
         X := AX;
         Y := AY;
     end;
+
     { PMApp has no child Move method. Keep the size and Z order unchanged. }
-    Align := 'Move B to ' + Num(X) + ',' + Num(Y) + '   ' +
-        Flag(WinSetWindowPos(B^.HWindow, NoHandle, X, Y, NoSize, NoSize, swp_Move));
+    Align := 'Move B to ' + Num(X) + ',' + Num(Y) +
+        '   ' + Flag(WinSetWindowPos(B^.HWindow, NoHandle, X, Y, NoSize, NoSize, swp_Move));
 end;
 
 function TStack.Flip: String;
@@ -373,9 +413,13 @@ var
     W: HWnd;
 begin
     W := WinQueryWindow(Box^.HWindow, qw_Top);
-    if W = Copper^.HWindow then Flip := 'D panel top   ' + Flag(Denim^.SetZOrderTop)
-    else if W = Denim^.HWindow then Flip := 'C panel top   ' + Flag(Copper^.SetZOrderTop)
-    else Flip := 'Unknown panel handle   ' + Num(W);
+
+    if W = Copper^.HWindow then
+        Flip := 'D panel top   ' + Flag(Denim^.SetZOrderTop)
+    else if W = Denim^.HWindow then
+        Flip := 'C panel top   ' + Flag(Copper^.SetZOrderTop)
+    else
+        Flip := 'Unknown panel handle   ' + Num(W);
 end;
 
 procedure TStack.WMCommand(var Msg: TMessage);
@@ -383,28 +427,50 @@ var
     S: String;
 begin
     case Msg.Param1Lo of
-        IdTopA: S := 'A top   ' + Flag(A^.SetZOrderTop);
-        IdLowA: S := 'A bottom   ' + Flag(A^.SetZOrderBottom);
-        IdTopB: S := 'B top   ' + Flag(B^.SetZOrderTop);
-        IdLowB: S := 'B bottom   ' + Flag(B^.SetZOrderBottom);
-        IdBlock: S := BlockFront;
-        IdEnable: S := 'Enable A   ' + Flag(A^.Enable) + '    B   ' + Flag(B^.Enable);
-        IdAlign: S := Align;
-        IdPanels: S := Flip;
+        IdTopA:
+            S := 'A top   ' + Flag(A^.SetZOrderTop);
+
+        IdLowA:
+            S := 'A bottom   ' + Flag(A^.SetZOrderBottom);
+
+        IdTopB:
+            S := 'B top   ' + Flag(B^.SetZOrderTop);
+
+        IdLowB:
+            S := 'B bottom   ' + Flag(B^.SetZOrderBottom);
+
+        IdBlock:
+            S := BlockFront;
+
+        IdEnable:
+            S := 'Enable A   ' + Flag(A^.Enable) + '    B   ' + Flag(B^.Enable);
+
+        IdAlign:
+            S := Align;
+
+        IdPanels:
+            S := Flip;
+
         IdClear:
             begin
                 Clear;
+
                 S := 'Cleared counters only';
             end;
+
         IdClose:
             begin
                 Application^.Quit(True);
+
                 Exit;
             end;
-    else
-        inherited WMCommand(Msg);
-        Exit;
+
+        else
+            inherited WMCommand(Msg);
+
+            Exit;
     end;
+
     Action^.Display(S);
     ShowState;
 end;
@@ -414,9 +480,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := NoResult;
 end;
 
@@ -430,28 +499,38 @@ var
 
     procedure Hint(Row: Long; Caption: PChar);
     begin
-        New(Text, Init(@Self, IdHint + Row, Caption, HintX,
-            BoxY + BoxH - Row * LineHeight, HintW, LineHeight, MaxCaption));
+        New(
+            Text,
+            Init(
+                @Self,
+                IdHint + Row,
+                Caption,
+                HintX,
+                BoxY + BoxH - Row * LineHeight,
+                HintW,
+                LineHeight,
+                MaxCaption
+            )
+        );
     end;
 
 begin
     Ready := False;
-    Pair := New(PPanel, InitPanel(@Self, @Self, IdPair, Edge, PairY,
-        BoxW, PairH, clr_DarkCyan));
+    Pair := New(PPanel, InitPanel(@Self, @Self, IdPair, Edge, PairY, BoxW, PairH, clr_DarkCyan));
     A := New(PPush, InitPush(Pair, IdA, 'A Alpha', AX, AY, PairButtonW, PairButtonH));
     B := New(PPush, InitPush(Pair, IdB, 'B Bravo', BX, BY, PairButtonW, PairButtonH));
-    Clip := New(PPanel, InitPanel(@Self, @Self, IdEdge, EdgeX, PairY,
-        EdgeW, PairH, clr_DarkCyan));
-    New(Button, InitPush(Clip, IdE, '++++++   E Edge', -Overhang, AY,
-        EdgeButtonW, PairButtonH));
-    Box := New(PPanel, InitPanel(@Self, @Self, IdBox, Edge, BoxY,
-        BoxW, BoxH, sysclr_DialogBackground));
-    Copper := New(PPanel, InitPanel(Box, @Self, IdCopper, PanelCX, PanelCY,
-        PanelW, PanelH, clr_DarkGreen));
+    Clip := New(PPanel, InitPanel(@Self, @Self, IdEdge, EdgeX, PairY, EdgeW, PairH, clr_DarkCyan));
+
+    New(Button, InitPush(Clip, IdE, '++++++   E Edge', -Overhang, AY, EdgeButtonW, PairButtonH));
+
+    Box := New(PPanel, InitPanel(@Self, @Self, IdBox, Edge, BoxY, BoxW, BoxH, sysclr_DialogBackground));
+    Copper := New(PPanel, InitPanel(Box, @Self, IdCopper, PanelCX, PanelCY, PanelW, PanelH, clr_DarkGreen));
+
     New(Button, InitPush(Copper, IdC, 'C Copper', Inset, CopperY, NestedW, CopperH));
+
     Radio := New(PChoice, InitChoice(Copper));
-    Denim := New(PPanel, InitPanel(Box, @Self, IdDenim, PanelDX, PanelDY,
-        PanelW, PanelH, clr_DarkBlue));
+    Denim := New(PPanel, InitPanel(Box, @Self, IdDenim, PanelDX, PanelDY, PanelW, PanelH, clr_DarkBlue));
+
     New(Button, InitPush(Denim, IdD, 'D Denim', Inset, DenimY, NestedW, DenimH));
 
     Order := New(PLine, InitLine(@Self, IdOrder, OrderY));
@@ -459,10 +538,24 @@ begin
     MessageLine := New(PLine, InitLine(@Self, IdMessage, MessageY));
     RadioLine := New(PLine, InitLine(@Self, IdRadioCount, RadioY));
     Action := New(PLine, InitLine(@Self, IdAction, ActionY));
-    New(Text, Init(@Self, IdPairTitle, 'Sibling buttons A and B', Edge, TitleY,
-        BoxW, LineHeight, MaxCaption));
-    New(Text, Init(@Self, IdEdgeTitle, 'E has six plus signs at the left', HintX, TitleY,
-        HintW, LineHeight, MaxCaption));
+
+    New(
+        Text,
+        Init(@Self, IdPairTitle, 'Sibling buttons A and B', Edge, TitleY, BoxW, LineHeight, MaxCaption)
+    );
+    New(
+        Text,
+        Init(
+            @Self,
+            IdEdgeTitle,
+            'E has six plus signs at the left',
+            HintX,
+            TitleY,
+            HintW,
+            LineHeight,
+            MaxCaption
+        )
+    );
     Hint(1, 'A and B share one parent.');
     Hint(2, 'Block disables the front one.');
     Hint(3, 'Align toggles full overlap.');
@@ -479,12 +572,16 @@ begin
     New(Tool, InitAction(@Self, IdPanels, 'Panels'));
     New(Tool, InitAction(@Self, IdClear, 'Clear'));
     New(Tool, InitAction(@Self, IdClose, 'Close'));
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Edge + ActionCount * ActionStep, Edge, ActionWidth, ActionHeight));
+    New(
+        Purpose,
+        Init(@Self, IdPurpose, '~Help', Edge + ActionCount * ActionStep, Edge, ActionWidth, ActionHeight)
+    );
     inherited SetupWindow;
     Clear;
     Action^.Display('Click the overlap and the exposed ends. Compare the counts.');
+
     Ready := True;
+
     ShowState;
 end;
 
@@ -496,6 +593,7 @@ end;
 constructor TStackFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

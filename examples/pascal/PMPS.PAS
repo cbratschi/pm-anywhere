@@ -18,8 +18,10 @@ const
     NoResource = 0;
     NoFlags = 0;
     NoProperty = 0;
-    StateHeading = 'PS handle    C color    T table format, low, high, options    F font ID    P current point';
-    BandHeading = 'Bands from top    ref window    flags    PS handle    box code and corners    fill    release';
+    StateHeading =
+        'PS handle    C color    T table format, low, high, options    F font ID    P current point';
+    BandHeading =
+        'Bands from top    ref window    flags    PS handle    box code and corners    fill    release';
     NoLevel = 0;
     FontFailure = 0; { PMGPI.H GPI_ERROR for GpiCreateLogFont. }
     LastLevel = -1; { GpiRestorePS relative to the top. }
@@ -91,8 +93,8 @@ type
         Face: Long;
         Measuring: Boolean;
         PrivatePS: HPS;
-        constructor InitSurface(Owner: PWindowsObject; View: PProbe;
-            Id, X, Y, W, H, Color: Long);
+
+        constructor InitSurface(Owner: PWindowsObject; View: PProbe; Id, X, Y, W, H, Color: Long);
         function GetClassName: PChar; virtual;
         procedure WMPaint(var Msg: TMessage); virtual wm_First + wm_Paint;
         procedure Paint(PS: HPS; var Rect: RectL); virtual;
@@ -147,12 +149,16 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
 function Flag(Value: Bool): String;
 begin
-    if Value then Flag := '1' else Flag := '0';
+    if Value then
+        Flag := '1'
+    else
+        Flag := '0';
 end;
 
 function Pair(X, Y: Long): String;
@@ -172,10 +178,10 @@ begin
     Change := ' set=' + Flag(C) + '/' + Flag(M);
 end;
 
-constructor TSurface.InitSurface(Owner: PWindowsObject; View: PProbe;
-    Id, X, Y, W, H, Color: Long);
+constructor TSurface.InitSurface(Owner: PWindowsObject; View: PProbe; Id, X, Y, W, H, Color: Long);
 begin
     inherited Init(Owner, nil);
+
     Host := View;
     Face := Color;
     PrivatePS := NoHandle;
@@ -185,6 +191,7 @@ begin
     Attr.Y := Y;
     Attr.W := W;
     Attr.H := H;
+
     { Keep the explicit PSF cases separate from window style exclusions. }
     Attr.Style := Attr.Style and not (ws_ClipSiblings or ws_ClipChildren);
 end;
@@ -206,6 +213,7 @@ begin
     else
     begin
         PS := WinBeginPaint(HWindow, PrivatePS, @R);
+
         if PS = NoHandle then
             Host^.Log('WinBeginPaint returned NULLHANDLE')
         else
@@ -213,6 +221,7 @@ begin
             Paint(PS, R);
             Host^.Log('WinEndPaint=' + Flag(WinEndPaint(PS)));
         end;
+
         Msg.Result := Handled;
     end;
 end;
@@ -230,22 +239,30 @@ begin
         else
         begin
             Host^.State('Paint supplied', PS);
+
             Save := GpiSavePS(PS);
             Status := 'Inside save=' + Num(Save);
+
             if Save > NoLevel then
                 Status := Status + ' restore=' + Flag(GpiRestorePS(PS, Save));
+
             Host^.Log(Status);
         end;
+
         Status := Change(PS, clr_Yellow, PaintPoint);
+
         Host^.State('Inside' + Status, PS);
     end;
+
     WinFillRect(PS, Rect, Face);
+
     if Attr.ID = IdTarget then
     begin
         Patch.xLeft := SampleX;
         Patch.yBottom := Edge;
         Patch.xRight := SampleX + SampleWidth;
         Patch.yTop := Edge + SampleHeight;
+
         WinFillRect(PS, Patch, clr_PaleGray);
     end;
 end;
@@ -260,13 +277,13 @@ begin
     Sent := Update;
     Measuring := False;
     PrivatePS := NoHandle;
+
     Host^.Log('Redraw=' + Flag(Damage) + '   Update=' + Flag(Sent));
 end;
 
 constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Text: PChar);
 begin
-    inherited Init(Owner, Id, Text, Edge + (Id - IdCache) * Step,
-        Edge, ButtonWidth, ButtonHeight, False);
+    inherited Init(Owner, Id, Text, Edge + (Id - IdCache) * Step, Edge, ButtonWidth, ButtonHeight, False);
 end;
 
 procedure TLine.Display(Text: String);
@@ -281,6 +298,7 @@ begin
     if Count < RowCount then
     begin
         Inc(Count);
+
         Readings[Count] := Text;
     end
     else
@@ -296,6 +314,7 @@ begin
             Rows[I]^.Display(Readings[I])
         else
             Rows[I]^.Display('');
+
     Count := 0;
 end;
 
@@ -308,17 +327,25 @@ begin
     if PS = NoHandle then
     begin
         Log(LabelText + '   NULLHANDLE');
+
         Exit;
     end;
+
     Table := '?';
     Pos := '?';
+
     if GpiQueryColorData(PS, High(Data) + 1, Data[0]) then
-        Table := Pair(Data[qcd_Lct_Format], Data[qcd_Lct_LoIndex]) + ',' +
-            Pair(Data[qcd_Lct_HiIndex], Data[qcd_Lct_Options]);
+        Table := Pair(Data[qcd_Lct_Format], Data[qcd_Lct_LoIndex]) +
+            ',' + Pair(Data[qcd_Lct_HiIndex], Data[qcd_Lct_Options]);
+
     if GpiQueryCurrentPosition(PS, P) then
         Pos := Pair(P.x, P.y);
-    Log(LabelText + '   PS ' + Num(PS) + '   C ' + Num(GpiQueryColor(PS)) +
-        '   T ' + Table + '   F ' + Num(GpiQueryCharSet(PS)) + '   P ' + Pos);
+
+    Log(
+        LabelText + '   PS ' + Num(PS) + '   C ' + Num(GpiQueryColor(PS)) +
+            '   T ' + Table + '   F ' + Num(GpiQueryCharSet(PS)) +
+            '   P ' + Pos
+    );
 end;
 
 procedure TProbe.Cache;
@@ -329,51 +356,80 @@ var
     FontName: array[0..MaxCaption] of Char;
     Status: String;
 begin
-    Direct := Target^.GetPresParam(pp_FontNameSize, NoProperty,
-        nil, MaxCaption, @FontName, qpf_NoInherit);
+    Direct := Target^.GetPresParam(pp_FontNameSize, NoProperty, nil, MaxCaption, @FontName, qpf_NoInherit);
+
     FillChar(FontName, SizeOf(FontName), 0);
-    InheritedSize := Target^.GetPresParam(pp_FontNameSize, NoProperty,
-        nil, MaxCaption, @FontName, NoFlags);
-    Log('PP_FONTNAMESIZE local/inheritable bytes=' + Num(Direct) +
-        '/' + Num(InheritedSize) + '   ' + StrPas(FontName));
+
+    InheritedSize := Target^.GetPresParam(pp_FontNameSize, NoProperty, nil, MaxCaption, @FontName, NoFlags);
+
+    Log(
+        'PP_FONTNAMESIZE local/inheritable bytes=' + Num(Direct) +
+            '/' + Num(InheritedSize) + '   ' + StrPas(FontName)
+    );
+
     A := WinGetPS(Target^.HWindow);
+
     State('Get A', A);
-    if A = NoHandle then Exit;
+
+    if A = NoHandle then
+        Exit;
+
     Original := GpiQueryCharSet(A);
-    Status := 'LCOLF_RGB=' + Flag(GpiCreateLogColorTable(A, NoFlags, lcolf_RGB,
-        FirstIndex, NoTable, nil));
+    Status := 'LCOLF_RGB=' + Flag(GpiCreateLogColorTable(A, NoFlags, lcolf_RGB, FirstIndex, NoTable, nil));
+
     FillChar(Font, SizeOf(Font), 0);
+
     Font.usRecordLength := SizeOf(Font);
+
     StrCopy(Font.szFaceName, 'Helv');
+
     Match := GpiCreateLogFont(A, nil, FontID, Font);
     Status := Status + '   Helv=' + Num(Match);
+
     if Match <> FontFailure then
         Status := Status + '   Select=' + Flag(GpiSetCharSet(A, FontID));
+
     Log(Status);
+
     Status := Change(A, TestRGB, FirstPoint);
+
     State('A' + Status, A);
+
     B := WinGetPS(Target^.HWindow);
+
     State('Get B', B);
+
     if B <> NoHandle then
     begin
         Status := Change(B, clr_Red, SecondPoint);
+
         State('B' + Status, B);
         State('A with B', A);
         Log('Release B=' + Flag(WinReleasePS(B)));
     end;
+
     State('A again', A);
+
     Status := '';
+
     if Match <> FontFailure then
     begin
-        if Original < InitialFont then Original := InitialFont;
+        if Original < InitialFont then
+            Original := InitialFont;
+
         Status := 'Select old=' + Flag(GpiSetCharSet(A, Original));
         Status := Status + '   Delete font=' + Flag(GpiDeleteSetID(A, FontID));
     end;
+
     Log(Status + '   Release A=' + Flag(WinReleasePS(A)));
     Target^.MeasurePaint(NoHandle);
+
     A := WinGetPS(Target^.HWindow);
+
     State('Get C', A);
-    if A <> NoHandle then Log('Release C=' + Flag(WinReleasePS(A)));
+
+    if A <> NoHandle then
+        Log('Release C=' + Flag(WinReleasePS(A)));
 end;
 
 procedure TProbe.PrivateSpace;
@@ -385,35 +441,54 @@ var
     Status: String;
 begin
     DC := WinOpenWindowDC(Target^.HWindow);
+
     Log('WinOpenWindowDC=' + Num(DC));
-    if DC = NoHandle then Exit;
+
+    if DC = NoHandle then
+        Exit;
+
     Size.cx := TargetW;
     Size.cy := TargetH;
     PS := GpiCreatePS(HAnchor, DC, Size, pu_Pels or gpit_Normal or gpia_Assoc);
+
     State('Created', PS);
-    if PS = NoHandle then Exit;
+
+    if PS = NoHandle then
+        Exit;
+
     Status := Change(PS, clr_Red, FirstPoint);
     A := GpiSavePS(PS);
+
     State('A' + Status + ' save=' + Num(A), PS);
+
     Status := Change(PS, clr_Blue, SecondPoint);
     B := GpiSavePS(PS);
+
     State('B' + Status + ' save=' + Num(B), PS);
+
     Status := Change(PS, clr_Green, ThirdPoint);
+
     State('C' + Status, PS);
     Target^.MeasurePaint(PS);
     State('After paint', PS);
+
     if B > NoLevel then
     begin
         Status := Flag(GpiRestorePS(PS, LastLevel));
+
         State('Restore -1=' + Status, PS);
     end;
+
     if A > NoLevel then
     begin
         Status := Flag(GpiRestorePS(PS, A));
+
         State('Restore ' + Num(A) + '=' + Status, PS);
     end;
+
     { The window owns its DC until destruction. }
     Status := 'Detach=' + Flag(GpiAssociate(PS, NoHandle));
+
     Log(Status + '   Destroy=' + Flag(GpiDestroyPS(PS)));
 end;
 
@@ -426,23 +501,34 @@ var
 begin
     Status := Num(Count + 1) + ' ' + Name + '   ref ' + Num(Ref) + '   flags ' + Num(ClipFlags);
     PS := WinGetClipPS(Target^.HWindow, Ref, ClipFlags);
+
     if PS = NoHandle then
     begin
         Log(Status + '   NULLHANDLE');
+
         Exit;
     end;
+
     FillChar(Box, SizeOf(Box), 0);
+
     Code := GpiQueryClipBox(PS, Box);
     Status := Status + '   PS ' + Num(PS) + '   box ' + Num(Code);
+
     if Code <> rgn_Error then
-        Status := Status + '   ' + Pair(Box.xLeft, Box.yBottom) +
-            ' to ' + Pair(Box.xRight, Box.yTop);
+        Status := Status + '   ' + Pair(Box.xLeft, Box.yBottom) + ' to ' + Pair(Box.xRight, Box.yTop);
+
     R.xLeft := Edge - TargetX;
     R.xRight := TargetW + TargetX - Edge;
     R.yTop := TargetH - Count * BandHeight;
     R.yBottom := R.yTop - StripeHeight;
-    if Odd(Count) then Color := clr_Pink else Color := clr_Yellow;
+
+    if Odd(Count) then
+        Color := clr_Pink
+    else
+        Color := clr_Yellow;
+
     Status := Status + '   fill ' + Flag(WinFillRect(PS, R, Color));
+
     Log(Status + '   rel ' + Flag(WinReleasePS(PS)));
 end;
 
@@ -454,6 +540,7 @@ var
     Order, Changes: String;
 begin
     Changes := '';
+
     if Reverse then
     begin
         if WinQueryWindow(Panel^.HWindow, qw_Top) = RightBar^.HWindow then
@@ -466,9 +553,11 @@ begin
             First := RightBar;
             Last := LeftBar;
         end;
+
         Changes := '   Bottom=' + Flag(Last^.SetZOrderBottom);
         Changes := Changes + '   Top=' + Flag(First^.SetZOrderTop);
     end;
+
     Panel^.RedrawAll;
     Panel^.Update;
     LeftBar^.Update;
@@ -484,41 +573,63 @@ begin
     ClipRow('Down', Marker^.HWindow, psf_ClipDownwards);
     ClipRow('Child', NoHandle, psf_ClipChildren);
     ClipRow('Parent', NoHandle, psf_ParentClip);
+
     Order := 'Top to bottom';
     W := WinQueryWindow(Panel^.HWindow, qw_Top);
+
     for I := 1 to SiblingCount do
     begin
-        if W = NoHandle then Break;
+        if W = NoHandle then
+            Break;
+
         Order := Order + '  ' + Num(W);
         W := WinQueryWindow(W, qw_Next);
     end;
+
     Log(Order + Changes);
-    Log('Left ' + Num(LeftBar^.HWindow) + '   target ' + Num(Target^.HWindow) +
-        '   marker ' + Num(Marker^.HWindow) + '   right ' + Num(RightBar^.HWindow));
+    Log(
+        'Left ' + Num(LeftBar^.HWindow) + '   target ' + Num(Target^.HWindow) +
+            '   marker ' + Num(Marker^.HWindow) + '   right ' + Num(RightBar^.HWindow)
+    );
     Log('Target child ' + Num(Child^.HWindow) + '   panel ' + Num(Panel^.HWindow));
 end;
 
 procedure TProbe.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdCache: Cache;
-        IdPrivate: PrivateSpace;
-        IdClip: Clipping(False);
-        IdReverse: Clipping(True);
-        IdClear: Panel^.RedrawAll;
+        IdCache:
+            Cache;
+
+        IdPrivate:
+            PrivateSpace;
+
+        IdClip:
+            Clipping(False);
+
+        IdReverse:
+            Clipping(True);
+
+        IdClear:
+            Panel^.RedrawAll;
+
         IdClose:
             begin
                 Application^.Quit(True);
+
                 Exit;
             end;
-    else
-        inherited WMCommand(Msg);
-        Exit;
+
+        else
+            inherited WMCommand(Msg);
+
+            Exit;
     end;
+
     if (Msg.Param1Lo = IdClip) or (Msg.Param1Lo = IdReverse) then
         Heading^.Display(BandHeading)
     else
         Heading^.Display(StateHeading);
+
     Flush;
 end;
 
@@ -527,9 +638,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := Handled;
 end;
 
@@ -540,31 +654,67 @@ var
     Purpose: PHelpButton;
 begin
     Count := 0;
-    Panel := New(PSurface, InitSurface(@Self, @Self, IdPanel,
-        Edge, PanelY, PageWidth, PanelHeight, clr_DarkBlue));
-    LeftBar := New(PSurface, InitSurface(Panel, @Self, IdLeft,
-        Edge, Edge, SideWidth, TargetH, clr_DarkGreen));
-    Target := New(PSurface, InitSurface(Panel, @Self, IdTarget,
-        TargetX, Edge, TargetW, TargetH, clr_DarkCyan));
-    Child := New(PSurface, InitSurface(Target, @Self, IdChild,
-        ChildX, Origin, ChildWidth, TargetH, clr_DarkPink));
-    Marker := New(PSurface, InitSurface(Panel, @Self, IdMarker,
-        MarkerX, Edge, MarkerWidth, TargetH, clr_DarkGray));
-    RightBar := New(PSurface, InitSurface(Panel, @Self, IdRight,
-        PageWidth - Edge - SideWidth, Edge, SideWidth, TargetH, clr_DarkRed));
-    New(Heading, Init(@Self, IdHeading, StateHeading,
-        Edge, HeadingY, PageWidth, LineHeight, MaxCaption));
+    Panel := New(
+        PSurface,
+        InitSurface(@Self, @Self, IdPanel, Edge, PanelY, PageWidth, PanelHeight, clr_DarkBlue)
+    );
+    LeftBar := New(
+        PSurface,
+        InitSurface(Panel, @Self, IdLeft, Edge, Edge, SideWidth, TargetH, clr_DarkGreen)
+    );
+    Target := New(
+        PSurface,
+        InitSurface(Panel, @Self, IdTarget, TargetX, Edge, TargetW, TargetH, clr_DarkCyan)
+    );
+    Child := New(
+        PSurface,
+        InitSurface(Target, @Self, IdChild, ChildX, Origin, ChildWidth, TargetH, clr_DarkPink)
+    );
+    Marker := New(
+        PSurface,
+        InitSurface(Panel, @Self, IdMarker, MarkerX, Edge, MarkerWidth, TargetH, clr_DarkGray)
+    );
+    RightBar := New(
+        PSurface,
+        InitSurface(
+            Panel,
+            @Self,
+            IdRight,
+            PageWidth - Edge - SideWidth,
+            Edge,
+            SideWidth,
+            TargetH,
+            clr_DarkRed
+        )
+    );
+
+    New(Heading, Init(@Self, IdHeading, StateHeading, Edge, HeadingY, PageWidth, LineHeight, MaxCaption));
+
     for I := 1 to RowCount do
-        Rows[I] := New(PLine, Init(@Self, IdRows + I - 1, nil,
-            Edge, HeadingY - I * LineHeight, PageWidth, LineHeight, MaxCaption));
+        Rows[I] := New(
+            PLine,
+            Init(
+                @Self,
+                IdRows + I - 1,
+                nil,
+                Edge,
+                HeadingY - I * LineHeight,
+                PageWidth,
+                LineHeight,
+                MaxCaption
+            )
+        );
+
     New(Button, InitAction(@Self, IdCache, '~Cache'));
     New(Button, InitAction(@Self, IdPrivate, '~Private'));
     New(Button, InitAction(@Self, IdClip, 'C~lip'));
     New(Button, InitAction(@Self, IdReverse, '~Reverse'));
     New(Button, InitAction(@Self, IdClear, 'Cl~ear'));
     New(Button, InitAction(@Self, IdClose, 'Close'));
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Edge + ActionCount * Step, Edge, ButtonWidth, ButtonHeight));
+    New(
+        Purpose,
+        Init(@Self, IdPurpose, '~Help', Edge + ActionCount * Step, Edge, ButtonWidth, ButtonHeight)
+    );
     inherited SetupWindow;
     Log('Cache compares two simultaneous WinGetPS handles and a fresh paint.');
     Log('Private records GpiSavePS levels before, inside and after WM_PAINT.');
@@ -581,6 +731,7 @@ end;
 constructor TProbeFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

@@ -77,6 +77,7 @@ type
     PNumberField = ^TNumberField;
     TNumberField = object(TEntryField)
         IsSigned: Bool;
+
         constructor InitField(Owner: PWindowsObject; Id, Y: Long; SignedMode: Bool);
         procedure ResetValue;
         function ReadNumber(var Value: Long): Boolean;
@@ -137,12 +138,14 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Number := S;
 end;
 
 constructor TNumberField.InitField(Owner: PWindowsObject; Id, Y: Long; SignedMode: Bool);
 begin
     inherited Init(Owner, Id, nil, NumberX + Margin, Y, FieldWidth, FieldHeight, MaxDigits);
+
     IsSigned := SignedMode;
 end;
 
@@ -156,6 +159,7 @@ begin
         Bits := SignedBits
     else
         Bits := UnsignedBits;
+
     WinSetDlgItemShort(Parent^.HWindow, Attr.ID, Bits, IsSigned);
 end;
 
@@ -164,12 +168,15 @@ var
     Bits: SmallInt;
 begin
     ReadNumber := False;
+
     if not WinQueryDlgItemShort(Parent^.HWindow, Attr.ID, @Bits, IsSigned) then
         Exit;
+
     if IsSigned then
         Value := Bits
     else
         Value := SmallWord(Bits);
+
     ReadNumber := True;
 end;
 
@@ -179,6 +186,7 @@ var
     Buffer: array[0..MaxCaption] of Char;
 begin
     inherited SetupWindow;
+
     for Index := 1 to ChoiceCount do
         AddString(StrPCopy(Buffer, 'Item ' + Number(Index)));
 end;
@@ -230,9 +238,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -244,40 +255,122 @@ var
 begin
     Group('Entry fields', NumberX, NumberWidth);
     LabelAt('Signed short', NumberX + Margin, FirstLabel, FieldWidth);
+
     SignedField := New(PNumberField, InitField(@Self, IdSigned, FirstLabel - FieldHeight, True));
+
     LabelAt('Unsigned short', NumberX + Margin, FirstLabel - FieldStep, FieldWidth);
-    UnsignedField := New(PNumberField, InitField(@Self, IdUnsigned,
-        FirstLabel - FieldStep - FieldHeight, False));
+
+    UnsignedField := New(
+        PNumberField,
+        InitField(@Self, IdUnsigned, FirstLabel - FieldStep - FieldHeight, False)
+    );
+
     LabelAt('Read-only field', NumberX + Margin, FirstLabel - 2 * FieldStep, FieldWidth);
-    Sample := New(PEntryField, Init(@Self, IdReadOnly, 'Select and copy', NumberX + Margin,
-        FirstLabel - 2 * FieldStep - FieldHeight, FieldWidth, FieldHeight, MaxCaption));
-    New(Button, Init(@Self, IdCheck, '~Check values',
-        NumberX + Margin, ContentY, FieldWidth, ButtonHeight, True));
+
+    Sample := New(
+        PEntryField,
+        Init(
+            @Self,
+            IdReadOnly,
+            'Select and copy',
+            NumberX + Margin,
+            FirstLabel - 2 * FieldStep - FieldHeight,
+            FieldWidth,
+            FieldHeight,
+            MaxCaption
+        )
+    );
+
+    New(
+        Button,
+        Init(@Self, IdCheck, '~Check values', NumberX + Margin, ContentY, FieldWidth, ButtonHeight, True)
+    );
 
     Group('List box', ListX, ListWidth);
-    Choices := New(PChoiceList, Init(@Self, IdChoices, ListX + Margin, ContentY,
-        ListWidth - 2 * Margin, ContentHeight));
+
+    Choices := New(
+        PChoiceList,
+        Init(@Self, IdChoices, ListX + Margin, ContentY, ListWidth - 2 * Margin, ContentHeight)
+    );
 
     Group('Vertical controls', RangeX, RangeWidth);
     LabelAt('Scroll bar', RangeX + Margin, FirstLabel, HalfRange);
-    Bar := New(PVerticalBar, Init(@Self, IdScroll,
-        RangeX + (HalfRange - WinQuerySysValue(hwnd_Desktop, sv_CxVScroll)) div 2,
-        RangeY, SystemWidth, RangeHeight, False));
+
+    Bar := New(
+        PVerticalBar,
+        Init(
+            @Self,
+            IdScroll,
+            RangeX + (HalfRange - WinQuerySysValue(hwnd_Desktop, sv_CxVScroll)) div 2,
+            RangeY,
+            SystemWidth,
+            RangeHeight,
+            False
+        )
+    );
+
     LabelAt('Slider', RangeX + HalfRange + Margin, FirstLabel, HalfRange - Margin);
-    Scale := New(PVerticalScale, Init(@Self, IdScale, RangeX + HalfRange, RangeY,
-        HalfRange - Margin, RangeHeight, Increments, AutoSpacing, True, False));
 
-    New(Button, Init(@Self, IdReset, '~Reset',
-        RangeX + Margin, ContentY, RangeButtonWidth, ButtonHeight, False));
-    New(Button, Init(@Self, IdClose, 'Close',
-        RangeX + HalfRange + Margin div 2, ContentY, RangeButtonWidth, ButtonHeight, False));
+    Scale := New(
+        PVerticalScale,
+        Init(
+            @Self,
+            IdScale,
+            RangeX + HalfRange,
+            RangeY,
+            HalfRange - Margin,
+            RangeHeight,
+            Increments,
+            AutoSpacing,
+            True,
+            False
+        )
+    );
 
-    ResultLine := New(PStatic, Init(@Self, IdResult, nil,
-        Margin, Margin, ClientWidth - 3 * Margin - RangeButtonWidth, LabelHeight, MaxCaption));
+    New(
+        Button,
+        Init(@Self, IdReset, '~Reset', RangeX + Margin, ContentY, RangeButtonWidth, ButtonHeight, False)
+    );
+    New(
+        Button,
+        Init(
+            @Self,
+            IdClose,
+            'Close',
+            RangeX + HalfRange + Margin div 2,
+            ContentY,
+            RangeButtonWidth,
+            ButtonHeight,
+            False
+        )
+    );
 
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        ClientWidth - Margin - RangeButtonWidth, Margin - (ButtonHeight - LabelHeight) div FrameSides,
-        RangeButtonWidth, ButtonHeight));
+    ResultLine := New(
+        PStatic,
+        Init(
+            @Self,
+            IdResult,
+            nil,
+            Margin,
+            Margin,
+            ClientWidth - 3 * Margin - RangeButtonWidth,
+            LabelHeight,
+            MaxCaption
+        )
+    );
+
+    New(
+        Purpose,
+        Init(
+            @Self,
+            IdPurpose,
+            '~Help',
+            ClientWidth - Margin - RangeButtonWidth,
+            Margin - (ButtonHeight - LabelHeight) div FrameSides,
+            RangeButtonWidth,
+            ButtonHeight
+        )
+    );
     inherited SetupWindow;
     Sample^.EnableReadOnly;
     ResetFields;
@@ -324,27 +417,36 @@ begin
                 Choices^.GetSelString(Text, SizeOf(Text));
                 Report('List box: ' + StrPas(Text));
             end;
+
         IdScale:
             Report('Slider step: ' + Number(Scale^.Position));
-    else
-        inherited WMControl(Msg);
+
+        else
+            inherited WMControl(Msg);
     end;
 end;
 
 procedure TCheckView.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdCheck: CheckFields;
-        IdReset: ResetFields;
-        IdClose: Application^.Quit(True);
-    else
-        inherited WMCommand(Msg);
+        IdCheck:
+            CheckFields;
+
+        IdReset:
+            ResetFields;
+
+        IdClose:
+            Application^.Quit(True);
+
+        else
+            inherited WMCommand(Msg);
     end;
 end;
 
 constructor TCheckFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

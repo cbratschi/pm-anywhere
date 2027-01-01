@@ -102,14 +102,14 @@ const
 type
     PValue = ^TValue;
     TValue = object(TEntryField)
-        constructor InitValue(Owner: PWindowsObject; Id: Long; Caption: PChar;
-            X, Y, W, H: Long);
+        constructor InitValue(Owner: PWindowsObject; Id: Long; Caption: PChar; X, Y, W, H: Long);
         function Reading: String;
     end;
 
     PEditor = ^TEditor;
     TEditor = object(TMLE)
         Buffer: array[0..EditorLimit] of Char;
+
         constructor InitEditor(Owner: PWindowsObject);
         procedure SetupWindow; virtual;
         function Reading: String;
@@ -171,18 +171,22 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
 function Flag(Value: Bool): String;
 begin
-    if Value then Flag := '1' else Flag := '0';
+    if Value then
+        Flag := '1'
+    else
+        Flag := '0';
 end;
 
-constructor TValue.InitValue(Owner: PWindowsObject; Id: Long; Caption: PChar;
-    X, Y, W, H: Long);
+constructor TValue.InitValue(Owner: PWindowsObject; Id: Long; Caption: PChar; X, Y, W, H: Long);
 begin
     inherited Init(Owner, Id, Caption, X, Y, W, H, EntryLimit);
+
     { The overlap test uses exact outer rectangles, including the queried
       X position. ES_MARGIN would add a font-dependent border outside them. }
     Attr.Style := (Attr.Style or ws_ClipSiblings) and not es_Margin;
@@ -194,8 +198,10 @@ var
     StartPos, EndPos: SmallInt;
 begin
     Text[0] := #0;
+
     GetText(Text, SizeOf(Text));
     GetSelection(StartPos, EndPos);
+
     Reading := 'first ' + Num(GetFirstChar) + '   sel ' + Num(StartPos) +
         ',' + Num(EndPos) + '   ' + System.Copy(StrPas(Text), 1, Preview);
 end;
@@ -203,6 +209,7 @@ end;
 constructor TEditor.InitEditor(Owner: PWindowsObject);
 begin
     inherited Init(Owner, IdEditor, nil, Edge, EditorY, EditorW, EditorH, EditorLimit);
+
     { PMApp supplies MLS_HSCROLL, MLS_VSCROLL and MLS_IGNORETAB. }
     Attr.Style := (Attr.Style or ws_ClipSiblings) and not mls_WordWrap;
 end;
@@ -213,16 +220,24 @@ var
     Row: String;
 begin
     inherited SetupWindow;
+
     Used := 0;
+
     for I := 1 to RowCount do
     begin
         Row := 'Line ' + Num(I) + '   A 0123456789   B 0123456789   C 0123456789   ' +
             'D 0123456789   E 0123456789   F 0123456789   G 0123456789';
-        if I < RowCount then Row := Row + LineBreak;
-        if Used + Length(Row) > EditorLimit then Break;
+
+        if I < RowCount then
+            Row := Row + LineBreak;
+
+        if Used + Length(Row) > EditorLimit then
+            Break;
+
         StrPCopy(@Buffer[Used], Row);
         Inc(Used, Length(Row));
     end;
+
     SetText(Buffer);
     SetSelection(FirstChar, FirstChar);
 end;
@@ -234,15 +249,19 @@ begin
     First := GetFirstChar;
     Line := GetLineFromPos(First);
     Buffer[0] := #0;
-    if Line >= FirstItem then GetLine(Buffer, SizeOf(Buffer), Line);
-    Reading := 'MLE   lines ' + Num(GetNumLines) + '   first ' + Num(First) +
-        '   sel ' + Num(GetSelection(mlfqs_MinSel)) + ',' +
-        Num(GetSelection(mlfqs_MaxSel)) + '   ' + System.Copy(StrPas(Buffer), 1, Preview);
+
+    if Line >= FirstItem then
+        GetLine(Buffer, SizeOf(Buffer), Line);
+
+    Reading := 'MLE   lines ' + Num(GetNumLines) +
+        '   first ' + Num(First) + '   sel ' + Num(GetSelection(mlfqs_MinSel)) +
+        ',' + Num(GetSelection(mlfqs_MaxSel)) + '   ' + System.Copy(StrPas(Buffer), 1, Preview);
 end;
 
 constructor TChoices.InitList(Owner: PWindowsObject);
 begin
     inherited Init(Owner, IdList, ListX, EditorY, ListW, EditorH);
+
     Attr.Style := Attr.Style or ws_ClipSiblings or ls_NoAdjustPos;
 end;
 
@@ -252,8 +271,10 @@ var
     Buffer: array[0..MaxCaption] of Char;
 begin
     inherited SetupWindow;
+
     for I := 1 to RowCount do
         AddString(StrPCopy(Buffer, 'Item ' + Num(I) + '    ABCDEFGHIJKLMNOPQRST'));
+
     SetSelIndex(FirstItem);
 end;
 
@@ -264,23 +285,27 @@ var
 begin
     Index := GetSelIndex;
     Text[0] := #0;
-    if Index >= FirstItem then GetSelString(Text, SizeOf(Text));
-    Reading := 'List   top ' + Num(GetTopIndex) + '   selection ' + Num(Index) +
-        '   ' + StrPas(Text);
+
+    if Index >= FirstItem then
+        GetSelString(Text, SizeOf(Text));
+
+    Reading := 'List   top ' + Num(GetTopIndex) + '   selection ' + Num(Index) + '   ' + StrPas(Text);
 end;
 
 constructor TPush.InitMask(Owner: PWindowsObject; Id: Long; Caption: PChar; X, Y: Long);
 begin
     inherited Init(Owner, Id, Caption, X, Y, MaskW, MaskH, False);
+
     Attr.Style := Attr.Style or ws_ClipSiblings;
 end;
 
 constructor TPush.InitAction(Owner: PWindowsObject; Id: Long; Caption: PChar);
 begin
-    inherited Init(Owner, Id, Caption, Edge + (Id - IdFront) * ActionStep,
-        Edge, ActionW, ActionH, False);
+    inherited Init(Owner, Id, Caption, Edge + (Id - IdFront) * ActionStep, Edge, ActionW, ActionH, False);
+
     { A mouse click on Read can sample focus without taking it. }
-    if Id = IdRead then Attr.Style := Attr.Style or bs_NoPointerFocus;
+    if Id = IdRead then
+        Attr.Style := Attr.Style or bs_NoPointerFocus;
 end;
 
 procedure TLine.Display(Text: String);
@@ -292,15 +317,24 @@ end;
 
 function TClipView.Tag(W: HWnd): String;
 begin
-    if W = A^.HWindow then Tag := 'A'
-    else if W = B^.HWindow then Tag := 'B'
-    else if W = Editor^.HWindow then Tag := 'M'
-    else if W = Choices^.HWindow then Tag := 'L'
-    else if W = Mask[IdText]^.HWindow then Tag := 'T'
-    else if W = Mask[IdVertical]^.HWindow then Tag := 'V'
-    else if W = Mask[IdHorizontal]^.HWindow then Tag := 'H'
-    else if W = Mask[IdStrip]^.HWindow then Tag := 'S'
-    else Tag := '';
+    if W = A^.HWindow then
+        Tag := 'A'
+    else if W = B^.HWindow then
+        Tag := 'B'
+    else if W = Editor^.HWindow then
+        Tag := 'M'
+    else if W = Choices^.HWindow then
+        Tag := 'L'
+    else if W = Mask[IdText]^.HWindow then
+        Tag := 'T'
+    else if W = Mask[IdVertical]^.HWindow then
+        Tag := 'V'
+    else if W = Mask[IdHorizontal]^.HWindow then
+        Tag := 'H'
+    else if W = Mask[IdStrip]^.HWindow then
+        Tag := 'S'
+    else
+        Tag := '';
 end;
 
 function TClipView.Order: String;
@@ -312,17 +346,29 @@ var
 begin
     S := 'Top';
     W := WinQueryWindow(HWindow, qw_Top);
+
     for I := 1 to ChildNr do
     begin
-        if W = NoHandle then Break;
+        if W = NoHandle then
+            Break;
+
         Name := Tag(W);
-        if Name <> '' then S := S + ' ' + Name;
+
+        if Name <> '' then
+            S := S + ' ' + Name;
+
         W := WinQueryWindow(W, qw_Next);
     end;
-    if WinQueryWindowPos(B^.HWindow, Pos) then S := S + '    B x ' + Num(Pos.X);
+
+    if WinQueryWindowPos(B^.HWindow, Pos) then
+        S := S + '    B x ' + Num(Pos.X);
+
     W := WinQueryFocus(hwnd_Desktop);
     Name := Tag(W);
-    if Name = '' then Name := Num(W);
+
+    if Name = '' then
+        Name := Num(W);
+
     Order := S + '    Focus ' + Name;
 end;
 
@@ -332,9 +378,12 @@ var
     S: String;
 begin
     Lines[OrderRow]^.Display(Order);
+
     S := 'WM_COMMAND';
+
     for I := IdText to IdStrip do
         S := S + '   ' + Tag(Mask[I]^.HWindow) + ' ' + Num(Counts[I]);
+
     Lines[CommandRow]^.Display(S + '    ' + Last);
     Lines[EntryRow]^.Display('A   ' + A^.Reading);
     Lines[OtherRow]^.Display('B   ' + B^.Reading);
@@ -350,17 +399,23 @@ begin
     if not WinQueryWindowPos(B^.HWindow, Pos) then
     begin
         Last := 'B position query failed';
+
         Exit;
     end;
+
     case Pos.X of
-        OtherX: X := PartialX;
-        PartialX: X := InsideX;
-    else
-        X := OtherX;
+        OtherX:
+            X := PartialX;
+
+        PartialX:
+            X := InsideX;
+
+        else
+            X := OtherX;
     end;
+
     { PMApp has no child Move method. Preserve size and sibling order. }
-    Last := 'Move B ' +
-        Flag(WinSetWindowPos(B^.HWindow, NoHandle, X, OtherY, NoSize, NoSize, swp_Move));
+    Last := 'Move B ' + Flag(WinSetWindowPos(B^.HWindow, NoHandle, X, OtherY, NoSize, NoSize, swp_Move));
 end;
 
 procedure TClipView.WMCommand(var Msg: TMessage);
@@ -372,30 +427,52 @@ begin
         IdText..IdStrip:
             begin
                 Inc(Counts[Msg.Param1Lo]);
+
                 Last := 'id ' + Num(Msg.Param1Lo) + '   source ' + Num(Msg.Param2Lo) +
                     '   pointer ' + Num(Msg.Param2Hi);
             end;
+
         IdFront, IdBehind:
             begin
-                if Msg.Param1Lo = IdFront then S := 'Top' else S := 'Bottom';
+                if Msg.Param1Lo = IdFront then
+                    S := 'Top'
+                else
+                    S := 'Bottom';
+
                 for I := IdText to IdStrip do
-                    if Msg.Param1Lo = IdFront then S := S + ' ' + Flag(Mask[I]^.SetZOrderTop)
-                    else S := S + ' ' + Flag(Mask[I]^.SetZOrderBottom);
+                    if Msg.Param1Lo = IdFront then
+                        S := S + ' ' + Flag(Mask[I]^.SetZOrderTop)
+                    else
+                        S := S + ' ' + Flag(Mask[I]^.SetZOrderBottom);
+
                 Last := S;
             end;
-        IdMove: MoveB;
-        IdTopA: Last := 'A top ' + Flag(A^.SetZOrderTop);
-        IdTopB: Last := 'B top ' + Flag(B^.SetZOrderTop);
-        IdRead: Last := 'Read';
+
+        IdMove:
+            MoveB;
+
+        IdTopA:
+            Last := 'A top ' + Flag(A^.SetZOrderTop);
+
+        IdTopB:
+            Last := 'B top ' + Flag(B^.SetZOrderTop);
+
+        IdRead:
+            Last := 'Read';
+
         IdClose:
             begin
                 Application^.Quit(True);
+
                 Exit;
             end;
-    else
-        inherited WMCommand(Msg);
-        Exit;
+
+        else
+            inherited WMCommand(Msg);
+
+            Exit;
     end;
+
     ReadValues;
 end;
 
@@ -404,9 +481,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -424,18 +504,45 @@ begin
 
     Mask[IdText] := New(PPush, InitMask(@Self, IdText, 'T  Text', TextX, TextY));
     Mask[IdVertical] := New(PPush, InitMask(@Self, IdVertical, 'V  Vertical', VerticalX, StripY));
-    Mask[IdHorizontal] := New(PPush, InitMask(@Self, IdHorizontal, 'H  Horizontal',
-        HorizontalX, HorizontalY));
+    Mask[IdHorizontal] := New(
+        PPush,
+        InitMask(@Self, IdHorizontal, 'H  Horizontal', HorizontalX, HorizontalY)
+    );
     Mask[IdStrip] := New(PPush, InitMask(@Self, IdStrip, 'S  List', StripX, StripY));
-    New(Info, Init(@Self, IdEntryTitle, 'Entry A and B   /   Move B cycles through three positions',
-        Edge, TitleY, PageWidth - ActionStep, LineH, MaxCaption));
-    New(Info, Init(@Self, IdEditorTitle, 'M   Multiline editor', Edge, CaptionY,
-        EditorW, LineH, MaxCaption));
-    New(Info, Init(@Self, IdListTitle, 'L   List box', ListX, CaptionY,
-        ListW, LineH, MaxCaption));
+
+    New(
+        Info,
+        Init(
+            @Self,
+            IdEntryTitle,
+            'Entry A and B   /   Move B cycles through three positions',
+            Edge,
+            TitleY,
+            PageWidth - ActionStep,
+            LineH,
+            MaxCaption
+        )
+    );
+    New(
+        Info,
+        Init(@Self, IdEditorTitle, 'M   Multiline editor', Edge, CaptionY, EditorW, LineH, MaxCaption)
+    );
+    New(Info, Init(@Self, IdListTitle, 'L   List box', ListX, CaptionY, ListW, LineH, MaxCaption));
+
     for I := 1 to Readouts do
-        Lines[I] := New(PLine, Init(@Self, IdRows + I - 1, nil, Edge,
-            StatusY + (Readouts - I) * LineH, PageWidth, LineH, MaxCaption));
+        Lines[I] := New(
+            PLine,
+            Init(
+                @Self,
+                IdRows + I - 1,
+                nil,
+                Edge,
+                StatusY + (Readouts - I) * LineH,
+                PageWidth,
+                LineH,
+                MaxCaption
+            )
+        );
 
     New(Action, InitAction(@Self, IdFront, 'Covers'));
     New(Action, InitAction(@Self, IdBehind, 'Behind'));
@@ -444,11 +551,25 @@ begin
     New(Action, InitAction(@Self, IdTopB, 'B top'));
     New(Action, InitAction(@Self, IdRead, 'Read'));
     New(Action, InitAction(@Self, IdClose, 'Close'));
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Edge + PageWidth - ActionW, TitleY + (LineH - ActionH) div Sides, ActionW, ActionH));
+    New(
+        Purpose,
+        Init(
+            @Self,
+            IdPurpose,
+            '~Help',
+            Edge + PageWidth - ActionW,
+            TitleY + (LineH - ActionH) div Sides,
+            ActionW,
+            ActionH
+        )
+    );
     inherited SetupWindow;
-    for I := IdText to IdStrip do Counts[I] := 0;
+
+    for I := IdText to IdStrip do
+        Counts[I] := 0;
+
     Last := 'Ready';
+
     ReadValues;
 end;
 
@@ -460,6 +581,7 @@ end;
 constructor TClipFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;
