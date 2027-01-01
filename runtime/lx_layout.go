@@ -32,7 +32,9 @@ const (
 // lxLittleEndian and related format constants apply to both program modules and font resources.
 const (
     lxLittleEndian   = 0x584c // LX signature followed by two zero byte-order markers.
+    lxInternalDone   = 0x0010 // Internal fixups applied at the preferred object addresses.
     lxDLLFlag        = 0x8000 // Module is a dynamic link library.
+    lxResourceObject = 0x0008 // OBJRSRC in the LX object flags.
     lxObjectBytes    = 24     // Bytes per object table entry.
     lxPageEntryBytes = 8      // Bytes per object page map entry.
     lxZeroPage       = 3      // Page initialized with zeroes and no physical data.

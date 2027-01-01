@@ -318,6 +318,33 @@ func segmentBytes(base, access, mode int) []byte {
     }
 }
 
+// tileAccess selects a 16-bit descriptor for the LX object containing addr.
+// A far thunk can start several tiles into a flat code object. The underlying
+// Unicorn pages retain their own access rights regardless of the descriptor.
+func (im *Image) tileAccess(addr int) int {
+    if addr >= traps && addr < traps + trapPageBytes {
+        return readableCode
+    }
+
+    for _, obj := range im.objects {
+        if addr < obj.addr || addr >= obj.addr + len(obj.data) {
+            continue
+        }
+
+        if obj.flags & executeAccess != 0 {
+            return readableCode
+        }
+
+        if obj.flags & writeAccess == 0 {
+            return readOnlyData
+        }
+
+        break
+    }
+
+    return writableData
+}
+
 // installAliases writes selectors for newly linked objects before guest
 // initialization. Pass a nil previous table when starting a process.
 func (c *cpu) installAliases(im *Image, previous map[int]int) {
@@ -326,21 +353,7 @@ func (c *cpu) installAliases(im *Image, previous map[int]int) {
             continue
         }
 
-        bits := readableCode
-
-        for _, object := range im.objects {
-            if object.addr == base && object.flags & executeAccess == 0 {
-                bits = readOnlyData
-
-                if object.flags & writeAccess != 0 {
-                    bits = writableData
-                }
-
-                break
-            }
-        }
-
-        c.descriptor(slot, base, bits, tileMode)
+        c.descriptor(slot, base, im.tileAccess(base), tileMode)
     }
 }
 

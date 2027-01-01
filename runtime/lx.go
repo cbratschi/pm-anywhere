@@ -251,8 +251,33 @@ func lxModules(hdr []byte) []string {
     return modules
 }
 
+// rebaseLXObjects checks whether the preferred layout of a prelinked DLL
+// would cross the end of the image area. IBM's LX format retains internal
+// fixups for the case where the loader must place the objects separately.
+func rebaseLXObjects(hdr []byte, bias int) bool {
+    const flags = lxDLLFlag | lxInternalDone
+
+    if le.Uint32(hdr[lxModuleFlags:]) & flags != flags {
+        return false
+    }
+
+    table := int(le.Uint32(hdr[lxObjectTable:]))
+    count := int(le.Uint32(hdr[lxObjectCount:]))
+
+    for index := range count {
+        record := reader{hdr, table + index * lxObjectBytes}
+        length, base := record.u32(), record.u32()
+
+        if base > imageLimit - bias - length {
+            return true
+        }
+    }
+
+    return false
+}
+
 // decode maps one LX into the guest address space. The EXE keeps its
-// preferred base. Each DLL receives a distinct 64 KiB aligned bias.
+// preferred base. DLLs normally receive a distinct 64 KiB aligned bias.
 func (l *linker) decode(data []byte, dll bool) *Image {
     hdr := lxHeader(data)
     u := func(n int) int { return int(le.Uint32(hdr[n:])) }
@@ -260,6 +285,7 @@ func (l *linker) decode(data []byte, dll bool) *Image {
     check(dll == (u(lxModuleFlags) & lxDLLFlag != 0), "expected LX executable or matching DLL type")
 
     bias := l.nextBase
+    rebase := rebaseLXObjects(hdr, bias)
     im := &Image{
         resources:    make(map[resourceID][]byte, u(lxResourceCount)),
         resourceAddr: make(map[resourceID]int, u(lxResourceCount)),
@@ -278,7 +304,11 @@ func (l *linker) decode(data []byte, dll bool) *Image {
         objects.u32()
 
         //resource-only objects may leave their load address to the loader
-        if base == 0 && flags & 8 != 0 && flags & 4 == 0 {
+        if rebase {
+            check(base % page == 0, "invalid LX preferred alignment")
+
+            base = l.nextBase
+        } else if base == nullPointer && flags & lxResourceObject != 0 && flags & executeAccess == 0 {
             base = max(tileBytes, l.nextBase)
         } else {
             base += bias

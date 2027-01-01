@@ -70,17 +70,12 @@ func (m *Machine) tilePointer(addr int) int {
         return selector << wordBits | addr & wordMask
     }
 
-    if m.segments[base] == 0 {
+    if m.segments[base] == nullHandle {
         slot := freeAliasSelector(m.Image.aliases, m.segments)
 
         m.segments[base] = slot
-        bits := writableData
 
-        if base == traps {
-            bits = readableCode
-        }
-
-        m.descriptor(slot, base, bits, tileMode)
+        m.descriptor(slot, base, m.Image.tileAccess(addr), tileMode)
     }
 
     return m.segments[base] << wordBits | addr & wordMask
