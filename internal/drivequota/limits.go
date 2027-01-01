@@ -3,9 +3,11 @@
 package drivequota
 
 // Files and Directories limit session entries, including startup files
-// and implicit parents. FileBytes caps a single file or expanded input.
+// and implicit parents. FileBytes bounds each portable file or expanded
+// input. VolumeBytes covers the portable drive before optional scratch space.
 const (
     Files       = 128
     Directories = 256
     FileBytes   = 16 << 20 // 16 MiB.
+    VolumeBytes = 2 * FileBytes
 )
