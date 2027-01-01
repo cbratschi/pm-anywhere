@@ -62,9 +62,9 @@ func (w *helpWindow) beginSearch() {
     }
 
     w.search = d
-    label := w.local("Search for:", "Suchen nach:")
+    label := w.label("help.search.prompt")
 
-    w.startSystemDialog(w.local("Search", "Suchen"), width, height, didCancel, w.searchMessage)
+    w.startSystemDialog(w.label("help.search.title"), width, height, didCancel, w.searchMessage)
     w.addSystemControl(searchPrompt, wcStatic, ssText, label, left, promptY, promptWidth, fieldHeight)
 
     d.field = w.addSystemControl(
@@ -87,18 +87,18 @@ func (w *helpWindow) beginSearch() {
         available bool
     }{{
         id:        searchCurrent,
-        label:     w.local("~This section", "~Dieser Abschnitt"),
+        label:     w.label("help.search.current"),
         x:         left,
         y:         firstRow,
         available: w.current.topic >= 0,
     }, {
         id:    searchMarked,
-        label: w.local("~Marked sections", "~Markierte Abschnitte"),
+        label: w.label("help.search.marked"),
         x:     left,
         y:     firstRow - rowPitch,
     }, {
         id:        searchSections,
-        label:     w.local("~All sections", "~Alle Abschnitte"),
+        label:     w.label("help.search.all"),
         x:         left,
         y:         firstRow - 2 * rowPitch,
         available: true,
@@ -110,12 +110,12 @@ func (w *helpWindow) beginSearch() {
         available: len(w.book.Index) != 0,
     }, {
         id:    searchMarkedLibraries,
-        label: w.local("Marked ~libraries", "Markierte B~ibliotheken"),
+        label: w.label("help.search.selectedBooks"),
         x:     right,
         y:     firstRow - rowPitch,
     }, {
         id:    searchLibraries,
-        label: w.local("All li~braries", "Alle ~Bibliotheken"),
+        label: w.label("help.search.allBooks"),
         x:     right,
         y:     firstRow - 2 * rowPitch,
     }}
@@ -152,9 +152,9 @@ func (w *helpWindow) beginSearch() {
         w.addSystemControl(id, wcButton, style, text, x, buttonY, buttonWidth, buttonHeight)
     }
 
-    button(didOK, bsDefault | wsGroup, buttonX, w.local("~Search", "~Suchen"))
-    button(didCancel, bsPushButton, buttonX + buttonPitch, w.local("~Cancel", "~Abbrechen"))
-    button(searchHelp, bsPushButton, buttonX + 2 * buttonPitch, w.local("~Help", "~Hilfe"))
+    button(didOK, bsDefault | wsGroup, buttonX, w.label("button.search"))
+    button(didCancel, bsPushButton, buttonX + buttonPitch, w.label("button.cancel"))
+    button(searchHelp, bsPushButton, buttonX + 2 * buttonPitch, w.label("button.help"))
 
     if !standalone {
         w.finishSearch()

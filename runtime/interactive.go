@@ -96,9 +96,5 @@ func (m *Machine) HostTitle() string {
         return title
     }
 
-    if m.SystemLanguage == "de" {
-        return title + " [Keine Antwort]"
-    }
-
-    return title + " [Not responding]"
+    return title + m.label("window.unresponsive")
 }

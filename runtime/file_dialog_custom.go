@@ -107,18 +107,18 @@ func (m *Machine) chooseDocument(args params) int {
         ok := m.queueText(m.word(address + fileButtonOffset))
 
         if title == "" {
-            title = m.dialogLabel("Open", "Öffnen")
+            title = m.label("file.open")
 
             if save {
-                title = m.dialogLabel("Save as", "Speichern unter")
+                title = m.label("file.saveAs")
             }
         }
 
         if ok == "" {
-            ok = m.dialogLabel("~Open", "Ö~ffnen")
+            ok = m.label("button.open")
 
             if save {
-                ok = m.dialogLabel("~Save", "~Speichern")
+                ok = m.label("button.save")
             }
         }
 

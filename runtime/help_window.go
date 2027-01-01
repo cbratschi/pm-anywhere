@@ -111,7 +111,7 @@ func (w *helpWindow) prepare(title string) {
     }
 
     if title == "" {
-        title = w.local("Help", "Hilfe")
+        title = w.label("help.title.default")
     }
 
     for _, h := range []int{w.frameHWND, w.clientHWND} {
@@ -142,11 +142,6 @@ func (w *helpWindow) prepare(title string) {
     w.paint()
 }
 
-// local translates system captions without changing text from the guest.
-func (w *helpWindow) local(english, german string) string {
-    return w.dialogLabel(english, german)
-}
-
 // buttons builds the standard IPF cover-page controls in PMHELP.H order.
 // Widths are logical pels measured on Warp 4 and in the Toolkit IPF
 // Reference. Longer translations expand only their own buttons.
@@ -172,31 +167,31 @@ func (w *helpWindow) buttons() {
         width int
     }{{
         id:    helpPrevious,
-        text:  w.local("Pr~evious", "~Zurück"),
+        text:  w.label("help.previous"),
         width: previousWidth,
     }, {
         id:    helpSearch,
-        text:  w.local("~Search...", "~Suchen..."),
+        text:  w.label("help.searchButton"),
         width: searchWidth,
     }, {
         id:    helpPrint,
-        text:  w.local("~Print...", "~Drucken..."),
+        text:  w.label("help.menu.print"),
         width: printWidth,
     }, {
         id:    helpShowIndex,
-        text:  w.local("~Index", "Inde~x"),
+        text:  w.label("help.index"),
         width: indexWidth,
     }, {
         id:    helpShowContents,
-        text:  w.local("~Contents", "~Inhalt"),
+        text:  w.label("help.contents"),
         width: contentsWidth,
     }, {
         id:    helpBack,
-        text:  w.local("~Back", "~Rückwärts"),
+        text:  w.label("help.back"),
         width: backWidth,
     }, {
         id:    helpForward,
-        text:  w.local("~Forward", "~Vorwärts"),
+        text:  w.label("help.forward"),
         width: forwardWidth,
     }}
 
@@ -261,7 +256,7 @@ func (w *helpWindow) open(pos helpPosition) bool {
                 page.findMatches(pos.query)
 
                 if len(page.matches) == 0 {
-                    page.title += w.local(" - No matching text", " - Kein passender Text")
+                    page.title += w.label("help.noText")
                 }
             }
     }
@@ -283,7 +278,7 @@ func (w *helpWindow) directory(page *helpPage, index bool) {
     )
 
     titles := w.book.Topics
-    page.title = w.local("Contents", "Inhalt")
+    page.title = w.label("help.title.contents")
 
     if index {
         page.title = "Index"
@@ -340,28 +335,13 @@ func (w *helpWindow) directory(page *helpPage, index bool) {
 // instructions describes navigation in this help service when an application
 // requests the system's Using Help panel. The text is independent of the book.
 func (w *helpWindow) instructions(page *helpPage) {
-    page.title = w.local("Using Help", "Hilfe benutzen")
+    page.title = w.label("help.title.using")
     lines := []string{
-        w.local(
-            "Choose Options, Contents to browse topics or Index for an alphabetical list.",
-            "Optionen, Inhalt zeigt die Themen nach Kapiteln. Index sortiert sie alphabetisch.",
-        ),
-        w.local(
-            "Choose Search to find a word or phrase in a section or in the index.",
-            "Suchen findet Wörter oder Ausdrücke in einem Abschnitt oder im Index.",
-        ),
-        w.local(
-            "Click a blue link or press Tab and Enter to follow it.",
-            "Klicken Sie auf einen blauen Verweis oder drücken Sie Tab und Eingabe.",
-        ),
-        w.local(
-            "Use the arrow keys or Page Up and Page Down to scroll.",
-            "Blättern Sie mit den Pfeiltasten oder Bild auf und Bild ab.",
-        ),
-        w.local(
-            "Choose Previous or press Esc to go back. Press F3 to close Help.",
-            "Zurück oder Esc öffnet das letzte Thema. F3 schliesst die Hilfe.",
-        ),
+        w.label("help.how.contents"),
+        w.label("help.how.search"),
+        w.label("help.how.navigate"),
+        w.label("help.how.scroll"),
+        w.label("help.how.return"),
     }
 
     for _, line := range lines {

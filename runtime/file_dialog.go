@@ -116,11 +116,11 @@ func (p *filePicker) create(ok string) {
         noStyle      = 0 // No additional PM style bits.
     )
 
-    nameLabel := p.dialogLabel("File ~name", "Datei~name")
-    driveLabel := p.dialogLabel("~Drive", "~Laufwerk")
-    folderLabel := p.dialogLabel("Directories", "Verzeichnisse")
-    filesLabel := p.dialogLabel("Files", "Dateien")
-    cancel := p.dialogLabel("~Cancel", "~Abbrechen")
+    nameLabel := p.label("file.name")
+    driveLabel := p.label("file.drive")
+    folderLabel := p.label("file.directories")
+    filesLabel := p.label("file.files")
+    cancel := p.label("button.cancel")
 
     p.addSystemControl(didFilenameTxt, wcStatic, ssText, nameLabel, margin, nameLabelY, wide, labelHeight)
 
@@ -410,7 +410,7 @@ func (p *filePicker) message(msg event) {
                     if diskettePath(selected) {
                         p.choices(p.drive, p.drive.items, string(p.folder[0]) + ":")
 
-                        p.showNotice(selected + " " + p.dialogLabel("Drive not ready.", "Laufwerk nicht bereit."))
+                        p.showNotice(selected + " " + p.label("file.driveNotReady"))
 
                         return
                     }
@@ -492,7 +492,7 @@ func (p *filePicker) accept() {
     file := p.path(name)
 
     if file == "" || p.Drive.dirs[file] {
-        p.showNotice(p.dialogLabel("Enter a file name.", "Dateinamen eingeben."))
+        p.showNotice(p.label("file.nameMissing"))
 
         return
     }
@@ -500,7 +500,7 @@ func (p *filePicker) accept() {
     paths, valid := p.selectedFiles()
 
     if !valid || len(paths) == 0 && !p.save && !slices.Contains(p.Documents(), file) {
-        p.showNotice(p.dialogLabel("File not found.", "Datei nicht gefunden."))
+        p.showNotice(p.label("file.notFound"))
 
         return
     }

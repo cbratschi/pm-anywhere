@@ -3,6 +3,7 @@ package pm
 import (
     "slices"
 
+    "pmanywhere/internal/nls"
     "pmanywhere/internal/pmfont"
 )
 
@@ -49,13 +50,10 @@ func (m *Machine) canShowDialog() bool {
     return m.StandardDialogs && m.yieldUI != nil && m.workerID == mainThreadID
 }
 
-// dialogLabel translates system captions only. Guest text retains its own language.
-func (m *Machine) dialogLabel(english, german string) string {
-    if m.SystemLanguage == "de" {
-        return german
-    }
-
-    return english
+// label looks up a PM system resource for this machine. Guest text keeps
+// the language selected by the original program.
+func (m *Machine) label(key string) string {
+    return nls.Text(m.SystemLanguage, key)
 }
 
 // startSystemDialog suspends the owner and creates a frame and client in PM
@@ -110,25 +108,25 @@ func messageButtons(style int) ([]int, int) {
 func (m *Machine) messageButtonLabel(id int) string {
     switch id {
         case mbIDCancel:
-            return m.dialogLabel("~Cancel", "~Abbrechen")
+            return m.label("button.cancel")
 
         case mbIDYes:
-            return m.dialogLabel("~Yes", "~Ja")
+            return m.label("button.yes")
 
         case mbIDNo:
-            return m.dialogLabel("~No", "~Nein")
+            return m.label("button.no")
 
         case mbIDAbort:
-            return m.dialogLabel("~Abort", "~Abbrechen")
+            return m.label("button.abort")
 
         case mbIDRetry:
-            return m.dialogLabel("~Retry", "~Wiederholen")
+            return m.label("button.retry")
 
         case mbIDIgnore:
-            return m.dialogLabel("~Ignore", "~Ignorieren")
+            return m.label("button.ignore")
 
         case mbIDEnter:
-            return m.dialogLabel("~Enter", "~Eingabe")
+            return m.label("button.enter")
 
         default:
             return "~OK"

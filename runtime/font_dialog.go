@@ -144,7 +144,7 @@ func (p *fontPicker) create(flags int) {
     sample := p.text(p.word(p.address + fontPreviewOffset))
 
     if title == "" {
-        title = p.dialogLabel("Font", "Schriftart")
+        title = p.label("font.font")
     }
 
     if sample == "" {
@@ -178,11 +178,11 @@ func (p *fontPicker) create(flags int) {
 
     p.modal.font = p
 
-    styleLabel := p.dialogLabel("Style", "Schriftschnitt")
-    sizeLabel := p.dialogLabel("Size", "Grösse")
-    underscore := p.dialogLabel("Underscore", "Unterstrichen")
-    strikeout := p.dialogLabel("Strikeout", "Durchgestrichen")
-    cancel := p.dialogLabel("~Cancel", "~Abbrechen")
+    styleLabel := p.label("font.style")
+    sizeLabel := p.label("font.size")
+    underscore := p.label("font.underscore")
+    strikeout := p.label("font.strikeout")
+    cancel := p.label("button.cancel")
 
     p.addSystemControl(didNamePrefix, wcStatic, ssText, "Name", margin, labelY, familyWidth, labelHeight)
     p.addSystemControl(didStylePrefix, wcStatic, ssText, styleLabel, styleX, labelY, styleWidth, labelHeight)

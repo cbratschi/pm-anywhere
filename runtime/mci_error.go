@@ -17,37 +17,37 @@ const (
 func (m *Machine) mciErrorText(code int) string {
     switch code {
         case rcOK, mciSuccessMessage:
-            return m.dialogLabel("The command succeeded.", "Der Befehl wurde ausgeführt.")
+            return m.label("mci.success")
 
         case mciInvalidDevice:
-            return m.dialogLabel("The device ID is invalid.", "Die Gerätekennung ist ungültig.")
+            return m.label("mci.invalidID")
 
         case mciNoMemory:
-            return m.dialogLabel("Insufficient memory for this command.", "Zu wenig Speicher für diesen Befehl.")
+            return m.label("mci.memory")
 
         case mciAlreadyOpen:
-            return m.dialogLabel("The device is already open.", "Das Gerät ist bereits geöffnet.")
+            return m.label("mci.open")
 
         case mciMissingParameter:
-            return m.dialogLabel("A required parameter is missing.", "Ein erforderlicher Parameter fehlt.")
+            return m.label("mci.missingParameter")
 
         case mciUnsupported:
-            return m.dialogLabel("The device cannot perform this function.", "Das Gerät unterstützt diese Funktion nicht.")
+            return m.label("mci.unsupported")
 
         case mciNotReady:
-            return m.dialogLabel("The device is unavailable.", "Das Gerät ist nicht bereit.")
+            return m.label("mci.unavailable")
 
         case mciOutOfRange:
-            return m.dialogLabel("The value is outside the valid range.", "Der Wert liegt ausserhalb des gültigen Bereichs.")
+            return m.label("mci.range")
 
         case mciBadType:
-            return m.dialogLabel("The device type is invalid.", "Der Gerätetyp ist ungültig.")
+            return m.label("mci.invalidType")
 
         case mciInvalidBuffer:
-            return m.dialogLabel("The output buffer is invalid.", "Der Ausgabepuffer ist ungültig.")
+            return m.label("mci.invalidBuffer")
 
         case mciInvalidFlag:
-            return m.dialogLabel("The command flags are invalid.", "Die Befehlsoptionen sind ungültig.")
+            return m.label("mci.flags")
     }
 
     return ""

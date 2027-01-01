@@ -149,35 +149,35 @@ func (w *findWindow) prepareClient(p *Presentation, width, height int) {
 // translate refreshes system captions without replacing an editor draft,
 // changing the start folder or translating virtual names.
 func (w *findWindow) translate() {
-    set := func(id int, english, german string) {
+    set := func(id int, key string) {
         handle := w.children[pair{w.clientHWND, id}]
-        w.titles[handle] = w.dialogLabel(english, german)
+        w.titles[handle] = w.label(key)
     }
 
-    title := w.dialogLabel("Find Objects", "Objekte suchen")
+    title := w.label("find.title")
 
     if w.Presentation == w.form {
-        set(findNameLabel, "Name:", "Name:")
-        set(findFolderLabel, "Start Folder:", "Startordner:")
-        set(findLocate, "~Locate...", "~Auswählen...")
-        set(findOptions, "Options", "Optionen")
-        set(findSubfolders, "Search All ~Subfolders", "Alle ~Unterordner durchsuchen")
-        set(findSave, "Save ~Results", "~Ergebnisse speichern")
-        set(findMore, "~More...", "~Mehr...")
-        set(didOK, "~Find", "~Suchen")
-        set(didCancel, "~Cancel", "~Abbrechen")
+        set(findNameLabel, "find.name")
+        set(findFolderLabel, "find.folder")
+        set(findLocate, "find.locate")
+        set(findOptions, "find.options")
+        set(findSubfolders, "find.subfolders")
+        set(findSave, "find.save")
+        set(findMore, "find.more")
+        set(didOK, "find.start")
+        set(didCancel, "button.cancel")
 
-        w.folder.items[findAllDrives] = w.dialogLabel("<All Local Drives>", "<Alle lokalen Laufwerke>")
+        w.folder.items[findAllDrives] = w.label("find.drives")
 
         w.listTitle(w.folder)
     } else {
-        title = w.dialogLabel("Find Results - ", "Suchergebnisse - ") + w.query
+        title = w.label("find.results") + w.query
 
-        set(didCancel, "~Close", "~Schliessen")
-        set(findReturn, "~Return", "~Zurück")
+        set(didCancel, "button.close")
+        set(findReturn, "button.return")
     }
 
-    set(findHelp, "~Help", "~Hilfe")
+    set(findHelp, "button.help")
 
     w.titles[w.frameHWND] = title
     w.titles[w.clientHWND] = title
@@ -216,7 +216,7 @@ func (w *findWindow) submit() {
     if len(rows) == 0 {
         w.dialogs = append(w.dialogs, Dialog{
             Title: w.Title(),
-            Text:  w.dialogLabel("No matching objects were found.", "Keine passenden Objekte gefunden."),
+            Text:  w.label("find.empty"),
         })
 
         return
@@ -231,20 +231,10 @@ func (w *findWindow) submit() {
 
 // help describes the supported search scope without launching a help file.
 func (w *findWindow) help() {
-    text := w.dialogLabel(
-        "Enter a file or folder name. Use * for any number of characters and ? for one character. " +
-            "Select a start folder or search all virtual drives as they were when Find opened.",
-        "Geben Sie einen Datei- oder Ordnernamen ein. * steht für beliebig viele Zeichen, ? für ein Zeichen. " +
-            "Wählen Sie einen Startordner oder durchsuchen Sie alle virtuellen Laufwerke. " +
-            "Die Suche verwendet den Stand beim Öffnen des Fensters.",
-    )
+    text := w.label("find.instructions")
 
     if w.Presentation == w.results {
-        text = w.dialogLabel(
-            "The list shows virtual paths. Folder names end in a backslash. Choose Return to change the search.",
-            "Die Liste zeigt virtuelle Pfade. Ordnernamen enden mit einem umgekehrten Schrägstrich. " +
-                "Mit Zurück ändern Sie die Suche.",
-        )
+        text = w.label("find.resultHelp")
     }
 
     w.dialogs = append(w.dialogs, Dialog{Title: w.Title(), Text: text})

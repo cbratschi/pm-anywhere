@@ -140,7 +140,7 @@ func (w *helpWindow) topicTitle(topic int) string {
         return title
     }
 
-    return fmt.Sprintf(w.local("Topic %d", "Thema %d"), topic + firstNumber)
+    return fmt.Sprintf(w.label("help.topic"), topic + firstNumber)
 }
 
 // results displays the matching section titles or authored index terms.
@@ -163,10 +163,7 @@ func (w *helpWindow) results(page *helpPage, pos helpPosition) {
         matches, complete := w.book.SearchSections(pattern.MatchString)
 
         if !complete {
-            status := w.local(
-                "Some topics could not be searched.",
-                "Einige Themen konnten nicht durchsucht werden.",
-            )
+            status := w.label("help.search.incomplete")
 
             page.text(status, 0, page.height, pmfont.Default, noLink)
 
@@ -180,11 +177,11 @@ func (w *helpWindow) results(page *helpPage, pos helpPosition) {
         }
     }
 
-    format := w.local("Search results (%d) - %s", "Suchergebnisse (%d) - %s")
+    format := w.label("help.search.results")
     page.title = fmt.Sprintf(format, len(page.links), pos.query)
 
     if len(page.links) == 0 {
-        status := w.local("No matching topics.", "Keine passenden Themen.")
+        status := w.label("help.search.empty")
 
         page.text(status, 0, page.height, pmfont.Default, noLink)
 
