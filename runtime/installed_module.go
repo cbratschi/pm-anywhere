@@ -38,6 +38,13 @@ func (m *Machine) loadInstalledModule(name string, failure, capacity int) (int, 
 
     boot := m.process.boot
     path := m.librarySearch()
+    requested := guestModuleKey(name)
+    provider := m.Drive.installedInterpreter(requested, path)
+
+    if provider != "" {
+        name = provider + ".DLL"
+    }
+
     key := m.Drive.installedFile(name, path)
 
     if key == "" || !guestPathFits(key) {
@@ -47,7 +54,7 @@ func (m *Machine) loadInstalledModule(name string, failure, capacity int) (int, 
     leaf := key[strings.LastIndexByte(key, '\\') + 1:]
     stem := guestModuleKey(leaf)
 
-    if stem == "" || systemLibraryNames()[stem] || boot.loader.loaded[stem] != nil {
+    if stem == "" || systemLibraryNames()[stem] && stem != provider || boot.loader.loaded[stem] != nil {
         return nullHandle, rcModuleNotFound
     }
 
@@ -103,6 +110,10 @@ func (m *Machine) loadInstalledModule(name string, failure, capacity int) (int, 
     }
 
     accepted = true
+
+    if provider == reginaLibrary {
+        return m.moduleHandle(requested), rcOK
+    }
 
     return added[len(added) - 1].handle, rcOK
 }

@@ -10,7 +10,7 @@ import (
 func TestLibraryImports(t *testing.T) {
     image := addressTestLX("GUEST", false)
     modules := []string{"EMX", "helper.dll", "DOSCALLS", "VIOCALLS", "SO32DLL", "TCP32DLL", "TCPIP32",
-        "C:\\PRIVATE", "../HIDDEN", "A\x00B", "..", ""}
+        "REXX", "REXXAPI.DLL", "C:\\PRIVATE", "../HIDDEN", "A\x00B", "..", ""}
 
     le.PutUint32(image[lxImportModules:], uint32(len(image)))
     le.PutUint32(image[lxImportCount:], uint32(len(modules)))

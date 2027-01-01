@@ -756,6 +756,8 @@ func (c exportCatalog) registerServices() {
     mmio.add(76, "mmioQueryHeaderLength", (*Machine).mmioQueryHeaderLength)
     mmio.add(77, "mmioGetHeader", (*Machine).mmioGetHeader)
 
+    c.module("REXX").add(1, rexxStartName, (*Machine).rexxStart, restoresContext, fullWordResult)
+
     rexxapi := c.module("REXXAPI")
 
     rexxapi.add(11, "RexxRegisterExitDll", (*Machine).rexxRegisterExitDll)

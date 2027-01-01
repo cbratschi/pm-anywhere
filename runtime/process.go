@@ -108,7 +108,11 @@ func (m *Machine) queryProcType(p params) int {
 
     kind := procedure32
 
-    if systemModules[p[0]] != "" {
+    if p[0] == rexxModule || p[0] == rexxAPIModule && !m.useREXXServices(p[0]) {
+        if m.rexxQuery(p) == nullPointer {
+            return rcProcNotFound
+        }
+    } else if systemModules[p[0]] != "" {
         if m.systemExport(p) == nil {
             if m.farExportKey(p) == "" {
                 return rcProcNotFound

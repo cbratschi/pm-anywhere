@@ -193,7 +193,20 @@ func (l *linker) resolve(module, key string, ord int) int {
         check(addr != 0, "missing or unsupported guest DLL export %s", key)
 
         l.addresses[key] = addr
-    } else {
+    } else if rexxSymbols[name] != nil && l.files[rexxLibrary] == nil && l.loaded[rexxLibrary] == nil &&
+        (l.files[reginaLibrary] != nil || l.loaded[reginaLibrary] != nil) {
+        symbol := rexxSymbol(name, ord, strings.TrimPrefix(key, module + "."))
+        provider := l.loadLibrary(reginaLibrary)
+        address := provider.rexxProcedure(symbol)
+
+        check(address != nullPointer, "missing guest REXX procedure %s", key)
+
+        if symbol != rexxStartName {
+            l.addresses[key] = address
+        }
+    }
+
+    if l.addresses[key] == nullPointer {
         check(len(l.imports) < maxFlatImports, "too many imports")
 
         l.imports = append(l.imports, key)

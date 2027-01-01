@@ -26,6 +26,8 @@ const (
     tcpip32Module  = 0xff08
     so32DLLModule  = 0xff09
     tcp32DLLModule = 0xff0a
+    rexxModule     = 0xff0b // SAA interpreter and services require a linked provider.
+    rexxAPIModule  = 0xff0c
     somModule      = 0xff0d // System Object Model runtime.
 )
 
@@ -41,6 +43,8 @@ var systemModules = map[int]string{
     tcpip32Module:  "TCPIP32",
     so32DLLModule:  "SO32DLL",
     tcp32DLLModule: "TCP32DLL",
+    rexxModule:     "REXX",
+    rexxAPIModule:  "REXXAPI",
     somModule:      "SOM",
 }
 
@@ -53,15 +57,21 @@ func (m *Machine) moduleHandle(name string) int {
         name += ".DLL"
     }
 
-    for handle, module := range systemModules {
-        if name == module + ".DLL" || name == "C:\\OS2\\DLL\\" + module + ".DLL" {
-            return handle
+    if m.Image != nil {
+        for _, lib := range m.Image.libraries {
+            if name == lib.name || name == lib.name[strings.LastIndexByte(lib.name, '\\') + 1:] {
+                return lib.handle
+            }
         }
     }
 
-    for _, lib := range m.Image.libraries {
-        if name == lib.name || name == lib.name[strings.LastIndexByte(lib.name, '\\') + 1:] {
-            return lib.handle
+    for handle, module := range systemModules {
+        if name == module + ".DLL" || name == "C:\\OS2\\DLL\\" + module + ".DLL" {
+            if rexxSymbols[module] != nil && !m.useREXXServices(handle) && m.rexxProvider() == nil {
+                return nullHandle
+            }
+
+            return handle
         }
     }
 
@@ -189,6 +199,26 @@ func (m *Machine) dosFreeModule(p params) int {
 func (m *Machine) dosQueryProcAddr(p params) int {
     if p[3] == nullPointer {
         return rcInvalidParameter
+    }
+
+    if !m.guestBuffer(p[3], dwordBytes, writeAccess) {
+        return rcInvalidAddress
+    }
+
+    if p[0] == rexxModule || p[0] == rexxAPIModule && !m.useREXXServices(p[0]) {
+        address := m.rexxQuery(p)
+
+        if address == nullPointer {
+            return rcProcNotFound
+        }
+
+        if p[0] == rexxModule && m.systemExport(p) != nil {
+            return m.systemProcedure(p)
+        }
+
+        m.words(p[3], address)
+
+        return rcOK
     }
 
     if systemModules[p[0]] != "" {

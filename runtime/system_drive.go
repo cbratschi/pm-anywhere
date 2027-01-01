@@ -146,9 +146,32 @@ func (d *Drive) installedFile(name, directories string) string {
     return ""
 }
 
+// installedInterpreter selects an OS/2 interpreter before trying Regina.
+// Keep its REXXAPI calls in the same provider family. If the original
+// service DLL is absent, the process-local SAA registry handles them.
+func (d *Drive) installedInterpreter(stem, path string) string {
+    if rexxSymbols[stem] == nil {
+        return ""
+    }
+
+    if d.installedFile(rexxLibrary + ".DLL", path) != "" {
+        if stem == rexxLibrary || d.installedFile(stem + ".DLL", path) != "" {
+            return stem
+        }
+
+        return ""
+    }
+
+    if d.installedFile(reginaLibrary + ".DLL", path) != "" {
+        return reginaLibrary
+    }
+
+    return ""
+}
+
 // installedLibraries selects transitive LX dependencies in loader order.
-// Track missing names as well as cycles. System DLLs stay in the built-in
-// registry even if files of the same name exist on the virtual disk.
+// Only the interpreter may provide OS/2 system procedures from the
+// virtual disk. All other system DLLs use the built-in registry.
 func (d *Drive) installedLibraries(
     image []byte,
     path string,
@@ -157,9 +180,12 @@ func (d *Drive) installedLibraries(
     files := make(map[string][]byte)
     locations := make(map[string]string)
     pending := [][]byte{image}
+    provider := func(stem string) string {
+        return d.installedInterpreter(stem, path)
+    }
 
     for len(pending) != 0 {
-        imports, err := LibraryImports(pending[0])
+        imports, err := libraryImports(pending[0], provider)
 
         if err != nil {
             return nil, nil, err

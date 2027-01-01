@@ -33,7 +33,13 @@ func collectSystemLibraries() map[string]bool {
 // LibraryImports lists application DLL leaf names from an LX import table
 // without mapping code or starting the CPU. Invalid tables return an error.
 // System modules and path-qualified names never initiate host file lookup.
-func LibraryImports(data []byte) (names []string, err error) {
+func LibraryImports(data []byte) ([]string, error) {
+    return libraryImports(data, nil)
+}
+
+// libraryImports lets an installed guest select an interpreter from its
+// own LIBPATH. Host dependency discovery never supplies a resolver.
+func libraryImports(data []byte, provider func(string) string) (names []string, err error) {
     defer fault(&err)
 
     system := systemLibraryNames()
@@ -41,9 +47,20 @@ func LibraryImports(data []byte) (names []string, err error) {
     for _, module := range lxModules(lxHeader(data)) {
         stem := guestModuleKey(module)
 
-        if stem == "" || stem == "." || stem == ".." ||
-            system[stem] || strings.ContainsAny(stem, "\\/:\x00") {
+        if stem == "" || stem == "." || stem == ".." || strings.ContainsAny(stem, "\\/:\x00") {
             continue
+        }
+
+        if system[stem] {
+            if provider == nil || rexxSymbols[stem] == nil {
+                continue
+            }
+
+            stem = provider(stem)
+
+            if stem == "" {
+                continue
+            }
         }
 
         names = append(names, stem + ".DLL")
