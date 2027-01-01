@@ -116,6 +116,12 @@ func (m *Machine) setEntryText(c *standardControl, text int) int {
         return guestBool(m.changeEntry(c, dialogCaption(raw, m.queueEncoding()), c.rangeMP, entryWindowText))
     }
 
+    return m.sendWindowText(c.Handle, text, len(raw))
+}
+
+// sendWindowText dispatches WM_SETWINDOWPARAMS to the window procedure.
+// Keep the caller's string and the guest stack record live through nested sends.
+func (m *Machine) sendWindowText(hwnd, text, length int) int {
     saved := m.reg(sp)
     data := saved - wndParamsSize
 
@@ -127,9 +133,9 @@ func (m *Machine) setEntryText(c *standardControl, text int) int {
 
     defer m.set(sp, saved)
 
-    m.words(data, wpmText, len(raw), text, unusedParam, nullPointer, unusedParam, nullPointer)
+    m.words(data, wpmText, length, text, unusedParam, nullPointer, unusedParam, nullPointer)
 
-    return m.sendWindowMessage(params{c.Handle, wmSetWindowParams, data, unusedParam})
+    return m.sendWindowMessage(params{hwnd, wmSetWindowParams, data, unusedParam})
 }
 
 // setEntryParams processes WPM_TEXT for a WC_ENTRYFIELD. The length

@@ -576,8 +576,8 @@ func (m *Machine) queueText(at int) string {
 }
 
 // winSetWindowText changes a title and updates the associated frame or
-// button label. A single-line entry receives a WPM_TEXT request so its
-// subclass and owner can reject or retry an over-limit replacement.
+// button label. Subclasses receive WM_SETWINDOWPARAMS first. The default
+// procedure commits only the text that the subclass passes through.
 func (m *Machine) winSetWindowText(p params) int {
     if view := m.messageFrame(p[0]); view != m.Presentation {
         defer m.enterFrame(view)()
@@ -600,27 +600,52 @@ func (m *Machine) winSetWindowText(p params) int {
         return m.setEntryText(c, p[1])
     }
 
-    previous := m.titles[p[0]]
+    if m.procs[p[0]] != nullPointer {
+        return m.sendWindowText(p[0], p[1], len(m.stringBytes(p[1], maxGuestText)))
+    }
 
-    m.titles[p[0]] = m.queueText(p[1])
+    return m.setWindowCaption(p[0], m.queueText(p[1]))
+}
 
-    if field := m.controls[p[0]]; field != nil && field.Class == wcComboBox {
+// setCaptionParams handles text passed on to the default window procedure.
+func (m *Machine) setCaptionParams(hwnd, data int) int {
+    if !m.guestBuffer(data, wndTextSize, readAccess) || m.word(data) & wpmText == 0 {
+        return pmFalse
+    }
+
+    length := min(m.word(data + wndTextLength), maxGuestText)
+    text := m.word(data + wndTextAddress)
+
+    if length != 0 && !m.guestBuffer(text, length, readAccess) {
+        return pmFalse
+    }
+
+    return m.setWindowCaption(hwnd, dialogCaption(m.stringBytes(text, length), m.queueEncoding()))
+}
+
+// setWindowCaption synchronizes the default window text and linked frame title.
+func (m *Machine) setWindowCaption(hwnd int, value string) int {
+    previous := m.titles[hwnd]
+
+    m.titles[hwnd] = value
+
+    if field := m.controls[hwnd]; field != nil && field.Class == wcComboBox {
         field.firstChar = entryStart
     }
 
-    if parent := m.parents[p[0]]; p[0] != nullHandle && p[0] == m.children[pair{parent, fidTitleBar}] {
-        m.titles[parent] = m.titles[p[0]]
-    } else if title := m.children[pair{p[0], fidTitleBar}]; title != nullHandle {
-        m.titles[title] = m.titles[p[0]]
+    if parent := m.parents[hwnd]; hwnd != nullHandle && hwnd == m.children[pair{parent, fidTitleBar}] {
+        m.titles[parent] = m.titles[hwnd]
+    } else if title := m.children[pair{hwnd, fidTitleBar}]; title != nullHandle {
+        m.titles[title] = m.titles[hwnd]
     }
 
-    if p[0] == m.clientHWND && (m.templateWindow || len(m.dialogItems) > 0) {
+    if hwnd == m.clientHWND && (m.templateWindow || len(m.dialogItems) > 0) {
         m.titles[m.frameHWND] = m.titles[m.clientHWND]
     }
 
-    if m.titles[p[0]] != previous {
-        m.loadButtonBitmap(p[0], m.Image)
-        m.positionToolbarControl(p[0])
+    if m.titles[hwnd] != previous {
+        m.loadButtonBitmap(hwnd, m.Image)
+        m.positionToolbarControl(hwnd)
     }
 
     return pmTrue

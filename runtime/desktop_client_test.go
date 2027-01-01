@@ -11,20 +11,24 @@ import (
 // main windows must never make PM choose an arbitrary host surface.
 func TestDesktopClient(t *testing.T) {
     const (
-        idSlot    = 10                      // WinCreateWindow id argument.
-        className = rasterPage + dwordBytes // Follow the inert guest callback.
-        width     = 140                     // Window dimensions and offsets in guest pels.
-        height    = 26
-        left      = 23
-        bottom    = 13
-        mainID    = 0x3081 // Two ordinary identifiers, neither FID_CLIENT.
-        otherID   = 0x3082
+        idSlot     = 10                      // WinCreateWindow id argument.
+        windowSlot = 0                       // Default PM processing for caption and input messages.
+        className  = rasterPage + dwordBytes // Follow the inert guest callback.
+        width      = 140                     // Window dimensions and offsets in guest pels.
+        height     = 26
+        left       = 23
+        bottom     = 13
+        mainID     = 0x3081 // Two ordinary identifiers, neither FID_CLIENT.
+        otherID    = 0x3082
     )
 
     m := newCallbackMachine(t, []byte{nearReturn})
 
+    m.budget = interactiveCallLimit // Forward all window callbacks, including placement and paint.
+    m.imports = []boundImport{{flatExport: &flatExport{name: "DesktopWindow", call: (*Machine).winDefWindowProc}}}
+
     m.write(className, []byte("TestDesktopClass\x00"))
-    m.winRegisterClass(params{nullHandle, className, rasterPage})
+    m.winRegisterClass(params{nullHandle, className, trapAddress(windowSlot)})
 
     create := params{
         hwndDesktop,
@@ -145,5 +149,59 @@ func TestDesktopClient(t *testing.T) {
     if !m.DesktopClient() || m.winDestroyWindow(params{main}) != pmTrue ||
         m.DesktopClient() || m.clientHWND != client {
         t.Fatal("desktop projection survived destruction")
+    }
+}
+
+// TestWindowCaptionCallback lets a subclass reject the original caption
+// or pass a shorter one on to the default procedure through WNDPARAMS.
+func TestWindowCaptionCallback(t *testing.T) {
+    const (
+        procedure = 0 // First synthetic LX import.
+        text      = rasterPage
+        prefix    = "Visible"
+        caption   = prefix + " suffix"
+        original  = "Original"
+    )
+
+    m := newCallbackMachine(t, nil)
+    h := m.clientHWND
+    stack := m.reg(sp)
+    forward := false
+    received := false
+
+    //interceptCaption checks the complete incoming packet before shortening it
+    interceptCaption := func(m *Machine, p params) int {
+        packet := p[2]
+
+        if p[0] != h || p[1] != wmSetWindowParams || m.word(packet) != wpmText ||
+            m.word(packet + wndTextLength) != len(caption) || m.word(packet + wndTextAddress) != text {
+            t.Fatal("incorrect WM_SETWINDOWPARAMS payload")
+        }
+
+        received = true
+
+        if !forward {
+            return pmFalse
+        }
+
+        m.words(packet + wndTextLength, len(prefix))
+
+        return m.winDefWindowProc(p)
+    }
+    m.imports = []boundImport{{flatExport: &flatExport{name: "Caption", call: interceptCaption}}}
+    m.procs[h] = trapAddress(procedure)
+    m.titles[h] = original
+
+    m.write(text, []byte(caption + "\x00"))
+
+    if m.winSetWindowText(params{h, text}) != pmFalse || !received ||
+        m.titles[h] != original || m.reg(sp) != stack {
+        t.Fatal("rejected caption bypassed the subclass or leaked stack space")
+    }
+
+    forward = true
+
+    if m.winSetWindowText(params{h, text}) != pmTrue || m.titles[h] != prefix || m.reg(sp) != stack {
+        t.Fatal("default procedure ignored the subclass text length or leaked stack space")
     }
 }

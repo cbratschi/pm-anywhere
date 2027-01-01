@@ -178,6 +178,10 @@ func (m *Machine) defaultMessage(p params, dialog bool) int {
         }
     }
 
+    if p[1] == wmSetWindowParams {
+        return m.setCaptionParams(p[0], p[2])
+    }
+
     if p[1] == paint && m.userButton(p[0]) {
         return m.paintUserButton(p[0])
     }

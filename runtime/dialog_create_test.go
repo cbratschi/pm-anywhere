@@ -8,9 +8,10 @@ import (
 // The test procedure and its dialog data share one mapped guest page.
 // Keep the template, creation record and callback stack disjoint.
 const (
-    createDialogAPI  = "PMWIN.922" // WinCreateDlg.
-    processDialogAPI = "PMWIN.796" // WinProcessDlg.
-    dialogProcSlot   = 0           // First test callback.
+    createDialogAPI  = "PMWIN.922"        // WinCreateDlg.
+    processDialogAPI = "PMWIN.796"        // WinProcessDlg.
+    dialogProcSlot   = 0                  // First test callback.
+    ownerProcSlot    = dialogProcSlot + 1 // Default PM handling for the dialog owner.
     dialogData       = rasterPage + page / 4
     dialogRecord     = rasterPage + page / 2
     recordedWindow   = dialogRecord + dwordBytes // WM_INITDLG HWND and its two packed arguments.
@@ -49,10 +50,12 @@ func templateMachine(t *testing.T, early int) (*Machine, params) {
     const plain = 0 // Explicit dimensions without ES_AUTOSIZE.
 
     m := newCallbackMachine(t, []byte{nearReturn})
+    m.budget = interactiveCallLimit // Includes default processing of repeated owner messages.
     m.imports = []boundImport{
         {flatExport: &flatExport{name: "TemplateInit", call: recordDialogInit}},
+        {flatExport: &flatExport{name: "TemplateOwner", call: (*Machine).winDefWindowProc}},
     }
-    m.procs[m.clientHWND] = rasterPage
+    m.procs[m.clientHWND] = trapAddress(ownerProcSlot)
     entry := autoFieldDialog(autoFieldText, autoFieldWidth, autoFieldHeight, plain | wsVisible | wsTabStop)
 
     le.PutUint16(entry[focusIndex:], fieldOrdinal)
