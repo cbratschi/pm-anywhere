@@ -44,18 +44,18 @@ func (op *bitmapTransfer) usesPattern() bool {
 // transferSource expands a monochrome source with the destination PS image
 // colors. Only the palette is private to this transfer. The source bits and
 // colors selected in the memory PS must remain unchanged.
-func (p *Presentation) transferSource(h, source int) image.Image {
+func (m *Machine) transferSource(h, source int) image.Image {
     const monoColors = 1 << bitmapMono // One background and one foreground entry.
 
-    src := p.bitmaps[source]
-    target := p.values[pair{h, psBitmap}]
+    src := m.bitmapSource(source)
+    target := m.values[pair{h, psBitmap}]
 
-    if p.bitmapDepth(source) == bitmapMono && p.bitmapDepth(target) != bitmapMono {
+    if m.bitmapDepth(source) == bitmapMono && m.bitmapDepth(target) != bitmapMono {
         if plane, ok := src.(*image.Paletted); ok && len(plane.Palette) >= monoColors {
             mask := *plane
             mask.Palette = slices.Clone(plane.Palette)
 
-            p.imagePalette(h, &mask)
+            m.imagePalette(h, &mask)
 
             return &mask
         }
@@ -67,12 +67,12 @@ func (p *Presentation) transferSource(h, source int) image.Image {
 // transferPS takes the selected source bitmap from its own presentation.
 // GpiBitBlt uses the destination's colors for monochrome expansion. A
 // raster client can also supply its current pixels through a window PS.
-func (p *Presentation) transferPS(target, source int) image.Image {
-    from := p.spaceFrame(source)
+func (m *Machine) transferPS(target, source int) image.Image {
+    from := m.spaceFrame(source)
     bitmap := from.values[pair{source, psBitmap}]
 
     if bitmap != nullHandle {
-        return p.transferSource(target, bitmap)
+        return m.transferSource(target, bitmap)
     }
 
     if from.workerFrame && from.surface != nil && from.drawingWindow(source) == from.clientHWND {

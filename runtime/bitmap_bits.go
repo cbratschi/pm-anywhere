@@ -301,7 +301,7 @@ func (f scanFormat) encodeScan(
 // queryBitmapBits transfers complete scan lines of the selected memory bitmap.
 // lScanStart zero identifies the bottom row, even for nonzero host origins.
 func (m *Machine) queryBitmapBits(p params) int {
-    src := m.bitmaps[m.values[pair{p[0], psBitmap}]]
+    src := m.bitmapSource(m.values[pair{p[0], psBitmap}])
     start, count := int(int32(p[1])), int(int32(p[2]))
 
     if src == nil || start < 0 || count < 0 || p[4] == 0 || count != 0 && p[3] == 0 {

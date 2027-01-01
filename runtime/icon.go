@@ -267,12 +267,17 @@ func readIconPlane(file []byte, offset int) iconPlane {
     plane, ok := readIconBitmap(raw[colorAt:])
 
     if !ok || plane.width != mask.width || plane.height != mask.width ||
-        plane.depth != bitmapVGA && plane.depth != bitmapIndexed {
+        plane.depth != bitmapVGA && plane.depth != bitmapIndexed && plane.depth != bitmapBGR {
         return iconPlane{}
     }
 
     palette := colorAt + plane.palette
-    end := palette + plane.entryBytes * (1 << plane.depth)
+    end := palette
+
+    if plane.depth != bitmapBGR {
+        end += plane.entryBytes * (1 << plane.depth)
+    }
+
     maskBytes := mask.width * pointerStride(mask.width)
     colorBytes := plane.width * pointerStride(plane.width * plane.depth)
 
@@ -368,31 +373,44 @@ func sizedIconPlane(file []byte, side int) iconPlane {
 // decode expands packed palette indices and applies the AND mask.
 // Both the mask and color rows are padded to a multiple of four bytes.
 func (plane iconPlane) decode(file []byte) *image.RGBA {
+    const (
+        firstBit    = 1 << (byteBits - 1) // Mask bits start at the high end of each byte.
+        nibbleMask  = 1 << bitmapVGA - 1
+        pelsPerByte = byteBits / bitmapVGA
+    )
+
     side, depth := plane.side, plane.depth
-    maskStride := (side + 31) / 32 * 4
-    stride := (side * depth + 31) / 32 * 4
+    maskStride := pointerStride(side)
+    stride := pointerStride(side * depth)
     im := image.NewRGBA(image.Rect(0, 0, side, side))
 
     for y := range side {
         for x := range side {
-            if file[plane.mask + y * maskStride + x / 8] & (128 >> (x % 8)) != 0 {
+            if file[plane.mask + y * maskStride + x / byteBits] & (firstBit >> (x % byteBits)) != 0 {
                 continue
             }
 
-            index := file[plane.pixels + y * stride + x * depth / 8]
+            at := plane.pixels + y * stride + x * depth / byteBits
+            source := file
 
-            if depth == 4 {
-                if x % 2 == 0 {
-                    index >>= 4
+            if depth != bitmapBGR {
+                index := file[at]
+
+                if depth == bitmapVGA {
+                    if x % pelsPerByte == 0 {
+                        index >>= bitmapVGA
+                    }
+
+                    index &= nibbleMask
                 }
 
-                index &= 15
+                source = plane.palette
+                at = plane.entryBytes * int(index)
             }
 
-            offset := plane.entryBytes * int(index)
-            bgr := plane.palette[offset : offset + iconRGBBytes]
+            bgr := source[at : at + iconRGBBytes]
 
-            im.SetRGBA(x, side - 1 - y, color.RGBA{bgr[2], bgr[1], bgr[0], 255})
+            im.SetRGBA(x, side - 1 - y, color.RGBA{bgr[2], bgr[1], bgr[0], byteMask})
         }
     }
 

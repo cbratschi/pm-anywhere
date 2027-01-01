@@ -426,6 +426,32 @@ func (plan screenBitmap) mapGlyph(r image.Rectangle) image.Rectangle {
     ).Add(plan.dest.Min)
 }
 
+// bitmapSource resolves retained pointer artwork when a memory bitmap
+// becomes a pixel source. Compose onto a copy so transparent pels keep
+// their backing color and a later transfer cannot alter the retained icon.
+func (m *Machine) bitmapSource(id int) image.Image {
+    base := m.bitmaps[id]
+    plane, ok := m.planes[id]
+
+    if !ok || base == nil {
+        return base
+    }
+
+    art := m.Image.PointerIcon(plane)
+
+    if art == nil {
+        return base
+    }
+
+    bounds := base.Bounds()
+    pixels := image.NewRGBA(bounds)
+
+    draw.Draw(pixels, bounds, base, bounds.Min, draw.Src)
+    xdraw.NearestNeighbor.Scale(pixels, bounds, art, art.Bounds(), draw.Over, nil)
+
+    return pixels
+}
+
 // drawBitmap converts OS/2 bottom-left coordinates to host top-left pixels.
 // Resolve the destination HWND independently of its borrowed PS, and
 // scale the source only when the destination dimensions change.
@@ -462,7 +488,7 @@ func (m *Machine) drawBitmap(p params) int {
         return m.drawComboDown(p, target)
     }
 
-    im := m.bitmaps[bitmapID]
+    im := m.bitmapSource(bitmapID)
 
     if im == nil || im.Bounds().Empty() {
         return pmFalse
