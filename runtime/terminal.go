@@ -156,7 +156,7 @@ func (m *Machine) TerminalKey(key int) error {
         (m.process.signalFocus != 0 || m.process.signals[signalInterrupt].action != signalDefault) {
         m.queueSignal(signalInterrupt, unusedParam, false)
 
-        return m.RunBatch()
+        return m.runTerminalTurn()
     }
 
     if key != noQueuedKey {
@@ -173,7 +173,27 @@ func (m *Machine) TerminalKey(key int) error {
         m.term.monitor.notifyMonitor("KBD$", packet[:])
     }
 
+    return m.runTerminalTurn()
+}
+
+// runTerminalTurn lets an interactive VIO host pump input and close a
+// busy session. Synchronous commands retain their finite batch limits.
+func (m *Machine) runTerminalTurn() error {
+    if m.WindowedTerminal() && m.interactive.enabled {
+        return m.Run()
+    }
+
     return m.RunBatch()
+}
+
+// TerminalWakeDelay returns the next VIO timer delay in milliseconds.
+// A suspended calculation needs a host turn even without a new key.
+func (m *Machine) TerminalWakeDelay() int {
+    if m.WindowedTerminal() && m.Busy() && !m.Stopped() {
+        return nextTurn
+    }
+
+    return m.WakeDelay()
 }
 
 // TerminalMouse submits a zero-based VIO cell and the current left, right

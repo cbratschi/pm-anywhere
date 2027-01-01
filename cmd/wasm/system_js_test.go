@@ -3,6 +3,7 @@ package main
 import (
     "bytes"
     "os"
+    "path/filepath"
     "syscall/js"
     "testing"
 
@@ -253,5 +254,116 @@ func TestBrowserInstalledProgram(t *testing.T) {
         action(js.Undefined(), []js.Value{js.ValueOf("release")})
 
         next = launch
+    }
+}
+
+// runTerminalAction processes one VIO request and every busy continuation.
+// Each response must still describe the terminal, even during idle wakeups.
+func runTerminalAction(t *testing.T, args ...js.Value) {
+    t.Helper()
+
+    const turns = 100 // Bound an unexpected resume loop in the test shell.
+
+    for range turns {
+        result := action(js.Undefined(), args)
+        view, ok := result.(map[string]any)
+
+        if !ok || guest == nil {
+            t.Fatalf("VIO action %s failed: %v", args[0].String(), result)
+        }
+
+        if _, ok := view["runs"]; !ok || view["busy"] != guest.Busy() ||
+            view["workerDelay"] != guest.TerminalWakeDelay() || view["title"] != guest.HostTitle() {
+            t.Fatalf("lost the terminal view on %s", args[0].String())
+        }
+
+        if !guest.Busy() {
+            return
+        }
+
+        args = []js.Value{js.ValueOf("resume")}
+    }
+
+    t.Fatal("terminal failed to yield for input")
+}
+
+// TestBrowserInstalledCommand checks both continuation actions with PM Cmd,
+// then transfers its output into a fresh process through the worker interface.
+func TestBrowserInstalledCommand(t *testing.T) {
+    dir := os.Getenv("PMANYWHERE_TEST_WARPIN")
+
+    if dir == "" || !js.Global().Get("pmCPU").Truthy() {
+        t.Skip("requires the WebAssembly CPU and PM Cmd in PMANYWHERE_TEST_WARPIN")
+    }
+
+    const (
+        interpreter = "CMD.EXE"
+        output      = "HANDOFF.TXT"
+        contents    = "transfer"
+        modifiers   = 0 // Plain VIO keystrokes.
+        success     = 0 // PM Cmd exited successfully.
+    )
+
+    image, err := os.ReadFile(filepath.Join(dir, interpreter))
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    previous := guest
+
+    guest = nil
+
+    t.Cleanup(func() {
+        if guest != nil {
+            guest.Close()
+        }
+
+        guest = previous
+    })
+
+    load := js.ValueOf("loadInstalled")
+    options := js.ValueOf(map[string]any{"program": interpreter, "mode": "command"})
+
+    runTerminalAction(t, load, options, js.ValueOf(interpreter), sessionBytes(image))
+    runTerminalAction(t, js.ValueOf("workerWake"))
+
+    //a delayed resume after yielding to the keyboard must be a no-op
+    stale, ok := action(js.Undefined(), []js.Value{js.ValueOf("resume")}).(map[string]any)
+
+    if !ok || stale["unchanged"] != true || guest.Stopped() || guest.HostTitle() != "PM Cmd" {
+        t.Fatal("idle terminal did not retain the guest session")
+    }
+
+    key := js.ValueOf("vio-key")
+    plain := js.ValueOf(modifiers)
+
+    for _, line := range []string{"echo " + contents + ">" + output, "exit"} {
+        for _, ch := range line {
+            runTerminalAction(t, key, js.ValueOf(string(ch)), plain)
+        }
+
+        runTerminalAction(t, key, js.ValueOf("Enter"), plain)
+    }
+
+    if !guest.Stopped() || guest.ExitCode != success {
+        t.Fatal("PM Cmd did not exit cleanly")
+    }
+
+    saved := js.ValueOf(saveSystem())
+
+    if saved.Type() != js.TypeObject {
+        t.Fatal("could not snapshot the finished VIO session", saved)
+    }
+
+    options.Set("system", js.Global().Call("structuredClone", saved))
+    options.Set("arguments", "/C type " + output)
+    action(js.Undefined(), []js.Value{js.ValueOf("release")})
+    runTerminalAction(t, load, options)
+
+    data, err := guest.Drive.CopyVolumeFile("C:\\" + output)
+
+    if err != nil || string(data) != contents + "\r\n" || !guest.Stopped() || guest.ExitCode != success {
+        t.Fatalf("failed to read the shell's output after restart: %q, %v", data, err)
     }
 }

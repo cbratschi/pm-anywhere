@@ -40,7 +40,7 @@ func paintTerminal(m *pm.Machine, cache *rasterCache, action string, x, y int) e
             call("vioShowBar", terminalBarImage, num(delay))
         }
 
-        call("vioCaption", m.Title())
+        call("vioCaption", m.HostTitle())
     }
 
     cells, cursor, err := m.TerminalViewport()
@@ -144,6 +144,8 @@ func RunTerminal(m *pm.Machine) (err error) {
     call("set", "::vioBarWidth", "0")
 
     if m.WindowedTerminal() {
+        m.EnableInteractiveScheduling()
+
         call("set", "::vioBarWidth", num(pm.ChoiceBarWidth))
 
         defer call("vioReleaseBar", terminalBarImage)
@@ -190,7 +192,7 @@ func RunTerminal(m *pm.Machine) (err error) {
         action = "paint"
 
         for {
-            mods, name, ok := strings.Cut(call("vioWait", strconv.Itoa(m.WakeDelay())), " ")
+            mods, name, ok := strings.Cut(call("vioWait", strconv.Itoa(m.TerminalWakeDelay())), " ")
 
             if !ok {
                 return nil

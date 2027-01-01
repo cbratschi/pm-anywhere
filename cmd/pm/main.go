@@ -981,6 +981,10 @@ func runGuest(o options, m *pm.Machine, profile *workspace.Profile) (int, error)
 
     if !o.headless {
         desktop.InitializeMixer(m)
+
+        if m.WindowedTerminal() {
+            m.EnableInteractiveScheduling()
+        }
     }
 
     if o.terminal && o.headless && o.systemDir != "" {

@@ -119,8 +119,10 @@ func terminalView() (map[string]any, error) {
     result := map[string]any{"code": guest.ExitCode, "runs": runs, "cursor": cursor}
 
     if guest.WindowedTerminal() {
-        result["title"] = guest.Title()
+        result["title"] = guest.HostTitle()
         result["barWidth"] = pm.ChoiceBarWidth
+        result["busy"] = guest.Busy()
+        result["workerDelay"] = guest.TerminalWakeDelay()
     }
 
     return result, nil
@@ -862,6 +864,10 @@ func action(_ js.Value, args []js.Value) (result any) {
             err = guest.ReplyFile(args[1].String())
 
         case "workerWake":
+            if guest.WindowedTerminal() {
+                return advanceTerminal()
+            }
+
             before := guest.Presentation
             drawing := guest.Drawing
             title := guest.HostTitle()
@@ -890,6 +896,10 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "resume":
             if !guest.Busy() {
                 return map[string]any{"unchanged": true}
+            }
+
+            if guest.WindowedTerminal() {
+                return advanceTerminal()
             }
 
             if guest.AsyncStartup {

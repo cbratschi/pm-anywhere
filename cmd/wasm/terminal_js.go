@@ -77,6 +77,8 @@ func openTerminalArchive(args []js.Value) error {
         return err
     }
 
+    next.EnableInteractiveScheduling()
+
     if err := next.Run(); err != nil {
         return err
     }

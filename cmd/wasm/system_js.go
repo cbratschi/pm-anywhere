@@ -214,10 +214,7 @@ func installedProgram(selection js.Value, inputs []js.Value) (*pm.Machine, error
 // loadInstalled starts a new VIO or PM program in an otherwise idle engine.
 // Preparing a failed launch leaves the previous completed drive available.
 func loadInstalled(args []js.Value) any {
-    const (
-        requestFields = 2 // Action and launch options precede the optional files.
-        idle          = 0 // First VIO polling turn, without a key.
-    )
+    const requestFields = 2 // Action and launch options precede the optional files.
 
     if len(args) < requestFields || args[1].Type() != js.TypeObject {
         return "missing system launch options"
@@ -246,6 +243,16 @@ func loadInstalled(args []js.Value) any {
     if !guest.WindowedTerminal() {
         return startPresentation()
     }
+
+    guest.EnableInteractiveScheduling()
+
+    return advanceTerminal()
+}
+
+// advanceTerminal runs an installed VIO session until input, completion
+// or a cooperative CPU yield. Return a VIO view on every resume.
+func advanceTerminal() any {
+    const idle = 0 // No key is injected by a continuation.
 
     if err := guest.TerminalKey(idle); err != nil {
         return err.Error()

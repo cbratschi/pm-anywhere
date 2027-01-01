@@ -1084,6 +1084,8 @@ func (m *Machine) execute() bool {
     consoleMain := limit == interactiveInstructions && m.atMainRoot() &&
         m.parent == nil && !m.manualFrame && !m.process.exiting &&
         m.console != nil && m.Image != nil && m.Image.kind != windowAPI
+    commandBatch := limit == batchInstructions && m.command != nil && m.atMainRoot() &&
+        m.parent == nil && m.toolUntil.IsZero() && !m.Profile.TimedJobs && m.outputWait > 0
 
     if computing {
         limit = m.workerInstructions
@@ -1132,7 +1134,7 @@ func (m *Machine) execute() bool {
     quantum := count
 
     //modal support alone does not let a synchronous console host resume a yield
-    if (computing || consoleMain && m.AsyncStartup) && m.yieldUI != nil {
+    if (computing || consoleMain && (m.AsyncStartup || m.interactiveTurn())) && m.yieldUI != nil {
         _, quantum = cpuSlice(cooperativeInstructions, false)
     }
 
@@ -1351,6 +1353,12 @@ func (m *Machine) execute() bool {
         }
 
         if rc == ucSuccess && pc != nullPointer && !m.process.exiting {
+            //an explicit terminal command can compute across CPU slices
+            //each continuation spends another dispatch under the same job deadline
+            if commandBatch {
+                continue
+            }
+
             if !cooperative && !interactive && !crossedImport && !m.extendVideo(limit) &&
                 !m.extendRaster(limit, filterInstructions) && !m.extendAdapterScan(size) {
                 check(m.interactiveTurn(), "guest stopped or instruction budget reached at %#x", pc)
