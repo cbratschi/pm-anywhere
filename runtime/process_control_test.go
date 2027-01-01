@@ -136,6 +136,33 @@ func TestGuestExceptions(t *testing.T) {
     }
 }
 
+// TestUnwindTarget runs the import trap so the CPU loop must resume at
+// the supplied target with the return address already removed.
+func TestUnwindTarget(t *testing.T) {
+    const (
+        unwindSlot = 0               // DosUnwindException is the fixture's only import.
+        target     = rasterPage + 64 // Keep the continuation separate from the caller.
+        arguments  = 3 * dwordBytes  // Registration, target IP and report.
+        marker     = 47              // Distinguish the continuation from the API's own return code.
+    )
+
+    //push a null report, the target and a null registration, then call the trap
+    caller := le.AppendUint32([]byte{0x6a, nullPointer, 0x68}, target)
+    caller = append(caller, 0x6a, nullPointer, 0xb8)
+    caller = le.AppendUint32(caller, uint32(trapAddress(unwindSlot)))
+    caller = append(caller, 0xff, 0xd0, 0x0f, 0x0b)
+    m := newCallbackMachine(t, caller)
+
+    m.bindImports([]string{"DOSCALLS.357"})
+
+    //discard the three arguments, return the marker and resume the caller
+    m.write(target, []byte{0x83, 0xc4, arguments, 0xb8, marker, 0, 0, 0, 0xc3})
+
+    if got := m.invoke(rasterPage); got != marker {
+        t.Fatalf("unwind returned %d, want %d", got, marker)
+    }
+}
+
 // testPipeInbound and testPipeMode select one nonblocking, inbound pipe
 // instance. Tests add NP_TYPE_MESSAGE separately to check the client's view.
 const (

@@ -1363,6 +1363,11 @@ func (m *Machine) execute() bool {
 
         result := slot.invoke(m, p)
 
+        if slot.flags & restoresContext != 0 {
+            //an unwind may already have consumed the return address
+            pc = m.reg(ip)
+        }
+
         if result == wait && slot.flags & fullWordResult == 0 {
             check(m.atThreadRoot(), "nested wait unsupported")
             m.set(ip, addr)

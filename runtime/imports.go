@@ -26,8 +26,9 @@ const (
     moduleLookup
     moduleHandleLookup
     procedureLookup
-    exportedData   // A loader query returns a guest data address instead of an instruction stub.
-    fullWordResult // All ULONG values are data, including the wait sentinel on 32-bit hosts.
+    exportedData    // A loader query returns a guest data address instead of an instruction stub.
+    fullWordResult  // All ULONG values are data, including the wait sentinel on 32-bit hosts.
+    restoresContext // A guest exception handler can replace the trap's return IP and stack.
 )
 
 // flatExport is an immutable 32-bit system entry. The key preserves the
