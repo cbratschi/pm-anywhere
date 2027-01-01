@@ -95,6 +95,7 @@ type
         Step: Long;
         Side, Operation, Code, Count, Data: String[CaptionLimit];
     end;
+
     TReport = record
         Used: Long;
         Rows: array[1..RowCount] of TReportRow;
@@ -151,12 +152,14 @@ var
     Text: String;
 begin
     Str(Value, Text);
+
     Number := Text;
 end;
 
 function Hex32(Value: ULong): String;
 const
     Digits = 2 * SizeOf(ULong); { Two digits per byte. }
+
 var
     Text: array[0..Digits] of Char;
 begin
@@ -165,8 +168,10 @@ end;
 
 function CountText(Actual: ULong): String;
 begin
-    if Actual = CountMarker then CountText := '-'
-    else CountText := Number(Actual);
+    if Actual = CountMarker then
+        CountText := '-'
+    else
+        CountText := Number(Actual);
 end;
 
 function PayloadText(var Buf: TPayload; Actual, Capacity: ULong): String;
@@ -176,12 +181,15 @@ var
     C: Char;
 begin
     Text := '';
+
     if (Actual <= Capacity) and (Actual <= SizeOf(Buf)) then
         for I := 1 to Actual do
         begin
             C := Buf[I];
+
             if (Ord(C) < FirstPrintable) or (Ord(C) > LastPrintable) or (C = Mnemonic) then
                 C := '.';
+
             Text := Text + C;
         end;
 
@@ -190,15 +198,23 @@ end;
 
 constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Caption: PChar);
 begin
-    inherited Init(Owner, Id, Caption, Edge + (Id - IdConnections) * ButtonStep,
-        Edge, ButtonW, ButtonH, False);
+    inherited Init(
+        Owner,
+        Id,
+        Caption,
+        Edge + (Id - IdConnections) * ButtonStep,
+        Edge,
+        ButtonW,
+        ButtonH,
+        False
+    );
+
     Attr.Style := Attr.Style or bs_NoPointerFocus;
 end;
 
 constructor TPurpose.InitPurpose(Owner: PWindowsObject);
 begin
-    inherited Init(Owner, IdPurpose, '~Help', ClientW - Edge - ButtonW,
-        Edge, ButtonW, ButtonH);
+    inherited Init(Owner, IdPurpose, '~Help', ClientW - Edge - ButtonW, Edge, ButtonW, ButtonH);
 end;
 
 procedure TLine.Display(Text: String);
@@ -215,10 +231,12 @@ begin
     if Reports[Page].Used >= RowCount then
     begin
         Outcome := 'Report full. Save this screen and close the probe.';
+
         Exit;
     end;
 
     Inc(Reports[Page].Used);
+
     Index := Reports[Page].Used;
     Reports[Page].Rows[Index].Step := Reports[IdConnections].Used + Reports[IdMessages].Used;
     Reports[Page].Rows[Index].Side := Side;
@@ -233,25 +251,34 @@ var
     I, J: Long;
 begin
     CurrentPage := Id;
+
     Heading^.Display('GP19   Run ' + Number(RunNumber) + '   ' + PipeName + '   ' + Outcome);
 
     if Id = IdConnections then
     begin
-        Detail^.Display('Connections   Compare arguments 5 and 6 with cbOut and cbIn. Modes are hexadecimal.');
+        Detail^.Display(
+            'Connections   Compare arguments 5 and 6 with cbOut and cbIn. Modes are hexadecimal.'
+        );
         Guide^.Display('Step counts calls across both tables. The second open tests a busy pipe.');
     end
     else
     begin
         Detail^.Display('Messages   REQUEST goes to the server. REPLY goes to the client.');
-        Guide^.Display('Peek shows state, available pipe bytes and first message bytes. A dash means untouched.');
+        Guide^.Display(
+            'Peek shows state, available pipe bytes and first message bytes. A dash means untouched.'
+        );
     end;
 
     Cells[Header, 1]^.Display('Step');
     Cells[Header, 2]^.Display('End');
     Cells[Header, 3]^.Display('Operation');
     Cells[Header, 4]^.Display('Return');
-    if Id = IdMessages then Cells[Header, 5]^.Display('Bytes')
-    else Cells[Header, 5]^.Display('');
+
+    if Id = IdMessages then
+        Cells[Header, 5]^.Display('Bytes')
+    else
+        Cells[Header, 5]^.Display('');
+
     Cells[Header, 6]^.Display('Details');
 
     for I := 1 to RowCount do
@@ -265,7 +292,8 @@ begin
             Cells[I, 6]^.Display(Reports[Id].Rows[I].Data);
         end
         else
-            for J := 1 to Columns do Cells[I, J]^.Display('');
+            for J := 1 to Columns do
+                Cells[I, J]^.Display('');
 end;
 
 procedure TView.RunProbe;
@@ -287,18 +315,21 @@ var
         Text: String;
     begin
         FillChar(Buf, SizeOf(Buf), EmptyField);
+
         RC := DosQueryNPipeInfo(Handle, InfoLevel, Buf, SizeOf(Buf));
         Text := '';
+
         if RC = no_Error then
             Text := 'Out ' + Number(Buf.Info.cbOut) + '   In ' + Number(Buf.Info.cbIn) +
-                '   Name ' + Number(Buf.Info.cbName) + '   Inst ' +
-                Number(Buf.Info.cbCurInst) + '/' + Number(Buf.Info.cbMaxInst);
+                '   Name ' + Number(Buf.Info.cbName) + '   Inst ' + Number(Buf.Info.cbCurInst) +
+                '/' + Number(Buf.Info.cbMaxInst);
 
         Connection(Side, 'DosQueryNPipeInfo', RC, Text);
 
         { Refuse an existing multi-instance pipe. Both directions must fit
           a complete test message without waiting for another thread. }
-        QueryInfo := (RC = no_Error) and (Buf.Info.cbCurInst = OneInstance) and
+        QueryInfo := (RC = no_Error) and
+            (Buf.Info.cbCurInst = OneInstance) and
             (Buf.Info.cbMaxInst = OneInstance) and
             (Buf.Info.cbOut >= PayloadBytes + MessageHeader) and
             (Buf.Info.cbIn >= PayloadBytes + MessageHeader);
@@ -313,10 +344,14 @@ var
         Mode := EmptyField;
         RC := DosQueryNPHState(Handle, Mode);
         Text := Stage;
-        if RC = no_Error then Text := Text + ' ' + Hex32(Mode);
+
+        if RC = no_Error then
+            Text := Text + ' ' + Hex32(Mode);
+
         Connection(Side, 'DosQueryNPHState', RC, Text);
 
-        QueryMode := (RC = no_Error) and ((Mode and np_Type_Message) <> 0) and
+        QueryMode := (RC = no_Error) and
+            ((Mode and np_Type_Message) <> 0) and
             (not Ready or ((Mode and ReadMode) = ReadMode));
     end;
 
@@ -326,10 +361,13 @@ var
         RC: ApiRet;
     begin
         Action := CountMarker;
-        RC := DosOpen(Name, Handle, Action, NoFileSize, file_Normal,
-            OpenExisting, ClientAccess, nil);
-        if RC = no_Error then Stage := Stage + '   Action ' + CountText(Action);
+        RC := DosOpen(Name, Handle, Action, NoFileSize, file_Normal, OpenExisting, ClientAccess, nil);
+
+        if RC = no_Error then
+            Stage := Stage + '   Action ' + CountText(Action);
+
         Connection(ClientSide, 'DosOpen', RC, Stage);
+
         OpenClient := RC;
     end;
 
@@ -343,14 +381,15 @@ var
     begin
         FillChar(Buf, SizeOf(Buf), EmptyField);
         FillChar(Available, SizeOf(Available), EmptyField);
+
         Actual := CountMarker;
         State := EmptyField;
         RC := DosPeekNPipe(Handle, Buf, SizeOf(Buf), Actual, Available, State);
         Text := '';
+
         if RC = no_Error then
             Text := 'State ' + Number(State) + '   Pipe ' + Number(Available.cbpipe) +
-                '   Msg ' + Number(Available.cbmessage) + '   ' +
-                PayloadText(Buf, Actual, SizeOf(Buf));
+                '   Msg ' + Number(Available.cbmessage) + '   ' + PayloadText(Buf, Actual, SizeOf(Buf));
 
         Log(IdMessages, Side, 'DosPeekNPipe', RC, CountText(Actual), Text);
     end;
@@ -361,11 +400,15 @@ var
         RC: ApiRet;
     begin
         Send := False;
-        if (Length(Text) = 0) or (Length(Text) > PayloadBytes) then Exit;
+
+        if (Length(Text) = 0) or (Length(Text) > PayloadBytes) then
+            Exit;
 
         Actual := CountMarker;
         RC := DosWrite(Handle, Text[1], Length(Text), Actual);
+
         Log(IdMessages, Side, 'DosWrite', RC, CountText(Actual), Text);
+
         Send := (RC = no_Error) and (Actual = Length(Text));
     end;
 
@@ -376,12 +419,15 @@ var
         RC: ApiRet;
         Text: String;
     begin
-        if Capacity > SizeOf(Buf) then Exit;
+        if Capacity > SizeOf(Buf) then
+            Exit;
 
         FillChar(Buf, SizeOf(Buf), EmptyField);
+
         Actual := CountMarker;
         RC := DosRead(Handle, Buf, Capacity, Actual);
         Text := 'Limit ' + Number(Capacity);
+
         if (RC = no_Error) or (RC = error_More_Data) then
             Text := Text + '   ' + PayloadText(Buf, Actual, Capacity);
 
@@ -398,51 +444,85 @@ var
         Thread := nil;
         Process := nil;
         RC := DosGetInfoBlocks(Thread, Process);
+
         if (RC <> no_Error) or (Process = nil) then
         begin
             Connection(ServerSide, 'DosGetInfoBlocks', RC, 'No process ID');
+
             Exit;
         end;
 
         PipeName := NamePrefix + Hex32(Process^.Pib_ulPid);
+
         StrPCopy(Name, PipeName);
+
         RC := DosCreateNPipe(Name, Server, ServerAccess, PipeMode, SizeArg5, SizeArg6, WaitMS);
-        Connection(ServerSide, 'DosCreateNPipe', RC,
-            'Arg 5 ' + Number(SizeArg5) + '   Arg 6 ' + Number(SizeArg6));
-        if RC <> no_Error then Exit;
+
+        Connection(
+            ServerSide,
+            'DosCreateNPipe',
+            RC,
+            'Arg 5 ' + Number(SizeArg5) + '   Arg 6 ' + Number(SizeArg6)
+        );
+
+        if RC <> no_Error then
+            Exit;
+
         HaveServer := True;
 
-        if not QueryInfo(Server, ServerSide) then Exit;
-        if not QueryMode(Server, ServerSide, 'Ready', True) then Exit;
+        if not QueryInfo(Server, ServerSide) then
+            Exit;
+
+        if not QueryMode(Server, ServerSide, 'Ready', True) then
+            Exit;
 
         RC := DosConnectNPipe(Server);
-        Connection(ServerSide, 'DosConnectNPipe', RC, 'Listen');
-        if RC <> error_Pipe_Not_Connected then Exit;
 
-        if OpenClient(Client, 'First') <> no_Error then Exit;
+        Connection(ServerSide, 'DosConnectNPipe', RC, 'Listen');
+
+        if RC <> error_Pipe_Not_Connected then
+            Exit;
+
+        if OpenClient(Client, 'First') <> no_Error then
+            Exit;
+
         HaveClient := True;
 
-        if not QueryInfo(Client, ClientSide) then Exit;
-        if not QueryMode(Client, ClientSide, 'Initial', False) then Exit;
+        if not QueryInfo(Client, ClientSide) then
+            Exit;
+
+        if not QueryMode(Client, ClientSide, 'Initial', False) then
+            Exit;
 
         RC := DosSetNPHState(Client, ReadMode);
+
         Connection(ClientSide, 'DosSetNPHState', RC, 'Set ' + Hex32(ReadMode));
-        if RC <> no_Error then Exit;
-        if not QueryMode(Client, ClientSide, 'Ready', True) then Exit;
+
+        if RC <> no_Error then
+            Exit;
+
+        if not QueryMode(Client, ClientSide, 'Ready', True) then
+            Exit;
+
         Connected := True;
 
         { Only the first client should have a handle to this instance. }
         RC := OpenClient(Second, 'Second');
         ProbeBusy := RC = error_Pipe_Busy;
+
         if RC = no_Error then
         begin
             RC := DosClose(Second);
+
             Connection(ClientSide, 'DosClose', RC, 'Second');
+
             Exit;
         end;
 
         Peek(Server, ServerSide);
-        if not Send(Client, ClientSide, Request) then Exit;
+
+        if not Send(Client, ClientSide, Request) then
+            Exit;
 
         Receive(Client, ClientSide, PayloadBytes);
         Peek(Server, ServerSide);
@@ -451,12 +531,14 @@ var
         Receive(Server, ServerSide, PayloadBytes);
         Peek(Server, ServerSide);
 
-        if not Send(Server, ServerSide, Response) then Exit;
+        if not Send(Server, ServerSide, Response) then
+            Exit;
 
         Receive(Server, ServerSide, PayloadBytes);
         Peek(Client, ClientSide);
         Receive(Client, ClientSide, PayloadBytes);
         Peek(Client, ClientSide);
+
         Outcome := 'Exchange recorded';
     end;
 
@@ -477,17 +559,21 @@ begin
     if HaveClient then
     begin
         Code := DosClose(Client);
+
         Connection(ClientSide, 'DosClose', Code, 'First');
 
         if Connected and (Code = no_Error) then
         begin
             Peek(Server, ServerSide);
             Receive(Server, ServerSide, PayloadBytes);
+
             Code := DosConnectNPipe(Server);
+
             Connection(ServerSide, 'DosConnectNPipe', Code, 'Peer closed');
         end;
 
         Code := DosDisConnectNPipe(Server);
+
         Connection(ServerSide, 'DosDisConnectNPipe', Code, 'Acknowledge');
 
         if Connected and (Code = no_Error) then
@@ -499,10 +585,13 @@ begin
             if ProbeBusy then
             begin
                 Code := DosConnectNPipe(Server);
+
                 Connection(ServerSide, 'DosConnectNPipe', Code, 'Listen again');
+
                 if Code = error_Pipe_Not_Connected then
                 begin
                     Code := DosWaitNPipe(Name, WaitMS);
+
                     Connection(ClientSide, 'DosWaitNPipe', Code, 'Limit ' + Number(WaitMS) + ' ms');
                 end;
             end;
@@ -512,6 +601,7 @@ begin
     if HaveServer then
     begin
         Code := DosClose(Server);
+
         Connection(ServerSide, 'DosClose', Code, 'Server');
     end;
 
@@ -521,15 +611,20 @@ end;
 procedure TView.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdConnections, IdMessages: ShowPage(Msg.Param1Lo);
+        IdConnections, IdMessages:
+            ShowPage(Msg.Param1Lo);
+
         IdRepeat:
             begin
                 Inc(RunNumber);
                 RunProbe;
             end;
-        IdClose: Application^.Quit(True);
-    else
-        inherited WMCommand(Msg);
+
+        IdClose:
+            Application^.Quit(True);
+
+        else
+            inherited WMCommand(Msg);
     end;
 end;
 
@@ -538,10 +633,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
 
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -552,8 +649,8 @@ end;
 
 procedure TView.SetupWindow;
 const
-    Captions: array[IdConnections..IdClose] of PChar = (
-        '~Connections', '~Messages', '~Repeat', 'C~lose');
+    Captions: array[IdConnections..IdClose] of PChar = ('~Connections', '~Messages', '~Repeat', 'C~lose');
+
 var
     Action: PAction;
     Purpose: PPurpose;
@@ -564,29 +661,39 @@ begin
     Guide := New(PLine, Init(@Self, IdGuide, nil, Edge, GuideY, InnerW, LineH, CaptionLimit));
 
     Id := IdTable;
+
     for I := Header to RowCount do
     begin
         X := Edge;
+
         for J := 1 to Columns do
         begin
-            Cells[I, J] := New(PLine, Init(@Self, Id, nil,
-                X, HeaderY - I * LineH, Widths[J], LineH, CaptionLimit));
+            Cells[I, J] := New(
+                PLine,
+                Init(@Self, Id, nil, X, HeaderY - I * LineH, Widths[J], LineH, CaptionLimit)
+            );
+
             Inc(X, Widths[J] + Gap);
             Inc(Id);
         end;
     end;
 
-    for I := IdConnections to IdClose do New(Action, InitAction(@Self, I, Captions[I]));
+    for I := IdConnections to IdClose do
+        New(Action, InitAction(@Self, I, Captions[I]));
+
     New(Purpose, InitPurpose(@Self));
     inherited SetupWindow;
+
     CurrentPage := IdConnections;
     RunNumber := FirstRun;
+
     RunProbe;
 end;
 
 constructor TViewFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

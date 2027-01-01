@@ -156,12 +156,14 @@ var
     Text: String;
 begin
     Str(Value, Text);
+
     Number := Text;
 end;
 
 function Hex32(Value: ULong): String;
 const
     Digits = 2 * SizeOf(ULong); { Two per byte in an OS/2 ULONG. }
+
 var
     Text: array[0..Digits] of Char;
 begin
@@ -174,6 +176,7 @@ const
     Mask = $F;
     GroupSize = 4; { Group four raw bytes for comparison. }
     Digits: array[0..Mask] of Char = '0123456789ABCDEF';
+
 var
     I: Long;
     Text: String;
@@ -182,7 +185,9 @@ begin
 
     for I := 0 to Count - 1 do
     begin
-        if (I > 0) and (I mod GroupSize = 0) then Text := Text + ' ';
+        if (I > 0) and (I mod GroupSize = 0) then
+            Text := Text + ' ';
+
         Text := Text + Digits[Ord(Data[I]) shr Nibble] + Digits[Ord(Data[I]) and Mask];
     end;
 
@@ -195,9 +200,14 @@ var
 begin
     X := Edge + (Id - IdCase) * ButtonStep;
     W := ButtonW;
+
     case Id of
-        IdPointers: W := SubstitutionsX - Gap - X;
-        IdSubstitutions: X := SubstitutionsX;
+        IdPointers:
+            W := SubstitutionsX - Gap - X;
+
+        IdSubstitutions:
+            X := SubstitutionsX;
+
         IdClose:
             begin
                 X := CloseX;
@@ -206,6 +216,7 @@ begin
     end;
 
     inherited Init(Owner, Id, Caption, X, Edge, W, ButtonH, False);
+
     Attr.Style := Attr.Style or bs_NoPointerFocus;
 end;
 
@@ -245,25 +256,31 @@ var
         C: Char;
     begin
         C := Chr(Value);
+
         WinGetLastError(HAnchor);
+
         Answer := WinUpperChar(HAnchor, Page, Swiss, Value);
         Error := WinGetLastError(HAnchor);
-        Row(Number(Page), 'WinUpperChar', Hex32(Answer), Hex32(Error),
-            'Input ' + Bytes(@C, SizeOf(C)));
+
+        Row(Number(Page), 'WinUpperChar', Hex32(Answer), Hex32(Error), 'Input ' + Bytes(@C, SizeOf(C)));
     end;
 
     procedure TestPage(Page: ULong);
     const
         CaseInput: TCaseBuffer = (Chr(SharedByte), Chr(SmallU), #$84, #$94, #0, 'a', #0, 'g');
+
     var
         Code: CountryCode;
         Buffer: TCaseBuffer;
         Answer, Error: ULong;
     begin
         Buffer := CaseInput;
+
         WinGetLastError(HAnchor);
+
         Answer := WinUpper(HAnchor, Page, Swiss, @Buffer);
         Error := WinGetLastError(HAnchor);
+
         Row(Number(Page), 'WinUpper', Number(Answer), Hex32(Error), Bytes(@Buffer, SizeOf(Buffer)));
 
         TestChar(Page, SharedByte);
@@ -273,25 +290,32 @@ var
         Code.CodePage := Page;
         Buffer := CaseInput;
         Answer := DosMapCase(MapBytes, Code, @Buffer);
+
         Row(Number(Page), 'DosMapCase', Number(Answer), '', Bytes(@Buffer, SizeOf(Buffer)));
     end;
 
 begin
     FillChar(Pages, SizeOf(Pages), NoPage);
+
     QueryRC := DosQueryCp(SizeOf(Pages), Pages[1], Used);
+
     WinGetLastError(HAnchor);
+
     OriginalCP := WinQueryCp(HMsgQ);
 
     if OriginalCP = NoPage then
     begin
         SelectError := WinGetLastError(HAnchor);
+
         Heading^.Display('GP11   WinQueryCp failed with ' + Hex32(SelectError));
         Detail^.Display('The previous queue code page is unknown. No change was attempted.');
         Guide^.Display('Click Case mapping to retry.');
+
         Exit;
     end;
 
     WinGetLastError(HAnchor);
+
     SetOK := WinSetCp(HMsgQ, PCPage);
     SelectError := WinGetLastError(HAnchor);
     ActiveCP := WinQueryCp(HMsgQ);
@@ -303,40 +327,53 @@ begin
     TestPage(MissingPage);
 
     WinGetLastError(HAnchor);
+
     RestoreOK := WinSetCp(HMsgQ, OriginalCP);
     RestoreError := WinGetLastError(HAnchor);
     FinalCP := WinQueryCp(HMsgQ);
 
-    Heading^.Display('GP11   Country 41   Process CP ' + Number(Pages[1]) +
-        '   DosQueryCp rc ' + Number(QueryRC) + '   Page 0 uses the default.');
-    Detail^.Display('Queue ' + Number(OriginalCP) + ' to ' + Number(ActiveCP) +
-        ' to ' + Number(FinalCP) + '   Set 437 ' + Number(Ord(SetOK)) +
-        ' / ' + Hex32(SelectError) + '   Restore ' + Number(Ord(RestoreOK)) +
-        ' / ' + Hex32(RestoreError));
+    Heading^.Display(
+        'GP11   Country 41   Process CP ' + Number(Pages[1]) +
+            '   DosQueryCp rc ' + Number(QueryRC) + '   Page 0 uses the default.'
+    );
+    Detail^.Display(
+        'Queue ' + Number(OriginalCP) + ' to ' + Number(ActiveCP) +
+            ' to ' + Number(FinalCP) + '   Set 437 ' + Number(Ord(SetOK)) +
+            ' / ' + Hex32(SelectError) + '   Restore ' + Number(Ord(RestoreOK)) +
+            ' / ' + Hex32(RestoreError)
+    );
     Guide^.Display('Input 9B818494 00610067. Char results in hex. DosMapCase maps six bytes.');
 end;
 
 { Keep all ten pointers valid. Even the invalid count test has complete data. }
-function InsertFields(Format: String; Count, Capacity: ULong; var Buffer: TOutput;
-    var Actual: ULong): ULong;
+function InsertFields(
+    Format: String;
+    Count, Capacity: ULong;
+    var Buffer: TOutput;
+    var Actual: ULong
+): ULong;
 var
     Values: array[1..InvalidCount] of PChar;
     I: Long;
     Input: array[0..CaptionLimit] of Char;
 begin
-    for I := 1 to InvalidCount do Values[I] := 'X';
+    for I := 1 to InvalidCount do
+        Values[I] := 'X';
+
     Values[1] := '%2';
     Values[2] := ValueText;
     Values[3] := #0;
 
     { Move by length so an embedded NUL remains part of the source. }
     Move(Format[1], Input, Length(Format));
+
     Input[Length(Format)] := #0;
+
     FillChar(Buffer, SizeOf(Buffer), Guard);
+
     Actual := CountMarker;
 
-    InsertFields := DosInsertMessage(Values[1], Count, Input, Length(Format),
-        Buffer, Capacity, Actual);
+    InsertFields := DosInsertMessage(Values[1], Count, Input, Length(Format), Buffer, Capacity, Actual);
 end;
 
 procedure TView.ShowInserts;
@@ -346,17 +383,19 @@ procedure TView.ShowInserts;
         Buffer: TOutput;
         Actual, ReturnCode: ULong;
     begin
-        if LabelText = '' then LabelText := Format;
-        if Count <> ValueCount then LabelText := LabelText + '   n=' + Number(Count);
+        if LabelText = '' then
+            LabelText := Format;
+
+        if Count <> ValueCount then
+            LabelText := LabelText + '   n=' + Number(Count);
 
         ReturnCode := InsertFields(Format, Count, Capacity, Buffer, Actual);
-        Row(Number(Capacity), LabelText, Number(ReturnCode), Number(Actual),
-            Bytes(Buffer, Capacity + 1));
+
+        Row(Number(Capacity), LabelText, Number(ReturnCode), Number(Actual), Bytes(Buffer, Capacity + 1));
     end;
 
 begin
-    Heading^.Display('GP12   DosInsertMessage   First insert = %2   Second = OS/2' +
-        '   Third is empty.');
+    Heading^.Display('GP12   DosInsertMessage   First insert = %2   Second = OS/2' + '   Third is empty.');
     Detail^.Display('Three inputs unless n is shown. Each buffer and its guard start as CC.');
     Guide^.Display('With n=9, values 4 through 9 are X. Diagnostic shows the ten-insert result.');
 
@@ -385,6 +424,7 @@ const
     Space = 32; { Inclusive start of printable ASCII. }
     PrintableEnd = 126;
     Mnemonic = '~'; { PM static text consumes mnemonic prefixes. }
+
 var
     Buffer: TOutput;
     Actual, ReturnCode: ULong;
@@ -393,25 +433,42 @@ var
     C: Char;
 begin
     ReturnCode := InsertFields('%1', InvalidCount, FullCapacity, Buffer, Actual);
-    Heading^.Display('GP12   DosInsertMessage   10 inserts   Size ' + Number(FullCapacity) +
-        '   Return ' + Number(ReturnCode) + '   Count ' + Number(Actual));
-    Detail^.Display('All bytes start as CC. The byte after the buffer is ' +
-        Bytes(@Buffer[FullCapacity], SizeOf(Char)) + '.');
+
+    Heading^.Display(
+        'GP12   DosInsertMessage   10 inserts   Size ' + Number(FullCapacity) +
+            '   Return ' + Number(ReturnCode) + '   Count ' + Number(Actual)
+    );
+    Detail^.Display(
+        'All bytes start as CC. The byte after the buffer is ' +
+            Bytes(@Buffer[FullCapacity], SizeOf(Char)) +
+            '.'
+    );
     Guide^.Display('Dots in the ASCII preview stand for nonprintable bytes, high bytes and tilde.');
 
     Row('Offset', 'Hex +0 to +3', 'Hex +4 to +7', '', 'ASCII preview');
+
     for I := 0 to RowCount - 1 do
     begin
         Offset := I * RowBytes;
         Text := '';
+
         for J := Offset to Offset + RowBytes - 1 do
         begin
             C := Buffer[J];
-            if (Ord(C) < Space) or (Ord(C) > PrintableEnd) or (C = Mnemonic) then C := '.';
+
+            if (Ord(C) < Space) or (Ord(C) > PrintableEnd) or (C = Mnemonic) then
+                C := '.';
+
             Text := Text + C;
         end;
-        Row(Number(Offset), Bytes(@Buffer[Offset], HalfRow),
-            Bytes(@Buffer[Offset + HalfRow], HalfRow), '', Text);
+
+        Row(
+            Number(Offset),
+            Bytes(@Buffer[Offset], HalfRow),
+            Bytes(@Buffer[Offset + HalfRow], HalfRow),
+            '',
+            Text
+        );
     end;
 end;
 
@@ -425,6 +482,7 @@ const
     Example = 'TRANSLATE'; { IBM WinCpTranslateString example. }
     TextBytes = Length(Example);
     BufferBytes = TextBytes + SizeOf(Char); { Include the terminating NUL. }
+
 type
     TGuarded = packed record
         Lead: Char;
@@ -443,10 +501,17 @@ type
         Error: ULong;
     begin
         WinGetLastError(HAnchor);
+
         Answer := WinCpTranslateChar(HAnchor, Source, Value, Target);
         Error := WinGetLastError(HAnchor);
-        Row('Char', Pages(Source, Target), Hex32(Ord(Answer)), Hex32(Error),
-            Bytes(@Value, SizeOf(Value)) + ' > ' + Bytes(@Answer, SizeOf(Answer)));
+
+        Row(
+            'Char',
+            Pages(Source, Target),
+            Hex32(Ord(Answer)),
+            Hex32(Error),
+            Bytes(@Value, SizeOf(Value)) + ' > ' + Bytes(@Answer, SizeOf(Answer))
+        );
     end;
 
     { The manual advertises nine bytes with ten allocated. Use a fresh
@@ -461,12 +526,18 @@ type
         FillChar(Target, SizeOf(Target), Guard);
         StrPCopy(Source.Data, Example);
         WinGetLastError(HAnchor);
-        Answer := WinCpTranslateString(HAnchor, PCPage, Source.Data, LatinPage,
-            Capacity, Target.Data);
+
+        Answer := WinCpTranslateString(HAnchor, PCPage, Source.Data, LatinPage, Capacity, Target.Data);
         Error := WinGetLastError(HAnchor);
+
         Row('Source', Pages(PCPage, LatinPage), '', '', Bytes(@Source, SizeOf(Source)));
-        Row('Size ' + Number(Capacity), 'Destination', Number(Ord(Answer)),
-            Hex32(Error), Bytes(@Target, SizeOf(Target)));
+        Row(
+            'Size ' + Number(Capacity),
+            'Destination',
+            Number(Ord(Answer)),
+            Hex32(Error),
+            Bytes(@Target, SizeOf(Target))
+        );
     end;
 
 begin
@@ -496,9 +567,11 @@ const
     ReservedCountry = 0; { Required for WinNextChar and WinPrevChar. }
     FirstByte = 1; { A CC guard precedes the input. }
     Terminator = 3; { NUL offset from the first character of A, u-umlaut, B. }
+
 type
     TWalk = array[0..FirstByte + Terminator + 1] of Char;
     TDirection = (ForwardStep, BackwardStep);
+
 const
     Input: TWalk = (Chr(Guard), 'A', Chr(SmallU), 'B', #0, Chr(Guard));
 
@@ -514,18 +587,25 @@ const
         Buffer := Input;
         Start := @Buffer[FirstByte];
         Current := @Buffer[FirstByte + AtByte];
+
         WinGetLastError(HAnchor);
+
         if Direction = ForwardStep then
             Answer := WinNextChar(HAnchor, Page, ReservedCountry, Current)
         else
             Answer := WinPrevChar(HAnchor, Page, ReservedCountry, Start, Current);
+
         Error := WinGetLastError(HAnchor);
 
-        if Direction = ForwardStep then Operation := 'WinNextChar'
-        else Operation := 'WinPrevChar';
+        if Direction = ForwardStep then
+            Operation := 'WinNextChar'
+        else
+            Operation := 'WinPrevChar';
 
         Data := Bytes(@Buffer, SizeOf(Buffer));
-        if ULong(Answer) = ULong(nil) then Position := 'NIL'
+
+        if ULong(Answer) = ULong(nil) then
+            Position := 'NIL'
         else if (ULong(Answer) >= ULong(Start)) and
             (ULong(Answer) <= ULong(@Buffer[FirstByte + Terminator])) then
             Position := Number(ULong(Answer) - ULong(Start))
@@ -550,10 +630,11 @@ const
     end;
 
 begin
-    Heading^.Display('GP24   WinNextChar and WinPrevChar   Country 0   Queue ' +
-        Number(WinQueryCp(HMsgQ)));
+    Heading^.Display('GP24   WinNextChar and WinPrevChar   Country 0   Queue ' + Number(WinQueryCp(HMsgQ)));
     Detail^.Display('Offsets start at A. Offset 3 is NUL. Page 65535 requests the queue fallback.');
-    Guide^.Display('Each call starts with CC 41 81 42 00 CC. Compare both guards and the returned offsets.');
+    Guide^.Display(
+        'Each call starts with CC 41 81 42 00 CC. Compare both guards and the returned offsets.'
+    );
 
     Row('Page', 'Call', 'In > Out', 'PM error', 'Hex bytes');
     TestPage(LatinPage);
@@ -567,23 +648,40 @@ begin
     if not Substituting then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
 
     Inc(Requests);
-    if Indexes <> '' then Indexes := Indexes + ',';
+
+    if Indexes <> '' then
+        Indexes := Indexes + ',';
+
     Indexes := Indexes + Number(Word(Msg.Param1Lo));
-    if Msg.Param2 <> ReservedMP2 then Indexes := Indexes + '*';
+
+    if Msg.Param2 <> ReservedMP2 then
+        Indexes := Indexes + '*';
 
     Msg.Result := Long(nil);
+
     case Msg.Param1Lo of
-        LiteralIndex: Text := '%2';
-        TextIndex: Text := ValueText;
-        EmptyIndex: Text := '';
-        NullIndex: Exit;
-        AccentIndex: Text := Chr(SmallO);
-    else
-        Exit;
+        LiteralIndex:
+            Text := '%2';
+
+        TextIndex:
+            Text := ValueText;
+
+        EmptyIndex:
+            Text := '';
+
+        NullIndex:
+            Exit;
+
+        AccentIndex:
+            Text := Chr(SmallO);
+
+        else
+            Exit;
     end;
 
     Msg.Result := Long(StrPCopy(Reply, Text));
@@ -606,28 +704,44 @@ const
         Error: ULong;
         ResultText, Calls: String;
     begin
-        if LabelText = '' then LabelText := Format;
+        if LabelText = '' then
+            LabelText := Format;
+
         StrPCopy(Source, Format);
         FillChar(Target, SizeOf(Target), Guard);
+
         Requests := 0;
         Indexes := '';
         Substituting := True;
+
         WinGetLastError(HAnchor);
+
         Answer := WinSubstituteStrings(HWindow, Source, Capacity, @Target[FirstByte]);
         Error := WinGetLastError(HAnchor);
         Substituting := False;
 
         Str(Answer, ResultText);
+
         Calls := Number(Requests);
-        if Indexes <> '' then Calls := Calls + '/' + Indexes;
-        Row(Number(Capacity) + '/' + ResultText, LabelText, Calls, Hex32(Error),
-            Bytes(@Target, FirstByte + Capacity + GuardBytes));
+
+        if Indexes <> '' then
+            Calls := Calls + '/' + Indexes;
+
+        Row(
+            Number(Capacity) + '/' + ResultText,
+            LabelText,
+            Calls,
+            Hex32(Error),
+            Bytes(@Target, FirstByte + Capacity + GuardBytes)
+        );
     end;
 
 begin
     Heading^.Display('GP38   WinSubstituteStrings   Queue ' + Number(WinQueryCp(HMsgQ)));
     Detail^.Display('Replies   0 = %2    1 = OS/2    2 = empty    3 = NULL    9 = byte 94');
-    Guide^.Display('Calls show count and indexes in order. An asterisk flags nonzero MP2. CC guards both ends.');
+    Guide^.Display(
+        'Calls show count and indexes in order. An asterisk flags nonzero MP2. CC guards both ends.'
+    );
 
     Row('Size/Len', 'Source', 'Calls/Index', 'PM error', 'Hex bytes');
     Test('%0%9%0', '', SmallCapacity);
@@ -651,25 +765,42 @@ end;
 procedure TView.ShowPage(Id: Long);
 begin
     NextRow := Header;
+
     case Id of
-        IdCase: ShowCase;
-        IdInsert: ShowInserts;
-        IdDiagnostic: ShowDiagnostic;
-        IdTranslate: ShowTranslate;
-        IdPointers: ShowPointers;
-        IdSubstitutions: ShowSubstitutions;
+        IdCase:
+            ShowCase;
+
+        IdInsert:
+            ShowInserts;
+
+        IdDiagnostic:
+            ShowDiagnostic;
+
+        IdTranslate:
+            ShowTranslate;
+
+        IdPointers:
+            ShowPointers;
+
+        IdSubstitutions:
+            ShowSubstitutions;
     end;
 
-    while NextRow <= RowCount do Row('', '', '', '', '');
+    while NextRow <= RowCount do
+        Row('', '', '', '', '');
 end;
 
 procedure TView.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdCase..IdPointers, IdSubstitutions: ShowPage(Msg.Param1Lo);
-        IdClose: Application^.Quit(True);
-    else
-        inherited WMCommand(Msg);
+        IdCase..IdPointers, IdSubstitutions:
+            ShowPage(Msg.Param1Lo);
+
+        IdClose:
+            Application^.Quit(True);
+
+        else
+            inherited WMCommand(Msg);
     end;
 end;
 
@@ -678,10 +809,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
 
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -693,7 +826,13 @@ end;
 procedure TView.SetupWindow;
 const
     Captions: array[IdCase..IdPointers] of PChar = (
-        '~Case mapping', '~Insertions', '~Diagnostic', '~Translate', '~Pointers');
+        '~Case mapping',
+        '~Insertions',
+        '~Diagnostic',
+        '~Translate',
+        '~Pointers'
+    );
+
 var
     I, J, X, Id: Long;
     Action: PAction;
@@ -705,19 +844,26 @@ begin
     Guide := New(PLine, Init(@Self, IdGuide, nil, Edge, GuideY, InnerW, LineH, CaptionLimit));
 
     Id := IdTable;
+
     for I := Header to RowCount do
     begin
         X := Edge;
+
         for J := 1 to Columns do
         begin
-            Cells[I, J] := New(PLine, Init(@Self, Id, nil,
-                X, HeaderY - I * LineH, Widths[J], LineH, CaptionLimit));
+            Cells[I, J] := New(
+                PLine,
+                Init(@Self, Id, nil, X, HeaderY - I * LineH, Widths[J], LineH, CaptionLimit)
+            );
+
             Inc(X, Widths[J] + Gap);
             Inc(Id);
         end;
     end;
 
-    for I := IdCase to IdPointers do New(Action, InitAction(@Self, I, Captions[I]));
+    for I := IdCase to IdPointers do
+        New(Action, InitAction(@Self, I, Captions[I]));
+
     New(Action, InitAction(@Self, IdSubstitutions, '~Substitutions'));
     New(Action, InitAction(@Self, IdClose, 'C~lose'));
     New(Purpose, InitPurpose(@Self));
@@ -728,6 +874,7 @@ end;
 constructor TViewFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

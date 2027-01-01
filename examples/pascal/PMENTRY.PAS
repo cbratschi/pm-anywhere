@@ -140,6 +140,7 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Number := S;
 end;
 
@@ -147,6 +148,7 @@ constructor TValue.InitValue(Owner: PWindowsObject; Id, Y: Long; Text: PChar; St
 begin
     { TEntryField.SetupWindow passes its length straight to SetTextLimit. }
     inherited Init(Owner, Id, Text, EditX, Y, EditWidth, EditHeight, Limit);
+
     { TEntryField supplies ES_AUTOSCROLL. Change only the experiment bits. }
     Attr.Style := (Attr.Style and not (es_AutoScroll or es_Center or es_Right)) or Style;
 end;
@@ -161,8 +163,17 @@ end;
 
 constructor TAction.InitAction(Owner: PWindowsObject; Id: Long; Caption: PChar);
 begin
-    inherited Init(Owner, Id, Caption, Edge + (Id - IdSkip) * ButtonStep,
-        ButtonsY, ButtonWidth, ButtonHeight, False);
+    inherited Init(
+        Owner,
+        Id,
+        Caption,
+        Edge + (Id - IdSkip) * ButtonStep,
+        ButtonsY,
+        ButtonWidth,
+        ButtonHeight,
+        False
+    );
+
     { Clicking Query should leave the current entry focused. }
     Attr.Style := Attr.Style or bs_NoPointerFocus;
 end;
@@ -179,8 +190,11 @@ var
     Line: PLine;
 begin
     New(Line, Init(@Self, IdNames + Id - IdLeft, Caption, Edge, Y, NameWidth, EditHeight, MaxCaption));
-    Results[Id] := New(PLine, Init(@Self, IdResults + Id - IdLeft, nil,
-        ResultX, Y, ResultWidth, EditHeight, MaxCaption));
+
+    Results[Id] := New(
+        PLine,
+        Init(@Self, IdResults + Id - IdLeft, nil, ResultX, Y, ResultWidth, EditHeight, MaxCaption)
+    );
 end;
 
 procedure TEntryView.ClearLog;
@@ -188,6 +202,7 @@ var
     I: Long;
 begin
     Serial := 0;
+
     for I := 1 to LogCount do
         Rows[I]^.Display('');
 end;
@@ -212,6 +227,7 @@ var
     Id: Long;
 begin
     Window := WinQueryFocus(hwnd_Desktop);
+
     if Window = NoHandle then
         FocusName := '-'
     else if Window = Combo^.HWindow then
@@ -222,8 +238,10 @@ begin
             if Entries[Id]^.HWindow = Window then
             begin
                 FocusName := Number(Id);
+
                 Exit;
             end;
+
         FocusName := 'hwnd ' + Number(Window);
     end;
 end;
@@ -239,18 +257,23 @@ begin
     for Id := IdLeft to IdCombo do
     begin
         Offset := First(Id);
+
         if Id = IdCombo then
             Count := Combo^.GetText(Text, SizeOf(Text))
         else
             Count := Entries[Id]^.GetText(Text, SizeOf(Text));
+
         if (Offset < FirstOffset) or (Offset >= Count) or (Offset > Limit) then
             Initial := '-'
         else if Text[Offset] = ' ' then
             Initial := 'space'
         else
             Initial := Text[Offset];
-        Results[Id]^.Display('Set ' + LastSet[Id] + '   First ' + Number(Offset) +
-            ' [' + Initial + ']   Length ' + Number(Count));
+
+        Results[Id]^.Display(
+            'Set ' + LastSet[Id] + '   First ' + Number(Offset) +
+                ' [' + Initial + ']   Length ' + Number(Count)
+        );
     end;
 end;
 
@@ -260,17 +283,20 @@ var
     Accepted: Bool;
 begin
     Log('Request ' + Number(Offset) + '    Focus ' + FocusName);
+
     for Id := IdLeft to IdCombo do
     begin
         if Id = IdCombo then
             Accepted := Combo^.SetFirstChar(Offset)
         else
             Accepted := Entries[Id]^.SetFirstChar(Offset);
+
         if Accepted then
             LastSet[Id] := 'TRUE'
         else
             LastSet[Id] := 'FALSE';
     end;
+
     ReadValues;
 end;
 
@@ -279,21 +305,40 @@ end;
 function Notice(Id, Code: Long): String;
 begin
     Notice := 'WM_CONTROL';
+
     if Id = IdCombo then
         case Code of
-            cbn_EFChange: Notice := 'CBN_EFCHANGE';
-            cbn_EFScroll: Notice := 'CBN_EFSCROLL';
-            cbn_LBSelect: Notice := 'CBN_LBSELECT';
-            cbn_ShowList: Notice := 'CBN_SHOWLIST';
-            cbn_Enter: Notice := 'CBN_ENTER';
+            cbn_EFChange:
+                Notice := 'CBN_EFCHANGE';
+
+            cbn_EFScroll:
+                Notice := 'CBN_EFSCROLL';
+
+            cbn_LBSelect:
+                Notice := 'CBN_LBSELECT';
+
+            cbn_ShowList:
+                Notice := 'CBN_SHOWLIST';
+
+            cbn_Enter:
+                Notice := 'CBN_ENTER';
         end
     else
         case Code of
-            en_SetFocus: Notice := 'EN_SETFOCUS';
-            en_KillFocus: Notice := 'EN_KILLFOCUS';
-            en_Change: Notice := 'EN_CHANGE';
-            en_Scroll: Notice := 'EN_SCROLL';
-            en_Overflow: Notice := 'EN_OVERFLOW';
+            en_SetFocus:
+                Notice := 'EN_SETFOCUS';
+
+            en_KillFocus:
+                Notice := 'EN_KILLFOCUS';
+
+            en_Change:
+                Notice := 'EN_CHANGE';
+
+            en_Scroll:
+                Notice := 'EN_SCROLL';
+
+            en_Overflow:
+                Notice := 'EN_OVERFLOW';
         end;
 end;
 
@@ -303,20 +348,26 @@ var
 begin
     Id := Msg.Param1Lo;
     Code := Msg.Param1Hi;
+
     if Ready and (Id >= IdLeft) and (Id <= IdCombo) then
     begin
-        Log(Number(Id) + '   ' + Notice(Id, Code) + ' (' + Number(Code) +
-            ')   First ' + Number(First(Id)) + '   Focus ' + FocusName +
-            '   mp2 ' + Number(Msg.Param2));
+        Log(
+            Number(Id) + '   ' + Notice(Id, Code) + ' (' + Number(Code) +
+                ')   First ' + Number(First(Id)) + '   Focus ' + FocusName +
+                '   mp2 ' + Number(Msg.Param2)
+        );
+
         if not Pending then
             Pending := WinPostMsg(HWindow, RefreshMsg, NoParameter, NoParameter);
     end;
+
     inherited WMControl(Msg);
 end;
 
 procedure TEntryView.WMRefresh(var Msg: TMessage);
 begin
     Pending := False;
+
     if Ready then
         ReadValues;
 end;
@@ -324,23 +375,36 @@ end;
 procedure TEntryView.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdSkip: TryOffset(SkipPrefix);
-        IdZero: TryOffset(FirstOffset);
-        IdInvalid: TryOffset(PastEnd);
+        IdSkip:
+            TryOffset(SkipPrefix);
+
+        IdZero:
+            TryOffset(FirstOffset);
+
+        IdInvalid:
+            TryOffset(PastEnd);
+
         IdQuery:
             begin
                 Log('Query    Focus ' + FocusName);
                 ReadValues;
             end;
-        IdFocus: Entries[IdLeft]^.Focus;
-        IdClear: ClearLog;
+
+        IdFocus:
+            Entries[IdLeft]^.Focus;
+
+        IdClear:
+            ClearLog;
+
         IdClose:
             begin
                 Ready := False;
+
                 Application^.Quit(True);
             end;
-    else
-        inherited WMCommand(Msg);
+
+        else
+            inherited WMCommand(Msg);
     end;
 end;
 
@@ -354,9 +418,12 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
@@ -370,22 +437,51 @@ begin
     Ready := False;
     Pending := False;
     Y := TopY;
+
     LabelAt(IdLeft, Y, '101  Left + autoscroll');
+
     Entries[IdLeft] := New(PValue, InitValue(@Self, IdLeft, Y, FullText, es_Left or es_AutoScroll));
+
     Dec(Y, RowHeight);
     LabelAt(IdFixed, Y, '102  Left, no scroll');
+
     Entries[IdFixed] := New(PValue, InitValue(@Self, IdFixed, Y, ShortText, es_Left));
+
     Dec(Y, RowHeight);
     LabelAt(IdRight, Y, '103  Right + autoscroll');
-    Entries[IdRight] := New(PValue, InitValue(@Self, IdRight, Y, ShortText, es_Right or es_AutoScroll));
-    LabelAt(IdCombo, ComboY, '104  Editable combo');
-    { TComboBox.SetupWindow subtracts one byte for the terminating NUL. }
-    Combo := New(PEditable, Init(@Self, IdCombo, EditX, ComboY + EditHeight - ListHeight,
-        EditWidth, ListHeight, cbs_DropDown, Limit + 1));
 
-    New(Line, Init(@Self, IdNote,
-        'Skip BEGIN: with offset 6. Compare [A] to the visible text. Try Tab and Query.',
-        Edge, NoteY, PageWidth, LineHeight, MaxCaption));
+    Entries[IdRight] := New(PValue, InitValue(@Self, IdRight, Y, ShortText, es_Right or es_AutoScroll));
+
+    LabelAt(IdCombo, ComboY, '104  Editable combo');
+
+    { TComboBox.SetupWindow subtracts one byte for the terminating NUL. }
+    Combo := New(
+        PEditable,
+        Init(
+            @Self,
+            IdCombo,
+            EditX,
+            ComboY + EditHeight - ListHeight,
+            EditWidth,
+            ListHeight,
+            cbs_DropDown,
+            Limit + 1
+        )
+    );
+
+    New(
+        Line,
+        Init(
+            @Self,
+            IdNote,
+            'Skip BEGIN: with offset 6. Compare [A] to the visible text. Try Tab and Query.',
+            Edge,
+            NoteY,
+            PageWidth,
+            LineHeight,
+            MaxCaption
+        )
+    );
     New(Button, InitAction(@Self, IdSkip, '~Skip 6'));
     New(Button, InitAction(@Self, IdZero, '~Reset 0'));
     New(Button, InitAction(@Self, IdInvalid, '~Invalid 81'));
@@ -394,26 +490,54 @@ begin
     New(Button, InitAction(@Self, IdClear, 'C~lear log'));
     New(Button, InitAction(@Self, IdClose, 'Close'));
 
-    New(Line, Init(@Self, IdHeading,
-        'WM_CONTROL   /   First at callback   /   Focus ID or handle   /   Raw mp2',
-        Edge, HeadingY, PageWidth, LineHeight, MaxCaption));
-    for I := 1 to LogCount do
-        Rows[I] := New(PLine, Init(@Self, IdLog + I - 1, nil,
-            Edge, HeadingY - I * LineHeight, PageWidth, LineHeight, MaxCaption));
+    New(
+        Line,
+        Init(
+            @Self,
+            IdHeading,
+            'WM_CONTROL   /   First at callback   /   Focus ID or handle   /   Raw mp2',
+            Edge,
+            HeadingY,
+            PageWidth,
+            LineHeight,
+            MaxCaption
+        )
+    );
 
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        Edge + Actions * ButtonStep, ButtonsY, ButtonWidth, ButtonHeight));
+    for I := 1 to LogCount do
+        Rows[I] := New(
+            PLine,
+            Init(
+                @Self,
+                IdLog + I - 1,
+                nil,
+                Edge,
+                HeadingY - I * LineHeight,
+                PageWidth,
+                LineHeight,
+                MaxCaption
+            )
+        );
+
+    New(
+        Purpose,
+        Init(@Self, IdPurpose, '~Help', Edge + Actions * ButtonStep, ButtonsY, ButtonWidth, ButtonHeight)
+    );
     inherited SetupWindow;
+
     for I := IdLeft to IdCombo do
         LastSet[I] := '-';
+
     ClearLog;
     ReadValues;
+
     Ready := True;
 end;
 
 constructor TEntryFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;

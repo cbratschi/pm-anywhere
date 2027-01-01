@@ -30,11 +30,28 @@ const
     Preview = 12;
     FirstTag = 700;
     RowCount = 18;
+
     { Deliberately unsorted, with distinct first letters for the PM sorter. }
     Names: array[1..RowCount] of String[9] = (
-        'Kilo', 'Baker', 'Hotel', 'Delta', 'Oscar', 'Echo',
-        'India', 'Charlie', 'Romeo', 'Foxtrot', 'Golf', 'Lima',
-        'November', 'Alpha', 'Mike', 'Papa', 'June', 'Quebec');
+        'Kilo',
+        'Baker',
+        'Hotel',
+        'Delta',
+        'Oscar',
+        'Echo',
+        'India',
+        'Charlie',
+        'Romeo',
+        'Foxtrot',
+        'Golf',
+        'Lima',
+        'November',
+        'Alpha',
+        'Mike',
+        'Papa',
+        'June',
+        'Quebec'
+    );
 
     IdList = 101;
     IdCombo = 102;
@@ -123,6 +140,7 @@ type
     TPaintList = object(TListBox)
         Measures, Draws, Changes, LastMeasure: Long;
         LastDraw: String[MaxCaption];
+
         constructor InitPaint(Owner: PWindowsObject);
         procedure AddRows;
         procedure SetupWindow; virtual;
@@ -180,12 +198,16 @@ var
     S: String;
 begin
     Str(Value, S);
+
     Num := S;
 end;
 
 function Flag(Value: Bool): String;
 begin
-    if Value then Flag := '1' else Flag := '0';
+    if Value then
+        Flag := '1'
+    else
+        Flag := '0';
 end;
 
 { Use the first word returned by PM to keep the selected and endpoint
@@ -196,8 +218,10 @@ var
     Text: String;
 begin
     Buffer[0] := #0;
+
     if (Index >= FirstIndex) and (Index < Box^.GetCount) then
         Box^.GetString(Buffer, Index, SizeOf(Buffer));
+
     Text := StrPas(Buffer);
     ItemText := Copy(Text, 1, Pos(' ', Text + ' ') - 1);
 end;
@@ -209,8 +233,10 @@ var
 begin
     Index := Box^.GetSelIndex;
     S := 'top ' + Num(Box^.GetTopIndex) + '   sel ' + Num(Index);
+
     if Index >= FirstIndex then
         S := S + '   tag ' + Num(Box^.GetHandle(Index)) + '   ' + ItemText(Box, Index);
+
     ListReading := S;
 end;
 
@@ -219,14 +245,18 @@ var
     Index: Long;
 begin
     Index := Box^.GetSelIndex + 1;
-    if Index >= Box^.GetCount then Index := FirstIndex;
-    SelectNext := 'Select ' + Num(Box^.GetID) + ' row ' + Num(Index) +
-        '   rc ' + Flag(Box^.SetSelIndex(Index));
+
+    if Index >= Box^.GetCount then
+        Index := FirstIndex;
+
+    SelectNext := 'Select ' + Num(Box^.GetID) +
+        ' row ' + Num(Index) + '   rc ' + Flag(Box^.SetSelIndex(Index));
 end;
 
 constructor TStock.InitList(Owner: PWindowsObject);
 begin
     inherited Init(Owner, IdList, Edge, BoxY, BoxW, BoxH);
+
     Attr.Style := Attr.Style or ls_NoAdjustPos or ls_HorzScroll;
 end;
 
@@ -243,21 +273,35 @@ var
 begin
     ClearList;
     SetAddPos(Position);
+
     Failed := 0;
+
     for I := 1 to RowCount do
     begin
-        Index := SmallInt(AddString(StrPCopy(Text, Names[I] +
-            '   | 0123456789   | ABCDEFGHIJ   | KLMNOPQRST   | UVWXYZ   | end')));
-        if Index < FirstIndex then Inc(Failed)
+        Index := SmallInt(
+            AddString(
+                StrPCopy(
+                    Text,
+                    Names[I] + '   | 0123456789   | ABCDEFGHIJ   | KLMNOPQRST   | UVWXYZ   | end'
+                )
+            )
+        );
+
+        if Index < FirstIndex then
+            Inc(Failed)
         else
         begin
             SetHandle(FirstTag + I, Index);
+
             { Later sorted inserts can move this selected row. }
-            if I = Seed then SetSelIndex(Index);
+            if I = Seed then
+                SetSelIndex(Index);
         end;
     end;
-    Fill := 'LM_INSERTITEM ' + Num(Position) + '   items ' + Num(GetCount) +
-        '   failures ' + Num(Failed) + '   last index ' + Num(Index);
+
+    Fill := 'LM_INSERTITEM ' + Num(Position) +
+        '   items ' + Num(GetCount) + '   failures ' + Num(Failed) +
+        '   last index ' + Num(Index);
 end;
 
 constructor TSimple.InitSimple(Owner: PWindowsObject);
@@ -271,7 +315,10 @@ var
     Buffer: array[0..MaxCaption] of Char;
 begin
     inherited SetupWindow;
-    for I := 1 to RowCount do AddString(StrPCopy(Buffer, Names[I]));
+
+    for I := 1 to RowCount do
+        AddString(StrPCopy(Buffer, Names[I]));
+
     SetSelIndex(FirstIndex);
 end;
 
@@ -282,8 +329,11 @@ var
     W: HWnd;
 begin
     W := WinWindowFromID(HWindow, Id);
-    if W = NoHandle then ChildState := '-'
-    else ChildState := Flag(WinIsWindowEnabled(W));
+
+    if W = NoHandle then
+        ChildState := '-'
+    else
+        ChildState := Flag(WinIsWindowEnabled(W));
 end;
 
 function TSimple.SetChild(Id: Long; OnOff: Bool): String;
@@ -291,8 +341,11 @@ var
     W: HWnd;
 begin
     W := WinWindowFromID(HWindow, Id);
-    if W = NoHandle then SetChild := '-'
-    else SetChild := Flag(WinEnableWindow(W, OnOff));
+
+    if W = NoHandle then
+        SetChild := '-'
+    else
+        SetChild := Flag(WinEnableWindow(W, OnOff));
 end;
 
 function TSimple.Reading: String;
@@ -300,16 +353,19 @@ var
     Text: array[0..TextLimit] of Char;
 begin
     Text[0] := #0;
+
     GetText(Text, SizeOf(Text));
-    Reading := '102   top ' + Num(GetTopIndex) + '   sel ' + Num(GetSelIndex) +
-        '   enabled combo/edit/list   ' + Flag(WinIsWindowEnabled(HWindow)) + ' ' +
-        ChildState(cbid_Edit) + ' ' + ChildState(cbid_List) + '    ' +
-        System.Copy(StrPas(Text), 1, Preview);
+
+    Reading := '102   top ' + Num(GetTopIndex) +
+        '   sel ' + Num(GetSelIndex) + '   enabled combo/edit/list   ' + Flag(WinIsWindowEnabled(HWindow)) +
+        ' ' + ChildState(cbid_Edit) + ' ' + ChildState(cbid_List) +
+        '    ' + System.Copy(StrPas(Text), 1, Preview);
 end;
 
 constructor TPaintList.InitPaint(Owner: PWindowsObject);
 begin
     inherited Init(Owner, IdDraw, DrawX, BoxY, BoxW, BoxH);
+
     Attr.Style := Attr.Style or ls_NoAdjustPos or ls_HorzScroll or ls_OwnerDraw;
     Measures := 0;
     Draws := 0;
@@ -332,8 +388,11 @@ begin
     for I := 1 to RowCount do
     begin
         Index := SmallInt(AddString(StrPCopy(Buffer, Names[I] + '   /   lane ' + Num(I))));
-        if Index >= FirstIndex then SetHandle(FirstTag + I, Index);
+
+        if Index >= FirstIndex then
+            SetHandle(FirstTag + I, Index);
     end;
+
     SetSelIndex(FirstIndex);
 end;
 
@@ -342,6 +401,7 @@ end;
 procedure TPaintList.WMMeasureItem(var Msg: TMessage);
 begin
     Inc(Measures);
+
     LastMeasure := SmallInt(Msg.Param2Lo);
     Msg.Result := mpFrom2Short(ItemH, ItemW);
 end;
@@ -354,17 +414,26 @@ var
     Text: array[0..MaxCaption] of Char;
 begin
     Inc(Draws);
+
     Msg.Result := DefaultDraw;
     Item := POwnerItem(Msg.Param2);
-    if Item = nil then Exit;
+
+    if Item = nil then
+        Exit;
+
     R := Item^.rclItem;
     LastDraw := 'row ' + Num(Item^.idItem) + '   tag ' + Num(Item^.hItem) +
-        '   rect ' + Num(R.xLeft) + ',' + Num(R.yBottom) + ' to ' +
-        Num(R.xRight) + ',' + Num(R.yTop) + '   state ' + Num(Item^.fsStateOld) +
-        ' to ' + Num(Item^.fsState);
-    if (Item^.hps = NoHandle) or (Item^.idItem < FirstIndex) then Exit;
+        '   rect ' + Num(R.xLeft) + ',' + Num(R.yBottom) +
+        ' to ' + Num(R.xRight) + ',' + Num(R.yTop) +
+        '   state ' + Num(Item^.fsStateOld) + ' to ' + Num(Item^.fsState);
+
+    if (Item^.hps = NoHandle) or (Item^.idItem < FirstIndex) then
+        Exit;
+
     Text[0] := #0;
-    if GetString(Text, Item^.idItem, SizeOf(Text)) <= 0 then Exit;
+
+    if GetString(Text, Item^.idItem, SizeOf(Text)) <= 0 then
+        Exit;
 
     if Item^.fsState <> Unselected then
     begin
@@ -376,22 +445,29 @@ begin
         Paper := clr_White;
         Ink := clr_Black;
     end;
+
     WinFillRect(Item^.hps, R, Paper);
+
     Mark.xLeft := R.xLeft + MarkGap;
     Mark.yBottom := R.yBottom + (R.yTop - R.yBottom - MarkSize) div 2;
     Mark.xRight := Mark.xLeft + MarkSize;
     Mark.yTop := Mark.yBottom + MarkSize;
+
     WinFillRect(Item^.hps, Mark, clr_DarkCyan);
+
     R.xLeft := Mark.xRight + MarkGap;
+
     WinDrawText(Item^.hps, NullTerminated, Text, R, Ink, Paper, dt_Left or dt_VCenter);
 
     { PM4 topic 1600. Suppress default inversion after painting a change. }
     if Item^.fsState <> Item^.fsStateOld then
     begin
         Inc(Changes);
+
         Item^.fsState := Unselected;
         Item^.fsStateOld := Unselected;
     end;
+
     Msg.Result := Drawn;
 end;
 
@@ -400,9 +476,20 @@ var
     Slot: Long;
 begin
     Slot := Id - IdTop;
-    inherited Init(Owner, Id, Caption, Edge + (Slot mod Columns) * (ButtonW + Gap),
-        Edge + (ButtonRows - 1 - Slot div Columns) * (ButtonH + Gap), ButtonW, ButtonH, False);
-    if Id = IdRead then Attr.Style := Attr.Style or bs_NoPointerFocus;
+
+    inherited Init(
+        Owner,
+        Id,
+        Caption,
+        Edge + (Slot mod Columns) * (ButtonW + Gap),
+        Edge + (ButtonRows - 1 - Slot div Columns) * (ButtonH + Gap),
+        ButtonW,
+        ButtonH,
+        False
+    );
+
+    if Id = IdRead then
+        Attr.Style := Attr.Style or bs_NoPointerFocus;
 end;
 
 procedure TLine.Display(Text: String);
@@ -418,28 +505,45 @@ var
     FocusName: String;
 begin
     Current := WinQueryFocus(hwnd_Desktop);
-    if Current = NoHandle then FocusName := 'none'
-    else if Current = Stock^.HWindow then FocusName := '101'
-    else if Current = Combo^.HWindow then FocusName := '102'
-    else if Current = Painted^.HWindow then FocusName := '103'
-    else if Current = WinWindowFromID(Combo^.HWindow, cbid_Edit) then FocusName := 'edit'
-    else if Current = WinWindowFromID(Combo^.HWindow, cbid_List) then FocusName := 'list'
-    else FocusName := Num(Current);
+
+    if Current = NoHandle then
+        FocusName := 'none'
+    else if Current = Stock^.HWindow then
+        FocusName := '101'
+    else if Current = Combo^.HWindow then
+        FocusName := '102'
+    else if Current = Painted^.HWindow then
+        FocusName := '103'
+    else if Current = WinWindowFromID(Combo^.HWindow, cbid_Edit) then
+        FocusName := 'edit'
+    else if Current = WinWindowFromID(Combo^.HWindow, cbid_List) then
+        FocusName := 'list'
+    else
+        FocusName := Num(Current);
+
     Lines[ActionRow]^.Display(Last);
-    Lines[StockRow]^.Display('101   ' + ListReading(Stock) + '   first ' +
-        ItemText(Stock, FirstIndex) + '   last ' + ItemText(Stock, Stock^.GetCount - 1));
+    Lines[StockRow]^.Display(
+        '101   ' + ListReading(Stock) + '   first ' + ItemText(Stock, FirstIndex) +
+            '   last ' + ItemText(Stock, Stock^.GetCount - 1)
+    );
     Lines[ComboRow]^.Display(Combo^.Reading);
     Lines[OwnerRow]^.Display('103   ' + ListReading(Painted));
-    Lines[CallRow]^.Display('WM_MEASUREITEM ' + Num(Painted^.Measures) +
-        '   index ' + Num(Painted^.LastMeasure) + '    WM_DRAWITEM ' +
-        Num(Painted^.Draws) + '   changes ' + Num(Painted^.Changes));
+    Lines[CallRow]^.Display(
+        'WM_MEASUREITEM ' + Num(Painted^.Measures) +
+            '   index ' + Num(Painted^.LastMeasure) + '    WM_DRAWITEM ' + Num(Painted^.Draws) +
+            '   changes ' + Num(Painted^.Changes)
+    );
     Lines[RectRow]^.Display(Painted^.LastDraw);
-    Lines[CountRow]^.Display('Select 101/102/103   ' + Num(Selects[IdList]) + ' ' +
-        Num(Selects[IdCombo]) + ' ' + Num(Selects[IdDraw]) + '    Scroll   ' +
-        Num(Scrolls[IdList]) + ' ' + Num(Scrolls[IdCombo]) + ' ' + Num(Scrolls[IdDraw]) +
-        '    CBN_EFCHANGE ' + Num(Edits));
-    Lines[FocusRow]^.Display('WM_CONTROL   id ' + Num(LastId) +
-        '   code ' + Num(LastCode) + '    Focus ' + FocusName + '    Read updates counters');
+    Lines[CountRow]^.Display(
+        'Select 101/102/103   ' + Num(Selects[IdList]) +
+            ' ' + Num(Selects[IdCombo]) + ' ' + Num(Selects[IdDraw]) +
+            '    Scroll   ' + Num(Scrolls[IdList]) + ' ' + Num(Scrolls[IdCombo]) +
+            ' ' + Num(Scrolls[IdDraw]) + '    CBN_EFCHANGE ' + Num(Edits)
+    );
+    Lines[FocusRow]^.Display(
+        'WM_CONTROL   id ' + Num(LastId) + '   code ' + Num(LastCode) +
+            '    Focus ' + FocusName + '    Read updates counters'
+    );
 end;
 
 procedure TListView.SetTop(Index: Long);
@@ -449,8 +553,8 @@ begin
     A := Stock^.SetTopIndex(Index);
     B := Combo^.SetTopIndex(Index);
     C := Painted^.SetTopIndex(Index);
-    Last := 'LM_SETTOPINDEX ' + Num(Index) + '   rc 101/102/103   ' +
-        Flag(A) + ' ' + Flag(B) + ' ' + Flag(C);
+    Last := 'LM_SETTOPINDEX ' + Num(Index) + '   rc 101/102/103   ' + Flag(A) +
+        ' ' + Flag(B) + ' ' + Flag(C);
 end;
 
 procedure TListView.ResizeItems(Height: Boolean);
@@ -461,7 +565,12 @@ begin
     if Height then
     begin
         Tall := not Tall;
-        if Tall then Size := TallH else Size := ItemH;
+
+        if Tall then
+            Size := TallH
+        else
+            Size := ItemH;
+
         A := Stock^.SetHeight(Size);
         B := Painted^.SetHeight(Size);
         Last := 'LM_SETITEMHEIGHT ';
@@ -469,11 +578,17 @@ begin
     else
     begin
         Wide := not Wide;
-        if Wide then Size := WideW else Size := ShortW;
+
+        if Wide then
+            Size := WideW
+        else
+            Size := ShortW;
+
         A := Stock^.SetWidth(Size);
         B := Painted^.SetWidth(Size);
         Last := 'LM_SETITEMWIDTH ';
     end;
+
     Last := Last + Num(Size) + '   rc 101/103   ' + Flag(A) + ' ' + Flag(B);
 end;
 
@@ -483,6 +598,7 @@ procedure TListView.InsertBatch(Box: PListBox; Position: Long);
 const
     BatchSize = 3;
     Labels: array[1..BatchSize] of String[6] = ('Zulu', 'Able', 'Sierra');
+
 var
     Text: array[1..BatchSize, 0..MaxCaption] of Char;
     Pointers: array[1..BatchSize] of PChar;
@@ -494,10 +610,14 @@ begin
     begin
         for I := 1 to BatchSize do
             Pointers[I] := StrPCopy(Text[I], Labels[I]);
+
         Inserted := Box^.InsertMulti(@Pointers, BatchSize, Position);
     end;
-    Last := 'LM_INSERTMULTITEMS ' + Num(Box^.GetID) + '   index ' +
-        Num(Position) + '   added ' + Num(Inserted) + '   total ' + Num(Box^.GetCount);
+
+    Last := 'LM_INSERTMULTITEMS ' + Num(Box^.GetID) +
+        '   index ' + Num(Position) + '   added ' + Num(Inserted) +
+        '   total ' + Num(Box^.GetCount);
+
     if Box^.GetID = IdList then
         Last := Last + '   row 1 ' + ItemText(Box, FirstIndex + 1);
 end;
@@ -508,66 +628,120 @@ var
 begin
     Id := Msg.Param1Lo;
     Code := Msg.Param1Hi;
+
     case Id of
         IdList, IdDraw:
             case Code of
-                ln_Select: Inc(Selects[Id]);
-                ln_Scroll: Inc(Scrolls[Id]);
+                ln_Select:
+                    Inc(Selects[Id]);
+
+                ln_Scroll:
+                    Inc(Scrolls[Id]);
             end;
+
         IdCombo:
             case Code of
-                cbn_LBSelect: Inc(Selects[Id]);
-                cbn_LBScroll: Inc(Scrolls[Id]);
-                cbn_EFChange: Inc(Edits);
+                cbn_LBSelect:
+                    Inc(Selects[Id]);
+
+                cbn_LBScroll:
+                    Inc(Scrolls[Id]);
+
+                cbn_EFChange:
+                    Inc(Edits);
             end;
     end;
+
     LastId := Id;
     LastCode := Code;
+
     inherited WMControl(Msg);
 end;
 
 procedure TListView.WMCommand(var Msg: TMessage);
 begin
     case Msg.Param1Lo of
-        IdTop: SetTop(ScrollIndex);
-        IdHome: SetTop(FirstIndex);
-        IdUp: Last := Stock^.Fill(lit_SortAscending);
-        IdDown: Last := Stock^.Fill(lit_SortDescending);
-        IdNext: Last := SelectNext(Stock);
-        IdHeight: ResizeItems(True);
-        IdWidth: ResizeItems(False);
-        IdComboOff: Last := 'Disable combo   rc ' + Flag(Combo^.Disable);
-        IdEditOff: Last := 'Disable CBID_EDIT   rc ' + Combo^.SetChild(cbid_Edit, False);
-        IdListOff: Last := 'Disable CBID_LIST   rc ' + Combo^.SetChild(cbid_List, False);
+        IdTop:
+            SetTop(ScrollIndex);
+
+        IdHome:
+            SetTop(FirstIndex);
+
+        IdUp:
+            Last := Stock^.Fill(lit_SortAscending);
+
+        IdDown:
+            Last := Stock^.Fill(lit_SortDescending);
+
+        IdNext:
+            Last := SelectNext(Stock);
+
+        IdHeight:
+            ResizeItems(True);
+
+        IdWidth:
+            ResizeItems(False);
+
+        IdComboOff:
+            Last := 'Disable combo   rc ' + Flag(Combo^.Disable);
+
+        IdEditOff:
+            Last := 'Disable CBID_EDIT   rc ' + Combo^.SetChild(cbid_Edit, False);
+
+        IdListOff:
+            Last := 'Disable CBID_LIST   rc ' + Combo^.SetChild(cbid_List, False);
+
         IdEnable:
             begin
                 Last := 'Enable combo/edit/list   rc ' + Flag(Combo^.Enable);
                 Last := Last + ' ' + Combo^.SetChild(cbid_Edit, True);
                 Last := Last + ' ' + Combo^.SetChild(cbid_List, True);
             end;
-        IdDrawNext: Last := SelectNext(Painted);
-        IdAfter: InsertBatch(Stock, FirstIndex);
-        IdAppend: InsertBatch(Stock, lit_End);
-        IdBatchUp: InsertBatch(Stock, lit_SortAscending);
-        IdBatchDown: InsertBatch(Stock, lit_SortDescending);
-        IdResetStock: Last := Stock^.Fill(lit_End);
-        IdBlank: InsertBatch(Painted, FirstIndex);
+
+        IdDrawNext:
+            Last := SelectNext(Painted);
+
+        IdAfter:
+            InsertBatch(Stock, FirstIndex);
+
+        IdAppend:
+            InsertBatch(Stock, lit_End);
+
+        IdBatchUp:
+            InsertBatch(Stock, lit_SortAscending);
+
+        IdBatchDown:
+            InsertBatch(Stock, lit_SortDescending);
+
+        IdResetStock:
+            Last := Stock^.Fill(lit_End);
+
+        IdBlank:
+            InsertBatch(Painted, FirstIndex);
+
         IdResetPaint:
             begin
                 Painted^.ClearList;
                 Painted^.AddRows;
+
                 Last := 'Reset 103   items ' + Num(Painted^.GetCount);
             end;
-        IdRead: ;
+
+        IdRead:;
+
         IdClose:
             begin
                 Application^.Quit(True);
+
                 Exit;
             end;
-    else
-        inherited WMCommand(Msg);
-        Exit;
+
+        else
+            inherited WMCommand(Msg);
+
+            Exit;
     end;
+
     Report;
 end;
 
@@ -576,18 +750,41 @@ begin
     if Msg.Param1Lo <> IdPurpose then
     begin
         DefWndProc(Msg);
+
         Exit;
     end;
+
     ShowMessage(HWindow, PurposeText, AppTitle);
+
     Msg.Result := HelpHandled;
 end;
 
 procedure TListView.SetupWindow;
 const
     Captions: array[IdTop..IdResetPaint] of String[10] = (
-        'Top 5', 'Top 0', 'Sort A-Z', 'Sort Z-A', 'Select +', 'Height', 'Width',
-        'Combo off', 'Edit off', 'List off', 'Enable', 'Draw +', 'Read', 'Close',
-        'After 0', 'Append', 'Batch A-Z', 'Batch Z-A', 'Reset 101', 'Blank 103', 'Reset 103');
+        'Top 5',
+        'Top 0',
+        'Sort A-Z',
+        'Sort Z-A',
+        'Select +',
+        'Height',
+        'Width',
+        'Combo off',
+        'Edit off',
+        'List off',
+        'Enable',
+        'Draw +',
+        'Read',
+        'Close',
+        'After 0',
+        'Append',
+        'Batch A-Z',
+        'Batch Z-A',
+        'Reset 101',
+        'Blank 103',
+        'Reset 103'
+    );
+
 var
     I: Long;
     LabelLine: PLine;
@@ -600,6 +797,7 @@ begin
         Selects[I] := 0;
         Scrolls[I] := 0;
     end;
+
     Edits := 0;
     LastId := NoHandle;
     LastCode := 0;
@@ -609,19 +807,53 @@ begin
     Stock := New(PStock, InitList(@Self));
     Combo := New(PSimple, InitSimple(@Self));
     Painted := New(PPaintList, InitPaint(@Self));
-    New(LabelLine, Init(@Self, IdListTitle, '101   LS_HORZSCROLL',
-        Edge, TitleY, BoxW, LineH, MaxCaption));
-    New(LabelLine, Init(@Self, IdComboTitle, '102   CBS_SIMPLE',
-        ComboX, TitleY, BoxW, LineH, MaxCaption));
-    New(LabelLine, Init(@Self, IdDrawTitle, '103   LS_OWNERDRAW',
-        DrawX, TitleY, BoxW - ButtonW - Gap, LineH, MaxCaption));
+
+    New(LabelLine, Init(@Self, IdListTitle, '101   LS_HORZSCROLL', Edge, TitleY, BoxW, LineH, MaxCaption));
+    New(LabelLine, Init(@Self, IdComboTitle, '102   CBS_SIMPLE', ComboX, TitleY, BoxW, LineH, MaxCaption));
+    New(
+        LabelLine,
+        Init(
+            @Self,
+            IdDrawTitle,
+            '103   LS_OWNERDRAW',
+            DrawX,
+            TitleY,
+            BoxW - ButtonW - Gap,
+            LineH,
+            MaxCaption
+        )
+    );
+
     for I := 1 to LineCount do
-        Lines[I] := New(PLine, Init(@Self, IdRows + I - 1, nil, Edge,
-            StatusY + (LineCount - I) * LineH, PageW, LineH, MaxCaption));
+        Lines[I] := New(
+            PLine,
+            Init(
+                @Self,
+                IdRows + I - 1,
+                nil,
+                Edge,
+                StatusY + (LineCount - I) * LineH,
+                PageW,
+                LineH,
+                MaxCaption
+            )
+        );
+
     for I := IdTop to IdResetPaint do
         New(Action, InitAction(@Self, I, StrPCopy(Buffer, Captions[I])));
-    New(Purpose, Init(@Self, IdPurpose, '~Help',
-        ClientW - Edge - ButtonW, TitleY - (ButtonH - LineH) div Sides, ButtonW, ButtonH));
+
+    New(
+        Purpose,
+        Init(
+            @Self,
+            IdPurpose,
+            '~Help',
+            ClientW - Edge - ButtonW,
+            TitleY - (ButtonH - LineH) div Sides,
+            ButtonW,
+            ButtonH
+        )
+    );
     inherited SetupWindow;
     Report;
 end;
@@ -634,6 +866,7 @@ end;
 constructor TListFrame.Init;
 begin
     inherited Init(nil, AppTitle);
+
     Attr.ID := NoResource;
     flCreate := fcf_TitleBar or fcf_SysMenu or fcf_DlgBorder;
     Attr.X := Origin;
