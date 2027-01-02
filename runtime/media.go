@@ -85,12 +85,12 @@ func (m *Machine) scheduleRead(size, rate int, seek time.Duration) {
     if m.workerID != 0 && len(m.workers) != 0 {
         occupied := time.Duration(size) * time.Second / portRate
 
-        m.waitForMedia(now.Add(occupied))
+        m.waitUntilReady(now.Add(occupied))
     }
 }
 
 // ResumeDelay returns the number of milliseconds before the next useful
-// browser resume. Zero requests an immediate turn on the host event loop.
+// host resume. Zero requests an immediate turn on the event loop.
 func (m *Machine) ResumeDelay() int {
     if m.resumeAt.IsZero() {
         return 0
@@ -101,17 +101,17 @@ func (m *Machine) ResumeDelay() int {
     return int((remaining + time.Millisecond - 1) / time.Millisecond)
 }
 
-// waitForMedia waits until the next device completion while all guests are
-// blocked. Native waits count as idle time. The browser yields to JavaScript,
-// which closes the active interval until the host resumes the job.
-func (m *Machine) waitForMedia(ready time.Time) {
+// waitUntilReady waits for a sleeping thread or device when no peers can run.
+// Synchronous waits count as idle time. Interactive and browser hosts
+// receive the first useful wakeup time and can keep servicing other windows.
+func (m *Machine) waitUntilReady(ready time.Time) {
     owner := m
 
     if m.parent != nil {
         owner = m.parent
     }
 
-    if runtime.GOOS != "js" {
+    if owner.yieldUI == nil || runtime.GOOS != "js" && !owner.interactiveTurn() {
         if !owner.usage.entered.IsZero() {
             owner.usage.end()
 
@@ -154,7 +154,7 @@ func (m *Machine) pauseForRead(now time.Time) bool {
             return true
         }
 
-        m.waitForMedia(ready)
+        m.waitUntilReady(ready)
     }
 
     delete(m.media.ready, m.workerID)

@@ -248,26 +248,21 @@ func wakeMilliseconds(next time.Time) int {
     return int(min(math.MaxInt32, max(nextTurn, remaining)))
 }
 
-// resumeSleepers makes expired DosSleep calls runnable. A synchronous
-// guest wait advances the workers' clocks without blocking the UI thread.
-// It reports whether a previously sleeping worker is ready for dispatch.
-func (m *Machine) resumeSleepers(now time.Time, elapsed time.Duration) bool {
+// resumeSleepers reports whether any thread reached its own DosSleep
+// deadline and became runnable. A suspended thread still needs a resume.
+func (m *Machine) resumeSleepers(now time.Time) bool {
     pending := m.blocked[:0]
     ready := false
 
     for _, w := range m.blocked {
-        if !w.wake.IsZero() {
-            w.wake = w.wake.Add(-elapsed)
+        if !w.wake.IsZero() && !w.wake.After(now) {
+            w.wake = time.Time{}
 
-            if !w.wake.After(now) {
-                w.wake = time.Time{}
+            if !w.suspended {
+                m.workers = append(m.workers, w)
+                ready = true
 
-                if !w.suspended {
-                    m.workers = append(m.workers, w)
-                    ready = true
-
-                    continue
-                }
+                continue
             }
         }
 
@@ -850,8 +845,8 @@ func (m *Machine) waitingForMessage() bool {
     return ownsFrame
 }
 
-// runWaitingWorker runs a peer while the owner waits for a post or a thread
-// exit. During WinSendMsg the interrupted sender's CPU and guest stack must
+// runWaitingWorker runs a peer during an owner sleep, semaphore wait or
+// thread join. During WinSendMsg the interrupted sender's CPU and stack must
 // survive this nested dispatch. Only the receiving PM thread can enter here.
 func (m *Machine) runWaitingWorker() {
     if m.workerTIB == nullPointer {

@@ -8,37 +8,88 @@ import (
 // TestSleepingWorkers checks timer order, explicit suspension and simulated
 // elapsed time without sleeping the Go test thread or posting UI messages.
 func TestSleepingWorkers(t *testing.T) {
+    const (
+        first     = mainThreadID + 1
+        second    = first + 1
+        waiter    = second + 1
+        semaphore = 8 // Unrelated event handle used by the waiter.
+        early     = time.Minute
+        late      = 2 * early
+    )
+
     now := time.Now()
     m := &Machine{
         Presentation: newPresentation(),
         blocked: []worker{{
-            id:   2,
-            wake: now.Add(time.Minute),
+            id:   first,
+            wake: now.Add(early),
         }, {
-            id:   3,
-            wake: now.Add(2 * time.Minute),
+            id:   second,
+            wake: now.Add(late),
         }, {
-            id:    4,
-            event: 8,
+            id:    waiter,
+            event: semaphore,
             until: now.Add(time.Second),
         }},
     }
 
-    if delay := m.WakeDelay(); delay <= 0 || delay > 60000 {
+    if delay := m.WakeDelay(); delay <= noWake || delay > int(early.Milliseconds()) {
         t.Fatal("unexpected first wake delay", delay)
     }
 
-    if m.suspendWorker(2) != 0 || m.resumeSleepers(now, time.Minute) || len(m.workers) != 0 {
+    if m.suspendWorker(first) != rcOK || m.resumeSleepers(now.Add(early)) || len(m.workers) != 0 {
         t.Fatal("sleep expiry overrode an explicit suspension")
     }
 
-    if m.resumeWorker(2) != 0 || len(m.workers) != 1 || m.workers[0].id != 2 {
+    if m.resumeWorker(first) != rcOK || len(m.workers) != 1 || m.workers[0].id != first {
         t.Fatal("suspended worker did not resume after its delay")
     }
 
-    if !m.resumeSleepers(now.Add(time.Minute), 0) || len(m.workers) != 2 ||
-        len(m.blocked) != 1 || m.blocked[0].event != 8 || m.WakeDelay() != 0 {
+    if !m.resumeSleepers(now.Add(late)) || len(m.workers) != 2 ||
+        len(m.blocked) != 1 || m.blocked[0].event != semaphore || m.WakeDelay() != noWake {
         t.Fatal("worker delay incorrectly woke a semaphore waiter")
+    }
+}
+
+// TestSleepStartsWorkers runs two ready threads during a main-window
+// callback. Both must be able to initialize before the caller resumes.
+func TestSleepStartsWorkers(t *testing.T) {
+    const (
+        delayMS  = 20     // Nonzero guest sleep in milliseconds.
+        marker   = 0x7162 // The creator's EBX must survive both turns.
+        first    = 2      // First secondary OS/2 thread ID.
+        count    = 2      // A single dispatch leaves a second worker uninitialized.
+        workerMS = 60000  // Keep each worker asleep for the rest of this test.
+        callback = rootDepth + 1
+    )
+
+    m := newCallbackMachine(t, nil)
+
+    m.bindImports([]string{"DOSCALLS.229"})
+    m.set(bx, marker)
+
+    m.depth = callback
+    deadline := time.Now().Add(time.Hour)
+    m.blocked = []worker{{id: first + count, wake: deadline}}
+
+    for i := range count {
+        m.workers = append(m.workers, worker{
+            id:    first + i,
+            entry: traps + flatStubBytes,
+            stack: minWorkerStack,
+            arg:   workerMS,
+        })
+    }
+
+    rc := m.dosSleep(params{delayMS})
+
+    if rc != rcOK || len(m.blocked) != count + 1 || len(m.workers) != 0 ||
+        m.workerID != mainThreadID || m.reg(bx) != marker || m.depth != callback {
+        t.Fatal("sleep did not hand off to ready workers and restore the callback", rc, m.Calls)
+    }
+
+    if m.blocked[0].wake != deadline {
+        t.Fatal("sleep changed an unrelated thread's deadline")
     }
 }
 
@@ -71,7 +122,7 @@ func TestShortWorkerDelay(t *testing.T) {
         t.Fatal("the short delay did not finish before returning to the UI")
     }
 
-    m.resumeSleepers(time.Now().Add(time.Minute), 0)
+    m.resumeSleepers(time.Now().Add(time.Minute))
 
     if err := m.Run(); err != nil {
         t.Fatal(err)
@@ -86,6 +137,26 @@ func TestShortWorkerDelay(t *testing.T) {
 // synchronous send. A second thread must post the semaphore without overwriting
 // the suspended sender or the register snapshot used to resume the owner.
 func TestOwnerEventDuringWorkerSend(t *testing.T) {
+    t.Run("wait for event", func(t *testing.T) {
+        checkOwnerPeer(t, func(m *Machine, eventID int) int {
+            return m.winWaitEventSem(params{eventID, semIndefinite})
+        })
+    })
+
+    t.Run("yield owner", func(t *testing.T) {
+        const yieldOnly = 0 // DosSleep(0) must give a ready peer a turn.
+
+        checkOwnerPeer(t, func(m *Machine, _ int) int {
+            return m.dosSleep(params{yieldOnly})
+        })
+    })
+}
+
+// checkOwnerPeer preserves the PM owner's state and that of its interrupted
+// sender while a third OS/2 thread calls DosPostEventSem.
+func checkOwnerPeer(t *testing.T, pause func(*Machine, int) int) {
+    t.Helper()
+
     const (
         eventID       = 27         // Small enough for the push-immediate instruction below.
         signaled      = 1          // One successful DosPostEventSem call.
@@ -124,10 +195,10 @@ func TestOwnerEventDuringWorkerSend(t *testing.T) {
 
     m.set(bx, eventID)
 
-    result := m.winWaitEventSem(params{eventID, semIndefinite})
+    result := pause(m, eventID)
 
     if result != rcOK || m.events[eventID] != signaled || len(m.workers) != 0 {
-        t.Fatalf("nested event wait returned %d with %d workers", result, len(m.workers))
+        t.Fatalf("nested owner wait returned %d with %d workers", result, len(m.workers))
     }
 
     if m.workerCtx != context || m.workerTIB != workerBase || m.mainSP != originalSP ||
@@ -383,6 +454,28 @@ func TestOutputDeadline(t *testing.T) {
     }
 }
 
+// resumeTimedWaits follows the host timer for a yielded synchronous wait.
+// A worker-only sleep must still return an idle PM frame to the caller.
+func resumeTimedWaits(t *testing.T, m *Machine) {
+    t.Helper()
+
+    const budget = 2 * time.Second // Allow multiple short waits during initialization and resize.
+
+    until := time.Now().Add(budget)
+
+    for m.Busy() && !m.resumeAt.IsZero() {
+        if m.resumeAt.After(until) || !time.Now().Before(until) {
+            t.Fatal("guest did not complete its timed wait")
+        }
+
+        time.Sleep(time.Duration(m.ResumeDelay()) * time.Millisecond)
+
+        if err := m.Run(); err != nil {
+            t.Fatal(err)
+        }
+    }
+}
+
 // TestScopeRefresh runs the unmodified drawing thread through several
 // sleep, paint and resize cycles. The emulated ADC supplies digital silence.
 func TestScopeRefresh(t *testing.T) {
@@ -391,6 +484,8 @@ func TestScopeRefresh(t *testing.T) {
     if err := m.Run(); err != nil {
         t.Fatal(err)
     }
+
+    resumeTimedWaits(t, m)
 
     for i := range 3 {
         if delay := m.WakeDelay(); delay <= 0 || delay > 200 || m.Busy() || m.Title() != "Scope" {
@@ -412,6 +507,8 @@ func TestScopeRefresh(t *testing.T) {
             t.Fatal(err)
         }
 
+        resumeTimedWaits(t, m)
+
         if m.paintSerial <= before || len(m.blocked) != 1 || len(m.workers) != 0 {
             t.Fatal("worker did not repaint and return to sleep")
         }
@@ -429,6 +526,8 @@ func TestScopeRefresh(t *testing.T) {
     if err := m.Quit(); err != nil {
         t.Fatal(err)
     }
+
+    resumeTimedWaits(t, m)
 
     if m.ExitCode != 0 || m.WakeDelay() != 0 {
         t.Fatal("timer survived exit")

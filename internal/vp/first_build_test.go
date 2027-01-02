@@ -11,6 +11,50 @@ import (
     pm "pmanywhere/runtime"
 )
 
+// waitForIDE follows VIO timers until the guest completes a command. Input
+// polls can publish intermediate states such as Linking before Success.
+func waitForIDE(t *testing.T, m *pm.Machine, ready func() bool) {
+    t.Helper()
+
+    const (
+        timeout = 30 * time.Second // The first Make can compile the unit cache.
+        noKey   = 0                // Timer event, without any keyboard input.
+    )
+
+    until := time.Now().Add(timeout)
+
+    for !ready() {
+        delay := time.Duration(m.TerminalWakeDelay()) * time.Millisecond
+
+        if delay <= 0 || time.Now().Add(delay).After(until) {
+            t.Fatalf("IDE command did not complete: %s", ideText(t, m))
+        }
+
+        time.Sleep(delay)
+
+        if err := m.TerminalKey(noKey); err != nil {
+            t.Fatal(err)
+        }
+    }
+}
+
+// waitForIDELaunch takes exactly one executable from the pending request.
+func waitForIDELaunch(t *testing.T, m *pm.Machine) []byte {
+    t.Helper()
+
+    var image []byte
+
+    waitForIDE(t, m, func() bool {
+        if image == nil {
+            image = m.TakeTerminalLaunch()
+        }
+
+        return image != nil && !strings.Contains(ideText(t, m), "Loading program")
+    })
+
+    return image
+}
+
 // builtKits collects the first compiler setup result from a private session.
 type builtKits [][]byte
 
@@ -124,6 +168,10 @@ func TestFirstMake(t *testing.T) {
             t.Fatal(err)
         }
 
+        waitForIDE(t, m, func() bool {
+            return strings.Contains(ideText(t, m), "Success.")
+        })
+
         if text := ideText(t, m); len(kits) != 1 || !strings.Contains(text, "Success.") {
             t.Fatalf(
                 "expected one kit and a successful Make, got %d kits and %s",
@@ -153,7 +201,7 @@ func TestFirstMake(t *testing.T) {
         t.Fatal(err)
     }
 
-    if !bytes.Equal(m.TakeTerminalLaunch(), image) || len(kits) != 1 {
+    if !bytes.Equal(waitForIDELaunch(t, m), image) || len(kits) != 1 {
         t.Fatal("Ctrl+F9 did not launch the current build")
     }
 
@@ -241,9 +289,9 @@ func TestIDEBuildFailure(t *testing.T) {
         t.Fatal(err)
     }
 
-    if !strings.Contains(ideText(t, m), "Cannot execute") {
-        t.Fatal("expected the editor's compiler launch diagnostic")
-    }
+    waitForIDE(t, m, func() bool {
+        return strings.Contains(ideText(t, m), "Cannot execute")
+    })
 
     if err := m.TerminalKey(vio.Key("Enter", 0)); err != nil {
         t.Fatal(err)

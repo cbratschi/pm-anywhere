@@ -533,7 +533,7 @@ func (m *Machine) waitTool(p params) int {
         }
 
         if !runnable {
-            m.waitForMedia(wake)
+            m.waitUntilReady(wake)
         }
     }
 }

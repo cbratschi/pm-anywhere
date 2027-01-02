@@ -149,8 +149,9 @@ func (m *Machine) dosExit(p params) int {
     panic(processExit{code: p[1]})
 }
 
-// dosSleep yields a worker or polls the terminal without blocking the host event
-// loop.
+// dosSleep yields a worker or gives runnable peers a turn while the main
+// thread sleeps. A synchronous PM callback can depend on an object window
+// created during that turn. Interactive hosts resume at the next deadline.
 func (m *Machine) dosSleep(p params) int {
     const (
         yieldOnly  = 0 // DosSleep(0) yields to runnable peers.
@@ -177,25 +178,83 @@ func (m *Machine) dosSleep(p params) int {
         }
     }
 
-    if m.workerID == mainThreadID &&
-        m.workerTIB == nullPointer &&
-        len(m.blocked) > 0 &&
-        p[0] != yieldOnly {
-        //a callback can wait for a drawing thread to acknowledge a pause
-        if m.resumeSleepers(time.Now(), time.Duration(uint32(p[0])) * time.Millisecond) {
-            m.runWorker()
-        }
-    }
+    if m.workerID == mainThreadID {
+        delay := time.Duration(uint32(p[0])) * time.Millisecond
 
-    if m.term != nil {
-        if m.term.polls <= 0 {
-            return wait
+        if t := m.term; t != nil && m.atMainRoot() {
+            //a polling VIO host can paint and collect input during the wait
+            //the interpreter retries a blocked import at the same instruction
+            switch {
+                case !t.sleepUntil.IsZero():
+                    delay = max(0, time.Until(t.sleepUntil))
+                    t.sleepUntil = time.Time{}
+
+                case t.polls <= 0 || p[0] != yieldOnly && !t.queued && t.key == noQueuedKey:
+                    if p[0] != yieldOnly {
+                        t.sleepUntil = time.Now().Add(delay)
+                    }
+
+                    return wait
+            }
+
+            t.polls--
         }
 
-        m.term.polls--
+        m.sleepMainThread(delay)
     }
 
     return rcOK
+}
+
+// sleepMainThread schedules peers until the caller's own deadline. An
+// interactive host can suspend the entire callback between turns. Synchronous
+// startup and tests retain their original execution deadline.
+func (m *Machine) sleepMainThread(delay time.Duration) {
+    now := time.Now()
+    until := now.Add(delay)
+    interactive := m.interactiveTurn()
+
+    if !interactive && !m.deadline.IsZero() && m.deadline.Before(until) {
+        until = m.deadline
+    }
+
+    for {
+        if len(m.blocked) != 0 {
+            m.resumeSleepers(now)
+        }
+
+        //bound each pass even if a worker immediately yields or creates another thread
+        for range len(m.workers) {
+            if len(m.workers) == 0 {
+                break
+            }
+
+            m.runWaitingWorker()
+        }
+
+        now = time.Now()
+
+        if !now.Before(until) || m.process.exiting {
+            return
+        }
+
+        if len(m.workers) == 0 {
+            //wake at the first peer deadline, even if the caller sleeps longer
+            next := until
+
+            for _, peer := range m.blocked {
+                if !peer.suspended && !peer.wake.IsZero() && peer.wake.Before(next) {
+                    next = peer.wake
+                }
+            }
+
+            m.waitUntilReady(next)
+        } else if interactive {
+            m.yieldJob()
+        }
+
+        now = time.Now()
+    }
 }
 
 // dosSuspendThread pauses the selected guest thread.

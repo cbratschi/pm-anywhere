@@ -59,7 +59,7 @@ func (m *Machine) WakeWorker() (bool, error) {
             m.playElement(now)
             m.playMusic(now)
             m.pollTimers(now)
-            m.resumeSleepers(now, 0)
+            m.resumeSleepers(now)
 
             if !m.timerReady(m.queueWait) && (m.workerTIB != nullPointer || len(m.workers) == 0) {
                 return false, nil

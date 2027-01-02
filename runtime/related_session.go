@@ -186,7 +186,7 @@ func (m *Machine) advanceSessions(waiting *dosQueue, block bool) {
         }
 
         if !runnable {
-            m.waitForMedia(wake)
+            m.waitUntilReady(wake)
         }
     }
 }

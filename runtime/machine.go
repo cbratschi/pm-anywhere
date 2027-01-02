@@ -900,7 +900,7 @@ func (m *Machine) runSlice() (err error) {
     m.playMusic(time.Now())
 
     //a periodic invalidation can share the queued resize paint
-    if len(m.blocked) > 0 && m.resumeSleepers(time.Now(), 0) &&
+    if len(m.blocked) > 0 && m.resumeSleepers(time.Now()) &&
         len(m.queue) > 0 && m.queue[len(m.queue) - 1].event[1] == paint {
         m.runWorker()
     }

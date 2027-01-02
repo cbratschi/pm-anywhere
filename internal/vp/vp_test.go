@@ -295,7 +295,12 @@ func TestOriginalIDE(t *testing.T) {
     }
 
     for range 2 {
+        compiling = false
+
         press(0x4300)
+        waitForIDE(t, m, func() bool {
+            return compiling && strings.Contains(screen(), "Success.")
+        })
 
         if !compiling {
             t.Fatal("missing VPC progress screen")
@@ -317,7 +322,7 @@ func TestOriginalIDE(t *testing.T) {
     for range 2 {
         press(vio.Key("F9", 4))
 
-        launched = m.TakeTerminalLaunch()
+        launched = waitForIDELaunch(t, m)
 
         if !bytes.Equal(launched, exe) || m.TakeTerminalLaunch() != nil {
             t.Fatal("Ctrl+F9 did not launch the current MAIN.EXE exactly once")

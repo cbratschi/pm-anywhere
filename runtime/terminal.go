@@ -27,6 +27,7 @@ type terminal struct {
     key          int
     reading      bool // A blocking KbdCharIn has yielded for input.
     polls        int
+    sleepUntil   time.Time // Deadline of a polling VIO thread stopped at its DosSleep import.
     mask         int
     mouse        [mouseEventBytes]byte // Packed MOU event with flags, milliseconds, row and column.
     queued       bool
@@ -142,7 +143,9 @@ func (m *Machine) TerminalKey(key int) error {
         return fmt.Errorf("terminal unavailable")
     }
 
-    m.term.polls = pollsPerTurn
+    if !m.Busy() {
+        m.term.polls = pollsPerTurn
+    }
 
     if key != noQueuedKey {
         m.term.history.above = liveTerminal
@@ -187,12 +190,23 @@ func (m *Machine) runTerminalTurn() error {
 
 // TerminalWakeDelay returns the next VIO timer delay in milliseconds.
 // A suspended calculation needs a host turn even without a new key.
+// A sleeping input loop cannot postpone an earlier worker deadline.
 func (m *Machine) TerminalWakeDelay() int {
-    if m.WindowedTerminal() && m.Busy() && !m.Stopped() {
-        return nextTurn
+    if m.Busy() && !m.Stopped() {
+        return max(nextTurn, m.ResumeDelay())
     }
 
-    return m.WakeDelay()
+    delay := m.WakeDelay()
+
+    if m.term != nil && !m.Stopped() && !m.term.sleepUntil.IsZero() {
+        wake := wakeMilliseconds(m.term.sleepUntil)
+
+        if delay == noWake || wake < delay {
+            return wake
+        }
+    }
+
+    return delay
 }
 
 // TerminalMouse submits a zero-based VIO cell and the current left, right
