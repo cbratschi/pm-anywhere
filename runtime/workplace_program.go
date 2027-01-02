@@ -170,6 +170,32 @@ func (d *Drive) workplaceObjects(document string) ([]WorkplaceProgram, error) {
         }
     }
 
+    return m.associatedPrograms(document), nil
+}
+
+// HasWorkplaceHandler checks a proposed document name before a download.
+// It requires a live registered program, but never creates a placeholder
+// or grants a launch. WorkplacePrograms validates the actual file later.
+func (d *Drive) HasWorkplaceHandler(document string) (bool, error) {
+    document = d.resolve(document)
+
+    if !strings.HasPrefix(document, "C:\\") || d.dirs[document] || strings.HasSuffix(document, ".EXE") ||
+        strings.ContainsRune(document, '"') || strings.IndexFunc(document, unicode.IsControl) >= 0 {
+        return false, fmt.Errorf("invalid shared drive document")
+    }
+
+    m, err := d.installedShell()
+
+    if err != nil {
+        return false, err
+    }
+
+    return len(m.associatedPrograms(document)) != 0, nil
+}
+
+// associatedPrograms resolves the shell's filters and types in display order.
+// An empty name requests all installed program objects.
+func (m *Machine) associatedPrograms(document string) []WorkplaceProgram {
     var programs []WorkplaceProgram
 
     kinds := make(map[string]int)
@@ -195,7 +221,7 @@ func (d *Drive) workplaceObjects(document string) ([]WorkplaceProgram, error) {
         return strings.Compare(a.Title, b.Title)
     })
 
-    return programs, nil
+    return programs
 }
 
 // identity binds a selection to the resolved target, arguments and metadata.

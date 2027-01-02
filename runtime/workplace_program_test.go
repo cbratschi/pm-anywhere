@@ -86,6 +86,22 @@ func TestInstalledProgramObjects(t *testing.T) {
         t.Fatal("accepted stale program key")
     }
 
+    const proposed = "C:\\NEW.DOC"
+
+    matches, err := drive.HasWorkplaceHandler(proposed)
+
+    if err != nil || !matches || drive.HasPath(proposed) {
+        t.Fatal("could not preview a matching filename without creating it", err)
+    }
+
+    if _, err := drive.WorkplacePrograms(proposed); err == nil {
+        t.Fatal("preview allowed a missing document to launch")
+    }
+
+    if matches, err := drive.HasWorkplaceHandler("C:\\NEW.WPI"); err != nil || matches {
+        t.Fatal("unrelated extension matched", err)
+    }
+
     rows, err = drive.WorkplacePrograms(document)
 
     if err != nil || len(rows) != oneProgram || rows[0].Arguments != "/open \"" + document + "\"" {
