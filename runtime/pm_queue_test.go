@@ -5,6 +5,39 @@ import (
     "time"
 )
 
+// TestQueueSkipsDestroyedOwners closes a dialog and its containing frame in
+// one callback. The next message belongs to the surviving document.
+func TestQueueSkipsDestroyedOwners(t *testing.T) {
+    m := newAPIMachine(t)
+    document := m.Presentation
+
+    m.pushFrame()
+
+    owner := m.Presentation
+
+    m.pushFrame()
+
+    dialog := m.Presentation
+    dialog.templateWindow = true
+    dialog.parents[dialog.clientHWND] = owner.clientHWND
+    owner.parents[owner.clientHWND] = owner.frameHWND
+    owner.parents[owner.frameHWND] = hwndDesktop
+
+    m.destroyWindow(owner.frameHWND)
+
+    if !owner.destroying[owner.frameHWND] || !dialog.destroying[dialog.frameHWND] {
+        t.Fatal("destroying the container should also destroy its embedded dialog")
+    }
+
+    index, result := m.selectMessage(messageFilter{}, false)
+
+    if m.Presentation != document || m.serial != dialog.serial ||
+        result != pmTrue || index == noMessage || index == timerMessage ||
+        m.queue[index].event != (event{document.clientHWND, paint}) {
+        t.Fatalf("window chain after closing the embedded dialog = %v, queue = %v", m.Frames(), queuedEvents(m.queue))
+    }
+}
+
 // queuedEvents returns the message words for tests of message ordering,
 // which should be independent of when the messages were posted.
 func queuedEvents(queue []queuedMessage) []event {

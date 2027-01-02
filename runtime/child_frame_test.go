@@ -60,6 +60,52 @@ func TestCreateFrameControls(t *testing.T) {
     }
 }
 
+// TestChildFrameClose lets the guest client delay the close of an embedded
+// frame until its worker has finished. The frame cannot destroy it earlier.
+func TestChildFrameClose(t *testing.T) {
+    const (
+        createStd   = "PMWIN.908" // WinCreateStdWindow.
+        firstImport = 0           // The test installs only the client procedure.
+        result      = 0x2345      // Distinguish the client's MRESULT from a default reply.
+    )
+
+    m := newCallbackMachine(t, nil)
+    frame := callOrdinal(
+        t,
+        m,
+        createStd,
+        m.clientHWND,
+        wsVisible,
+        nullPointer,
+        systemClassPrefix | wcMLE,
+        nullPointer,
+        wsTabStop,
+        nullHandle,
+        nullHandle,
+        rasterPage,
+    )
+    client := m.word(rasterPage)
+    received := false
+    observe := func(m *Machine, p params) int {
+        if p[0] == client && p[1] == closeMsg {
+            received = true
+
+            return result
+        }
+
+        return unhandledMessage
+    }
+
+    m.imports = []boundImport{{flatExport: &flatExport{name: "CloseObserver", call: observe}}}
+    m.procs[client] = trapAddress(firstImport)
+
+    reply := m.send(frame, closeMsg, unusedParam, unusedParam)
+
+    if reply != result || !received || !m.liveWindow(frame) || !m.liveWindow(client) {
+        t.Fatal("child close bypassed the guest client", reply, received)
+    }
+}
+
 // TestStockFrameClient checks that predefined classes use the same PM
 // control registry when they are a desktop frame's entire FID_CLIENT.
 func TestStockFrameClient(t *testing.T) {

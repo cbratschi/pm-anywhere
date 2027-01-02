@@ -124,6 +124,14 @@ func (m *Machine) childFrameMessage(frame, msg, a, b int) int {
             return m.childTrackInfo(frame, a, b)
 
         case closeMsg:
+            //a guest FID_CLIENT may cancel the close or wait for its object window
+            client := m.children[pair{frame, fidClient}]
+
+            if client != nullHandle && client != frame && m.parents[client] == frame &&
+                m.procs[client] != nullPointer && !m.destroying[client] {
+                return m.send(client, msg, a, b)
+            }
+
             m.destroyWindow(frame)
 
             return pmTrue

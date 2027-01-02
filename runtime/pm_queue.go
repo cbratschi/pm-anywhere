@@ -108,11 +108,7 @@ func (m *Machine) selectMessage(filter messageFilter, blocking bool) (int, int) 
     }
 
     //resume only after WM_DESTROY and all nested guest callbacks return
-    if (blocking || m.depth == rootDepth) && m.previous != nil && m.destroying[m.frameHWND] {
-        m.previous.serial = m.serial
-        m.previous.timerSerial = m.timerSerial
-        m.Presentation = m.previous
-
+    if (blocking || m.depth == rootDepth) && m.resumeSurvivingFrame() {
         m.post(event{m.clientHWND, paint})
     }
 

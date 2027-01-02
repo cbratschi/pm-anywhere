@@ -188,6 +188,27 @@ func (m *Machine) writeInitialPosition(address, handle, width, height int) {
     m.words(address, swpMove | swpSize, height, width, 0, 0, hwndTop, handle, 0, 0)
 }
 
+// resumeSurvivingFrame skips all frames destroyed by one callback, including
+// embedded dialogs whose container was destroyed first. Keep the last frame
+// as the process queue until termination or creation of its replacement.
+// The result reports whether a previous live frame needs repainting.
+func (m *Machine) resumeSurvivingFrame() bool {
+    old := m.Presentation
+
+    for m.previous != nil && m.destroying[m.frameHWND] {
+        m.Presentation = m.previous
+    }
+
+    if m.Presentation == old {
+        return false
+    }
+
+    m.serial = old.serial
+    m.timerSerial = old.timerSerial
+
+    return !m.destroying[m.frameHWND]
+}
+
 // standardWindow loads a frame and optionally creates its registered client.
 // A null class leaves FID_CLIENT free for a later child such as a dialog.
 // A registered client receives WM_CREATE before the size and paint events.
@@ -201,11 +222,7 @@ func (m *Machine) standardWindow(p params, class classReference) int {
         m.frameReserve = 0
     }
 
-    if m.previous != nil && m.destroying[m.frameHWND] {
-        m.previous.serial = m.serial
-        m.previous.timerSerial = m.timerSerial
-        m.Presentation = m.previous
-    }
+    m.resumeSurvivingFrame()
 
     //a worker's startup dialog may still cover the application's first frame
     base := m.Presentation
