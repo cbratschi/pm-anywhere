@@ -8,20 +8,28 @@ const (
     containerTextInset = 6          // Text origin for a plain container row, in pixels.
     containerInset     = 2          // Inset inside the detail view bevel.
     containerSelection = 0x000080   // Dark blue PM selection background.
+    containerEdge      = 1          // Width of each PM bevel edge in logical pels.
+    containerLight     = 0xffffff   // Highlight on the lower and right edges.
+    containerShade     = 0x808080   // Shadow on the upper and left edges.
+    containerRows      = 128        // Bound guest reads during each record snapshot.
+    containerColumns   = 32         // Limit the strings retained per snapshotted row.
+    minCellClip        = 1          // One pel. TextRun.clipWidth zero would disable clipping.
+    splitPair          = 2          // The divider separates the left and right detail fields.
     caDetailViewTitles = 0x8000     // CA_DETAILSVIEWTITLES
 )
 
-// refreshContainer copies visible string fields while the guest owns the
+// refreshContainer copies visible field values while the guest owns the
 // records. The host can repaint without dereferencing guest memory.
 func (m *Machine) refreshContainer(view *containerView) {
     view.headings = nil
+    view.columns = nil
     view.rows = nil
     view.rowRecords = nil
     view.rowFlags = nil
     view.dirty = true
 
     if view.attributes & cvDetail == 0 {
-        for _, record := range view.records[:min(len(view.records), 128)] {
+        for _, record := range view.records[:min(len(view.records), containerRows)] {
             if label := m.text(m.word(record + recordLabelOffset)); label != "" {
                 view.rows = append(view.rows, []string{label})
                 view.rowRecords = append(view.rowRecords, record)
@@ -36,27 +44,19 @@ func (m *Machine) refreshContainer(view *containerView) {
         return
     }
 
-    fields := view.fields[:min(len(view.fields), 32)]
-
-    for _, field := range fields {
-        title := ""
-
-        if m.word(field + 8) & 0x800 != 0 {
-            title = m.text(m.word(field + 12))
-        }
-
-        view.headings = append(view.headings, title)
+    for _, field := range view.fields[:min(len(view.fields), containerColumns)] {
+        m.readDetailColumn(view, field)
     }
 
-    for _, record := range view.records[:min(len(view.records), 128)] {
-        row := make([]string, len(fields))
+    if len(view.columns) == 0 {
+        return
+    }
 
-        for i, field := range fields {
-            offset := m.word(field + 16)
+    for _, record := range view.records[:min(len(view.records), containerRows)] {
+        row := make([]string, len(view.columns))
 
-            if offset <= 65532 && m.word(field + 4) & 0x800 != 0 {
-                row[i] = m.text(m.word(record + offset))
-            }
+        for i, column := range view.columns {
+            row[i] = m.detailCell(record, column)
         }
 
         view.rows = append(view.rows, row)
@@ -93,18 +93,18 @@ func (c *containerView) recordInk(v *ClientView, row, x, y, width, height int) i
 }
 
 // drawContainer paints a detail view with its column titles, split point
-// and string cells. Text remains in the same logical units as other controls.
+// and formatted cells. Text remains in the same logical units as other controls.
 func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
     view := p.containers[item.Handle]
 
-    v.fillControl(x, y, item.W, item.H, 0xffffff)
-    v.controlEdge(x, y, item.W, item.H, 0x808080, 0xffffff)
+    v.fillControl(x, y, item.W, item.H, containerLight)
+    v.controlEdge(x, y, item.W, item.H, containerShade, containerLight)
 
     if view == nil {
         return
     }
 
-    if view.attributes & 0x40 != 0 {
+    if view.attributes & cvTree != 0 {
         p.drawTree(v, item, view, x, y)
 
         return
@@ -129,7 +129,7 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
                 Text:      row[0],
                 Color:     view.recordInk(v, i, x + containerInset, line, item.W - 2 * containerInset, height),
                 Font:      font,
-                clipWidth: max(1, item.W - 10),
+                clipWidth: max(minCellClip, item.W - containerTextInset - 2 * containerInset),
             })
         }
 
@@ -137,31 +137,42 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
     }
 
     titles := view.attributes & caDetailViewTitles != 0
-    left := x + 1
+    left := x + containerEdge
+    limit := x + item.W - containerEdge
 
-    for column, caption := range view.headings {
-        right := x + 1 + (column + 1) * (item.W - 2) / len(view.headings)
+    for index, caption := range view.headings {
+        if left >= limit {
+            break
+        }
 
-        if column == 0 && len(view.headings) == 2 && view.split > 0 && view.split < item.W {
+        var column detailColumn
+
+        if index < len(view.columns) {
+            column = view.columns[index]
+        }
+
+        right := min(limit, left + view.detailWidth(index, column, font))
+
+        if index == 0 && len(view.headings) == splitPair && view.split > containerEdge && x + view.split < limit {
             right = x + view.split
         }
 
         width := right - left
 
-        //clip each field to its column without changing other records' fonts
         if titles {
-            v.fillControl(left, y + 1, width, height + 2, p.controlFace())
-            v.controlEdge(left, y + 1, width, height + 2, 0xffffff, 0x808080)
+            v.fillControl(left, y + containerEdge, width, height + containerInset, p.controlFace())
+            v.controlEdge(left, y + containerEdge, width, height + containerInset, containerLight, containerShade)
 
-            v.Runs = append(v.Runs, TextRun{
-                Window:    item.Handle,
-                X:         left + 3,
-                Y:         y + 2,
-                Text:      caption,
-                Color:     -1,
-                Font:      font,
-                clipWidth: max(1, width - 6),
-            })
+            title := TextRun{
+                Window: item.Handle,
+                X:      left,
+                Y:      y + containerInset,
+                Text:   caption,
+                Color:  clrBlack,
+                Font:   font,
+            }
+
+            v.Runs = append(v.Runs, detailRun(title, column.title, width))
         }
 
         for i, row := range view.rows {
@@ -171,15 +182,16 @@ func (p *Presentation) drawContainer(v *ClientView, item dialogItem, x, y int) {
                 break
             }
 
-            v.Runs = append(v.Runs, TextRun{
-                Window:    item.Handle,
-                X:         left + 3,
-                Y:         line,
-                Text:      row[column],
-                Color:     view.recordInk(v, i, left, line, width, height),
-                Font:      font,
-                clipWidth: max(1, width - 6),
-            })
+            cell := TextRun{
+                Window: item.Handle,
+                X:      left,
+                Y:      line,
+                Text:   row[index],
+                Color:  view.recordInk(v, i, left, line, width, height),
+                Font:   font,
+            }
+
+            v.Runs = append(v.Runs, detailRun(cell, column.data, width))
         }
 
         left = right

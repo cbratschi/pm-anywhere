@@ -169,6 +169,7 @@ const (
 
 // ccsMiniRecordCore selects the smaller container record layout.
 const (
+    ccsVerifyPointers = 0x10 // CCS_VERIFYPOINTERS
     ccsMiniRecordCore = 0x40 // CCS_MINIRECORDCORE
 )
 
@@ -191,6 +192,7 @@ const (
     cmaLastChild  = 4     // CMA_LASTCHILD
     cmaFirst      = 0x10  // CMA_FIRST
     cmaLast       = 0x20  // CMA_LAST
+    cmaEnd        = 0x40  // CMA_END
     cmaPrev       = 0x80  // CMA_PREV
     cmaNext       = 0x100 // CMA_NEXT
 )

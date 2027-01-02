@@ -229,6 +229,7 @@ const (
     cmSetRecordEmphasis         = 0x34a // CM_SETRECORDEMPHASIS
     cmCollapseTree              = 0x34e // CM_COLLAPSETREE
     cmExpandTree                = 0x34f // CM_EXPANDTREE
+    cmInsertRecordArray         = 0x351 // CM_INSERTRECORDARRAY
     cmMoveTree                  = 0x352 // CM_MOVETREE
 )
 

@@ -10,9 +10,10 @@ type containerView struct {
     blocks     map[int]*containerBlock // Record or field chains keyed by guest allocation address.
     fields     []int
     headings   []string
-    rows       [][]string // Snapshotted guest strings in record order.
-    rowRecords []int      // Guest record for each displayed row, omitting blank records.
-    rowFlags   []int      // Emphasis snapshot for painting without reading the guest.
+    columns    []detailColumn // Only visible fields, in display order.
+    rows       [][]string     // Snapshotted guest strings in record order.
+    rowRecords []int          // Guest record for each displayed row, omitting blank records.
+    rowFlags   []int          // Emphasis snapshot for painting without reading the guest.
     records    []int
     attributes int
     split      int
@@ -166,15 +167,7 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
         m.containers[hwnd] = view
     }
 
-    //links and insert parameters use the 32-bit PM container structures
-    const (
-        recordNext   = 16 // RECORDCORE and MINIRECORDCORE.preccNext.
-        fieldNext    = 24 // FIELDINFO.pNextFieldInfo.
-        fieldBytes   = 32 // sizeof(FIELDINFO).
-        fieldCount   = 12 // FIELDINFOINSERT.cFieldInfoInsert.
-        recordParent = 8  // RECORDINSERT.pRecordParent.
-        recordCount  = 20 // RECORDINSERT.cRecordsInsert.
-    )
+    const fieldCount = 3 * dwordBytes // FIELDINFOINSERT.cFieldInfoInsert.
 
     switch msg {
         case cmAllocDetailFieldInfo: // CM_ALLOCDETAILFIELDINFO
@@ -187,7 +180,7 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
                 core = miniRecordCoreSize
             }
 
-            return m.containerChain(view, b & wordMask, core + (a & wordMask), recordNext)
+            return m.containerChain(view, b & wordMask, core + (a & wordMask), recordLinkAt)
 
         case cmFreeDetailFieldInfo, cmFreeRecord: // CM_FREEDETAILFIELDINFO, CM_FREERECORD
             if a == 0 || b & wordMask > maxContainerItems {
@@ -205,44 +198,30 @@ func (m *Machine) containerMessage(hwnd, msg, a, b int) int {
 
             return 1
 
-        case cmInsertDetailFieldInfo, cmInsertRecord: // CM_INSERTDETAILFIELDINFO, CM_INSERTRECORD
+        case cmInsertRecord, cmInsertRecordArray:
+            return m.insertContainerRecords(hwnd, view, a, b, msg == cmInsertRecordArray)
+
+        case cmInsertDetailFieldInfo: // CM_INSERTDETAILFIELDINFO
             if a == nullPointer || b == nullPointer {
                 return 0
             }
 
-            list := &view.records
-            count, link := 0, recordNext
+            count := m.word(b + fieldCount)
 
-            if msg == cmInsertDetailFieldInfo {
-                list = &view.fields
-                count, link = m.word(b + fieldCount), fieldNext
-            } else {
-                count = m.word(b + recordCount)
-            }
-
-            if count < 1 || count > maxContainerItems - len(*list) {
+            if count < 1 || count > maxContainerItems - len(view.fields) {
                 return 0
             }
 
-            firstBatch := msg == cmInsertRecord && len(view.records) == 0
             inserted := 0
 
             for inserted < count && a != nullPointer {
-                if msg == cmInsertRecord {
-                    view.parents[a] = m.word(b + recordParent)
-                }
-
-                *list = append(*list, a)
-                a = m.word(a + link)
+                view.fields = append(view.fields, a)
+                a = m.word(a + fieldNext)
 
                 inserted++
             }
 
             m.refreshContainer(view)
-
-            if firstBatch {
-                m.initialContainerCursor(hwnd, view)
-            }
 
             return inserted
 
