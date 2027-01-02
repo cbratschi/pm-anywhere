@@ -173,6 +173,14 @@ func TestMain(m *testing.M) {
             }
 
             if frameErr == nil {
+                frameErr = checkLivePanel()
+            }
+
+            if frameErr == nil {
+                frameErr = checkDialogApplication(checkWorkspacePrompt)
+            }
+
+            if frameErr == nil {
                 frameErr = checkControlsWindow(
                     os.Getenv("PMANYWHERE_TEST_CONTROLS"),
                     (*window).checkControlGallery,
@@ -648,7 +656,12 @@ event generate .caption.title <B1-Motion> -time 2790 -x 91 -y 9
 update
 if {$::zoomed || [wm geometry .] ne $original} {error "restore failed"}
 setTheme native de Systemfenster Min Max Restore Close Fenster Skalierung Automatisch
+sessionMenu . {Private C:} {End session…} {End this session?} {Unsaved changes may be lost.}
 finishControls
+if {[tk windowingsystem] eq "win32" &&
+    [.menubar.system entrycget {End session…} -state] ne "normal"} {
+    error "missing Windows system menu command"
+}
 update
 if {[.menubar index "Fenster"] eq "none"} {error "missing native Window menu"}
 entry .themeEntry
@@ -708,6 +721,47 @@ if {$::pending ne "close" || $::pmMenu::count || [grab current .] ne ""} {
     error "system icon double-click failed"
 }
 
+# Verify the real menu commands without displaying a confirmation to the user.
+sessionMenu . {Private C:} {End session…} {End this session?} {Unsaved changes may be lost.}
+rename tk_messageBox originalMessageBox
+proc tk_messageBox {args} {
+    if {[dict get $args -default] ne "no"} {error "unsafe session default"}
+    return $::endChoice
+}
+try {
+    set menus [list .system .toolSystem]
+    if {[tk windowingsystem] eq "aqua"} {
+        if {$::hostMenu ne ".menubar.apple" || [.menubar entrycget 0 -label] ne $::pmApplicationName} {
+            error "missing application menu"
+        }
+        foreach windowMenu $menus {
+            foreach label {{Private C:} {Command prompt…} {End session…}} {
+                if {![catch {$windowMenu index $label}]} {error "$label in $windowMenu"}
+            }
+        }
+        set menus [list $::hostMenu]
+    }
+    foreach menu $menus {
+        if {[$menu entrycget {Private C:} -state] ne "disabled"} {
+            error "missing session scope"
+        }
+        set ::pending {}
+        $menu invoke {Command prompt…}
+        if {$::pending ne "workspacePrompt"} {error "missing prompt action"}
+        set ::pending {}
+        set ::endChoice no
+        $menu invoke {End session…}
+        if {$::pending ne ""} {error "canceled session end posted a guest event"}
+        set ::endChoice yes
+        $menu invoke {End session…}
+        if {$::pending ne "endSession"} {error "confirmed session end was lost"}
+    }
+} finally {
+    rename tk_messageBox {}
+    rename originalMessageBox tk_messageBox
+    unset ::endChoice
+}
+
 # A guest resize supersedes the old frame, including sizes already posted
 # or awaiting coalescing. Keep all other pending input in its original order.
 set ::pending [list [list key 65 0 0] [list size 640 420] [list keyUp 0 0 0]]
@@ -731,6 +785,19 @@ toolbarSize 0 0
 update
 if {[winfo width .paper.view] != [px $smallWidth] || [winfo height .paper.view] != [px $smallHeight]} {
     error "host minimum enlarged a small guest document"
+}
+
+# A large PM desktop can be wider than the available display at 150%.
+# Use both work area dimensions as logical dimensions and exceed them
+# even at the smallest scale. Neither axis may push the frame off screen.
+lassign [monitorArea] workLeft workTop workWidth workHeight
+set overflow 100
+sizeDocument [expr {$workWidth+$overflow}] [expr {$workHeight+$overflow}]
+update
+if {[winfo width .] > $workWidth || [winfo height .] > $workHeight ||
+    [winfo x .] < $workLeft || [winfo x .]+[winfo width .] > $workLeft+$workWidth ||
+    [winfo y .] < $workTop || [winfo y .]+[winfo height .] > $workTop+$workHeight} {
+    error "oversized guest escaped the monitor work area"
 }
 
 sizeDocument $::clientWidth $::clientHeight

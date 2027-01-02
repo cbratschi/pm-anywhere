@@ -7,7 +7,7 @@ import (
 
 // checkCompanionProgram sends Return through the live Tk editor. The
 // original desktop bar must survive in its interpreter while the companion
-// becomes a separate, mapped frame with a private machine and drive.
+// becomes a separate, mapped frame. Exercise both private and shared drives.
 func (w *window) checkCompanionProgram() error {
     const (
         parent   = 0  // Session containing the current Tk editor.
@@ -24,6 +24,7 @@ func (w *window) checkCompanionProgram() error {
         return fmt.Errorf("missing desktop address editor")
     }
 
+    originalIcons := len(canvas.Icons)
     original := activeInterpreter()
     first := &nativeSession{documentWindow: documentWindow{window: w, interp: original}}
     group := sessionGroup{sessions: []*nativeSession{first}, nextID: firstID}
@@ -82,6 +83,10 @@ func (w *window) checkCompanionProgram() error {
     if second.interp == original || !guest.InBrowser() || guest.Drive == w.guest.Drive ||
         w.guest.Stopped() || call("winfo", "ismapped", ".") != "1" {
         return fmt.Errorf("desktop entry did not open an independent window for %s", guest.Name)
+    }
+
+    if volume := w.guest.DesktopDrive(); volume != nil {
+        return group.checkTaskSwitch(volume, originalIcons)
     }
 
     return nil
