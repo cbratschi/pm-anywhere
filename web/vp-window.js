@@ -67,6 +67,7 @@ class InstalledTerminal extends VIOWindow {
     start(selection) {
         this.queue = [];
         this.title = selection.title;
+        this.prompt = selection.mode === 'prompt';
         this.bar = document.createElement('canvas');
         this.bar.id = 'terminalBar';
 
@@ -92,7 +93,7 @@ class InstalledTerminal extends VIOWindow {
 
     /** Keeps mouse and keyboard input ordered over cooperative yields. */
     submit(input) {
-        if (!input || this.closed) {
+        if (!input || this.closed || this.waiting) {
             return;
         }
 
@@ -119,8 +120,21 @@ class InstalledTerminal extends VIOWindow {
 
         clearTimeout(this.timer);
 
-        const view = pmAction(...args);
+        this.paint(pmAction(...args));
+    }
 
+    /** Continues a synchronous command after its PM frame has closed. */
+    commandResult(view) {
+        if (this.waiting && !this.closed) {
+            this.waiting = false;
+
+            this.paint(view);
+            this.focus();
+        }
+    }
+
+    /** Presents one terminal turn, suspending input while a PM program owns the command. */
+    paint(view) {
         if (typeof view === 'string') {
             notifyDesktop('error', { message: view });
 
@@ -164,7 +178,11 @@ class InstalledTerminal extends VIOWindow {
             notifyDesktop('terminalHelp', { book: view.help });
         }
 
-        if (this.busy) {
+        if (view.foreground) {
+            this.waiting = true;
+
+            notifyDesktop('commandProgram', { name: view.foreground });
+        } else if (this.busy) {
             this.timer = setTimeout(() => this.advance('resume'), view.workerDelay);
         } else if (this.queue.length) {
             this.submit(this.queue.shift());
@@ -246,6 +264,7 @@ class VPWindow extends VIOWindow {
      * @param {string} reason Worker diagnostic or failed startup message.
      */
     fail(reason) {
+        clearTimeout(this.timer);
         this.build.stop();
         this.worker.terminate();
 
@@ -260,6 +279,7 @@ class VPWindow extends VIOWindow {
      * Ends the worker and closes its frame.
      */
     close() {
+        clearTimeout(this.timer);
         this.build.stop();
         this.worker.terminate();
         notifyDesktop('close');
@@ -289,6 +309,8 @@ class VPWindow extends VIOWindow {
 
             return;
         }
+
+        clearTimeout(this.timer);
 
         this.pending = true;
 
@@ -376,6 +398,10 @@ class VPWindow extends VIOWindow {
             if (this.queue.length) {
                 this.submit(this.queue.shift());
             }
+        }
+
+        if (!this.pending && data.workerDelay > 0) {
+            this.timer = setTimeout(() => this.submit({ op: 'timer' }), data.workerDelay);
         }
     }
 

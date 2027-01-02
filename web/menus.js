@@ -719,6 +719,9 @@ function menuLayer(layer, items, x, y) {
 function systemMenu() {
     const picker = el('stylePicker');
     const full = frame.classList.contains('full');
+    const engine = desktop && frameElement.engine;
+    const live = engine?.live || engine?.command?.root.live;
+    const shared = engine?.revision !== undefined || engine?.command?.root.revision !== undefined;
     const items = [
         { label: local('~Restore', '~Wiederherstellen'), enabled: canZoom() && full, action: zoom },
         { label: local('Mi~nimize', 'Mi~nimieren'), action: () => el('minimize').click() },
@@ -767,6 +770,27 @@ function systemMenu() {
                 picker.dispatchEvent(new Event('change'));
             },
         })),
+        {},
+        {
+            label: live
+                ? local('Live desktop · Shared C:', 'Gemeinsamer Desktop · C:')
+                : shared
+                  ? local('Shared C:', 'Gemeinsames C:')
+                  : local('Temporary C:', 'Temporäres C:'),
+            enabled: false,
+        },
+        ...(engine && !ideFrame && (terminalWindow || guest?.letters)
+            ? [
+                  {
+                      label: local('Command prompt…', 'Befehlszeile…'),
+                      action: () => notifyDesktop('workspacePrompt'),
+                  },
+              ]
+            : []),
+        {
+            label: local('End session…', 'Sitzung beenden…'),
+            action: confirmSessionEnd,
+        },
         {},
         { label: local('~Close', '~Schliessen'), action: quit },
     ];

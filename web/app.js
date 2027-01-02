@@ -179,16 +179,49 @@ function status() {
     el('notice').hidden = !text;
 }
 
+/**
+ * Confirms an emergency stop without routing the request through guest code.
+ * Esc and the default button leave the application running.
+ */
+function confirmSessionEnd() {
+    const dialog = el('endSession');
+
+    el('liveEndWarning').hidden = !desktop || !frameElement.engine?.live;
+    dialog.returnValue = 'cancel';
+    dialog.onclose = finishSessionEnd;
+
+    dialog.showModal();
+}
+
+/**
+ * Releases only the current guest's frames. A forced end never commits the
+ * installed system's incomplete drive to browser storage.
+ */
+function finishSessionEnd() {
+    if (el('endSession').returnValue !== 'end') {
+        return;
+    }
+
+    if (terminalWindow) {
+        terminalWindow.close();
+
+        return;
+    }
+
+    endSession(true);
+}
+
 // Release a failed CPU before offering another launch. Hide stale guest pixels
 // and menus so an error can never look like a successful but empty window.
 /**
  * Releases the current guest and clears its presentation state.
+ * @param {boolean} force Discard all windows of this session without saving.
  */
-function endSession() {
+function endSession(force = false) {
     playback.stop();
     suspendedFrames.clear();
     discardInput();
-    notifyDesktop('close');
+    notifyDesktop(force ? 'endSession' : 'close');
     renderPopup(null);
     dismiss(false);
     clearTimeout(workerTimer);
@@ -540,7 +573,17 @@ function render(first, restoring = false, keepFields = false) {
  */
 function connectEngine(engine) {
     if (!engine.invoke) {
-        const invoke = globalThis.pmAction;
+        const raw = engine.command ? (...args) => engine.command.invoke(args) : globalThis.pmAction;
+
+        //typed arrays passed to Go must belong to the original Wasm realm
+        if (engine.live && !engine.live.raw) {
+            /** Copies foreign arguments only when entering the owning frame. */
+            engine.live.raw = (args) =>
+                raw(...(args instanceof Array ? args : structuredClone(args)));
+        }
+
+        /** Dispatches into this process with its own render caches and queue. */
+        const invoke = engine.live ? (...args) => engine.live.invoke(engine, args) : raw;
 
         /**
          * Selects the requested guest frame before forwarding an engine call.
@@ -1739,6 +1782,10 @@ async function openFile(file, asInput = false, inputs = [], options) {
  */
 function quit() {
     if (terminalWindow) {
+        if (terminalWindow.prompt && !terminalWindow.waiting) {
+            return terminalWindow.close(pmAction('commandWindow', 'quit') === true);
+        }
+
         return terminalWindow.close();
     }
 
@@ -2262,7 +2309,12 @@ async function boot() {
         throw new Error('Start PMAnywhereWeb.exe or serve the web directory over HTTP.');
     }
 
-    if (desktop && frameElement.engine?.invoke) {
+    if (
+        desktop &&
+        (frameElement.engine?.invoke ||
+            frameElement.engine?.live?.raw ||
+            frameElement.engine?.command)
+    ) {
         connectEngine(frameElement.engine);
         bindSession({});
 
@@ -2485,7 +2537,7 @@ async function startProgram(data) {
         return;
     }
 
-    if (data.font) {
+    if (data.font && !frameElement.engine?.command) {
         await openFile(data.font);
     }
 
@@ -2602,6 +2654,16 @@ function onDesktopMessage(event) {
     const data = event.data;
 
     switch (data.type) {
+        case 'commandResult':
+            terminalWindow?.commandResult(data.view);
+
+            break;
+
+        case 'desktopWake':
+            wakeWorker(session);
+
+            break;
+
         case 'snapshot':
             send('snapshot');
 

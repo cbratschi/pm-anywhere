@@ -3,7 +3,7 @@
 // Reject oversized LX files received from the IDE before creating a new session.
 const builtProgramBytes = 16 * 1024 * 1024;
 
-// One same-origin frame per guest keeps both Wasm heaps and C: drives independent.
+// Each guest gets a same-origin frame. Only explicit desktop members share a drive.
 /**
  * Finds a desktop element by its ID.
  */
@@ -165,6 +165,10 @@ function setActive(task, focus = true) {
 
     active = task;
 
+    if (task?.engine.live && task.engine.member !== undefined) {
+        task.engine.live.invoke(task.engine, ['raise']);
+    }
+
     for (const other of sessions.values()) {
         const selected = other === task;
 
@@ -262,17 +266,160 @@ function dispose(task, completed = false) {
     task.node.hidden = true;
 
     if (![...sessions.values()].some((other) => other.engine === task.engine)) {
-        if (task.engine.revision !== undefined) {
-            void workplace.finish(task.engine, completed);
-        }
-
-        task.engine.host.remove();
+        finishEngine(task.engine, completed);
     }
 
     task.button.remove();
 
     if (active === task) {
         minimize(task);
+    }
+}
+
+/**
+ * Keeps a workspace and its Wasm realm alive while borrowed windows remain.
+ * A forced session end discards dependents before disposing the drive.
+ */
+function finishEngine(engine, completed) {
+    if (engine.commands?.size) {
+        engine.finished = completed;
+
+        if (completed) {
+            engine.invoke(null, ['commandWindow', 'detach']);
+        } else {
+            for (const other of [...sessions.values()]) {
+                if (engine.commands.has(other.engine) && sessions.has(other.frame.contentWindow)) {
+                    dispose(other);
+                }
+            }
+        }
+
+        return;
+    }
+
+    if (engine.command) {
+        const { owner, id, foreground } = engine.command;
+
+        owner.commands.delete(engine);
+
+        const view = owner.invoke(null, [
+            'commandWindow',
+            owner.finished === false ? 'abandon' : 'close',
+            id,
+            completed,
+        ]);
+
+        engine.host.remove();
+
+        if (foreground && owner.finished === undefined) {
+            returnToPrompt(owner, view);
+        }
+
+        if (owner.finished !== undefined && !owner.commands.size) {
+            finishEngine(owner, owner.finished);
+        }
+
+        return;
+    }
+
+    if (engine.live) {
+        engine.live.detach(engine, completed);
+
+        return;
+    }
+
+    if (engine.revision !== undefined) {
+        void workplace.finish(engine, completed);
+    }
+
+    engine.host.remove();
+}
+
+/** Restores the calling VIO frame after a PM application releases EXEC_SYNC. */
+function returnToPrompt(engine, view) {
+    const task = [...sessions.values()].find((other) => other.engine === engine);
+
+    if (task) {
+        sendTo(task, 'commandResult', { view });
+        setActive(task);
+    }
+}
+
+/**
+ * Opens a prompt on a live guest volume or adopts its pending PM command.
+ * Only the parent engine can address this borrowed process.
+ */
+async function openCommand(task, name) {
+    const owner = task.engine;
+    const foreground = Boolean(name);
+
+    if (owner.openingPrompt && !foreground) {
+        return;
+    }
+
+    if (!foreground) {
+        owner.openingPrompt = true;
+    }
+
+    try {
+        const request = foreground ? ['foreground'] : ['prompt', await commandArchive()];
+
+        if (sessions.get(task.frame.contentWindow) !== task) {
+            return;
+        }
+
+        const id = owner.invoke(null, ['commandWindow', ...request]);
+
+        if (typeof id !== 'number') {
+            if (foreground) {
+                returnToPrompt(owner, owner.invoke(null, ['commandWindow', 'interrupt']));
+            }
+
+            throw new Error(String(id));
+        }
+
+        const command = {
+            owner,
+            root: owner.command?.root || owner,
+            id,
+            foreground,
+            /** Forward only the session's own calls with its assigned process ID. */
+            invoke(args) {
+                if (args[0] === 'loadInstalled') {
+                    args = ['begin'];
+                }
+
+                return owner.invoke(null, ['commandWindow', 'call', id, ...args]);
+            },
+        };
+        const installed = foreground
+            ? { title: name }
+            : { title: 'PM Cmd', terminal: true, mode: 'prompt' };
+        const opened = launch(null, { installed, command, family: task.family });
+
+        if (!opened) {
+            const view = owner.invoke(null, ['commandWindow', 'close', id, false]);
+
+            if (foreground) {
+                returnToPrompt(owner, view);
+            }
+
+            return;
+        }
+
+        owner.commands ??= new Set();
+
+        owner.commands.add(opened.engine);
+
+        if (foreground) {
+            hideTask(task);
+        }
+    } catch (error) {
+        report(String(error));
+    } finally {
+        if (!foreground) {
+            owner.openingPrompt = false;
+        }
     }
 }
 
@@ -656,13 +803,26 @@ function taskButton(name, key) {
  */
 function launch(
     key,
-    { file, inputs, options, installed, owner, handle, kit, start, family, progress } = {},
+    {
+        file,
+        inputs,
+        options,
+        installed,
+        owner,
+        handle,
+        kit,
+        start,
+        family,
+        progress,
+        live,
+        command,
+    } = {},
 ) {
     closeMenus();
 
     byId('notice').hidden = true;
 
-    //each independent launch reserves a separate CPU and Go heap
+    //each independent launch reserves a separate CPU
     if (!owner && new Set([...sessions.values()].map((task) => task.engine)).size >= 8) {
         progress?.finish();
         report(
@@ -684,7 +844,13 @@ function launch(
         host: node,
         frames: new Set(),
         revision: installed?.revision,
+        member: installed?.member,
+        live,
+        command,
     };
+
+    live?.attach(engine);
+
     const task = {
         node,
         frame,
@@ -1016,8 +1182,21 @@ function onSessionMessage(event) {
 
             break;
 
+        case 'workspacePrompt':
+            void openCommand(task);
+
+            break;
+
+        case 'commandProgram':
+            void openCommand(task, data.name);
+
+            break;
+
         case 'terminalHelp':
-            if (task.engine.revision !== undefined && data.book?.data instanceof Uint8Array) {
+            if (
+                (task.engine.revision !== undefined || task.engine.command) &&
+                data.book?.data instanceof Uint8Array
+            ) {
                 openFiles([new File([data.book.data], data.book.name)]);
             }
 
@@ -1043,7 +1222,16 @@ function onSessionMessage(event) {
             const { input, launches } = data.start;
 
             for (const program of launches) {
-                if (program.find) {
+                if (program.error) {
+                    report(program.error);
+                } else if (program.member && task.engine.live) {
+                    const live = task.engine.live;
+                    const installed = { member: program.member, title: program.name };
+
+                    if (!launch(null, { installed, live })) {
+                        live.raw(['liveDesktop', 'close', program.member, false]);
+                    }
+                } else if (program.find) {
                     const name = local('Find Objects', 'Objekte suchen');
 
                     //a shell window receives no program, document bytes or DLLs
@@ -1193,6 +1381,15 @@ function onSessionMessage(event) {
 
         case 'close':
             dispose(task, !data.discard);
+            break;
+
+        case 'endSession':
+            for (const other of [...sessions.values()]) {
+                if (other.engine === task.engine) {
+                    dispose(other);
+                }
+            }
+
             break;
 
         case 'drop':

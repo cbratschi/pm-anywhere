@@ -167,6 +167,33 @@
                 </div>
             </form>
         </dialog>
+        <dialog id="endSession" class="pmDialog" aria-labelledby="endTitle">
+            <form method="dialog" class="pmCaption">
+                <b id="endTitle" data-de="Sitzung beenden?">End this session?</b>
+                <button value="cancel" tabindex="-1">
+                    <span data-de="Schliessen">Close</span>
+                </button>
+            </form>
+            <form method="dialog" class="pmBody">
+                <p
+                    data-de="Alle Fenster dieser Sitzung werden geschlossen. Ungespeicherte Änderungen können verloren gehen."
+                >
+                    All windows in this session will close. Unsaved changes may be lost.
+                </p>
+                <p
+                    id="liveEndWarning"
+                    hidden
+                    data-de="Die anderen Programme laufen weiter. Änderungen aller Programme am gemeinsamen Laufwerk C: werden bei diesem Abbruch nicht gespeichert."
+                >
+                    Other programs will keep running. Ending this session discards this desktop's
+                    changes to Shared C: for all programs when the last window closes.
+                </p>
+                <div class="pmActions">
+                    <button autofocus value="cancel" data-de="Abbrechen">Cancel</button>
+                    <button value="end" data-de="Sitzung beenden">End session</button>
+                </div>
+            </form>
+        </dialog>
         <dialog id="message" class="pmDialog" aria-labelledby="subject">
             <form method="dialog" class="pmCaption">
                 <b id="subject"></b>

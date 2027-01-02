@@ -122,12 +122,30 @@ function workplaceInspector() {
 }
 
 /**
+ * Reads the packaged VP distribution only on a host request for guest commands.
+ * The guest compiler checks the archive before it builds PM Cmd.
+ */
+async function commandArchive() {
+    const response = await pmRead('pascal/vp21b279.zip', { mode: 'same-origin' });
+
+    if (!response.ok) {
+        throw new Error('PM Cmd — Virtual Pascal HTTP ' + response.status);
+    }
+
+    return new Uint8Array(await response.arrayBuffer());
+}
+
+/**
  * Owns the installed application group and the shared drive dialog.
  * All guest labels are plain text. A caller must select a live object
  * and permissions are reset for every visit.
  * @returns {object} Startup, completion and failure callbacks for the desktop.
  */
 function createWorkplace() {
+    const allowLive = new URLSearchParams(location.search).get('liveDesktop') === '1';
+
+    let live;
+
     const dialog = byId('systemDialog');
     const files = byId('systemFiles');
     const name = byId('systemName');
@@ -138,6 +156,7 @@ function createWorkplace() {
     const open = byId('systemOpen');
     const register = byId('systemRegister');
     const add = byId('systemImport');
+    const promptButton = byId('systemPrompt');
     const occupied = () =>
         local('Close the shared C: program first.', 'Zuerst das Programm auf C: schliessen.');
 
@@ -156,8 +175,28 @@ function createWorkplace() {
         }
     }
 
+    /** Keeps a dynamically created drive label in sync with the desktop language. */
+    function label(node, english, german) {
+        node.dataset.en = english;
+        node.dataset.de = german;
+        node.textContent = local(english, german);
+    }
+
     /** Replaces only registered items, preserving the built-in desktop. */
     function display(entries) {
+        const heading = byId('installedTitle');
+        const together = allowLive && entries.some((program) => !program.terminal);
+        const mixed = together && entries.some((program) => program.terminal);
+
+        //keep icons aligned with adjacent columns when one label covers the group
+        if (mixed) {
+            label(heading, 'Installed', 'Installiert');
+        } else if (together) {
+            label(heading, 'Installed · Live C:', 'Installiert · Live C:');
+        } else {
+            label(heading, 'Installed · Shared C:', 'Installiert · Gemeinsames C:');
+        }
+
         for (const id of ['installedShortcuts', 'installedPrograms']) {
             const group = byId(id);
 
@@ -165,6 +204,18 @@ function createWorkplace() {
 
             for (const program of entries) {
                 const button = taskButton(program.title);
+
+                if (mixed || id === 'installedPrograms') {
+                    const scope = document.createElement('small');
+
+                    if (allowLive && !program.terminal) {
+                        label(scope, 'Live C:', 'Live C:');
+                    } else {
+                        label(scope, 'Shared C:', 'Gemeinsames C:');
+                    }
+
+                    button.append(scope);
+                }
 
                 button.title = program.title + ' — ' + program.executable;
                 button.onclick = () => start(program);
@@ -187,6 +238,21 @@ function createWorkplace() {
 
     /** Checks whether the clicked task may acquire this desktop's shared drive. */
     async function start(program, document = '', commands = false) {
+        const share = allowLive && !program.terminal && !commands && !document;
+
+        if (activeDrive && share && live?.ready) {
+            const installed = {
+                key: program.key,
+                title: program.title,
+                revision: live.revision,
+                document,
+            };
+
+            launch(null, { installed, live });
+
+            return;
+        }
+
         if (activeDrive) {
             warning(occupied());
 
@@ -198,7 +264,7 @@ function createWorkplace() {
         try {
             const current = state || (await workplaceStorage(true));
 
-            if (!current.system) {
+            if (!current.system && !program.prompt) {
                 throw new Error(local('Reopen shared C:.', 'C: erneut öffnen.'));
             }
 
@@ -210,44 +276,64 @@ function createWorkplace() {
                 system: current.system,
                 revision: current.revision,
                 key: program.key,
+                mode: program.prompt ? 'prompt' : undefined,
                 document,
                 commands,
                 title: program.title,
                 terminal: program.terminal,
             };
 
-            if (commands) {
-                const response = await pmRead('pascal/vp21b279.zip', { mode: 'same-origin' });
-
-                if (!response.ok) {
-                    throw new Error('PM Cmd — Virtual Pascal HTTP ' + response.status);
-                }
-
-                installed.commandArchive = new Uint8Array(await response.arrayBuffer());
+            if (commands || program.prompt) {
+                installed.commandArchive = await commandArchive();
             }
 
-            if (!launch(null, { installed })) {
+            live = share ? liveWorkplace(current.revision) : null;
+
+            if (!launch(null, { installed, live })) {
                 activeDrive = false;
+                live = null;
             }
         } catch (error) {
             activeDrive = false;
+            live = null;
 
             warning(error);
         }
     }
 
-    /** Saves only a completed root session before releasing the shared drive. */
+    /** Saves the drive once, after every participant completes cleanly. */
     async function finish(engine, completed) {
         try {
+            const group = live;
+
+            live = null;
+
+            const final = group?.raw?.(['liveDesktop', 'finish', completed]);
+
             if (completed) {
-                const update = engine.invoke(null, ['saveWorkplace']);
+                const update = group ? final : engine.invoke(null, ['saveWorkplace']);
+
+                if (!update) {
+                    return;
+                }
+
+                if (update.interrupted) {
+                    warning(
+                        local(
+                            'A program was interrupted. Shared C: kept its last saved contents.',
+                            'Ein Programm wurde abgebrochen. C: behält den letzten gespeicherten Stand.',
+                        ),
+                    );
+
+                    return;
+                }
 
                 if (typeof update === 'string') {
                     throw new Error(update);
                 }
 
                 const saved = await workplaceStorage(false, {
-                    revision: engine.revision,
+                    revision: group?.revision ?? engine.revision,
                     ...update,
                 });
 
@@ -314,7 +400,12 @@ function createWorkplace() {
         }
 
         pending = true;
-        add.disabled = open.disabled = register.disabled = files.disabled = true;
+        promptButton.disabled =
+            add.disabled =
+            open.disabled =
+            register.disabled =
+            files.disabled =
+                true;
         status.textContent = local('Reading shared C:…', 'Gemeinsames C: wird gelesen…');
 
         try {
@@ -323,7 +414,7 @@ function createWorkplace() {
             warning(error);
         } finally {
             pending = false;
-            add.disabled = files.disabled = !inspector;
+            promptButton.disabled = add.disabled = files.disabled = !inspector;
             open.disabled = !files.value || !inspector;
             register.disabled = !/\.exe$/i.test(files.value) || !inspector;
 
@@ -448,6 +539,7 @@ function createWorkplace() {
 
     byId('sharedDrive').onclick = show;
     byId('systemBack').onclick = () => dialog.close();
+    promptButton.onclick = () => start({ title: 'PM Cmd', terminal: true, prompt: true });
     files.onchange = select;
     files.ondblclick = handler.ondblclick = open.onclick = openSelection;
     register.onclick = () => edit(() => change({ register: files.value, title: name.value }, []));
@@ -472,4 +564,150 @@ function createWorkplace() {
     };
 
     return { refresh, finish };
+}
+
+/**
+ * Connects the PM windows of one explicitly requested live desktop.
+ * Only its first iframe owns the Wasm module and imports the saved drive.
+ * All other applications receive independent guest IDs and UI state.
+ * @param {number} revision Saved drive version checked again at final close.
+ */
+function liveWorkplace(revision) {
+    const members = new Set();
+    const notified = new Set();
+
+    let queued = false;
+
+    /** Finds a particular PM window without trusting a process-local HWND alone. */
+    function taskFor(id, handle) {
+        let first;
+
+        for (const task of sessions.values()) {
+            if (task.engine.live !== group || task.engine.member !== id) {
+                continue;
+            }
+
+            if (task.frame.handle === handle) {
+                return task;
+            }
+
+            first ||= task;
+        }
+
+        return first;
+    }
+
+    /** Resolves notifications only after returning from the active Wasm stack. */
+    function deliver() {
+        queued = false;
+
+        if (!members.size || !group.raw) {
+            return;
+        }
+
+        const events = group.raw(['liveDesktop', 'events']);
+
+        if (!events) {
+            notified.clear();
+
+            return;
+        }
+
+        for (const id of notified) {
+            if (!events.wake.includes(id)) {
+                notified.delete(id);
+            }
+        }
+
+        for (const id of events.wake) {
+            const task = taskFor(id);
+
+            if (task && !notified.has(id)) {
+                notified.add(id);
+                sendTo(task, 'desktopWake');
+            }
+        }
+
+        if (events.activate) {
+            const task = taskFor(events.activate, events.window);
+
+            if (task) {
+                setActive(task);
+            }
+        }
+    }
+
+    /** Schedules one delivery pass for a synchronous batch of guest actions. */
+    function schedule() {
+        if (!queued) {
+            queued = true;
+
+            queueMicrotask(deliver);
+        }
+    }
+
+    /** Resolves an object against the live drive or adopts a prepared process. */
+    function invoke(engine, args) {
+        if (!members.has(engine)) {
+            return { closed: true };
+        }
+
+        if (args[0] === 'loadInstalled') {
+            const id = engine.member ?? group.raw(['liveDesktop', 'open', args[1]]);
+
+            if (typeof id !== 'number') {
+                return id;
+            }
+
+            engine.member = id;
+            group.ready = true;
+            args = ['begin'];
+        }
+
+        if (engine.member === undefined) {
+            const setup = ['font', 'chrome', 'caption', 'menuCaptions', 'explain'];
+
+            return setup.includes(args[0]) ? group.raw(args) : { closed: true };
+        }
+
+        const result = group.raw(['liveDesktop', 'call', engine.member, ...args]);
+
+        schedule();
+
+        return result;
+    }
+
+    /** Registers a distinct engine before its iframe is loaded. */
+    function attach(engine) {
+        group.host ||= engine.host;
+
+        members.add(engine);
+    }
+
+    /** Retains the original iframe until all applications have gone away. */
+    function detach(engine, completed) {
+        members.delete(engine);
+
+        if (engine.member !== undefined) {
+            group.raw(['liveDesktop', 'close', engine.member, completed]);
+            notified.delete(engine.member);
+        }
+
+        if (engine.host !== group.host) {
+            engine.host.remove();
+        }
+
+        if (members.size) {
+            schedule();
+
+            return;
+        }
+
+        void workplace.finish(engine, completed);
+        group.host.remove();
+    }
+
+    const group = { attach, detach, invoke, revision, ready: false };
+
+    return group;
 }

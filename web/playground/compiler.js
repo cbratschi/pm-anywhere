@@ -109,6 +109,24 @@ async function compilerInput(pack, cached) {
 }
 
 /**
+ * Completes one VIO input before accepting another. During a timed sleep the
+ * guest still owns the current mouse packet and keyboard poll budget.
+ * @param {...unknown} args One terminal request and its input.
+ * @returns {Promise<object|string>} Completed terminal state or a diagnostic.
+ */
+async function terminalTurn(...args) {
+    let state = pmAction(...args);
+
+    while (state?.busy) {
+        await new Promise((resolve) => setTimeout(resolve, state.workerDelay));
+
+        state = pmAction('vio-resume');
+    }
+
+    return state;
+}
+
+/**
  * Handles one toolkit, compilation or IDE request on the isolated worker.
  * @param {object} data Input from the current editor or terminal.
  * @returns {Promise<void>} Resolves after posting the reply or a diagnostic.
@@ -161,14 +179,28 @@ async function handleCommand(data) {
         if (data.op === 'ide') {
             const source = new TextEncoder().encode(data.source);
 
-            return postMessage(pmAction('ide', installation, source));
+            return postMessage(await terminalTurn('ide', installation, source));
         }
 
-        if (data.op === 'mouse' || data.op === 'key') {
-            const state =
-                data.op === 'mouse'
-                    ? pmAction('ide-mouse', data.x, data.y, data.buttons)
-                    : pmAction('ide-key', data.key, data.mods);
+        if (data.op === 'mouse' || data.op === 'key' || data.op === 'timer') {
+            let state;
+
+            switch (data.op) {
+                case 'mouse':
+                    state = await terminalTurn('ide-mouse', data.x, data.y, data.buttons);
+
+                    break;
+
+                case 'key':
+                    state = await terminalTurn('ide-key', data.key, data.mods);
+
+                    break;
+
+                case 'timer':
+                    state = await terminalTurn('vio-resume');
+
+                    break;
+            }
 
             if (state.kit) {
                 installation = state.kit;
