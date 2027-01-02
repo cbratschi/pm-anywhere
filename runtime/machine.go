@@ -897,6 +897,12 @@ func (m *Machine) runSlice() (err error) {
         return nil
     }
 
+    if change := m.pendingClientPosition; change.window != nullHandle {
+        m.pendingClientPosition = positionChange{}
+
+        m.reportPosition(change)
+    }
+
     m.deliverInputFocus()
 
     m.rasterFrame = nil

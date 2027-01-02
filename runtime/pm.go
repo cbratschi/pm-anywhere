@@ -164,15 +164,16 @@ type Presentation struct {
     inversions               inverseRegions // DB_DESTINVERT updates in PM device coordinates.
     positions                map[int]pair
     markCount                int
-    pendingLayout, formatted bool         // Coalesce WM_UPDATEFRAME until the guest yields.
-    Menu                     []Menu       // Top-level entries in the active frame menu.
-    MenuRevision             uint64       // Changes when the guest replaces a frame menu caption.
-    Buttons                  []Button     // Toolbar layout in creation order.
-    Disabled                 map[int]bool // Control state keyed by HWND.
-    ResourceID               int          // Frame ID shared by RT_MENU and RT_POINTER.
-    resourceModule           int          // HMODULE for the frame or dialog resource ID.
-    missingDialogIcon        bool         // The dialog template ID has no matching RT_POINTER.
-    Drawing                  *Drawing     // Most recent client paint. Nil denotes a blank client.
+    pendingClientPosition    positionChange // Host resize delivered on the next guest turn.
+    pendingLayout, formatted bool           // Coalesce WM_UPDATEFRAME until the guest yields.
+    Menu                     []Menu         // Top-level entries in the active frame menu.
+    MenuRevision             uint64         // Changes when the guest replaces a frame menu caption.
+    Buttons                  []Button       // Toolbar layout in creation order.
+    Disabled                 map[int]bool   // Control state keyed by HWND.
+    ResourceID               int            // Frame ID shared by RT_MENU and RT_POINTER.
+    resourceModule           int            // HMODULE for the frame or dialog resource ID.
+    missingDialogIcon        bool           // The dialog template ID has no matching RT_POINTER.
+    Drawing                  *Drawing       // Most recent client paint. Nil denotes a blank client.
 
     enumerations  map[int]*windowEnumeration // Frozen top-to-bottom snapshots.
     parents       map[int]int                // HWND hierarchy within this session.
@@ -562,6 +563,10 @@ func (m *Machine) Resize(w, h int) error {
 
     if m.FixedDialog() || m.DesktopClient() {
         return nil
+    }
+
+    if m.manualFrame && !m.formatted && m.pendingClientPosition.window == nullHandle {
+        m.pendingClientPosition = m.trackPosition(m.clientHWND)
     }
 
     m.resize(w, h)

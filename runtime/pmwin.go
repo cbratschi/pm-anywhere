@@ -344,7 +344,9 @@ func (m *Machine) childWindow(p params) int {
 
     parent, classID, caption := p[0], class.system, p[2]
 
-    if classID == wcFrame && parent == hwndDesktop && p[8] == nullHandle && m.templateWindow && m.modal == nil {
+    //a destroyed splash frame cannot own the next desktop frame or its dialogs
+    if classID == wcFrame && parent == hwndDesktop && m.modal == nil &&
+        (m.destroying[m.frameHWND] || p[8] == nullHandle && m.templateWindow) {
         m.pushDesktopFrame()
     }
 

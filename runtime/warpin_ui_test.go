@@ -325,7 +325,14 @@ func testGraphicalPackage(t *testing.T, dir string, executable []byte) {
         }
     }
 
+    //an existing Workplace shortcut must not become a second launcher entry
+    if err := drive.RegisterWorkplaceProgram("C:\\WARPIN.EXE", "WarpIN"); err != nil {
+        t.Fatal(err)
+    }
+
     registerInstaller(t, drive)
+
+    installer := installerShortcut(t, drive)
 
     config := string(drive.files["C:\\CONFIG.SYS"])
     empty := len(drive.files[database])
@@ -368,6 +375,90 @@ func testGraphicalPackage(t *testing.T, dir string, executable []byte) {
     }
 
     verifyShellInstallation(t, drive, config)
+    checkInstallerDatabase(t, drive, installer)
+}
+
+// installerShortcut checks the two independent WPProgram objects left by
+// manual registration and the installer. The picker combines identical
+// launches without removing either guest object or its associations.
+func installerShortcut(t *testing.T, drive *Drive) string {
+    t.Helper()
+
+    const (
+        shortcuts = 2 // Launcher registration and the guest-created program.
+        visible   = 1 // Equal title, executable, directory and launch arguments.
+    )
+
+    objects, err := drive.workplaceObjects("")
+
+    if err != nil || len(objects) != shortcuts || objects[0].Key == objects[1].Key {
+        t.Fatalf("installer object identities: %v, %v", objects, err)
+    }
+
+    programs, err := drive.WorkplacePrograms("")
+
+    if err != nil || len(programs) != visible || programs[0].Title != "WarpIN" {
+        t.Fatalf("expected one installer in Programs: %v, %v", programs, err)
+    }
+
+    return programs[0].Key
+}
+
+// checkInstallerDatabase launches the original program without a document
+// after the wizard has installed a package. Selecting a row lets the guest's
+// own timer populate the file list in the opposite pane.
+func checkInstallerDatabase(t *testing.T, drive *Drive, key string) {
+    t.Helper()
+
+    const (
+        packageName = "4OS/2"
+        fileName    = "4os2.exe"
+        panel       = "Selected package"
+        wider       = 240 // Additional logical pels to exercise the split client.
+    )
+
+    m, _, err := drive.StartWorkplaceProgram(key, "")
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    defer m.Close()
+
+    startInstaller(t, m)
+
+    view := installerScreen(t, m, packageName)
+    row, ok := stripCaption(view, packageName)
+
+    if !ok || row.Width() < row.Font.Metrics().Width(packageName) {
+        t.Fatal("the database did not show the complete package name")
+    }
+
+    installerClick(t, m, row.Left() + row.Width() / 2, row.Y + row.Font.Metrics().Height() / 2)
+
+    selected := installerScreen(t, m, fileName)
+    before, ok := stripCaption(selected, panel)
+
+    if !ok {
+        t.Fatal("missing package details")
+    }
+
+    if err := m.Resize(selected.Width + wider, selected.Height); err != nil {
+        t.Fatal(err)
+    }
+
+    resized := installerScreen(t, m, fileName)
+    after, ok := stripCaption(resized, panel)
+
+    if !ok || after.Left() <= before.Left() {
+        t.Fatal("the package details did not move with the resized client")
+    }
+
+    closeDesktopTool(t, m)
+
+    if !m.Stopped() || m.ExitCode != rcOK {
+        t.Fatal("the database window did not close", m.LastAPI)
+    }
 }
 
 // registerInstaller runs the program's own registration prompts before the

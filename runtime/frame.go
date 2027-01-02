@@ -381,12 +381,12 @@ func (m *Machine) setWindowPosition(p params) {
 
             m.fullScreen = full
 
-            m.resize(p[4], p[5])
+            m.resizeManualFrame(p[4], p[5])
         } else if !full && !m.formatted && ValidClientSize(image.Pt(p[4], p[5])) &&
             m.sizes[p[0]] != (pair{p[4], p[5]}) {
             m.clientRequest = pair{p[4], p[5]}
 
-            m.resize(p[4], p[5])
+            m.resizeManualFrame(p[4], p[5])
         }
     }
 
@@ -458,6 +458,16 @@ func (m *Machine) setWindowPosition(p params) {
             m.post(event{p[0], paint})
         }
     }
+}
+
+// resizeManualFrame reports changes made to FID_CLIENT by its frame.
+// Split clients can use WM_WINDOWPOSCHANGED to lay out their own children.
+// A subclass that formats the frame receives the notification in formatControls.
+func (m *Machine) resizeManualFrame(width, height int) {
+    change := m.trackPosition(m.clientHWND)
+
+    m.resize(width, height)
+    m.reportPosition(change)
 }
 
 // The frame places the client after the default SWPs. The guest's subclass

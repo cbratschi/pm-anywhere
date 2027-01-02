@@ -105,11 +105,38 @@ func (d *Drive) programKind(executable string) (int, error) {
     return kind, nil
 }
 
-// WorkplacePrograms returns live WPProgram objects in stable shell order.
-// A selected EXE can run before it registers itself. For any other file,
-// return only registered handlers. Shadows point to existing objects and
-// do not create duplicate programs. All paths are guest paths.
+// WorkplacePrograms lists distinct launches in stable shell order. Manual
+// and installer-created shortcuts can point to the same program in different
+// folders. Keep their original keys valid and preserve distinct arguments,
+// startup directories, window modes and document associations.
 func (d *Drive) WorkplacePrograms(document string) ([]WorkplaceProgram, error) {
+    rows, err := d.workplaceObjects(document)
+
+    if err != nil {
+        return nil, err
+    }
+
+    seen := make(map[WorkplaceProgram]bool, len(rows))
+    visible := rows[:0]
+
+    for _, row := range rows {
+        launch := row
+        launch.Key = ""
+        launch.Folder = ""
+
+        if !seen[launch] {
+            seen[launch] = true
+            visible = append(visible, row)
+        }
+    }
+
+    return visible, nil
+}
+
+// workplaceObjects resolves every live WPProgram, including aliases. A
+// selected EXE needs no prior registration. A document requires a matching
+// association. All paths are guest paths.
+func (d *Drive) workplaceObjects(document string) ([]WorkplaceProgram, error) {
     m, err := d.installedShell()
 
     if err != nil {
@@ -283,7 +310,7 @@ func (m *Machine) workplaceProgram(
 // profile, then starts only that target. The returned descriptor tells the
 // host which presentation to enable. No command interpreter is granted.
 func (d *Drive) StartWorkplaceProgram(key, document string) (*Machine, WorkplaceProgram, error) {
-    rows, err := d.WorkplacePrograms(document)
+    rows, err := d.workplaceObjects(document)
 
     if err != nil {
         return nil, WorkplaceProgram{}, err
