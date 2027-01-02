@@ -48,6 +48,7 @@ func (t *terminal) saveRows(cells []byte, lines int) {
 // TerminalViewport returns the host view over the live screen and saved
 // lines. It hides the cursor in history and never writes guest video RAM.
 func (m *Machine) TerminalViewport() ([]byte, int, error) {
+    m = m.ActiveTerminal()
     cells, cursor, err := m.TerminalScreen()
 
     if err != nil || m.term.history.above == liveTerminal {
@@ -73,6 +74,8 @@ func (m *Machine) TerminalViewport() ([]byte, int, error) {
 // pels. A wheel carries signed rows in x. The returned delay is in ms.
 // Only windowed VIO sessions provide a scrollbar.
 func (m *Machine) TerminalBar(height, dpi int, action string, x, y int) (*image.RGBA, int) {
+    m = m.ActiveTerminal()
+
     if !m.WindowedTerminal() {
         return nil, noScrollRepeat
     }

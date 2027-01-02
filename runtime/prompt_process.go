@@ -14,10 +14,12 @@ import (
 // Only the selected root gets this authority. A child receives the named
 // helper images for its original bytes and cannot start arbitrary files.
 type commandSession struct {
-    views   hostfile.Scope // Pinned original images, independent of writable C:.
-    images  map[string][]byte
-    tools   map[string]map[string][]byte
-    related int // Active background sessions with a termination queue.
+    views      hostfile.Scope // Pinned original images, independent of writable C:.
+    images     map[string][]byte
+    tools      map[string]map[string][]byte
+    related    int  // Active background sessions with a termination queue.
+    hosted     bool // The host can service foreground PM windows and interactive VIO tools.
+    foreground *foregroundCommand
 }
 
 // EnableCommandSession grants an unstarted VIO root or installed PM root

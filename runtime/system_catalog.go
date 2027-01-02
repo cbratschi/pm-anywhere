@@ -111,9 +111,7 @@ func (m *Machine) SetCommandProcessor(image []byte) error {
         return fmt.Errorf("cannot install the command processor in this session")
     }
 
-    flags, err := lxAppType(image)
-
-    if err != nil || flags & appDLL != 0 || flags == app32Bit | windowAPI {
+    if !commandProcessorImage(image) {
         return fmt.Errorf("expected an OS/2 VIO command interpreter")
     }
 
@@ -126,6 +124,14 @@ func (m *Machine) SetCommandProcessor(image []byte) error {
     }
 
     return nil
+}
+
+// commandProcessorImage accepts a VIO executable, excluding PM applications
+// and DLLs even when the caller supplies a valid LX image.
+func commandProcessorImage(image []byte) bool {
+    flags, err := lxAppType(image)
+
+    return err == nil && flags & appDLL == 0 && flags != app32Bit | windowAPI
 }
 
 // supplySystemImage adds data to a protected service without creating a

@@ -137,6 +137,13 @@ func (m *Machine) enableTerminal(sessionType int) (err error) {
 // TerminalKey runs a bounded group of polling cycles. Key is an OS/2
 // character byte, scan byte and keyboard shift state, or zero for idle.
 func (m *Machine) TerminalKey(key int) error {
+    target := m.ActiveTerminal()
+
+    return m.finishTerminalInput(target, target.terminalKey(key))
+}
+
+// terminalKey delivers one input packet to the process owning the keyboard.
+func (m *Machine) terminalKey(key int) error {
     const pollsPerTurn = 18 // Permit the IDE to drain a short input burst before yielding.
 
     if m.term == nil || m.stopped {
@@ -192,6 +199,8 @@ func (m *Machine) runTerminalTurn() error {
 // A suspended calculation needs a host turn even without a new key.
 // A sleeping input loop cannot postpone an earlier worker deadline.
 func (m *Machine) TerminalWakeDelay() int {
+    m = m.ActiveTerminal()
+
     if m.Busy() && !m.Stopped() {
         return max(nextTurn, m.ResumeDelay())
     }
@@ -212,6 +221,13 @@ func (m *Machine) TerminalWakeDelay() int {
 // TerminalMouse submits a zero-based VIO cell and the current left, right
 // and middle button bits. It returns input bounds or guest execution errors.
 func (m *Machine) TerminalMouse(x, y, buttons int) error {
+    target := m.ActiveTerminal()
+
+    return m.finishTerminalInput(target, target.terminalMouse(x, y, buttons))
+}
+
+// terminalMouse delivers one pointer packet to the process owning the screen.
+func (m *Machine) terminalMouse(x, y, buttons int) error {
     const (
         left = 1 << iota // Host input bits for the three guest buttons.
         right
@@ -261,7 +277,7 @@ func (m *Machine) TerminalMouse(x, y, buttons int) error {
 
     t.monitor.notifyMonitor("MOUSE$", t.mouse[:])
 
-    return m.TerminalKey(noQueuedKey)
+    return m.terminalKey(noQueuedKey)
 }
 
 // TakeTerminalLaunch transfers a pending OS/2 program to the host for
@@ -282,6 +298,8 @@ func (m *Machine) TakeTerminalLaunch() []byte {
 // bytes and the zero-based cursor cell. A negative cursor is hidden.
 func (m *Machine) TerminalScreen() (cells []byte, cursor int, err error) {
     defer fault(&err)
+
+    m = m.ActiveTerminal()
 
     check(m.term != nil && m.handle != 0, "terminal unavailable")
 

@@ -94,6 +94,8 @@ func (h *TerminalHelp) Close() {
 // TakeTerminalHelp transfers a pending VIEW request to a separate PM
 // reader. The calling terminal and its working directory remain intact.
 func (m *Machine) TakeTerminalHelp() *TerminalHelp {
+    m = m.ActiveTerminal()
+
     if m.term == nil {
         return nil
     }

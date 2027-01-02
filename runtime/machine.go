@@ -459,6 +459,12 @@ func (m *Machine) Close() {
     }
 
     if m.command != nil {
+        if child := m.foregroundGuest(); child != nil {
+            child.Close()
+        }
+
+        m.command.foreground = nil
+
         m.command.views.Close()
     }
 

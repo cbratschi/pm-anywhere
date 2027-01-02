@@ -117,7 +117,7 @@ func (m *Machine) startRelatedSession(p params, program string) int {
         return rcAccessDenied
     }
 
-    child, rc := m.newTool(tool, args, m.word(data + environmentOffset))
+    child, rc := m.newTool(tool, args, m.word(data + environmentOffset), false)
 
     if rc != rcOK {
         return rc

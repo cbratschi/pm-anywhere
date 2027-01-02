@@ -55,6 +55,12 @@ func (m *Machine) execGuest(p params) int {
 
     tool := m.Child
     synchronous := tool == nil && p[2] == execSync
+    present := synchronous && m.command != nil && m.command.hosted && m.atMainRoot()
+
+    if present && m.command.foreground != nil {
+        return m.collectForeground(p[5])
+    }
+
     name := m.text(p[6])
     requested := m.Drive.resolve(name)
 
@@ -108,10 +114,14 @@ func (m *Machine) execGuest(p params) int {
         }
     }
 
-    child, rc := m.newTool(tool, args, p[4])
+    child, rc := m.newTool(tool, args, p[4], present)
 
     if rc != rcOK {
         return rc
+    }
+
+    if present {
+        return m.waitForeground(child)
     }
 
     if m.Child == nil {
@@ -143,8 +153,9 @@ func (m *Machine) execGuest(p params) int {
 
 // newTool gives an approved LX program its own CPU and handles. DosExecPgm
 // and related DosStartSession children share the same virtual files, guest
-// environment and restrictions on launching additional helpers.
-func (m *Machine) newTool(tool *ChildProgram, args string, environment int) (*Machine, int) {
+// environment and restrictions on launching additional helpers. Only a
+// synchronous prompt with a window host can request a PM presentation.
+func (m *Machine) newTool(tool *ChildProgram, args string, environment int, present bool) (*Machine, int) {
     var child *Machine
     var err error
 
@@ -172,6 +183,15 @@ func (m *Machine) newTool(tool *ChildProgram, args string, environment int) (*Ma
         return nil, rcBadEXEFormat
     }
 
+    if present && child.Image.kind != windowAPI {
+        //the caller's explicit environment must be installed after VIO setup
+        if err := child.EnableWindowedTerminal(); err != nil {
+            child.Close()
+
+            return nil, rcBadEXEFormat
+        }
+    }
+
     if m.Child == nil {
         if rc := m.copyToolEnvironment(child, environment); rc != rcOK {
             child.Close()
@@ -181,7 +201,7 @@ func (m *Machine) newTool(tool *ChildProgram, args string, environment int) (*Ma
 
         //an interpreter launches a root with its own explicit helper set
         if m.command != nil {
-            if child.Image.kind == windowAPI {
+            if child.Image.kind == windowAPI && !present {
                 child.Close()
 
                 return nil, rcBadEXEFormat
@@ -291,7 +311,8 @@ func (m *Machine) resumePipeChild() {
 // toolSlotTaken checks the session-wide PID reservation, including the exit
 // results retained by each parent until DosWaitChild collects them.
 func (m *Machine) toolSlotTaken(slot int) bool {
-    if m.toolsRunning[slot] != nil || m.process.relatedPM != nil && slot == presentationSlot {
+    if m.toolsRunning[slot] != nil ||
+        slot == presentationSlot && (m.process.relatedPM != nil || m.command != nil && m.command.foreground != nil) {
         return true
     }
 

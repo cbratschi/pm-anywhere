@@ -11,6 +11,18 @@ import (
     "pmanywhere/program"
 )
 
+// LocalCommandProcessor builds the shared boot command from the same
+// packaged VP archive used by the Pascal demos.
+func LocalCommandProcessor(root string) ([]byte, error) {
+    archive, err := program.ReadFile(filepath.Join(root, "web", "pascal", "vp21b279.zip"))
+
+    if err != nil {
+        return nil, err
+    }
+
+    return CommandProcessor(archive)
+}
+
 // LocalKit loads an explicit private kit or builds one from the original
 // distribution. A source override selects a development checkout of PMApp.
 // The caller decides whether to save the result or keep it in memory.
