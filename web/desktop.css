@@ -510,12 +510,13 @@ hr {
 #systemDialog p {
     margin: 0;
 }
-#systemRegistration:not([hidden]),
-#systemPermission {
+#systemCatalog:not([hidden]),
+#systemRegistration:not([hidden]) {
     display: flex;
     gap: 8px;
     align-items: center;
 }
+#systemOffer,
 #systemName {
     flex: 1;
 }
@@ -523,11 +524,6 @@ hr {
 #systemFiles {
     display: block;
     width: 100%;
-}
-#systemCommands {
-    appearance: auto;
-    box-shadow: none;
-    flex: none;
 }
 #systemStatus {
     overflow-wrap: anywhere;

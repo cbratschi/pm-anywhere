@@ -122,7 +122,7 @@ function workplaceInspector() {
 }
 
 /**
- * Reads the packaged VP distribution only on a host request for guest commands.
+ * Reads the packaged VP distribution for OS/2 commands on a virtual drive.
  * The guest compiler checks the archive before it builds PM Cmd.
  */
 async function commandArchive() {
@@ -138,7 +138,7 @@ async function commandArchive() {
 /**
  * Owns the installed application group and the shared drive dialog.
  * All guest labels are plain text. A caller must select a live object
- * and permissions are reset for every visit.
+ * on this drive. The experimental live desktop has a separate command policy.
  * @returns {object} Startup, completion and failure callbacks for the desktop.
  */
 function createWorkplace() {
@@ -149,7 +149,6 @@ function createWorkplace() {
     const dialog = byId('systemDialog');
     const files = byId('systemFiles');
     const name = byId('systemName');
-    const permission = byId('systemCommands');
     const handler = byId('systemHandler');
     const status = byId('systemStatus');
     const inputs = byId('systemInputs');
@@ -157,9 +156,13 @@ function createWorkplace() {
     const register = byId('systemRegister');
     const add = byId('systemImport');
     const promptButton = byId('systemPrompt');
+    const get = byId('systemGet');
+    const offer = byId('systemOffer');
     const occupied = () =>
         local('Close the shared C: program first.', 'Zuerst das Programm auf C: schliessen.');
 
+    let installer;
+    let download;
     let inspector;
     let state;
     let activeDrive = false;
@@ -237,8 +240,8 @@ function createWorkplace() {
     }
 
     /** Checks whether the clicked task may acquire this desktop's shared drive. */
-    async function start(program, document = '', commands = false) {
-        const share = allowLive && !program.terminal && !commands && !document;
+    async function start(program, document = '') {
+        const share = allowLive && !program.terminal && !document;
 
         if (activeDrive && share && live?.ready) {
             const installed = {
@@ -278,12 +281,12 @@ function createWorkplace() {
                 key: program.key,
                 mode: program.prompt ? 'prompt' : undefined,
                 document,
-                commands,
+                commands: !share,
                 title: program.title,
                 terminal: program.terminal,
             };
 
-            if (commands || program.prompt) {
+            if (!share) {
                 installed.commandArchive = await commandArchive();
             }
 
@@ -382,7 +385,19 @@ function createWorkplace() {
 
     /** Fills the picker with original guest paths after an import or reboot. */
     function list(selected = files.value) {
-        const rows = inspect({}).files;
+        const listing = inspect({ catalog: downloads?.hasInstallers() });
+        const rows = listing.files;
+
+        installer = listing.installer;
+        byId('systemCatalog').hidden = !installer;
+
+        if (installer?.setup) {
+            label(offer, '4OS/2 requires ' + installer.name, '4OS/2 benötigt ' + installer.name);
+            label(get, 'Set up WarpIN…', 'WarpIN einrichten…');
+        } else if (installer) {
+            label(offer, 'WarpIN · ' + installer.name, 'WarpIN · ' + installer.name);
+            label(get, 'Install 4OS/2…', '4OS/2 installieren…');
+        }
 
         files.replaceChildren();
 
@@ -400,7 +415,8 @@ function createWorkplace() {
         }
 
         pending = true;
-        promptButton.disabled =
+        get.disabled =
+            promptButton.disabled =
             add.disabled =
             open.disabled =
             register.disabled =
@@ -409,11 +425,12 @@ function createWorkplace() {
         status.textContent = local('Reading shared C:…', 'Gemeinsames C: wird gelesen…');
 
         try {
-            await operation();
+            return await operation();
         } catch (error) {
             warning(error);
         } finally {
             pending = false;
+            get.disabled = !inspector || !installer;
             promptButton.disabled = add.disabled = files.disabled = !inspector;
             open.disabled = !files.value || !inspector;
             register.disabled = !/\.exe$/i.test(files.value) || !inspector;
@@ -432,6 +449,46 @@ function createWorkplace() {
 
         display(state.programs);
         list(selected);
+    }
+
+    /** Requests just the current step. Closing the window cancels staging. */
+    async function getInstaller() {
+        const item = installer;
+
+        status.textContent = local('Verifying download…', 'Download wird geprüft…');
+
+        let archive;
+
+        download = new AbortController();
+
+        try {
+            archive = await downloads.installer(item, download.signal);
+        } catch (error) {
+            if (download.signal.aborted) {
+                return;
+            }
+
+            throw error;
+        } finally {
+            download = null;
+        }
+
+        if (!dialog.open) {
+            return;
+        }
+
+        const { change, selected } = inspect({ installer: item.key, archive });
+
+        if (typeof change === 'string') {
+            throw new Error(change);
+        }
+
+        state = await workplaceStorage(false, { revision: state.revision, ...change });
+
+        display(state.programs);
+        list(selected);
+
+        return selected;
     }
 
     /** Bounds browser allocations before reading selected files into Wasm. */
@@ -492,7 +549,7 @@ function createWorkplace() {
             const program = programs.length === 1 ? programs[0] : programs[handler.selectedIndex];
 
             if (program) {
-                void start(program, files.value, permission.checked);
+                void start(program, files.value);
             }
         } catch (error) {
             warning(error);
@@ -505,7 +562,6 @@ function createWorkplace() {
 
         inspector = null;
         state = null;
-        permission.checked = false;
         programs = [];
 
         files.replaceChildren();
@@ -521,8 +577,6 @@ function createWorkplace() {
 
             return;
         }
-
-        permission.checked = false;
 
         select();
         dialog.showModal();
@@ -545,6 +599,15 @@ function createWorkplace() {
     register.onclick = () => edit(() => change({ register: files.value, title: name.value }, []));
     add.onclick = () => inputs.click();
 
+    /** Open only the verified file, through its current Workplace association. */
+    get.onclick = async () => {
+        const selected = await edit(getInstaller);
+
+        if (selected && dialog.open && files.value === selected && !pending) {
+            openSelection();
+        }
+    };
+
     /** Clears the input so a later import can select the same files again. */
     inputs.onchange = () => {
         const selected = [...inputs.files];
@@ -556,8 +619,10 @@ function createWorkplace() {
         }
     };
 
-    /** Lets any pending transaction finish before releasing its controller. */
+    /** Stop any transfer and let a pending storage transaction finish. */
     dialog.onclose = () => {
+        download?.abort();
+
         if (!pending) {
             release();
         }

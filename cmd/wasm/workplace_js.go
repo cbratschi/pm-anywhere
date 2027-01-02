@@ -5,6 +5,7 @@ import (
     "strings"
     "syscall/js"
 
+    "pmanywhere/internal/installkit"
     pm "pmanywhere/runtime"
 )
 
@@ -80,6 +81,10 @@ func workplaceAction(args []js.Value) any {
         return err.Error()
     }
 
+    if key := launchOption(request, "installer"); key != "" {
+        return stageInstaller(drive, key, request.Get("archive"))
+    }
+
     register := launchOption(request, "register")
 
     if register != "" {
@@ -116,7 +121,56 @@ func workplaceAction(args []js.Value) any {
         }
     }
 
-    return map[string]any{"files": files}
+    listing := map[string]any{"files": files}
+
+    if request.Get("catalog").Truthy() {
+        item, err := installkit.Next(drive)
+
+        if err != nil {
+            return err.Error()
+        }
+
+        listing["installer"] = map[string]any{
+            "key":    item.Key,
+            "name":   item.Title,
+            "file":   item.File,
+            "bytes":  item.Size,
+            "sha256": item.SHA256,
+            "setup":  item.Setup(),
+        }
+    }
+
+    return listing
+}
+
+// stageInstaller checks the bounded transfer against the current guest's
+// associations and returns an uncommitted drive and the selected guest path.
+func stageInstaller(drive *pm.Drive, key string, archive js.Value) any {
+    item, ok := installkit.Lookup(key)
+
+    if !ok {
+        return "unknown installer"
+    }
+
+    data, err := transferBytes(archive, item.Size)
+
+    if err != nil {
+        return err.Error()
+    }
+
+    selected, err := installkit.Stage(drive, key, data)
+
+    if err != nil {
+        return err.Error()
+    }
+
+    image, err := drive.SnapshotVolume("C")
+
+    if err != nil {
+        return err.Error()
+    }
+
+    return map[string]any{"change": workplaceImage(drive, image), "selected": selected}
 }
 
 // workplaceLaunch resolves a selected object against the loaded profile.

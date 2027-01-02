@@ -117,10 +117,15 @@
             </form>
             <div class="pmBody">
                 <p
-                    data-de="Dateien bleiben in diesem Browser. Installierte Programme teilen dieses Laufwerk."
+                    data-de="Programme können auf dem gemeinsamen C: OS/2-Befehle ausführen und Dateien ändern. Die Daten bleiben in diesem Browser."
                 >
-                    Files stay in this browser. Installed programs share this drive.
+                    Programs on Shared C: can run OS/2 commands and change files. Files stay in this
+                    browser.
                 </p>
+                <div id="systemCatalog" hidden>
+                    <span id="systemOffer"></span>
+                    <button id="systemGet" disabled></button>
+                </div>
                 <label for="systemFiles" data-de="Dateien auf C:">Files on C:</label>
                 <select id="systemFiles" size="10"></select>
                 <div id="systemRegistration">
@@ -132,12 +137,6 @@
                     <label for="systemHandler" data-de="Öffnen mit">Open with</label>
                     <select id="systemHandler" size="3"></select>
                 </div>
-                <label id="systemPermission">
-                    <input type="checkbox" id="systemCommands" />
-                    <span data-de="Gastbefehle einmal erlauben (nur vertrauenswürdige Programme)">
-                        Allow guest commands for this launch (trusted programs only)
-                    </span>
-                </label>
                 <div role="status" id="systemStatus"></div>
                 <div class="pmActions">
                     <button id="systemOpen" autofocus data-de="Öffnen">Open</button>

@@ -4368,10 +4368,10 @@ async function checkListArrow(frame, overflow) {
 }
 
 /**
- * Opens the optional original self-extractor in an offline browser. The
- * temporary splash must give way to a live, centered wizard. Go back from
- * the license page without accepting terms and confirm only the exit.
- * @param {import('playwright').Page} page Offline demo desktop.
+ * Opens the original self-extractor via the offline file chooser or the
+ * loopback server's catalog. Check that the wizard is centered. Go back
+ * from the license page without accepting terms and confirm only the exit.
+ * @param {import('playwright').Page} page Disposable local browser context.
  */
 async function warpIN(page) {
     const file = 'warpin-1-0-26.zip';
@@ -4382,11 +4382,19 @@ async function warpIN(page) {
 
     assert.equal(createHash('sha256').update(data).digest('hex'), expected);
 
+    if (online) {
+        await page.locator('#start').click();
+        await page.locator('#sharedDrive').click();
+        await page.locator('#systemGet').waitFor();
+    }
+
     const [frame] = await Promise.all([
         page.waitForEvent('frameattached'),
-        page
-            .locator('#file')
-            .setInputFiles({ name: file, mimeType: 'application/zip', buffer: data }),
+        online
+            ? page.locator('#systemGet').click()
+            : page
+                  .locator('#file')
+                  .setInputFiles({ name: file, mimeType: 'application/zip', buffer: data }),
     ]);
 
     /**
@@ -4563,8 +4571,9 @@ async function workspacePrompt(page, frame) {
 
 /**
  * Installs a real WPI through the guest's own file association, reloads
- * the desktop and uses the installer-created VIO program shortcut.
- * @param {import('playwright').Page} page Private offline browser context.
+ * the desktop and uses the installer-created VIO program shortcut. On
+ * loopback only, request the original package through the catalog.
+ * @param {import('playwright').Page} page Disposable local browser context.
  */
 async function warpINWorkplace(page) {
     const fixtures = {
@@ -4588,7 +4597,9 @@ async function warpINWorkplace(page) {
         return { name, buffer, mimeType: 'application/octet-stream' };
     }
 
-    const source = Object.entries(fixtures).map(fixtureFile);
+    const source = Object.entries(fixtures)
+        .filter(([name]) => !online || !name.endsWith('.wpi'))
+        .map(fixtureFile);
     const list = page.locator('#systemFiles');
     const installed = page.locator('#installedShortcuts');
 
@@ -4599,16 +4610,12 @@ async function warpINWorkplace(page) {
         await page.locator('#start').click();
         await page.locator('#sharedDrive').click();
         await page.waitForFunction(() => !document.querySelector('#systemImport').disabled);
-        assert.equal(await page.locator('#systemCommands').isChecked(), false);
+        assert.equal(await page.locator('#systemCommands').count(), 0);
     }
 
     /** Chooses one guest file using the standard Open action. */
-    async function open(file, commands = false) {
+    async function open(file) {
         await list.selectOption('C:\\' + file);
-
-        if (commands) {
-            await page.locator('#systemCommands').check();
-        }
 
         const [frame] = await Promise.all([
             page.waitForEvent('frameattached'),
@@ -4654,7 +4661,20 @@ async function warpINWorkplace(page) {
     await installed.getByText('WarpIN', { exact: true }).waitFor();
     await manage();
 
-    const installer = await open('4OS2_5.00.0.WPI', true);
+    /** Downloads the WPI on request and waits for its registered handler. */
+    async function installFromCatalog() {
+        const [frame, response] = await Promise.all([
+            page.waitForEvent('frameattached'),
+            page.waitForResponse(new URL('local/download/4os2-wpi', site).href),
+            page.locator('#systemGet').click(),
+        ]);
+
+        assert(response.ok());
+
+        return frame;
+    }
+
+    const installer = online ? await installFromCatalog() : await open('4OS2_5.00.0.WPI');
 
     await press(installer, '4OS/2 Base', 'Next \x10');
     await press(installer, 'Yes', 'Yes');
@@ -5350,7 +5370,8 @@ async function exercise(browser, check, locale) {
             if (
                 resource.startsWith(site.href) &&
                 !resource.endsWith('pmvos2e_323.exe') &&
-                (!resource.endsWith('vp21b279.zip') || [vpIDE, playground].includes(check))
+                (!resource.endsWith('vp21b279.zip') ||
+                    [vpIDE, playground, warpIN, warpINWorkplace].includes(check))
             ) {
                 return;
             }
@@ -5577,6 +5598,21 @@ async function main() {
 
                 if (fs.existsSync(path.join(process.env.PMANYWHERE_TEST_WARPIN, 'WARPIN.EXE'))) {
                     checks.push(warpINWorkplace);
+                }
+            }
+        }
+
+        //only a local pmweb server can receive the private fixture selections
+        if (
+            desktop &&
+            online &&
+            !touch &&
+            site.hostname === '127.0.0.1' &&
+            process.env.PMANYWHERE_TEST_WARPIN
+        ) {
+            for (const scenario of [warpIN, warpINWorkplace]) {
+                if (selected?.includes(scenario.name)) {
+                    checks.push(scenario);
                 }
             }
         }

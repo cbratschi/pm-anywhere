@@ -105,6 +105,7 @@ function createDownloads() {
     const picker = byId('downloadFile');
 
     let loopback = false;
+    let installationsAvailable = false;
     let choosing;
     let offered;
 
@@ -115,6 +116,7 @@ function createDownloads() {
      */
     function init(manifest, demos) {
         loopback = manifest.headers.get('X-PM-Catalog') === '1';
+        installationsAvailable = loopback && manifest.headers.get('X-PM-Installers') === '1';
 
         for (const key of Object.keys(optionalPrograms)) {
             if (demos[key]) {
@@ -473,6 +475,44 @@ function createDownloads() {
         }
     }
 
+    /**
+     * Fetches a verified setup archive or document for Shared C: on a button
+     * click. The runtime supplies the catalog entry and rechecks the bytes.
+     * @param {object} item Current installer from the guest drive inspector.
+     * @param {AbortSignal} signal Canceled when the user closes the picker.
+     * @returns {Promise<Uint8Array>} Verified bytes, never a host pathname.
+     */
+    async function installer(item, signal) {
+        if (!installationsAvailable) {
+            throw new Error('The local download catalog is unavailable.');
+        }
+
+        const saved = await cache(item);
+
+        if (saved) {
+            return saved;
+        }
+
+        const response = await fetch('local/download/' + encodeURIComponent(item.key), {
+            mode: 'same-origin',
+            headers: { 'X-PM-Download': '1' },
+            credentials: 'omit',
+            referrerPolicy: 'no-referrer',
+            redirect: 'error',
+            cache: 'no-store',
+            signal: AbortSignal.any([signal, AbortSignal.timeout(archiveTimeoutMS)]),
+        });
+        const bytes = await readArchive(response, item.bytes);
+
+        if (!(await verifiedArchive(item, bytes))) {
+            throw new Error('SHA-256 mismatch for ' + item.file);
+        }
+
+        await cache(item, bytes);
+
+        return bytes;
+    }
+
     /** Reads a selection and allows another attempt with the same file. */
     function selectArchive() {
         const file = picker.files[0];
@@ -499,5 +539,14 @@ function createDownloads() {
     picker.onchange = selectArchive;
     dialog.ondrop = dropArchive;
 
-    return { init, optional, open, label, refreshLabels, prepareTrial };
+    return {
+        init,
+        optional,
+        open,
+        label,
+        refreshLabels,
+        prepareTrial,
+        installer,
+        hasInstallers: () => installationsAvailable,
+    };
 }
