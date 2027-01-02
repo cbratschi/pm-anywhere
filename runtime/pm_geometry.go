@@ -80,10 +80,15 @@ func (m *Machine) winGetMaxPosition(p params) int {
 
 // winQueryWindowRect writes the complete window geometry in local coordinates.
 func (m *Machine) winQueryWindowRect(p params) int {
-    view := m.messageFrame(p[0])
-    rect := view.clientRect(p[0])
+    _, view, local := m.observedWindow(p[0])
 
-    if view.usesOuterSize(p[0]) {
+    if view == nil || !view.ownsWindow(local) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    rect := view.clientRect(local)
+
+    if view.usesOuterSize(local) {
         extent, _ := view.frameBounds()
         rect.Max = image.Pt(extent[0], extent[1])
     }
@@ -95,7 +100,24 @@ func (m *Machine) winQueryWindowRect(p params) int {
 
 // winQueryWindowPos writes a packed SWP in the coordinate system of the owning frame.
 func (m *Machine) winQueryWindowPos(p params) int {
-    m.writeSWP(p[1], m.windowPosition(p[0]))
+    owner, view, local := m.observedWindow(p[0])
+
+    if view == nil || !view.ownsWindow(local) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    position := owner.windowPosition(local)
+
+    if owner != m {
+        position[0] = p[0]
+        position[1] = m.relativeWindow(p[0], qwPrev)
+
+        if position[1] == nullHandle {
+            position[1] = hwndTop
+        }
+    }
+
+    m.writeSWP(p[1], position)
 
     return pmTrue
 }
@@ -163,6 +185,10 @@ func (m *Machine) applyWindowPosition(p params, attributes map[int][]byte) int {
 
     active := m.Presentation
     owner := active.messageFrame(p[0])
+
+    if !owner.ownsWindow(p[0]) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
 
     if owner != active {
         previous := owner.sender

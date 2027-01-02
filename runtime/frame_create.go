@@ -266,6 +266,7 @@ func swpRequest(record []byte) params {
 
 // positionWindows applies the guest SWP array in order. Read the records
 // before invoking callbacks because they can reenter WinSetMultWindowPos.
+// Validate each target at dispatch, since an earlier callback can destroy it.
 func (m *Machine) positionWindows(p params) int {
     if p[2] > 256 {
         return 0
@@ -274,7 +275,9 @@ func (m *Machine) positionWindows(p params) int {
     records := m.read(p[1], swpBytes * p[2])
 
     for len(records) > 0 {
-        m.setWindowPosition(swpRequest(records))
+        if m.winSetWindowPos(swpRequest(records)) == pmFalse {
+            return pmFalse
+        }
 
         records = records[swpBytes:]
     }

@@ -78,6 +78,40 @@ func checkPositionPair(t *testing.T, m *Machine, p, before params, flags, result
     }
 }
 
+// TestWindowPositionMissing rejects an absent control before a layout
+// request can give all missing frame strips a shared width and height.
+func TestWindowPositionMissing(t *testing.T) {
+    const (
+        queryRect = "PMWIN.840" // WinQueryWindowRect.
+        queryPos  = "PMWIN.837" // WinQueryWindowPos.
+        records   = 1           // One invalid SWP in the batch.
+        sentinel  = 0x3521      // Unchanged output on failed geometry queries.
+    )
+
+    m := newAPIMachine(t)
+
+    m.words(positionQuery, sentinel)
+
+    for _, api := range []string{queryRect, queryPos} {
+        if callOrdinal(t, m, api, nullHandle, positionQuery) != pmFalse || m.word(positionQuery) != sentinel {
+            t.Error("queried a missing window", api)
+        }
+    }
+
+    request := params{nullHandle, hwndTop, unusedParam, unusedParam, registryWidth, registryHeight, swpSize}
+
+    m.writeSWP(positionQuery, request)
+
+    if m.winSetWindowPos(request) != pmFalse ||
+        callOrdinal(t, m, positionMultiple, unusedParam, positionQuery, records) != pmFalse {
+        t.Error("resized a missing control")
+    }
+
+    if _, exists := m.sizes[nullHandle]; exists || m.ToolbarHeight() != 0 {
+        t.Error("a missing control changed frame geometry")
+    }
+}
+
 // TestWindowPositionPair moves a second window while the first proposal
 // and then its result are in use. Neither nested call may reuse the outer
 // records. The outer procedure changes both coordinates and dimensions.

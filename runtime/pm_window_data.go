@@ -207,9 +207,9 @@ func (p *Presentation) hasFields(hwnd int) bool {
 // readWindowField returns a guest USHORT or ULONG and records a PM error for
 // an invalid handle, system index, width or instance range.
 func (m *Machine) readWindowField(hwnd, index, width int) int {
-    view := m.messageFrame(hwnd)
+    owner, view, hwnd := m.observedWindow(hwnd)
 
-    if !view.hasFields(hwnd) {
+    if view == nil || !view.hasFields(hwnd) {
         return m.pmFailure(pmerrInvalidHWND)
     }
 
@@ -221,6 +221,11 @@ func (m *Machine) readWindowField(hwnd, index, width int) int {
 
         case offset == qwsID && width == wordBytes:
             return view.windowID(hwnd)
+    }
+
+    if owner != m {
+        //only published system fields are readable across process boundaries
+        return m.pmFailure(pmerrParameterRange)
     }
 
     fields, ok := view.fieldStorage(hwnd, offset, width)

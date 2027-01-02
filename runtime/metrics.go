@@ -169,6 +169,12 @@ func (m *Machine) bitmapInfo(handle, out int, legacy bool) int {
 // relativeWindow resolves QW_PARENT, QW_FRAMEOWNER and adjacent siblings. PM
 // queries walk from front to back, the reverse of the painter's order.
 func (m *Machine) relativeWindow(hwnd, relation int) int {
+    if m.desktop != nil {
+        if result, ok := m.desktopRelative(hwnd, relation); ok {
+            return result
+        }
+    }
+
     view := m.messageFrame(hwnd)
 
     switch relation {
