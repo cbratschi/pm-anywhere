@@ -254,6 +254,14 @@ func (a *launcherArtwork) dialogImages(theme string) {
     a.caption(theme)
     a.combos(theme)
 
+    if theme != "native" {
+        for _, state := range []string{"Off", "On"} {
+            layer, side := pm.HostCheckboxAtDPI(theme, state == "On", a.device)
+
+            a.publish("pmLauncherCheck" + state, layer, a.buttonSize(side, side))
+        }
+    }
+
     for i, label := range a.actions {
         a.button(i, theme, label, buttonWidth, false)
     }
@@ -315,11 +323,11 @@ func (a *launcherArtwork) launcherButtons(theme string) {
     const (
         launchWidth   = 100
         openWidth     = 130
-        filesWidth    = 160
+        filesWidth    = 148
         favoriteWidth = 140
         saveWidth     = 140
-        mountWidth    = 124
-        finderWidth   = 130
+        mountWidth    = 112
+        finderWidth   = 122
     )
 
     buttons := []struct {
@@ -331,11 +339,14 @@ func (a *launcherArtwork) launcherButtons(theme string) {
         {"Open program…", openWidth, false},
         {"Shared C:…", openWidth, false},
         {"Installed programs", filesWidth, false},
+        {"Command prompt…", favoriteWidth, false},
         {"View / Export files…", filesWidth, true},
         {"Add to favorites", favoriteWidth, false},
         {"Remove favorite", favoriteWidth, false},
         {"Save preferences", saveWidth, true},
         {"Mount folder…", mountWidth, false},
+        {"End session…", openWidth, false},
+        {"Reset / Restore…", openWidth, false},
         {launcherFolderLabel(), finderWidth, false},
     }
 

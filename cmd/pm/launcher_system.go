@@ -8,6 +8,7 @@ import (
     "pmanywhere/internal/desktop"
     "pmanywhere/internal/hostfile"
     "pmanywhere/internal/workspace"
+    "pmanywhere/program"
     pm "pmanywhere/runtime"
 )
 
@@ -20,7 +21,7 @@ type systemSelection struct {
 
 // sharedDirectory isolates the installed system from per-program workspaces.
 func sharedDirectory(base string) string {
-    return filepath.Join(base, "shared-system")
+    return filepath.Join(base, workspace.SharedDirectory)
 }
 
 // installedApp maps a live WPProgram to a Programs entry. It has no
@@ -31,6 +32,7 @@ func installedApp(program pm.WorkplaceProgram, document string, commands bool) l
         name:      program.Title,
         detail:    program.Executable,
         transient: true,
+        terminal:  program.Terminal,
         installed: &systemSelection{
             key:      program.Key,
             document: document,
@@ -121,16 +123,20 @@ func manageSystemDrive(base, theme string, storage storageOptions) (launcherApp,
     defer profile.Close()
     defer drive.Close()
 
+    selected := ""
+
     for {
-        var files []string
+        var files []desktop.WorkspaceFile
+
+        sizes := drive.FileSizes()
 
         for _, name := range drive.Names() {
             if strings.HasPrefix(name, "C:\\") {
-                files = append(files, name)
+                files = append(files, desktop.WorkspaceFile{Name: name, Size: sizes[name]})
             }
         }
 
-        choice, err := desktop.SelectSystemFile(theme, "", files)
+        choice, err := desktop.SelectSystemFile(theme, "", selected, files)
 
         if err != nil {
             return launcherApp{}, err
@@ -145,15 +151,20 @@ func manageSystemDrive(base, theme string, storage storageOptions) (launcherApp,
                     return launcherApp{}, err
                 }
 
+                selected, _ = program.ImportPath("", filepath.Base(choice.Files[0]))
+
             case "register":
-                if err := drive.RegisterWorkplaceProgram(files[choice.Row], choice.Title); err != nil {
+                selected = files[choice.Row].Name
+
+                if err := drive.RegisterWorkplaceProgram(selected, choice.Title); err != nil {
                     desktop.Alert(err.Error())
 
                     continue
                 }
 
             case "open":
-                app, err := selectHandler(drive, theme, files[choice.Row], choice.Commands)
+                selected = files[choice.Row].Name
+                app, err := selectHandler(drive, theme, selected, choice.Commands)
 
                 if err != nil {
                     desktop.Alert(err.Error())
@@ -190,13 +201,13 @@ func selectHandler(drive *pm.Drive, theme, document string, commands bool) (laun
     program := programs[0]
 
     if len(programs) > 1 {
-        var labels []string
+        var labels []desktop.WorkspaceFile
 
         for _, entry := range programs {
-            labels = append(labels, entry.Title + " — " + entry.Executable)
+            labels = append(labels, desktop.WorkspaceFile{Name: entry.Title + " — " + entry.Executable})
         }
 
-        choice, err := desktop.SelectSystemFile(theme, document, labels)
+        choice, err := desktop.SelectSystemFile(theme, document, "", labels)
 
         if err != nil || choice.Action == "cancel" {
             return launcherApp{}, err

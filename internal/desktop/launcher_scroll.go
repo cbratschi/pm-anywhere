@@ -17,6 +17,12 @@ func (a *launcherArtwork) dialog(theme, window, choice string, words ...string) 
 
     defer call("launcherCloseDialog", window)
 
+    return a.waitDialog(theme, window, choice)
+}
+
+// waitDialog runs a mapped dialog until a choice is ready. A file picker
+// can repeat this wait after a preview without rebuilding the list.
+func (a *launcherArtwork) waitDialog(theme, window, choice string) (string, error) {
     for {
         result, err := evalWords("launcherWait", choice)
 

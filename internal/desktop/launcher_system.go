@@ -18,10 +18,11 @@ type SystemSelection struct {
 }
 
 // SelectSystemFile presents either installed files or the matching programs
-// for a document. Handlers cannot trigger the host import dialog.
-func SelectSystemFile(theme, document string, rows []string) (SystemSelection, error) {
+// for a document. Select the imported file if it is still present. Handlers
+// cannot trigger the host import dialog or grant command access.
+func SelectSystemFile(theme, document, selected string, rows []WorkspaceFile) (SystemSelection, error) {
     const (
-        minimumWidth  = 580 // Logical pels for import, register, open and back.
+        minimumWidth  = 608 // Logical pels for the host search field and file columns.
         minimumHeight = 360 // Keep the command warning and program list visible.
     )
 
@@ -29,17 +30,22 @@ func SelectSystemFile(theme, document string, rows []string) (SystemSelection, e
         return SystemSelection{}, err
     }
 
-    labels := []string{"Open", "Back"}
+    labels := []string{"Open", "Close"}
 
     if document == "" {
-        labels = append(labels, "Import files…", "Register")
+        labels = append(labels, "Import files…", "Add to Programs")
     }
 
     art := installDialogArtwork(theme, labels, minimumWidth, minimumHeight)
 
     defer art.close()
 
-    words := append([]string{"systemPicker", theme, document}, rows...)
+    words := []string{"systemPicker", theme, document, selected}
+
+    for _, row := range rows {
+        words = append(words, row.Name, FormatFileSize(row.Size))
+    }
+
     result, err := art.dialog(theme, ".system", "::systemChoice", words...)
 
     if err != nil {

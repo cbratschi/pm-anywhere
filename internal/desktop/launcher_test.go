@@ -114,6 +114,34 @@ func checkLauncherUI() error {
         return fmt.Errorf("workspace selection failed: %q %q %v", action, key, err)
     }
 
+    for _, prompt := range []struct {
+        button string
+        action string
+        key    string
+    }{{
+        button: "buttons.prompt",
+        action: "workspace-prompt",
+        key:    "second",
+    }, {
+        button: "hint.prompt",
+        action: "system-prompt",
+    }} {
+        call(
+            "after",
+            dialogDelay,
+            `launcherSelectPage .launcher.tabs.files
+            launcherSelect .launcher.tabs.files.gallery.icons 1
+            set ::applicationChoice cancel
+            .launcher.tabs.files.` + prompt.button + " invoke",
+        )
+
+        action, key, file, err = SelectLauncher(choices, Options{Theme: "warp4", Language: "en"}, "/temporary")
+
+        if err != nil || action != prompt.action || key != prompt.key || file != "" {
+            return fmt.Errorf("%s chose %q %q %q: %v", prompt.button, action, key, file, err)
+        }
+    }
+
     //the shared drive belongs to Files & Drives, independent of the selected application
     call(
         "after",
@@ -141,6 +169,14 @@ func checkLauncherUI() error {
 
     fmt.Println("Testing live launcher updates and search typing")
 
+    if err := checkLauncherManagers(dialogDelay); err != nil {
+        return err
+    }
+
+    if err := checkLauncherSessions(dialogDelay); err != nil {
+        return err
+    }
+
     if err := checkLauncherRefresh(); err != nil {
         return err
     }
@@ -164,9 +200,10 @@ func checkLauncherUI() error {
     call(
         "after",
         dialogDelay,
-        `set ::workspaceTest [list [.workspace.tabs.files.table.rows children {}] ` +
+        `set ::workspaceTest [list [winfo exists .workspace.tabs.files] ` +
             `[.workspace.tabs.drives.table.rows item E -values] ` +
-            `[.workspace.tabs.drives.buttons.rw instate selected]]; ` +
+            `[.workspace.tabs.drives.buttons.access.value get] ` +
+            `[.workspace.tabs.drives.buttons.mount cget -style]]; ` +
             `.workspace.close invoke`,
     )
 
@@ -190,12 +227,14 @@ func checkLauncherUI() error {
         }},
         false,
         false,
-        false,
+        true,
         "",
         "warp4",
     )
 
-    if err != nil || result != "cancel" || !strings.Contains(call("set", "::workspaceTest"), "pending") {
+    if err != nil || result != "cancel" || !strings.Contains(call("set", "::workspaceTest"), "pending") ||
+        !strings.HasPrefix(call("set", "::workspaceTest"), "0 ") ||
+        !strings.HasSuffix(call("set", "::workspaceTest"), "Read-only Launcher.PMButton") {
         return fmt.Errorf("workspace display failed: %q %v", result, err)
     }
 
@@ -381,6 +420,10 @@ func checkLauncherGeometry() error {
         if err != nil || action != "cancel" {
             return fmt.Errorf("launcher at %s%% returned %q: %v", percent, action, err)
         }
+
+        if err := checkSharedPicker(settle); err != nil {
+            return fmt.Errorf("Shared C: at %s%%: %w", percent, err)
+        }
     }
 
     return nil
@@ -415,6 +458,17 @@ func checkLauncherBounds() error {
             [winfo width $page.filter.search] < [font measure LauncherBody "Search"]} {
             error "Open program or Search is clipped at the minimum window width"
         }
+        launcherSelectPage $book.files
+        update idletasks
+        foreach item {hint.prompt buttons.prompt buttons.reset buttons.mount buttons.finder buttons.open} {
+            set button $book.files.$item
+            if {![winfo ismapped $button] || [winfo width $button] < [winfo reqwidth $button] ||
+                [$button cget -style] ne "Launcher.PMButton"} {
+                error "Files & Drives action $item is [winfo width $button] wide, needs [winfo reqwidth $button] at the minimum width"
+            }
+        }
+        launcherSelectPage $page
+        update idletasks
         set target [lsearch -exact $::launcherPages $book.settings]
         set previous $::launcherPageIndex
         event generate $book <ButtonPress-3> -x 2 -y 2
@@ -631,6 +685,7 @@ func checkWorkspaceLayout() error {
         observe = "300" // Sample after the first arrow action, before auto-repeat.
         width   = 620   // Largest preview in ViewWorkspaceFile, in image pixels.
         height  = 420
+        oneKiB  = 1024 // File size at the first binary unit boundary.
     )
 
     const hold = `apply {{} {
@@ -645,8 +700,12 @@ func checkWorkspaceLayout() error {
             lassign [wm minsize .workspace] width height
             wm geometry .workspace [format {%dx%d} $width $height]
             update idletasks
-            foreach button {.workspace.close .workspace.tabs.drives.buttons.mount .workspace.tabs.files.buttons.view} {
-                if {![winfo ismapped $button] || [winfo height $button] < [winfo reqheight $button]} {
+            if {[winfo exists .workspace.tabs.drives]} {error "Mounts belong in their own dialog"}
+            set files .workspace.tabs.files
+            foreach button [list .workspace.close $files.filter.import $files.filter.importZIP $files.buttons.view \
+                    $files.buttons.export $files.buttons.exportZIP] {
+                if {![winfo ismapped $button] || [winfo height $button] < [winfo reqheight $button] ||
+                    [winfo width $button] < [winfo reqwidth $button] || [$button cget -style] ne "Launcher.PMButton"} {
                     error "Hidden workspace action $button"
                 }
             }
@@ -665,8 +724,23 @@ func checkWorkspaceLayout() error {
                 error "A deleted scrollbar owner retained a repeat timer"
             }
             set tree .workspace.tabs.files.table.rows
+            if {[$tree set 0 name] ne "A.TXT" || [$tree set 0 size] ne "1.0 KiB" ||
+                ![$files.buttons.export instate disabled]} {error "Unexpected file details"}
             $tree selection set 0
-            lassign [$tree bbox 1] x y w h
+            $files.filter.search insert 0 B.TXT
+            workspaceFilterFiles
+            if {[$tree children {}] ne "1" || [llength [$tree selection]] ||
+                ![$files.buttons.export instate disabled]} {error "A hidden row can still be exported"}
+            $files.filter.search delete 0 end
+            workspaceFilterFiles
+            update idletasks
+            $tree selection set 0
+            $tree see 1
+            update idletasks
+            if {[$tree bbox 1 name] eq ""} {
+                error "File list is clipped at [winfo geometry $tree] with rows [$tree children {}]"
+            }
+            lassign [$tree bbox 1 name] x y w h
             set x [expr {$x+$w/2}]
             workspaceViewFile $x 0
             if {$::workspaceChoice ne ""} {error "Header activated a file"}
@@ -703,7 +777,7 @@ func checkWorkspaceLayout() error {
         return err
     }
 
-    files := []WorkspaceFile{{Name: "C:\\A.TXT"}, {Name: "C:\\B.TXT"}}
+    files := []WorkspaceFile{{Name: "C:\\A.TXT", Size: oneKiB}, {Name: "C:\\B.TXT"}}
 
     //one warning for every mount letter in the drive picker
     warnings := strings.Repeat("Missing source directory\n", 'Z' - 'D' + 1)

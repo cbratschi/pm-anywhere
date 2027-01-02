@@ -3,7 +3,6 @@ package desktop
 import (
     "bytes"
     "encoding/hex"
-    "fmt"
     "image"
     _ "image/gif"
     _ "image/jpeg"
@@ -84,7 +83,7 @@ func ViewWorkspaceFile(name string, data []byte, theme string) error {
         "workspaceFileViewer",
         theme,
         name,
-        fmt.Sprintf("%d bytes", len(data)),
+        FormatFileSize(int64(len(data))),
         mode,
         contents,
         artwork,

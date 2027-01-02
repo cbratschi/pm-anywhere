@@ -4,7 +4,8 @@ array set ::launcherSize {
     .launcher {900 650}
     .archive {600 360}
     .system {660 460}
-    .workspace {900 640}
+    .workspace {760 496}
+    .recovery {600 360}
     .filePreview {760 520}
 }
 set ::launcherProgressWidth 180
@@ -13,10 +14,25 @@ set ::launcherFullPercent 100
 
 # Spacing in Tk pixels for Workplace actions and the file picker.
 set ::launcherActionGap 8
-set ::systemButtonGap 4
-set ::systemFieldGap 4
-set ::systemMarginX 12
-set ::systemMarginY 10
+set ::launcherSummaryGap 6
+
+# Layout distances in logical PM pels. The table can shrink to a few
+# records on small screens without pushing the actions below the frame.
+set ::launcherHeadingInset 3
+set ::launcherTableEdge 2
+set ::launcherPageInset 8
+set ::workspaceInset 10
+set ::workspaceControlGap 6
+set ::workspaceSearchInset 2
+set ::workspaceMinimumRows 3
+
+# Combo widths count characters. Leave room for the PM dropdown arrow.
+set ::workspaceFilterWidth 5
+set ::workspaceLetterWidth 4
+set ::workspaceAccessWidth 11
+
+# ManageWorkspace passes each file as its guest path and formatted size.
+set ::workspaceFileFields {path size}
 
 # Field order supplied to launcherAdd by the desktop bridge. Derive the
 # indexes used for partial updates from the same list used to unpack rows.
@@ -95,7 +111,12 @@ proc launcherStyle {theme} {
     ttk::style configure Launcher.TLabel -background $face -foreground black -font LauncherBody
     ttk::style configure Launcher.TButton -background $face -foreground black -font LauncherBody -padding {10 4} -borderwidth 2 -relief raised
     ttk::style configure Launcher.Treeview -background white -fieldbackground white -foreground black -rowheight [launcherPoints 25] -font LauncherBody
-    ttk::style configure Launcher.Treeview.Heading -font LauncherCaption
+    ttk::style configure Launcher.Treeview.Heading -font LauncherCaption -foreground black -background $face -relief raised -padding [launcherPoints $::launcherHeadingInset]
+    if {!$::launcherNative} {
+        ttk::style configure Launcher.Treeview -borderwidth [launcherPoints $::launcherTableEdge] -relief sunken -bordercolor #808080 \
+            -lightcolor white -darkcolor #808080 -padding 0
+        ttk::style map Launcher.Treeview.Heading -background [list active $face]
+    }
     ttk::style configure Launcher.TCheckbutton -font LauncherBody -background $face
     ttk::style map Launcher.Treeview -background [list selected $blue] -foreground {selected white}
 }
@@ -158,6 +179,7 @@ proc launcherSystem {window} {
     # A palette can lack keyboard focus after switching applications.
     # Route Escape to this owner without taking focus away from its fields.
     if {[focus] eq "" || [winfo toplevel [focus]] ne $window} {focus $icon}
+    if {$window eq ".launcher"} {launcherSessionCommand}
     set maximized [info exists ::launcherNormalGeometry($window)]
     $menu entryconfigure Restore -state [expr {$maximized ? "normal" : "disabled"}]
     $menu entryconfigure Maximize -state [expr {$maximized ? "disabled" : "normal"}]
@@ -189,7 +211,7 @@ proc launcherApplyButtons {} {
     ttk::style layout Launcher.PMButton {Button.label -sticky nswe}
     ttk::style configure Launcher.PMButton -padding 0 -borderwidth 0 -background $::launcherFace
     foreach page $::launcherPages {
-        foreach widget {buttons.open filter.file hint.system hint.installed buttons.favorite buttons.mount buttons.finder save form.view.body.showBase form.view.body.showCache} {
+        foreach widget {buttons.open filter.file hint.system hint.installed hint.prompt buttons.prompt buttons.favorite buttons.mount buttons.finder buttons.reset buttons.end save form.view.body.showBase form.view.body.showCache} {
             set button $page.$widget
             if {[winfo exists $button]} {launcherSetButton $button [$button cget -text]}
         }
@@ -218,6 +240,11 @@ proc launcherGeometry {window {contentHeight 0}} {
     set h [expr {min($availableHeight,max($minHeight,round($height*$::launcherScale)))}]
     set left [expr {$x+($availableWidth-$w)/2}]
     set top [expr {$y+($availableHeight-$h)/2}]
+    if {[info exists ::launcherOwnerBounds]} {
+        lassign $::launcherOwnerBounds px py pw ph
+        set left [expr {max($x,min($x+$availableWidth-$w,$px+($pw-$w)/2))}]
+        set top [expr {max($y,min($y+$availableHeight-$h,$py+($ph-$h)/2))}]
+    }
     wm geometry $window ${w}x${h}+$left+$top
 }
 
@@ -592,6 +619,7 @@ proc launcherFilter {c {preserve 0}} {
             set ::launcherSelection($c) ""
             $page.buttons.open configure -state disabled
             $page.buttons.favorite configure -state disabled
+            if {$::launcherAction($c) eq "manage"} {launcherWorkspaceSelection}
             $page.info.view yview moveto 0
             $body.icon configure -image ""
             $body.title configure -text [expr {$page eq ".launcher.tabs.favorites" ? "Your favorites" : "No matching programs"}]
@@ -730,11 +758,15 @@ proc launcherSelect {c id {takeFocus 1}} {
     $page.buttons.open configure -state normal
     launcherSetButton $page.buttons.favorite [expr {$favorite ? "Remove favorite" : "Add to favorites"}]
     $page.buttons.favorite configure -state normal
+    if {$::launcherAction($c) eq "manage"} {launcherWorkspaceSelection}
 }
 
 proc launcherActivate {c} {
     set id $::launcherSelection($c)
-    if {$id in $::launcherEnabled($c)} {set ::applicationChoice "$::launcherAction($c) $id"}
+    if {$id in $::launcherEnabled($c)} {
+        if {$::launcherAction($c) eq "manage" && [.launcher.tabs.files.buttons.open instate disabled]} {return}
+        set ::applicationChoice "$::launcherAction($c) $id"
+    }
 }
 proc launcherOpen {c id} {
     if {$id ni $::launcherEnabled($c)} {return}
@@ -744,6 +776,16 @@ proc launcherOpen {c id} {
 proc launcherShowWorkspace {c} {
     set id $::launcherSelection($c)
     if {$id ne ""} {set ::applicationChoice "show-workspace $id"}
+}
+proc launcherRecover {c} {
+    set id $::launcherSelection($c)
+    if {$id in $::launcherEnabled($c)} {set ::applicationChoice "recover $id"}
+}
+proc launcherPrompt {c} {
+    set id $::launcherSelection($c)
+    if {$id in $::launcherEnabled($c) && ![dict exists $::launcherActive $::launcherProgramKey($id)]} {
+        set ::applicationChoice "workspace-prompt $id"
+    }
 }
 proc launcherMountWorkspace {c} {
     set id $::launcherSelection($c)
@@ -848,19 +890,21 @@ proc launcherDriveHeader {header hint} {
     ttk::frame $header -style Launcher.TFrame
     ttk::button $header.system -style Launcher.TButton -text "Shared C:…" -command {set ::applicationChoice system}
     ttk::button $header.installed -style Launcher.TButton -text "Installed programs" -command launcherShowInstalled -state disabled
+    ttk::button $header.prompt -style Launcher.TButton -text "Command prompt…" -command {set ::applicationChoice system-prompt}
     label $header.summary -background $::launcherFace -foreground black -font LauncherBody -anchor w -justify left \
         -text "No programs installed. Open Shared C: to run an installer or register an EXE."
     bind $header.summary <Configure> {%W configure -wraplength %w}
     grid $header.system -row 0 -column 0 -sticky w -padx [list 0 $::launcherActionGap]
     grid $header.installed -row 0 -column 1 -sticky w -padx [list 0 $::launcherActionGap]
-    grid $header.summary -row 0 -column 2 -sticky ew
-    grid columnconfigure $header 2 -weight 1
+    grid $header.prompt -row 0 -column 2 -sticky w -padx [list 0 $::launcherActionGap]
+    grid $header.summary -row 0 -column 3 -sticky ew
+    grid columnconfigure $header 3 -weight 1
 
     label $header.private -background $::launcherFace -foreground black -font LauncherHeading -anchor w -text "Private workspaces"
     label $header.hint -background $::launcherFace -foreground black -font LauncherSmall -anchor w -justify left -text $hint
     bind $header.hint <Configure> {%W configure -wraplength %w}
-    grid $header.private -row 1 -column 0 -columnspan 3 -sticky ew -pady [list $::launcherActionGap 0]
-    grid $header.hint -row 2 -column 0 -columnspan 3 -sticky ew
+    grid $header.private -row 1 -column 0 -columnspan 4 -sticky ew -pady [list $::launcherActionGap 0]
+    grid $header.hint -row 2 -column 0 -columnspan 4 -sticky ew
 }
 
 proc launcherPage {page title hint action} {
@@ -928,11 +972,15 @@ proc launcherPage {page title hint action} {
     ttk::button $page.buttons.open -style Launcher.TButton -text [expr {$action eq "manage" ? "View / Export files…" : "Launch"}] -command [list launcherActivate $c] -state disabled
     pack $page.buttons.open -side right
     ttk::button $page.buttons.favorite -style Launcher.TButton -text "Add to favorites" -command [list launcherFavorite $c] -state disabled
-    pack $page.buttons.favorite -side right -padx {0 8}
+    pack $page.buttons.favorite -side right -padx [list 0 $::launcherActionGap]
     if {$action eq "manage"} {
         ttk::button $page.buttons.finder -style Launcher.TButton -text $::launcherFolderLabel -command [list launcherShowWorkspace $c]
         ttk::button $page.buttons.mount -style Launcher.TButton -text "Mount folder…" -command [list launcherMountWorkspace $c]
-        pack $page.buttons.finder $page.buttons.mount -side left -padx {0 8}
+        ttk::button $page.buttons.prompt -style Launcher.TButton -text "Command prompt…" -command [list launcherPrompt $c] -state disabled
+        pack forget $page.buttons.favorite
+        ttk::button $page.buttons.reset -style Launcher.TButton -text "Reset / Restore…" -command [list launcherRecover $c]
+        pack $page.buttons.finder $page.buttons.mount -side left -padx [list 0 $::launcherActionGap]
+        pack $page.buttons.prompt $page.buttons.reset -side right -padx [list 0 $::launcherActionGap]
     }
     return $c
 }
@@ -946,6 +994,158 @@ proc launcherSavePreferences {form} {
     set ::applicationChoice "settings $theme $language"
 }
 
+# The row identity is a per-launch token. A process number is never a command.
+proc launcherRunningPage {page} {
+    set ::launcherActive {}
+    set ::launcherSessionIDs {}
+    set ::launcherEnding {}
+    ttk::frame $page -style Launcher.TFrame -padding [launcherPoints $::launcherPageInset]
+    label $page.summary -background $::launcherFace -font LauncherHeading -anchor w -text "No running programs"
+    pack $page.summary -fill x -pady [list 0 $::launcherSummaryGap]
+    ttk::frame $page.buttons -style Launcher.TFrame
+    ttk::button $page.buttons.end -style Launcher.TButton -text "End session…" -state disabled -command launcherEndSession
+    pack $page.buttons.end -side right
+    pack $page.buttons -side bottom -fill x -pady [list $::launcherSummaryGap 0]
+    label $page.detail -background $::launcherFace -font LauncherBody -anchor w -justify left
+    bind $page.detail <Configure> {%W configure -wraplength %w}
+    pack $page.detail -side bottom -fill x -pady [list $::launcherSummaryGap 0]
+    ttk::frame $page.table -style Launcher.TFrame
+    set tree [launcherTree $page.table {drive started elapsed pid}]
+    foreach {column title width anchor} {
+        #0 Program 200 w
+        drive Workspace 136 w
+        started Started 154 w
+        elapsed Elapsed 110 e
+        pid {Host PID} 88 e
+    } {
+        $tree heading $column -text $title -anchor $anchor
+        $tree column $column -anchor $anchor -width [launcherPoints $width] -stretch [expr {$column eq "#0"}]
+    }
+    bind $tree <<TreeviewSelect>> launcherRunningSelection
+    pack $page.table -expand 1 -fill both
+}
+
+# Update in place to retain scrolling, focus and the exact selection.
+proc launcherSessions {failure args} {
+    set page .launcher.tabs.running
+    set tree $page.table.rows
+    set active {}
+    set ending {}
+    set seen {}
+    set count 0
+    set shared 0
+    set summary $::launcherDriveSummary
+    foreach {id key name scope start elapsed pid stopping} $args {
+        lappend seen $id
+        if {$scope ne "Desktop host"} {incr count}
+        if {$key ne ""} {dict incr active $key}
+        if {$scope in {"Shared C:" "Live C:" "Desktop host"}} {
+            set shared 1
+            if {$scope eq "Shared C:"} {
+                set summary "Shared C: is in use by $name. See Running for details."
+            } else {
+                set summary "The live desktop is using Shared C:. See Running for details."
+            }
+        }
+        if {$stopping} {
+            lappend ending $id
+            set elapsed "Ending…"
+        }
+        if {![$tree exists $id]} {$tree insert {} end -id $id}
+        $tree item $id -text $name -values [list $scope $start $elapsed $pid]
+    }
+    foreach id $::launcherSessionIDs {
+        if {$id ni $seen} {$tree delete $id}
+    }
+    set ::launcherSessionIDs $seen
+    set ::launcherActive $active
+    set ::launcherEnding $ending
+    .launcher.tabs.files.hint.summary configure -text $summary
+    set summary [expr {$count == 1 ? "1 running program" : "$count running programs"}]
+    if {!$count} {set summary "No running programs"}
+    if {$failure ne ""} {set summary "Running programs unavailable"}
+    $page.summary configure -text $summary
+    .launcher.status configure -text "$::launcherSummary    |    $summary"
+    .launcher.tabs.files.hint.system configure -state [expr {$shared ? "disabled" : "normal"}]
+    .launcher.tabs.files.hint.prompt configure -state [expr {$shared ? "disabled" : "normal"}]
+    launcherRunningSelection
+    if {$failure ne ""} {$page.detail configure -text $failure}
+    launcherWorkspaceSelection
+}
+
+proc launcherRunningSelection {} {
+    set page .launcher.tabs.running
+    set tree $page.table.rows
+    set id [lindex [$tree selection] 0]
+    set enabled [expr {$id in $::launcherSessionIDs && $id ni $::launcherEnding}]
+    $page.buttons.end configure -state [expr {$enabled ? "normal" : "disabled"}]
+    launcherSessionCommand
+    set text "Select a program to see how its files are saved."
+    if {$id in $::launcherSessionIDs} {
+        switch -- [$tree set $id drive] {
+            "Shared C:" {set text "Installed programs use the same saved files and settings, one at a time."}
+            "Live C:" {set text "Live programs share files, settings, text and the task list. Shared C: is saved when the last program closes."}
+            "Desktop host" {set text "This controls the whole live desktop. Ending it stops all its programs and discards changes to Shared C:."}
+            "Private C:" {set text "Files and settings belong to this program. Manage them in Files & Drives after closing it."}
+            default {set text "Temporary files are discarded when this session ends."}
+        }
+        append text " Close normally to save changes. Use End session only if the program stops responding."
+    }
+    $page.detail configure -text $text
+}
+
+# The application menu targets only a visible Running selection.
+proc launcherSessionCommand {} {
+    if {![winfo exists .launcher.menubar.apple]} {return}
+    set page .launcher.tabs.running
+    set enabled [expr {[lindex $::launcherPages $::launcherPageIndex] eq $page && ![$page.buttons.end instate disabled]}]
+    .launcher.menubar.apple entryconfigure "End session…" -state [expr {$enabled ? "normal" : "disabled"}]
+}
+
+proc launcherEndSession {} {
+    if {[lindex $::launcherPages $::launcherPageIndex] ne ".launcher.tabs.running"} {return}
+    set tree .launcher.tabs.running.table.rows
+    set id [lindex [$tree selection] 0]
+    if {$id ni $::launcherSessionIDs || $id in $::launcherEnding} {return}
+    set name [$tree item $id -text]
+    set question "End the session for $name?"
+    set detail "All its windows will close immediately. Unsaved changes may be lost."
+    set scope [lindex [$tree item $id -values] 0]
+    if {$scope eq "Desktop host"} {
+        set question "End every program on the live desktop?"
+        set detail "All shared windows will close. Shared C: will keep its last saved contents."
+    } elseif {$scope eq "Live C:"} {
+        set detail "Other programs keep running. Changes to Shared C: from all programs will be discarded at the end."
+    }
+    if {[tk_messageBox -parent .launcher -title "End session" -type yesno -icon warning -default no -message $question -detail $detail] eq "yes"} {
+        set ::applicationChoice "end-session $id"
+    }
+}
+
+# Files & Drives must never offer to edit a workspace that is already open.
+proc launcherWorkspaceSelection {} {
+    set page .launcher.tabs.files
+    set c $page.gallery.icons
+    set id $::launcherSelection($c)
+    set running [expr {$id ne "" && [dict exists $::launcherActive $::launcherProgramKey($id)]}]
+    set canEdit [expr {$id ne "" && !$running}]
+    foreach button {open mount reset prompt} {
+        if {[winfo exists $page.buttons.$button]} {
+            $page.buttons.$button configure -state [expr {$canEdit ? "normal" : "disabled"}]
+        }
+    }
+    $page.buttons.finder configure -state [expr {$id ne "" ? "normal" : "disabled"}]
+    set hint "Each program below has its own C: drive. Close it before managing files or mounting folders."
+    if {$running} {
+        if {[tk windowingsystem] eq "aqua"} {
+            set hint "In use. Choose Command prompt… in the running application’s menu next to the Apple logo."
+        } else {
+            set hint "In use. Choose Command prompt… in the running program’s system menu."
+        }
+    }
+    $page.hint.hint configure -text $hint
+}
+
 proc applicationPicker {theme lang base cache args} {
     set ::applicationChoice ""
     launcherStyle $theme
@@ -955,6 +1155,7 @@ proc applicationPicker {theme lang base cache args} {
     array unset ::launcherEnabled
     array unset ::launcherInfo
     array unset ::launcherStorage
+    array unset ::launcherProgramKey
     array unset ::launcherSelection
     array unset ::launcherAction
     array unset ::launcherCols
@@ -964,6 +1165,12 @@ proc applicationPicker {theme lang base cache args} {
     wm protocol .launcher WM_DELETE_WINDOW {set ::applicationChoice cancel}
     unset -nocomplain ::launcherNormalGeometry ::launcherBookBounds
     launcherChrome .launcher $theme "PM Anywhere — Workplace" {*}$::workspaceCaption
+    if {[tk windowingsystem] eq "aqua"} {
+        set actions [hostMenuBar .launcher.menubar]
+        $actions add command -label "Running programs" -command {launcherSelectPage .launcher.tabs.running}
+        $actions add command -label "End session…" -state disabled -command launcherEndSession
+        .launcher configure -menu .launcher.menubar
+    }
     canvas .launcher.tabs -background $::launcherFace -highlightthickness 0 -borderwidth 0 -takefocus 1
     set ::launcherClick ""
     bind .launcher.tabs <ButtonRelease-1> {set ::launcherClick [list %x %y]}
@@ -975,13 +1182,17 @@ proc applicationPicker {theme lang base cache args} {
     set favorites [launcherPage $t.favorites "Favorites" "Your favorite programs and tests, kept on this computer." launch]
     set demos [launcherPage $t.demos "Tests" "Select a test to see which OS/2 features it exercises." launch]
     set files [launcherPage $t.files "Files and drives" "Each program below has its own C: drive. Close it before managing files or mounting folders." manage]
-    set ::launcherPages [list $t.discover $t.apps $t.favorites $t.demos $t.files $t.settings $t.help]
+    launcherRunningPage $t.running
+    set ::launcherPages [list $t.discover $t.apps $t.favorites $t.demos $t.files $t.running $t.settings $t.help]
     set n 0
     set ::launcherInstalledCategory "Installed"
-    foreach {key name detail demo persistent shared icon features updated size status favorite lastStarted usage starts sizeBytes lastUnix usageSeconds download percent category tags recommended showcase} $args {
+    set hasLive 0
+    foreach {key name detail demo persistent shared live icon features updated size status favorite lastStarted usage starts sizeBytes lastUnix usageSeconds download percent category tags recommended showcase} $args {
+        set ::launcherProgramKey($n) $key
         # Derive the scope from the launch route, never from a catalog label.
         if {$shared} {
-            set ::launcherStorage($n) "Shared C:"
+            set ::launcherStorage($n) [expr {$live ? "Live C:" : "Shared C:"}]
+            if {$live} {set hasLive 1}
             set category $::launcherInstalledCategory
         } else {
             set ::launcherStorage($n) [expr {$persistent ? "Private C:" : "Temporary C:"}]
@@ -1005,9 +1216,14 @@ proc applicationPicker {theme lang base cache args} {
 
     if {$::launcherInstalledCategory in [$t.apps.filter.category.value cget -values]} {
         $t.files.hint.installed configure -state normal
-        $t.files.hint.summary configure -text "Installed programs share files and settings. Run one at a time."
+        if {$hasLive} {
+            $t.files.hint.summary configure -text "Start programs marked Live C: together. Close all of them to save."
+        } else {
+            $t.files.hint.summary configure -text "Installed programs share files and settings. Run one at a time."
+        }
     }
 
+    set ::launcherDriveSummary [$t.files.hint.summary cget -text]
     ttk::frame $t.settings -style Launcher.TFrame -padding 16
     label $t.settings.title -background $::launcherFace -font LauncherHeading -text "Application settings" -anchor w
     label $t.settings.subtitle -background $::launcherFace -font LauncherBody -text "Preferences for new guest windows. Saved across launches." -anchor w
@@ -1047,14 +1263,19 @@ proc applicationPicker {theme lang base cache args} {
     foreach {heading paragraph} {
         {How PM Anywhere works} {PM Anywhere runs original OS/2 Presentation Manager programs without booting OS/2. The x86 CPU runs in an emulator; PM Anywhere implements OS/2 services and displays each program in a native host window.}
         Programs {Double-click a program to launch it. Use Open program in the search row to choose an executable or archive. Each ordinary saved program has its own C: drive.}
-        {Shared C:} {In Files & Drives, choose Shared C: to install or register programs. Close the installer, then choose Installed programs. These shortcuts share writable files, settings and libraries. They run one at a time and do not share windows. Existing private shortcuts keep their own drives. Allow guest commands only for a trusted program that needs them. The grant expires when the program closes.}
+        {Shared C:} {In Files & Drives, choose Shared C: to install or register programs. Close the installer, then choose Installed programs. Installed shortcuts share writable files, settings and libraries. Programs marked Shared C: need the drive to themselves. Private shortcuts keep their own drives. Allow guest commands only for a trusted program that needs them. The grant expires when the program closes.}
         Tests {Select a diagnostic program to read its purpose. Transient tests start fresh.}
+        {Command prompt} {In Files & Drives, use the button beside Shared C: for installed programs or select a private workspace and use its own Command prompt button. While a program is running, use its application menu on macOS or its window menu on other systems. Type DIR to browse, a program name to start it, or EXIT to close the prompt.}
+        Running {See which programs are open, where their files live and how long they have been running. Close a program normally to save changes. If it stops responding, select its row and choose End session. All windows in that session close and unsaved changes can be lost.}
         {Favorites & usage} {Use Search and Sort to browse the local catalog. Favorite any program to keep it in Favorites. Starts, last started time and completed guest process runtime are recorded only on this computer. No keyboard or mouse activity or telemetry is collected. Forced exits may not record their elapsed time.}
         {Files & Drives} {Import and export saved virtual files while the guest is closed. Drives D: through Z: may be mapped to explicitly chosen host folders. Read-only is the default; read-write mappings synchronize on normal exit or on request from the Drives menu. Conflicts retain pending guest changes.}
         {Extended attributes} {OS/2 extended attributes are stored privately with guest files, not converted into host metadata. Mounted-volume metadata is currently application-specific.}
         Settings {Choose the OS/2 theme and interface language. Settings and saved workspaces survive restart. Compatibility is developing; not every OS/2 API or program is supported.}
     } {
         $t.help.body insert end "$heading\n" heading "$paragraph\n\n" paragraph
+        if {$hasLive && $heading eq "Shared C:"} {
+            $t.help.body insert end "Live C:\n" heading "Start two Live C: programs from this Workplace to share windows, the task list and clipboard text. Close all of them normally to save the drive. Ending one session discards this group's changes when the last program closes. The Desktop host row stops the entire group.\n\n" paragraph
+        }
     }
     $t.help.body configure -state disabled
     pack $t.help.scroll -side right -fill y
@@ -1062,6 +1283,7 @@ proc applicationPicker {theme lang base cache args} {
 
     pack $t -fill both -expand 1 -padx 5 -pady 5
     label .launcher.status -background $::launcherFace -foreground black -font LauncherSmall -relief sunken -borderwidth 1 -anchor w -padx 5 -text "Native PM runtime    |    [llength $::launcherIDs($apps)] programs    |    [llength $::launcherIDs($demos)] tests"
+    set ::launcherSummary [.launcher.status cget -text]
     pack .launcher.status -fill x -padx 5 -pady {0 4}
     set ::launcherPageIndex 0
     if {[info exists ::launcherTab] && $::launcherTab < [llength $::launcherPages]} {set ::launcherPageIndex $::launcherTab}
@@ -1161,89 +1383,141 @@ proc systemSelect {action {x {}} {y {}}} {
     }
     if {$row eq ""} {return}
     if {$action eq "register"} {
-        set detail [.system.name.title get]
+        if {[.system.name.register instate disabled]} {return}
+        set detail [string trim [.system.name.title get]]
+        if {$detail eq ""} {focus .system.name.title; return}
     } else {
-        set detail [expr {$::systemCommands ? "commands" : "normal"}]
+        set detail [expr {$::systemCommands && $row eq $::systemSelected ? "commands" : "normal"}]
     }
     set ::systemChoice "$action\n$row\n$detail"
 }
 
-# Reuse the native Workplace frame, PM buttons and scrolling list for
-# guest files and for the program chooser when associations overlap.
-proc systemPicker {theme document args} {
+# A filtered row keeps its original guest file index. Clearing a selection
+# also clears the per-launch command grant before another file can run.
+proc systemUpdateSelection {} {
+    set tree .system.list.rows
+    set row [lindex [$tree selection] 0]
+    .system.commands.open configure -state [expr {$row eq "" ? "disabled" : "normal"}]
+    if {![winfo exists .system.name]} {return}
+    if {$row ne "" && $row eq $::systemSelected} {return}
+    set ::systemSelected $row
+    set ::systemCommands 0
+    set path [expr {$row eq "" ? "" : [$tree item $row -text]}]
+    set leaf [lindex [split $path "\\"] end]
+    set program [string equal -nocase [file extension $leaf] ".exe"]
+    .system.name.title configure -state normal
+    .system.name.title delete 0 end
+    if {$program} {.system.name.title insert end [file rootname $leaf]}
+    set access [expr {$program ? "normal" : "disabled"}]
+    .system.name.title configure -state $access
+    .system.name.register configure -state $access
+    .system.allow configure -state [expr {$row eq "" ? "disabled" : "normal"}]
+}
+
+# Keep literal search, column layout and keyboard interaction consistent
+# with a private workspace. The separate Open with picker only lists handlers.
+proc systemFilter {} {
+    set tree .system.list.rows
+    workspaceMatchFiles $tree $::systemRows All [.system.filter.search get]
+    if {![llength [$tree selection]]} {
+        set first [lindex [$tree children {}] 0]
+        if {$first ne ""} {
+            $tree selection set $first
+            $tree focus $first
+        }
+    }
+    systemUpdateSelection
+}
+
+# Size the shared-drive controls with the same logical units and WC_BUTTON
+# artwork as Files & Drives. Only the file picker can authorize commands.
+proc systemPicker {theme document selected args} {
     set ::systemChoice ""
     set ::systemCommands 0
+    set ::systemSelected ""
+    set ::systemRows {}
     launcherStyle $theme
     unset -nocomplain ::launcherNormalGeometry
     toplevel .system
     wm withdraw .system
-    set title "Shared C:"
-    if {$document ne ""} {set title "Open with"}
+    set title [expr {$document eq "" ? "Shared C:" : "Open with"}]
+    set inset [launcherPoints $::workspaceInset]
+    set gap [launcherPoints $::workspaceControlGap]
     .system configure -background $::launcherFace
     wm title .system $title
     wm protocol .system WM_DELETE_WINDOW {set ::systemChoice cancel}
     launcherChrome .system $theme $title {*}$::workspaceCaption {set ::systemChoice cancel}
 
     ttk::frame .system.commands -style Launcher.TFrame
-    foreach {id caption command} {
-        open "Open" {systemSelect open}
-        import "Import files…" systemImport
-        register "Register" {systemSelect register}
-        back "Back" {set ::systemChoice cancel}
-    } {
-        if {$document ne "" && $id in {import register}} {continue}
-        set button .system.commands.$id
-        ttk::button $button -text $caption -style Launcher.TButton -command $command
-        launcherSetButton $button $caption
-        pack $button -side left -padx $::systemButtonGap
-    }
-    pack .system.commands -side bottom -anchor e -padx $::launcherActionGap -pady $::systemMarginY
+    workspaceButton .system.commands.open "Open" {systemSelect open}
+    workspaceButton .system.commands.close "Close" {set ::systemChoice cancel}
+    pack .system.commands.open -side left
+    pack .system.commands.close -side left -padx [list $gap 0]
+    pack .system.commands -side bottom -anchor e -padx $inset -pady $inset
 
     ttk::frame .system.list -style Launcher.TFrame
-    set tree [launcherTree .system.list {}]
     if {$document eq ""} {
-        $tree heading #0 -text "Installed files"
-        set hint "Import files, then run an installer or register an EXE.\nAfter closing the installer, choose Files & Drives → Installed programs."
-        ttk::frame .system.name -style Launcher.TFrame
-        ttk::label .system.name.label -text "Program title" -style Launcher.TLabel
-        ttk::entry .system.name.title
-        pack .system.name.label -side left -padx [list 0 $::launcherActionGap]
-        pack .system.name.title -side left -fill x -expand 1
-        pack .system.name -side bottom -fill x -padx $::systemMarginX -pady $::systemFieldGap
-        checkbutton .system.allow -text "Allow guest commands for this launch (trusted programs only)" \
-            -variable ::systemCommands -background $::launcherFace -highlightthickness 0
-        pack .system.allow -side bottom -anchor w -padx $::systemMarginX -pady $::systemFieldGap
-        bind $tree <<TreeviewSelect>> {
-            set row [lindex [%W selection] 0]
-            if {$row ne ""} {
-                set path [string map {\\ /} [%W item $row -text]]
-                .system.name.title delete 0 end
-                .system.name.title insert end [file rootname [file tail $path]]
-                .system.commands.register configure -state [expr {[string equal -nocase [file extension $path] ".exe"] ? "normal" : "disabled"}]
-            }
+        ttk::frame .system.filter -style Launcher.TFrame
+        ttk::label .system.filter.label -style Launcher.TLabel -text "Find:"
+        workspaceEntry .system.filter.search
+        workspaceButton .system.filter.import "Import files…" systemImport
+        pack .system.filter.label -side left
+        pack .system.filter.import -side right
+        pack .system.filter.search -side left -fill x -expand 1 -padx $gap -ipady [launcherPoints $::workspaceSearchInset]
+        pack .system.filter -side top -fill x -padx $inset -pady $gap
+        set tree [workspaceTable .system.list]
+        bind .system.filter.search <KeyRelease> systemFilter
+        bind .system.filter.search <Down> [list focus $tree]
+        bind .system.filter.search <Return> {systemSelect open; break}
+
+        ttk::checkbutton .system.allow -style Launcher.TCheckbutton -variable ::systemCommands \
+            -text "Allow guest commands for this launch (trusted programs only)"
+        if {!$::launcherNative} {
+            ttk::style layout Launcher.TCheckbutton {Checkbutton.focus -sticky nswe -children {Checkbutton.label -sticky nswe}}
+            .system.allow configure -compound left -image {pmLauncherCheckOff selected pmLauncherCheckOn}
         }
+        pack .system.allow -side bottom -anchor w -padx $inset
+        ttk::frame .system.name -style Launcher.TFrame
+        ttk::label .system.name.label -text "Program title:" -style Launcher.TLabel
+        workspaceEntry .system.name.title
+        workspaceButton .system.name.register "Add to Programs" {systemSelect register}
+        pack .system.name.label -side left
+        pack .system.name.register -side right
+        pack .system.name.title -side left -fill x -expand 1 -padx $gap -ipady [launcherPoints $::workspaceSearchInset]
+        pack .system.name -side bottom -fill x -padx $inset -pady $gap
+        bind .system.name.title <Return> {systemSelect register; break}
     } else {
-        set hint $document
-        $tree heading #0 -text "Registered programs"
+        ttk::label .system.hint -style Launcher.TLabel -text $document -anchor w
+        pack .system.hint -side top -fill x -padx $inset -pady $gap
+        set tree [launcherTree .system.list {}]
+        $tree heading #0 -text "Registered programs" -anchor w
     }
-    ttk::label .system.hint -style Launcher.TLabel -justify left -text $hint
-    pack .system.hint -side top -anchor w -padx $::systemMarginX -pady [list $::systemMarginY 0]
+
     set row 0
-    foreach item $args {
-        $tree insert {} end -id $row -text $item
+    set current 0
+    foreach {path size} $args {
+        if {$document eq ""} {
+            workspaceAddFile $tree $row $path $size
+        } else {
+            $tree insert {} end -id $row -text $path
+        }
+        if {[string equal -nocase $selected $path]} {set current $row}
+        lappend ::systemRows $row
         incr row
     }
-    if {$row} {
-        $tree selection set 0
-        $tree focus 0
-    }
+    bind $tree <<TreeviewSelect>> systemUpdateSelection
     bind $tree <Double-1> {systemSelect open %x %y}
     bind $tree <Return> {systemSelect open; break}
     bind .system <Escape> {set ::systemChoice cancel}
-    pack .system.list -fill both -expand 1 -padx $::systemMarginX -pady $::systemMarginY
-
+    pack .system.list -fill both -expand 1 -padx $inset -pady $gap
     launcherGeometry .system
     wm deiconify .system
+    if {$row} {
+        $tree selection set $current
+        $tree focus $current
+        $tree see $current
+    }
+    systemUpdateSelection
     focus $tree
 }
 
@@ -1296,25 +1570,111 @@ proc archivePicker {theme name args} {
     focus $tree
 }
 
-# The workspace dialog is opened under the exclusive profile lock. It only
-# returns explicit selections; the Go manager validates and executes them.
+# A reset archives the entire private volume. Never ask a user to edit a
+# profile directory, remove a database or reconnect the original host folder.
+proc recoveryPicker {theme name current interrupted args} {
+    set ::recoveryChoice ""
+    launcherStyle $theme
+    toplevel .recovery
+    wm withdraw .recovery
+    set title "$name — Private workspace"
+    .recovery configure -background $::launcherFace
+    wm title .recovery $title
+    wm protocol .recovery WM_DELETE_WINDOW {set ::recoveryChoice cancel}
+    launcherChrome .recovery $theme $title {*}$::workspaceCaption {set ::recoveryChoice cancel}
+    set margin [launcherPoints $::workspaceInset]
+    set summary "A reset saves your files, settings and folder connections. The next launch starts fresh. Host folders stay untouched."
+    if {!$current} {set summary "The next launch starts fresh. Choose a saved copy below to bring back your previous files and settings."}
+    if {!$current && ![llength $args]} {set summary "There is no saved workspace yet. Launch the program to create one."}
+    if {$interrupted} {set summary "An earlier reset or restore was interrupted. Choose Finish to complete it before opening this program."}
+    label .recovery.summary -text $summary -background $::launcherFace -font LauncherBody -justify left -anchor w
+    bind .recovery.summary <Configure> {%W configure -wraplength %w}
+    pack .recovery.summary -fill x -padx $margin -pady $margin
+    ttk::frame .recovery.actions -style Launcher.TFrame
+    set buttons .recovery.actions
+    foreach {id label command} {
+        reset "Reset workspace…" {recoveryConfirm reset}
+        restore "Restore…" {recoveryConfirm restore}
+        finish "Finish…" {recoveryConfirm finish}
+        close "Close" {set ::recoveryChoice cancel}
+    } {
+        ttk::button $buttons.$id -command $command -style Launcher.TButton
+        launcherSetButton $buttons.$id $label
+    }
+    if {$interrupted} {
+        pack $buttons.finish -side left
+    } else {
+        pack $buttons.reset $buttons.restore -side left -padx [list 0 $margin]
+        if {!$current} {$buttons.reset configure -state disabled}
+        $buttons.restore configure -state disabled
+    }
+    pack $buttons.close -side right
+    pack $buttons -side bottom -fill x -padx $margin -pady $margin
+    ttk::frame .recovery.list -style Launcher.TFrame
+    set tree [launcherTree .recovery.list {}]
+    $tree heading #0 -text "Saved copies" -anchor w
+    foreach stamp $args {
+        $tree insert {} end -id [llength [$tree children {}]] -text $stamp
+    }
+    if {!$interrupted} {
+        bind $tree <<TreeviewSelect>> {
+            .recovery.actions.restore configure -state [expr {[llength [%W selection]] ? "normal" : "disabled"}]
+        }
+    }
+    pack .recovery.list -expand 1 -fill both -padx $margin
+    bind .recovery <Escape> {set ::recoveryChoice cancel}
+    launcherGeometry .recovery
+    wm deiconify .recovery
+    focus $buttons.close
+}
+
+proc recoveryConfirm {action} {
+    switch -- $action {
+        reset {
+            set question "Reset this private workspace?"
+            set note "You can restore the saved copy here later. The next launch uses the original program files."
+        }
+        restore {
+            set tree .recovery.list.rows
+            set row [lindex [$tree selection] 0]
+            if {$row eq ""} {return}
+            set question "Restore the copy from [$tree item $row -text]?"
+            set note "Your current workspace will be saved first. This also restores the saved folder connections and access modes."
+            set action "restore $row"
+        }
+        finish {
+            set question "Finish the interrupted operation?"
+            set note "This completes the move of your workspace files without writing to mounted folders."
+        }
+        default {return}
+    }
+    if {[tk_messageBox -parent .recovery -type yesno -icon warning -default no -message $question -detail $note] eq "yes"} {
+        set ::recoveryChoice $action
+    }
+}
+
+# The file and mount commands each open one task-specific dialog. Row IDs
+# remain bound to the original snapshot, even when a filter hides a file.
 proc workspacePicker {theme name legacy prepared mountFirst warnings count args} {
     set ::workspaceChoice ""
     launcherStyle $theme
     unset -nocomplain ::launcherNormalGeometry
     toplevel .workspace
-    if {!$::launcherNative} {wm withdraw .workspace}
+    wm withdraw .workspace
     .workspace configure -background $::launcherFace
-    wm title .workspace "$name — Workspace"
+    set task [expr {$mountFirst ? "Mounted folders" : "Files"}]
+    set title "$name — $task"
+    wm title .workspace $title
     wm protocol .workspace WM_DELETE_WINDOW {set ::workspaceChoice cancel}
-    launcherChrome .workspace $theme "$name — Workspace" {*}$::workspaceCaption {set ::workspaceChoice cancel}
-    ttk::label .workspace.title -style Launcher.TLabel -text "$name — Saved workspace" -font LauncherHeading
-    pack .workspace.title -anchor w -padx 12 -pady 10
-    ttk::frame .workspace.tabs -style Launcher.TFrame
-    if {$prepared} {label .workspace.note -background $::launcherFace -text "Mount folders before first launch. C: files are created when the program runs." -font LauncherSmall -anchor w; pack .workspace.note -fill x -padx 12}
+    launcherChrome .workspace $theme $title {*}$::workspaceCaption {set ::workspaceChoice cancel}
+    set margin [launcherPoints $::workspaceInset]
+    set gap [launcherPoints $::workspaceControlGap]
+    if {$prepared} {
+        label .workspace.note -background $::launcherFace -text "Private C: is created on first launch." -font LauncherBody -anchor w
+        pack .workspace.note -fill x -padx $margin -pady [list $gap 0]
+    }
     if {$warnings ne ""} {
-        # Bound notices to two visible lines so even a full set of
-        # unresolved drives leaves the relinking actions reachable.
+        # Bound missing or unresolved mount notices, leaving room for actions.
         set notice .workspace.warning
         ttk::frame $notice -style Launcher.TFrame
         text $notice.text -height 2 -wrap word -font LauncherBody -background $::launcherFace \
@@ -1324,131 +1684,245 @@ proc workspacePicker {theme name legacy prepared mountFirst warnings count args}
         $notice.text configure -state disabled
         pack $notice.scroll -side right -fill y
         pack $notice.text -fill x -expand 1
-        pack $notice -fill x -padx 12
+        pack $notice -fill x -padx $margin -pady [list $gap 0]
     }
     set t .workspace.tabs
-    ttk::frame $t.files -style Launcher.TFrame -padding 10
-    ttk::frame $t.files.table -style Launcher.TFrame
-    label $t.files.heading -background $::launcherFace -font LauncherHeading -text "Virtual files" -anchor w
-    pack $t.files.heading -anchor w
-    ttk::frame $t.files.filter -style Launcher.TFrame
-    label $t.files.filter.label -background $::launcherFace -font LauncherBody -text "Drive:"
-    launcherCombo $t.files.filter.drive drive -width 5 -values {All C: D: E: F: G: H: I: J: K: L: M: N: O: P: Q: R: S: T: U: V: W: X: Y: Z:}
-    $t.files.filter.drive.value current 0
-    label $t.files.filter.searchLabel -background $::launcherFace -font LauncherBody -text "Find file:"
-    ttk::entry $t.files.filter.search -font LauncherBody
-    pack $t.files.filter.label $t.files.filter.drive $t.files.filter.searchLabel -side left -padx {0 8}
-    pack $t.files.filter.search -side left -fill x -expand 1
-    pack $t.files.filter -fill x -pady 4
-    set tree [launcherTree $t.files.table {size}]
-    # Reserve two rows and let pack assign the remaining height after
-    # the drive controls and footer have received their requested space.
-    $tree configure -height 2
-    $tree heading #0 -text "Name and virtual path"
-    $tree heading size -text "Bytes"
-    $tree column #0 -width 550
-    $tree column size -width 100 -anchor e
-    set ::workspaceRows {}
-    for {set i 0} {$i<$count} {incr i} {
-        lassign [lrange $args [expr {$i*2}] [expr {$i*2+1}]] path size
-        $tree insert {} end -id $i -text $path -values [list $size]
-        lappend ::workspaceRows $i
+    ttk::frame $t -style Launcher.TFrame
+    ttk::button .workspace.close -style Launcher.TButton -text "Close" -command {set ::workspaceChoice cancel}
+    launcherSetButton .workspace.close "Close"
+    set split [expr {$count * [llength $::workspaceFileFields]}]
+    set mounts [lrange $args $split end]
+    if {$mountFirst} {
+        workspaceDrivePicker $t.drives $mounts
+        set target $t.drives.buttons.letter.value
+    } else {
+        workspaceFilePicker $t.files [lrange $args 0 [expr {$split-1}]] $mounts $legacy $prepared
+        set target $t.files.filter.search
     }
-    bind $t.files.filter.drive.value <<ComboboxSelected>> workspaceFilterFiles
-    bind $t.files.filter.search <KeyRelease> workspaceFilterFiles
-    bind $tree <Double-1> {workspaceViewFile %x %y}
-    bind $tree <Return> workspaceViewFile
-    ttk::frame $t.files.buttons -style Launcher.TFrame
-    ttk::button $t.files.buttons.import -style Launcher.TButton -text "Import file…" -command {
-        set path [tk_getOpenFile -parent .workspace]
-        if {$path ne ""} {set ::workspaceChoice "import $path"}
+    if {!$mountFirst && $legacy} {
+        pack .workspace.close -side bottom -anchor e -padx $margin -pady [list 0 $margin]
+    } else {
+        set actions [expr {$mountFirst ? "$t.drives.actions" : "$t.files.buttons"}]
+        pack .workspace.close -in $actions -side right
+        raise .workspace.close
     }
-    ttk::button $t.files.buttons.view -style Launcher.TButton -text "View file…" -command workspaceViewFile
-    ttk::button $t.files.buttons.importZIP -style Launcher.TButton -text "Import ZIP…" -command {
-        set path [tk_getOpenFile -parent .workspace -filetypes {{{ZIP archives} {.zip .ZIP}}}]
-        if {$path ne ""} {set ::workspaceChoice "importZIP $path"}
+    pack $t -fill both -expand 1 -padx $margin -pady $margin
+    bind .workspace <Escape> {set ::workspaceChoice cancel}
+    update idletasks
+    launcherGeometry .workspace [winfo reqheight .workspace]
+    wm deiconify .workspace
+    focus $target
+}
+
+# All actions use the same WC_BUTTON surfaces as the Workplace.
+proc workspaceButton {widget caption command} {
+    ttk::button $widget -style Launcher.TButton -command $command
+    launcherSetButton $widget $caption
+}
+
+# Share the Workplace entry font and inset with file and program fields.
+proc workspaceEntry {field} {
+    entry $field -background white -foreground black -font LauncherBody -relief sunken -highlightthickness 0
+}
+
+# Use the same name, folder and right-aligned size columns on both drives.
+proc workspaceTable {table} {
+    set tree [launcherTree $table {name folder size}]
+    $tree configure -show headings -height $::workspaceMinimumRows
+    # Start inside the narrowest picker's client area, leaving the scrollbar
+    # and frame outside the columns. Tk distributes spare space to the paths.
+    foreach {column label width align stretch} {
+        name Name 178 w 1
+        folder Folder 230 w 1
+        size Size 134 e 0
+    } {
+        $tree heading $column -text $label -anchor $align
+        $tree column $column -width [launcherPoints $width] -anchor $align -stretch $stretch
     }
-    ttk::button $t.files.buttons.export -style Launcher.TButton -text "Export file…" -command {workspaceExport export}
-    ttk::button $t.files.buttons.exportZIP -style Launcher.TButton -text "ZIP + EAs…" -command {workspaceExport exportZIP}
-    ttk::button $t.files.buttons.finder -style Launcher.TButton -text $::launcherFolderLabel -command {
-        if {$::workspaceLegacy} {
-            if {[tk_messageBox -parent .workspace -type yesno -icon question -message "Convert this legacy workspace to real C: files and SQLite metadata? The complete original image is retained in a verified compressed backup."] eq "yes"} {set ::workspaceChoice migrate}
+    return $tree
+}
+
+# Retain the full path outside the visible columns for selection and filtering.
+proc workspaceAddFile {tree index path size} {
+    set slash [string last "\\" $path]
+    set name [string range $path [expr {$slash+1}] end]
+    set folder [string range $path 0 $slash]
+    $tree insert {} end -id $index -text $path -values [list $name $folder $size]
+}
+
+# Keep the original row identifiers stable across literal searches.
+proc workspaceMatchFiles {tree rows drive search} {
+    set query [string tolower $search]
+    foreach id $rows {
+        set name [$tree item $id -text]
+        if {($drive eq "All" || [string match "$drive*" $name]) &&
+            ($query eq "" || [string first $query [string tolower $name]] >= 0)} {
+            $tree move $id {} end
         } else {
-            set ::workspaceChoice show
+            $tree selection remove $id
+            $tree detach $id
         }
     }
-    set ::workspaceLegacy $legacy
+}
+
+proc workspaceFilePicker {page files mounts legacy prepared} {
+    set gap [launcherPoints $::workspaceControlGap]
+    set filter $page.filter
+    set buttons $page.buttons
+    set drives {All C:}
+    foreach {letter folder rw pending} $mounts {lappend drives "$letter:"}
+    ttk::frame $page -style Launcher.TFrame
+    ttk::frame $filter -style Launcher.TFrame
+    label $filter.label -background $::launcherFace -font LauncherBody -text "Drive:"
+    launcherCombo $filter.drive drive -width $::workspaceFilterWidth -values $drives
+    $filter.drive.value current 0
+    label $filter.searchLabel -background $::launcherFace -font LauncherBody -text "Find:"
+    workspaceEntry $filter.search
+    workspaceButton $filter.import "Import file…" {workspaceImport import}
+    workspaceButton $filter.importZIP "Import ZIP…" {workspaceImport importZIP}
     if {$prepared} {
-        $t.files.buttons.import configure -state disabled
-        $t.files.buttons.importZIP configure -state disabled
+        $filter.import configure -state disabled
+        $filter.importZIP configure -state disabled
     }
-    pack $t.files.buttons.view $t.files.buttons.import $t.files.buttons.importZIP \
-        $t.files.buttons.export $t.files.buttons.exportZIP $t.files.buttons.finder -side left -padx {0 8}
-    pack $t.files.buttons -side bottom -fill x -pady 8
-    pack $t.files.table -fill both -expand 1
-    pack $t.files -fill both -expand 1 -pady {0 4}
-    ttk::frame $t.drives -style Launcher.TFrame -padding 10
-    label $t.drives.heading -background $::launcherFace -font LauncherHeading -text "Host directory mounts" -anchor w
-    pack $t.drives.heading -anchor w
-    ttk::label $t.drives.hint -style Launcher.TLabel -text "Read-only by default. Read-write changes sync from the guest explicitly or on normal exit." -wraplength 800
-    pack $t.drives.hint -anchor w -pady {0 8}
-    ttk::frame $t.drives.table -style Launcher.TFrame
-    set tree [launcherTree $t.drives.table {mode folder}]
-    $tree configure -height 4
-    $tree heading #0 -text Drive
-    $tree heading mode -text Access
-    $tree heading folder -text "Host folder"
-    $tree column #0 -width 65
-    $tree column mode -width 130
-    $tree column folder -width 475
-    foreach {letter folder rw pending} [lrange $args [expr {$count*2}] end] {
-        set mode [expr {$rw ? "Read-write" : "Read-only"}]
-        if {$pending} {append mode " (pending)"}
-        $tree insert {} end -id $letter -text "$letter:" -values [list $mode $folder]
+    pack $filter.label $filter.drive $filter.searchLabel -side left -padx [list 0 $gap]
+    pack $filter.importZIP $filter.import -side right -padx [list $gap 0]
+    pack $filter.search -side left -fill x -expand 1 -ipady [launcherPoints $::workspaceSearchInset]
+    pack $filter -fill x -pady [list 0 $gap]
+    ttk::frame $buttons -style Launcher.TFrame
+    workspaceButton $buttons.view "View file…" workspaceViewFile
+    workspaceButton $buttons.export "Export file…" {workspaceExport export}
+    workspaceButton $buttons.exportZIP "ZIP + EAs…" {workspaceExport exportZIP}
+    pack $buttons.view $buttons.export $buttons.exportZIP -side left -padx [list 0 $gap]
+    if {$legacy} {
+        workspaceButton $buttons.finder $::launcherFolderLabel {
+            if {[tk_messageBox -parent .workspace -type yesno -icon question -default no \
+                    -message "Convert this workspace to real C: files and SQLite metadata?" \
+                    -detail "A verified compressed copy of the complete original is retained."] eq "yes"} {
+                set ::workspaceChoice migrate
+            }
+        }
+        pack $buttons.finder -side right
     }
-    ttk::frame $t.drives.buttons -style Launcher.TFrame
-    launcherCombo $t.drives.buttons.letter letter -width 4 -values {D E F G H I J K L M N O P Q R S T U V W X Y Z}
-    $t.drives.buttons.letter.value current 0
-    set ::workspaceRW 0
-    ttk::checkbutton $t.drives.buttons.rw -style Launcher.TCheckbutton -text "Read-write" -variable ::workspaceRW
-    ttk::button $t.drives.buttons.mount -style Launcher.TButton -text "Choose folder…" -command {
-        set letter [.workspace.tabs.drives.buttons.letter.value get]
-        set folder [tk_chooseDirectory -parent .workspace -mustexist 1]
-        if {$folder ne ""} {
-            set tree .workspace.tabs.drives.table.rows
-            if {[$tree exists $letter] && [tk_messageBox -parent .workspace -type yesno -message "Replace the saved mapping for drive $letter:?"] ne "yes"} {return}
-            set ::workspaceChoice "mount $letter [expr {$::workspaceRW ? "rw" : "ro"}] $folder"
+    pack $buttons -side bottom -fill x -pady [list $gap 0]
+    label $page.status -background $::launcherFace -foreground black -font LauncherSmall -anchor w -relief sunken -borderwidth 1
+    pack $page.status -side bottom -fill x -pady [list $gap 0]
+    ttk::frame $page.table -style Launcher.TFrame
+    set tree [workspaceTable $page.table]
+    set ::workspaceRows {}
+    set index 0
+    foreach {path size} $files {
+        workspaceAddFile $tree $index $path $size
+        lappend ::workspaceRows $index
+        incr index
+    }
+    bind $filter.drive.value <<ComboboxSelected>> workspaceFilterFiles
+    bind $filter.search <KeyRelease> workspaceFilterFiles
+    bind $filter.search <Down> [list focus $tree]
+    bind $tree <<TreeviewSelect>> workspaceFileSelection
+    bind $tree <Double-1> {workspaceViewFile %x %y}
+    bind $tree <Return> {workspaceViewFile; break}
+    pack $page.table -fill both -expand 1
+    pack $page -fill both -expand 1
+    workspaceFileSelection
+}
+
+proc workspaceFileSelection {} {
+    set page .workspace.tabs.files
+    set tree $page.table.rows
+    set rows [$tree children {}]
+    set selected [lindex [$tree selection] 0]
+    set enabled [expr {$selected ne "" && $selected in $rows}]
+    foreach name {view export exportZIP} {
+        $page.buttons.$name configure -state [expr {$enabled ? "normal" : "disabled"}]
+    }
+    set count [llength $rows]
+    set summary [expr {$count == 1 ? "1 file" : "$count files"}]
+    if {$enabled} {
+        append summary "   |   [$tree item $selected -text]"
+    } elseif {$count} {
+        append summary "   |   Select a file to view or export it. ZIP preserves OS/2 extended attributes."
+    } else {
+        set summary [expr {[llength $::workspaceRows] ? "No matching files." : "No saved files."}]
+    }
+    $page.status configure -text " $summary"
+}
+
+proc workspaceImport {action} {
+    if {$action eq "importZIP"} {
+        set path [tk_getOpenFile -parent .workspace -filetypes {{{ZIP archives} {.zip .ZIP}}}]
+    } else {
+        set path [tk_getOpenFile -parent .workspace]
+    }
+    if {$path ne ""} {set ::workspaceChoice "$action $path"}
+}
+
+proc workspaceDrivePicker {page mounts} {
+    set gap [launcherPoints $::workspaceControlGap]
+    set buttons $page.buttons
+    set actions $page.actions
+    ttk::frame $page -style Launcher.TFrame
+    ttk::label $page.hint -style Launcher.TLabel -text "Mount a folder for this program only. Read-write changes sync on request or on normal exit." -anchor w
+    bind $page.hint <Configure> {%W configure -wraplength %w}
+    pack $page.hint -fill x -pady [list 0 $gap]
+    ttk::frame $buttons -style Launcher.TFrame
+    label $buttons.label -font LauncherBody -background $::launcherFace -text "Drive:"
+    launcherCombo $buttons.letter letter -width $::workspaceLetterWidth -values {D E F G H I J K L M N O P Q R S T U V W X Y Z}
+    $buttons.letter.value current 0
+    launcherCombo $buttons.access category -width $::workspaceAccessWidth -values {Read-only Read-write}
+    $buttons.access.value current 0
+    workspaceButton $buttons.mount "Choose folder…" workspaceChooseFolder
+    pack $buttons.label $buttons.letter $buttons.access $buttons.mount -side left -padx [list 0 $gap]
+    pack $buttons -fill x -pady [list 0 $gap]
+    ttk::frame $actions -style Launcher.TFrame
+    workspaceButton $actions.forget "Forget mapping" {
+        set row [lindex [.workspace.tabs.drives.table.rows selection] 0]
+        if {$row ne "" && [tk_messageBox -parent .workspace -type yesno -default no \
+                -message "Forget drive $row:?" -detail "The host folder and files will stay in place."] eq "yes"} {
+            set ::workspaceChoice "forget $row"
         }
     }
-    ttk::button $t.drives.buttons.forget -style Launcher.TButton -text "Forget mapping" -command {
-        set row [lindex [.workspace.tabs.drives.table.rows selection] 0]
-        if {$row ne "" && [tk_messageBox -parent .workspace -type yesno -message "Forget drive $row:? Host files are not deleted."] eq "yes"} {set ::workspaceChoice "forget $row"}
-    }
-    ttk::button $t.drives.buttons.finder -style Launcher.TButton -text $::launcherFolderLabel -command {
+    workspaceButton $actions.finder $::launcherFolderLabel {
         set row [lindex [.workspace.tabs.drives.table.rows selection] 0]
         if {$row ne ""} {set ::workspaceChoice "showMount $row"}
     }
-    pack $t.drives.buttons.letter $t.drives.buttons.rw $t.drives.buttons.mount $t.drives.buttons.forget $t.drives.buttons.finder -side left -padx {0 8}
-    pack $t.drives.buttons -side bottom -fill x -pady 8
-    pack $t.drives.table -fill both -expand 1
-    pack $t.drives -fill x -expand 0
-    pack $t -fill both -expand 1 -padx 10 -pady 5
-    ttk::button .workspace.close -style Launcher.TButton -text "Back to center" -command {set ::workspaceChoice cancel}
-    pack .workspace.close -side bottom -before $t -anchor e -padx 12 -pady 9
-    foreach button [concat [winfo children $t.files.buttons] [winfo children $t.drives.buttons] [list .workspace.close]] {
-        if {[winfo class $button] eq "TButton"} {launcherSetButton $button [$button cget -text]}
+    $actions.forget configure -state disabled
+    $actions.finder configure -state disabled
+    pack $actions.finder $actions.forget -side left -padx [list 0 $gap]
+    pack $actions -side bottom -fill x -pady [list $gap 0]
+    ttk::frame $page.table -style Launcher.TFrame
+    set tree [launcherTree $page.table {drive mode folder}]
+    $tree configure -show headings -height $::workspaceMinimumRows
+    foreach {column label width stretch} {
+        drive Drive 75 0
+        mode Access 190 0
+        folder {Host folder} 380 1
+    } {
+        $tree heading $column -text $label -anchor w
+        $tree column $column -width [launcherPoints $width] -stretch $stretch
     }
-    # A narrow warning strip still needs room for both PM arrows and the
-    # thumb. Measure the packed minimum before exposing the manager.
-    set contentHeight 0
-    if {!$::launcherNative} {
-        update idletasks
-        set contentHeight [winfo reqheight .workspace]
+    foreach {letter folder rw pending} $mounts {
+        set mode [expr {$rw ? "Read-write" : "Read-only"}]
+        if {$pending} {append mode " (pending)"}
+        $tree insert {} end -id $letter -values [list "$letter:" $mode $folder]
     }
-    launcherGeometry .workspace $contentHeight
-    if {!$::launcherNative} {wm deiconify .workspace}
-    if {$mountFirst} {focus $t.drives.buttons.letter}
-    bind .workspace <Escape> {set ::workspaceChoice cancel}
+    bind $tree <<TreeviewSelect>> {
+        set state [expr {[llength [%W selection]] ? "normal" : "disabled"}]
+        .workspace.tabs.drives.actions.forget configure -state $state
+        .workspace.tabs.drives.actions.finder configure -state $state
+    }
+    pack $page.table -fill both -expand 1
+    pack $page -fill both -expand 1
+}
+
+proc workspaceChooseFolder {} {
+    set page .workspace.tabs.drives
+    set letter [$page.buttons.letter.value get]
+    set mode [expr {[$page.buttons.access.value get] eq "Read-write" ? "rw" : "ro"}]
+    set folder [tk_chooseDirectory -parent .workspace -mustexist 1]
+    if {$folder eq ""} {return}
+    if {[$page.table.rows exists $letter] && [tk_messageBox -parent .workspace -type yesno -default no \
+            -message "Replace the saved mapping for drive $letter:?"] ne "yes"} {return}
+    set ::workspaceChoice "mount $letter $mode $folder"
 }
 
 # Direct file search remains independent of immutable source row numbering.
@@ -1456,15 +1930,8 @@ proc workspaceFilterFiles {} {
     set t .workspace.tabs.files
     set tree $t.table.rows
     set drive [$t.filter.drive.value get]
-    set query [string tolower [$t.filter.search get]]
-    foreach id $::workspaceRows {
-        set name [$tree item $id -text]
-        if {($drive eq "All" || [string match "$drive*" $name]) && [string first $query [string tolower $name]]>=0} {
-            $tree move $id {} end
-        } else {
-            $tree detach $id
-        }
-    }
+    workspaceMatchFiles $tree $::workspaceRows $drive [$t.filter.search get]
+    workspaceFileSelection
 }
 
 # Export the same selected row in either raw or EA-preserving form.

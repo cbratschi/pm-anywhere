@@ -32,6 +32,7 @@ type ApplicationChoice struct {
     Demo                                   bool
     Persistent                             bool // Private C: with a per-program workspace.
     Shared                                 bool // Shortcut on the installed system instead.
+    Live                                   bool // Can join this launcher's running PM desktop.
     Icon                                   image.Image
 }
 
@@ -39,6 +40,38 @@ type ApplicationChoice struct {
 type WorkspaceFile struct {
     Name string
     Size int64
+}
+
+// FormatFileSize shows byte counts for small files and binary units for
+// larger documents, guest applications and download progress.
+func FormatFileSize(size int64) string {
+    const (
+        singleByte = 1
+        kibibyte   = 1 << 10
+        mebibyte   = 1 << 20
+        gibibyte   = 1 << 30
+        tebibyte   = 1 << 40
+    )
+
+    switch {
+        case size >= tebibyte:
+            return fmt.Sprintf("%.2f TiB", float64(size) / tebibyte)
+
+        case size >= gibibyte:
+            return fmt.Sprintf("%.2f GiB", float64(size) / gibibyte)
+
+        case size >= mebibyte:
+            return fmt.Sprintf("%.2f MiB", float64(size) / mebibyte)
+
+        case size >= kibibyte:
+            return fmt.Sprintf("%.1f KiB", float64(size) / kibibyte)
+
+        case size == singleByte:
+            return "1 byte"
+
+        default:
+            return fmt.Sprintf("%d bytes", size)
+    }
 }
 
 // LauncherMount describes one saved host folder mapping in the manager.
@@ -56,6 +89,7 @@ type LauncherEvents struct {
     Refresh func() error
     Reload  func() bool // Rebuild program choices after an installed guest exits.
     Open    func(action, key string) error
+    Running func(base string) ([]SessionRow, error)
 }
 
 // SelectLauncher displays the native central dashboard. The response maps
@@ -71,7 +105,7 @@ func SelectLauncher(
     }
 
     const (
-        minimumWidth  = 750 // Logical PM minimum for the seven tabs and file actions.
+        minimumWidth  = 750 // Logical PM minimum for the tabs and file actions.
         minimumHeight = 480 // Keep the gallery and action row visible.
     )
 
@@ -95,6 +129,7 @@ func SelectLauncher(
             strconv.FormatBool(choice.Demo),
             strconv.FormatBool(choice.Persistent),
             strconv.FormatBool(choice.Shared),
+            strconv.FormatBool(choice.Live),
             launcherIconName(i),
             choice.Features,
             choice.Updated,
@@ -142,7 +177,7 @@ func SelectLauncher(
     var notebook *pm.HostNotebook
 
     lastBook := ""
-    labels := []string{"Discover", "Programs", "Favorites", "Tests", "Files & Drives", "Settings", "Help"}
+    labels := []string{"Discover", "Programs", "Favorites", "Tests", "Files & Drives", "Running", "Settings", "Help"}
 
     var live LauncherEvents
 
@@ -152,6 +187,12 @@ func SelectLauncher(
 
     if len(events) > 0 {
         live = events[0]
+    }
+
+    sessions, err := live.updateSessions(base)
+
+    if err != nil {
+        return "", "", "", err
     }
 
     for {
@@ -165,7 +206,17 @@ func SelectLauncher(
             return "", "", "", err
         }
 
-        if result != "" {
+        if id, end := strings.CutPrefix(result, "end-session "); end {
+            call("set", "::applicationChoice", "")
+
+            if sessions[id] && live.Open != nil {
+                if err := live.Open("end-session", id); err != nil {
+                    Alert(err.Error())
+                }
+
+                nextRefresh = time.Time{}
+            }
+        } else if result != "" {
             action, key, file, err = launcherSelection(choices, result)
 
             if err != nil || live.Open == nil {
@@ -173,12 +224,21 @@ func SelectLauncher(
             }
 
             switch action {
-                case "launch", "show-workspace", "show-base", "show-cache":
+                case "launch", "show-workspace", "show-base", "show-cache", "workspace-prompt", "system-prompt":
                     call("set", "::applicationChoice", "")
 
                     if err := live.Open(action, key); err != nil {
                         Alert(err.Error())
                     }
+
+                case "manage", "mount-workspace", "recover", "system":
+                    call("set", "::applicationChoice", "")
+
+                    if err := live.openManager(action, key); err != nil {
+                        Alert(err.Error())
+                    }
+
+                    nextRefresh = time.Time{}
 
                 default:
                     return action, key, file, nil
@@ -238,6 +298,12 @@ func SelectLauncher(
                 return "reload", "", "", nil
             }
 
+            sessions, err = live.updateSessions(base)
+
+            if err != nil {
+                return "", "", "", err
+            }
+
             if err = live.Refresh(); err != nil {
                 return "", "", "", err
             }
@@ -272,7 +338,8 @@ func SelectLauncher(
 
 // launcherSelection maps only active, trusted catalog entries to commands.
 func launcherSelection(choices []ApplicationChoice, result string) (string, string, string, error) {
-    if result == "cancel" || result == "system" || result == "show-base" || result == "show-cache" {
+    if result == "cancel" || result == "system" || result == "system-prompt" ||
+        result == "show-base" || result == "show-cache" {
         return result, "", "", nil
     }
 
@@ -289,9 +356,10 @@ func launcherSelection(choices []ApplicationChoice, result string) (string, stri
     }
 
     if action == "launch" || action == "manage" || action == "favorite" ||
-        action == "show-workspace" || action == "mount-workspace" {
+        action == "show-workspace" || action == "mount-workspace" || action == "recover" ||
+        action == "workspace-prompt" {
         for index, choice := range choices {
-            if !choice.Showcase && value == strconv.Itoa(index) {
+            if !choice.Showcase && value == strconv.Itoa(index) && (action != "workspace-prompt" || choice.Persistent) {
                 return action, choice.Key, "", nil
             }
         }
@@ -300,28 +368,44 @@ func launcherSelection(choices []ApplicationChoice, result string) (string, stri
     return "", "", "", fmt.Errorf("invalid native launcher selection")
 }
 
-// ManageWorkspace displays saved virtual files and mount mappings. Return
-// only a host-confirmed action, leaving actual profile changes to the caller.
+// FileActions lets a host operate on the current read-only preview without
+// dismissing the picker. Both functions receive an original snapshot name.
+type FileActions struct {
+    View   func(name string) error
+    Export func(name, destination string, zip bool) error
+}
+
+// ManageWorkspace opens the requested file or mount dialog. With file
+// callbacks, preview and export preserve filters and the selected row.
+// A command that changes the saved drive returns to the owning host.
 func ManageWorkspace(
     name string,
     files []WorkspaceFile,
     mounts []LauncherMount,
     legacy, prepared, mountFirst bool,
     warnings, theme string,
+    actions ...FileActions,
 ) (string, error) {
     if err := initialize(); err != nil {
         return "", err
     }
 
-    art := installWorkspaceArtwork(theme, []string{
+    const (
+        minimumWidth  = 690 // Logical pels for the four PM buttons and search controls.
+        minimumHeight = 356 // Leave room for a warning and a short file list.
+    )
+
+    art := installDialogArtwork(theme, []string{
         "View file…",
-        "Import into C:\\IMPORT…",
-        "Export selected file…",
+        "Import file…",
+        "Import ZIP…",
+        "Export file…",
+        "ZIP + EAs…",
         launcherFolderLabel(),
         "Choose folder…",
         "Forget mapping",
-        "Back to center",
-    })
+        "Close",
+    }, minimumWidth, minimumHeight)
 
     defer art.close()
 
@@ -337,14 +421,63 @@ func ManageWorkspace(
     }
 
     for _, file := range files {
-        words = append(words, file.Name, strconv.FormatInt(file.Size, launcherRadix))
+        words = append(words, file.Name, FormatFileSize(file.Size))
     }
 
     for _, m := range mounts {
         words = append(words, m.Letter, m.Folder, strconv.FormatBool(m.ReadWrite), strconv.FormatBool(m.Pending))
     }
 
-    return art.dialog(theme, ".workspace", "::workspaceChoice", words...)
+    if _, err := evalWords(words...); err != nil {
+        return "", err
+    }
+
+    defer call("launcherCloseDialog", ".workspace")
+
+    for {
+        result, err := art.waitDialog(theme, ".workspace", "::workspaceChoice")
+
+        if err != nil || len(actions) == 0 {
+            return result, err
+        }
+
+        kind, values, _ := strings.Cut(result, " ")
+
+        if kind != "view" && kind != "export" && kind != "exportZIP" {
+            return result, nil
+        }
+
+        call("set", "::workspaceChoice", "")
+
+        if err := actions[0].perform(files, kind, values); err != nil {
+            Alert(err.Error())
+        }
+    }
+}
+
+// perform resolves a row by its original index. A guest name is never used
+// as a host destination. Export requires a separate, explicit picker result.
+func (a FileActions) perform(files []WorkspaceFile, kind, values string) error {
+    index, target, hasPath := strings.Cut(values, " ")
+    row, err := strconv.Atoi(index)
+
+    if err != nil || row < 0 || row >= len(files) {
+        return fmt.Errorf("invalid file selection")
+    }
+
+    name := files[row].Name
+
+    if kind == "view" && !hasPath && a.View != nil {
+        return withManagerDialog(".workspace", func() error {
+            return a.View(name)
+        })
+    }
+
+    if (kind == "export" || kind == "exportZIP") && target != "" && a.Export != nil {
+        return a.Export(name, target, kind == "exportZIP")
+    }
+
+    return fmt.Errorf("invalid file action")
 }
 
 // dockIcon is the PM Anywhere fallback for programs without application art.
@@ -437,8 +570,8 @@ func launcherUsageKey(choice ApplicationChoice) string {
 // the host's file-management and preview windows. Tk handles activation.
 func installWorkspaceArtwork(theme string, labels []string) *launcherArtwork {
     const (
-        minimumWidth  = 760 // Reserve room for the four-action row.
-        minimumHeight = 560 // Keep files and mounts visible together.
+        minimumWidth  = 760 // Fit a full 620-pixel image preview plus its frame.
+        minimumHeight = 560 // Fit a 420-pixel preview, caption, details and Close.
     )
 
     return installDialogArtwork(theme, labels, minimumWidth, minimumHeight)

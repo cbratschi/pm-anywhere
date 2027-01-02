@@ -1,6 +1,7 @@
 package desktop
 
 import (
+    "fmt"
     "slices"
     "testing"
 )
@@ -55,4 +56,81 @@ func TestSystemSelection(t *testing.T) {
             t.Errorf("file picker accepted %q", action)
         }
     }
+}
+
+// checkSharedPicker exercises a newly imported package, a program and an
+// empty search. The per-launch command grant must follow a single file.
+func checkSharedPicker(delay string) error {
+    const (
+        program      = "C:\\TOOLS\\SOURCE.EXE"
+        archive      = "C:\\PACKAGES\\NEW.WPI"
+        packageIndex = 1 // The new archive follows the registered executable.
+        check        = `try {
+            set tree .system.list.rows
+            if {[$tree selection] ne "1" || [$tree set 1 name] ne "NEW.WPI" ||
+                [$tree set 1 size] ne "1 byte" || ![.system.name.register instate disabled]} {
+                error "the new archive was not selected"
+            }
+            if {[.system.filter.search cget -font] ne "LauncherBody" ||
+                [.system.commands.open cget -style] ne "Launcher.PMButton" ||
+                [.system.allow cget -image] eq ""} {
+                error "inconsistent Shared C: controls"
+            }
+            foreach w {.system.allow .system.commands.open .system.name.register .system.filter.import} {
+                if {![winfo ismapped $w] || [winfo width $w] < [winfo reqwidth $w]} {
+                    error "clipped control $w"
+                }
+            }
+            lassign [$tree bbox 1 size] left top width height
+            if {$width eq "" || $left + $width > [winfo width $tree]} {
+                error "size column outside Shared C:"
+            }
+            .system.allow invoke
+            if {!$::systemCommands} {error "command grant did not toggle"}
+            set search .system.filter.search
+            $search insert 0 .exe
+            systemFilter
+            if {[$tree selection] ne "0" || [.system.name.title get] ne "SOURCE" ||
+                [.system.name.register instate disabled] || $::systemCommands} {
+                error "filter did not select the program and clear the grant"
+            }
+            $search insert end missing
+            systemFilter
+            if {![.system.name.register instate disabled] || ![.system.commands.open instate disabled] ||
+                ![.system.allow instate disabled]} {
+                error "empty result still offers an action"
+            }
+            $search delete 0 end
+            $search insert 0 .wpi
+            systemFilter
+            .system.commands.open invoke
+        } on error {reason} {
+            set ::systemTestError $reason
+            set ::systemChoice cancel
+        }`
+    )
+
+    files := []WorkspaceFile{{Name: program}, {Name: archive, Size: 1}}
+
+    call("set", "::systemTestError", "")
+
+    timer := call("after", delay, check)
+
+    defer call("after", "cancel", timer)
+
+    choice, err := SelectSystemFile("warp4", "", archive, files)
+
+    if err != nil {
+        return err
+    }
+
+    if reason := call("set", "::systemTestError"); reason != "" {
+        return fmt.Errorf("shared picker: %s", reason)
+    }
+
+    if choice.Action != "open" || choice.Row != packageIndex || choice.Commands {
+        return fmt.Errorf("unexpected shared file selection: %+v", choice)
+    }
+
+    return nil
 }
