@@ -7,6 +7,7 @@ import (
     "os"
     "strings"
     "testing"
+    "time"
 
     "pmanywhere/internal/vio"
 )
@@ -205,6 +206,9 @@ func runInstaller(t *testing.T, drive *Drive, args string) string {
         if m.Stopped() {
             break
         }
+
+        //follow the VIO timer instead of consuming the turn budget during DosSleep
+        time.Sleep(time.Duration(m.TerminalWakeDelay()) * time.Millisecond)
     }
 
     if !m.Stopped() || m.ExitCode != success || m.network.transport != nil || m.command.related != 0 {

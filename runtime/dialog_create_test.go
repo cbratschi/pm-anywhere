@@ -66,6 +66,42 @@ func templateMachine(t *testing.T, early int) (*Machine, params) {
     return m, params{hwndDesktop, m.clientHWND, trapAddress(dialogProcSlot), dialogData, dialogRecord}
 }
 
+// TestClientDialogTree verifies that modeless dialogs belong to their
+// parent's client tree. Closing the outer one must leave the frame intact.
+func TestClientDialogTree(t *testing.T) {
+    m, args := templateMachine(t, untouchedReply)
+    frame := m.Presentation
+    client := m.clientHWND
+    parent := client
+    outer := nullHandle
+
+    const depth = 2 // Direct client child and a second template nested inside it.
+
+    for range depth {
+        args[0], args[1] = parent, parent
+        root := callOrdinal(t, m, createDialogAPI, args[:createArgs]...)
+        field := m.winWindowFromID(params{root, autoFieldID})
+
+        if root == nullHandle || m.Presentation != frame || m.templateWindow ||
+            m.windowParent(root) != parent || m.word(recordedWindow) != root ||
+            field == nullHandle || m.windowParent(field) != root || !m.isDescendant(field, client) {
+            t.Fatalf("dialog %#x or entry %#x escaped client %#x", root, field, client)
+        }
+
+        if parent == client {
+            outer = root
+        }
+
+        parent = root
+    }
+
+    m.destroyWindow(outer)
+
+    if m.liveWindow(parent) || m.liveWindow(outer) || !m.liveWindow(client) || m.Presentation != frame {
+        t.Fatal("destroying a child dialog left a detached window or destroyed its frame")
+    }
+}
+
 // TestWorkerDialogBox checks that a worker's template and its modal wait
 // share a frame and return to the original owner after one dismissal.
 func TestWorkerDialogBox(t *testing.T) {

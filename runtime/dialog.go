@@ -268,9 +268,14 @@ func (m *Machine) loadDialogTemplate(p params, source *Image, b []byte, associat
     embedded := p[0] == m.frameHWND && m.procs[m.clientHWND] == nullPointer &&
         m.parents[m.frameHWND] == hwndDesktop
 
+    //a modeless template inside a client is part of that window's control tree
+    notebookPage := m.books[p[0]] != nil || p[0] == m.clientHWND && len(m.books) > 0
+    child := !notebookPage && p[0] != hwndDesktop && p[0] != hwndObject &&
+        (p[0] == m.clientHWND || m.isDescendant(p[0], m.clientHWND))
+
     var root int
 
-    if m.books[p[0]] != nil || (p[0] == m.clientHWND && len(m.books) > 0) {
+    if notebookPage || child {
         root = m.next()
         m.parents[root] = p[0]
     } else {
@@ -403,6 +408,11 @@ func (m *Machine) loadDialogTemplate(p params, source *Image, b []byte, associat
 
             m.dialogParameters(root, b, presParams)
 
+            if child {
+                m.children[pair{p[0], id}] = root
+                m.owners[root] = m.siblingOwner(root, p[0], p[1])
+            }
+
             if root == m.clientHWND {
                 if embedded {
                     m.children[pair{m.frameHWND, id}] = root
@@ -503,7 +513,7 @@ func (m *Machine) loadDialogTemplate(p params, source *Image, b []byte, associat
 
     if root == m.clientHWND {
         m.dialogItems = items
-    } else {
+    } else if notebookPage {
         m.pages[root] = items
 
         if associated != nil {

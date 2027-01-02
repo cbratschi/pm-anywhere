@@ -49,6 +49,8 @@ func startInstaller(t *testing.T, m *Machine) *Machine {
 
             return m
         }
+
+        time.Sleep(time.Duration(m.ResumeDelay()) * time.Millisecond)
     }
 
     t.Fatal("installer startup did not yield a window", m.LastAPI)
@@ -71,6 +73,9 @@ func installerScreen(t *testing.T, m *Machine, expected string) *ClientView {
 
     for i := 0; i < installerTurns && !m.Stopped() && time.Now().Before(end); i++ {
         if m.Busy() {
+            //wait for the caller's timer before consuming another continuation
+            time.Sleep(time.Duration(max(nextTurn, m.ResumeDelay())) * time.Millisecond)
+
             if err := m.Run(); err != nil {
                 t.Fatal(err)
             }
@@ -135,6 +140,8 @@ func installerClick(t *testing.T, m *Machine, x, y int) {
         if !m.Busy() {
             return
         }
+
+        time.Sleep(time.Duration(m.ResumeDelay()) * time.Millisecond)
 
         if err := m.Run(); err != nil {
             t.Fatal(err)
