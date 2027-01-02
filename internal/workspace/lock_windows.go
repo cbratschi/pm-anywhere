@@ -10,6 +10,11 @@ import (
     "golang.org/x/sys/windows"
 )
 
+// lockContended distinguishes an active owner from other lock failures.
+func lockContended(err error) bool {
+    return errors.Is(err, windows.ERROR_LOCK_VIOLATION)
+}
+
 // lockFile holds an exclusive lock on the first byte until file close.
 func lockFile(f *os.File) error {
     var overlapped windows.Overlapped
