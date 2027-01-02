@@ -163,20 +163,20 @@ func openProfile(dir, application string, existing bool) (p *Profile, err error)
         }
     }()
 
-    if info, e := root.Lstat(profileLock); e == nil && !info.Mode().IsRegular() {
-        return p, fmt.Errorf("workspace lock must be a regular file")
-    } else if e != nil && !os.IsNotExist(e) {
-        return p, e
-    }
-
-    p.lock, err = root.OpenFile(profileLock, os.O_CREATE | os.O_RDWR, privateFile)
+    p.lock, err = lockWorkspace(root)
 
     if err != nil {
         return p, err
     }
 
-    if err = lockFile(p.lock); err != nil {
-        return p, fmt.Errorf("workspace already in use: %w", err)
+    pending, err := pendingRecovery(root)
+
+    if err != nil {
+        return p, err
+    }
+
+    if pending != "" {
+        return p, fmt.Errorf("finish the interrupted reset or restore in Files & Drives before launching")
     }
 
     if info, e := root.Lstat(databaseFile); e == nil {
