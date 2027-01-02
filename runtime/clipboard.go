@@ -10,6 +10,7 @@ type clipboardItem struct {
 // privateClipboard stores one machine's logical clipboard across PM frames.
 // Opening it cannot read or replace the host user's clipboard.
 type privateClipboard struct {
+    version   uint64 // Last desktop publication represented by this process.
     opened    bool
     thread    int
     owner     int
@@ -62,7 +63,7 @@ func (m *Machine) releaseClipboardPointer(entry clipboardItem) {
 }
 
 // cfiOwnerFree and related CFI_* flags describe format data ownership.
-// Keep this clipboard private to guest threads in the current machine.
+// A guest pointer always belongs to the local machine.
 const (
     cfiOwnerFree    = 0x0001
     cfiOwnerDisplay = 0x0002
@@ -81,6 +82,8 @@ func (board *privateClipboard) accessible(thread int) bool {
 
 // winQueryClipbrdOwner returns the window responsible for delayed clipboard data.
 func (m *Machine) winQueryClipbrdOwner(_ params) int {
+    m.receiveClipboard()
+
     board := &m.clipboard
 
     return board.owner
@@ -111,6 +114,20 @@ func (m *Machine) winSetClipbrdViewer(p params) int {
         return m.pmFailure(pmerrInvalidHWND)
     }
 
+    if m.desktop != nil {
+        shared := &m.desktop.clipboard
+
+        if previous := shared.viewer; previous != nil {
+            previous.clipboard.viewer = nullHandle
+        }
+
+        shared.viewer = nil
+
+        if hwnd != nullHandle {
+            shared.viewer = m
+        }
+    }
+
     board.viewer = hwnd
 
     return guestBool(hwnd != nullHandle)
@@ -120,8 +137,14 @@ func (m *Machine) winSetClipbrdViewer(p params) int {
 func (m *Machine) winOpenClipbrd(_ params) int {
     board := &m.clipboard
 
-    if board.opened {
+    if board.opened || m.desktop != nil && m.desktop.clipboard.opening != nil {
         return pmFalse
+    }
+
+    if m.desktop != nil {
+        m.receiveClipboard()
+
+        m.desktop.clipboard.opening = m
     }
 
     board.opened = true
@@ -132,6 +155,8 @@ func (m *Machine) winOpenClipbrd(_ params) int {
 
 // winQueryClipbrdFmtInfo optionally writes the registered format flags.
 func (m *Machine) winQueryClipbrdFmtInfo(p params) int {
+    m.receiveClipboard()
+
     board := &m.clipboard
 
     entry, ok := board.formats[p[1]]
@@ -149,6 +174,8 @@ func (m *Machine) winQueryClipbrdFmtInfo(p params) int {
 
 // winEnumClipbrdFmts returns the next registered format in insertion order.
 func (m *Machine) winEnumClipbrdFmts(p params) int {
+    m.receiveClipboard()
+
     board := &m.clipboard
 
     previous := noClipFormat
@@ -175,6 +202,14 @@ func (m *Machine) winCloseClipbrd(_ params) int {
     }
 
     board.opened = false
+
+    if m.desktop != nil {
+        m.desktop.clipboard.opening = nil
+
+        if board.changed {
+            m.publishClipboard()
+        }
+    }
 
     if board.changed {
         board.changed = false
@@ -278,6 +313,11 @@ func (m *Machine) winQueryClipbrdData(p params) int {
     }
 
     entry, exists := board.formats[p[1]]
+
+    if m.desktop != nil && exists && p[1] == cfText && entry.data == nullPointer &&
+        board.owner == nullHandle && !board.changed {
+        return m.materializeText()
+    }
 
     if exists && entry.data == nullHandle && board.owner != nullHandle && board.rendering == noClipFormat {
         board.rendering = p[1]

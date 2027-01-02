@@ -141,3 +141,56 @@ func TestLiveDrive(t *testing.T) {
         t.Fatal("dead process retained the lock", rc)
     }
 }
+
+// TestLiveClipboard transfers CF_TEXT from an MLE to an entry field and
+// back. The destination owns its copy even after the source closes.
+func TestLiveClipboard(t *testing.T) {
+    const (
+        firstLine   = "Guest clipboard"
+        message     = firstLine + "\r\nNext line"
+        replacement = "New selection"
+    )
+
+    d, keys := sharedTestDrive(t)
+    editor := runningProgram(t, d, keys["EDITOR.EXE"])
+    browser := runningProgram(t, d, keys["FBROWSER.EXE"])
+    outside := newAPIMachine(t)
+
+    if !editor.copyMultiline(message) || browser.winQueryClipbrdFmtInfo(params{pmAnchor, cfText}) != pmTrue {
+        t.Fatal("peer did not advertise the guest text")
+    }
+
+    if _, ok := outside.entryClipboard(); ok {
+        t.Fatal("clipboard leaked to a separate guest")
+    }
+
+    if text, ok := browser.entryClipboard(); !ok || text != firstLine {
+        t.Fatal(text, ok)
+    }
+
+    if editor.winOpenClipbrd(params{}) != pmTrue || browser.winOpenClipbrd(params{}) != pmFalse ||
+        editor.winCloseClipbrd(params{}) != pmTrue {
+        t.Fatal("clipboard ownership must be exclusive across processes")
+    }
+
+    if !browser.copyMultiline(replacement) {
+        t.Fatal("peer could not publish another selection")
+    }
+
+    browser.Close()
+
+    if text, ok := editor.entryClipboard(); !ok || text != replacement {
+        t.Fatal("source exit lost the selection", text, ok)
+    }
+
+    if editor.winOpenClipbrd(params{}) != pmTrue || editor.winEmptyClipbrd(params{}) != pmTrue ||
+        editor.winCloseClipbrd(params{}) != pmTrue {
+        t.Fatal("could not clear the shared clipboard")
+    }
+
+    late := runningProgram(t, d, keys["FBROWSER.EXE"])
+
+    if _, ok := late.entryClipboard(); ok {
+        t.Fatal("new process received stale text")
+    }
+}

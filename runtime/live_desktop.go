@@ -10,10 +10,11 @@ import (
 // dispatches one guest at a time, just as it does for multiple PM frames.
 // No global registry or host path identifies a desktop.
 type liveDesktop struct {
-    volume  *Drive
-    members []*Machine // Back to front, including suspended programs.
-    lastPID int
-    pending desktopSwitch // The host accepts a switch only between guest calls.
+    volume    *Drive
+    members   []*Machine // Back to front, including suspended programs.
+    lastPID   int
+    clipboard desktopClipboard
+    pending   desktopSwitch // The host accepts a switch only between guest calls.
 }
 
 // firstDesktopPID leaves the low IDs to the root and its command tools.
@@ -113,6 +114,7 @@ func (m *Machine) LeaveDesktop() {
 
     m.observer = desktopObserver{}
 
+    m.detachClipboard()
     m.detachDesktopIcons()
 
     if desk.pending.target == m {
