@@ -134,8 +134,9 @@ func installerOffer(item installkit.Archive) desktop.SystemOffer {
 
 // manageSystemDrive imports explicitly selected copies and resolves objects
 // under the profile lock. Return before starting a separate guest process so
-// it can reacquire the lock and validate the selected object.
-func manageSystemDrive(base, theme string, storage storageOptions) (launcherApp, error) {
+// it can reacquire the lock and validate the selected object. Request a
+// catalog refresh only after an import or registration changes the drive.
+func manageSystemDrive(base, theme string, storage storageOptions, changed func()) (launcherApp, error) {
     profile, drive, err := openSystemDrive(sharedDirectory(base), storage)
 
     if err != nil {
@@ -226,6 +227,8 @@ func manageSystemDrive(base, theme string, storage storageOptions) (launcherApp,
         if err := profile.Checkpoint(drive, false); err != nil {
             return launcherApp{}, err
         }
+
+        changed()
     }
 }
 

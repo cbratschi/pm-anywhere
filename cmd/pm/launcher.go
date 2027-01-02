@@ -469,13 +469,11 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
                 return fmt.Errorf("close the current shared C: program first")
             }
 
-            app, err := manageSystemDrive(base, opts.Theme, storage)
+            app, err := manageSystemDrive(base, opts.Theme, storage, func() { reload.Store(true) })
 
             if err == nil && app.installed != nil {
                 return launch(app)
             }
-
-            reload.Store(true)
 
             return err
         }
@@ -529,33 +527,45 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
         return rows, err
     }
 
+    //only the launcher thread replaces rows, so selected keys and the
+    //launch table always describe the same version of the guest drive
+    reloadPrograms := func() ([]desktop.ApplicationChoice, bool) {
+        if sharedRunning.Load() || !reload.Swap(false) {
+            return nil, false
+        }
+
+        rows, err := launcherSessions(base)
+        waitingForOwner = err == nil && sharedSessionActive(rows)
+
+        if waitingForOwner {
+            return nil, false
+        }
+
+        choices = slices.DeleteFunc(choices, func(choice desktop.ApplicationChoice) bool {
+            if available[choice.Key].installed == nil {
+                return false
+            }
+
+            delete(available, choice.Key)
+
+            return true
+        })
+
+        installed, err := installedChoices(base, storage, available)
+
+        if err != nil {
+            desktop.Alert(err.Error())
+        } else {
+            choices = append(choices, installed...)
+        }
+
+        return choices, true
+    }
+
     reload.Store(true)
 
     for {
-        if !sharedRunning.Load() && reload.Swap(false) {
-            rows, err := launcherSessions(base)
-            waitingForOwner = err == nil && sharedSessionActive(rows)
-
-            if !waitingForOwner {
-                choices = slices.DeleteFunc(choices, func(choice desktop.ApplicationChoice) bool {
-                    if available[choice.Key].installed == nil {
-                        return false
-                    }
-
-                    delete(available, choice.Key)
-
-                    return true
-                })
-
-                installed, err := installedChoices(base, storage, available)
-
-                if err != nil {
-                    desktop.Alert(err.Error())
-                } else {
-                    choices = append(choices, installed...)
-                }
-            }
-        }
+        reloadPrograms()
 
         if err = refresh(); err != nil {
             return err
@@ -565,7 +575,7 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
             choices,
             opts,
             base,
-            desktop.LauncherEvents{Refresh: refresh, Open: open, Reload: reload.Load, Running: running},
+            desktop.LauncherEvents{Refresh: refresh, Open: open, Reload: reloadPrograms, Running: running},
         )
 
         if err != nil {
@@ -574,10 +584,6 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
 
         if action == "cancel" {
             return nil
-        }
-
-        if action == "reload" {
-            continue
         }
 
         if action == "settings" {

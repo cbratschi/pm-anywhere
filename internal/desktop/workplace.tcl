@@ -1146,6 +1146,108 @@ proc launcherWorkspaceSelection {} {
     $page.hint.hint configure -text $hint
 }
 
+# Update gallery contents in the mapped notebook. An installer may reorder
+# or delete shortcuts, so retain selections by program key, never row number.
+proc launcherPopulate {args} {
+    set t .launcher.tabs
+    foreach page {discover apps favorites demos files} {
+        set c $t.$page.gallery.icons
+        set $page $c
+        set id $::launcherSelection($c)
+        if {[info exists ::launcherProgramKey($id)]} {
+            set selected($c) $::launcherProgramKey($id)
+        }
+        if {[llength $::launcherIDs($c)]} {
+            set top($c) [lindex [$c yview] 0]
+            $c delete all
+        }
+        set ::launcherIDs($c) {}
+        set ::launcherSelection($c) ""
+    }
+    array unset ::launcherInfo
+    array unset ::launcherStorage
+    array unset ::launcherProgramKey
+    set n 0
+    set ::launcherInstalledCategory "Installed"
+    set hasLive 0
+    foreach {key name detail demo persistent shared live icon features updated size status favorite lastStarted usage starts sizeBytes lastUnix usageSeconds download percent category tags recommended showcase} $args {
+        set ::launcherProgramKey($n) $key
+        # Derive the scope from the launch route, never from a catalog label.
+        if {$shared} {
+            set ::launcherStorage($n) [expr {$live ? "Live C:" : "Shared C:"}]
+            if {$live} {set hasLive 1}
+            set category $::launcherInstalledCategory
+        } else {
+            set ::launcherStorage($n) [expr {$persistent ? "Private C:" : "Temporary C:"}]
+            if {$category eq $::launcherInstalledCategory} {append category " (catalog)"}
+        }
+        set img $icon
+        set c [expr {$demo ? $demos : $apps}]
+        if {!$showcase} {launcherAdd $c $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
+        if {$showcase || $recommended} {launcherAdd $discover $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
+        if {$persistent} {launcherAdd $files $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
+        if {$favorite} {launcherAdd $favorites $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
+        incr n
+    }
+    foreach c [list $discover $apps $favorites $demos $files] {
+        launcherCategories $c
+        launcherFilter $c 1
+        if {[info exists selected($c)]} {
+            foreach id $::launcherEnabled($c) {
+                if {$::launcherProgramKey($id) eq $selected($c)} {
+                    launcherSelect $c $id 0
+                    break
+                }
+            }
+        } elseif {[info exists ::launcherPrevious($c)] && $::launcherPrevious($c) in $::launcherVisible($c)} {
+            launcherSelect $c $::launcherPrevious($c) 0
+        }
+        if {[info exists top($c)]} {$c yview moveto $top($c)}
+    }
+
+    $t.files.hint.installed configure -state disabled
+    $t.files.hint.summary configure -text $::launcherEmptySummary
+    if {$::launcherInstalledCategory in [$t.apps.filter.category.value cget -values]} {
+        $t.files.hint.installed configure -state normal
+        if {$hasLive} {
+            $t.files.hint.summary configure -text "Start programs marked Live C: together. Close all of them to save."
+        } else {
+            $t.files.hint.summary configure -text "Installed programs share files and settings. Run one at a time."
+        }
+    }
+
+    set ::launcherDriveSummary [$t.files.hint.summary cget -text]
+    if {![info exists ::launcherHasLive] || $::launcherHasLive != $hasLive} {
+        set ::launcherHasLive $hasLive
+        launcherHelpText $t $hasLive
+    }
+    set ::launcherSummary "Native PM runtime    |    [llength $::launcherIDs($apps)] programs    |    [llength $::launcherIDs($demos)] tests"
+}
+
+# Refresh the live desktop instructions only when that mode changes.
+proc launcherHelpText {t hasLive} {
+    $t.help.body configure -state normal
+    $t.help.body delete 1.0 end
+    foreach {heading paragraph} {
+        {How PM Anywhere works} {PM Anywhere runs original OS/2 Presentation Manager programs without booting OS/2. The x86 CPU runs in an emulator; PM Anywhere implements OS/2 services and displays each program in a native host window.}
+        Programs {Double-click a program to launch it. Use Open program in the search row to choose an executable or archive. Each ordinary saved program has its own C: drive.}
+        {Shared C:} {In Files & Drives, choose Shared C: to install or register programs. Close the installer, then choose Installed programs. Installed shortcuts share writable files, settings and libraries. Programs marked Shared C: need the drive to themselves. Private shortcuts keep their own drives. Only run programs you trust here. They can run OS/2 commands and change files on this drive.}
+        Tests {Select a diagnostic program to read its purpose. Transient tests start fresh.}
+        {Command prompt} {In Files & Drives, use the button beside Shared C: for installed programs or select a private workspace and use its own Command prompt button. While a program is running, use its application menu on macOS or its window menu on other systems. Type DIR to browse, a program name to start it, or EXIT to close the prompt.}
+        Running {See which programs are open, where their files live and how long they have been running. Close a program normally to save changes. If it stops responding, select its row and choose End session. All windows in that session close and unsaved changes can be lost.}
+        {Favorites & usage} {Use Search and Sort to browse the local catalog. Favorite any program to keep it in Favorites. Starts, last started time and completed guest process runtime are recorded only on this computer. No keyboard or mouse activity or telemetry is collected. Forced exits may not record their elapsed time.}
+        {Files & Drives} {Import and export saved virtual files while the guest is closed. Drives D: through Z: may be mapped to explicitly chosen host folders. Read-only is the default; read-write mappings synchronize on normal exit or on request from the Drives menu. Conflicts retain pending guest changes.}
+        {Extended attributes} {OS/2 extended attributes are stored privately with guest files, not converted into host metadata. Mounted-volume metadata is currently application-specific.}
+        Settings {Choose the OS/2 theme and interface language. Settings and saved workspaces survive restart. Compatibility is developing; not every OS/2 API or program is supported.}
+    } {
+        $t.help.body insert end "$heading\n" heading "$paragraph\n\n" paragraph
+        if {$hasLive && $heading eq "Shared C:"} {
+            $t.help.body insert end "Live C:\n" heading "Start two Live C: programs from this Workplace to share windows, the task list and clipboard text. Close all of them normally to save the drive. Ending one session discards this group's changes when the last program closes. The Desktop host row stops the entire group.\n\n" paragraph
+        }
+    }
+    $t.help.body configure -state disabled
+}
+
 proc applicationPicker {theme lang base cache args} {
     set ::applicationChoice ""
     launcherStyle $theme
@@ -1184,46 +1286,8 @@ proc applicationPicker {theme lang base cache args} {
     set files [launcherPage $t.files "Files and drives" "Each program below has its own C: drive. Close it before managing files or mounting folders." manage]
     launcherRunningPage $t.running
     set ::launcherPages [list $t.discover $t.apps $t.favorites $t.demos $t.files $t.running $t.settings $t.help]
-    set n 0
-    set ::launcherInstalledCategory "Installed"
-    set hasLive 0
-    foreach {key name detail demo persistent shared live icon features updated size status favorite lastStarted usage starts sizeBytes lastUnix usageSeconds download percent category tags recommended showcase} $args {
-        set ::launcherProgramKey($n) $key
-        # Derive the scope from the launch route, never from a catalog label.
-        if {$shared} {
-            set ::launcherStorage($n) [expr {$live ? "Live C:" : "Shared C:"}]
-            if {$live} {set hasLive 1}
-            set category $::launcherInstalledCategory
-        } else {
-            set ::launcherStorage($n) [expr {$persistent ? "Private C:" : "Temporary C:"}]
-            if {$category eq $::launcherInstalledCategory} {append category " (catalog)"}
-        }
-        set img $icon
-        set c [expr {$demo ? $demos : $apps}]
-        if {!$showcase} {launcherAdd $c $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
-        if {$showcase || $recommended} {launcherAdd $discover $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
-        if {$persistent} {launcherAdd $files $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
-        if {$favorite} {launcherAdd $favorites $n $name $img $detail $features $updated $size $status $favorite $lastStarted $usage $starts $sizeBytes $lastUnix $usageSeconds $download $percent $category $tags $recommended $showcase}
-        incr n
-    }
-    foreach c [list $discover $apps $favorites $demos $files] {
-        launcherCategories $c
-        launcherFilter $c
-        if {[info exists ::launcherPrevious($c)] && $::launcherPrevious($c) in $::launcherVisible($c)} {
-            launcherSelect $c $::launcherPrevious($c) 0
-        }
-    }
-
-    if {$::launcherInstalledCategory in [$t.apps.filter.category.value cget -values]} {
-        $t.files.hint.installed configure -state normal
-        if {$hasLive} {
-            $t.files.hint.summary configure -text "Start programs marked Live C: together. Close all of them to save."
-        } else {
-            $t.files.hint.summary configure -text "Installed programs share files and settings. Run one at a time."
-        }
-    }
-
-    set ::launcherDriveSummary [$t.files.hint.summary cget -text]
+    unset -nocomplain ::launcherHasLive
+    set ::launcherEmptySummary [$t.files.hint.summary cget -text]
     ttk::frame $t.settings -style Launcher.TFrame -padding 16
     label $t.settings.title -background $::launcherFace -font LauncherHeading -text "Application settings" -anchor w
     label $t.settings.subtitle -background $::launcherFace -font LauncherBody -text "Preferences for new guest windows. Saved across launches." -anchor w
@@ -1260,30 +1324,12 @@ proc applicationPicker {theme lang base cache args} {
     launcherScrollbar $t.help.scroll $t.help.body
     $t.help.body tag configure heading -font LauncherHeading -foreground $::launcherBlue -spacing1 8 -spacing3 5
     $t.help.body tag configure paragraph -spacing3 8
-    foreach {heading paragraph} {
-        {How PM Anywhere works} {PM Anywhere runs original OS/2 Presentation Manager programs without booting OS/2. The x86 CPU runs in an emulator; PM Anywhere implements OS/2 services and displays each program in a native host window.}
-        Programs {Double-click a program to launch it. Use Open program in the search row to choose an executable or archive. Each ordinary saved program has its own C: drive.}
-        {Shared C:} {In Files & Drives, choose Shared C: to install or register programs. Close the installer, then choose Installed programs. Installed shortcuts share writable files, settings and libraries. Programs marked Shared C: need the drive to themselves. Private shortcuts keep their own drives. Only run programs you trust here. They can run OS/2 commands and change files on this drive.}
-        Tests {Select a diagnostic program to read its purpose. Transient tests start fresh.}
-        {Command prompt} {In Files & Drives, use the button beside Shared C: for installed programs or select a private workspace and use its own Command prompt button. While a program is running, use its application menu on macOS or its window menu on other systems. Type DIR to browse, a program name to start it, or EXIT to close the prompt.}
-        Running {See which programs are open, where their files live and how long they have been running. Close a program normally to save changes. If it stops responding, select its row and choose End session. All windows in that session close and unsaved changes can be lost.}
-        {Favorites & usage} {Use Search and Sort to browse the local catalog. Favorite any program to keep it in Favorites. Starts, last started time and completed guest process runtime are recorded only on this computer. No keyboard or mouse activity or telemetry is collected. Forced exits may not record their elapsed time.}
-        {Files & Drives} {Import and export saved virtual files while the guest is closed. Drives D: through Z: may be mapped to explicitly chosen host folders. Read-only is the default; read-write mappings synchronize on normal exit or on request from the Drives menu. Conflicts retain pending guest changes.}
-        {Extended attributes} {OS/2 extended attributes are stored privately with guest files, not converted into host metadata. Mounted-volume metadata is currently application-specific.}
-        Settings {Choose the OS/2 theme and interface language. Settings and saved workspaces survive restart. Compatibility is developing; not every OS/2 API or program is supported.}
-    } {
-        $t.help.body insert end "$heading\n" heading "$paragraph\n\n" paragraph
-        if {$hasLive && $heading eq "Shared C:"} {
-            $t.help.body insert end "Live C:\n" heading "Start two Live C: programs from this Workplace to share windows, the task list and clipboard text. Close all of them normally to save the drive. Ending one session discards this group's changes when the last program closes. The Desktop host row stops the entire group.\n\n" paragraph
-        }
-    }
-    $t.help.body configure -state disabled
+    launcherPopulate {*}$args
     pack $t.help.scroll -side right -fill y
     pack $t.help.body -fill both -expand 1
 
     pack $t -fill both -expand 1 -padx 5 -pady 5
-    label .launcher.status -background $::launcherFace -foreground black -font LauncherSmall -relief sunken -borderwidth 1 -anchor w -padx 5 -text "Native PM runtime    |    [llength $::launcherIDs($apps)] programs    |    [llength $::launcherIDs($demos)] tests"
-    set ::launcherSummary [.launcher.status cget -text]
+    label .launcher.status -background $::launcherFace -foreground black -font LauncherSmall -relief sunken -borderwidth 1 -anchor w -padx 5 -text $::launcherSummary
     pack .launcher.status -fill x -padx 5 -pady {0 4}
     set ::launcherPageIndex 0
     if {[info exists ::launcherTab] && $::launcherTab < [llength $::launcherPages]} {set ::launcherPageIndex $::launcherTab}

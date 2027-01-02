@@ -130,6 +130,82 @@ func checkLauncherManagers(delay string) error {
         return fmt.Errorf("Workplace dialogs %v: %s %v", steps, fail, err)
     }
 
+    return checkSharedRefresh(delay)
+}
+
+// checkSharedRefresh closes the actual Shared C: dialog, then replaces the
+// installed list with one reordered by a guest installation. The same mapped
+// notebook must retain the search and the previously selected program key.
+func checkSharedRefresh(delay string) error {
+    const (
+        timeout = "6000" // Milliseconds for both dialog event loops.
+        start   = `set ::savedWindow [winfo id .launcher]
+            set ::lostWindow 0
+            bind .launcher <Unmap> {if {"%W" eq ".launcher"} {incr ::lostWindow}}
+            set apps .launcher.tabs.apps
+            $apps.filter.search insert 0 tool
+            launcherFilter $apps.gallery.icons
+            launcherSelect $apps.gallery.icons 0
+            launcherSelectPage .launcher.tabs.files
+            .launcher.tabs.files.hint.system invoke`
+        verify = `set ::applicationChoice cancel
+            set apps .launcher.tabs.apps
+            set c $apps.gallery.icons
+            if {$::lostWindow || [winfo id .launcher] ne $::savedWindow || ![winfo ismapped .launcher.tabs.files]} {return}
+            if {[$apps.filter.search get] ne "tool" || $::launcherSelection($c) ne "1"} {return}
+            if {$::launcherProgramKey(1) ne "existing" || [llength $::launcherIDs($c)] != 2} {return}
+            $apps.filter.search delete 0 end
+            set ::refreshVerified 1`
+    )
+
+    initial := ApplicationChoice{Key: "existing", Name: "Tool", Shared: true}
+    added := ApplicationChoice{Key: "added", Name: "A tool", Shared: true}
+    opened, changed := false, false
+
+    events := LauncherEvents{
+        Open: func(action, key string) error {
+            if action != "system" || key != "" {
+                return fmt.Errorf("unexpected Workplace action %s %s", action, key)
+            }
+
+            call("after", delay, ".system.commands.close invoke")
+
+            picked, err := SelectSystemFile("warp4", "", "", nil, SystemOffer{})
+            opened = err == nil && picked.Action == "cancel"
+
+            return err
+        },
+        Reload: func() ([]ApplicationChoice, bool) {
+            if !opened || changed {
+                return nil, false
+            }
+
+            changed = true
+
+            return []ApplicationChoice{added, initial}, true
+        },
+        Refresh: func() error {
+            if changed {
+                call("after", "idle", verify)
+            }
+
+            return nil
+        },
+    }
+
+    call("set", "::refreshVerified", "0")
+    call("after", delay, start)
+
+    timer := call("after", timeout, "set ::applicationChoice cancel")
+
+    defer call("after", "cancel", timer)
+
+    _, _, _, err := SelectLauncher([]ApplicationChoice{initial}, Options{Theme: "warp4"}, "/temporary", events)
+
+    if err != nil || call("set", "::refreshVerified") != "1" {
+        return fmt.Errorf("Shared C: replaced the Workplace or lost its selection: %v", err)
+    }
+
     return nil
 }
 

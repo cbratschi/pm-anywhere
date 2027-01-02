@@ -87,7 +87,7 @@ const launcherRadix = 10
 // the open notebook intact while a separate application takes focus.
 type LauncherEvents struct {
     Refresh func() error
-    Reload  func() bool // Rebuild program choices after an installed guest exits.
+    Reload  func() ([]ApplicationChoice, bool) // Replace the catalog without closing the notebook.
     Open    func(action, key string) error
     Running func(base string) ([]SessionRow, error)
 }
@@ -95,34 +95,9 @@ type LauncherEvents struct {
 // launcherEventInterval bounds the time between Tk updates during host work.
 const launcherEventInterval = 20 * time.Millisecond
 
-// SelectLauncher displays the native central dashboard. The response maps
-// a selected row to an opaque trusted key, never a guest-supplied command.
-func SelectLauncher(
-    choices []ApplicationChoice,
-    opts Options,
-    base string,
-    events ...LauncherEvents,
-) (action, key, file string, err error) {
-    if err = initialize(); err != nil {
-        return "", "", "", err
-    }
-
-    const (
-        minimumWidth  = 750 // Logical PM minimum for the tabs and file actions.
-        minimumHeight = 480 // Keep the gallery and action row visible.
-    )
-
-    art := newLauncherArtwork(minimumWidth, minimumHeight)
-
-    defer art.close()
-
-    art.device = rasterDPI(art.points)
-
-    art.workplaceImages(opts.Theme, choices)
-
-    cache, _ := catalog.CacheDirectory()
-    words := []string{"applicationPicker", opts.Theme, opts.Language, base, cache}
-
+// launcherCatalogWords passes the same fields to the initial notebook
+// and subsequent refreshes. Every guest string is a literal Tcl argument.
+func launcherCatalogWords(words []string, choices []ApplicationChoice) []string {
     for i, choice := range choices {
         words = append(
             words,
@@ -153,6 +128,39 @@ func SelectLauncher(
             strconv.FormatBool(choice.Showcase),
         )
     }
+
+    return words
+}
+
+// SelectLauncher displays the native central dashboard. The response maps
+// a selected row to an opaque trusted key, never a guest-supplied command.
+func SelectLauncher(
+    choices []ApplicationChoice,
+    opts Options,
+    base string,
+    events ...LauncherEvents,
+) (action, key, file string, err error) {
+    if err = initialize(); err != nil {
+        return "", "", "", err
+    }
+
+    const (
+        minimumWidth  = 750 // Logical PM minimum for the tabs and file actions.
+        minimumHeight = 480 // Keep the gallery and action row visible.
+    )
+
+    art := newLauncherArtwork(minimumWidth, minimumHeight)
+
+    defer art.close()
+
+    art.device = rasterDPI(art.points)
+
+    art.workplaceImages(opts.Theme, choices)
+
+    cache, _ := catalog.CacheDirectory()
+    words := []string{"applicationPicker", opts.Theme, opts.Language, base, cache}
+
+    words = launcherCatalogWords(words, choices)
 
     if _, err = evalWords(words...); err != nil {
         return "", "", "", err
@@ -294,8 +302,13 @@ func SelectLauncher(
         if live.Refresh != nil && time.Now().After(nextRefresh) {
             nextRefresh = time.Now().Add(refreshInterval)
 
-            if live.Reload != nil && live.Reload() {
-                return "reload", "", "", nil
+            var replaced bool
+
+            if live.Reload != nil {
+                if updated, changed := live.Reload(); changed {
+                    choices = updated
+                    replaced = true
+                }
             }
 
             sessions, err = live.updateSessions(base)
@@ -308,8 +321,26 @@ func SelectLauncher(
                 return "", "", "", err
             }
 
+            if replaced {
+                art.workplaceImages(opts.Theme, choices)
+
+                words := launcherCatalogWords([]string{"launcherPopulate"}, choices)
+
+                if _, err := evalWords(words...); err != nil {
+                    return "", "", "", err
+                }
+
+                prior = make([]string, len(choices))
+            }
+
             for i, choice := range choices {
                 value := launcherUsageKey(choice)
+
+                if replaced {
+                    prior[i] = value
+
+                    continue
+                }
 
                 if value != prior[i] {
                     prior[i] = value
