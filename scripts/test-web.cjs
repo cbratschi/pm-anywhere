@@ -334,7 +334,20 @@ async function pascal() {
         progress = runs.map((run) => run[0]).join('');
     };
 
-    const ide = pmAction('ide', kit, read('web/demos/pascal/CONSOLE.PAS'));
+    /** Resume a timed VIO turn without replacing its pending mouse packet. */
+    async function input(...args) {
+        let view = pmAction(...args);
+
+        while (view?.busy) {
+            await sleep(view.workerDelay);
+
+            view = pmAction('vio-resume');
+        }
+
+        return view;
+    }
+
+    const ide = await input('ide', kit, read('web/demos/pascal/CONSOLE.PAS'));
 
     if (typeof ide === 'string' && ide.includes('with -IDE')) {
         delete globalThis.pmProgress;
@@ -343,18 +356,57 @@ async function pascal() {
     }
 
     const screen = (view) => view.runs.map((r) => r[0]).join('');
+    //VIO input uses zero-based cells and the same bit masks as the browser editor
+    const editColumn = 8;
+    const menuRow = 0;
+    const primaryButton = 1;
+    const noButtons = 0;
+    const noModifiers = 0;
+    const controlKey = 4;
+    const launchAttempts = 2; // Run again after the first child exits.
 
     assert.match(screen(ide), /MAIN\.PAS/);
-    run('ide-mouse', 8, 0, 1);
-    assert.match(screen(run('ide-mouse', 8, 0, 0)), /Undo previous/);
-    run('ide-key', 'ArrowRight', 0);
-    assert.match(screen(run('ide-key', 'ArrowDown', 0)), /Search for text and replace/);
-    run('ide-key', 'Escape', 0);
-    run('ide-key', ' ', 0);
-    run('ide-key', 'F2', 0);
+    await input('ide-mouse', editColumn, menuRow, primaryButton);
+    assert.match(screen(await input('ide-mouse', editColumn, menuRow, noButtons)), /Undo previous/);
+    await input('ide-key', 'ArrowRight', noModifiers);
+    assert.match(
+        screen(await input('ide-key', 'ArrowDown', noModifiers)),
+        /Search for text and replace/,
+    );
+    await input('ide-key', 'Escape', noModifiers);
+    await input('ide-key', ' ', noModifiers);
+    await input('ide-key', 'F2', noModifiers);
     assert.match(pmAction('decode', run('export', 'MAIN.PAS')), /^ program/);
 
-    const made = run('ide-key', 'F9', 0);
+    /** Wait for a build to advance through all guest-owned VIO timer turns. */
+    async function build(modifiers) {
+        const timeout = 30_000; // Milliseconds including a cold compiler cache.
+        const until = Date.now() + timeout;
+
+        let result = await input('ide-key', 'F9', modifiers);
+        let executable;
+
+        while (result.workerDelay > 0) {
+            executable ??= result.launch;
+
+            if (
+                modifiers
+                    ? executable && !screen(result).includes('Loading program')
+                    : screen(result).includes('Success.')
+            ) {
+                break;
+            }
+
+            assert.ok(Date.now() < until, 'The IDE did not finish its command');
+            await sleep(result.workerDelay);
+
+            result = await input('vio-resume');
+        }
+
+        return { ...result, launch: executable ?? result.launch };
+    }
+
+    const made = await build(noModifiers);
 
     delete globalThis.pmProgress;
     assert.match(progress, /Compiling/);
@@ -363,13 +415,13 @@ async function pascal() {
 
     const exe = run('export', 'MAIN.EXE');
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-        const started = run('ide-key', 'F9', 4);
+    for (let attempt = 0; attempt < launchAttempts; attempt++) {
+        const started = await build(controlKey);
 
         assert.deepEqual(started.launch, exe);
         assert.doesNotMatch(screen(started), /Error|Loading program/);
-        assert.match(screen(run('ide-key', 'F10', 0)), /F1 Help/);
-        run('ide-key', 'Escape', 0);
+        assert.match(screen(await input('ide-key', 'F10', noModifiers)), /F1 Help/);
+        await input('ide-key', 'Escape', noModifiers);
     }
 
     run('release');

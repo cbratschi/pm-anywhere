@@ -392,6 +392,13 @@ async function bitmapViewer(page, frame) {
     const original = await frame.evaluate(bitmap);
 
     await checkLanguage(page, frame, ['Datei', 'Bitmap', 'Hilfe']);
+    await frame.locator('#system').click();
+    await frame.locator('.popup button:disabled').filter({ hasText: 'Temporary C:' }).waitFor();
+    await frame.locator('.popup button').filter({ hasText: 'End session' }).click();
+    await frame.locator('#endSession[open] button[value="cancel"]:focus').waitFor();
+    await page.keyboard.press('Escape');
+    await frame.locator('#endSession').waitFor({ state: 'hidden' });
+    assert.equal(await frame.evaluate(bitmap), original);
 
     if (desktop && !online) {
         await checkProgramDialog(frame);
@@ -3910,6 +3917,7 @@ async function checkFailedBuild(frame) {
     await screen.press('x');
     await screen.press('F9');
     await frame.waitForFunction(() => !terminalWindow.pending);
+    await screen.filter({ hasText: /Error 36: BEGIN expected/ }).waitFor();
     assert.match(await screen.textContent(), /Error 36: BEGIN expected/);
     assert.equal(await screen.getAttribute('aria-busy'), null);
 
@@ -3971,6 +3979,9 @@ async function checkMake(frame) {
     await screen.press('x');
     await frame.waitForFunction(() => !terminalWindow.pending);
     await frame.page().waitForFunction(() => !document.querySelector('#tasks button[aria-busy]'));
+
+    //the compiler can return before the IDE's next timed poll shows its result
+    await screen.filter({ hasText: /Success\./ }).waitFor();
     assert.match(await screen.textContent(), /Success\./);
     assert.equal(await screen.getAttribute('aria-busy'), null);
 }
@@ -4438,6 +4449,119 @@ async function warpIN(page) {
 }
 
 /**
+ * Opens an installed object from Start, even if a window covers the desktop icon.
+ * @param {import('playwright').Page} page Active offline desktop.
+ * @param {string} name Registered program title.
+ */
+async function openInstalledShortcut(page, name) {
+    await page.locator('#start').click();
+    await page.locator('#installedPrograms').getByText(name, { exact: true }).click();
+}
+
+/**
+ * Opens CMD.EXE on the active application's drive, runs a second PM guest,
+ * then reopens Shared C: to check persistence and workspace isolation.
+ */
+async function workspacePrompt(page, frame) {
+    const timeout = 60000; // Cold offline VP compilation and first guest startup in milliseconds.
+    const terminal = page.locator('.vioWindow > iframe');
+    const screen = terminal.contentFrame().locator('#vio');
+    const greeting = 'Type HELP for commands';
+    const lonePrompt = 1; // The last window attached to the departed PM owner.
+
+    page.setDefaultTimeout(timeout);
+
+    /** Sends one guest command via the VIO keyboard, including spaces. */
+    async function enter(line) {
+        await screen.pressSequentially(line);
+        await screen.press('Enter');
+    }
+
+    /** Reopens the shared drive without requiring an installed shortcut. */
+    async function sharedPrompt() {
+        await page.locator('#start').click();
+        await page.locator('#sharedDrive').click();
+        await page.locator('#systemPrompt').click();
+        await screen.filter({ hasText: greeting }).waitFor();
+    }
+
+    await frame.locator('#system').click();
+    await frame.locator('.popup button').filter({ hasText: 'Command prompt' }).click();
+    await screen.filter({ hasText: greeting }).waitFor();
+    await enter('dir');
+    await screen.filter({ hasText: 'BITMAP.EXE' }).waitFor();
+    await enter('echo PRIVATE>LOCAL.TXT');
+
+    const [child] = await Promise.all([page.waitForEvent('frameattached'), enter('bitmap')]);
+
+    await child.waitForFunction(() => typeof guest !== 'undefined' && guest?.title && !guest.busy);
+    await child.locator('#system').dblclick();
+    await screen.waitFor();
+    await enter('type local.txt');
+    await screen.filter({ hasText: /PRIVATE[\s\S]*PRIVATE/ }).waitFor();
+    await enter('exit');
+    await terminal.waitFor({ state: 'detached' });
+    await frame.locator('#system').click();
+    await frame.locator('.popup button').filter({ hasText: 'Command prompt' }).click();
+    await screen.filter({ hasText: greeting }).waitFor();
+
+    //the owner can exit before the last window using this drive
+    const tasks = page.locator('#tasks button');
+
+    await tasks.first().click();
+    await frame.locator('#system').dblclick();
+    await page.waitForFunction(
+        (count) => document.querySelectorAll('#tasks button').length === count,
+        lonePrompt,
+    );
+    await enter('type local.txt');
+    await screen.filter({ hasText: 'PRIVATE' }).waitFor();
+    await enter('exit');
+    await terminal.waitFor({ state: 'detached' });
+
+    await sharedPrompt();
+    await enter('dir');
+    await screen.filter({ hasText: 'CONFIG.SYS' }).waitFor();
+
+    assert.doesNotMatch(await screen.textContent(), /LOCAL\.TXT|BITMAP\.EXE/);
+
+    await enter('echo SHARED>CHECK.TXT');
+    await enter('exit');
+    await terminal.waitFor({ state: 'detached' });
+    await page.waitForFunction(async () => (await workplaceStorage(false)).revision > 0);
+    await page.reload();
+    await page.locator('#vpShortcut').waitFor();
+    await sharedPrompt();
+    await enter('type check.txt');
+    await screen.filter({ hasText: 'SHARED' }).waitFor();
+
+    const session = terminal.contentFrame();
+    const revision = await page.evaluate(async () => (await workplaceStorage(false)).revision);
+
+    await enter('echo UNSAVED>CHECK.TXT');
+    await session.locator('#system').click();
+    await session.locator('.popup button').filter({ hasText: 'End session' }).click();
+    await session.locator('#endSession button[value="end"]').click();
+    await terminal.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !document.querySelector('#sharedDrive').disabled);
+
+    assert.equal(
+        await page.evaluate(async () => (await workplaceStorage(false)).revision),
+        revision,
+    );
+
+    await sharedPrompt();
+    await enter('type check.txt');
+    await screen.filter({ hasText: 'SHARED' }).waitFor();
+    await session.locator('#system').dblclick();
+    await terminal.waitFor({ state: 'detached' });
+    await page.waitForFunction(
+        async (saved) => (await workplaceStorage(false)).revision > saved,
+        revision,
+    );
+}
+
+/**
  * Installs a real WPI through the guest's own file association, reloads
  * the desktop and uses the installer-created VIO program shortcut.
  * @param {import('playwright').Page} page Private offline browser context.
@@ -4540,6 +4664,10 @@ async function warpINWorkplace(page) {
     await press(installer, 'Installation has completed', 'OK');
     await installed.getByText(shell, { exact: true }).waitFor();
     await page.reload();
+    await installed.getByText(shell, { exact: true }).waitFor();
+
+    assert.equal(await page.locator('#installedTitle').textContent(), 'Installed · Shared C:');
+
     await installed.getByText(shell, { exact: true }).click();
 
     // The default desktop application can attach its frame after the shortcut click.
@@ -4629,6 +4757,203 @@ async function warpINWorkplace(page) {
     assert.deepEqual(saved.startup, saved.sample);
     assert(saved.titles.includes(shell));
     assert(saved.titles.includes('Installer command line'));
+
+    //A foreground VIO interpreter keeps receiving keys until it exits.
+    await manage();
+    await page.locator('#systemPrompt').click();
+    await screen.filter({ hasText: 'Type HELP for commands' }).waitFor();
+    await screen.pressSequentially('cd \\tools\\4os2');
+    await screen.press('Enter');
+    await screen.pressSequentially('4os2');
+    await screen.press('Enter');
+    await screen.filter({ hasText: '4OS2 5.00.0' }).waitFor();
+
+    if ((await screen.textContent()).includes('[E/A/S]')) {
+        await screen.press('s');
+    }
+
+    await screen.pressSequentially('dir /w');
+    await screen.press('Enter');
+    await screen.filter({ hasText: 'KEYSTACK.EXE' }).waitFor();
+    await screen.pressSequentially('exit');
+    await screen.press('Enter');
+    await screen.pressSequentially('echo RETURNED');
+    await screen.press('Enter');
+    await screen.filter({ hasText: /RETURNED[\s\S]*RETURNED/ }).waitFor();
+    await screen.pressSequentially('exit');
+    await screen.press('Enter');
+    await terminal.waitFor({ state: 'detached' });
+
+    //a forced stop must not replace the last completed shared drive
+    await openInstalledShortcut(page, shell);
+    await screen.filter({ hasText: '4OS2 5.00.0' }).waitFor();
+
+    const session = terminal.contentFrame();
+    const revision = await page.evaluate(async () => (await workplaceStorage(false)).revision);
+
+    await session.locator('#system').click();
+    await session.locator('.popup button:disabled').filter({ hasText: 'Shared C:' }).waitFor();
+    await session.locator('.popup button').filter({ hasText: 'End session' }).click();
+    await session.locator('#endSession button[value="end"]').click();
+    await terminal.waitFor({ state: 'detached' });
+    assert.equal(
+        await page.evaluate(async () => (await workplaceStorage(false)).revision),
+        revision,
+    );
+}
+
+/**
+ * Exercises two original programs with a disposable live desktop. Only the
+ * explicitly imported programs receive access to this system instance.
+ * @param {import('playwright').Page} page Offline desktop in a fresh context.
+ */
+async function sharedDesktop(page) {
+    const folder = process.env.PMANYWHERE_TEST_LIVE_DESKTOP;
+    const remainingChild = 1; // The panel that owns the Wasm module has closed.
+    const panelName = 'FBCENTER.EXE';
+    const browserName = 'FBROWSER.EXE';
+    const programs = [panelName, browserName];
+    const files = [...programs, 'FBCHOOK.DLL', 'FBSCRIPT.DLL', 'gbm.dll'];
+    const shortcuts = page.locator('#installedShortcuts');
+    const settings = 'about:settings(directory)';
+
+    /** Returns the current commit counter without loading guest files. */
+    async function revision() {
+        return page.evaluate(async () => (await workplaceStorage(false)).revision);
+    }
+
+    /** Starts the first program from the desktop and its peer through Start. */
+    async function start(name, menu = false) {
+        const [frame] = await Promise.all([
+            page.waitForEvent('frameattached'),
+            menu
+                ? openInstalledShortcut(page, name)
+                : shortcuts.getByText(name, { exact: true }).click(),
+        ]);
+
+        await frame.waitForFunction(
+            () => typeof guest !== 'undefined' && guest?.title && !guest.busy,
+        );
+
+        return frame;
+    }
+
+    /** Waits for the panel's actual PM drawing to lose a closed task. */
+    async function removed(frame, count) {
+        await frame.waitForFunction((n) => guest.canvas.icons.length === n, count);
+    }
+
+    await page.locator('#start').click();
+    await page.locator('#sharedDrive').click();
+    await page.waitForFunction(() => !document.querySelector('#systemImport').disabled);
+    await page.locator('#systemInputs').setInputFiles(files.map((file) => path.join(folder, file)));
+
+    for (const file of programs) {
+        await page.locator('#systemFiles').selectOption('C:\\' + file);
+        await page.locator('#systemName').fill(file);
+        await page.locator('#systemRegister').click();
+        await shortcuts.getByText(file, { exact: true }).waitFor({ state: 'attached' });
+    }
+
+    await page.locator('#systemBack').click();
+
+    assert.equal(await page.locator('#installedTitle').textContent(), 'Installed · Live C:');
+    assert.deepEqual(
+        await page.locator('#installedPrograms small').allTextContents(),
+        programs.map(() => 'Live C:'),
+    );
+
+    const before = await revision();
+    const panel = await start(panelName);
+    const original = await panel.evaluate(() => guest.canvas.icons.map(([x, y]) => [x, y]));
+    const browser = await start(browserName, true);
+
+    await panel.waitForFunction((n) => guest.canvas.icons.length > n, original.length);
+
+    //a live desktop member must address its own C: through the shared Wasm host
+    const terminal = page.locator('.vioWindow > iframe');
+    const screen = terminal.contentFrame().locator('#vio');
+
+    await browser.locator('#system').click();
+    await browser.locator('.popup button').filter({ hasText: 'Command prompt' }).click();
+    await screen.filter({ hasText: 'Type HELP for commands' }).waitFor();
+    await screen.pressSequentially('dir *.exe');
+    await screen.press('Enter');
+    await screen.filter({ hasText: panelName }).waitFor();
+    await screen.filter({ hasText: browserName }).waitFor();
+    await screen.pressSequentially('exit');
+    await screen.press('Enter');
+    await terminal.waitFor({ state: 'detached' });
+
+    assert.equal(await revision(), before);
+
+    await browser.locator('#minimize').click();
+    await browser.waitForFunction(() => frameElement.parentElement.hidden);
+
+    /**
+     * Finds the new task's center without mistaking the volume icon for it.
+     * @param {number[][]} prior Panel icon positions before the program started.
+     */
+    function taskCenter(prior) {
+        const [x, y, width, height] = guest.canvas.icons.find(
+            ([left, top]) => !prior.some(([oldX, oldY]) => left === oldX && top === oldY),
+        );
+
+        return { x: x + width / 2, y: y + height / 2 };
+    }
+
+    const point = await panel.evaluate(taskCenter, original);
+
+    await panel.locator('#filePane').click({ position: point });
+    await browser.waitForFunction(() => !frameElement.parentElement.hidden);
+    await browser.locator('#closeApp').click();
+    await removed(panel, original.length);
+
+    assert.equal(await revision(), before);
+
+    //a guest-initiated DosStartSession must outlive its first, owning iframe
+    const address = panel.locator('input.pmField:visible').first();
+
+    await address.fill(settings);
+
+    const [child] = await Promise.all([page.waitForEvent('frameattached'), address.press('Enter')]);
+
+    await child.waitForFunction(
+        (target) =>
+            typeof guest !== 'undefined' && !guest?.busy && guest?.browser?.address === target,
+        settings,
+    );
+    await panel.waitForFunction((n) => guest.canvas.icons.length > n, original.length);
+    await panel.evaluate(() => quit());
+    await page.waitForFunction(
+        (n) => [...sessions.values()].filter((t) => t.engine.live).length === n,
+        remainingChild,
+    );
+
+    assert.equal(await revision(), before);
+
+    await openBrowserSettings(child, 'general');
+    await child.locator('#closeApp').click();
+    await page.waitForFunction(async (n) => (await workplaceStorage(false)).revision > n, before);
+
+    const committed = await revision();
+
+    assert.equal(committed, before + 1);
+
+    const owner = await start(panelName);
+    const peer = await start(browserName);
+
+    await owner.waitForFunction((n) => guest.canvas.icons.length > n, original.length);
+    await peer.locator('#system').click();
+    await peer.locator('.popup button:disabled').filter({ hasText: 'Live desktop' }).waitFor();
+    await peer.locator('.popup button').filter({ hasText: 'End session' }).click();
+    await peer.locator('#liveEndWarning').waitFor();
+    await peer.locator('#endSession button[value="end"]').click();
+    await removed(owner, original.length);
+    await owner.evaluate(() => quit());
+    await page.locator('#notice').filter({ hasText: 'last saved contents' }).waitFor();
+
+    assert.equal(await revision(), committed);
 }
 
 /**
@@ -5065,6 +5390,10 @@ async function exercise(browser, check, locale) {
             await page.addInitScript(observeVPKit);
         }
 
+        if (check === sharedDesktop) {
+            url.searchParams.set('liveDesktop', '1');
+        }
+
         await page.goto(url.href);
 
         if ((desktop || online) && check !== playground) {
@@ -5088,6 +5417,8 @@ async function exercise(browser, check, locale) {
                 pmCheck,
                 warpIN,
                 warpINWorkplace,
+                workspacePrompt,
+                sharedDesktop,
             ].includes(check)
         ) {
             const sessions = await page.locator('iframe').count();
@@ -5224,6 +5555,12 @@ async function main() {
                 : [bitmapViewer, fileBrowser, editor, mixomat, sysbench, pmview, vpIDE, playground];
 
         if (desktop && !online && !touch) {
+            checks.push(workspacePrompt);
+
+            if (process.env.PMANYWHERE_TEST_LIVE_DESKTOP) {
+                checks.push(sharedDesktop);
+            }
+
             if (process.env.PMANYWHERE_TEST_THREADS) {
                 checks.push(pmWorkers);
             }
