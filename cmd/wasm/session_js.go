@@ -86,6 +86,12 @@ func sessionView(starts []*pm.SessionStart) map[string]any {
             continue
         }
 
+        if guest != nil && guest.DesktopDrive() != nil {
+            launches[i] = desktopChild(session)
+
+            continue
+        }
+
         if program == nil {
             program = session
         }

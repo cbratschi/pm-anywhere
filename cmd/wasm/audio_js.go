@@ -9,7 +9,7 @@ import (
 )
 
 // readMixer imports a fixed-size control snapshot from this desktop.
-// Each frame has its own Wasm heap, including standalone offline frames.
+// Live desktop processes share a heap but apply the levels independently.
 func readMixer() {
     if guest == nil || !guest.UsesMixer() {
         return

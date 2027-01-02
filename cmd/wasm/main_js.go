@@ -116,13 +116,21 @@ func terminalView() (map[string]any, error) {
         runs = append(runs, []any{r.Text, r.Fore, r.Back})
     }
 
-    result := map[string]any{"code": guest.ExitCode, "runs": runs, "cursor": cursor}
+    result := map[string]any{
+        "code":        guest.ExitCode,
+        "runs":        runs,
+        "cursor":      cursor,
+        "busy":        guest.ActiveTerminal().Busy(),
+        "workerDelay": guest.TerminalWakeDelay(),
+    }
 
     if guest.WindowedTerminal() {
-        result["title"] = guest.HostTitle()
+        result["title"] = guest.ActiveTerminal().HostTitle()
         result["barWidth"] = pm.ChoiceBarWidth
-        result["busy"] = guest.Busy()
-        result["workerDelay"] = guest.TerminalWakeDelay()
+
+        if child := guest.ForegroundProgram(); child != nil {
+            result["foreground"] = child.Name
+        }
     }
 
     return result, nil
@@ -188,6 +196,14 @@ func action(_ js.Value, args []js.Value) (result any) {
         }
     }()
 
+    if args[0].String() == "liveDesktop" {
+        return desktopRequest(args[1:])
+    }
+
+    if args[0].String() == "commandWindow" {
+        return commandRequest(args[1:])
+    }
+
     //measuring a guest menu never changes the active frame or its mixer
     if args[0].String() == "menuCaptions" {
         return menuCaptions(args[1], args[2].Bool())
@@ -231,7 +247,7 @@ func action(_ js.Value, args []js.Value) (result any) {
         case "vio-scroll":
             return terminalScroll(args)
 
-        case "vio", "vio-key", "vio-mouse", "ide", "ide-key", "ide-mouse":
+        case "vio", "vio-key", "vio-mouse", "vio-resume", "ide", "ide-key", "ide-mouse":
             if args[0].String() == "ide" {
                 if guest != nil {
                     guest.Close()
@@ -263,10 +279,17 @@ func action(_ js.Value, args []js.Value) (result any) {
                     return "Terminal unavailable"
                 }
 
-                if args[0].String() == "ide-mouse" || args[0].String() == "vio-mouse" {
-                    err = guest.TerminalMouse(args[1].Int(), args[2].Int(), args[3].Int())
-                } else {
-                    err = guest.TerminalKey(vio.Key(args[1].String(), args[2].Int()))
+                switch args[0].String() {
+                    case "vio-resume":
+                        const noKey = 0 // Continue a timed VIO poll without synthesizing input.
+
+                        err = guest.TerminalKey(noKey)
+
+                    case "ide-mouse", "vio-mouse":
+                        err = guest.TerminalMouse(args[1].Int(), args[2].Int(), args[3].Int())
+
+                    default:
+                        err = guest.TerminalKey(vio.Key(args[1].String(), args[2].Int()))
                 }
             }
 
@@ -415,6 +438,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             editorLayout = pm.EditorLayout{}
 
             if old != nil {
+                closeCommandWindows(old)
                 old.Close()
             }
 
@@ -904,7 +928,7 @@ func action(_ js.Value, args []js.Value) (result any) {
             }
 
         case "resume":
-            if !guest.Busy() {
+            if !guest.ActiveTerminal().Busy() {
                 return map[string]any{"unchanged": true}
             }
 

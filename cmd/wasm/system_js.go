@@ -10,7 +10,6 @@ import (
     "syscall/js"
 
     "pmanywhere/internal/drivequota"
-    "pmanywhere/internal/vp"
     pm "pmanywhere/runtime"
 )
 
@@ -176,7 +175,13 @@ func installedProgram(selection js.Value, inputs []js.Value) (*pm.Machine, error
 
     registered := !selection.Get("key").IsUndefined()
 
-    if !registered && (name == "" || !graphical && mode != "vio" && mode != "command") {
+    prompt := mode == "prompt"
+
+    if prompt && (registered || name != "" || len(inputs) != 0) {
+        return nil, errors.New("open the shared command prompt without an application or imports")
+    }
+
+    if !prompt && !registered && (name == "" || !graphical && mode != "vio" && mode != "command") {
         return nil, errors.New("select an installed program and pm, pm-command, vio or command mode")
     }
 
@@ -190,6 +195,10 @@ func installedProgram(selection js.Value, inputs []js.Value) (*pm.Machine, error
 
     if err := populateSystem(drive, selection.Get("system"), inputs); err != nil {
         return nil, err
+    }
+
+    if prompt {
+        return startBrowserPrompt(drive, selection.Get("commandArchive"))
     }
 
     if registered {
@@ -236,13 +245,7 @@ func prepareInstalled(m *pm.Machine, graphical, commands bool, selection js.Valu
 // attachCommandProcessor builds PM Cmd from the bundled VP distribution.
 // The archive and the executable never enter the saved virtual drive.
 func attachCommandProcessor(m *pm.Machine, archive js.Value) error {
-    distribution, err := transferBytes(archive, vp.DistributionSize)
-
-    if err != nil {
-        return err
-    }
-
-    image, err := vp.CommandProcessor(distribution)
+    image, err := browserCommandProcessor(archive)
 
     if err != nil {
         return err
