@@ -1,29 +1,41 @@
 package desktop
 
 import (
+    "context"
     "fmt"
     "strconv"
     "strings"
+    "time"
 )
 
 // SystemSelection reports one action from the shared C: dialog. Files
 // contains only host paths returned by an explicit multi-file selection.
-// Commands applies to one launch and is never saved in an object.
 type SystemSelection struct {
-    Action   string
-    Row      int
-    Files    []string
-    Title    string
-    Commands bool
+    Action  string
+    Row     int
+    Files   []string
+    Title   string
+    Archive []byte // Verified bytes from an explicit catalog request only.
+}
+
+// SystemOffer describes one catalog step. Load runs off the GUI thread and
+// may fetch only its fixed download. It must never access the guest drive.
+type SystemOffer struct {
+    Button, Hint string
+    Load         func(context.Context) ([]byte, error)
 }
 
 // SelectSystemFile presents either installed files or the matching programs
 // for a document. Select the imported file if it is still present. Handlers
-// cannot trigger the host import dialog or grant command access.
-func SelectSystemFile(theme, document, selected string, rows []WorkspaceFile) (SystemSelection, error) {
+// cannot import files, request a download or change execution policy.
+func SelectSystemFile(
+    theme, document, selected string,
+    rows []WorkspaceFile,
+    offer SystemOffer,
+) (SystemSelection, error) {
     const (
         minimumWidth  = 608 // Logical pels for the host search field and file columns.
-        minimumHeight = 360 // Keep the command warning and program list visible.
+        minimumHeight = 360 // Keep the catalog and program list visible.
     )
 
     if err := initialize(); err != nil {
@@ -36,23 +48,80 @@ func SelectSystemFile(theme, document, selected string, rows []WorkspaceFile) (S
         labels = append(labels, "Import files…", "Add to Programs")
     }
 
+    if document != "" || offer.Load == nil {
+        offer = SystemOffer{}
+    } else {
+        labels = append(labels, offer.Button)
+    }
+
     art := installDialogArtwork(theme, labels, minimumWidth, minimumHeight)
 
     defer art.close()
 
-    words := []string{"systemPicker", theme, document, selected}
+    words := []string{"systemPicker", theme, document, selected, offer.Button, offer.Hint}
 
     for _, row := range rows {
         words = append(words, row.Name, FormatFileSize(row.Size))
     }
 
-    result, err := art.dialog(theme, ".system", "::systemChoice", words...)
+    if _, err := evalWords(words...); err != nil {
+        return SystemSelection{}, err
+    }
+
+    defer call("launcherCloseDialog", ".system")
+
+    result, err := art.waitDialog(theme, ".system", "::systemChoice")
 
     if err != nil {
         return SystemSelection{}, err
     }
 
+    if result == "download" && offer.Load != nil {
+        return offer.download()
+    }
+
     return systemSelection(result, len(rows), document == "")
+}
+
+// download keeps Close, Escape and window events responsive. The worker
+// never calls Tk. An abandoned result cannot write to the user's drive.
+func (offer SystemOffer) download() (SystemSelection, error) {
+    if _, err := evalWords("systemDownloading"); err != nil {
+        return SystemSelection{}, err
+    }
+
+    ctx, cancel := context.WithCancel(context.Background())
+
+    defer cancel()
+
+    done := make(chan struct{})
+
+    var data []byte
+    var err error
+
+    go func() {
+        defer close(done)
+
+        data, err = offer.Load(ctx)
+    }()
+
+    for {
+        if _, updateErr := evalWords("update"); updateErr != nil {
+            return SystemSelection{}, updateErr
+        }
+
+        if call("set", "::systemChoice") == "cancel" {
+            return SystemSelection{Action: "cancel"}, nil
+        }
+
+        select {
+        case <-done:
+            return SystemSelection{Action: "download", Archive: data}, err
+
+        default:
+            time.Sleep(launcherEventInterval)
+        }
+    }
 }
 
 // systemSelection keeps row selection separate from host paths. The file
@@ -86,10 +155,10 @@ func systemSelection(result string, count int, files bool) (SystemSelection, err
             return choice, nil
 
         case "register", "open":
-            number, detail, ok := strings.Cut(data, "\n")
+            number, detail, hasTitle := strings.Cut(data, "\n")
             row, err := strconv.Atoi(number)
 
-            if err != nil || row < 0 || row >= count || !ok || strings.ContainsAny(detail, "\r\n\x00") {
+            if err != nil || row < 0 || row >= count || strings.ContainsAny(detail, "\r\n\x00") {
                 return SystemSelection{}, invalid
             }
 
@@ -101,9 +170,7 @@ func systemSelection(result string, count int, files bool) (SystemSelection, err
                 }
 
                 choice.Title = detail
-            } else if detail == "commands" && files {
-                choice.Commands = true
-            } else if detail != "normal" {
+            } else if hasTitle {
                 return SystemSelection{}, invalid
             }
 

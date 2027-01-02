@@ -117,9 +117,9 @@ func desktopKeys(reader io.Reader) <-chan string {
 }
 
 // liveSelection restricts live launches to registered PM objects. A
-// document or one-time command grant belongs to its original selection.
+// document still opens in its own ordinary shared drive session.
 func (app launcherApp) liveSelection() bool {
-    return app.installed != nil && !app.terminal && !app.installed.commands && app.installed.document == ""
+    return app.installed != nil && !app.terminal && app.installed.document == ""
 }
 
 // liveController gives each member its own launch token while a separate

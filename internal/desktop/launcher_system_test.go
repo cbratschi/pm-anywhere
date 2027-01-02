@@ -1,13 +1,15 @@
 package desktop
 
 import (
+    "context"
     "fmt"
     "slices"
     "testing"
+    "time"
 )
 
 // TestSystemSelection checks that row actions cannot grant host paths or
-// enable guest commands while the second dialog is just choosing a handler.
+// alter the command policy while the second dialog is choosing a handler.
 func TestSystemSelection(t *testing.T) {
     const (
         rows     = 2 // Import and program pickers both contain two items.
@@ -17,25 +19,19 @@ func TestSystemSelection(t *testing.T) {
 
     choice, err := systemSelection("import\n/a space/x.exe\n/b/y.wpi", rows, files)
 
-    if err != nil || !slices.Equal(choice.Files, []string{"/a space/x.exe", "/b/y.wpi"}) || choice.Commands {
+    if err != nil || !slices.Equal(choice.Files, []string{"/a space/x.exe", "/b/y.wpi"}) {
         t.Fatal(choice, err)
     }
 
     choice, err = systemSelection("register\n1\nFile tools", rows, files)
 
-    if err != nil || choice.Row != 1 || choice.Title != "File tools" || choice.Commands {
+    if err != nil || choice.Row != 1 || choice.Title != "File tools" {
         t.Fatal(choice, err)
     }
 
-    choice, err = systemSelection("open\n0\ncommands", rows, files)
+    choice, err = systemSelection("open\n0", rows, handlers)
 
-    if err != nil || !choice.Commands {
-        t.Fatal(choice, err)
-    }
-
-    choice, err = systemSelection("open\n0\nnormal", rows, handlers)
-
-    if err != nil || choice.Commands {
+    if err != nil || choice.Row != 0 || choice.Action != "open" {
         t.Fatal(choice, err)
     }
 
@@ -48,9 +44,9 @@ func TestSystemSelection(t *testing.T) {
     }
 
     for _, action := range []string{
-        "", "cancel\ncommands", "import\n", "import\nfile\n", "import\nfile\rname",
+        "", "download", "cancel\ncommands", "import\n", "import\nfile\n", "import\nfile\rname",
         "register\n1\n ", "open\n-1\nnormal", "open\n2\nnormal", "open\n0\n",
-        "open\n0\ncommands\nnormal", "open\n0\nunexpected",
+        "open\n0\ncommands", "open\n0\ncommands\nnormal", "open\n0\nunexpected",
     } {
         if _, err := systemSelection(action, rows, files); err == nil {
             t.Errorf("file picker accepted %q", action)
@@ -58,8 +54,8 @@ func TestSystemSelection(t *testing.T) {
     }
 }
 
-// checkSharedPicker exercises a newly imported package, a program and an
-// empty search. The per-launch command grant must follow a single file.
+// checkSharedPicker exercises a package, a program, catalog placement and
+// an empty search without fetching anything or changing execution policy.
 func checkSharedPicker(delay string) error {
     const (
         program      = "C:\\TOOLS\\SOURCE.EXE"
@@ -73,10 +69,10 @@ func checkSharedPicker(delay string) error {
             }
             if {[.system.filter.search cget -font] ne "LauncherBody" ||
                 [.system.commands.open cget -style] ne "Launcher.PMButton" ||
-                [.system.allow cget -image] eq ""} {
+                [.system.catalog.get cget -style] ne "Launcher.PMButton" || [winfo exists .system.allow]} {
                 error "inconsistent Shared C: controls"
             }
-            foreach w {.system.allow .system.commands.open .system.name.register .system.filter.import} {
+            foreach w {.system.scope .system.catalog.get .system.catalog.hint .system.commands.open .system.name.register .system.filter.import} {
                 if {![winfo ismapped $w] || [winfo width $w] < [winfo reqwidth $w]} {
                     error "clipped control $w"
                 }
@@ -85,19 +81,16 @@ func checkSharedPicker(delay string) error {
             if {$width eq "" || $left + $width > [winfo width $tree]} {
                 error "size column outside Shared C:"
             }
-            .system.allow invoke
-            if {!$::systemCommands} {error "command grant did not toggle"}
             set search .system.filter.search
             $search insert 0 .exe
             systemFilter
             if {[$tree selection] ne "0" || [.system.name.title get] ne "SOURCE" ||
-                [.system.name.register instate disabled] || $::systemCommands} {
-                error "filter did not select the program and clear the grant"
+                [.system.name.register instate disabled]} {
+                error "filter did not select the program"
             }
             $search insert end missing
             systemFilter
-            if {![.system.name.register instate disabled] || ![.system.commands.open instate disabled] ||
-                ![.system.allow instate disabled]} {
+            if {![.system.name.register instate disabled] || ![.system.commands.open instate disabled]} {
                 error "empty result still offers an action"
             }
             $search delete 0 end
@@ -118,7 +111,15 @@ func checkSharedPicker(delay string) error {
 
     defer call("after", "cancel", timer)
 
-    choice, err := SelectSystemFile("warp4", "", archive, files)
+    offer := SystemOffer{
+        Button: "Set up WarpIN…",
+        Hint:   "4OS/2 requires WarpIN 1.0.26",
+        Load: func(context.Context) ([]byte, error) {
+            return nil, fmt.Errorf("a normal selection requested a download")
+        },
+    }
+
+    choice, err := SelectSystemFile("warp4", "", archive, files, offer)
 
     if err != nil {
         return err
@@ -128,9 +129,54 @@ func checkSharedPicker(delay string) error {
         return fmt.Errorf("shared picker: %s", reason)
     }
 
-    if choice.Action != "open" || choice.Row != packageIndex || choice.Commands {
+    if choice.Action != "open" || choice.Row != packageIndex {
         return fmt.Errorf("unexpected shared file selection: %+v", choice)
     }
 
-    return nil
+    return checkDownloadCancel(delay)
+}
+
+// checkDownloadCancel closes the dialog with a download in flight. The
+// background provider must see cancellation and publish no guest file.
+func checkDownloadCancel(delay string) error {
+    const (
+        timeout = 2 * time.Second // Bound the test if Tk loses the Close event.
+        request = `after idle {.system.commands.close invoke}
+            .system.catalog.get invoke`
+    )
+
+    stopped := make(chan struct{})
+    offer := SystemOffer{
+        Button: "Install…",
+        Hint:   "Local test",
+        Load: func(ctx context.Context) ([]byte, error) {
+            defer close(stopped)
+
+            select {
+            case <-ctx.Done():
+                return nil, ctx.Err()
+
+            case <-time.After(timeout):
+                return nil, fmt.Errorf("the download blocked Close")
+            }
+        },
+    }
+
+    timer := call("after", delay, request)
+
+    defer call("after", "cancel", timer)
+
+    choice, err := SelectSystemFile("warp4", "", "", nil, offer)
+
+    if err != nil || choice.Action != "cancel" || choice.Archive != nil {
+        return fmt.Errorf("cancel download: %+v, %v", choice, err)
+    }
+
+    select {
+    case <-stopped:
+        return nil
+
+    case <-time.After(timeout):
+        return fmt.Errorf("catalog worker was not canceled")
+    }
 }

@@ -12,8 +12,8 @@ import (
 )
 
 // TestInstalledChoices registers a real executable on a fresh system and
-// reopens it through the native launcher. The previous launch's command
-// permission and host import path must not be part of the shortcut.
+// reopens it through the native launcher. Direct opens and installed
+// shortcuts both receive OS/2 commands without exposing host paths.
 func TestInstalledChoices(t *testing.T) {
     if !hostfile.Native {
         t.Skip("requires a native workspace")
@@ -67,10 +67,10 @@ func TestInstalledChoices(t *testing.T) {
             t.Fatal(err)
         }
 
-        selected, err := selectHandler(drive, theme.Theme, executable, true)
+        selected, err := selectHandler(drive, theme.Theme, executable)
 
         if err != nil || !slices.Contains(selected.arguments(base, theme), "-guest-commands") {
-            t.Fatal("missing one-time command permission", err)
+            t.Fatal("shared drive did not enable OS/2 commands", err)
         }
 
         if err := profile.Checkpoint(drive, false); err != nil {
@@ -100,7 +100,7 @@ func TestInstalledChoices(t *testing.T) {
 
     want := []string{
         "-lang", theme.Language, "-theme", theme.Theme,
-        "-system-drive", sharedDirectory(base), "-wp-program", app.installed.key,
+        "-system-drive", sharedDirectory(base), "-wp-program", "-guest-commands", app.installed.key,
     }
 
     if got := app.arguments(base, theme); !slices.Equal(got, want) {

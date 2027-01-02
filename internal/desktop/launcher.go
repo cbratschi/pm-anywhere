@@ -92,6 +92,9 @@ type LauncherEvents struct {
     Running func(base string) ([]SessionRow, error)
 }
 
+// launcherEventInterval bounds the time between Tk updates during host work.
+const launcherEventInterval = 20 * time.Millisecond
+
 // SelectLauncher displays the native central dashboard. The response maps
 // a selected row to an opaque trusted key, never a guest-supplied command.
 func SelectLauncher(
@@ -161,10 +164,7 @@ func SelectLauncher(
 
     //Tk remains on the startup thread; update local usage figures without
     //destroying the workplace when a child exits or a workspace is saved.
-    const (
-        eventInterval   = 20 * time.Millisecond
-        refreshInterval = time.Second
-    )
+    const refreshInterval = time.Second
 
     prior := make([]string, len(choices))
 
@@ -332,7 +332,7 @@ func SelectLauncher(
             }
         }
 
-        time.Sleep(eventInterval)
+        time.Sleep(launcherEventInterval)
     }
 }
 

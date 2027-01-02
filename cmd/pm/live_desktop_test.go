@@ -49,12 +49,17 @@ func TestLivePipe(t *testing.T) {
     opts := desktop.Options{LiveDesktop: true}
     row := launcherApp{installed: &systemSelection{key: key}}
 
-    if !slices.Contains(row.arguments("base", opts), "-live-desktop") {
-        t.Fatal("missing shared PM opt-in")
+    args := row.arguments("base", opts)
+
+    if !slices.Contains(args, "-live-desktop") {
+        t.Fatal("missing shared PM opt-in", args)
+    }
+
+    if slices.Contains(args, "-guest-commands") {
+        t.Fatal("live desktop inherited the shared drive command policy", args)
     }
 
     for _, app := range []launcherApp{
-        {installed: &systemSelection{key: key, commands: true}},
         {installed: &systemSelection{key: key, document: "C:\\DATA.TXT"}},
         {installed: row.installed, terminal: true},
         {example: "files"},
@@ -126,7 +131,7 @@ func liveTestPrograms(t *testing.T, base string) map[string]launcherApp {
     apps := make(map[string]launcherApp)
 
     for _, row := range programs {
-        apps[row.Title] = installedApp(row, "", false)
+        apps[row.Title] = installedApp(row, "")
     }
 
     if err := profile.Checkpoint(drive, false); err != nil {

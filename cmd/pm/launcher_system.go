@@ -1,12 +1,15 @@
 package main
 
 import (
+    "context"
     "fmt"
     "path/filepath"
     "strings"
 
+    "pmanywhere/internal/catalog"
     "pmanywhere/internal/desktop"
     "pmanywhere/internal/hostfile"
+    "pmanywhere/internal/installkit"
     "pmanywhere/internal/workspace"
     "pmanywhere/program"
     pm "pmanywhere/runtime"
@@ -16,7 +19,6 @@ import (
 // startup directory and arguments stay inside the OS/2 loader.
 type systemSelection struct {
     key, document string
-    commands      bool // One explicit grant, never serialized in the catalog.
 }
 
 // sharedDirectory isolates the installed system from per-program workspaces.
@@ -26,7 +28,7 @@ func sharedDirectory(base string) string {
 
 // installedApp maps a live WPProgram to a Programs entry. It has no
 // application-specific workspace or host executable path.
-func installedApp(program pm.WorkplaceProgram, document string, commands bool) launcherApp {
+func installedApp(program pm.WorkplaceProgram, document string) launcherApp {
     return launcherApp{
         key:       "installed-" + program.Key,
         name:      program.Title,
@@ -36,7 +38,6 @@ func installedApp(program pm.WorkplaceProgram, document string, commands bool) l
         installed: &systemSelection{
             key:      program.Key,
             document: document,
-            commands: commands,
         },
     }
 }
@@ -74,7 +75,7 @@ func installedChoices(
     var choices []desktop.ApplicationChoice
 
     for _, program := range programs {
-        app := installedApp(program, "", false)
+        app := installedApp(program, "")
 
         if _, exists := available[app.key]; exists {
             continue
@@ -110,6 +111,27 @@ func installedChoices(
     return choices, nil
 }
 
+// installerOffer binds one button to the fixed archive the drive needs.
+// Both setup and package installation use the normal guest Open action.
+func installerOffer(item installkit.Archive) desktop.SystemOffer {
+    offer := desktop.SystemOffer{
+        Button: "Install 4OS/2…",
+        Hint:   "WarpIN · " + item.Title,
+        Load: func(ctx context.Context) ([]byte, error) {
+            archive, err := catalog.Download(ctx, "", item.Key)
+
+            return archive.Data, err
+        },
+    }
+
+    if item.Setup() {
+        offer.Button = "Set up WarpIN…"
+        offer.Hint = "4OS/2 requires " + item.Title
+    }
+
+    return offer
+}
+
 // manageSystemDrive imports explicitly selected copies and resolves objects
 // under the profile lock. Return before starting a separate guest process so
 // it can reacquire the lock and validate the selected object.
@@ -136,7 +158,14 @@ func manageSystemDrive(base, theme string, storage storageOptions) (launcherApp,
             }
         }
 
-        choice, err := desktop.SelectSystemFile(theme, "", selected, files)
+        item, err := installkit.Next(drive)
+
+        if err != nil {
+            return launcherApp{}, err
+        }
+
+        offer := installerOffer(item)
+        choice, err := desktop.SelectSystemFile(theme, "", selected, files, offer)
 
         if err != nil {
             return launcherApp{}, err
@@ -145,6 +174,21 @@ func manageSystemDrive(base, theme string, storage storageOptions) (launcherApp,
         switch choice.Action {
             case "cancel":
                 return launcherApp{}, nil
+
+            case "download":
+                selected, err = installkit.Stage(drive, item.Key, choice.Archive)
+
+                if err != nil {
+                    desktop.Alert(err.Error())
+
+                    continue
+                }
+
+                if err := profile.Checkpoint(drive, false); err != nil {
+                    return launcherApp{}, err
+                }
+
+                return selectHandler(drive, theme, selected)
 
             case "import":
                 if err := importSystemFiles(drive, choice.Files, "", true); err != nil {
@@ -164,7 +208,7 @@ func manageSystemDrive(base, theme string, storage storageOptions) (launcherApp,
 
             case "open":
                 selected = files[choice.Row].Name
-                app, err := selectHandler(drive, theme, selected, choice.Commands)
+                app, err := selectHandler(drive, theme, selected)
 
                 if err != nil {
                     desktop.Alert(err.Error())
@@ -187,7 +231,7 @@ func manageSystemDrive(base, theme string, storage storageOptions) (launcherApp,
 
 // selectHandler never guesses between multiple registered programs. A
 // selected EXE needs no association, including on the first installation.
-func selectHandler(drive *pm.Drive, theme, document string, commands bool) (launcherApp, error) {
+func selectHandler(drive *pm.Drive, theme, document string) (launcherApp, error) {
     programs, err := drive.WorkplacePrograms(document)
 
     if err != nil {
@@ -207,7 +251,7 @@ func selectHandler(drive *pm.Drive, theme, document string, commands bool) (laun
             labels = append(labels, desktop.WorkspaceFile{Name: entry.Title + " — " + entry.Executable})
         }
 
-        choice, err := desktop.SelectSystemFile(theme, document, "", labels)
+        choice, err := desktop.SelectSystemFile(theme, document, "", labels, desktop.SystemOffer{})
 
         if err != nil || choice.Action == "cancel" {
             return launcherApp{}, err
@@ -216,5 +260,5 @@ func selectHandler(drive *pm.Drive, theme, document string, commands bool) (laun
         program = programs[choice.Row]
     }
 
-    return installedApp(program, document, commands), nil
+    return installedApp(program, document), nil
 }

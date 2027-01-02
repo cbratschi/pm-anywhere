@@ -1263,7 +1263,7 @@ proc applicationPicker {theme lang base cache args} {
     foreach {heading paragraph} {
         {How PM Anywhere works} {PM Anywhere runs original OS/2 Presentation Manager programs without booting OS/2. The x86 CPU runs in an emulator; PM Anywhere implements OS/2 services and displays each program in a native host window.}
         Programs {Double-click a program to launch it. Use Open program in the search row to choose an executable or archive. Each ordinary saved program has its own C: drive.}
-        {Shared C:} {In Files & Drives, choose Shared C: to install or register programs. Close the installer, then choose Installed programs. Installed shortcuts share writable files, settings and libraries. Programs marked Shared C: need the drive to themselves. Private shortcuts keep their own drives. Allow guest commands only for a trusted program that needs them. The grant expires when the program closes.}
+        {Shared C:} {In Files & Drives, choose Shared C: to install or register programs. Close the installer, then choose Installed programs. Installed shortcuts share writable files, settings and libraries. Programs marked Shared C: need the drive to themselves. Private shortcuts keep their own drives. Only run programs you trust here. They can run OS/2 commands and change files on this drive.}
         Tests {Select a diagnostic program to read its purpose. Transient tests start fresh.}
         {Command prompt} {In Files & Drives, use the button beside Shared C: for installed programs or select a private workspace and use its own Command prompt button. While a program is running, use its application menu on macOS or its window menu on other systems. Type DIR to browse, a program name to start it, or EXIT to close the prompt.}
         Running {See which programs are open, where their files live and how long they have been running. Close a program normally to save changes. If it stops responding, select its row and choose End session. All windows in that session close and unsaved changes can be lost.}
@@ -1386,14 +1386,13 @@ proc systemSelect {action {x {}} {y {}}} {
         if {[.system.name.register instate disabled]} {return}
         set detail [string trim [.system.name.title get]]
         if {$detail eq ""} {focus .system.name.title; return}
+        set ::systemChoice "$action\n$row\n$detail"
     } else {
-        set detail [expr {$::systemCommands && $row eq $::systemSelected ? "commands" : "normal"}]
+        set ::systemChoice "$action\n$row"
     }
-    set ::systemChoice "$action\n$row\n$detail"
 }
 
-# A filtered row keeps its original guest file index. Clearing a selection
-# also clears the per-launch command grant before another file can run.
+# A filtered row keeps its original file index and suggested program name.
 proc systemUpdateSelection {} {
     set tree .system.list.rows
     set row [lindex [$tree selection] 0]
@@ -1401,7 +1400,6 @@ proc systemUpdateSelection {} {
     if {![winfo exists .system.name]} {return}
     if {$row ne "" && $row eq $::systemSelected} {return}
     set ::systemSelected $row
-    set ::systemCommands 0
     set path [expr {$row eq "" ? "" : [$tree item $row -text]}]
     set leaf [lindex [split $path "\\"] end]
     set program [string equal -nocase [file extension $leaf] ".exe"]
@@ -1411,7 +1409,6 @@ proc systemUpdateSelection {} {
     set access [expr {$program ? "normal" : "disabled"}]
     .system.name.title configure -state $access
     .system.name.register configure -state $access
-    .system.allow configure -state [expr {$row eq "" ? "disabled" : "normal"}]
 }
 
 # Keep literal search, column layout and keyboard interaction consistent
@@ -1429,11 +1426,19 @@ proc systemFilter {} {
     systemUpdateSelection
 }
 
+# While a transfer runs, only Close or Escape can affect the result.
+proc systemDownloading {} {
+    .system.catalog.hint configure -text "Downloading and verifying…"
+    foreach field {catalog filter list name commands.open} {
+        tk busy hold .system.$field
+    }
+    focus .system.commands.close
+}
+
 # Size the shared-drive controls with the same logical units and WC_BUTTON
-# artwork as Files & Drives. Only the file picker can authorize commands.
-proc systemPicker {theme document selected args} {
+# artwork as Files & Drives. Only the file picker offers downloads.
+proc systemPicker {theme document selected action hint args} {
     set ::systemChoice ""
-    set ::systemCommands 0
     set ::systemSelected ""
     set ::systemRows {}
     launcherStyle $theme
@@ -1457,6 +1462,14 @@ proc systemPicker {theme document selected args} {
 
     ttk::frame .system.list -style Launcher.TFrame
     if {$document eq ""} {
+        if {$action ne ""} {
+            ttk::frame .system.catalog -style Launcher.TFrame
+            ttk::label .system.catalog.hint -text $hint -style Launcher.TLabel
+            workspaceButton .system.catalog.get $action {set ::systemChoice download}
+            pack .system.catalog.get -side right
+            pack .system.catalog.hint -side left
+            pack .system.catalog -side top -fill x -padx $inset -pady [list $gap 0]
+        }
         ttk::frame .system.filter -style Launcher.TFrame
         ttk::label .system.filter.label -style Launcher.TLabel -text "Find:"
         workspaceEntry .system.filter.search
@@ -1470,13 +1483,9 @@ proc systemPicker {theme document selected args} {
         bind .system.filter.search <Down> [list focus $tree]
         bind .system.filter.search <Return> {systemSelect open; break}
 
-        ttk::checkbutton .system.allow -style Launcher.TCheckbutton -variable ::systemCommands \
-            -text "Allow guest commands for this launch (trusted programs only)"
-        if {!$::launcherNative} {
-            ttk::style layout Launcher.TCheckbutton {Checkbutton.focus -sticky nswe -children {Checkbutton.label -sticky nswe}}
-            .system.allow configure -compound left -image {pmLauncherCheckOff selected pmLauncherCheckOn}
-        }
-        pack .system.allow -side bottom -anchor w -padx $inset
+        ttk::label .system.scope -style Launcher.TLabel \
+            -text "Programs here can run OS/2 commands and change files on Shared C:"
+        pack .system.scope -side bottom -anchor w -padx $inset
         ttk::frame .system.name -style Launcher.TFrame
         ttk::label .system.name.label -text "Program title:" -style Launcher.TLabel
         workspaceEntry .system.name.title

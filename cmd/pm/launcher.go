@@ -231,14 +231,13 @@ func (app launcherApp) arguments(base string, opts desktop.Options) []string {
 
         if opts.LiveDesktop && app.liveSelection() {
             args = append(args, "-live-desktop")
+        } else {
+            //ordinary Shared C: programs can run OS/2 commands on their own drive
+            args = append(args, "-guest-commands")
         }
 
         if selection.document != "" {
             args = append(args, "-wp-document", selection.document)
-        }
-
-        if selection.commands {
-            args = append(args, "-guest-commands")
         }
 
         return append(args, selection.key)
