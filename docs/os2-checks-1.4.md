@@ -30,6 +30,17 @@ The [1.3 checklist](os2-checks-1.3.md) covers the original control matrix.
 | CL01 | Query WC_FRAME, WC_CONTAINER, WC_BUTTON, WC_STATIC and WC_MLE by name and class atom. Subclass an instance of each and restore its previous procedure. | Compare CLASSINFO.flClassStyle, cbWindowData and the relationship between pfnWindowProc, QWP_PFNWP and the previous procedure within the same process. |
 | FM01 | In FM/2 3.02, select Utilities, Open Directory Container, then accept an existing directory with a known file. Open the INI Viewer separately. | Record which frame receives focus after dismissal, when the file appears and which profile sections and keys the viewer lists. |
 
+### File tools and nested windows
+
+- Start FM/2 3.02 with its own program directory. Record when the object
+  windows become ready during creation, open the directory chooser, then
+  close the main frame. Check that the client receives the close request.
+- Open the same small binary in HEXEDIT and HexEdit/2. Compare the initial
+  editor dimensions and the frame after dismissing a missing-file error.
+- Open the IBM INI Editor with the user profile. Switch between **User**
+  and **System**, open a key, return to the applications list and close
+  the window. Check the path, values, visible frame and exit behavior.
+
 ## Sessions, command line and rendering
 
 | ID | Action on OS/2 | What to record |
@@ -177,6 +188,22 @@ member in an archive does not establish that it belongs in the target.
   for missing keys. Use a new scratch INI for deletion tests.
 - On an installation with the euro update, compare the byte in a 4OS/2
   redirected file with the displayed character and reported code page.
+
+## Two installed programs on the same desktop
+
+- Register FBCenter and File Browser on the same test system. Start each
+  first in turn. Compare the switch list, caption, icon, owner PID and
+  minimized window activation. Launch another copy from FBCenter, then
+  close its parent before closing the new window.
+- Trace `HK_SENDMSG` for frame creation, icon replacement and destruction.
+  Check when the observer can still query the target window. Compare the
+  event order with PM Anywhere's deferred frame notifications.
+- Copy text between two editors and close the producer before pasting.
+  Try an exclusive file open from one process, a conflicting open from
+  another and a retry after close. Record the OS/2 return codes.
+- Put one worker to sleep while its siblings exchange messages, then
+  repeat with the UI thread asleep. Record which thread receives each
+  callback and when normal close reaches the frame and its client.
 
 ## Open32 in a later release
 

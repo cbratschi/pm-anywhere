@@ -56,7 +56,7 @@ long pages, including File Browser directories and settings.
 - Each launch gets its own Wasm runtime, CPU and in-memory drive. The desktop supports up to eight independently launched sessions, subject to available memory. Files and folder snapshots stay in the browser. The local server supplies static assets and an optional screen font.
 - Click a task button to minimize or restore its window. Use the adjacent window-list button or **Ctrl+Esc** to switch tasks. Drag the title bar to move a window. Drag its right edge, lower edge or bottom-right corner to resize it. Double-click the title bar to maximize and restore.
 - Warp 4 uses a WarpCenter-style strip at the top. Warp 3 uses a compact LaunchPad-style strip at the bottom. These are host controls. The shared drive can also list installed program objects. See [Shared C:](text-browsers.md#shared-c-in-the-workplace).
-- In File Browser, right-click a file and choose **New window…**. Both windows share the same process and virtual drive. Move them side by side and open a different file in each. Closing either window leaves the other open. The native system menu also lists the open documents.
+- In File Browser, right-click a file and choose **New window…**. Both windows share the same process and virtual drive. Move them side by side and open a different file in each. Closing either window leaves the other open. Switch documents in the application menu on macOS or the system menu on Windows and Linux.
 - To try the guest settings, enter `about:settings(color)` or `about:settings(replacelist)` in the address field. Hover over a bookmark category to open its submenu. Hold the pointer near a clipped menu's upper or lower edge to scroll.
 
 For a static site, serve the [web build](../web/demos/README.md) over HTTP or HTTPS with `application/wasm` for both Wasm files. You can also build the loopback launcher beside the web directory with `go build -o pmweb ./cmd/pmweb`. The first browser build downloads and checks the pinned Unicorn.js package. It needs neither the native CPU library nor Tk.
@@ -106,8 +106,8 @@ These commands open the Windows and browser versions from a source build. Both r
 
 1. Click the **+** next to `C:\` in the tree. Open `SDK`, then expand it to see `FBCENTER`. Select `FORMLET.PAS` in the file pane to read a Pascal source file from the application archive. For the [text view shown here](file-browser-text.png), open `C:\NOTES.TXT`.
 2. Use the arrow in the address field to see File Browser’s own **Window History**. Select a row with the mouse or use ↑, ↓ and Enter. Escape closes the list. Use **Back** to return and open `HELLO.XML`. Enter a virtual path in the address field and press Enter. **Home** opens File Browser's own help. Use the mouse wheel or Page Up and Page Down to scroll.
-3. Click the application icon at the top left to open the **system menu**. In native host-window mode use **Window**. Choose **Drives…**, select a free letter from D through Z and choose **Mount folder…**. Select a small folder, such as this repository's `examples` folder. Mounting keeps the current location. **Drives…** lists mounted roots in every session. In File Browser, type the new root (for example `D:\`) in **Address** and press Enter. To list new drives in the [tree view](file-browser-tree.png), right-click the directory pane and toggle **View → Show tree** off and on. Use File Browser’s Back button or enter `C:\` to return.
-4. To add a single document to `C:\`, use **Import…** in the system menu. Click **Reload** on the guest toolbar to refresh a directory that is already open.
+3. On macOS, open the application menu next to the Apple logo. Elsewhere, click the icon at the top left to open the **system menu** or choose **Window** in host-window mode. Choose **Drives…**, select a free letter from D through Z and choose **Mount folder…**. Select a small folder, such as this repository's `examples` folder. Mounting keeps the current location. **Drives…** lists mounted roots in every session. In File Browser, type the new root (for example `D:\`) in **Address** and press Enter. To list new drives in the [tree view](file-browser-tree.png), right-click the directory pane and toggle **View → Show tree** off and on. Use File Browser’s Back button or enter `C:\` to return.
+4. To add a single document to `C:\`, choose **Import…** from the same menu. Click **Reload** on the guest toolbar to refresh a directory that is already open.
 
 Drag from empty space around a complete row, including its icon, to select a file. Shift-click toggles individual selections. The circular directory icon remains above the selected file information. Drag the right edge of the tree or the address control to resize it. Hover over a clipped tree label to see File Browser's full text. Hover over a folder icon to see its animation. A: and B: represent empty 3½-inch and 5¼-inch diskette drives. C: is the virtual boot drive.
 
@@ -317,9 +317,9 @@ DupeFinder and PMM2NS request read/write handles. Import their inputs into virtu
 
 In 1.4, click the window icon at the top left of an OS/2 frame on Windows or
 Linux and choose **Scale**. Select **Automatic** to follow the display or
-choose a fixed percentage from 100% to 200%. On macOS, open **PM Anywhere**
-in the top menu bar to change the scale, window style or language, or to
-import a file. The initial Mac scale is 150%. In the OS/2 themes the
+choose a fixed percentage from 100% to 200%. On macOS, use the application menu next to
+the Apple logo. It shows the active program's name or **PM Anywhere**.
+Use it to change the scale, window style or language, or to import a file. The initial Mac scale is 150%. In the OS/2 themes the
 window icon opens the system menu. The application keeps its own menus in
 the window. Select the caption of a conditional cascade to run its default
 command or the framed arrow to open its submenu. Press Esc to dismiss one
@@ -424,10 +424,75 @@ archive-cache folders. **Help** explains storage and local usage statistics.
 Starts count after the guest's first successful run. The launcher records
 elapsed time on exit, including idle time, without tracking input.
 
+### Which programs can see my files?
+
+Check the drive next to the program name. A running program also lists it
+in the macOS application menu or, on other platforms, its system menu.
+
+| Drive | Who sees your work? | What survives a normal exit? |
+| --- | --- | --- |
+| **Private C:** | One program and its windows | That program's documents, settings and folder connections |
+| **Shared C:** | Programs installed or registered together on that system | Their common files, OS/2 profiles and installed shortcuts |
+| **Temporary C:** | One session | Only files you export or save outside the session |
+
+For example, after WarpIN installs a program, close the installer and choose
+**Files & Drives → Installed programs**. The new shortcut uses the same
+writable C: as WarpIN. A separate private copy of that program keeps its own
+drive. By default, only one installed session can open Shared C: at a time.
+That session sees the previous program's saved files and settings.
+
+To share documents between two private programs, mount the same host folder
+in each workspace. Each program sees the folder as it was when it opened.
+Save and close the writer before opening the other program to read new files.
+Grant write access only to the program that needs it.
+
+### Try two installed programs together
+
+The **live desktop preview** requires a build with this feature. On a native
+host, start PM Anywhere with `-launcher -live-desktop`. In a browser, open
+the desktop with `?liveDesktop=1`. Use a test drive and programs you trust.
+
+1. In the native Workplace, open **Files & Drives → Installed programs**.
+   In the browser, use the installed shortcuts on the Start menu.
+2. Start a graphical PM program, then start a second installed one from
+   the same Workplace or browser tab. Check for **Live desktop · Shared C:**
+   in the macOS application menu or the program's system menu elsewhere.
+   Private and temporary shortcuts stay separate.
+3. Try copying text between windows or opening a file the other program
+   just saved. A task switcher can see the other program's windows.
+   Close both programs normally to save the common drive.
+
+This preview excludes command prompts, document shortcuts and programs
+with command access. A second Workplace or browser tab cannot join it.
+
+### See open programs and end a session
+
+Open **Running** in the native Workplace. Each row shows the program,
+drive, local start time, elapsed time and host process ID. You can reopen the
+Workplace to see sessions started by this version. Windows belonging to the
+same session use one row. The browser manages its own sessions separately.
+
+Use **Close** for normal work so the program can offer to save. If it stops
+responding, select its row in **Running** and choose **End session…**.
+On macOS, the application menu next to the Apple logo also offers this
+command. The OS/2 window icon keeps its original window operations.
+On other platforms, use the running program's system menu. The confirmation
+defaults to keeping the program open.
+
+Ending a session closes all its windows. It skips the normal exit save and
+can lose unsaved work. It leaves earlier saves and any changes already
+synchronized to a host folder in place. To end a browser session, use its
+own system menu.
+
+On a live desktop, **End session…** on a program leaves its neighbors
+running. **Shared C: keeps the last saved state for the whole group.**
+Changes from any of those programs since the desktop opened will be lost.
+If the whole desktop freezes, the native Workplace also has a **Desktop host**
+row. Ending that row stops every program on that desktop.
+
 ### Reopen a program
 
-Each persistent program has its own saved C: drive. **Open program…**
-remembers the path to a selected OS/2 EXE or ZIP. For an archive, choose
+**Open program…** remembers the path to a selected OS/2 EXE or ZIP. For an archive, choose
 the original program by its full member path. **Open program** uses the
 usual program and library selection. **Open as folder** adds the data files
 beside that EXE and below it. The launcher remembers the selected member and
@@ -461,20 +526,39 @@ Close the program, then select it in **Files & Drives**.
 
 - **Mount folder…** lets you select a letter from D: through Z: and a host
   folder, even before first launch. Keep the folder separate from the
-  workspace. Read-only is the default. Check **Read-write** explicitly to
+  workspace. Read-only is the default. Choose **Read-write** explicitly to
   allow the program to create, replace, rename and delete host files at
   synchronization. **Forget mapping** removes the connection and its
   saved OS/2 metadata. Host files stay in place.
-- **View / Export files…** lets you filter by drive, search and preview
-  text, images or hexadecimal data. **Export selected file…** copies the
-  contents to a new host file. After the first launch, **Import into `C:\IMPORT`…**
-  adds a new document. Neither action replaces an existing destination.
+- **View / Export files…** opens a separate dialog. Choose a drive, search
+  for a name and select a row. **View file…** previews text, images or
+  hexadecimal data. Close the preview to keep your search and selection.
+  **Export file…** saves the contents to a new host file. Choose **ZIP + EAs…**
+  to keep the OS/2 extended attributes with the file.
+- After the first launch, use **Import file…** for a document in
+  `C:\IMPORT` or **Import ZIP…** for an archive. Imports preserve existing
+  destinations. **Close** returns to the Workplace.
 - **Show in Finder** on macOS or **Show folder** on Windows and Linux
   opens the private `C` directory or a selected mount in the host file
   manager. Close the program before editing files there.
   Keep `workspace.db` with the profile. It holds OS/2 metadata, including
   extended attributes. Back up the whole closed profile and the original
   program and mounted folders separately.
+
+### Start fresh or undo a reset
+
+1. Close the affected private program. Check **Running** if a window is stuck.
+2. Select it in **Files & Drives** and choose **Reset / Restore…**.
+3. Choose **Reset workspace…** and confirm. The Workplace saves the private
+   drive, settings and folder connections. The next launch starts fresh.
+4. To undo the reset, close the program, reopen **Reset / Restore…**, select
+   a dated copy and choose **Restore…**. Any current workspace is saved first.
+
+The Workplace keeps these copies locally. Resetting a private workspace
+leaves the original program and mounted host folders alone. A restored
+connection sees the current host files. If an operation was interrupted,
+choose **Finish…** before launching again. Shared C: and temporary sessions
+have no private workspace to reset.
 
 ### Save and recover changes
 

@@ -126,7 +126,40 @@ network transport and does not distribute these browsers.
 
 ## Interactive command prompt
 
-Open **Programs → PM Cmd** in the native Workplace. You can also run
+Choose the drive before opening a prompt.
+
+| Where to start | Files available to PM Cmd |
+| --- | --- |
+| Running app → macOS application menu or window icon on other hosts → **Command prompt…** | The app's current virtual drive and mounted folders. |
+| Workplace → **Files & Drives** → select a program → **Command prompt…** | That program's private C: and remembered mounts. The first visit prepares the program's files without running it. |
+| **Command prompt…** beside **Shared C:** in Files & Drives | The shared drive where installers put programs and their settings. |
+| Browser → **Start → Shared C: → Command prompt…** | The saved system in this browser. A running desktop program also offers its own system menu command. |
+| Native **Programs → PM Cmd** | A fresh temporary C: for this session. |
+
+For an active workspace, open the prompt in the running program. It shares
+files immediately, subject to OS/2 file locks. Save changes in the editor
+first if they are still in memory. The prompt has its own current directory.
+For example, in Bitmap Viewer's workspace try the following commands.
+
+```text
+dir
+echo Hello>NOTE.TXT
+type NOTE.TXT
+bitmap
+```
+
+Close the second Bitmap Viewer window to return to PM Cmd. Type `exit` to
+close the prompt. A text program such as an installed 4OS2 runs in the same
+window. Its own `exit` returns to the calling prompt. Programs must be
+supported OS/2 executables on C:. The prompt cannot execute host commands.
+
+Close the last window normally to save a persistent drive. A temporary
+session discards its files when the last window closes. A read-only mount
+stays read-only. An explicit read-write mount uses the workspace's usual
+conflict checks at synchronization. Use **End session…** only to interrupt
+a stuck program. Unsaved changes can be lost.
+
+For a standalone temporary prompt, open **Programs → PM Cmd** or run
 `examples\CommandPrompt.cmd` on Windows or `sh examples/run.sh cmd` on
 macOS and Linux. Run `sh examples/run.sh cmd path/to/source.c`
 to copy a file into the session. The interpreter starts offline. Closing
@@ -157,9 +190,9 @@ The format tables cover Switzerland, Germany, Austria, the United Kingdom
 and the United States. Other regions fall back to US English. The guest
 code page and the launcher's display language are separate settings.
 
-The Workplace builds PM Cmd in memory on each launch. The prompt runs on a
-separate temporary drive without compiler grants or host mounts. Use the
-command-line example in a checkout for the optional offline C compiler.
+The Workplace builds PM Cmd in memory on each launch. Its standalone
+shortcut has no compiler grants or host mounts. Use the command-line
+example in a checkout for the optional offline C compiler.
 
 For plain `dir`, the columns follow [IBM's directory listing](https://www.redbooks.ibm.com/redbooks/pdfs/sg245626.pdf#page=161).
 The label, serial, times, sizes, EA counts and free space come from the

@@ -66,7 +66,7 @@ Sometimes I just want to open File Browser next to my editor. That’s what seam
 
 In File Browser, expand `C:\` and open `NOTES.TXT`. Switch to Bitmap Viewer and choose **Bitmap → Next**. On Windows, both programs appear in the taskbar and **Alt+Tab**. A dialog such as **About** stays with its application and has no separate taskbar entry.
 
-**Try a different title bar.** Open the system menu at the top left and select **Host window**. The original OS/2 program still handles its menus, toolbar and document. Press **Ctrl+Shift+T** to return to Warp 4. You can also start File Browser with the host title bar using `.\examples\FileBrowser.cmd -native` or `sh examples/run.sh files -native`.
+**Try a different title bar.** Select **Host window** from the application menu on macOS or the system menu at the top left on other platforms. The original OS/2 program still handles its menus, toolbar and document. Press **Ctrl+Shift+T** to return to Warp 4. You can also start File Browser with the host title bar using `.\examples\FileBrowser.cmd -native` or `sh examples/run.sh files -native`.
 
 **Browse a folder from your computer.** By default each launch starts with a private virtual `C:`. The native application launcher below can keep that drive and mount choices between launches. Try `.\examples\FileBrowser.cmd -mount "D=examples"` on Windows or `sh examples/run.sh files -mount "D=examples"` on macOS and Linux. File Browser opens a read-only copy of the package’s examples folder as `D:`. Changes on your computer appear the next time you launch it.
 
@@ -116,7 +116,7 @@ Click that **+** and PM Anywhere passes the click to `FBROWSER.EXE`. My original
 
 - **The program** contains the original instructions, resources and commands. It decides what a menu item does.
 - **The runtime** loads the program, dispatches messages, draws controls and provides files on a virtual `C:`. A new API implementation can help every application that calls it.
-- **The host** puts the result on screen and returns mouse and keyboard events. Native builds use Tcl/Tk. The browser uses WebAssembly, Canvas and DOM elements. Host actions such as mounting a drive live in the system menu.
+- **The host** puts the result on screen and returns mouse and keyboard events. Native builds use Tcl/Tk. The browser uses WebAssembly, Canvas and DOM elements. To mount a drive, use the macOS application menu or the system menu on other hosts.
 
 ### Follow one mouse movement
 
@@ -197,9 +197,9 @@ Use these commands from the extracted Windows package, with options before the p
 .\examples\pm.cmd -inspect .\APP.EXE
 ```
 
-On macOS, use **PM Anywhere** in the macOS menu bar for display scale, frame style, language and file import. The initial scale is 150%. The themed frame keeps the guest menus and the OS/2 system icon inside the window.
+On macOS, open the application menu next to the Apple logo. It shows the active program's name or **PM Anywhere**. It contains display scale, frame style, language, file import and session commands. The initial scale is 150%. The themed frame keeps the guest menus and the OS/2 system icon inside the window.
 
-The default frame recreates Warp 4. Choose Warp 3, CandyBarZ, eComStation or host decorations from the [system menu](docs/guide.md#frame-styles). To return from host decorations on Windows, press **Ctrl+Shift+T** or click the title bar icon and select **PM Anywhere – OS/2 Warp 4**. Switch the host controls between English and German. The application keeps its own language and resources.
+The default frame recreates Warp 4. Choose Warp 3, CandyBarZ, eComStation or host decorations using the [frame style controls](docs/guide.md#frame-styles). To return from host decorations on Windows, press **Ctrl+Shift+T** or click the title bar icon and select **PM Anywhere – OS/2 Warp 4**. Switch the host controls between English and German. The application keeps its own language and resources.
 
 ## Launch the examples
 
@@ -245,7 +245,7 @@ See the [compatibility table](docs/compatibility.md) for specific versions and t
 
 **Shared installations.** On native hosts, `pm -system-drive <folder>` keeps one virtual C: for successive installed programs. Only share it among programs you trust with each other's files and settings. The [WarpIN example](docs/text-browsers.md#install-4os2-on-a-shared-system) covers both the graphical installer and the WIC command line for 4OS/2. In WebAssembly the host must explicitly transfer the [completed system snapshot](docs/runtime.md#shared-system-drive).
 
-**OS/2 command prompt.** Run `sh examples/run.sh cmd` for an offline [VIO command interpreter](docs/text-browsers.md#interactive-command-prompt). Type `help` or `dir`. With private EMX GCC files available, type `build` to compile and run the C example. Closing the prompt discards its files. The workplace can also launch [PM Cmd and a private copy of 4OS2](docs/text-browsers.md#interactive-command-prompt) from Programs.
+**OS/2 command prompt.** Choose **Command prompt…** from the macOS application menu or a running program's system menu on other platforms to browse its current files. In **Files & Drives**, select a private workspace and use its **Command prompt…** button, or use the separate button beside **Shared C:** for installed programs. In the browser, use **Start → Shared C: → Command prompt…**. Type `dir`, `cd` or a guest program name. Type `exit` to return. The [PM Cmd guide](docs/text-browsers.md#interactive-command-prompt) explains saved drives, the temporary `sh examples/run.sh cmd` example and the optional offline compiler.
 
 **Lynx and Links.** With the [private OS/2 browser files and shared EMX runtime](docs/text-browsers.md) in place, run `sh examples/run.sh lynx` or `sh examples/run.sh links`. These two demos enable public Internet access and open CERN's first website by default. Use `-offline` for a local page or `-dump` for terminal output. These historical browsers are unsuitable for logins or private data. Other native programs can reuse the same DLLs with `-libpath release/guest/lib`.
 

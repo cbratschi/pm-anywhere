@@ -4,7 +4,7 @@ The public Go package lives at `pmanywhere/runtime` and its package name is `pm`
 
 ## Preserve the guest interface
 
-Implement PM and GPI calls and render the controls, text, layout and artwork requested by the executable. Keep application commands in guest code. Do not add host actions to the guest toolbar, menu bar or client area. Put PM Anywhere features such as drive mounting and imports in the host system menu or the macOS **PM Anywhere** menu. Test changes with the original binary on both hosts.
+Implement PM and GPI calls and render the controls, text, layout and artwork requested by the executable. Keep application commands in guest code. Do not add host actions to the guest toolbar, menu bar or client area. Put PM Anywhere features such as drive mounting and imports in the macOS application menu or, on other hosts, the system menu. Test changes with the original binary on both hosts.
 
 ## Starting a program
 
@@ -111,6 +111,14 @@ In a checkout, placing the files in `release/guest/vxcalc` enables
 `sh examples/run.sh vxcalc`. The optional `--web` route also needs a
 prepared private offline page. The public demo and packages omit the
 calculator, interpreter and supporting libraries.
+
+The [desktop tools test](../runtime/desktop_tools_test.go) reads
+`pmhexed.zip`, `hexedit2.zip`, `fm2-3_02.zip` and `INIEDIT.EXE` from
+`PMANYWHERE_TEST_DESKTOP_TOOLS`. It checks their digests and runs each in a
+disposable guest with generated data. Run `TestDesktopTools` with the same
+native and WebAssembly commands as the calculator. These private fixtures
+exercise document loading, directory navigation, OS/2 profile windows and
+shutdown. They stay outside the public packages.
 
 The optional [WarpIN script test](../runtime/warpin_rexx_test.go) uses
 `PMANYWHERE_TEST_WARPIN` for WIC 1.0.26, WPIRTL.DLL, WARPIN.HLP, WARPIN.TMF
@@ -346,9 +354,23 @@ prepared pages, changing pages during a search. Check the spelling of pi,
 the handling of unrepresentable names, exact buffer sizes and
 `WinFileDlg` choices with an independent PM queue code page.
 
-The system menu presents **Drives…** and **Import…** whenever a session has a virtual drive. The native host takes a snapshot of a folder chosen by the user. The web adapter sends relative paths and file bytes from the directory picker. `m.Mount` validates the snapshot before changing the mask. It cannot mount over an existing volume, open the new drive, simulate a keystroke or refresh the guest tree. For a read-only mount before startup, use `program.Snapshot` and `m.Drive.Mount`. Only the host can request a writable virtual copy through `m.Drive.MountMode`. The [native workspace](#native-persistent-profiles) handles synchronization separately. Pass the initial path on the guest command line. After startup navigate with the guest’s own controls. `m.EnterAddress` is an explicit automation operation.
+The macOS application menu and the system menu on other hosts offer **Drives…** and **Import…** whenever a session has a virtual drive. The native host takes a snapshot of a folder chosen by the user. The web adapter sends relative paths and file bytes from the directory picker. `m.Mount` validates the snapshot before changing the mask. It cannot mount over an existing volume, open the new drive, simulate a keystroke or refresh the guest tree. For a read-only mount before startup, use `program.Snapshot` and `m.Drive.Mount`. Only the host can request a writable virtual copy through `m.Drive.MountMode`. The [native workspace](#native-persistent-profiles) handles synchronization separately. Pass the initial path on the guest command line. After startup navigate with the guest’s own controls. `m.EnterAddress` is an explicit automation operation.
 
-`DosCreateThread` queues a worker. The scheduler can run it when a thread waits for a message, an event or another thread to exit. The runtime saves the main thread, maps a bounded stack and switches FS to the worker's thread information block. It restores the main thread on worker exit. The worker shares the guest heap, files, window handles and execution budget. A blocking `WinGetMsg` or `WinWaitMsg` saves the worker's CPU context. A matching post to the corresponding presentation queue makes it runnable again. A one-millisecond `DosSleep` can yield to a peer up to eight times per turn. This lets image loaders finish short handshakes before the first menu command. Longer waits save the thread and its deadline. `Machine.WakeDelay()` tells Tk and the browser when to resume. Each host keeps one outstanding wake. When a timer and a resize coincide, the worker can invalidate the same queued paint. A sampled trace can make several device and drawing calls per column. A session with a pending sleep scales its call allowance with the client width, up to 262,144 calls within the same three-second deadline. Event timers are polled during execution. Deadlines and finite call budgets still apply.
+`DosCreateThread` queues a worker. The scheduler can run it when a thread waits for a message, an event or another thread to exit. The runtime saves the main thread, maps a bounded stack and switches FS to the worker's thread information block. It restores the main thread on worker exit. The worker shares the guest heap, files, window handles and execution budget. A blocking `WinGetMsg` or `WinWaitMsg` saves the worker's CPU context. A matching post to the corresponding presentation queue makes it runnable again.
+
+`DosSleep` applies to its caller. A sleeping main thread gives ready workers
+a turn, including inside a window procedure receiving a synchronous message.
+The sender keeps its saved stack and register state. Zero milliseconds
+yields to runnable peers. A worker can yield on a one-millisecond request
+up to eight times per turn for short handshakes. Longer waits record the
+individual thread's wake time. A later sleep cannot advance that deadline.
+
+`Machine.WakeDelay()` reports pending worker activity. During an interactive
+callback, `ResumeDelay()` tells the host when to resume a suspended turn.
+VIO input and timer processing use `TerminalWakeDelay()`. The host can paint
+and accept input while the guest waits. Each host keeps one outstanding wake.
+
+When a timer and a resize coincide, the worker can invalidate the same queued paint. A sampled trace can make several device and drawing calls per column. A session with a pending sleep scales its call allowance with the client width, up to 262,144 calls within the same three-second deadline. Event timers are polled during execution. Deadlines and finite call budgets still apply.
 
 `WM_UPDATEFRAME` schedules a frame layout pass. The original frame procedure handles `WM_QUERYFRAMECTLCOUNT` and `WM_FORMATFRAME`, updates the client rectangle and appends window positions for the toolbar, status bar and tree. [frame.go](../runtime/frame.go) applies the returned SWP records. `WM_WINDOWPOSCHANGED` lets PMApp compute the group separators. [gpi.go](../runtime/gpi.go) records clipped rectangles, solid lines and dotted connectors for both hosts.
 
@@ -1191,11 +1213,13 @@ File Browser's New Window command creates another standard frame within the exis
 The [Pascal command interpreter](../examples/pascal/PMCMD.PAS) shares VIO display cells, keyboard
 events and the native terminal window with text applications. It interprets
 a [documented command subset](text-browsers.md#interactive-command-prompt)
-inside an offline, temporary drive. Executables run in separate guest CPUs
+on a temporary or explicitly selected [workspace drive](#workspace-command-prompts).
+Executables run in separate guest CPUs
 and share the virtual files. File handles and working directories are local
 to each process. [A command session](../runtime/prompt_process.go) lets the selected root
-use synchronous `DosExecPgm` for text programs from virtual C: only.
-Programs receive only explicitly imported DLLs.
+use synchronous `DosExecPgm` for text programs from virtual C:. A windowed
+workspace prompt can also launch PM applications. Private system libraries
+are resolved using the selected drive’s guest library search path.
 Helper grants depend on the original caller and helper images. Standard
 console output from a tool goes to its parent unless redirected or owned
 by the separate prelinked IDE session.
@@ -1622,7 +1646,97 @@ the supported `WPFolder`, `WPProgram` and `WPShadow` registrations across
 boots. They describe guest objects only. An installer creating objects
 does not establish that the desktop can activate every target.
 
+## Workspace command prompts
+
+The native launcher can open PM Cmd on a saved private drive or the guest
+system drive. Here `pm` is the native executable and each folder identifies
+a PM Anywhere workspace, including its database.
+
+```sh
+pm -cmd -workspace "/path/to/private-profile"
+pm -cmd -system-drive "/path/to/system-profile"
+```
+
+An initialized private workspace can reopen without the original archive.
+For a new one, the Workplace prepares the same package, libraries and sample
+files as the normal first launch. The profile owner holds its usual lock.
+A prompt opened from a running program reuses the open drive
+and its existing mount permissions. It never reopens the host directory.
+
+[StartCommandPrompt](../runtime/workspace_prompt.go) starts the project’s
+Pascal interpreter as a protected, process-local `C:\OS2\CMD.EXE`.
+The interpreter image stays out of saved volumes. Each prompt owns its
+handles and current directories. The drive shares file data, metadata and
+sharing checks across windows. Only the selected shell can request a fresh
+executable from guest C: through the synchronous command interface. This
+does not grant the caller or child unrestricted command or network access.
+
+A synchronous `DosExecPgm` suspends the caller. A VIO process borrows the
+screen, history and keyboard until exit. A PM process gets its own window.
+Other programs keep receiving input. Closing a PM child returns its result
+to the interpreter once. The final window releases the workspace. A normal
+exit saves persistent files under the existing synchronization rules.
+The [browser adapter](../cmd/wasm/command_window_js.go) ties each borrowed
+window to its caller and keeps the owning Wasm instance alive until the
+last window closes. The standalone Pascal compiler worker has its own
+private build environment outside the desktop workspace.
+
+## Live desktop preview
+
+The [desktop](../runtime/live_desktop.go) belongs to one locked system
+volume. The opt-in flags are `-launcher -live-desktop` and `?liveDesktop=1`.
+Registered PM programs share files, open-file restrictions, profiles and
+a text clipboard. Each keeps its own address space, handles and queues.
+A guest can request another registered PM executable via `DosStartSession`.
+The host hands it a separate CPU turn after the initiating call returns.
+The selected inheritance mode governs the working directory, environment
+and inheritable guest handles. No host shell, network grant or folder
+mapping passes through this channel.
+
+The native launcher sends fixed-size object keys down a private pipe to
+the first host. That host resolves each key against the current system.
+A per-program stop is handled between events. A separate watchdog can
+terminate the whole host if dispatch stalls. In the browser, the first
+iframe retains the Wasm instance until the last program closes. One
+successful final close commits the volume against its original revision.
+An interrupted member prevents a partial shared state from replacing the
+last good checkpoint on either host.
+
+The [switch list](../runtime/live_switch.go) and [window queries](../runtime/live_discovery.go)
+identify a foreign frame by its owning guest and local window handle.
+A task switch activates the existing window. The clipboard transfers
+`CF_TEXT` bytes, never pointers. [Frame notifications](../runtime/live_hooks.go)
+cover a subset of `HK_SENDMSG`. Delivery runs on the observer's next PM
+turn. General synchronous cross-process messages, arbitrary hooks and a
+full Workplace Shell remain outside this preview.
+
+To exercise a second native process, build `./cmd/pm` as
+`release/pm-live-test` (add `.exe` on Windows) and run
+`PMANYWHERE_TEST_LIVE_UI=1 go test -count=1 -run TestLiveWorkplaceProcess ./cmd/pm`
+on an interactive host. The test registers the original panel and browser
+from `apps/fbrowser.zip` in a temporary system. For the offline desktop
+test, set `PMANYWHERE_TEST_LIVE_DESKTOP` to the extracted folder containing
+`FBCENTER.EXE`, `FBROWSER.EXE`, `FBCHOOK.DLL`, `FBSCRIPT.DLL` and `gbm.dll`.
+Run `PM_TEST_APPS=sharedDesktop node scripts/test-offline.cjs demo --desktop`
+after regenerating the local demo.
+
 ## Native persistent profiles
+
+Each [running session](../internal/workspace/sessions.go) holds a kernel
+lock on a random launch identifier outside the guest drive. A later
+Workplace can list live sessions without opening guest files. An emergency
+stop targets one identifier. A watcher in that process can exit even when
+guest message dispatch has stalled. The host process ID is display-only.
+The normal close path still calls the guest and saves the drive. A confirmed
+emergency stop skips final synchronization. Browser sessions discard pending
+changes to their current engine and retain the last saved volume.
+
+[Workspace recovery](../internal/workspace/reset.go) takes the same
+exclusive profile lock as startup. It can set aside a damaged database
+without opening it. The archive includes the C: files, metadata and pending
+synchronization state. Restore saves the current state before installing a
+previous copy. An interrupted move blocks ordinary startup until the user
+finishes recovery in **Files & Drives**.
 
 The [native launcher](guide.md#native-application-launcher-and-saved-workspaces)
 selects one profile per persistent program. A
