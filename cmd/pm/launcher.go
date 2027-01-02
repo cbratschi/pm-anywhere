@@ -24,9 +24,11 @@ type launcherApp struct {
     category, tags                              string // Optional search labels supplied by a local catalog.
     fileBrowser, transient, demo, zipFolder     bool
     terminal                                    bool             // Open an OS/2 VIO window for a text application.
+    workspaceCommand                            bool             // Run PM Cmd on a private or shared volume.
     prompt                                      bool             // Build the bundled command prompt on a transient C: drive.
     starterFiles                                bool             // Supply the packaged documents and the selected ZIP's files.
     clientSize                                  string           // Optional initial client area in logical PM pels.
+    forwarding                                  *launchPipe      // Optional pipe owned by the Workplace that started a live desktop.
     installed                                   *systemSelection // Revalidated on the shared guest drive.
     imports                                     []string
     importDir, guestArgs                        string
@@ -212,8 +214,24 @@ func (app launcherApp) arguments(base string, opts desktop.Options) []string {
 
     args := []string{"-lang", opts.Language, "-theme", opts.Theme}
 
+    if app.workspaceCommand {
+        args = append(args, "-cmd")
+
+        if app.installed != nil {
+            return append(args, "-system-drive", sharedDirectory(base))
+        }
+
+        if folder := filepath.Join(base, app.key); workspace.ProfileInitialized(folder) {
+            return append(args, "-workspace", folder)
+        }
+    }
+
     if selection := app.installed; selection != nil {
         args = append(args, "-system-drive", sharedDirectory(base), "-wp-program")
+
+        if opts.LiveDesktop && app.liveSelection() {
+            args = append(args, "-live-desktop")
+        }
 
         if selection.document != "" {
             args = append(args, "-wp-document", selection.document)
@@ -245,7 +263,7 @@ func (app launcherApp) arguments(base string, opts desktop.Options) []string {
             }
     }
 
-    if app.terminal {
+    if app.terminal && !app.workspaceCommand {
         args = append(args, "-vio")
     }
 
@@ -253,11 +271,11 @@ func (app launcherApp) arguments(base string, opts desktop.Options) []string {
         args = append(args, "-import-dir", app.importDir)
     }
 
-    if app.guestArgs != "" {
+    if app.guestArgs != "" && !app.workspaceCommand {
         args = append(args, "-args", app.guestArgs)
     }
 
-    if app.clientSize != "" {
+    if app.clientSize != "" && !app.workspaceCommand {
         args = append(args, "-client-size", app.clientSize)
     }
 
@@ -295,13 +313,11 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
     }
 
     if base == "" {
-        config, err := os.UserConfigDir()
+        base, err = workplaceDirectory()
 
         if err != nil {
             return err
         }
-
-        base = filepath.Join(config, "PM Anywhere", "workspaces")
     }
 
     opts, err = loadLauncherSettings(base, opts)
@@ -381,7 +397,12 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
             applyLauncherActivity(&choices[i], activity[choices[i].Key])
 
             if app, ok := available[choices[i].Key]; ok {
+                choices[i].Live = opts.LiveDesktop && app.liveSelection()
                 choices[i].Status = launcherWorkspaceStatus(app, base)
+
+                if choices[i].Live {
+                    choices[i].Status = "Live C: · Shares files, settings, text and the task list with other live programs."
+                }
             }
         }
 
@@ -389,6 +410,7 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
     }
 
     var sharedRunning, reload atomic.Bool
+    var forwarding *launchPipe
 
     launch := func(app launcherApp) error {
         if app.installed == nil {
@@ -396,7 +418,18 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
         }
 
         if !sharedRunning.CompareAndSwap(false, true) {
+            if forwarding != nil && app.liveSelection() {
+                return forwarding.send(app.installed.key)
+            }
+
             return fmt.Errorf("close the current shared C: program first")
+        }
+
+        forwarding = nil
+
+        if opts.LiveDesktop && app.liveSelection() {
+            forwarding = newLaunchPipe()
+            app.forwarding = forwarding
         }
 
         finished := func() {
@@ -414,8 +447,38 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
     }
 
     open := func(action, key string) error {
+        if action == "end-session" {
+            return workspace.RequestSessionEnd(base, key)
+        }
+
         if action == "show-base" || action == "show-cache" {
             return showLauncherStorage(base, action)
+        }
+
+        if action == "system-prompt" {
+            return launch(launcherApp{
+                key:              "shared-prompt",
+                name:             "PM Cmd — Shared C:",
+                workspaceCommand: true,
+                terminal:         true,
+                installed:        &systemSelection{},
+            })
+        }
+
+        if action == "system" {
+            if sharedRunning.Load() {
+                return fmt.Errorf("close the current shared C: program first")
+            }
+
+            app, err := manageSystemDrive(base, opts.Theme, storage)
+
+            if err == nil && app.installed != nil {
+                return launch(app)
+            }
+
+            reload.Store(true)
+
+            return err
         }
 
         app, known := available[key]
@@ -424,37 +487,74 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
             return fmt.Errorf("application unavailable")
         }
 
-        if action == "show-workspace" {
-            if app.transient {
-                return fmt.Errorf("no saved workspace for %s", app.name)
-            }
-
-            return revealWorkspace(filepath.Join(base, key))
+        if action == "launch" {
+            return launch(app)
         }
 
-        return launch(app)
+        if app.transient || app.installed != nil {
+            return fmt.Errorf("no private workspace for %s", app.name)
+        }
+
+        switch action {
+            case "workspace-prompt":
+                app.workspaceCommand = true
+                app.name = "PM Cmd — " + app.name
+
+                return launch(app)
+
+            case "show-workspace":
+                return revealWorkspace(filepath.Join(base, key))
+
+            case "manage", "mount-workspace":
+                return manageLauncherWorkspace(filepath.Join(base, key), app.name, action, opts.Theme)
+
+            case "recover":
+                return recoverLauncherWorkspace(base, app, opts.Theme)
+
+            default:
+                return fmt.Errorf("unknown Workplace action")
+        }
+    }
+
+    //a different Workplace may already own this shared volume at startup
+    waitingForOwner := false
+    running := func(base string) ([]desktop.SessionRow, error) {
+        rows, err := launcherSessions(base)
+
+        if waitingForOwner && err == nil && !sharedSessionActive(rows) {
+            waitingForOwner = false
+
+            reload.Store(true)
+        }
+
+        return rows, err
     }
 
     reload.Store(true)
 
     for {
         if !sharedRunning.Load() && reload.Swap(false) {
-            choices = slices.DeleteFunc(choices, func(choice desktop.ApplicationChoice) bool {
-                if available[choice.Key].installed == nil {
-                    return false
+            rows, err := launcherSessions(base)
+            waitingForOwner = err == nil && sharedSessionActive(rows)
+
+            if !waitingForOwner {
+                choices = slices.DeleteFunc(choices, func(choice desktop.ApplicationChoice) bool {
+                    if available[choice.Key].installed == nil {
+                        return false
+                    }
+
+                    delete(available, choice.Key)
+
+                    return true
+                })
+
+                installed, err := installedChoices(base, storage, available)
+
+                if err != nil {
+                    desktop.Alert(err.Error())
+                } else {
+                    choices = append(choices, installed...)
                 }
-
-                delete(available, choice.Key)
-
-                return true
-            })
-
-            installed, err := installedChoices(base, storage, available)
-
-            if err != nil {
-                desktop.Alert(err.Error())
-            } else {
-                choices = append(choices, installed...)
             }
         }
 
@@ -466,7 +566,7 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
             choices,
             opts,
             base,
-            desktop.LauncherEvents{Refresh: refresh, Open: open, Reload: reload.Load},
+            desktop.LauncherEvents{Refresh: refresh, Open: open, Reload: reload.Load, Running: running},
         )
 
         if err != nil {
@@ -481,30 +581,9 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
             continue
         }
 
-        if action == "system" {
-            if sharedRunning.Load() {
-                desktop.Alert("Close the current shared C: program first.")
-
-                continue
-            }
-
-            app, err := manageSystemDrive(base, opts.Theme, storage)
-
-            if err == nil && app.installed != nil {
-                err = launch(app)
-            } else {
-                reload.Store(true)
-            }
-
-            if err != nil {
-                desktop.Alert(err.Error())
-            }
-
-            continue
-        }
-
         if action == "settings" {
-            updated := desktop.Options{Theme: key, Language: file}
+            updated := opts
+            updated.Theme, updated.Language = key, file
 
             if err = saveLauncherSettings(base, updated); err != nil {
                 desktop.Alert(err.Error())
@@ -524,16 +603,6 @@ func runLauncher(opts desktop.Options, base, catalogFile string, storage storage
                 })
 
                 if err != nil {
-                    desktop.Alert(err.Error())
-                }
-            }
-
-            continue
-        }
-
-        if action == "manage" || action == "mount-workspace" {
-            if app, ok := available[key]; ok && !app.transient {
-                if err = manageLauncherWorkspace(filepath.Join(base, key), app.name, action, opts.Theme); err != nil {
                     desktop.Alert(err.Error())
                 }
             }
@@ -603,6 +672,10 @@ func (o options) applicationLabel() string {
         }
     }
 
+    if o.workspaceCommand {
+        return "PM Cmd"
+    }
+
     archive := filepath.Base(o.path)
 
     for _, app := range launcherApps {
@@ -627,7 +700,7 @@ func (app launcherApp) launch(
     storage storageOptions,
     finished func(),
 ) error {
-    if app.archive != "" {
+    if app.archive != "" && !(app.workspaceCommand && workspace.ProfileInitialized(filepath.Join(base, app.key))) {
         if info, err := os.Stat(app.archive); err != nil || !info.Mode().IsRegular() {
             return fmt.Errorf("original program unavailable. Its saved workspace is unchanged")
         }
@@ -644,13 +717,37 @@ func (app launcherApp) launch(
         launchActivityKey + "=" + app.key,
     )
 
+    var pipe io.WriteCloser
+
+    if app.forwarding != nil {
+        var err error
+
+        pipe, err = child.StdinPipe()
+
+        if err != nil {
+            return err
+        }
+    }
+
     // Spawn only the already-running trusted native launcher. Do not
     // interpret file names, guest arguments or shell metacharacters.
     if err := child.Start(); err != nil {
+        if pipe != nil {
+            pipe.Close()
+        }
+
         return err
     }
 
     go func() {
+        if pipe != nil {
+            exited := make(chan struct{})
+
+            defer close(exited)
+
+            go app.forwarding.forward(pipe, exited)
+        }
+
         if finished != nil {
             defer finished()
         }

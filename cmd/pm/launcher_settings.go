@@ -163,6 +163,24 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
             action == "mount-workspace",
             strings.Join(notices, "\n"),
             theme,
+            desktop.FileActions{
+                View: func(name string) error {
+                    var preview hostfile.Scope
+
+                    defer preview.Close()
+
+                    data, err := drive.SnapshotFileIn(name, &preview)
+
+                    if err != nil {
+                        return err
+                    }
+
+                    return desktop.ViewWorkspaceFile(name, data, theme)
+                },
+                Export: func(name, target string, zip bool) error {
+                    return exportVolumeFile(drive, name, target, zip)
+                },
+            },
         )
 
         if err != nil {
@@ -205,32 +223,6 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
                     err = profile.ImportZIP(basename, data)
                 } else {
                     err = profile.ImportFile("C:\\IMPORT\\" + basename, data)
-                }
-
-            case "export", "exportZIP":
-                index, dest, _ := strings.Cut(remainder, " ")
-
-                var row int
-
-                if _, err = fmt.Sscanf(index, "%d", &row); err == nil && row >= 0 && row < len(files) {
-                    err = exportVolumeFile(drive, files[row], dest, kind == "exportZIP")
-                } else {
-                    err = fmt.Errorf("invalid file selection")
-                }
-
-            case "view":
-                var row int
-
-                if _, err = fmt.Sscanf(remainder, "%d", &row); err == nil && row >= 0 && row < len(files) {
-                    var data []byte
-
-                    data, err = drive.SnapshotFileIn(files[row], &views)
-
-                    if err == nil {
-                        err = desktop.ViewWorkspaceFile(files[row], data, theme)
-                    }
-                } else {
-                    err = fmt.Errorf("invalid file selection")
                 }
 
             case "mount":

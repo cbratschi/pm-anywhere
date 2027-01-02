@@ -106,8 +106,8 @@ func applyLauncherActivity(choice *desktop.ApplicationChoice, record workspace.A
                 ))
                 choice.Download = fmt.Sprintf(
                     "Downloading %s of %s (%d%%)",
-                    launcherBytes(record.DownloadReceived),
-                    launcherBytes(record.DownloadTotal),
+                    desktop.FormatFileSize(record.DownloadReceived),
+                    desktop.FormatFileSize(record.DownloadTotal),
                     choice.DownloadPercent,
                 )
             }

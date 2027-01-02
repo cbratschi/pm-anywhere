@@ -40,6 +40,11 @@ func startInstalled(o options) (int, error) {
         return launchFailure, fmt.Errorf("a Workplace launch requires just a selection and an optional guest document")
     }
 
+    if o.LiveDesktop && (!o.workplace || o.guestCommands || o.workplaceFile != "" ||
+        o.headless || o.export != "" || o.commands != "") {
+        return launchFailure, fmt.Errorf("a live desktop requires an interactive registered PM program without command access")
+    }
+
     profile, drive, err := openSystemDrive(o.systemDir, o.storageOptions)
 
     if err != nil {
@@ -51,6 +56,12 @@ func startInstalled(o options) (int, error) {
 
     if err := importSystemFiles(drive, o.imports, o.importDir, profile.Existing()); err != nil {
         return launchFailure, err
+    }
+
+    if o.workspaceCommand {
+        o.SharedDrive = true
+
+        return o.runWorkspacePrompt(drive, profile)
     }
 
     if o.path == "" {
@@ -66,7 +77,22 @@ func startInstalled(o options) (int, error) {
     if o.workplace {
         var selected pm.WorkplaceProgram
 
-        m, selected, err = drive.StartWorkplaceProgram(o.path, o.workplaceFile)
+        if o.LiveDesktop {
+            m, selected, err = drive.StartDesktopProgram(o.path, o.workplaceFile)
+
+            if err == nil && selected.Terminal {
+                m.Close()
+
+                return launchFailure, fmt.Errorf("the live desktop requires a graphical PM program")
+            }
+
+            if err == nil {
+                o.Desktop = liveController()
+            }
+        } else {
+            m, selected, err = drive.StartWorkplaceProgram(o.path, o.workplaceFile)
+        }
+
         o.terminal = selected.Terminal
     } else {
         m, err = drive.StartProgram(o.path, o.guestArgs)
@@ -81,6 +107,8 @@ func startInstalled(o options) (int, error) {
     if o.trace {
         m.Trace = os.Stderr
     }
+
+    o.SharedDrive = true
 
     return runGuest(o, m, profile)
 }

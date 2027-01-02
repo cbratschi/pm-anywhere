@@ -20,6 +20,7 @@ import (
     "pmanywhere/internal/hostfile"
     "pmanywhere/internal/hostlib"
     "pmanywhere/internal/pmfont"
+    "pmanywhere/internal/vp"
     "pmanywhere/internal/vpcli"
     "pmanywhere/internal/workspace"
     "pmanywhere/program"
@@ -49,6 +50,7 @@ type options struct {
     environment                     []string // Explicit guest-only environment entries.
     libraryDir                      string   // Explicit private OS/2 dependency store.
     workspaceDir                    string
+    workspaceCommand                bool        // Run the bundled interpreter on the selected drive.
     systemDir                       string      // Opt-in persistent system shared by installed guest programs.
     workplace                       bool        // Revalidate an installed WPProgram under the shared profile lock.
     workplaceFile                   string      // Optional associated guest document, never a host path.
@@ -166,7 +168,7 @@ func main() {
     flag.BoolVar(&o.internet, "internet", false, "allow this guest to use DNS and outgoing public IPv4 TCP and UDP")
 
     prompt := flag.String("prompt", "", "run the selected OS/2 command interpreter EXE offline on a temporary C: drive")
-    builtinPrompt := flag.Bool("cmd", false, "open PM Cmd, the OS/2 command prompt, on a temporary C: drive")
+    builtinPrompt := flag.Bool("cmd", false, "open PM Cmd on a temporary C:, an explicit -workspace or -system-drive")
 
     var tools []string
 
@@ -190,6 +192,7 @@ func main() {
         false,
         "let an installed PM program run guest commands on its virtual C: with -system-drive",
     )
+    flag.BoolVar(&o.LiveDesktop, "live-desktop", false, "preview concurrent installed PM programs with -launcher or -wp-program")
     flag.BoolVar(&o.workplace, "wp-program", false, "resolve a Workplace key on -system-drive")
     flag.StringVar(&o.workplaceFile, "wp-document", "", "open a virtual document using -wp-program")
     flag.StringVar(&o.systemDir, "system-drive", "", "use a shared virtual C: in this directory, with a guest EXE name or -import to add files")
@@ -253,8 +256,22 @@ func main() {
         os.Exit(launchFailure)
     }
 
-    if *builtinPrompt || *prompt != "" || len(tools) != 0 {
-        if err := runPrompt(*prompt, *builtinPrompt, o, tools); err != nil {
+    o.workspaceCommand = *builtinPrompt && (o.workspaceDir != "" || o.systemDir != "")
+
+    if *builtinPrompt && !o.workspaceCommand || *prompt != "" || len(tools) != 0 {
+        name := filepath.Base(*prompt)
+
+        if *builtinPrompt {
+            name = "PM Cmd"
+        }
+
+        stopTracking := o.trackSession(name)
+
+        err := runPrompt(*prompt, *builtinPrompt, o, tools)
+
+        stopTracking()
+
+        if err != nil {
             launchError(err)
         }
 
@@ -328,7 +345,7 @@ func main() {
     o.Theme = strings.ToLower(o.Theme)
 
     if *launcher {
-        if flag.NArg() != 0 || o.systemDir != "" || o.workplace || o.workplaceFile != "" ||
+        if flag.NArg() != 0 || o.systemDir != "" || o.workplace || o.workplaceFile != "" || o.workspaceCommand ||
             o.guestCommands || o.example != "" || o.zipFolder || o.starterFiles ||
             o.initialSize != (image.Point{}) ||
             len(o.imports) != 0 || len(o.mounts) != 0 || len(o.rwMounts) != 0 || len(o.environment) != 0 ||
@@ -353,7 +370,10 @@ func main() {
     }
 
     o.selectProgram(flag.Args())
-    desktop.SetApplicationName(o.applicationLabel())
+
+    label := o.applicationLabel()
+
+    desktop.SetApplicationName(label)
 
     if *audit {
         o.audit = &assessment{
@@ -364,7 +384,10 @@ func main() {
     }
 
     o.downloadProgress = launcherDownloadProgress()
+    stopTracking := o.trackSession(label)
     code, err := start(o)
+
+    stopTracking()
 
     if o.audit != nil {
         if writeErr := o.audit.write(os.Stdout, err); writeErr != nil {
@@ -563,6 +586,10 @@ func start(o options) (int, error) {
         return launchFailure, fmt.Errorf("-zip-folder requires an explicit ZIP file")
     }
 
+    if o.LiveDesktop && !o.workplace {
+        return launchFailure, fmt.Errorf("-live-desktop requires -launcher or -wp-program")
+    }
+
     if o.workplace && o.systemDir == "" || !o.workplace && o.workplaceFile != "" {
         return launchFailure, fmt.Errorf("use -wp-program with -system-drive and an optional -wp-document")
     }
@@ -581,6 +608,16 @@ func start(o options) (int, error) {
 
     if o.bitmap && (o.example != "" || o.fileBrowser || o.systemDir != "" || o.member != "") {
         return launchFailure, fmt.Errorf("-bitmap selects its own program and archive member")
+    }
+
+    if o.workspaceCommand {
+        if err := o.validateWorkspaceCommand(); err != nil {
+            return launchFailure, err
+        }
+
+        if o.systemDir == "" && o.path == "" && !o.fileBrowser && !o.bitmap {
+            return o.openSavedPrompt()
+        }
     }
 
     if o.systemDir != "" {
@@ -915,6 +952,11 @@ func start(o options) (int, error) {
         }
     }
 
+    if o.workspaceCommand {
+        //initialize a new private workspace without running the selected application
+        return o.runWorkspacePrompt(m.Drive, profile)
+    }
+
     return runGuest(o, m, profile)
 }
 
@@ -977,13 +1019,13 @@ func runGuest(o options, m *pm.Machine, profile *workspace.Profile) (int, error)
     m.StandardDialogs = !o.headless && o.Theme != "native"
     m.SystemLanguage = o.Language
 
-    if o.terminal {
+    if o.terminal && !m.WindowedTerminal() {
         if err := m.EnableWindowedTerminal(); err != nil {
             return launchFailure, err
         }
     }
 
-    if o.systemDir != "" && (o.terminal && !o.workplace || o.guestCommands) {
+    if o.systemDir != "" && !o.workspaceCommand && (o.terminal && !o.workplace || o.guestCommands) {
         if err := m.EnableCommandSession(); err != nil {
             return launchFailure, err
         }
@@ -994,7 +1036,7 @@ func runGuest(o options, m *pm.Machine, profile *workspace.Profile) (int, error)
             return launchFailure, err
         }
 
-        image, err := localCommandProcessor(program.DataRoot(executable))
+        image, err := vp.LocalCommandProcessor(program.DataRoot(executable))
 
         if err != nil {
             return launchFailure, err
@@ -1045,9 +1087,11 @@ func runGuest(o options, m *pm.Machine, profile *workspace.Profile) (int, error)
         }
     }
 
-    finishActivity := beginLaunchActivity()
+    if !o.workspaceCommand {
+        finishActivity := beginLaunchActivity()
 
-    defer finishActivity()
+        defer finishActivity()
+    }
 
     printed := 0
 
@@ -1064,13 +1108,19 @@ func runGuest(o options, m *pm.Machine, profile *workspace.Profile) (int, error)
     }
 
     interactive := m.ExitCode < 0
+    sessionEnded := false
+    o.SessionEnded = &sessionEnded
 
     //a short VIO command can finish before its first keyboard poll
     if o.terminal && (interactive || o.headless) {
         if o.headless {
             err = printTerminal(m, os.Stdout)
         } else {
-            err = desktop.RunTerminal(m)
+            err = desktop.RunTerminalWithOptions(m, o.Options)
+        }
+
+        if sessionEnded {
+            return launchSuccess, nil
         }
 
         if err != nil {
@@ -1109,8 +1159,15 @@ func runGuest(o options, m *pm.Machine, profile *workspace.Profile) (int, error)
             return 0, nil
         }
 
-        if err := desktop.Run(m, o.Options); err != nil {
-            if profile != nil {
+        err = desktop.Run(m, o.Options)
+
+        //a forced exit must not publish an unfinished save or sync a host mount
+        if sessionEnded {
+            return launchSuccess, nil
+        }
+
+        if err != nil {
+            if profile != nil && !o.LiveDesktop {
                 if saveErr := profile.Checkpoint(m.Drive, false); saveErr != nil {
                     return launchFailure, fmt.Errorf("%v; workspace checkpoint: %w", err, saveErr)
                 }

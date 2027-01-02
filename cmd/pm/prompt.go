@@ -69,7 +69,7 @@ func runPrompt(executable string, builtin bool, o options, tools []string) error
 
     defer finishActivity()
 
-    return desktop.RunTerminal(prompt)
+    return desktop.RunTerminalWithOptions(prompt, o.Options)
 }
 
 // promptSource locates the project-owned command interpreter in a checkout
@@ -78,22 +78,10 @@ func promptSource(root string) string {
     return filepath.Join(root, "examples", "pascal", "PMCMD.PAS")
 }
 
-// localCommandProcessor builds the shared boot command from the same
-// packaged VP archive used by the Pascal demos.
-func localCommandProcessor(root string) ([]byte, error) {
-    archive, err := program.ReadFile(filepath.Join(root, "web", "pascal", "vp21b279.zip"))
-
-    if err != nil {
-        return nil, err
-    }
-
-    return vp.CommandProcessor(archive)
-}
-
 // builtinPrompt compiles PM Cmd in a separate offline VP session. Only the
 // resulting LX image reaches the prompt, without creating a host executable.
 func builtinPrompt(root string, o options, tools, files []string) (*pm.Machine, error) {
-    image, err := localCommandProcessor(root)
+    image, err := vp.LocalCommandProcessor(root)
 
     if err != nil {
         return nil, err

@@ -42,7 +42,7 @@ func launcherDateAndSize(path, member string, data []byte, pinnedSize int64) (da
     length = pinnedSize
 
     if pinnedSize > 0 {
-        size = fmt.Sprintf("%s (pinned package)", launcherBytes(pinnedSize))
+        size = fmt.Sprintf("%s (pinned package)", desktop.FormatFileSize(pinnedSize))
     }
 
     if data == nil {
@@ -50,7 +50,7 @@ func launcherDateAndSize(path, member string, data []byte, pinnedSize int64) (da
     }
 
     length = int64(len(data))
-    size = launcherBytes(length)
+    size = desktop.FormatFileSize(length)
 
     if strings.EqualFold(filepath.Ext(path), ".zip") {
         size += " (archive)"
@@ -77,30 +77,15 @@ func launcherDateAndSize(path, member string, data []byte, pinnedSize int64) (da
             }
 
             if chosen != nil && !chosen.Modified.IsZero() {
-                return chosen.Modified.Format(dateLayout) + " (original EXE)", launcherBytes(int64(chosen.UncompressedSize64)) + " EXE / " + size, length
+                date = chosen.Modified.Format(dateLayout) + " (original EXE)"
+                executable := desktop.FormatFileSize(int64(chosen.UncompressedSize64))
+
+                return date, executable + " EXE / " + size, length
             }
         }
     }
 
     return date, size, length
-}
-
-// launcherBytes formats the exact package length with a readable binary unit.
-func launcherBytes(size int64) string {
-    const (
-        kiB = 1024
-        miB = kiB * kiB
-    )
-
-    if size >= miB {
-        return fmt.Sprintf("%.2f MiB", float64(size) / miB)
-    }
-
-    if size >= kiB {
-        return fmt.Sprintf("%.1f KiB", float64(size) / kiB)
-    }
-
-    return fmt.Sprintf("%d bytes", size)
 }
 
 // launcherChoice decodes an original icon without executing guest code or
