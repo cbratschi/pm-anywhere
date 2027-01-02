@@ -109,7 +109,8 @@ func (m *Machine) winDestroyMsgQueue(p params) int {
     return pmTrue
 }
 
-// winQueryQueueInfo writes the virtual PM thread's MQINFO without removing messages.
+// winQueryQueueInfo writes the owning process and PM thread in MQINFO without
+// removing messages. Each member of a live desktop has a distinct PID.
 // An invalid handle, a null destination, or a short buffer leaves guest memory intact.
 func (m *Machine) winQueryQueueInfo(p params) int {
     const infoBytes = 5 * dwordBytes // MQINFO.cb, pid, tid, cmsgs, and pReserved.
@@ -120,7 +121,13 @@ func (m *Machine) winQueryQueueInfo(p params) int {
         return pmFalse
     }
 
-    m.words(p[1], infoBytes, pmProcessID, tid, m.queueCount(hmq), nullPointer)
+    pid := pmProcessID
+
+    if m.desktop != nil {
+        pid = m.desktopPID
+    }
+
+    m.words(p[1], infoBytes, pid, tid, m.queueCount(hmq), nullPointer)
 
     return pmTrue
 }
@@ -168,6 +175,15 @@ func (m *Machine) winDispatchMsg(p params) int {
 
 // winSendMsg dispatches synchronously on the owning frame and returns its result.
 func (m *Machine) winSendMsg(p params) int {
+    if m.desktop != nil && p[0] > wordMask {
+        if p[1] == wmQueryIcon {
+            return m.desktopFrameIcon(p[0])
+        }
+
+        //message parameters can contain pointers valid only in the sender
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
     return m.sendWindowMessage(p)
 }
 

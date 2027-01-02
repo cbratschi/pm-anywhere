@@ -83,7 +83,14 @@ func (m *Machine) beginEnumeration(p params) int {
     }
 
     id := m.next()
-    children := m.messageFrame(p[0]).childChain(p[0])
+
+    var children []int
+
+    if m.desktop != nil && p[0] == hwndDesktop {
+        children = m.desktopChildren()
+    } else {
+        children = m.messageFrame(p[0]).childChain(p[0])
+    }
 
     m.enumerations[id] = &windowEnumeration{children: children}
 
@@ -266,6 +273,12 @@ func (m *Machine) standardWindow(p params, class classReference) int {
     m.loadFrameResources(m.frameHWND, m.frameFlags, m.resourceModule, resourceID)
     m.winSetWindowText(params{m.frameHWND, caption})
 
+    if m.desktop != nil && (m.frameFlags & fcfTaskList != 0 || p[1] & fsTaskList != 0) {
+        m.addFrameSwitch(m.frameHWND, m.word(pib + sessionTypeOffset))
+    }
+
+    m.observeFrame(m.frameHWND, create)
+
     if className == nullPointer {
         if clientOut != nullPointer {
             m.words(clientOut, nullHandle)
@@ -420,6 +433,14 @@ func (m *Machine) childWindow(p params) int {
         }
     }
 
+    if m.desktop != nil && parent == hwndDesktop && classID == wcFrame {
+        if p[3] & fsTaskList != 0 {
+            m.addFrameSwitch(handle, m.word(pib + sessionTypeOffset))
+        }
+
+        m.observeFrame(handle, create)
+    }
+
     if frameClient && (m.manualFrame || control) {
         m.clientHWND = handle
         m.focus = handle
@@ -512,6 +533,14 @@ func (m *Machine) nextMessage(p params, blocking bool) int {
         return m.pmFailure(pmerrInvalidFlag)
     }
 
+    if m.observer.wake && m.currentQueue() == pmQueue {
+        m.observer.wake = false
+    }
+
+    if len(m.observer.pending) != 0 {
+        m.dispatchFrameNotices()
+    }
+
     filter := messageFilter{
         window: p[2],
         first:  uint32(p[3]),
@@ -562,6 +591,7 @@ func (m *Machine) releaseWindowBindings(hwnd int) {
 
         if window == hwnd || closedFrame && belongsToFrame {
             delete(m.services.switches, handle)
+            delete(m.services.frameSwitches, handle)
         }
     }
 
@@ -616,6 +646,8 @@ func (m *Machine) destroyWindow(hwnd int) {
     }
 
     const hidden = 0 // Clear WS_VISIBLE before WM_DESTROY, including on retained templates.
+
+    m.observeFrame(hwnd, destroy)
 
     cover := m.windowCover(hwnd)
     m.destroying[hwnd] = true

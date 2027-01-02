@@ -76,6 +76,9 @@ func (m *Machine) WakeWorker() (bool, error) {
         picture = dialog.picture
     }
 
+    //a blocked guest will see the pending events on its next PM call
+    m.observer.wake = false
+
     if err := m.Run(); err != nil {
         return false, err
     }

@@ -13,6 +13,7 @@ type liveDesktop struct {
     volume  *Drive
     members []*Machine // Back to front, including suspended programs.
     lastPID int
+    pending desktopSwitch // The host accepts a switch only between guest calls.
 }
 
 // firstDesktopPID leaves the low IDs to the root and its command tools.
@@ -104,6 +105,18 @@ func (m *Machine) LeaveDesktop() {
 
     if desk == nil {
         return
+    }
+
+    for len(m.observer.frames) > 0 {
+        m.observeFrame(m.observer.frames[0], destroy)
+    }
+
+    m.observer = desktopObserver{}
+
+    m.detachDesktopIcons()
+
+    if desk.pending.target == m {
+        desk.pending = desktopSwitch{}
     }
 
     if index := slices.Index(desk.members, m); index >= 0 {

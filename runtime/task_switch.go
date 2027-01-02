@@ -1,10 +1,5 @@
 package pm
 
-import (
-    "maps"
-    "slices"
-)
-
 // switchControlSize includes the 64-byte title and program type fields.
 const switchControlSize = 96
 
@@ -58,6 +53,8 @@ func (m *Machine) updateSwitch(p params, change bool) int {
     le.PutUint32(data[switchPID:], uint32(m.word(pib)))
 
     if change {
+        delete(m.services.frameSwitches, p[0])
+
         entries[p[0]] = data
 
         return rcOK
@@ -74,12 +71,15 @@ func (m *Machine) updateSwitch(p params, change bool) int {
     return h
 }
 
-// winQuerySwitchHandle resolves a private switch handle by window or process.
+// winQuerySwitchHandle resolves a visible task by its window or process ID.
+// A queued lifecycle observer sees the association at the time of the send.
 func (m *Machine) winQuerySwitchHandle(p params) int {
-    entries := m.services.switches
+    if event := m.observer.current; event != nil && p[0] == event.window {
+        return event.task
+    }
 
-    for _, id := range slices.Sorted(maps.Keys(entries)) {
-        data := entries[id]
+    for _, id := range m.switchHandles() {
+        data := m.switchData(id)
         hwnd := int(le.Uint32(data))
 
         if p[0] != nullHandle && hwnd == p[0] ||
@@ -93,23 +93,23 @@ func (m *Machine) winQuerySwitchHandle(p params) int {
 
 // winQuerySwitchList writes a bounded and consistently ordered SWBLOCK list.
 func (m *Machine) winQuerySwitchList(p params) int {
-    entries := m.services.switches
+    handles := m.switchHandles()
 
     if p[1] == nullPointer || p[2] < dwordBytes {
-        return len(entries)
+        return len(handles)
     }
 
     const entrySize = switchControlSize + dwordBytes
 
-    count := min(len(entries), (p[2] - dwordBytes) / entrySize)
+    count := min(len(handles), (p[2] - dwordBytes) / entrySize)
 
     m.words(p[1], count)
 
-    for i, h := range slices.Sorted(maps.Keys(entries))[:count] {
+    for i, h := range handles[:count] {
         addr := p[1] + dwordBytes + i * entrySize
 
         m.words(addr, h)
-        m.write(addr + dwordBytes, entries[h])
+        m.write(addr + dwordBytes, m.switchData(h))
     }
 
     return count
@@ -117,9 +117,7 @@ func (m *Machine) winQuerySwitchList(p params) int {
 
 // winQuerySwitchEntry copies a packed SWCNTRL for a known task.
 func (m *Machine) winQuerySwitchEntry(p params) int {
-    entries := m.services.switches
-
-    entry := entries[p[0]]
+    entry := m.switchData(p[0])
 
     if entry == nil {
         return rcInvalidHandle
@@ -145,21 +143,37 @@ func (m *Machine) winRemoveSwitchEntry(p params) int {
     }
 
     delete(entries, p[0])
+    delete(m.services.frameSwitches, p[0])
 
     return rcOK
 }
 
-// winSwitchToProgram activates an existing guest frame and its client.
+// winSwitchToProgram activates a local frame or queues an activation for
+// the host of a different process on the same desktop.
 func (m *Machine) winSwitchToProgram(p params) int {
-    entries := m.services.switches
+    owner, local := m.handleSource(p[0])
 
-    entry := entries[p[0]]
+    if owner == nil {
+        return rcInvalidHandle
+    }
+
+    entry := owner.services.switches[local]
 
     if entry == nil {
         return rcInvalidHandle
     }
 
     window := int(le.Uint32(entry))
+
+    if owner != m {
+        if !owner.ownsWindow(window) {
+            return rcInvalidHandle
+        }
+
+        m.desktop.pending = desktopSwitch{target: owner, window: window}
+
+        return rcOK
+    }
 
     if window == nullHandle || !m.ActivateFrame(window) {
         return rcInvalidHandle
@@ -168,6 +182,7 @@ func (m *Machine) winSwitchToProgram(p params) int {
     m.activeWindow = window
 
     m.transferFocus(m.clientHWND, fcDefault)
+    m.RaiseOnDesktop()
 
     return rcOK
 }

@@ -301,8 +301,13 @@ func localHelpHook(p params) bool {
     return p[1] != nullHandle && p[2] == hkHelp && p[3] != nullPointer && p[4] == nullHandle
 }
 
-// winSetHook registers a guest-local help hook by queue handle.
+// winSetHook registers a queue-local help procedure or a shared desktop
+// frame observer inside the requesting guest.
 func (m *Machine) winSetHook(p params) int {
+    if p[2] == hkSendMsg {
+        return m.desktopSendHook(p, true)
+    }
+
     if !localHelpHook(p) {
         return pmFalse
     }
@@ -315,6 +320,10 @@ func (m *Machine) winSetHook(p params) int {
 // winReleaseHook removes the matching guest procedure and leaves unrelated hooks
 // intact.
 func (m *Machine) winReleaseHook(p params) int {
+    if p[2] == hkSendMsg {
+        return m.desktopSendHook(p, false)
+    }
+
     key := pair{p[1], helpHookProc}
 
     if !localHelpHook(p) || m.values[key] != p[3] {

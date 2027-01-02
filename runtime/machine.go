@@ -64,10 +64,11 @@ type Machine struct {
     clientPress     clientPress     // Shared by all task windows, including suspended owners.
     pendingRelease  *pointerRelease // First release received during a suspended CPU job.
     clipboard       privateClipboard
-    desktop         *liveDesktop  // Accessible only to members of this guest system.
-    desktopPID      int           // Immutable namespace for external PM handles on this drive.
-    alarm           int           // Pending WinAlarm type plus one. Zero means no sound at this yield.
-    services        guestServices // Machine-local PM, multimedia and scripting state.
+    desktop         *liveDesktop    // Accessible only to members of this guest system.
+    observer        desktopObserver // Virtual frame notifications belong to this process.
+    desktopPID      int             // Immutable namespace for external PM handles on this drive.
+    alarm           int             // Pending WinAlarm type plus one. Zero means no sound at this yield.
+    services        guestServices   // Machine-local PM, multimedia and scripting state.
     apiBridge       apiBridgeState
     apiThunk        apiThunkState
     glFast          glFastState // Optional native scalar GL interrupt batches.

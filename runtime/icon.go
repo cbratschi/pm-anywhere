@@ -52,10 +52,18 @@ func (m *Machine) frameIconMessage(hwnd, msg, pointer int) int {
 
         m.values[pair{hwnd, framePointer}] = pointer
 
+        m.observeFrame(hwnd, msg)
+
         return pmTrue
     }
 
-    if current := m.iconPointer(hwnd); current != nullHandle {
+    return m.queryFrameIcon(m.Presentation, hwnd)
+}
+
+// queryFrameIcon resolves the owning frame's selected handle or original
+// module resource without changing its current presentation.
+func (m *Machine) queryFrameIcon(view *Presentation, hwnd int) int {
+    if current := view.iconPointer(hwnd); current != nullHandle {
         if current == clearedIcon {
             return nullHandle
         }
@@ -63,11 +71,11 @@ func (m *Machine) frameIconMessage(hwnd, msg, pointer int) int {
         return current
     }
 
-    if !m.usesFrameIcon() {
+    if !view.usesFrameIcon() {
         return nullHandle
     }
 
-    return m.frameResourcePointer(m.resourceModule, m.ResourceID)
+    return m.frameResourcePointer(view.resourceModule, view.ResourceID)
 }
 
 // IconID returns the active frame's RT_POINTER identifier. A dialog can

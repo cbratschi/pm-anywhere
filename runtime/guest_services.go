@@ -10,20 +10,22 @@ import (
 // independent of the active presentation, host and other guest machines.
 // Help instances outlive any temporary presentation that displays a topic.
 type guestServices struct {
-    configFiles  map[int]configHandle // Process-local character devices used by DosDevIOCtl.
-    adapterScan  adapterScan          // Bounded processing time for a returned adapter image.
-    systemValues map[int]int
-    switches     map[int][]byte // Packed SWCNTRL entries in guest handle order.
-    help         map[int]*helpInstance
-    rexx         map[string]rexxEntry
-    rexxExits    []rexxExit  // Exit names and function names occupy independent SAA tables.
-    som          *somRuntime // Class metadata and identifiers private to this guest.
-    metafiles    map[int][]byte
-    fileIcons    map[int]*image.RGBA
-    bitmapCopies map[int]int // Live WinGetSysBitmap copies indexed by HBITMAP.
-    bitmapSlot   int         // Rotating slot in the bounded system bitmap range.
-    volume       int         // Master volume plus one. Zero selects the initial 100 percent.
-    savedVolume  int
+    configFiles   map[int]configHandle // Process-local character devices used by DosDevIOCtl.
+    adapterScan   adapterScan          // Bounded processing time for a returned adapter image.
+    systemValues  map[int]int
+    switches      map[int][]byte      // Packed SWCNTRL entries in guest handle order.
+    desktopIcons  map[int]desktopIcon // Locally decoded icons keyed by external window.
+    frameSwitches map[int]bool        // Shell entries that still follow a frame caption.
+    help          map[int]*helpInstance
+    rexx          map[string]rexxEntry
+    rexxExits     []rexxExit  // Exit names and function names occupy independent SAA tables.
+    som           *somRuntime // Class metadata and identifiers private to this guest.
+    metafiles     map[int][]byte
+    fileIcons     map[int]*image.RGBA
+    bitmapCopies  map[int]int // Live WinGetSysBitmap copies indexed by HBITMAP.
+    bitmapSlot    int         // Rotating slot in the bounded system bitmap range.
+    volume        int         // Master volume plus one. Zero selects the initial 100 percent.
+    savedVolume   int
 }
 
 // setSystemValue retains writable PM preferences within the guest. Screen

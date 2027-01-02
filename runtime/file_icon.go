@@ -9,6 +9,9 @@ import (
     "pmanywhere/internal/hostfile"
 )
 
+// maxFileIcons bounds the total resident shell icon surfaces per process.
+const maxFileIcons = 256
+
 // winFreeFileIcon releases a previously loaded private file icon.
 func (m *Machine) winFreeFileIcon(p params) int {
     icons := m.services.fileIcons
@@ -25,11 +28,7 @@ func (m *Machine) winFreeFileIcon(p params) int {
 // winLoadFileIcon decodes an OS/2 icon file, an installed or packaged LX
 // resource, or the object's private ICONFILE setting.
 func (m *Machine) winLoadFileIcon(p params) int {
-    const maxFileIcons = 256 // Bound cached file icon surfaces per session.
-
-    icons := m.services.fileIcons
-
-    if len(icons) >= maxFileIcons {
+    if len(m.services.fileIcons) >= maxFileIcons {
         return nullHandle
     }
 
@@ -47,9 +46,15 @@ func (m *Machine) winLoadFileIcon(p params) int {
         }
     }
 
-    art := m.loadIconFile(key)
+    return m.keepShellIcon(m.loadIconFile(key))
+}
 
-    if art == nil {
+// keepShellIcon assigns a local, releasable pointer to the decoded pixels.
+// Other guests can never use the source process's module or pointer handle.
+func (m *Machine) keepShellIcon(art *image.RGBA) int {
+    icons := m.services.fileIcons
+
+    if art == nil || len(icons) >= maxFileIcons {
         return nullHandle
     }
 
@@ -113,11 +118,16 @@ func (m *Machine) loadIconFile(key string) *image.RGBA {
         }
     }
 
+    return shellIconPixels(art)
+}
+
+// shellIconPixels converts a decoded source to the standard PM icon size.
+func shellIconPixels(art image.Image) *image.RGBA {
     if art == nil {
         return nil
     }
 
-    scaled := image.NewRGBA(image.Rect(0, 0, 32, 32))
+    scaled := image.NewRGBA(image.Rect(0, 0, pointerSide, pointerSide))
 
     draw.ApproxBiLinear.Scale(scaled, scaled.Bounds(), art, art.Bounds(), draw.Src, nil)
 

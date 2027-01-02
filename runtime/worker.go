@@ -113,6 +113,10 @@ func (m *Machine) WakeDelay() int {
         return noWake
     }
 
+    if m.DesktopWakePending() {
+        return nextTurn
+    }
+
     next := m.audio.wake
 
     if m.NetworkWaiting() {

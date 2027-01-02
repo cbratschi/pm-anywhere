@@ -32,10 +32,15 @@ func (p *Presentation) liveWindow(hwnd int) bool {
 }
 
 // winIsWindow reports whether the handle refers to a live PM window or menu.
+// During a frame notification, the sender still owned its window at send time.
 func (m *Machine) winIsWindow(p params) int {
-    view := m.messageFrame(p[1])
+    if event := m.observer.current; event != nil && event.window == p[1] {
+        return pmTrue
+    }
 
-    if !view.liveWindow(p[1]) {
+    _, view, local := m.observedWindow(p[1])
+
+    if view == nil || !view.liveWindow(local) {
         return pmFalse
     }
 
@@ -46,13 +51,11 @@ func (m *Machine) winIsWindow(p params) int {
 // chain in the owning presentation. Occlusion affects WinIsWindowShowing
 // separately and never clears a window's visibility style.
 func (m *Machine) winIsWindowVisible(p params) int {
-    view := m.messageFrame(p[0])
+    _, view, h := m.observedWindow(p[0])
 
-    if !view.liveWindow(p[0]) {
+    if view == nil || !view.liveWindow(h) {
         return m.pmFailure(pmerrInvalidHWND)
     }
-
-    h := p[0]
 
     for range maxWindowDepth {
         if h == nullHandle || h == hwndObject || view.destroying[h] {
@@ -77,7 +80,13 @@ func (m *Machine) winIsWindowVisible(p params) int {
 // order.
 func (m *Machine) winQueryWindow(p params) int {
     if p[1] == qwOwner {
-        return m.messageFrame(p[0]).owners[p[0]]
+        owner, view, local := m.observedWindow(p[0])
+
+        if view == nil {
+            return nullHandle
+        }
+
+        return m.desktopHandle(owner, view.owners[local])
     }
 
     return m.relativeWindow(p[0], p[1])
@@ -86,10 +95,16 @@ func (m *Machine) winQueryWindow(p params) int {
 // winQueryWindowProcess writes optional virtual process and thread identifiers for a
 // guest window.
 func (m *Machine) winQueryWindowProcess(p params) int {
-    _, tid := m.resolveQueue(m.messageFrame(p[0]).windowQueue(p[0]))
+    owner, view, local := m.observedWindow(p[0])
+
+    if view == nil || !view.liveWindow(local) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    _, tid := owner.resolveQueue(view.windowQueue(local))
 
     if p[1] != nullPointer {
-        m.words(p[1], pmProcessID)
+        m.words(p[1], owner.word(pib))
     }
 
     if p[2] != nullPointer {
@@ -328,15 +343,19 @@ func (m *Machine) winRegisterClass(p params) int {
 // name. The signed LONG capacity includes the terminator. Subclassing a
 // window does not change its class identity.
 func (m *Machine) winQueryClassName(p params) int {
-    view := m.messageFrame(p[0])
+    _, view, local := m.observedWindow(p[0])
 
-    if !view.hasFields(p[0]) {
+    if view == nil {
         return m.pmFailure(pmerrInvalidHWND)
     }
 
-    name := view.fields[p[0]].class
+    if !view.hasFields(local) {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
 
-    if id := view.systemClasses[p[0]]; name == "" && id != registeredClass {
+    name := view.fields[local].class
+
+    if id := view.systemClasses[local]; name == "" && id != registeredClass {
         name = integerAtomName(id)
     }
 
@@ -660,9 +679,13 @@ func (m *Machine) winQueryWindowText(p params) int {
         return 0
     }
 
-    view := m.messageFrame(p[0])
+    _, view, local := m.observedWindow(p[0])
 
-    if entry := view.entries[p[0]]; entry != nil {
+    if view == nil {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    if entry := view.entries[local]; entry != nil {
         length := min(len(entry.text), p[1] - terminator)
 
         m.write(p[2], append([]byte(entry.text[:length]), stringTerminator))
@@ -670,7 +693,7 @@ func (m *Machine) winQueryWindowText(p params) int {
         return length
     }
 
-    return m.putQueueText(p[2], view.titles[view.controlTarget(p[0])], p[1])
+    return m.putQueueText(p[2], view.titles[view.controlTarget(local)], p[1])
 }
 
 // putQueueText copies a PM caption or list item to a byte buffer in the
@@ -705,13 +728,17 @@ func (m *Machine) putQueueText(address int, text string, capacity int) int {
 
 // winQueryWindowTextLength returns the number of characters in the control title.
 func (m *Machine) winQueryWindowTextLength(p params) int {
-    view := m.messageFrame(p[0])
+    _, view, local := m.observedWindow(p[0])
 
-    if entry := view.entries[p[0]]; entry != nil {
+    if view == nil {
+        return m.pmFailure(pmerrInvalidHWND)
+    }
+
+    if entry := view.entries[local]; entry != nil {
         return len(entry.text)
     }
 
-    return utf8.RuneCountInString(view.titles[view.controlTarget(p[0])])
+    return utf8.RuneCountInString(view.titles[view.controlTarget(local)])
 }
 
 // windowDisabled includes an inherited disable without changing a child's
