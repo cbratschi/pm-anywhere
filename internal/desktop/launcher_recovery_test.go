@@ -232,8 +232,8 @@ func checkFileActions(files []WorkspaceFile, delay string) error {
 
             return nil
         },
-        Export: func(name, destination string, zip bool) error {
-            exported = zip && name == files[0].Name && destination == target &&
+        Export: func(names []string, destination string, zip bool) error {
+            exported = zip && len(names) == len(files) && names[0] == files[0].Name && destination == target &&
                 call(".workspace.tabs.files.filter.search", "get") == "A.TXT" &&
                 call(".workspace.tabs.files.table.rows", "selection") == "0"
 

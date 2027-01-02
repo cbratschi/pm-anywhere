@@ -19,6 +19,7 @@ set ::launcherSummaryGap 6
 # Layout distances in logical PM pels. The table can shrink to a few
 # records on small screens without pushing the actions below the frame.
 set ::launcherHeadingInset 3
+set ::workspaceColumnInset 6
 set ::launcherTableEdge 2
 set ::launcherPageInset 8
 set ::workspaceInset 10
@@ -116,6 +117,25 @@ proc launcherStyle {theme} {
         ttk::style configure Launcher.Treeview -borderwidth [launcherPoints $::launcherTableEdge] -relief sunken -bordercolor #808080 \
             -lightcolor white -darkcolor #808080 -padding 0
         ttk::style map Launcher.Treeview.Heading -background [list active $face]
+        # Align details and headings inside the PM bevel at every display scale.
+        set inset [launcherPoints $::workspaceColumnInset]
+        # Tk's cell layout ignores the widget's padding. Transparent layout
+        # elements keep text clear of both edges without changing any names.
+        if {"pmFileGutter" ni [image names]} {
+            image create photo pmFileGutter
+        }
+        pmFileGutter configure -width $inset -height $inset
+        if {"Files.gutter" ni [ttk::style element names]} {
+            ttk::style element create Files.gutter image pmFileGutter
+        }
+        ttk::style layout Files.Launcher.Treeview.Cell {
+            Files.gutter -side left -sticky ns
+            Files.gutter -side right -sticky ns
+            Treeitem.text -sticky nswe
+        }
+        ttk::style configure Files.Launcher.Treeview.Heading -font LauncherBody -foreground black \
+            -background $face -bordercolor $face -lightcolor white -darkcolor #808080 \
+            -relief raised -padding [list $inset [launcherPoints $::launcherHeadingInset]]
     }
     ttk::style configure Launcher.TCheckbutton -font LauncherBody -background $face
     ttk::style map Launcher.Treeview -background [list selected $blue] -foreground {selected white}
@@ -1425,6 +1445,7 @@ proc systemImport {} {
 proc systemSelect {action {x {}} {y {}}} {
     set tree .system.list.rows
     if {$x eq ""} {
+        if {[llength [$tree selection]] != 1} {return}
         set row [lindex [$tree selection] 0]
     } else {
         if {[$tree identify region $x $y] ni {tree cell}} {return}
@@ -1444,7 +1465,17 @@ proc systemSelect {action {x {}} {y {}}} {
 # A filtered row keeps its original file index and suggested program name.
 proc systemUpdateSelection {} {
     set tree .system.list.rows
-    set row [lindex [$tree selection] 0]
+    set count [llength [$tree selection]]
+    set row [expr {$count == 1 ? [lindex [$tree selection] 0] : ""}]
+    if {[winfo exists .system.commands.export]} {
+        .system.commands.export configure -state [expr {$count ? "normal" : "disabled"}]
+        .system.commands.exportZIP configure -state [expr {$count == 1 ? "normal" : "disabled"}]
+        if {$count > 1} {
+            .system.scope configure -text "$count files selected. Export creates one ZIP with OS/2 extended attributes."
+        } else {
+            .system.scope configure -text $::systemScope
+        }
+    }
     .system.commands.open configure -state [expr {$row eq "" ? "disabled" : "normal"}]
     if {![winfo exists .system.name]} {return}
     if {$row ne "" && $row eq $::systemSelected} {return}
@@ -1478,7 +1509,7 @@ proc systemFilter {} {
 # While a transfer runs, only Close or Escape can affect the result.
 proc systemDownloading {} {
     .system.catalog.hint configure -text "Downloading and verifying…"
-    foreach field {catalog filter list name commands.open} {
+    foreach field {catalog filter list name commands.open commands.export commands.exportZIP} {
         tk busy hold .system.$field
     }
     focus .system.commands.close
@@ -1505,9 +1536,9 @@ proc systemPicker {theme document selected action hint args} {
     ttk::frame .system.commands -style Launcher.TFrame
     workspaceButton .system.commands.open "Open" {systemSelect open}
     workspaceButton .system.commands.close "Close" {set ::systemChoice cancel}
-    pack .system.commands.open -side left
-    pack .system.commands.close -side left -padx [list $gap 0]
-    pack .system.commands -side bottom -anchor e -padx $inset -pady $inset
+    pack .system.commands.close -side right
+    pack .system.commands.open -side right -padx [list 0 $gap]
+    pack .system.commands -side bottom -fill x -padx $inset -pady $inset
 
     ttk::frame .system.list -style Launcher.TFrame
     if {$document eq ""} {
@@ -1528,12 +1559,15 @@ proc systemPicker {theme document selected action hint args} {
         pack .system.filter.search -side left -fill x -expand 1 -padx $gap -ipady [launcherPoints $::workspaceSearchInset]
         pack .system.filter -side top -fill x -padx $inset -pady $gap
         set tree [workspaceTable .system.list]
+        workspaceButton .system.commands.export "Export…" [list workspaceExport $tree export]
+        workspaceButton .system.commands.exportZIP "ZIP + EAs…" [list workspaceExport $tree exportZIP]
+        pack .system.commands.export .system.commands.exportZIP -side left -padx [list 0 $gap]
         bind .system.filter.search <KeyRelease> systemFilter
         bind .system.filter.search <Down> [list focus $tree]
         bind .system.filter.search <Return> {systemSelect open; break}
 
-        ttk::label .system.scope -style Launcher.TLabel \
-            -text "Programs here can run OS/2 commands and change files on Shared C:"
+        set ::systemScope "Programs here can run OS/2 commands and change files on Shared C:"
+        ttk::label .system.scope -style Launcher.TLabel -text $::systemScope
         pack .system.scope -side bottom -anchor w -padx $inset
         ttk::frame .system.name -style Launcher.TFrame
         ttk::label .system.name.label -text "Program title:" -style Launcher.TLabel
@@ -1787,6 +1821,8 @@ proc workspaceEntry {field} {
 proc workspaceTable {table} {
     set tree [launcherTree $table {name folder size}]
     $tree configure -show headings -height $::workspaceMinimumRows
+    if {!$::launcherNative} {$tree configure -style Files.Launcher.Treeview}
+    workspaceFileBindings $tree
     # Start inside the narrowest picker's client area, leaving the scrollbar
     # and frame outside the columns. Tk distributes spare space to the paths.
     foreach {column label width align stretch} {
@@ -1848,8 +1884,8 @@ proc workspaceFilePicker {page files mounts legacy prepared} {
     pack $filter -fill x -pady [list 0 $gap]
     ttk::frame $buttons -style Launcher.TFrame
     workspaceButton $buttons.view "View file…" workspaceViewFile
-    workspaceButton $buttons.export "Export file…" {workspaceExport export}
-    workspaceButton $buttons.exportZIP "ZIP + EAs…" {workspaceExport exportZIP}
+    workspaceButton $buttons.export "Export…" [list workspaceExport $page.table.rows export]
+    workspaceButton $buttons.exportZIP "ZIP + EAs…" [list workspaceExport $page.table.rows exportZIP]
     pack $buttons.view $buttons.export $buttons.exportZIP -side left -padx [list 0 $gap]
     if {$legacy} {
         workspaceButton $buttons.finder $::launcherFolderLabel {
@@ -1888,17 +1924,20 @@ proc workspaceFileSelection {} {
     set page .workspace.tabs.files
     set tree $page.table.rows
     set rows [$tree children {}]
-    set selected [lindex [$tree selection] 0]
-    set enabled [expr {$selected ne "" && $selected in $rows}]
-    foreach name {view export exportZIP} {
-        $page.buttons.$name configure -state [expr {$enabled ? "normal" : "disabled"}]
+    set selection [$tree selection]
+    set selected [llength $selection]
+    $page.buttons.export configure -state [expr {$selected ? "normal" : "disabled"}]
+    foreach name {view exportZIP} {
+        $page.buttons.$name configure -state [expr {$selected == 1 ? "normal" : "disabled"}]
     }
     set count [llength $rows]
     set summary [expr {$count == 1 ? "1 file" : "$count files"}]
-    if {$enabled} {
-        append summary "   |   [$tree item $selected -text]"
+    if {$selected > 1} {
+        append summary "   |   $selected selected. Export creates one ZIP with OS/2 extended attributes."
+    } elseif {$selected} {
+        append summary "   |   [$tree item [lindex $selection 0] -text]"
     } elseif {$count} {
-        append summary "   |   Select a file to view or export it. ZIP preserves OS/2 extended attributes."
+        append summary "   |   Select files to export, or one file to preview."
     } else {
         set summary [expr {[llength $::workspaceRows] ? "No matching files." : "No saved files."}]
     }
@@ -1992,15 +2031,79 @@ proc workspaceFilterFiles {} {
     workspaceFileSelection
 }
 
-# Export the same selected row in either raw or EA-preserving form.
-proc workspaceExport {action} {
-    set tree .workspace.tabs.files.table.rows
-    set row [lindex [$tree selection] 0]
-    if {$row eq ""} {return}
-    set name [lindex [split [$tree item $row -text] "\\"] end]
-    if {$action eq "exportZIP"} {append name .zip}
-    set path [tk_getSaveFile -parent .workspace -initialfile $name]
-    if {$path ne ""} {set ::workspaceChoice "$action $row $path"}
+# File selections belong to the visible rows. Filtering detaches the
+# rest, so Select all cannot accidentally export files outside the search.
+proc workspaceSelectAll {tree} {
+    set rows [$tree children {}]
+    $tree selection set $rows
+    if {[$tree focus] ni $rows && [llength $rows]} {
+        $tree focus [lindex $rows 0]
+    }
+    focus $tree
+}
+
+# Keep the current group when right-clicking any member. A secondary
+# click on an unselected file makes that file the new selection.
+proc workspaceFileMenu {tree x y screenX screenY} {
+    set menu $tree.menu
+    set row [$tree identify row $x $y]
+    if {$row ne "" && $row ni [$tree selection]} {
+        $tree selection set $row
+        $tree focus $row
+    }
+    set count [llength [$tree selection]]
+    $menu entryconfigure "Select all" -state [expr {[llength [$tree children {}]] ? "normal" : "disabled"}]
+    $menu entryconfigure "Export…" -state [expr {$count ? "normal" : "disabled"}]
+    $menu entryconfigure "ZIP + EAs…" -state [expr {$count == 1 ? "normal" : "disabled"}]
+    focus $tree
+    if {$::launcherNative} {
+        tk_popup $menu $screenX $screenY
+    } else {
+        pmMenu::systemAt $screenX $screenY $tree $menu \
+            [list LauncherBody $::launcherFace $::launcherBlue $::launcherScale]
+    }
+}
+
+# Shift selects a range and the platform toggle modifier changes a single
+# row. Both use the tree's built-in extended selection and keyboard focus.
+proc workspaceFileBindings {tree} {
+    $tree configure -selectmode extended
+    set menu [menu $tree.menu -tearoff 0]
+    $menu add command -label "Select all" -command [list workspaceSelectAll $tree]
+    $menu add separator
+    $menu add command -label "Export…" -command [list workspaceExport $tree export]
+    $menu add command -label "ZIP + EAs…" -command [list workspaceExport $tree exportZIP]
+    set popup {workspaceFileMenu %W %x %y %X %Y; break}
+    bind $tree <Button-3> $popup
+    bind $tree <Control-a> {workspaceSelectAll %W; break}
+    if {[tk windowingsystem] eq "aqua"} {
+        bind $tree <Button-2> $popup
+        bind $tree <Control-Button-1> $popup
+        bind $tree <Command-a> {workspaceSelectAll %W; break}
+    }
+}
+
+# Keep the destination separate from the comma-delimited row identifiers.
+# A multi-file selection always uses one ZIP, including the source EAs.
+proc workspaceExport {tree action} {
+    set rows [$tree selection]
+    if {![llength $rows]} {return}
+    set owner [winfo toplevel $tree]
+    if {[llength $rows] > 1} {
+        set action exportZIP
+        set name PMAnywhere.zip
+    } else {
+        set name [$tree set [lindex $rows 0] name]
+        if {$action eq "exportZIP"} {append name .zip}
+    }
+    set path [tk_getSaveFile -parent $owner -initialfile $name]
+    if {$path eq ""} {return}
+    set selection "$action [join $rows ,] $path"
+    if {$owner eq ".system"} {
+        set ::systemChoice $selection
+    } else {
+        set ::workspaceChoice $selection
+    }
 }
 
 # A double-click must hit a data row. Return and View file use the
@@ -2008,6 +2111,7 @@ proc workspaceExport {action} {
 proc workspaceViewFile {{x ""} {y ""}} {
     set tree .workspace.tabs.files.table.rows
     if {$x eq ""} {
+        if {[llength [$tree selection]] != 1} {return}
         set row [lindex [$tree selection] 0]
     } else {
         if {[$tree identify region $x $y] ni {tree cell}} {return}

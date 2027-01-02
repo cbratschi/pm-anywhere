@@ -166,7 +166,12 @@ func manageSystemDrive(base, theme string, storage storageOptions, changed func(
         }
 
         offer := installerOffer(item)
-        choice, err := desktop.SelectSystemFile(theme, "", selected, files, offer)
+        actions := desktop.FileActions{
+            Export: func(names []string, target string, zip bool) error {
+                return exportVolumeFiles(drive, names, target, zip)
+            },
+        }
+        choice, err := desktop.SelectSystemFile(theme, "", selected, files, offer, actions)
 
         if err != nil {
             return launcherApp{}, err

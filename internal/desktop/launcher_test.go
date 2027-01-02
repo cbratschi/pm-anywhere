@@ -173,6 +173,10 @@ func checkLauncherUI() error {
         return err
     }
 
+    if err := checkFileExports(dialogDelay); err != nil {
+        return err
+    }
+
     if err := checkLauncherSessions(dialogDelay); err != nil {
         return err
     }

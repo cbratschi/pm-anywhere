@@ -177,8 +177,8 @@ func manageLauncherWorkspace(dir, name, action, theme string) error {
 
                     return desktop.ViewWorkspaceFile(name, data, theme)
                 },
-                Export: func(name, target string, zip bool) error {
-                    return exportVolumeFile(drive, name, target, zip)
+                Export: func(names []string, target string, zip bool) error {
+                    return exportVolumeFiles(drive, names, target, zip)
                 },
             },
         )

@@ -400,14 +400,14 @@ func launcherSelection(choices []ApplicationChoice, result string) (string, stri
 }
 
 // FileActions lets a host operate on the current read-only preview without
-// dismissing the picker. Both functions receive an original snapshot name.
+// dismissing the picker. Each selected name comes from the original snapshot.
 type FileActions struct {
     View   func(name string) error
-    Export func(name, destination string, zip bool) error
+    Export func(names []string, destination string, zip bool) error
 }
 
 // ManageWorkspace opens the requested file or mount dialog. With file
-// callbacks, preview and export preserve filters and the selected row.
+// callbacks, preview and export preserve filters and the current selection.
 // A command that changes the saved drive returns to the owning host.
 func ManageWorkspace(
     name string,
@@ -430,7 +430,7 @@ func ManageWorkspace(
         "View file…",
         "Import file…",
         "Import ZIP…",
-        "Export file…",
+        "Export…",
         "ZIP + EAs…",
         launcherFolderLabel(),
         "Choose folder…",
@@ -465,8 +465,18 @@ func ManageWorkspace(
 
     defer call("launcherCloseDialog", ".workspace")
 
+    return art.waitFiles(theme, ".workspace", "::workspaceChoice", files, actions)
+}
+
+// waitFiles keeps both file pickers open after nonmutating actions.
+// Import, registration, program startup and cancel return to their owner.
+func (art *launcherArtwork) waitFiles(
+    theme, window, choice string,
+    files []WorkspaceFile,
+    actions []FileActions,
+) (string, error) {
     for {
-        result, err := art.waitDialog(theme, ".workspace", "::workspaceChoice")
+        result, err := art.waitDialog(theme, window, choice)
 
         if err != nil || len(actions) == 0 {
             return result, err
@@ -478,34 +488,43 @@ func ManageWorkspace(
             return result, nil
         }
 
-        call("set", "::workspaceChoice", "")
+        call("set", choice, "")
 
-        if err := actions[0].perform(files, kind, values); err != nil {
+        if err := actions[0].perform(window, files, kind, values); err != nil {
             Alert(err.Error())
         }
     }
 }
 
-// perform resolves a row by its original index. A guest name is never used
-// as a host destination. Export requires a separate, explicit picker result.
-func (a FileActions) perform(files []WorkspaceFile, kind, values string) error {
-    index, target, hasPath := strings.Cut(values, " ")
-    row, err := strconv.Atoi(index)
+// perform resolves visible selections by original row number. Only the
+// picker supplies a host path. Guest names can never become destinations.
+func (a FileActions) perform(window string, files []WorkspaceFile, kind, values string) error {
+    const singleFile = 1 // Preview and raw export support one file only.
 
-    if err != nil || row < 0 || row >= len(files) {
-        return fmt.Errorf("invalid file selection")
+    indices, target, hasPath := strings.Cut(values, " ")
+    seen := make(map[int]bool)
+
+    var names []string
+
+    for index := range strings.SplitSeq(indices, ",") {
+        row, err := strconv.Atoi(index)
+
+        if err != nil || row < 0 || row >= len(files) || seen[row] {
+            return fmt.Errorf("invalid file selection")
+        }
+
+        seen[row] = true
+        names = append(names, files[row].Name)
     }
 
-    name := files[row].Name
-
-    if kind == "view" && !hasPath && a.View != nil {
-        return withManagerDialog(".workspace", func() error {
-            return a.View(name)
+    if kind == "view" && !hasPath && len(names) == singleFile && a.View != nil {
+        return withManagerDialog(window, func() error {
+            return a.View(names[0])
         })
     }
 
     if (kind == "export" || kind == "exportZIP") && target != "" && a.Export != nil {
-        return a.Export(name, target, kind == "exportZIP")
+        return a.Export(names, target, len(names) > singleFile || kind == "exportZIP")
     }
 
     return fmt.Errorf("invalid file action")

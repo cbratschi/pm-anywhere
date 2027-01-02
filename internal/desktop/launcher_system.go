@@ -26,15 +26,17 @@ type SystemOffer struct {
 }
 
 // SelectSystemFile presents either installed files or the matching programs
-// for a document. Select the imported file if it is still present. Handlers
-// cannot import files, request a download or change execution policy.
+// for a document. Select the imported file if it is still present. Optional
+// file actions apply only to the installed-file picker. Handlers cannot
+// import or export files, request downloads or change execution policy.
 func SelectSystemFile(
     theme, document, selected string,
     rows []WorkspaceFile,
     offer SystemOffer,
+    actions ...FileActions,
 ) (SystemSelection, error) {
     const (
-        minimumWidth  = 608 // Logical pels for the host search field and file columns.
+        minimumWidth  = 650 // Logical PM pels for four buttons, gaps and the frame.
         minimumHeight = 360 // Keep the catalog and program list visible.
     )
 
@@ -45,7 +47,9 @@ func SelectSystemFile(
     labels := []string{"Open", "Close"}
 
     if document == "" {
-        labels = append(labels, "Import files…", "Add to Programs")
+        labels = append(labels, "Import files…", "Add to Programs", "Export…", "ZIP + EAs…")
+    } else {
+        actions = nil
     }
 
     if document != "" || offer.Load == nil {
@@ -70,7 +74,7 @@ func SelectSystemFile(
 
     defer call("launcherCloseDialog", ".system")
 
-    result, err := art.waitDialog(theme, ".system", "::systemChoice")
+    result, err := art.waitFiles(theme, ".system", "::systemChoice", rows, actions)
 
     if err != nil {
         return SystemSelection{}, err

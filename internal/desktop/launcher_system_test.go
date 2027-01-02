@@ -72,7 +72,8 @@ func checkSharedPicker(delay string) error {
                 [.system.catalog.get cget -style] ne "Launcher.PMButton" || [winfo exists .system.allow]} {
                 error "inconsistent Shared C: controls"
             }
-            foreach w {.system.scope .system.catalog.get .system.catalog.hint .system.commands.open .system.name.register .system.filter.import} {
+            foreach w {.system.scope .system.catalog.get .system.catalog.hint .system.commands.open \
+                    .system.commands.export .system.commands.exportZIP .system.name.register .system.filter.import} {
                 if {![winfo ismapped $w] || [winfo width $w] < [winfo reqwidth $w]} {
                     error "clipped control $w"
                 }

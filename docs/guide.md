@@ -158,7 +158,7 @@ One file downloads directly. For example, saving `NOTES.TXT` in Editor+ and expo
 
 To preserve OS/2 extended attributes on one file, select **ZIP with EAs**. Multiple-file ZIPs include them automatically. To restore the files, select **Import ZIP as folder…** in the system menu. For example, `Saved.zip` becomes `C:\SAVED`. An existing folder is left alone. Use a new archive name to import another copy. Plain **Import…** still imports the ZIP itself.
 
-In the native launcher's **Files & Drives**, choose **ZIP + EAs…** for one selected file or **Import ZIP…** for a folder. From a terminal, add `-export-zip` to a normal export, for example `-export-zip -export 'C:\NOTES.TXT=notes.zip'`. The destination must be new.
+In the native launcher's **Files & Drives**, choose **ZIP + EAs…** for one file or **Export…** for a selection. A multi-file ZIP includes the extended attributes. Use **Import ZIP…** to restore a folder. From a terminal, add `-export-zip` to a normal export, for example `-export-zip -export 'C:\NOTES.TXT=notes.zip'`. The destination must be new.
 
 **PM INI Editor 1.0** is a Pascal test program. In a checkout with the compiler and runtime built, run `sh examples/run.sh pmini`. Select **User** or **System**, then an application and key. Use a disposable private profile to try binary changes. **Save** writes the value. **Revert** rereads the file. The editor uses 16-byte hex rows and preserves the length of multirow values. The example starts on a temporary virtual drive unless you explicitly select a workspace.
 
@@ -533,8 +533,14 @@ Close the program, then select it in **Files & Drives**.
 - **View / Export files…** opens a separate dialog. Choose a drive, search
   for a name and select a row. **View file…** previews text, images or
   hexadecimal data. Close the preview to keep your search and selection.
-  **Export file…** saves the contents to a new host file. Choose **ZIP + EAs…**
-  to keep the OS/2 extended attributes with the file.
+  Both this dialog and **Shared C:…** support multiple selections. Hold Shift
+  for a range or Command on macOS (Ctrl on Windows and Linux) for individual
+  files. Right-click the list and choose **Select all** to select the visible
+  results. The keyboard shortcuts are Command+A on macOS and Ctrl+A elsewhere.
+  **Export…** saves one file directly or multiple files in one ZIP with their
+  folders and OS/2 extended attributes. If you select files on several drives,
+  the ZIP groups them by drive letter. Use **ZIP + EAs…** to keep the attributes
+  of a single file. Choose a new destination for every export.
 - After the first launch, use **Import file…** for a document in
   `C:\IMPORT` or **Import ZIP…** for an archive. Imports preserve existing
   destinations. **Close** returns to the Workplace.
