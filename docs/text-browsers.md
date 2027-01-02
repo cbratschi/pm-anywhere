@@ -310,6 +310,10 @@ PMANYWHERE_TEST_PROMPT="$PWD/release/guest" \
 
 ## Install 4OS/2 on a shared system
 
+For the [graphical Workplace installation](#shared-c-in-the-workplace),
+start with **Shared C:…**. The following steps are for a separate
+command-line test using WIC.
+
 Use a fresh private directory for the virtual system. Put the original
 `WIC.EXE`, `WPIRTL.DLL`, `WARPIN.TMF` and `WARPIN.HLP` from
 [WarpIN](https://trac.netlabs.org/warpin) 1.0.26 and the original
@@ -384,9 +388,9 @@ release/pm -system-drive "$system" -guest-commands \
     -args 'C:\4os2_5.00.0.wpi' warpin
 ```
 
-The command grant lasts for one launch. It lets this installed PM
-program run guest commands on the shared C: so the package can copy
-its sample configuration. Use trusted inputs only. Accept the default
+For this direct CLI launch, `-guest-commands` enables the OS/2 commands
+that copy the sample configuration. The Workplace supplies the interpreter
+automatically for ordinary Shared C: launches. Use trusted inputs only. Accept the default
 directory and leave **Modify CONFIG.SYS** and **Create Workplace Shell
 objects** selected. After the final **OK**, run
 `release/pm -system-drive "$system" -vio 4os2` to start the installed shell.
@@ -413,34 +417,61 @@ and register both programs on **Shared C:…** and use the new shortcuts.
 This leaves the original workspaces intact. Temporary sessions such as
 PM Cmd discard their files on exit.
 
-1. Prepare the six files shown in the [graphical example](#run-the-graphical-installer).
-   Keep the original WarpIN files together, including the matching DLL.
-   Leave the 4OS/2 package intact.
-2. Open **Shared C:…** on the native **Files & Drives** page or in the browser
-   **Start** menu. Choose **Import files…** and select the six files.
-3. Select `WARPIN.EXE` and choose **Open**. Confirm WarpIN's registration
-   prompt. Close its information dialog. Its program object now appears
-   in the Workplace.
-4. Reopen **Shared C:…**, choose `4os2_5.00.0.wpi` and enable
-   **Allow guest commands for this launch**. Choose **Open**. The file
-   association set by WarpIN supplies the handler. PM Anywhere builds
-   the command interpreter privately for this launch. Keep the default
-   destination, CONFIG.SYS update and program objects selected.
-5. Complete the wizard and close it. On the native Workplace choose
-   **Files & Drives → Installed programs**. This clears the search and
-   selects the **Installed** category in Programs. Double-click
-   **4OS/2 (Window)**. In the browser use the new desktop shortcut.
-   Skip editing the startup sample with **S** if prompted.
+### Download and install
+
+The 1.4 catalog offers 4OS/2 5.00.0. PM Anywhere fetches the files.
+WarpIN handles the installation. Each button requests just one download.
+The native Workplace and the local browser server verify the original
+length and SHA-256 against the [catalog](../internal/installkit/kit.go).
+The guest stays offline. A matching cached copy can be reused. A different
+file with the same name on Shared C: is never replaced.
+
+1. Choose **Files & Drives → Shared C:…** on Windows, macOS or Linux.
+   In a browser running the local `pmweb` server, choose **Start → Shared C:…**.
+   From a built checkout, `sh examples/run.sh web -port 8787` uses the same
+   browser storage each time. Switching ports creates a different origin.
+2. On a fresh drive, choose **Set up WarpIN…**. This opens the original
+   WarpIN 1.0.26 self-extractor from eCSoft/2. Review the license yourself.
+   To proceed, complete setup with the Workplace objects enabled. After the
+   installer closes, reopen **Shared C:…**. Skip this step if an installed
+   program already handles WPI files.
+3. Choose **Install 4OS/2…**. The host verifies the Hobbes package
+   and opens it using the registered file association. If several
+   programs can open it, select WarpIN. Keep the default destination,
+   **Modify CONFIG.SYS** and **Create Workplace Shell objects** selected.
+   Complete the wizard and close it with **OK**.
+4. In the native Workplace choose **Files & Drives → Installed programs**.
+   This clears the search and selects the **Installed** category in Programs.
+   Double-click **4OS/2 (Window)**. In the browser use its desktop shortcut.
+   Press **S** to skip editing the startup sample if prompted.
    Try `dir C:\tools\4os2\*.exe` and `exit 0`.
 
-For an EXE without an installer, select the file, enter a program title
-and choose **Register**. A shortcut grants no automatic permission to
-execute other guest commands. Close the running shared program before
-opening another. The shared drive persists between launches. It does not
-provide a common list of running windows. Finish the program normally to
-save its changes. In a browser, avoid editing the drive in two tabs.
-A stale tab cannot overwrite
-a newer saved drive.
+In a browser, unpacking the original files can take tens of seconds.
+The window can report **Not responding** while the guest is busy.
+After installation, the WarpIN shortcut opens the guest's package database.
+
+### Use local files
+
+A static site such as GitHub Pages and the offline HTML file have no
+local catalog server. Use **Import files…** on Shared C: to copy the
+six original files in the [graphical example](#run-the-graphical-installer).
+Open `WARPIN.EXE` to register it, close the information dialog and
+reopen Shared C:. Open `4os2_5.00.0.wpi` to launch the same wizard.
+
+For a standalone EXE, select the file, enter a program title and choose
+**Add to Programs** on native hosts or **Register** in the browser.
+
+### What shares the drive
+
+Trust every program on this drive with the other programs' files.
+A normal Shared C: launch supplies `CMD.EXE` automatically. For example,
+the 4OS/2 installer can use OS/2 commands to copy its startup sample.
+These commands run inside the guest. They cannot start a host shell.
+
+Finish the shared program normally to save its changes before opening
+another. The drive persists between launches. The experimental live
+desktop has separate rules for concurrent programs. A stale browser tab
+cannot overwrite a newer saved drive.
 
 ## EMX and GCC tests
 

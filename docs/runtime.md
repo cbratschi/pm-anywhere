@@ -1600,12 +1600,12 @@ worker. `pmAction('loadInstalled', options, ...files)` accepts a `program`,
 optional `arguments` and an explicit `mode`. Each additional file is a
 relative name followed by a `Uint8Array`.
 
-| Program | Ordinary session | Allow guest commands for this launch |
+| Program | Explicit API mode without commands | Explicit API mode with OS/2 commands |
 | --- | --- | --- |
 | Presentation Manager | `pm` | `pm-command` |
 | Text mode | `vio` | `command` |
 
-For an installed PM program, the native equivalent of `pm-command` is
+For an installed PM program, the direct CLI equivalent of `pm-command` is
 `-guest-commands` with `-system-drive`. The grant enables the supplied
 OS/2 interpreter and guest tools. A custom WebAssembly host can include
 `commandArchive` as a `Uint8Array` containing the unchanged `vp21b279.zip`.
@@ -1625,8 +1625,11 @@ opt-in. See [installing programs](text-browsers.md#shared-c-in-the-workplace).
 On native hosts the launcher locks the shared workspace and reopens it
 between processes. It never inherits application-specific host mounts.
 The browser saves a shortcut catalog and volume in one IndexedDB transaction.
-Only a matching revision can replace the volume. Guest commands are disabled
-by default and each grant expires when its program exits.
+Only a matching revision can replace the volume. Ordinary Workplace launches
+on Shared C: supply the OS/2 command processor to the selected program,
+including installed shortcuts and WPI handlers. The host makes this choice
+at launch. A guest object cannot enable commands for a private workspace
+or a live desktop session. Direct API callers still select a mode explicitly.
 
 The shared [program catalog](../runtime/workplace_program.go) reads
 WPProgram objects on the current system. It resolves document associations

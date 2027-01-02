@@ -236,6 +236,24 @@ association, the install wizard, startup from the saved program object,
 and rejected writes from a stale browser tab. No installer is included
 in the demo.
 
+To exercise download discovery, start the current `pmweb` with
+`-open=false -port 8787` on loopback using the built web assets. Verify
+that the port belongs to your server. With the private fixtures above,
+run the following against that local server only.
+
+```sh
+PM_TEST_APPS=warpIN,warpINWorkplace node scripts/test-offline.cjs \
+    http://127.0.0.1:8787/ --desktop --online
+```
+
+The first test requests setup and cancels at the license stage. The second
+uses the original installed files, requests the WPI from the catalog and
+checks the registered shortcut, startup files and drive persistence. The
+server can fetch missing archives from eCSoft/2 and Hobbes. For a complete
+first installation use a fresh browser profile and follow the
+[Workplace steps](text-browsers.md#download-and-install) yourself. Review
+each license before proceeding. Keep private fixtures out of public builds.
+
 After building the web assets, run `node scripts/test-web.cjs` for JFS
 and `node scripts/test-web.cjs --hpfs` for the alternate geometry. The
 original File Browser displays the same logical size on both. Its
