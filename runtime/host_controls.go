@@ -147,6 +147,31 @@ func HostPushButtonAtDPI(
     return layer
 }
 
+// HostCheckboxAtDPI draws a standard PM checkbox at device resolution.
+// The caller places the adjacent label in its own host text layout.
+func HostCheckboxAtDPI(theme string, selected bool, dpi int) (*image.RGBA, int) {
+    layer := hostBacking(choiceSide, choiceSide, dpi)
+
+    if layer == nil {
+        return nil, choiceSide
+    }
+
+    p := newPresentation()
+    p.warp3 = theme == "warp3"
+    p.ecs = theme == "ecs"
+    view := ClientView{Width: choiceSide, Height: choiceSide, face: p.controlFace()}
+    state := unchecked
+
+    if selected {
+        state = checked
+    }
+
+    view.choiceButton(0, 0, choiceSide, bsAutoCheckbox, state, false)
+    view.PaintAtDPI(layer, dpi)
+
+    return layer, choiceSide
+}
+
 // hostBacking checks logical bounds before scaling and caps the final
 // device surface independently. A Retina page can exceed the budget for
 // a single logical control even at the normal launcher size.
