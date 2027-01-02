@@ -2,6 +2,7 @@ package main
 
 import (
     "fmt"
+    "math"
     "os"
     "path/filepath"
     "slices"
@@ -136,6 +137,31 @@ func sharedSessionActive(rows []desktop.SessionRow) bool {
     })
 }
 
+// unavailableMemory distinguishes a missing reading from a real byte count.
+const unavailableMemory = 0
+
+// sessionMemory reports resident host memory once per process. Members
+// of a live desktop run inside the host and have no separate working set.
+func sessionMemory(app workspace.RunningSession) string {
+    const unknown = "—" // Missing measurement, including a concurrent exit.
+
+    if app.Key == liveMemberKey {
+        return "Shared"
+    }
+
+    if app.PID <= 0 || app.PID > math.MaxInt32 {
+        return unknown
+    }
+
+    size := residentBytes(app.PID)
+
+    if size <= unavailableMemory {
+        return unknown
+    }
+
+    return desktop.FormatFileSize(size)
+}
+
 // launcherSessions formats live times separately from completed usage.
 // Displaying a row never requires opening its locked guest file system.
 func launcherSessions(base string) ([]desktop.SessionRow, error) {
@@ -173,6 +199,7 @@ func launcherSessions(base string) ([]desktop.SessionRow, error) {
             Shared:  app.Shared,
             Started: app.Started.Local().Format(startFormat),
             Elapsed: elapsed.String(),
+            Memory:  sessionMemory(app),
             PID:     app.PID,
             Ending:  app.Ending,
         })

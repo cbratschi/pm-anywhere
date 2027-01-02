@@ -13,7 +13,6 @@ func checkLauncherSessions(delay string) error {
         programKey = "sample"
         run        = `set ::applicationChoice cancel
             set page .launcher.tabs.running
-            launcherSelectPage $page
             set tree $page.table.rows
             set icons .launcher.tabs.apps.gallery.icons
             set member [lindex $::launcherIDs($icons) end]
@@ -22,6 +21,10 @@ func checkLauncherSessions(delay string) error {
             if {[.launcher.tabs.help.body search "Live C:" 1.0 end] eq ""} {return}
             if {[$tree children {}] ne "reader-launch writer-launch member-launch desktop-launch"} {return}
             if {[$page.summary cget -text] ne "3 running programs"} {return}
+            if {[$tree set desktop-launch memory] ne "42.00 MiB" || [$tree set member-launch memory] ne "Shared"} {return}
+            update idletasks
+            lassign [$tree bbox desktop-launch memory] left top width height
+            if {$width eq "" || $left + $width > [winfo width $tree]} {return}
             if {[$tree set reader-launch drive] ne "Private C:" || [$tree set writer-launch drive] ne "Temporary C:"} {return}
             foreach widget {buttons.open buttons.prompt hint.prompt} {
                 if {![.launcher.tabs.files.$widget instate disabled]} {return}
@@ -90,13 +93,15 @@ func checkLauncherSessions(delay string) error {
         Name:  "Writer",
         Drive: "Temporary C:",
     }, {
-        ID:    "member-launch",
-        Name:  "Member",
-        Drive: "Live C:",
+        ID:     "member-launch",
+        Name:   "Member",
+        Drive:  "Live C:",
+        Memory: "Shared",
     }, {
-        ID:    "desktop-launch",
-        Name:  "Live desktop (all programs)",
-        Drive: "Desktop host",
+        ID:     "desktop-launch",
+        Name:   "Live desktop (all programs)",
+        Drive:  "Desktop host",
+        Memory: "42.00 MiB",
     }}
 
     timeoutID := call("after", timeout, "set ::applicationChoice cancel")
@@ -119,7 +124,8 @@ func checkLauncherSessions(delay string) error {
         },
     }
 
-    call("after", delay, run)
+    //let the notebook finish its first paint before checking cell geometry
+    call("after", delay, "launcherSelectPage .launcher.tabs.running; after " + delay + " {" + run + "}")
 
     _, _, _, err := SelectLauncher(choices, Options{Theme: "warp4"}, "/temporary", actions)
 

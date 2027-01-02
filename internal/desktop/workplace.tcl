@@ -1010,13 +1010,16 @@ proc launcherRunningPage {page} {
     bind $page.detail <Configure> {%W configure -wraplength %w}
     pack $page.detail -side bottom -fill x -pady [list $::launcherSummaryGap 0]
     ttk::frame $page.table -style Launcher.TFrame
-    set tree [launcherTree $page.table {drive started elapsed pid}]
+    set tree [launcherTree $page.table {drive started elapsed memory pid}]
+    # Widths are unscaled PM pels. Only Program stretches so the fixed
+    # columns still fit beside the scrollbar at the minimum notebook width.
     foreach {column title width anchor} {
-        #0 Program 200 w
-        drive Workspace 136 w
-        started Started 154 w
-        elapsed Elapsed 110 e
-        pid {Host PID} 88 e
+        #0 Program 162 w
+        drive Workspace 128 w
+        started Started 143 w
+        elapsed Elapsed 86 e
+        memory Memory 97 e
+        pid {Host PID} 77 e
     } {
         $tree heading $column -text $title -anchor $anchor
         $tree column $column -anchor $anchor -width [launcherPoints $width] -stretch [expr {$column eq "#0"}]
@@ -1035,7 +1038,7 @@ proc launcherSessions {failure args} {
     set count 0
     set shared 0
     set summary $::launcherDriveSummary
-    foreach {id key name scope start elapsed pid stopping} $args {
+    foreach {id key name scope start elapsed memory pid stopping} $args {
         lappend seen $id
         if {$scope ne "Desktop host"} {incr count}
         if {$key ne ""} {dict incr active $key}
@@ -1052,7 +1055,7 @@ proc launcherSessions {failure args} {
             set elapsed "Ending…"
         }
         if {![$tree exists $id]} {$tree insert {} end -id $id}
-        $tree item $id -text $name -values [list $scope $start $elapsed $pid]
+        $tree item $id -text $name -values [list $scope $start $elapsed $memory $pid]
     }
     foreach id $::launcherSessionIDs {
         if {$id ni $seen} {$tree delete $id}
@@ -1234,7 +1237,7 @@ proc launcherHelpText {t hasLive} {
         {Shared C:} {In Files & Drives, choose Shared C: to install or register programs. Close the installer, then choose Installed programs. Installed shortcuts share writable files, settings and libraries. Programs marked Shared C: need the drive to themselves. Private shortcuts keep their own drives. Only run programs you trust here. They can run OS/2 commands and change files on this drive.}
         Tests {Select a diagnostic program to read its purpose. Transient tests start fresh.}
         {Command prompt} {In Files & Drives, use the button beside Shared C: for installed programs or select a private workspace and use its own Command prompt button. While a program is running, use its application menu on macOS or its window menu on other systems. Type DIR to browse, a program name to start it, or EXIT to close the prompt.}
-        Running {See which programs are open, where their files live and how long they have been running. Close a program normally to save changes. If it stops responding, select its row and choose End session. All windows in that session close and unsaved changes can be lost.}
+        Running {See which programs are open, where their files live and how long they have been running. Memory shows current host RAM including the runtime. Live C: programs share the amount shown on the Desktop host row. Close a program normally to save changes. If it stops responding, select its row and choose End session. All windows in that session close and unsaved changes can be lost.}
         {Favorites & usage} {Use Search and Sort to browse the local catalog. Favorite any program to keep it in Favorites. Starts, last started time and completed guest process runtime are recorded only on this computer. No keyboard or mouse activity or telemetry is collected. Forced exits may not record their elapsed time.}
         {Files & Drives} {Import and export saved virtual files while the guest is closed. Drives D: through Z: may be mapped to explicitly chosen host folders. Read-only is the default; read-write mappings synchronize on normal exit or on request from the Drives menu. Conflicts retain pending guest changes.}
         {Extended attributes} {OS/2 extended attributes are stored privately with guest files, not converted into host metadata. Mounted-volume metadata is currently application-specific.}

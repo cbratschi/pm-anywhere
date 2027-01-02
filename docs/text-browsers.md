@@ -159,6 +159,11 @@ stays read-only. An explicit read-write mount uses the workspace's usual
 conflict checks at synchronization. Use **End session…** only to interrupt
 a stuck program. Unsaved changes can be lost.
 
+**Running** shows the current resident memory of each native host process,
+including its guest, runtime and graphics. Live C: programs share one
+process, so their rows say **Shared** and only **Desktop host** shows
+the amount. A dash means the operating system supplied no reading.
+
 For a standalone temporary prompt, open **Programs → PM Cmd** or run
 `examples\CommandPrompt.cmd` on Windows or `sh examples/run.sh cmd` on
 macOS and Linux. Run `sh examples/run.sh cmd path/to/source.c`

@@ -5,11 +5,11 @@ import "strconv"
 // SessionRow identifies one live launch and the C: drive it is using.
 // ID is an opaque per-launch token. The process number is display-only.
 type SessionRow struct {
-    ID, Key, Name, Drive string
-    Started, Elapsed     string
-    PID                  int
-    Ending               bool
-    Shared               bool // An installed guest currently owns the system drive.
+    ID, Key, Name, Drive     string
+    Started, Elapsed, Memory string
+    PID                      int
+    Ending                   bool
+    Shared                   bool // An installed guest currently owns the system drive.
 }
 
 // updateSessions sends the latest live rows as individual Tcl arguments.
@@ -35,8 +35,15 @@ func (events LauncherEvents) updateSessions(base string) (map[string]bool, error
         active[row.ID] = !row.Ending
         words = append(
             words,
-            row.ID, row.Key, row.Name, row.Drive, row.Started, row.Elapsed,
-            strconv.Itoa(row.PID), strconv.FormatBool(row.Ending),
+            row.ID,
+            row.Key,
+            row.Name,
+            row.Drive,
+            row.Started,
+            row.Elapsed,
+            row.Memory,
+            strconv.Itoa(row.PID),
+            strconv.FormatBool(row.Ending),
         )
     }
 
