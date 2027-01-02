@@ -229,6 +229,28 @@ func TestOriginal4OS2(t *testing.T) {
         }
     }
 
+    //TOUCH uses the legacy DosQFileMode thunk before updating FILESTATUS3L
+    const touched = "C:\\A"
+
+    submit("touch a")
+
+    if m.Drive.HasPath(touched) || !strings.Contains(shellScreen(t, m), "SYS0002") {
+        t.Fatal("plain TOUCH must report a missing file", shellScreen(t, m))
+    }
+
+    submit("touch /c a")
+
+    if data, err := m.Drive.CopyFile(touched); err != nil || len(data) != 0 {
+        t.Fatalf("TOUCH /C did not create an empty file: %v", err)
+    }
+
+    m.Drive.SetModified(touched, stamp)
+    submit("touch a")
+
+    if modified := m.Drive.metadata[touched].written; modified == fileStamp(stamp) || modified == unchangedStamp {
+        t.Fatal("TOUCH did not update the timestamp", shellScreen(t, m))
+    }
+
     submit("echo restored")
 
     if output := shellScreen(t, m); !strings.Contains(output, "echo restored restored") {

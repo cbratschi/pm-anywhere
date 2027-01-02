@@ -36,6 +36,70 @@ func (m *Machine) pathInfo(p params) int {
     return m.fileInfo(m.Drive.resolve(name), p)
 }
 
+// dosQFileMode returns the 16-bit attributes of a path. The OS/2 1.x
+// Pascal stack contains a reserved ULONG, a far PUSHORT, then a far PSZ.
+func (m *Machine) dosQFileMode(a farArgs) int {
+    const reserved = 0 // IBM OS/2 Technical Reference, DosQFileMode, page 2-183.
+
+    if le.Uint32(a) != reserved {
+        return rcInvalidParameter
+    }
+
+    a = a[dwordBytes:]
+    attributes := m.popPointer(&a)
+    name := m.popPointer(&a)
+
+    if !m.guestBuffer(attributes, wordBytes, writeAccess) {
+        return rcInvalidAddress
+    }
+
+    raw, terminated, valid := m.unicodeUnits(name, guestPathBytes, singleUnit)
+
+    if !valid {
+        return rcInvalidAddress
+    }
+
+    if !terminated {
+        return rcInvalidName
+    }
+
+    path := m.fileEncoding().decode(raw[:len(raw) - singleUnit])
+
+    if diskettePath(path) {
+        return rcNotReady
+    }
+
+    entry, rc := m.statusEntry(m.Drive.resolve(path))
+
+    if rc == rcOK {
+        m.putShort(attributes, entry.attributes)
+    }
+
+    return rc
+}
+
+// statusEntry resolves regular files, directories and protected services
+// identically for the 16-bit and flat file status APIs.
+func (m *Machine) statusEntry(key string) (directoryEntry, int) {
+    if key == "" {
+        return directoryEntry{}, rcPathNotFound
+    }
+
+    _, service := m.systemResource(key)
+
+    if _, ok := m.Drive.files[key]; !ok && !m.Drive.dirs[key] && !service {
+        return directoryEntry{}, rcFileNotFound
+    }
+
+    entry := m.Drive.directoryEntry(key, "")
+
+    if service {
+        entry.fileMetadata = systemStatus
+    }
+
+    return entry, rcOK
+}
+
 // fileInfo shares the OS/2 FILESTATUS layout for paths and open handles.
 func (m *Machine) fileInfo(k string, p params) int {
     if k == "" {
@@ -48,10 +112,10 @@ func (m *Machine) fileInfo(k string, p params) int {
         return rc
     }
 
-    _, service := m.systemResource(k)
+    entry, rc := m.statusEntry(k)
 
-    if _, ok := m.Drive.files[k]; !ok && !m.Drive.dirs[k] && !service {
-        return rcFileNotFound
+    if rc != rcOK {
+        return rc
     }
 
     if p[1] == filQueryEAsFromList {
@@ -66,12 +130,6 @@ func (m *Machine) fileInfo(k string, p params) int {
 
     //older runtimes pass FILESTATUS with a USHORT attribute field
     const shortStatus = statusAttributes + wordBytes
-
-    entry := m.Drive.directoryEntry(k, "")
-
-    if service {
-        entry.fileMetadata = systemStatus
-    }
 
     if p[1] == filStandard && p[3] == shortStatus && p[2] != nullPointer {
         m.words(

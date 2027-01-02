@@ -91,6 +91,57 @@ func (f farFixture) success(t *testing.T, key string, args ...int) {
     }
 }
 
+// TestSegmentedFileMode passes both far pointers on the OS/2 1.x Pascal
+// stack. Errors must leave the entire output untouched, including the
+// word immediately following the caller's USHORT.
+func TestSegmentedFileMode(t *testing.T) {
+    const (
+        ordinal  = "DOSCALLS.75"
+        reserved = 0 // Both halves of the final ULONG are reserved.
+        invalid  = 1 // A nonzero high word must also be rejected.
+        output   = 0 // First word in the fixture's mapped data tile.
+        name     = output + dwordBytes
+        guard    = 0xace0 // Adjacent data owned by the caller.
+        marker   = 0xdead // Detect writes on a failed query.
+        expected = fileHidden | fileArchived
+    )
+
+    f := newFarFixture(t)
+    m := f.m
+    path := "C:\\FILE.TXT"
+
+    if _, err := m.Drive.Put(path, []byte("data")); err != nil {
+        t.Fatal(err)
+    }
+
+    m.Drive.metadata[path] = newFileMetadata(expected)
+
+    m.putText(rasterPage + name, path, guestPathBytes)
+    m.words(rasterPage + output, guard << wordBits | marker)
+
+    rc := f.call(t, ordinal, reserved, invalid, output, farDataSelector, name, farDataSelector)
+
+    if rc != rcInvalidParameter {
+        t.Fatal("reserved ULONG", rc)
+    }
+
+    rc = f.call(t, ordinal, reserved, reserved, nullPointer, nullHandle, name, farDataSelector)
+
+    if rc != rcInvalidAddress {
+        t.Fatal("null output", rc)
+    }
+
+    if m.word(rasterPage + output) != guard << wordBits | marker {
+        t.Fatal("a rejected query overwrote caller data")
+    }
+
+    f.success(t, ordinal, reserved, reserved, output, farDataSelector, name, farDataSelector)
+
+    if got := m.word(rasterPage + output); got != guard << wordBits | expected {
+        t.Fatalf("unexpected DosQFileMode result %#x", got)
+    }
+}
+
 // TestSegmentedInfo checks the two Pascal output selectors, their field
 // order, stable aliases and validation before writing either result.
 func TestSegmentedInfo(t *testing.T) {

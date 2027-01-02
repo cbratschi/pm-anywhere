@@ -16,6 +16,7 @@ var segmented = map[string]farImport{
     "DOSCALLS.8":   {"DosGetInfoSeg", 2 * dwordBytes, (*Machine).dosGetInfoSeg},
     "DOSCALLS.14":  {"DosSetSigHandler", 16, (*Machine).dosSetSigHandler},
     "DOSCALLS.15":  {"DosFlagProcess", 8, (*Machine).dosFlagProcess},
+    "DOSCALLS.75":  {"DosQFileMode", 3 * dwordBytes, (*Machine).dosQFileMode},
     "DOSCALLS.790": {"VioGetMode", 6, (*Machine).vioGetMode},
     "DOSCALLS.791": {"VioSetMode", 6, (*Machine).vioSetMode},
     "DOSCALLS.814": {"VioGetConfig", 8, (*Machine).vioGetConfig},
