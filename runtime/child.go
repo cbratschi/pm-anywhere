@@ -218,11 +218,7 @@ func (m *Machine) newTool(tool *ChildProgram, args string, environment int) (*Ma
 
     for fd := range firstFileHandle {
         if f := m.Drive.handles[fd]; f != nil {
-            state := m.handleMode(fd, f.state)
-
-            if state & pipeNoInherit == 0 {
-                child.Drive.handles[fd] = f
-            }
+            m.inheritFile(child, fd, f)
 
             continue
         }

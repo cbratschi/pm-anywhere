@@ -91,6 +91,20 @@ func (m *Machine) handleMode(handle, state int) int {
     return state
 }
 
+// inheritFile shares the open file description with a child. Copy the
+// descriptor's current flags so subsequent DosSetFHState calls stay local.
+func (m *Machine) inheritFile(child *Machine, fd int, f *file) {
+    if m.handleMode(fd, f.state) & pipeNoInherit != 0 {
+        return
+    }
+
+    child.Drive.handles[fd] = f
+
+    if flags, ok := m.process.fileModes[fd]; ok {
+        child.dosSetFHState(params{fd, flags})
+    }
+}
+
 // dosDupHandle aliases an open file or stream in the process handle table.
 // An explicit destination replaces that slot only after validation. Aliases
 // share the file position and retain independent DosSetFHState overrides.

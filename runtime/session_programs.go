@@ -117,15 +117,19 @@ func NewSessionImage(name string, image []byte, args string, libraries map[strin
     return newMachineInFolder(leaf, image, args, libraries, nil, strings.TrimSuffix(folder, "/"))
 }
 
-// sessionInheritance accepts parent inheritance only when the private
-// session can reproduce it. Reject open handles, a changed environment
-// or a different working directory instead of leaking host state.
+// sessionInheritance accepts only guest state the chosen launch can
+// reproduce. An installed session can inherit virtual file descriptions,
+// its current directory and the guest environment. Pipes stay private.
 func (m *Machine) sessionInheritance(mode int) bool {
     switch mode {
         case ssfInheritShell:
             return true
 
         case ssfInheritParent:
+            if m.desktop != nil {
+                return m.process.boot != nil && len(m.pipes) == 0
+            }
+
             return len(m.Drive.handles) == 0 && m.Drive.current == 'C' &&
                 m.Drive.resolve(".") == parentDir(m.process.source.Name) &&
                 m.guestBuffer(env, len(initialEnvironment), readAccess) &&

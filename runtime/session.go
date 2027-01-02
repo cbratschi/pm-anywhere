@@ -7,7 +7,8 @@ import (
     "strings"
 )
 
-// SessionStart carries an independent program or a Workplace Shell request.
+// SessionStart carries an independent program, a prepared process on a live
+// desktop or a Workplace Shell request.
 // Image and Libraries are read-only. Files contains only ordinary documents
 // from C:. A Find request carries virtual names alone, without file contents.
 // Call Close when the request has been opened or discarded.
@@ -18,6 +19,7 @@ type SessionStart struct {
     Status        map[string][]byte // Read-only timestamps, flags and EAs for the copied documents.
     Document      string            // Canonical virtual C: path, or empty for a blank window.
     arguments     string            // Verbatim guest arguments for a sibling executable only.
+    prepared      *Machine          // An installed program awaiting its first host turn.
     sourceStorage *sessionStorage   // Original code shared with the parent.
     documents     *sessionStorage   // Frozen files shared by launches from one action.
     filesystem    string            // Inherited attachment type and allocation geometry.
@@ -109,7 +111,16 @@ func (m *Machine) startFromControl(
     }()
 
     if err := action(id); err != nil {
+        for _, request := range m.process.starts {
+            request.Close()
+        }
+
         return nil, err
+    }
+
+    if m.desktop != nil {
+        //live children already have a private CPU and access to the same volume
+        return m.process.starts, nil
     }
 
     //a shell command needs no executable, DLL or document snapshot
@@ -185,13 +196,23 @@ func (s *SessionStart) Arguments() string {
     return s.Document
 }
 
-// Open creates a shell search or the requested PM process with its selected
-// document, private drive and inherited processor count. The caller owns
-// the machine and must close it even if its first Run fails. Loading errors
-// leave no live guest.
+// Open hands a prepared desktop child to its host or creates a shell search
+// or private process. The caller owns the machine and closes it even if its
+// first Run fails. A prepared request can be consumed only once.
 func (s *SessionStart) Open() (*Machine, error) {
     if s.Find != nil {
         return s.Find.Open()
+    }
+
+    if s.prepared != nil {
+        m := s.prepared
+        s.prepared = nil
+
+        return m, nil
+    }
+
+    if len(s.Image) == 0 {
+        return nil, errors.New("the session request is no longer available")
     }
 
     m, err := NewSessionImage(s.Name, s.Image, s.Arguments(), s.Libraries)
@@ -404,7 +425,7 @@ func (m *Machine) startSession(p params) int {
     sibling := name != m.process.source.Name
 
     if m.word(data) != startSize || !m.guestBuffer(data, startSize, readAccess) ||
-        !m.packagedProgram(program, name) {
+        m.desktop == nil && !m.packagedProgram(program, name) {
         return rcAccessDenied
     }
 
@@ -430,6 +451,12 @@ func (m *Machine) startSession(p params) int {
         if value != 0 {
             return rcAccessDenied
         }
+    }
+
+    if m.desktop != nil {
+        inherit := m.word(data + typeOffset) & wordMask
+
+        return m.startDesktopSession(p, program, m.word(data + inputOffset), inherit)
     }
 
     start := &SessionStart{ChildProgram: *m.process.source}

@@ -11,6 +11,16 @@ func centerSubmenuItem(t *testing.T, branch, label string) (*Machine, int, pair)
     t.Helper()
 
     m := centerSession(t)
+    handle, item := openCenterItem(t, m, branch, label)
+
+    return m, handle, item
+}
+
+// openCenterItem selects a submenu item on the specified running desktop.
+// The executable, menu resources, input and timer all belong to the guest.
+func openCenterItem(t *testing.T, m *Machine, branch, label string) (int, pair) {
+    t.Helper()
+
     at := centerStart(t, m)
 
     if err := m.Click(at.X, at.Y); err != nil {
@@ -35,7 +45,7 @@ func centerSubmenuItem(t *testing.T, branch, label string) (*Machine, int, pair)
         t.Fatal(err)
     }
 
-    return m, child.Handle, item
+    return child.Handle, item
 }
 
 // TestPopupSession follows the original guest's PATH lookup, icon lookup,

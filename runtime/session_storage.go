@@ -79,9 +79,15 @@ func (m *Machine) setSessionSource(name string, data []byte, libraries map[strin
     return nil
 }
 
-// Close releases the request's private snapshots. A successfully opened
-// child already owns its files. The request must not be reused after Close.
+// Close releases pending desktop children or private snapshots. An opened
+// child belongs to the host. A discarded request cannot be used again.
 func (s *SessionStart) Close() {
+    if s.prepared != nil {
+        s.prepared.Close()
+
+        s.prepared = nil
+    }
+
     s.sourceStorage.release()
     s.documents.release()
 
