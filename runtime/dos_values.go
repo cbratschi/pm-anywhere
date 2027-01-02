@@ -60,6 +60,8 @@ const (
     openAccessWriteOnly       = 1      // OPEN_ACCESS_WRITEONLY
     openAccessReadWrite       = 2      // OPEN_ACCESS_READWRITE
     openShareDenyReadWrite    = 0x10   // OPEN_SHARE_DENYREADWRITE
+    openShareDenyWrite        = 0x20   // OPEN_SHARE_DENYWRITE
+    openShareDenyRead         = 0x30   // OPEN_SHARE_DENYREAD
     openShareDenyNone         = 0x40   // OPEN_SHARE_DENYNONE
     openFailOnError           = 0x2000 // OPEN_FLAGS_FAIL_ON_ERROR
     openDASD                  = 0x8000 // OPEN_FLAGS_DASD, direct access to a virtual device.

@@ -68,6 +68,10 @@ func releaseStorage(previous, next map[string]*diskFile) {
 // Close releases temporary native files after the last process using this
 // drive exits. Guest processes sharing the same disk do not own it.
 func (d *Drive) Close() {
+    if d.borrowed {
+        return
+    }
+
     releaseStorage(d.large, nil)
     clear(d.large)
 }

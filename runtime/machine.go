@@ -64,6 +64,8 @@ type Machine struct {
     clientPress     clientPress     // Shared by all task windows, including suspended owners.
     pendingRelease  *pointerRelease // First release received during a suspended CPU job.
     clipboard       privateClipboard
+    desktop         *liveDesktop  // Accessible only to members of this guest system.
+    desktopPID      int           // Immutable namespace for external PM handles on this drive.
     alarm           int           // Pending WinAlarm type plus one. Zero means no sound at this yield.
     services        guestServices // Machine-local PM, multimedia and scripting state.
     apiBridge       apiBridgeState
@@ -375,6 +377,8 @@ func (m *Machine) Stopped() bool {
 // application drive may serve several machines. Its owner calls Drive.Close
 // after the last Machine.Close to release any temporary native files.
 func (m *Machine) Close() {
+    m.LeaveDesktop()
+
     if pair := m.process.relatedPM; pair != nil {
         pair.launcher.process.relatedPM = nil
         pair.child.process.relatedPM = nil

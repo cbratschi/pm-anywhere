@@ -115,11 +115,12 @@ func (d *Drive) restoreImageStatus(key string, status []byte) error {
 }
 
 // RestoreWorkspace replaces only the private C: tree before the guest starts.
-// Validate the full candidate first, preserving the original drive on error.
+// Reject live or borrowed volumes. Validate the full candidate first,
+// preserving the original drive on error.
 // The original program and DLLs must be loaded from trusted host inputs;
 // this method restores files, not executable CPU mappings.
 func (d *Drive) RestoreWorkspace(image VolumeImage) error {
-    if d.Letters() != "C" || len(d.handles) != 0 || d.scratch != 0 {
+    if d.desktop != nil || d.borrowed || d.Letters() != "C" || len(d.handles) != 0 || d.scratch != 0 {
         return fmt.Errorf("restore a workspace before mounting drives or running a guest")
     }
 
@@ -242,16 +243,19 @@ func (d *Drive) RestoreVolumeStatus(letter string, status map[string][]byte, roo
         }
     }
 
-    d.metadata, d.ea = candidate.metadata, candidate.ea
+    //a folder may be mounted while other programs are browsing the same drive
+    for view := range d.processViews() {
+        view.metadata, view.ea = candidate.metadata, candidate.ea
+    }
 
     return nil
 }
 
-// RestoreWorkspaceFiles reconstructs C: from a host-owned filesystem tree.
+// RestoreWorkspaceFiles reconstructs an idle C: from a host-owned filesystem tree.
 // Persisted packed status is applied only to matching entries. New host
 // files receive regular guest metadata; the caller supplies no host paths.
 func (d *Drive) RestoreWorkspaceFiles(entries map[string][]byte, status map[string][]byte, rootStatus []byte) error {
-    if d.Letters() != "C" || len(d.handles) != 0 || d.scratch != 0 {
+    if d.desktop != nil || d.borrowed || d.Letters() != "C" || len(d.handles) != 0 || d.scratch != 0 {
         return fmt.Errorf("restore a workspace before mounting drives or running a guest")
     }
 

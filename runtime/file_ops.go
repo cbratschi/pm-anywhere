@@ -134,7 +134,7 @@ func (d *Drive) copyVirtualFile(from, to string, flags int) int {
         return rcAccessDenied
     }
 
-    for _, open := range d.handles {
+    for open := range d.openFiles() {
         if open.key == to {
             return rcSharingViolation
         }

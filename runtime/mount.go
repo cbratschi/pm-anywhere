@@ -87,10 +87,14 @@ func (d *Drive) MountMode(letter string, entries map[string][]byte, writable boo
         return err
     }
 
-    d.mask |= 1 << (letter[0] - 'A')
+    bit := 1 << (letter[0] - 'A')
 
-    if writable {
-        d.writableMask |= 1 << (letter[0] - 'A')
+    for view := range d.processViews() {
+        view.mask |= bit
+
+        if writable {
+            view.writableMask |= bit
+        }
     }
 
     return nil

@@ -32,6 +32,9 @@ type Drive struct {
     OutputClosed func(string)
 
     placements map[placementKey]windowPlacement // Window profile entries for this virtual drive only.
+    borrowed   bool                             // Process views never own the volume backing, including after exit.
+    peers      map[*Drive]struct{}              // Open handles across attached private workspace processes.
+    desktop    *liveDesktop                     // Nil for independent workspaces.
 
     scratch      int                     // Extra volatile bytes reserved by LaunchProfile.ExtendedScratch.
     ea           map[string][]byte       // Packed FEA2 lists owned by the virtual C: drive.
@@ -122,7 +125,7 @@ func (m *Machine) setFileLocks(p params) int {
     if next.end != 0 {
         next.shared = p[4] & 1 != 0
 
-        for _, other := range m.Drive.handles {
+        for other := range m.Drive.openFiles() {
             if other.key != f.key {
                 continue
             }
@@ -290,7 +293,7 @@ func (d *Drive) PutReader(name string, source io.ReaderAt, size int) (string, er
         return "", err
     }
 
-    for _, f := range d.handles {
+    for f := range d.openFiles() {
         if f.key == k {
             return "", fmt.Errorf("guest file busy")
         }
@@ -524,6 +527,15 @@ func (d *Drive) openSized(name string, flags, mode, size int) (int, int, int) {
         return rcOpenFailed, 0, 0
     }
 
+    //check both directions of sharing before truncating existing data
+    if action != fileCreated {
+        for existing := range d.openFiles() {
+            if existing.key == k && (deniesAccess(existing.state, mode) || deniesAccess(mode, existing.state)) {
+                return rcSharingViolation, nullHandle, fileActionFailed
+            }
+        }
+    }
+
     if action != fileExisted {
         if !d.fits(k, size) {
             return rcDiskFull, 0, 0
@@ -567,7 +579,7 @@ func (d *Drive) changeFile(name, dest string, move bool) int {
         return rcFileNotFound
     }
 
-    for _, f := range d.handles {
+    for f := range d.openFiles() {
         if f.key == key {
             return rcSharingViolation
         }

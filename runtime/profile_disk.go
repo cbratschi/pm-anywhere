@@ -318,7 +318,7 @@ func (m *Machine) saveProfile(path string, values profileValues) int {
         return pmerrOpeningINIFile
     }
 
-    for _, f := range d.handles {
+    for f := range d.openFiles() {
         if f.key == path {
             return pmerrOpeningINIFile
         }

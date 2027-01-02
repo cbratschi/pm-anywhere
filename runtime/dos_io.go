@@ -47,7 +47,7 @@ func (m *Machine) dosClose(p params) int {
     delete(drive.handles, handle)
 
     if drive.OutputClosed != nil && f.mode != openAccessReadOnly && drive.fileSize(f.key) != 0 {
-        for _, alias := range drive.handles {
+        for alias := range drive.openFiles() {
             if alias == f {
                 return rcOK
             }
