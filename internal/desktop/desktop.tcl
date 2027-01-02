@@ -62,7 +62,7 @@ proc finishScale {} {
         unset ::scaleClient
         .paper.view configure -width [px $width] -height [px $height]
         update idletasks
-        wm geometry . [winfo reqwidth .]x[winfo reqheight .]
+        fitDocument
     } elseif {$::fixed && !$::screen} {
         fitDialog
     }
@@ -418,10 +418,8 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel scale
     if {[tk windowingsystem] eq "aqua"} {
         # Keep window operations on the PM icon. Mac host commands belong
         # to the application menu bar, also when no guest menu was loaded.
-        menu .menubar -tearoff 0
-        set ::hostMenu [menu .menubar.pm -tearoff 0]
+        set ::hostMenu [hostMenuBar .menubar]
         set ::hostOffset 0
-        .menubar add cascade -label "PM Anywhere" -menu $::hostMenu
     }
     set ::themeCheck $theme
     foreach {id caption} [themeChoices $host] {
@@ -461,6 +459,12 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel scale
     }
     if {$native} {
         if {![winfo exists .menubar]} {menu .menubar -tearoff 0}
+        if {[tk windowingsystem] eq "win32"} {
+            menu .menubar.system -tearoff 0
+            .menubar.system add separator
+            .menubar.system add command -label "PM Anywhere – OS/2 Warp 4" \
+                -accelerator Ctrl+Shift+T -command {post theme warp4}
+        }
         . configure -borderwidth 0 -relief flat
         .tools configure -background [ttk::style lookup TFrame -background] -borderwidth 0
     } else {
@@ -477,6 +481,64 @@ proc setTheme {theme lang host minimize maximize restore close windowLabel scale
     layoutEdges
 }
 
+# Aqua places a first cascade named "apple" inside the application menu.
+# Other platforms keep a regular PM Anywhere menu in the terminal.
+proc hostMenuBar {bar} {
+    menu $bar -tearoff 0
+    set name [expr {[tk windowingsystem] eq "aqua" ? "apple" : "pm"}]
+    set actions [menu $bar.$name -tearoff 0]
+    $bar add cascade -label $::pmApplicationName -menu $actions
+    return $actions
+}
+
+# Host commands stay outside the LX menu tree. On macOS, leave all
+# PM window menus intact, including the system menu of a tool window.
+proc sessionMenu {owner scope end title warning {prompt "Command prompt…"}} {
+    if {$owner eq ".terminal"} {
+        set targets [list [hostMenuBar .terminal.bar]]
+        if {[tk windowingsystem] eq "win32"} {
+            # Attach the native title bar menu after regular terminal commands.
+            set system [menu .terminal.bar.system -tearoff 0]
+            .terminal.bar add cascade -label "PM Anywhere" -menu $system
+            lappend targets $system
+        }
+    } elseif {[tk windowingsystem] eq "aqua"} {
+        set targets [list $::hostMenu]
+    } else {
+        set targets [list .system .toolSystem]
+        if {[winfo exists .menubar.system]} {lappend targets .menubar.system}
+    }
+    foreach menu $targets {
+        set action [list confirmSessionEnd $owner $title $warning]
+        if {$menu in {.system .toolSystem}} {
+            set slot [$menu index end]
+            $menu insert $slot separator
+            $menu insert $slot command -label $end -command $action
+            $menu insert $slot command -label $prompt -command {post workspacePrompt}
+            $menu insert $slot command -label $scope -state disabled
+        } else {
+            if {[$menu index end] ne "none"} {$menu add separator}
+            $menu add command -label $scope -state disabled
+            $menu add command -label $prompt -command {post workspacePrompt}
+            $menu add command -label $end -command $action
+        }
+    }
+    # Aqua appends its standard items when a menu bar is attached.
+    if {$owner eq ".terminal"} {.terminal configure -menu .terminal.bar}
+}
+
+proc confirmSessionEnd {owner title warning} {
+    if {[tk_messageBox -parent $owner -type yesno -icon warning -default no \
+            -message $title -detail $warning] ne "yes"} {return}
+    if {$owner eq ".terminal"} {
+        set ::vioSessionEnded 1
+        set ::vioClosing 1
+        set ::vioKey close
+    } else {
+        post endSession
+    }
+}
+
 proc finishControls {} {
     # The custom frame icon is hidden when the OS owns the title bar.
     if {$::native} {
@@ -484,10 +546,6 @@ proc finishControls {} {
         if {[tk windowingsystem] eq "win32"} {
             # Tk stops adding normal menu entries at the special system menu.
             # Attach it last so the Windows title bar and all guest menus work.
-            menu .menubar.system -tearoff 0
-            .menubar.system add separator
-            .menubar.system add command -label "PM Anywhere – OS/2 Warp 4" \
-                -accelerator Ctrl+Shift+T -command {post theme warp4}
             .menubar add cascade -label "PM Anywhere" -menu .menubar.system
         }
         . configure -menu .menubar
@@ -668,6 +726,23 @@ proc fitDialog {} {
     wm geometry . [winfo reqwidth .]x[winfo reqheight .]
 }
 
+# Keep a resizable document inside the monitor work area after a guest
+# resize or a scale change. Tk reports the resulting client size to PM.
+# A fixed dialog, desktop child or full-screen guest manages its own fit.
+proc fitDocument {} {
+    lassign [monitorArea] left top width height
+    lassign [wm minsize .] minW minH
+    set w [expr {max($minW,min($width,[winfo reqwidth .]))}]
+    set h [expr {max($minH,min($height,[winfo reqheight .]))}]
+    set bounds ${w}x${h}
+    if {[winfo ismapped .]} {
+        set x [expr {max($left,min([winfo x .],$left+$width-$w))}]
+        set y [expr {max($top,min([winfo y .],$top+$height-$h))}]
+        append bounds +$x+$y
+    }
+    wm geometry . $bounds
+}
+
 # Honor a PM drawing area's requested size without locking manual resizing.
 proc sizeDocument {width height} {
     if {[frameMaximized]} {return}
@@ -687,7 +762,7 @@ proc sizeDocument {width height} {
     set ::requestedMinimum [list [expr {[winfo reqwidth .]/$::scale}] \
         [expr {[winfo reqheight .]/$::scale}]]
     documentMinimum $::toolbarMinimum
-    wm geometry . [winfo reqwidth .]x[winfo reqheight .]
+    fitDocument
 }
 
 # Apply a manual frame's explicit PM position after measuring its host trim.
@@ -724,6 +799,11 @@ proc centerFrame {} {
     set w [expr {max($minW,[winfo reqwidth .])}]
     set h [expr {max($minH,[winfo reqheight .])}]
     lassign [monitorArea] left top width height
+    set fit [expr {!$::fixed && ($w > $width || $h > $height)}]
+    if {$fit} {
+        set w [expr {max($minW,min($width,$w))}]
+        set h [expr {max($minH,min($height,$h))}]
+    }
     set x [expr {$left+($width-$w)/2}]
     set y [expr {$top+($height-$h)/2}]
     if {$::fixed && [info exists ::ownerBounds($::ownerLevel)]} {
@@ -740,7 +820,7 @@ proc centerFrame {} {
     }
     set x [expr {max($left,min($x,$left+$width-$w))}]
     set y [expr {max($top,min($y,$top+$height-$h))}]
-    if {$::fixed} {
+    if {$::fixed || $fit} {
         wm geometry . ${w}x${h}+$x+$y
     } else {
         wm geometry . +$x+$y

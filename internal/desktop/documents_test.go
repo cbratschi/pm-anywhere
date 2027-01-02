@@ -108,14 +108,14 @@ func checkDocumentPair(closeFirst bool) error {
     for _, target := range []documentWindow{original, second} {
         selectInterpreter(session.interp)
         call("set", "::pending", "")
-        call(".system", "invoke", siblingEntry)
+        call(call("set", "::hostMenu"), "invoke", siblingEntry)
 
         if err := group.checkDocumentEvent("activateFrame"); err != nil {
             return err
         }
 
         if session.interp != target.interp || m.FrameHandle() != target.window.frameID {
-            return fmt.Errorf("system menu did not select the other document")
+            return fmt.Errorf("host menu did not select the other document")
         }
     }
 

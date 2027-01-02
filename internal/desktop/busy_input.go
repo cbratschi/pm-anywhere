@@ -189,9 +189,19 @@ func (s *nativeSession) deferInput(event []string) bool {
     return true
 }
 
-// nextInput releases one event per turn. Resume, close and other sessions
-// continue through the normal Tk scheduler while the guest is busy.
+// nextInput releases one event per turn. A peer's pending notification
+// wakes an idle PM queue even if Tk has no active timer for its window.
 func (s *nativeSession) nextInput() []string {
+    if s.terminal != nil {
+        return nil
+    }
+
+    if s.window.guest.DesktopWakePending() {
+        selectInterpreter(s.interp)
+
+        return []string{"workerWake"}
+    }
+
     if len(s.input.events) == 0 || s.window.guest.Busy() {
         return nil
     }

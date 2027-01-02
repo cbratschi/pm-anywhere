@@ -21,11 +21,15 @@ const (
 // Only the active document receives guest events, including modal dialog input.
 type nativeSession struct {
     documentWindow
+    terminal     *terminalWindow  // Non-nil for a VIO event queue in this group.
+    caller       *nativeSession   // Prompt waiting in a synchronous PM command.
+    holdDrive    bool             // A prompt still uses this independent session's storage.
     input        busyInput        // PM actions received during a yielded guest job.
     audio        audioOutput      // Shared by all frames of the same guest.
     others       []documentWindow // Other live frames in this same PM process.
     listed       []pm.FrameInfo   // Last document captions and handles shown in the menus.
     cursor       int              // Next document queue to check for input.
+    member       DesktopMember    // A live desktop's per-guest stop token.
     owned        bool             // Run's caller retains the initial machine.
     pendingTheme string           // Apply a group change after a running CPU slice yields.
 }
@@ -34,6 +38,7 @@ type nativeSession struct {
 // The cursor rotates after each event so a busy guest cannot monopolize input.
 type sessionGroup struct {
     sessions []*nativeSession
+    held     []*pm.Drive // Independent session volumes retained until the last window closes.
     cursor   int
     nextID   int
 }
@@ -57,7 +62,25 @@ func (g *sessionGroup) open(m *pm.Machine, opts Options, owned bool) error {
 
     g.sessions = append(g.sessions, s)
 
-    return s.openDocument(m, opts, owned, "")
+    if err := s.openDocument(m, opts, owned, ""); err != nil {
+        g.sessions = g.sessions[:len(g.sessions) - 1]
+
+        s.close()
+
+        return err
+    }
+
+    if opts.Desktop != nil && opts.Desktop.Track != nil {
+        name := m.Title()
+
+        if name == "" {
+            name = m.Name
+        }
+
+        s.member = opts.Desktop.Track(name)
+    }
+
+    return nil
 }
 
 // remember tracks interpreter changes made by modal dialog transitions.
@@ -69,19 +92,37 @@ func (s *nativeSession) remember() {
 func (s *nativeSession) close() {
     m := s.window.guest
 
+    if s.member != nil {
+        s.member.Close()
+
+        s.member = nil
+    }
+
     m.Choose, m.ChooseSave = nil, nil
 
     s.audio.close()
-    s.closeDocument()
+
+    if s.terminal != nil {
+        selectInterpreter(s.interp)
+        s.releaseTerminal()
+
+        if s.temporary {
+            deleteInterpreter(s.interp)
+        }
+    } else {
+        s.closeDocument()
+    }
 
     for _, other := range s.others {
         other.closeDocument()
     }
 
-    if s.owned {
+    m.LeaveDesktop()
+
+    if s.owned && s.caller == nil {
         m.Close()
 
-        if m.Drive != nil {
+        if m.Drive != nil && !s.holdDrive {
             m.Drive.Close()
         }
     }
@@ -92,8 +133,12 @@ func (s *nativeSession) close() {
 func (g *sessionGroup) closeAll(original uintptr) {
     defer selectInterpreter(original)
 
-    for _, s := range g.sessions {
+    for _, s := range slices.Backward(g.sessions) {
         s.close()
+    }
+
+    for _, drive := range g.held {
+        drive.Close()
     }
 }
 
@@ -140,6 +185,23 @@ func (s *nativeSession) step(event []string, id, slots int) ([]*pm.SessionStart,
 
     w := s.window
     m := w.guest
+
+    if event[0] == "endSession" {
+        //confirmed host action, even if the guest queue or exit list is blocked
+        s.discardInput()
+
+        if w.SessionEnded != nil {
+            *w.SessionEnded = true
+        }
+
+        return nil, true, nil
+    }
+
+    if s.terminal != nil {
+        finished, err := s.terminalStep(event)
+
+        return nil, finished, err
+    }
 
     // A press on a plain GL document is explicit user intent to activate it.
     // Do not change focus for timer wakes or for any other application.
@@ -383,6 +445,12 @@ func (g *sessionGroup) start(request *pm.SessionStart, opts Options) error {
         return err
     }
 
+    return g.startMachine(m, opts)
+}
+
+// startMachine initializes an independent PM queue and native interpreter.
+// A process on the same live desktop retains the common checkpoint owner.
+func (g *sessionGroup) startMachine(m *pm.Machine, opts Options) error {
     transferred := false
 
     defer func() {
@@ -420,7 +488,14 @@ func (g *sessionGroup) start(request *pm.SessionStart, opts Options) error {
 
     selectInterpreter(interp)
 
-    opts.Workspace = nil // Independent guest sessions have their own transient drive.
+    opts.Workspace = nil // Only the original host owns the drive checkpoint.
+    opts.SharedDrive = m.DesktopDrive() != nil
+
+    if !opts.SharedDrive {
+        opts.LiveDesktop = false
+        opts.Desktop = nil
+        opts.SessionEnded = nil
+    }
 
     transferred = true
 
@@ -470,12 +545,35 @@ func (g *sessionGroup) dispatch(index int, event []string, id int) ([]*pm.Sessio
 // limit matches the browser desktop and applies before the guest request.
 func (g *sessionGroup) run() error {
     for len(g.sessions) > 0 {
-        index, event := g.next()
+        index, event := g.nextManaged()
         s := g.sessions[index]
 
+        if event[0] == "workspacePrompt" {
+            if err := g.openPrompt(s); err != nil {
+                selectInterpreter(s.interp)
+                call("tk_messageBox", "-parent", s.topLevel(), "-icon", "error", "-message", err.Error())
+            }
+
+            continue
+        }
+
+        if event[0] == "startInstalled" {
+            if err := g.openInstalled(s.window, event[1]); err != nil {
+                selectInterpreter(s.interp)
+                call("tk_messageBox", "-parent", ".", "-icon", "error", "-message", err.Error())
+            }
+
+            continue
+        }
+
+        volume := s.window.guest.DesktopDrive()
         requests, closing, err := g.dispatch(index, event, g.nextID)
 
         if err != nil {
+            if volume != nil && s.window.SessionEnded != nil {
+                *s.window.SessionEnded = true
+            }
+
             if !s.owned && len(g.sessions) == 1 {
                 return err
             }
@@ -489,14 +587,29 @@ func (g *sessionGroup) run() error {
             g.nextID++
 
             if err := g.start(request, s.window.Options); err != nil {
+                selectInterpreter(s.interp)
                 call("tk_messageBox", "-parent", ".", "-icon", "error", "-message", err.Error())
             }
         }
 
-        if closing {
-            g.sessions = slices.Delete(g.sessions, index, index + 1)
+        if !closing && s.terminal != nil && !s.terminal.waiting {
+            closing, err = g.presentCommand(s, false)
 
-            s.close()
+            if err != nil {
+                return err
+            }
+        }
+
+        if closing {
+            if err := g.finishSession(s, err != nil || event[0] == "endSession"); err != nil {
+                return err
+            }
+        }
+
+        if volume != nil {
+            if err := g.activateDesktop(volume); err != nil {
+                return err
+            }
         }
     }
 

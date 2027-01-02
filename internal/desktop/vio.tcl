@@ -4,6 +4,7 @@ wm withdraw .terminal
 set ::vioTitle {PM Anywhere - OS/2 VIO}
 set ::vioBusy 0
 set ::vioClosing 0
+set ::vioSessionEnded 0
 set ::vioColumns 80
 set ::vioRows 25
 set ::vioRepeat {}
@@ -194,25 +195,20 @@ proc vioSpan {fore back value} {
     .terminal.vio insert end $value $tag
 }
 
-proc vioWait {{delay 0}} {
-    if {$::vioClosing} {return close}
+# A prompt and its owner share Tk's event loop. Keep spaces, braces and
+# translated keyboard characters intact across the host's event tokenizer.
+proc vioPost {args} {
+    post vioInput [binary encode hex [encoding convertto utf-8 $::vioKey]]
+}
 
+proc vioShow {} {
     .terminal.vio configure -state disabled
     if {[wm state .terminal] eq "withdrawn"} {
         update idletasks
         wm deiconify .terminal
         raise .terminal
         focus -force .terminal.vio
-    } else {
-        focus .terminal.vio
     }
-    if {$delay > 0} {
-        set wake [after $delay {set ::vioKey {timer wake}}]
-    }
-    try {
-        tkwait variable ::vioKey
-    } finally {
-        if {$delay > 0} {after cancel $wake}
-    }
-    return $::vioKey
 }
+
+trace add variable ::vioKey write vioPost

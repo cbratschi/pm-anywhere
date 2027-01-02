@@ -145,6 +145,10 @@ var initializeToolkit = sync.OnceValue(func() error {
 // loadWindowScripts installs the shared frame definitions and trusted host
 // commands for one Tk interpreter. It returns the first initialization error.
 func loadWindowScripts() error {
+    if _, err := evalWords("set", "::pmApplicationName", applicationMenuName); err != nil {
+        return err
+    }
+
     for _, style := range chrome.FrameStyles() {
         key := "pmFrame(" + style.Theme + ")"
         values := []string{style.Face, style.Active, style.Inactive, num(style.Cell)}
@@ -219,6 +223,9 @@ func Alert(message string) {
     }
 }
 
+// firstNativeSessionID leaves the startup process and its tool PIDs reserved.
+const firstNativeSessionID = 16
+
 // Run displays a guest waiting in WinGetMsg and processes any independent
 // PM sessions it starts. It returns after the last window closes or a host
 // error occurs. The caller remains responsible for closing the first machine.
@@ -239,7 +246,7 @@ func Run(m *pm.Machine, opts Options) (err error) {
         return err
     }
 
-    group := sessionGroup{nextID: 16}
+    group := sessionGroup{nextID: firstNativeSessionID}
 
     defer group.closeAll(activeInterpreter())
 
@@ -760,6 +767,7 @@ func (w *window) controls() {
         w.label("Automatic"),
     )
 
+    w.Options.installSessionMenu(".")
     w.menuImages.clearBranch("")
 
     w.menuImages.dpi = rasterDPI(w.dpi)
@@ -1197,7 +1205,9 @@ func (w *window) refresh() {
 
     //closing a modal window can destroy its interpreter and all its timers
     if m.Busy() {
-        call("after", "1", "post resume")
+        const nextTurn = 1 // Give Tk one millisecond for queued input before a compute continuation.
+
+        call("after", num(max(nextTurn, m.ResumeDelay())), "post resume")
     } else {
         call("wakeAfter", num(m.WakeDelay()))
     }

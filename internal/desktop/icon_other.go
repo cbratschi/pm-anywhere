@@ -2,6 +2,9 @@
 
 package desktop
 
+// applicationMenuName labels the terminal's host menu outside macOS.
+const applicationMenuName = "PM Anywhere"
+
 // SetApplicationName leaves window titles to the host on systems without AppKit.
 func SetApplicationName(_ string) {}
 

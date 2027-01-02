@@ -453,7 +453,7 @@ proc invokeSystemRow {command} {
         dpi   int
     }{{"100 %", standardDPI}, {"150 %", enlargedDPI}} {
         call("set", "::pending", "")
-        call(".menubar.pm.scale", "invoke", target.label)
+        call(call("set", "::hostMenu") + ".scale", "invoke", target.label)
 
         change := call("nextEvent", "0")
 
@@ -1718,8 +1718,8 @@ func (w *window) checkBookmarkEdit() error {
     return w.guest.DismissPopup()
 }
 
-// checkBrowserFrames switches between guest frames using the host's system
-// menu and closes the original frame before the second one.
+// checkBrowserFrames switches between guest frames using the host menu
+// and closes the original frame before the second one.
 func (w *window) checkBrowserFrames() error {
     m := w.guest
     first := m.FrameHandle()
@@ -1750,7 +1750,16 @@ func (w *window) checkBrowserFrames() error {
     }
 
     call("set", "::pending", "")
-    call(".system", "invoke", "1   *")
+
+    menu := call("set", "::hostMenu")
+
+    if runtime.GOOS == "darwin" {
+        if _, err := evalWords(".system", "index", "1   *"); err == nil {
+            return fmt.Errorf("document switcher in the OS/2 window menu")
+        }
+    }
+
+    call(menu, "invoke", "1   *")
 
     if err := w.dispatch(strings.Fields(call("nextEvent"))); err != nil {
         return err
@@ -1763,7 +1772,7 @@ func (w *window) checkBrowserFrames() error {
     }
 
     call("set", "::pending", "")
-    call(".system", "invoke", "2   *")
+    call(menu, "invoke", "2   *")
 
     if err := w.dispatch(strings.Fields(call("nextEvent"))); err != nil {
         return err

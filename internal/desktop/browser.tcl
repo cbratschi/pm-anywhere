@@ -1,7 +1,7 @@
 # Host the retained PM drawing and field editors in their own PM parent.
 # Keep field text separate from event arguments, including spaces in paths.
 
-# Keep virtual drive management and file import in the system menu.
+# Keep drive management and import with the other host commands.
 # Neither action issues a command to the guest's navigation controls.
 proc hostFiles {drives add} {
     $::hostMenu insert $::hostOffset separator
@@ -566,22 +566,22 @@ proc hidePopup {{id {}}} {
     }
 }
 
-# Replace only the document list. The other system commands stay in place.
+# The document switcher follows the other host actions on each platform.
 proc clearFrameEntries {} {
     if {[info exists ::frameListStart]} {
-        .system delete $::frameListStart end
+        $::hostMenu delete $::frameListStart end
         unset ::frameListStart ::activeFrame
     }
 }
 
-# Keep the system menu linked to the real PM handles, even for sibling windows.
+# Keep each document entry linked to its original PM frame handle.
 proc frameEntry {handle index title} {
     if {$index == 1} {
         set ::activeFrame $handle
-        set ::frameListStart [expr {[.system index end]+1}]
-        .system add separator
+        set ::frameListStart [expr {[$::hostMenu index end]+1}]
+        $::hostMenu add separator
     }
-    .system add radiobutton -label "$index   $title" -variable ::activeFrame \
+    $::hostMenu add radiobutton -label "$index   $title" -variable ::activeFrame \
         -value $handle -command [list post activateFrame $handle]
 }
 

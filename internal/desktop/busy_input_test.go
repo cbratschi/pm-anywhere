@@ -115,3 +115,27 @@ func TestDeferredGestureCapacity(t *testing.T) {
         t.Fatal("a queued drag escaped its dialog")
     }
 }
+
+// TestEndOnlySelectedSession exercises a host stop with queued guest input.
+// The unrelated launch must keep its own pending input and normal save path.
+func TestEndOnlySelectedSession(t *testing.T) {
+    const selected = 0 // The first session owns the confirmed host command.
+
+    var group sessionGroup
+    var ended [2]bool
+
+    for i := range ended {
+        w := &window{Options: Options{SessionEnded: &ended[i]}}
+        session := &nativeSession{documentWindow: documentWindow{window: w}}
+        session.input.events = [][]string{{"command", "51"}}
+        group.sessions = append(group.sessions, session)
+    }
+
+    requests, closed, err := group.dispatch(selected, []string{"endSession"}, noSession)
+
+    if err != nil || len(requests) != 0 || !closed || !ended[selected] ||
+        ended[1] || len(group.sessions[selected].input.events) != 0 ||
+        len(group.sessions[1].input.events) == 0 {
+        t.Fatalf("isolated session end: %v %v %v", ended, closed, err)
+    }
+}

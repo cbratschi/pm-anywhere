@@ -2,9 +2,10 @@ package desktop
 
 import (
     "fmt"
-    pm "pmanywhere/runtime"
     "slices"
     "strings"
+
+    pm "pmanywhere/runtime"
 )
 
 // themes defines the order used by Ctrl+Shift+T and the frame system menu.
@@ -13,10 +14,50 @@ var themes = []string{"warp4", "warp3", "candybarz", "ecs", "native"}
 
 // Options selects the initial chrome and language for a seamless host window.
 type Options struct {
-    Language  string            // Language code for translated controls, currently en or de.
-    Theme     string            // Frame renderer. Warp 4 is the launcher default.
-    Workspace *WorkspaceOptions // Optional persistent native profile.
+    Language     string            // Language code for translated controls, currently en or de.
+    Theme        string            // Frame renderer. Warp 4 is the launcher default.
+    Workspace    *WorkspaceOptions // Optional persistent native profile.
+    LiveDesktop  bool              // Explicit opt-in for one shared group of installed PM programs.
+    Desktop      *DesktopHost      // Native launcher pipe and per-member tracking for that group.
+    SharedDrive  bool              // Installed programs use the common system volume.
+    SessionEnded *bool             // Set on a confirmed emergency stop to retain the last saved drive.
+}
 
+// DriveLabel describes the session's C: drive without exposing any host path.
+func (o Options) DriveLabel() string {
+    switch {
+        case o.LiveDesktop && o.SharedDrive:
+            return o.label("Live desktop · Shared C:")
+
+        case o.SharedDrive:
+            return o.label("Shared C:")
+
+        case o.Workspace != nil:
+            return o.label("Private C:")
+
+        default:
+            return o.label("Temporary C:")
+    }
+}
+
+// installSessionMenu supplies host-only commands to the running window.
+// The normal Close command is still dispatched through the guest queue.
+func (o Options) installSessionMenu(parent string) {
+    warning := o.label("All windows in this session will close. Unsaved changes may be lost.")
+
+    if o.LiveDesktop && o.SharedDrive {
+        warning += "\n\n" + o.label("Other programs keep running. Changes to Shared C: from all programs will be discarded at the end.")
+    }
+
+    call(
+        "sessionMenu",
+        parent,
+        o.DriveLabel(),
+        o.label("End session…"),
+        o.label("End this session?"),
+        warning,
+        o.label("Command prompt…"),
+    )
 }
 
 // WorkspaceOptions defines host-only mount selection and warnings.
