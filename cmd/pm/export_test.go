@@ -197,3 +197,81 @@ func TestLargeExport(t *testing.T) {
         }
     }
 }
+
+// TestExportSelection verifies duplicate leaf names, stored OS/2 EAs,
+// missing files, new-file-only export and cross-drive path collisions.
+func TestExportSelection(t *testing.T) {
+    const (
+        first   = "C:\\DOCS\\A.TXT"
+        second  = "C:\\OTHER\\A.TXT"
+        mounted = "D:\\DOCS\\A.TXT"
+    )
+
+    drive := pm.NewDrive()
+
+    defer drive.Close()
+
+    files := []string{first, second}
+    folder := t.TempDir()
+    target := filepath.Join(folder, "Several documents.zip")
+
+    for _, file := range files {
+        if _, err := drive.Put(file, []byte(file)); err != nil {
+            t.Fatal(err)
+        }
+    }
+
+    if err := drive.ApplyArchiveAttributes(map[string][]byte{
+        "OTHER/A.TXT": []byte(exportAttributes),
+    }); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := exportVolumeFiles(drive, files, target, false); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := exportVolumeFiles(drive, files, target, true); !os.IsExist(err) {
+        t.Fatal("overwrote the selection", err)
+    }
+
+    packed, err := os.ReadFile(target)
+
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    tree, err := program.ReadZIPFolder(packed)
+
+    if err != nil || len(tree.Entries) != len(files) ||
+        string(tree.Entries["DOCS/A.TXT"]) != first ||
+        string(tree.Entries["OTHER/A.TXT"]) != second ||
+        len(tree.Attributes["DOCS/A.TXT"]) != 0 ||
+        string(tree.Attributes["OTHER/A.TXT"]) != exportAttributes {
+        t.Fatalf("invalid exported selection: %v, %v", tree, err)
+    }
+
+    members, err := exportMemberNames([]string{first, mounted})
+
+    if err != nil || members[0] != "C/DOCS/A.TXT" || members[1] != "D/DOCS/A.TXT" {
+        t.Fatal("ambiguous paths on different drives", members, err)
+    }
+
+    rejected := filepath.Join(folder, "Rejected.zip")
+
+    for _, selection := range [][]string{
+        nil,
+        {first, first},
+        {first, "C:\\MISSING"},
+        {first, "C:\\..\\SECRET"},
+        {first, "C:\\FILE\u202etxt"},
+    } {
+        if err := exportVolumeFiles(drive, selection, rejected, false); err == nil {
+            t.Fatal("accepted invalid selection", selection)
+        }
+
+        if _, err := os.Stat(rejected); !os.IsNotExist(err) {
+            t.Fatal("left a partial export", selection, err)
+        }
+    }
+}
