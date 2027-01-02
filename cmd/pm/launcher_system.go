@@ -66,7 +66,7 @@ func installedChoices(
     defer profile.Close()
     defer drive.Close()
 
-    programs, err := drive.WorkplacePrograms("")
+    programs, err := installkit.Programs(drive, "")
 
     if err != nil {
         return nil, err

@@ -283,6 +283,37 @@ func encodeProfile(values profileValues) ([]byte, bool) {
     return data, true
 }
 
+// HasProfileValue checks a virtual C: profile for a nonempty value under
+// the named key in any application section. A missing, unreadable or
+// malformed profile supplies no evidence. No profile handle is opened.
+func (d *Drive) HasProfileValue(path, key string) bool {
+    name := d.VolumeFile(path)
+
+    if name == "" || key == "" || d.fileSize(name) > iniMaxBytes {
+        return false
+    }
+
+    data, err := d.CopyFile(name)
+
+    if err != nil {
+        return false
+    }
+
+    values, valid := decodeProfile(data)
+
+    if !valid {
+        return false
+    }
+
+    for field, value := range values {
+        if field.key == key && len(value) > 0 {
+            return true
+        }
+    }
+
+    return false
+}
+
 // loadProfile reads the current guest bytes on each request so another
 // process sharing the virtual drive can update an already-open profile.
 func (m *Machine) loadProfile(path string) (profileValues, int) {

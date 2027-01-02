@@ -41,6 +41,41 @@ func TestProfileWireLayout(t *testing.T) {
     }
 }
 
+// TestProfileValueInspection checks the same file across successive guest
+// writes. An empty section or a damaged file must not signal installation.
+func TestProfileValueInspection(t *testing.T) {
+    const (
+        path = "C:\\APP.INI"
+        key  = "Created"
+    )
+
+    m := profileMachine(t)
+
+    if m.Drive.HasProfileValue(path, key) || m.Drive.HasPath(path) {
+        t.Fatal("inspection created a profile")
+    }
+
+    for _, row := range []struct {
+        data string
+        want bool
+    }{
+        {key, false},
+        {bootProfile(profileValues{}), false},
+        {bootProfile(profileValues{{"Sample", key}: {}}), false},
+        {bootProfile(profileValues{{"Other", "Label"}: []byte(key)}), false},
+        {bootProfile(profileValues{{"Sample", key}: []byte("today")}), true},
+        {bootProfile(profileValues{}), false},
+    } {
+        if _, err := m.Drive.Put(path, []byte(row.data)); err != nil {
+            t.Fatal(err)
+        }
+
+        if m.Drive.HasProfileValue(path, key) != row.want {
+            t.Fatalf("wrong profile value result for %x", row.data)
+        }
+    }
+}
+
 // TestProfileDamage checks cycles, truncated names, overlapping ranges,
 // length mismatches and text input. Failed opens must preserve all bytes.
 func TestProfileDamage(t *testing.T) {

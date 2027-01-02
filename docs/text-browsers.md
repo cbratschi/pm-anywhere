@@ -448,7 +448,10 @@ file with the same name on Shared C: is never replaced.
 
 In a browser, unpacking the original files can take tens of seconds.
 The window can report **Not responding** while the guest is busy.
-After installation, the WarpIN shortcut opens the guest's package database.
+The WarpIN shortcut appears in Programs and on the browser desktop after
+the first package is installed. It opens the package database. While that
+database is empty, open a WPI directly through **Shared C:…**. Closing
+the wizard without installing a package leaves the shortcut hidden.
 
 ### Use local files
 

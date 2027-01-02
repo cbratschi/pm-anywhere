@@ -12,7 +12,7 @@ import (
 // workplaceRows exposes only display data and a key to the desktop. Neither
 // arguments nor permissions come back from the browser's program list.
 func workplaceRows(drive *pm.Drive, document string) ([]any, error) {
-    programs, err := drive.WorkplacePrograms(document)
+    programs, err := installkit.Programs(drive, document)
 
     if err != nil {
         return nil, err

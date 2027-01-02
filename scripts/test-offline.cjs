@@ -4658,7 +4658,14 @@ async function warpINWorkplace(page) {
 
     await press(setup, 'registered as the active WarpIN installation', 'Yes');
     await press(setup, 'Workplace Shell folder and objects', 'OK');
-    await installed.getByText('WarpIN', { exact: true }).waitFor();
+    await page.waitForFunction(
+        async (before) => (await workplaceStorage(false)).revision > before,
+        priorRevision,
+    );
+
+    const database = installed.getByText('WarpIN', { exact: true });
+
+    assert.equal(await database.count(), 0);
     await manage();
 
     /** Downloads the WPI on request and waits for its registered handler. */
@@ -4683,8 +4690,10 @@ async function warpINWorkplace(page) {
     await press(installer, 'Yes', 'Yes');
     await press(installer, 'Installation has completed', 'OK');
     await installed.getByText(shell, { exact: true }).waitFor();
+    assert.equal(await database.count(), 1);
     await page.reload();
     await installed.getByText(shell, { exact: true }).waitFor();
+    assert.equal(await database.count(), 1);
 
     assert.equal(await page.locator('#installedTitle').textContent(), 'Installed · Shared C:');
 
