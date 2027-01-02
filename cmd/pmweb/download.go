@@ -26,6 +26,7 @@ func (h downloadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
     if !download {
         if r.Host == h.host && r.Method == http.MethodGet && r.URL.Path == "/demos/index.json" {
             w.Header().Set("X-PM-Catalog", "1")
+            w.Header().Set("X-PM-Installers", "1")
         }
 
         h.next.ServeHTTP(w, r)
@@ -35,7 +36,7 @@ func (h downloadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
     w.Header().Set("Cache-Control", "no-store")
 
-    if !catalog.Known(name) ||
+    if !catalog.KnownDownload(name) ||
         r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery {
         http.NotFound(w, r)
 

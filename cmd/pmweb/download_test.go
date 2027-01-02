@@ -53,7 +53,8 @@ func TestDownloadDiscovery(t *testing.T) {
 
         handler.ServeHTTP(response, request)
 
-        if response.Header().Get("X-PM-Catalog") != tc.want || source.calls != 0 {
+        if response.Header().Get("X-PM-Catalog") != tc.want ||
+            response.Header().Get("X-PM-Installers") != tc.want || source.calls != 0 {
             t.Fatalf("unexpected catalog discovery for %+v", tc)
         }
     }
@@ -126,6 +127,11 @@ func TestDownloadRequests(t *testing.T) {
         {"GET", host, "pmview", "1", "same-origin", "", 200},
         {"GET", host, "sysbench", "1", "same-origin", origin, 200},
         {"GET", host, "doom", "1", "same-origin", origin, http.StatusOK},
+        {"GET", host, "warpin-setup", "1", "same-origin", origin, http.StatusOK},
+        {"GET", host, "4os2-wpi", "1", "same-origin", origin, http.StatusOK},
+        {"GET", host, "4os2-wpi", "1", "cross-site", origin, http.StatusForbidden},
+        {"GET", host, "warpin-setup", "", "same-origin", origin, http.StatusForbidden},
+        {"GET", host, "4os2_5.00.0.wpi", "1", "same-origin", origin, http.StatusNotFound},
         {"GET", host, "doom", "", "same-origin", origin, http.StatusForbidden},
         {"GET", host, "doom", "1", "cross-site", origin, http.StatusForbidden},
         {"GET", host, "dmos219s.zip", "1", "same-origin", origin, http.StatusNotFound},

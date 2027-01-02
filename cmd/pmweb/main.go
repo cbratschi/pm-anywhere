@@ -297,7 +297,7 @@ func main() {
         next: serve,
         host: host,
         apps: filepath.Join(program.DataRoot(exe), "apps"),
-        load: catalog.Load,
+        load: catalog.Download,
     }
 
     if demos.BitmapViewer && *folder == filepath.Join(program.DataRoot(exe), "web") {
