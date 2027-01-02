@@ -11,10 +11,12 @@ import (
     "os"
     "path/filepath"
     "time"
+
+    "pmanywhere/internal/installkit"
 )
 
-// Archive holds a verified original package and the executable to select.
-// Member is empty for a standalone installer.
+// Archive holds a verified original package and an optional executable
+// member. A standalone installer or a WPI document has no member.
 type Archive struct {
     Name   string
     Member string
@@ -58,11 +60,39 @@ var entries = map[string]entry{
     },
 }
 
-// Known reports whether name selects an explicit, fixed download target.
+// Known reports whether name selects a launchable example program.
 func Known(name string) bool {
     _, ok := entries[name]
 
     return ok
+}
+
+// KnownDownload includes installers only for explicit download requests.
+// Keep them out of the executable example list and command-line launches.
+func KnownDownload(name string) bool {
+    _, installer := installkit.Lookup(name)
+
+    return installer || Known(name)
+}
+
+// Download returns verified original bytes from the fixed catalog. Installers
+// use the same bounded transport and private cache as launchable examples.
+func Download(ctx context.Context, apps, name string) (Archive, error) {
+    kit, ok := installkit.Lookup(name)
+
+    if !ok {
+        return Load(ctx, apps, name)
+    }
+
+    item := entry{
+        file:   kit.File,
+        member: kit.Member,
+        url:    kit.URL,
+        size:   int64(kit.Size),
+        digest: kit.SHA256,
+    }
+
+    return item.archive(ctx, apps)
 }
 
 // Save returns the path to a verified archive in apps or, when apps is empty,
@@ -128,6 +158,11 @@ func Load(ctx context.Context, apps, name string) (Archive, error) {
         return Archive{}, fmt.Errorf("unknown example %q, choose doom, pmview or sysbench", name)
     }
 
+    return item.archive(ctx, apps)
+}
+
+// archive reads a pinned archive and reports its final verification status.
+func (item entry) archive(ctx context.Context, apps string) (Archive, error) {
     cache, _ := os.UserCacheDir()
 
     if data, err := item.load(ctx, apps, cache, nil); err != nil {
